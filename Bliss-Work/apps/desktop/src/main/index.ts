@@ -539,6 +539,7 @@ function startWsProcess() {
   wsProc.on("exit", (code) => {
     if (quitting) return;
     console.error("[main] ws-process exited", code, "— scheduling restart");
+    sendToMain("ws:status", "closed");
     const delay = Math.min(30_000, 1_000 * 2 ** wsRestarts);
     wsRestarts++;
     if (wsRestartTimer) clearTimeout(wsRestartTimer);
@@ -555,6 +556,7 @@ function startWsProcess() {
     (m: {
       type: string;
       event?: unknown;
+      status?: "connecting" | "open" | "closed" | "reauth";
       /** True for the connect-time catch-up burst — see WsEventMeta. */
       replayed?: boolean;
       tasks?: StickyTaskDTO[];
@@ -578,6 +580,9 @@ function startWsProcess() {
       // restart backoff so a later crash again starts from a short delay.
       wsRestarts = 0;
       switch (m.type) {
+        case "status":
+          if (m.status) sendToMain("ws:status", m.status);
+          break;
         case "event":
           sendToMain("ws:event", m.event, { replayed: m.replayed === true });
           // Live events only. The replayed burst is everything that happened

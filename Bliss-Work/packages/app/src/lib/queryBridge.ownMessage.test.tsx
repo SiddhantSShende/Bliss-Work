@@ -119,6 +119,14 @@ describe("own messages through the bridge (DM)", () => {
     expect(dmIds()).toEqual([REAL]);
   });
 
+  it("does not append a redelivered event twice", () => {
+    qc.setQueryData(qk.messages(CONV), [dmRow("m1", "earlier", 4)]);
+    const event = dm();
+    fire(event);
+    fire(event);
+    expect(dmIds()).toEqual(["m1", REAL]);
+  });
+
   it("still appends other people's messages", () => {
     qc.setQueryData(qk.messages(CONV), [dmRow("temp:abc", "hello", 5)]);
     fire(dm({ senderId: PEER }));
@@ -137,5 +145,13 @@ describe("own messages through the bridge (channel)", () => {
     qc.setQueryData(qk.channelMessages(CHANNEL), [chanRow("temp:abc", "hello", 5)]);
     fire(chan());
     expect(chanIds()).toEqual(["temp:abc"]);
+  });
+
+  it("does not append a redelivered event twice", () => {
+    qc.setQueryData(qk.channelMessages(CHANNEL), [chanRow("m1", "earlier", 4)]);
+    const event = chan();
+    fire(event);
+    fire(event);
+    expect(chanIds()).toEqual(["m1", REAL]);
   });
 });

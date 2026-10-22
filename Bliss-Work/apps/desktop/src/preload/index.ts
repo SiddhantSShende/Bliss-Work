@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import { hasLocationSettingsPage } from "../shared/location-settings";
 import { hasOsActivityTracking } from "../shared/os-activity";
 import { hasMediaSettingsPage } from "../shared/media-settings";
-import type { ServerEvent, ClientFrame, ControlFrame, PinResult, WsEventMeta } from "@taskboard/shared";
+import type { ServerEvent, ClientFrame, ControlFrame, PinResult, WsEventMeta, WsStatus } from "@taskboard/shared";
 
 /**
  * Main-window preload. Exposes a fixed, typed surface on window.taskboard.
@@ -80,6 +80,12 @@ const api = {
     const handler = (_: unknown, e: ServerEvent, meta?: WsEventMeta) => cb(e, meta);
     ipcRenderer.on("ws:event", handler);
     return () => ipcRenderer.removeListener("ws:event", handler);
+  },
+  /** Subscribe to socket lifecycle changes relayed from the utilityProcess. */
+  onWsStatus: (cb: (status: WsStatus) => void) => {
+    const handler = (_: unknown, status: WsStatus) => cb(status);
+    ipcRenderer.on("ws:status", handler);
+    return () => ipcRenderer.removeListener("ws:status", handler);
   },
 
   /** The refresh token, read from the Electron cookie jar / OS-encrypted store.

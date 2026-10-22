@@ -100,8 +100,6 @@ export function WsEventBridge() {
 
     // Electron relays events from the utilityProcess; web opens its own socket.
     const source = config.eventSource;
-    if (source) source.connect();
-    else void ws.connect();
 
     const handle = (e: ServerEvent, meta?: WsEventMeta) => {
       const me = useSession.getState().user?.id;
@@ -209,11 +207,13 @@ export function WsEventBridge() {
     };
 
     const off = source ? source.subscribe(handle) : ws.on(handle);
-    // Web only: the Electron renderer is handed events, not socket status, so
-    // its utilityProcess socket's reconnects are not visible here.
-    const offResync = source
-      ? undefined
-      : watchReconnectResync(ws, qc, undefined, () => {
+    const statusSource = !source
+      ? ws
+      : source.onStatus
+        ? { onStatus: source.onStatus }
+        : undefined;
+    const offResync = statusSource
+      ? watchReconnectResync(statusSource, qc, undefined, () => {
           // Recover a ring that started, or is still open, while this client
           // was offline — the gateway's own replay deliberately never
           // re-announces one (see the CallRing case above), so this is the
@@ -223,7 +223,11 @@ export function WsEventBridge() {
               announceIncomingMeeting(c.id, c.title || "", undefined, true);
             }
           });
-        });
+        })
+      : undefined;
+
+    if (source) source.connect();
+    else void ws.connect();
 
     return () => {
       off();

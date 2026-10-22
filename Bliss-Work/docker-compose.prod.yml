@@ -1176,6 +1176,13 @@ services:
     image: ${REGISTRY_PREFIX:-task-board}/ws-gateway:${IMAGE_TAG:-latest}
     environment:
       IMAGE_TAG: ${IMAGE_TAG:-dev}
+      # This Compose service is a singleton. Keep its broadcast group stable
+      # across container replacement so Kafka replays the committed gap.
+      # Replicated broadcast gateways must instead have unique stable groups;
+      # use routed mode for a scaled fleet.
+      # On first adoption, preserve the previous group's committed offsets or
+      # migrate them; a new group begins at the configured start offset.
+      WS_BROADCAST_GROUP_ID: ${WS_BROADCAST_GROUP_ID:-ws-gateway-prod}
     # env_file inherited from x-svc-defaults (.env.prod carries both
     # WS_GATEWAY_INTERNAL_TOKEN — validates /internal/push, also what
     # delivery-svc below uses to call it — and MESSAGING_INTERNAL_TOKEN,

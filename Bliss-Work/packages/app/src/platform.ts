@@ -1,4 +1,4 @@
-import type { ServerEvent, ClientFrame, ControlFrame, PinResult, WsEventMeta } from "@taskboard/shared";
+import type { ServerEvent, ClientFrame, ControlFrame, PinResult, WsEventMeta, WsStatus } from "@taskboard/shared";
 
 /**
  * Platform abstraction — the one seam between the web shell and the Electron
@@ -35,6 +35,8 @@ export interface EventSource {
    * absent is read as "not replayed", i.e. the old behaviour.
    */
   subscribe: (cb: (e: ServerEvent, meta?: WsEventMeta) => void) => () => void;
+  /** Subscribe to the host socket's lifecycle so reconnects can resync caches. */
+  onStatus?: (cb: (status: WsStatus) => void) => () => void;
 }
 
 /**

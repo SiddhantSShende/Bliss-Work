@@ -8,7 +8,7 @@
  *   out: {type:'event', event}, {type:'sticky', tasks}, {type:'need-token'}
  */
 import { WebSocket as NodeWebSocket } from "ws";
-import { ApiClient, ApiError, WsClient, type ServerEvent, type StickyTaskDTO, type ClientFrame, type WsEventMeta } from "@taskboard/shared";
+import { ApiClient, ApiError, WsClient, type ServerEvent, type StickyTaskDTO, type ClientFrame, type WsEventMeta, type WsStatus } from "@taskboard/shared";
 import type { Endpoints } from "../shared/endpoints";
 import { buildApiConfig } from "./ws-api-config";
 import {
@@ -24,6 +24,7 @@ const parent = (process as unknown as { parentPort: NodeJS.EventEmitter & { post
 let token: string | null = null;
 let api: ApiClient | null = null;
 let ws: WsClient | null = null;
+let wsStatus: WsStatus = "closed";
 const pendingToken: ((t: string) => void)[] = [];
 // Phase 8: pinned-chat fan-out. Set of threadIds whose MessageCreated events
 // should be forwarded to the main process so it can route them to the
@@ -88,7 +89,11 @@ function build(cfg: Endpoints) {
   // it, a connection stuck in "connecting" (see WsClient's CONNECT_TIMEOUT_MS)
   // or repeatedly bouncing looks identical to "nothing has happened yet," both
   // on screen and in this log. No payload/token here — status only.
-  ws.onStatus((s) => console.log("[ws] status:", s));
+  ws.onStatus((s) => {
+    wsStatus = s;
+    console.log("[ws] status:", s);
+    send({ type: "status", status: s });
+  });
   // Phase 10: relay inbound rtc.* signaling to main → renderer's WebRTC layer.
   ws.onControl((f) => send({ type: "rtc-frame", frame: f }));
 }
@@ -286,6 +291,10 @@ parent.on("message", async (raw: unknown) => {
       while (pendingToken.length) pendingToken.shift()!(token ?? "");
       if (token) {
         await ws?.connect();
+        // The renderer may have subscribed after the socket was already open
+        // (for example, after the main window was recreated). Send a snapshot
+        // so subsequent close/open transitions are recognized as reconnects.
+        send({ type: "status", status: wsStatus });
         await refreshSticky();
         break;
       }

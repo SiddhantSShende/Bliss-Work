@@ -11,6 +11,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/task-board/messaging-svc/internal/events"
 	"github.com/task-board/messaging-svc/internal/metrics"
 	"github.com/task-board/messaging-svc/internal/store"
 	"github.com/task-board/messaging-svc/internal/tracing"
@@ -42,18 +43,10 @@ const outboxBatchSize = 500
 // so raising the broker's message.max.bytes is a two-line change rather than a
 // silent mismatch between what we accept and what the broker takes.
 //
-// Kept at the Kafka default deliberately: the fix for large content is the
-// attachment path, not a bigger event. MaxMessageBodyBytes (8 KiB) means a
-// legitimate event is three orders of magnitude below this, so anything that
-// trips it is a bug or an abuse, and quarantining it is the correct answer.
-const maxPublishBytes = 1 << 20
-
-// maxPublishAttempts quarantines a row that keeps failing for a reason that is
-// NOT its size — an absent topic, a broker rejecting it for its own reasons.
-// Sized to ride out a genuine outage: at one drain every 500 ms this is about
-// five minutes of continuous failure before anything is set aside, which is far
-// longer than a broker restart or a leader election.
-const maxPublishAttempts = 600
+// Kept below the Kafka default to leave room for keys, headers, and record
+// framing. Oversized events are rejected before their database transaction
+// commits, rather than being accepted and later quarantined.
+const maxPublishBytes = events.MaxPayloadBytes
 
 // OutboxPoller publishes unpublished outbox rows to Kafka every ~500ms.
 type OutboxPoller struct {
@@ -113,7 +106,6 @@ func (p *OutboxPoller) drain(ctx context.Context) {
 	// what used to cap this poller at roughly one message per batch window.
 	stats, err := p.store.DrainUnpublished(ctx, outboxBatchSize, store.DrainOptions{
 		MaxPayloadBytes: maxPublishBytes,
-		MaxAttempts:     maxPublishAttempts,
 	}, func(rows []store.OutboxRow) error {
 		msgs := buildMessages(ctx, tracer, rows)
 		// Per-key ordering survives: the Hash balancer routes by key, and

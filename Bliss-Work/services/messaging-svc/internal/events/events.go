@@ -10,6 +10,10 @@ const (
 	TopicAuth      = "auth.events" // key = userId
 )
 
+// MaxPayloadBytes keeps a single serialized event below Kafka's default 1 MiB
+// record-batch limit, with room for the key, trace headers, and record framing.
+const MaxPayloadBytes = (1 << 20) - (16 << 10)
+
 // Event type discriminants. Strings must match packages/shared/src/types/events.ts.
 const (
 	TypeMessageCreated      = "message.created"

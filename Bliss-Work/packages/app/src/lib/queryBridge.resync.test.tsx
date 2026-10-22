@@ -1,8 +1,8 @@
 /**
  * The bridge resyncs the caches when the web socket comes back after being down
  * (sleep, network loss, gateway deploy) — the replay is only 200 events deep.
- * It must not do so on the first connect, and the Electron host (which hands the
- * renderer events but no socket status) is left alone.
+ * It must not do so on the first connect. Electron relays its socket status
+ * over IPC and uses the same recovery path.
  */
 import { act, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -86,9 +86,22 @@ describe("WsEventBridge reconnect resync", () => {
     expect(rt.offStatus).toHaveBeenCalled();
   });
 
-  it("leaves the Electron event source alone (it has no socket status to watch)", () => {
-    rt.config = { eventSource: { connect: () => {}, subscribe: () => () => {} } };
-    mount();
-    expect(rt.status).toBeUndefined();
+  it("resyncs pushed caches after the Electron event source reconnects", () => {
+    rt.config = {
+      eventSource: {
+        connect: () => {},
+        subscribe: () => () => {},
+        onStatus: (cb: (s: WsStatus) => void) => {
+          rt.status = cb;
+          return rt.offStatus;
+        },
+      },
+    };
+    const { invalidate } = mount();
+    emit("open");
+    emit("closed");
+    emit("open");
+    act(() => void vi.advanceTimersByTime(RESYNC_DELAY_MS));
+    expect(invalidate).toHaveBeenCalledTimes(1);
   });
 });

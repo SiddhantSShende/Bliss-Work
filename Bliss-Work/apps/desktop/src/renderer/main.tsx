@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { App, useSession, refreshSession, type PlatformConfig, type ServerEvent, type RtcTransport, type FileSink, type ChatStickyHost, type MeetingWindowStatus, installChunkReloadRecovery } from "@taskboard/app";
-import type { PinResult, WsEventMeta } from "@taskboard/shared";
+import type { PinResult, WsEventMeta, WsStatus } from "@taskboard/shared";
 import { resolveEndpointsFromEnv } from "../shared/endpoints";
 import { createClickQueue } from "../shared/notification-click-queue";
 import "@taskboard/ui/styles.css";
@@ -22,6 +22,7 @@ declare global {
       pinTask: (taskId: string) => Promise<PinResult>;
       listPinned: () => Promise<string[]>;
       onWsEvent: (cb: (e: ServerEvent, meta?: WsEventMeta) => void) => () => void;
+      onWsStatus: (cb: (status: WsStatus) => void) => () => void;
       onTokenRequest: (cb: () => void) => () => void;
       onInviteDeepLink: (cb: (token: string) => void) => () => void;
       onMeetingDeepLink: (cb: (token: string) => void) => () => void;
@@ -243,6 +244,7 @@ const config: PlatformConfig = {
           // outlives the window on purpose.
           disconnect: () => bridge.setToken(null),
           subscribe: (cb) => bridge.onWsEvent(cb),
+          onStatus: (cb) => bridge.onWsStatus(cb),
         },
       }),
   rtc: bridge.rtc,

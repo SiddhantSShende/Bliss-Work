@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,7 +24,7 @@ import (
 
 // insertOutbox writes a fully-formed event into the outbox within the given tx.
 func insertOutbox(ctx context.Context, tx pgx.Tx, key string, payload any) error {
-	raw, err := json.Marshal(payload)
+	raw, err := marshalOutboxPayload(payload)
 	if err != nil {
 		return err
 	}
@@ -52,7 +53,7 @@ func insertOutboxBatch(ctx context.Context, tx pgx.Tx, key string, payloads []an
 	ids := make([]string, len(payloads))
 	raws := make([][]byte, len(payloads))
 	for i, p := range payloads {
-		raw, err := json.Marshal(p)
+		raw, err := marshalOutboxPayload(p)
 		if err != nil {
 			return err
 		}
@@ -70,6 +71,18 @@ func insertOutboxBatch(ctx context.Context, tx pgx.Tx, key string, payloads []an
 		   FROM unnest($1::uuid[], $4::jsonb[]) AS u(id, payload)`,
 		ids, events.TopicMessaging, key, raws)
 	return err
+}
+
+func marshalOutboxPayload(payload any) ([]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > events.MaxPayloadBytes {
+		return nil, fmt.Errorf("outbox event payload is %d bytes; maximum is %d",
+			len(raw), events.MaxPayloadBytes)
+	}
+	return raw, nil
 }
 
 // ── Projection upsert (consumer) ───────────────────────────────────────────────
