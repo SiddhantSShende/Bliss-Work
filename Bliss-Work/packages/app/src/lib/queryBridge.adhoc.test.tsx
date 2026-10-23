@@ -99,9 +99,24 @@ afterEach(() => {
 });
 
 describe("a ring into an ad-hoc call", () => {
-  it("is an incoming CALL from the person who added you, with no meeting wording", () => {
+  it("is an incoming CALL from the caller when the roster holds just the two of you", () => {
+    mount();
+    fire(callEvent(EventType.CallRing, { participantCount: 2 }));
+
+    const card = screen.getByRole("alertdialog", { name: "Incoming call: Jordan Doe is calling you" });
+    expect(card.textContent).not.toMatch(/conference|meeting|hosted by/i);
+  });
+
+  it("is a 1:1 — not a conference — when the server did not say how many are on it", () => {
     mount();
     fire(callEvent(EventType.CallRing));
+
+    expect(screen.getByRole("alertdialog", { name: "Incoming call: Jordan Doe is calling you" })).toBeInTheDocument();
+  });
+
+  it("is an incoming CALL from the person who added you, with no meeting wording", () => {
+    mount();
+    fire(callEvent(EventType.CallRing, { participantCount: 3 }));
 
     const card = screen.getByRole("alertdialog", { name: "Incoming call: Jordan Doe added you to a conference call" });
     expect(card).toHaveTextContent("Jordan Doe added you to a conference call");
@@ -117,7 +132,7 @@ describe("a ring into an ad-hoc call", () => {
 
   it("still reads as a call when the server could not name who added you", () => {
     mount();
-    fire(callEvent(EventType.CallRing, { actorName: undefined }));
+    fire(callEvent(EventType.CallRing, { actorName: undefined, participantCount: 3 }));
 
     expect(screen.getByRole("alertdialog", { name: "Incoming call: Conference call" })).toBeInTheDocument();
   });

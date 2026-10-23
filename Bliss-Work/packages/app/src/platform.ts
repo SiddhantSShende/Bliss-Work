@@ -360,8 +360,11 @@ export interface PlatformConfig {
    *  its own OS window instead of rendering it as an overlay in this one —
    *  see lib/MeetingSession.tsx's `enter()`, which calls this when present
    *  and never touches its own local overlay state on Electron. Absent on
-   *  web, where `enter()` keeps rendering the room in-page as it always has. */
-  openMeetingWindow?: (callId: string) => void;
+   *  web, where `enter()` keeps rendering the room in-page as it always has.
+   *  `media` is the caller's explicit Voice/Video choice, when it made one —
+   *  omitted, the call row's own media type decides. Ignored if the call's
+   *  window is already open (that window is just focused). */
+  openMeetingWindow?: (callId: string, media?: "video" | "voice") => void;
   /** Present only on the SECONDARY Electron meeting window `openMeetingWindow`
    *  creates: its credential-bearing IPC channels (auth:refresh-token, etc.)
    *  are gated to the main window only (see fromMainWindow in

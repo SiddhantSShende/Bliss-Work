@@ -11,7 +11,7 @@ declare global {
   interface Window {
     taskboard: {
       isMeetingWindow: boolean;
-      openMeetingWindow: (callId: string) => void;
+      openMeetingWindow: (callId: string, media?: "video" | "voice") => void;
       pushMeetingWindowStatus: (status: MeetingWindowStatus) => void;
       onMeetingWindowStatus: (cb: (status: MeetingWindowStatus) => void) => () => void;
       onMeetingWindowClosed: (cb: (callId: string) => void) => () => void;
@@ -129,8 +129,13 @@ if (!bridge.isMeetingWindow) {
 // for an inbound deep link, just run synchronously up front instead of on an
 // event.
 if (bridge.isMeetingWindow) {
-  const callId = new URLSearchParams(location.search).get("callId");
-  if (callId) location.hash = `#/call/${encodeURIComponent(callId)}?opened=1`;
+  const search = new URLSearchParams(location.search);
+  const callId = search.get("callId");
+  // The explicit Voice/Video choice, if the opener made one — CallWindow reads
+  // it back off the route. Absent, the call row's own media type decides.
+  const media = search.get("media");
+  const mediaParam = media === "voice" || media === "video" ? `&media=${media}` : "";
+  if (callId) location.hash = `#/call/${encodeURIComponent(callId)}?opened=1${mediaParam}`;
 }
 
 // Service endpoints come from src/shared/endpoints.ts, which the MAIN process
@@ -167,7 +172,7 @@ const config: PlatformConfig = {
   // pointless caution — nothing in that window's UI can call enter() a
   // second time (CallWindow.tsx shadows MeetingSessionContext with null) —
   // so this is wired the same way for both windows.
-  openMeetingWindow: (callId) => bridge.openMeetingWindow(callId),
+  openMeetingWindow: (callId, media) => bridge.openMeetingWindow(callId, media),
   // Only true for the meeting window itself — see PlatformConfig's own doc
   // comment on why its SessionBootstrap needs this.
   bootstrapFromPeerSession: bridge.isMeetingWindow,

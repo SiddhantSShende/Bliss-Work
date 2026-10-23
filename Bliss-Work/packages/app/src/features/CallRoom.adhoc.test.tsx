@@ -7,7 +7,7 @@
  * itself shows for each kind of call.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CallDTO } from "@taskboard/shared";
@@ -132,10 +132,20 @@ beforeEach(() => {
 });
 
 describe("the room of an ad-hoc call", () => {
-  it("is called a conference call, not a meeting", () => {
-    renderRoom(CONFERENCE);
+  it("is called a conference call, not a meeting, once its roster passes two", () => {
+    renderRoom(HOSTED_CONFERENCE);
     expect(screen.getByText("Conference call")).toBeInTheDocument();
     expect(screen.queryByText(/^Meeting$/)).toBeNull();
+  });
+
+  it("is just a call — not a conference — while it holds two people, voice or video", () => {
+    for (const media of ["audio", "video"] as const) {
+      renderRoom({ ...TWO_PERSON_DIRECT, media });
+      expect(screen.queryByText("Conference call")).toBeNull();
+      expect(screen.getByText("Call")).toBeInTheDocument();
+      expect(screen.queryByText(/^Meeting$/)).toBeNull();
+      cleanup();
+    }
   });
 
   it("has no meeting-link control, because a call has no link to copy", () => {

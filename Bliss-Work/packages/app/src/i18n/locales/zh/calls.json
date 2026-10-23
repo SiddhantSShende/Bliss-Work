@@ -165,6 +165,8 @@
     "leave": "离开",
     "conferenceTitle": "电话会议",
     "addedYou": "{{name}} 已将你加入电话会议",
+    "callTitle": "通话",
+    "callingYou": "{{name}}正在呼叫你",
     "ariaLabelCall": "来电：{{title}}",
     "decline": "拒绝",
     "declineFailed": "无法拒绝此通话。请重试。",

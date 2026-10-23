@@ -165,6 +165,8 @@
     "leave": "छोड़ें",
     "conferenceTitle": "कॉन्फ़्रेंस कॉल",
     "addedYou": "{{name}} ने आपको एक कॉन्फ़्रेंस कॉल में जोड़ा",
+    "callTitle": "कॉल",
+    "callingYou": "{{name}} आपको कॉल कर रहे हैं",
     "ariaLabelCall": "आने वाली कॉल: {{title}}",
     "decline": "अस्वीकार करें",
     "declineFailed": "कॉल अस्वीकार नहीं हो सकी। कृपया फिर से प्रयास करें।",

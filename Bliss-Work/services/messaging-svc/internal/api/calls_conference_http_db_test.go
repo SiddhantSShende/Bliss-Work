@@ -82,6 +82,19 @@ func TestAddingToAnAdhocCallRingsWithoutMakingAMeeting(t *testing.T) {
 	if len(rings) != 3 {
 		t.Fatalf("call.ring events = %d, want 3 (initial peer plus two invitees)", len(rings))
 	}
+	// Each ring says how many seats the call held when it rang: a 1:1 is told
+	// from a conference by this, so the callee's notice can be worded right.
+	wantCount := map[string]float64{b: 2, c: 3, d: 4}
+	for i, r := range rings {
+		members, _ := r["members"].([]any)
+		if len(members) != 1 {
+			continue // reported below
+		}
+		who, _ := members[0].(string)
+		if r["participantCount"] != wantCount[who] {
+			t.Errorf("ring %d participantCount = %v, want %v", i, r["participantCount"], wantCount[who])
+		}
+	}
 	wantRung := map[string]bool{b: true, c: true, d: true}
 	seenRung := make(map[string]bool, len(wantRung))
 	for i, r := range rings {
@@ -256,6 +269,71 @@ func TestConferenceIsClosedBySweeperNotByTheLastLeaveOverHTTP(t *testing.T) {
 
 	if n := f.count(`SELECT count(*) FROM calls WHERE id = $1 AND status = 'ENDED'`, call.ID); n != 1 {
 		t.Fatal("the running sweeper did not close a conference that has been empty past its grace period")
+	}
+	if n := f.count(`SELECT count(*) FROM outbox WHERE payload->>'type' = 'call.ended' AND payload->>'callId' = $1`, call.ID); n != 1 {
+		t.Fatal("the sweeper's close did not announce call.ended")
+	}
+}
+
+// The reported bug, over the real router: the CALLEE of a 1:1 pressing hang-up
+// must end the call for the caller too — one call.ended, addressed to BOTH
+// sides — and a duplicate hang-up (or the caller's own racing it) must change
+// nothing and announce nothing more.
+func TestGuestHangingUpAOneToOneEndsItForTheCallerOverHTTP(t *testing.T) {
+	f := newHTTPFixture(t)
+	host, b, _, _ := f.org4()
+	as := f.as(host, f.org)
+
+	_, body := as("POST", "/api/v1/calls/direct", map[string]any{"peerId": b})
+	call := decode[callResp](t, body)
+	for _, u := range []string{host, b} {
+		f.exec(`UPDATE call_participants SET joined_at = now() WHERE call_id = $1 AND user_id = $2`, call.ID, u)
+	}
+	for i, who := range []string{b, b, host} { // the guest, a retry of it, then the caller racing in
+		if code, body := f.as(who, f.org)("POST", "/api/v1/calls/"+call.ID+"/leave", nil); code != 204 {
+			t.Fatalf("leave %d by %s = %d %s", i, who, code, body)
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM calls WHERE id = $1 AND status = 'ENDED'`, call.ID); n != 1 {
+		t.Fatal("the guest hanging up did not end the 1:1")
+	}
+	if n := f.count(`SELECT count(*) FROM outbox WHERE payload->>'type' = 'call.ended' AND payload->>'callId' = $1`, call.ID); n != 1 {
+		t.Fatalf("call.ended announced %d time(s), want exactly once", n)
+	}
+	// Both ends are told: the caller learns it from this, and the guest's other
+	// devices do too.
+	if n := f.count(`SELECT count(*) FROM outbox WHERE payload->>'type' = 'call.ended' AND payload->>'callId' = $1
+		AND payload->'members' @> to_jsonb($2::text) AND payload->'members' @> to_jsonb($3::text)`,
+		call.ID, host, b); n != 1 {
+		t.Fatal("call.ended did not reach both participants")
+	}
+}
+
+// A guest who drops without a word: the running sweeper closes the 1:1, so the
+// caller is not left in a dead call, and tells them with a call.ended.
+func TestOneToOneIsClosedBySweeperWhenTheGuestVanishesOverHTTP(t *testing.T) {
+	f := newHTTPFixture(t)
+	host, b, _, _ := f.org4()
+	as := f.as(host, f.org)
+
+	_, body := as("POST", "/api/v1/calls/direct", map[string]any{"peerId": b})
+	call := decode[callResp](t, body)
+	for _, u := range []string{host, b} {
+		f.exec(`UPDATE call_participants SET joined_at = now() WHERE call_id = $1 AND user_id = $2`, call.ID, u)
+	}
+	// What the SFU's participant_left webhook leaves behind: a closed row, no /leave.
+	f.exec(`UPDATE call_participants SET left_at = now() WHERE call_id = $1 AND user_id = $2`, call.ID, b)
+
+	f.srv.sweepOverdueCalls(context.Background())
+	if n := f.count(`SELECT count(*) FROM calls WHERE id = $1 AND status = 'LIVE'`, call.ID); n != 1 {
+		t.Fatal("the sweeper ended a 1:1 inside the reconnect grace period")
+	}
+	f.exec(`UPDATE call_participants SET left_at = left_at - $2::interval WHERE call_id = $1 AND user_id = $3`,
+		call.ID, store.HostGracePeriod+time.Second, b)
+	f.srv.sweepOverdueCalls(context.Background())
+
+	if n := f.count(`SELECT count(*) FROM calls WHERE id = $1 AND status = 'ENDED'`, call.ID); n != 1 {
+		t.Fatal("the sweeper left the caller in a 1:1 whose guest is gone")
 	}
 	if n := f.count(`SELECT count(*) FROM outbox WHERE payload->>'type' = 'call.ended' AND payload->>'callId' = $1`, call.ID); n != 1 {
 		t.Fatal("the sweeper's close did not announce call.ended")

@@ -84,6 +84,7 @@
     "defaultTitleChannel": "Kanalanruf",
     "defaultTitleMeeting": "Meeting",
     "defaultTitleConference": "Konferenzanruf",
+    "defaultTitleCall": "Anruf",
     "youFallbackName": "Sie",
     "addPeopleDefaultTitle": "Personen hinzufügen",
     "channelAlreadyInvited": "Alle im Kanal sind bereits eingeladen",

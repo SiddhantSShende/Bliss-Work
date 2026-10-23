@@ -99,8 +99,8 @@ func requireAdhocRoom(ctx context.Context, tx pgx.Tx, callID, inviteeID string) 
 //
 // Two shapes, told apart by how many seats the call has ever had:
 //
-//   - two seats: a 1:1. The host walking out ends it, as it always has — the
-//     other person has nobody to talk to and the row must not stay LIVE.
+//   - two seats: a 1:1. Either person walking out ends it — the other has
+//     nobody to talk to and the row must not stay LIVE (see adhocShouldEnd).
 //   - three or more: a conference. A departure here NEVER ends it synchronously
 //     — not even the host's, and not even when this leave is the one that
 //     brings "present" to zero. See ExpireEmptyConferences for why: the only
@@ -126,14 +126,26 @@ func adhocEndsOnLeave(ctx context.Context, tx pgx.Tx, orgID string, seat callerS
 	return adhocShouldEnd(orgID, seat, c, roster), nil
 }
 
-// adhocShouldEnd is the rule of adhocEndsOnLeave, free of the database: a 1:1
-// ends exactly the way every other call kind does (endsCallOnLeave); a
-// conference (more than two seats, ever) never ends from a leave alone.
+// adhocShouldEnd is the rule of adhocEndsOnLeave, free of the database. A
+// conference (more than two seats, ever) never ends from a leave alone. A 1:1
+// ends when EITHER side walks out of it:
+//
+//   - the host, exactly as every other call kind (endsCallOnLeave);
+//   - the guest, once they have actually been in the call. Two people are the
+//     whole call, so the one left behind has nobody to talk to; ending it here
+//     is also what sends `call.ended` to the other side. Without it a guest's
+//     hang-up only closed their own row and the caller sat on in a call with
+//     nobody in it. A guest who was only rung and never joined is not a
+//     walk-out — that is a decline, and DeclineCall owns it.
 func adhocShouldEnd(orgID string, seat callerSeat, c *callRow, roster int) bool {
 	if roster > 2 {
 		return false
 	}
-	return endsCallOnLeave(orgID, seat, c)
+	if endsCallOnLeave(orgID, seat, c) {
+		return true
+	}
+	return seat.role == RoleParticipant && seat.joined && c.orgID == orgID &&
+		(c.lapsed || c.status == CallLive)
 }
 
 // ConferenceEmptyGracePeriod is how long an ad-hoc conference may sit with

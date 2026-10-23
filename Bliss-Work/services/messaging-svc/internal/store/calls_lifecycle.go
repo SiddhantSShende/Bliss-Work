@@ -378,6 +378,9 @@ const HostGracePeriod = 10 * time.Second
 // existing: rejoining sets `left_at` back to NULL (MarkJoined), so the NOT
 // EXISTS below stops matching and the call is never considered again.
 //
+// A 1:1 ends the same way when its GUEST is the one who vanished: with two
+// people in it, either leaving leaves the other in a call with nobody in it.
+//
 // Requires that a host actually JOINED at some point. A live call whose host
 // has not turned up — one an org admin opened for them — is not hostless, it is
 // waiting, and taking it down would be the opposite of what anyone wants.
@@ -399,20 +402,32 @@ func (s *Store) ExpireHostlessCalls(
 		ids, err := callIDsTx(ctx, tx, `
 			SELECT c.id FROM calls c
 			WHERE c.status = 'LIVE'
-			  AND EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.role = 'HOST'
-			        AND p.joined_at IS NOT NULL)
-			  AND NOT EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.role = 'HOST'
-			        AND (p.left_at IS NULL OR p.left_at > now() - $1::interval))
-			  -- A conference outlives its host: it is only hostless while nobody
-			  -- else is in it. (A 1:1 keeps the old rule.)
-			  AND NOT (`+adhocConferenceSQL("c")+` AND EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.role <> 'HOST'
-			        AND p.joined_at IS NOT NULL AND p.left_at IS NULL))
+			  AND ((
+			      EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role = 'HOST'
+			          AND p.joined_at IS NOT NULL)
+			      AND NOT EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role = 'HOST'
+			          AND (p.left_at IS NULL OR p.left_at > now() - $1::interval))
+			      -- A conference outlives its host: it is only hostless while nobody
+			      -- else is in it. (A 1:1 keeps the old rule.)
+			      AND NOT (`+adhocConferenceSQL("c")+` AND EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role <> 'HOST'
+			          AND p.joined_at IS NOT NULL AND p.left_at IS NULL))
+			  ) OR (
+			      -- The 1:1's other half: the GUEST dropped without saying so. A 1:1
+			      -- is over when either side is, and a guest who comes back inside
+			      -- the grace period clears this the same way a host does.
+			      `+adhocDirectSQL("c")+` AND NOT `+adhocConferenceSQL("c")+`
+			      AND EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role <> 'HOST'
+			          AND p.joined_at IS NOT NULL
+			          AND p.left_at <= now() - $1::interval)
+			  ))
 			ORDER BY c.id
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED`, grace, limit)

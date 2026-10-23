@@ -165,6 +165,8 @@
     "leave": "Verlassen",
     "conferenceTitle": "Konferenzanruf",
     "addedYou": "{{name}} hat Sie zu einem Konferenzanruf hinzugefügt",
+    "callTitle": "Anruf",
+    "callingYou": "{{name}} ruft dich an",
     "ariaLabelCall": "Eingehender Anruf: {{title}}",
     "decline": "Ablehnen",
     "declineFailed": "Der Anruf konnte nicht abgelehnt werden. Bitte versuche es erneut.",

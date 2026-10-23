@@ -165,6 +165,8 @@
     "leave": "Sair",
     "conferenceTitle": "Chamada em conferência",
     "addedYou": "{{name}} adicionou você a uma chamada em conferência",
+    "callTitle": "Chamada",
+    "callingYou": "{{name}} está ligando para você",
     "ariaLabelCall": "Chamada recebida: {{title}}",
     "decline": "Recusar",
     "declineFailed": "Não foi possível recusar a chamada. Tente novamente.",

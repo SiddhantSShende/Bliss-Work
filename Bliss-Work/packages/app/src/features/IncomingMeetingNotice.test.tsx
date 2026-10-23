@@ -88,6 +88,37 @@ describe("IncomingMeetingNotice", () => {
     off();
   });
 
+  it("Accept before the call row has loaded does NOT guess video — the room reads the type off the row", async () => {
+    // Never resolves: the card is up, the roster fetch is still in flight.
+    api.call.mockReturnValue(new Promise(() => {}));
+    renderNotice();
+    const joins: Array<{ callId: string; media?: string }> = [];
+    const off = onMeetingJoinRequest((callId, media) => joins.push({ callId, media }));
+
+    act(() => announceIncomingMeeting(CALL, "Conference call", { actorName: "Ada" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Accept" }));
+
+    expect(joins).toEqual([{ callId: CALL, media: undefined }]);
+    off();
+  });
+
+  it("Accept on an ad-hoc VIDEO call joins as video — unchanged", async () => {
+    api.call.mockResolvedValue(callRow({ kind: "DIRECT", media: "video" }));
+    renderNotice();
+    const joins: Array<{ callId: string; media?: string }> = [];
+    const off = onMeetingJoinRequest((callId, media) => joins.push({ callId, media }));
+
+    act(() => announceIncomingMeeting(CALL, "Conference call", {}));
+    // Let the roster land so the card knows the type.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Accept" }));
+
+    expect(joins).toEqual([{ callId: CALL, media: "video" }]);
+    off();
+  });
+
   it("joining through the Electron popup's own action callback clears the card (so the ring effect's cleanup fires)", async () => {
     api.call.mockResolvedValue(callRow());
     let invitePopupAction: ((callId: string, media: "video" | "voice") => void) | undefined;

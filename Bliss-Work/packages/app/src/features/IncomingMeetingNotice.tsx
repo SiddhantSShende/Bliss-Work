@@ -28,6 +28,7 @@ import { Phone, Video, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Logo } from "@taskboard/ui";
+import { isConferenceSize } from "@taskboard/shared";
 import {
   type AdhocIncoming,
   onIncomingMeetingAnnounced,
@@ -217,13 +218,19 @@ export function IncomingMeetingNotice() {
   const { nameOf } = useUserLabels();
   const host = adhoc ? undefined : call?.participants.find((p) => p.role === "HOST");
   const organizer = host ? nameOf(host.userId, host.username) : "";
-  // "X added you to a conference call" when the server named X, else just what it is.
+  // An ad-hoc ring is a plain call until its roster passes two seats. The roster
+  // fetched above is the authority once it lands; the seat count the ring itself
+  // carried covers the moment before that, so the wording never flips.
+  const seats = call?.participants.length || incoming?.adhoc?.participantCount;
+  const conference = seats !== undefined && isConferenceSize(seats);
+  // "X is calling you" for a 1:1, "X added you to a conference call" for a
+  // conference, when the server named X; else just what it is.
   const heading = !incoming
     ? ""
     : adhoc
       ? incoming.adhoc?.actorName
-        ? t("incomingNotice.addedYou", { name: incoming.adhoc.actorName })
-        : t("incomingNotice.conferenceTitle")
+        ? t(conference ? "incomingNotice.addedYou" : "incomingNotice.callingYou", { name: incoming.adhoc.actorName })
+        : t(conference ? "incomingNotice.conferenceTitle" : "incomingNotice.callTitle")
       : incoming.title || t("incomingNotice.untitledMeeting");
 
   // Electron: hand off to the always-on-top popup window instead of
@@ -247,7 +254,7 @@ export function IncomingMeetingNotice() {
   if (!incoming || config.showMeetingInvitePopup) return null;
 
   const dismiss = () => setIncoming(null);
-  const join = (media: "video" | "voice") => {
+  const join = (media?: "video" | "voice") => {
     requestMeetingJoin(incoming.callId, media);
     dismiss();
   };
@@ -264,9 +271,11 @@ export function IncomingMeetingNotice() {
   // or rejects it, never picks voice vs. video themselves (that would risk
   // silently turning a video call into a voice one, or vice versa). `call`
   // is the same roster fetch already warmed above; it is near-instant from
-  // cache in practice, but fall back to video rather than block Accept on
-  // the request if it is somehow still in flight.
-  const acceptCall = () => join(call?.media === "audio" ? "voice" : "video");
+  // cache in practice. If it is somehow still in flight, accept WITHOUT naming
+  // a media type rather than guessing "video": CallRoom reads the type off the
+  // call row itself, whereas a guess here turned an accepted voice call into
+  // one with the camera on.
+  const acceptCall = () => join(call ? (call.media === "audio" ? "voice" : "video") : undefined);
 
   return (
     <div

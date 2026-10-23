@@ -359,6 +359,105 @@ func TestAdhocOneToOneStillEndsWhenTheHostLeaves(t *testing.T) {
 	}
 }
 
+// The reported bug: the CALLEE hanging up a 1:1 only closed their own row, so the
+// caller stayed in a call with nobody in it. Either side's hang-up must end it,
+// and a repeated hang-up must be harmless.
+func TestAdhocOneToOneEndsWhenTheGuestHangsUp(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	org := uuid.Must(uuid.NewV7()).String()
+	u := seedMany(t, s, org, 2)
+	host, guest := u[0], u[1]
+
+	call, err := s.CreateDirectCall(ctx, org, host, guest, "", "video", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	join(t, s, org, call.ID, host, guest)
+
+	_, _, ended, err := s.LeaveCall(ctx, org, guest, call.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended == nil || ended.Status != CallEnded {
+		t.Fatalf("the guest hanging up a 1:1 must end it for both sides, got %+v", ended)
+	}
+	if got, _ := s.GetCall(ctx, org, host, call.ID); got.Status != CallEnded {
+		t.Fatalf("status seen by the caller = %s, want ENDED", got.Status)
+	}
+
+	// Duplicate hang-up from the guest, and the host's own hang-up racing it:
+	// both are no-ops that must not error and must not announce a second end.
+	for _, who := range []string{guest, host} {
+		if _, _, again, err := s.LeaveCall(ctx, org, who, call.ID); err != nil || again != nil {
+			t.Fatalf("repeat leave by %s: ended=%v err=%v, want a silent no-op", who, again, err)
+		}
+	}
+}
+
+// A 1:1's guest who was only rung and never answered is not "hanging up" by
+// sending a leave; the call is still the caller's to wait on until a decline or
+// the ring timeout resolves it.
+func TestAdhocOneToOneGuestWhoNeverJoinedDoesNotEndItByLeaving(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	org := uuid.Must(uuid.NewV7()).String()
+	u := seedMany(t, s, org, 2)
+
+	call, err := s.CreateDirectCall(ctx, org, u[0], u[1], "", "video", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	join(t, s, org, call.ID, u[0])
+	if _, _, ended, err := s.LeaveCall(ctx, org, u[1], call.ID); err != nil || ended != nil {
+		t.Fatalf("leave by a never-joined guest: ended=%v err=%v, want the ring left alone", ended, err)
+	}
+}
+
+// A guest who drops without saying so (closed laptop, lost network): the SFU
+// closes their row, and the sweeper — not a leave — must close the 1:1, or the
+// caller waits in a dead call. A guest back inside the grace period keeps it.
+func TestAdhocOneToOneEndsWhenTheGuestVanishes(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	org := uuid.Must(uuid.NewV7()).String()
+	u := seedMany(t, s, org, 2)
+	host, guest := u[0], u[1]
+
+	call, err := s.CreateDirectCall(ctx, org, host, guest, "", "video", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	join(t, s, org, call.ID, host, guest)
+	if _, _, err := s.MarkLeftFromSFU(ctx, call.ID, guest, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inside the grace period: could be a reload, so nothing yet.
+	if got, err := s.ExpireHostlessCalls(ctx, HostGracePeriod, 100); err != nil || len(got) != 0 {
+		t.Fatalf("sweep inside the grace period = %+v, %v, want nothing ended", got, err)
+	}
+	// Back before it elapses: the rejoin clears the departure.
+	join(t, s, org, call.ID, guest)
+	backdateDeparture(t, s, call.ID, time.Minute)
+	if got, err := s.ExpireHostlessCalls(ctx, HostGracePeriod, 100); err != nil || len(got) != 0 {
+		t.Fatalf("sweep after the guest rejoined = %+v, %v, want nothing ended", got, err)
+	}
+
+	// Gone for good.
+	if _, _, err := s.MarkLeftFromSFU(ctx, call.ID, guest, ""); err != nil {
+		t.Fatal(err)
+	}
+	backdateDeparture(t, s, call.ID, time.Minute)
+	got, err := s.ExpireHostlessCalls(ctx, HostGracePeriod, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != call.ID || got[0].Status != CallEnded {
+		t.Fatalf("sweep = %+v, want this 1:1 ended", got)
+	}
+}
+
 func TestAdhocConferenceDecliningDoesNotEndIt(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
@@ -532,7 +631,8 @@ func TestConferenceCallAuthorization(t *testing.T) {
 func TestAdhocShouldEnd(t *testing.T) {
 	live := &callRow{orgID: "o", kind: CallDirect, status: CallLive, adhoc: true}
 	host := callerSeat{role: RoleHost}
-	guest := callerSeat{role: RoleParticipant}
+	guest := callerSeat{role: RoleParticipant, joined: true}
+	rungOnly := callerSeat{role: RoleParticipant}
 	cases := []struct {
 		name     string
 		seat     callerSeat
@@ -540,7 +640,10 @@ func TestAdhocShouldEnd(t *testing.T) {
 		wantEnds bool
 	}{
 		{"1:1, host leaves", host, 2, true},
-		{"1:1, guest leaves", guest, 2, false},
+		{"1:1, guest leaves", guest, 2, true},
+		// Only rung, never in the room: that is a decline (DeclineCall), not a hang-up.
+		{"1:1, guest who never joined leaves", rungOnly, 2, false},
+		{"1:1, not on the roster", callerSeat{}, 2, false},
 		// A conference NEVER ends synchronously from a leave, whoever it is and
 		// however many (or few) seats are left — see adhocEndsOnLeave's own doc
 		// comment for why: that question is ExpireEmptyConferences', not this

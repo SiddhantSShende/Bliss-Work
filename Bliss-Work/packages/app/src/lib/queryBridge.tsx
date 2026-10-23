@@ -16,6 +16,7 @@ import {
   type WsEventMeta,
   actionsFor,
   isAdhocCall,
+  isConferenceSize,
 } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { useActiveThread } from "./activeThread";
@@ -61,9 +62,24 @@ import { decrementUnreadCount } from "./unreadNotificationCount";
  *  same fallback CallRoom.tsx uses once you're actually in the room, so the
  *  incoming-meeting popup (announceIncomingMeeting) never shows a blank or
  *  undefined title. */
-function meetingTitle(e: { title?: string; scheduledAt?: string; kind: "DIRECT" | "CHANNEL" | "MEETING" }): string {
-  // An ad-hoc call is a call, not a meeting — see isAdhocCall.
-  if (isAdhocCall(e)) return e.title || i18n.t("calls:incomingNotice.conferenceTitle");
+function meetingTitle(e: {
+  title?: string;
+  scheduledAt?: string;
+  participantCount?: number;
+  kind: "DIRECT" | "CHANNEL" | "MEETING";
+}): string {
+  // An ad-hoc call is a call, not a meeting — see isAdhocCall. It is only a
+  // CONFERENCE once its roster says so; two seats is a plain call.
+  if (isAdhocCall(e)) {
+    return (
+      e.title ||
+      i18n.t(
+        e.participantCount !== undefined && isConferenceSize(e.participantCount)
+          ? "calls:incomingNotice.conferenceTitle"
+          : "calls:incomingNotice.callTitle",
+      )
+    );
+  }
   return (
     e.title ||
     (e.kind === "CHANNEL" ? i18n.t("meetings:view.scope.channelCall") : i18n.t("meetings:detail.kindLabel.meeting"))
@@ -227,7 +243,15 @@ export function WsEventBridge() {
             .myRingingCalls()
             .then((calls) => {
               for (const c of calls) {
-                announceIncomingMeeting(c.id, c.title || "", undefined, true);
+                // Same shape the live CallRing case above announces: an ad-hoc
+                // call is shown as a call (Accept/Decline, accepted as placed),
+                // not as a meeting card with a Video/Voice picker.
+                announceIncomingMeeting(
+                  c.id,
+                  c.title || "",
+                  isAdhocCall(c) ? { participantCount: c.participants.length || undefined } : undefined,
+                  true,
+                );
               }
             })
             .finally(() => {
@@ -381,7 +405,7 @@ function handleCallEvent(e: CallLifecycle, ctx: EventHandlerContext) {
         announceIncomingMeeting(
           e.callId,
           meetingTitle(e),
-          isAdhocCall(e) ? { actorName: e.actorName } : undefined,
+          isAdhocCall(e) ? { actorName: e.actorName, participantCount: e.participantCount } : undefined,
           true,
         );
       }

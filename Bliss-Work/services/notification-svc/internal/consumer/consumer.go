@@ -618,7 +618,7 @@ func callNotice(ev events.CallLifecycle) (kind, text string, linksCall bool) {
 		// A DIRECT call with no schedule is an ad-hoc call somebody was added to,
 		// whatever it was called on the way: a call, not a meeting invitation.
 		if ev.Kind == callKindDirect && ev.ScheduledAt == "" {
-			return events.KindCallAdded, conferenceAddedText(ev.ActorName), true
+			return events.KindCallAdded, adhocRingText(ev.ActorName, ev.ParticipantCount), true
 		}
 		return events.KindMeetingInvite, callNotificationText(ev.Title, ev.ScheduledAt), true
 	case events.TypeCallStarted:
@@ -670,6 +670,20 @@ func callEventText(what, title, scheduledAt string) string {
 // callKindDirect is messaging-svc's kind for a call between people with no
 // meeting around it (store.CallDirect).
 const callKindDirect = "DIRECT"
+
+// adhocRingText is what an ad-hoc ring says. Exactly two seats is a 1:1 — the
+// caller and you — and reads as a call; anything else is a conference somebody
+// added you to. A count of 0 is a ring from before the producer said, which can
+// not be told apart, so it keeps the wording it always had.
+func adhocRingText(actor string, participants int) string {
+	if participants != 2 {
+		return conferenceAddedText(actor)
+	}
+	if actor == "" {
+		return "You have an incoming call"
+	}
+	return actor + " is calling you"
+}
 
 func conferenceAddedText(actor string) string {
 	if actor == "" {

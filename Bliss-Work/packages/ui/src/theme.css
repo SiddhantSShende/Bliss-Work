@@ -499,8 +499,8 @@
    Call/meeting screens used to force a fixed cyan/magenta "meeting theme"
    here, overriding every colour token regardless of the workspace's actual
    light/dark/family/custom theme choice. Removed: these screens now render
-   with the same ambient tokens (--color-bg/-surface/-accent/-brand-*/
-   --glass-*, etc.) as the rest of the app, including `.glass` panels, so a
+   with the same ambient tokens (the --color-* and --glass-* custom
+   properties, etc.) as the rest of the app, including `.glass` panels, so a
    theme change is reflected on a call exactly like everywhere else — see
    CallRoom.tsx/CallWindow.tsx/JoinCallView.tsx/CallRoomLazy.tsx, which no
    longer apply a `meeting-theme` class. */

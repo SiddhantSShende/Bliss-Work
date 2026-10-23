@@ -45,7 +45,7 @@ import { AlertCircle, Circle, Clock, Globe, Mic, MicOff, ScreenShare, Video, Vid
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Avatar, Button, cn } from "@taskboard/ui";
-import { isAdhocCall, logger, type CallDTO } from "@taskboard/shared";
+import { isAdhocCall, isConferenceCall, logger, type CallDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
@@ -240,7 +240,15 @@ export function CallRoom({
   const [preJoin, setPreJoin] = useState(() => !autoJoin && !adhoc);
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [previewMicOn, setPreviewMicOn] = useState(true);
-  const [previewCamOn, setPreviewCamOn] = useState(true);
+  // The call's type is fixed on its row when it is placed, so it is the one
+  // source of truth for whether the camera starts on — not a lobby default, and
+  // not whichever entry point happened to carry an `autoJoin` along. Entry
+  // points that cannot carry one (the Electron meeting window and the
+  // /call/:id tab are opened by id alone, as is a reload) reach this room with
+  // `autoJoin` unset and, for an ad-hoc call, no lobby either, so a `true`
+  // default here is what used to switch the camera on in a voice call.
+  const voiceOnly = initialCall.media === "audio";
+  const [previewCamOn, setPreviewCamOn] = useState(!voiceOnly);
   /** Why the preview has no stream: a denied permission vs. anything else
    *  (no device, already in use). Null while it hasn't failed (or hasn't
    *  been tried yet). */
@@ -344,7 +352,7 @@ export function CallRoom({
     (call.kind === "CHANNEL"
       ? t("room.defaultTitleChannel")
       : adhoc
-        ? t("room.defaultTitleConference")
+        ? t(isConferenceCall(call) ? "room.defaultTitleConference" : "room.defaultTitleCall")
         : t("room.defaultTitleMeeting"));
   // The MEETING's own start time, not this client's own connectedAt — every
   // participant's timer must read the same number regardless of when THEY
@@ -368,14 +376,17 @@ export function CallRoom({
     let cancelled = false;
     setPreviewError(null);
     navigator.mediaDevices
-      .getUserMedia({ audio: true, video: CAMERA_PREVIEW_CONSTRAINTS })
+      // A voice call's lobby opens the microphone only. The camera device is
+      // not touched until the person turns it on (togglePreviewCam below), so a
+      // disabled-but-open camera never sits behind a "camera off" button.
+      .getUserMedia({ audio: true, video: voiceOnly ? false : CAMERA_PREVIEW_CONSTRAINTS })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         setPreviewStream(stream);
-        setPreviewCamOn(true);
+        setPreviewCamOn(!voiceOnly);
         setPreviewMicOn(true);
         if (previewVideoRef.current) previewVideoRef.current.srcObject = stream;
       })
@@ -399,7 +410,7 @@ export function CallRoom({
         return null;
       });
     };
-  }, [preJoin, endedBeforeJoin, previewAttempt, call.id]);
+  }, [preJoin, endedBeforeJoin, previewAttempt, call.id, voiceOnly]);
 
   useEffect(() => {
     if (previewVideoRef.current && previewStream) {
@@ -414,7 +425,55 @@ export function CallRoom({
     setPreviewMicOn((on) => !on);
   };
 
+  // The stream the lobby currently owns, readable from the async camera request
+  // below to tell whether the lobby it was made for is still the one on screen.
+  const previewStreamRef = useRef<MediaStream | null>(null);
+  previewStreamRef.current = previewStream;
+  const previewCamPendingRef = useRef(false);
+
+  /** A voice call's lobby has no camera to enable, so turning it on acquires one
+   *  (the only point a permission prompt can appear) and swaps it into a new
+   *  stream; the srcObject effect above rebinds the <video>. */
+  const acquirePreviewCam = async () => {
+    const base = previewStreamRef.current;
+    // Ignores a second click while the first request (and its prompt) is open.
+    if (!base || previewCamPendingRef.current || !navigator.mediaDevices?.getUserMedia) return;
+    previewCamPendingRef.current = true;
+    try {
+      const cam = await navigator.mediaDevices.getUserMedia({ video: CAMERA_PREVIEW_CONSTRAINTS });
+      // The lobby closed (joined, left, retried) while the prompt was open:
+      // nothing owns this camera any more, so release it straight away.
+      if (previewStreamRef.current !== base) {
+        cam.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      setPreviewStream(new MediaStream([...base.getAudioTracks(), ...cam.getVideoTracks()]));
+      setPreviewCamOn(true);
+    } catch (e) {
+      const denied = isGetUserMediaDenied(e);
+      toast(t(denied ? "notify.cameraBlocked" : "notify.cameraUnavailable"), {
+        description: t(denied ? "notify.cameraBlockedHint" : "notify.cameraUnavailableHint"),
+      });
+    } finally {
+      previewCamPendingRef.current = false;
+    }
+  };
+
   const togglePreviewCam = () => {
+    if (voiceOnly) {
+      if (!previewCamOn) {
+        void acquirePreviewCam();
+        return;
+      }
+      // Off means released, not merely hidden: stop the camera track and keep
+      // only the microphone in the stream.
+      if (previewStream) {
+        previewStream.getVideoTracks().forEach((track) => track.stop());
+        setPreviewStream(new MediaStream(previewStream.getAudioTracks()));
+      }
+      setPreviewCamOn(false);
+      return;
+    }
     previewStream?.getVideoTracks().forEach((track) => {
       track.enabled = !previewCamOn;
     });
@@ -428,7 +487,7 @@ export function CallRoom({
   // A genuine multi-party conference (not just a still-1:1 ad-hoc ring): the
   // one case where leaving no longer ends the call for everyone by itself (see
   // messaging-svc's adhocEndsOnLeave) and the host needs an explicit way to.
-  const conference = adhoc && call.participants.length > 2;
+  const conference = isConferenceCall(call);
 
   // The other person on a fresh ad-hoc 1:1, for the "Calling {name}…" state
   // below — there is no roster-wide "organiser" wording for this case, just

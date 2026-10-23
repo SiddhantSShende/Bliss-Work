@@ -48,7 +48,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { isAdhocCall } from "@taskboard/shared";
+import { isAdhocCall, isConferenceCall } from "@taskboard/shared";
 import { Button, EmptyState } from "@taskboard/ui";
 import { useConnectEventBridge, useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
@@ -91,6 +91,12 @@ export function CallWindow() {
   // meeting route. Kept per-tab rather than in the URL alone so it survives the
   // user browsing the rest of BlissWork with the meeting still running.
   const openedByApp = params.get(OPENED_BY_APP_PARAM) === "1";
+  // A Voice choice made where the window was opened (the Electron incoming-call
+  // popup cannot hand over anything but a call id and this route). Only "voice"
+  // is acted on: it can only ever turn the camera OFF. "video" is what the call
+  // row already says for a video call, and CallRoom reads that itself — so with
+  // no param, the persisted media type stays authoritative.
+  const explicitVoice = params.get("media") === "voice";
   useEffect(() => {
     if (openedByApp && callId) rememberMeetingTab(callId);
   }, [openedByApp, callId]);
@@ -123,7 +129,11 @@ export function CallWindow() {
     if (!call) return;
     const previous = document.title;
     document.title = t("window.tabTitle", {
-      title: call.title || (isAdhocCall(call) ? t("incomingNotice.conferenceTitle") : t("window.untitledMeeting")),
+      title:
+        call.title ||
+        (isAdhocCall(call)
+          ? t(isConferenceCall(call) ? "incomingNotice.conferenceTitle" : "incomingNotice.callTitle")
+          : t("window.untitledMeeting")),
       brand: "BlissWork",
     });
     return () => {
@@ -194,7 +204,7 @@ export function CallWindow() {
   logger.debug("[CALL WINDOW] Rendering CallRoom directly");
   return (
     <MeetingSessionContext.Provider value={null}>
-      <CallRoom call={call} onClose={close} />
+      <CallRoom call={call} onClose={close} autoJoin={explicitVoice ? "voice" : undefined} />
     </MeetingSessionContext.Provider>
   );
 }

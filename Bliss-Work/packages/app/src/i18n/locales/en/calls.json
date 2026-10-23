@@ -165,6 +165,8 @@
     "leave": "Leave",
     "conferenceTitle": "Conference call",
     "addedYou": "{{name}} added you to a conference call",
+    "callTitle": "Call",
+    "callingYou": "{{name}} is calling you",
     "ariaLabelCall": "Incoming call: {{title}}",
     "decline": "Decline",
     "declineFailed": "Couldn't decline the call. Please try again.",

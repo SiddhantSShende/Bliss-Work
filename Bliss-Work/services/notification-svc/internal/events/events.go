@@ -192,8 +192,12 @@ type CallLifecycle struct {
 	ScheduledAt string `json:"scheduledAt"`
 	ActorID     string `json:"actorId"`
 	// ActorName is the actor's display name, set by messaging-svc on call.ring.
-	ActorName string   `json:"actorName"`
-	Members   []string `json:"members"`
+	ActorName string `json:"actorName"`
+	// ParticipantCount is the call's roster size, set by messaging-svc on
+	// call.ring. 0 means the producer did not say (an event from before it
+	// existed), not an empty call.
+	ParticipantCount int      `json:"participantCount"`
+	Members          []string `json:"members"`
 	// Status is the call's status when the event was emitted: LIVE on a start,
 	// CANCELLED on the call.ended that withdraws a meeting that never happened
 	// (as opposed to ENDED, a meeting that did).

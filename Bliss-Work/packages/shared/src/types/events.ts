@@ -966,6 +966,10 @@ const callFields = {
   /** The actor's display name, on call.ring only — what "X added you to a conference
    *  call" is written from. */
   actorName: z.string().optional(),
+  /** How many seats the call's roster held, on call.ring only: the server's own
+   *  count, so a ring can be worded as a 1:1 or a conference without a roster
+   *  fetch. Absent from an older server, which a client must read as unknown. */
+  participantCount: z.number().int().positive().optional(),
   /** What is being shared, on the screen-share events only. */
   shareSource: CallShareSource.optional(),
   /** Who should RECEIVE this. Usually the roster — and it may span ORGS for a

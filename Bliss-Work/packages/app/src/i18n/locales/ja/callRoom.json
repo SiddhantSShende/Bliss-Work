@@ -84,6 +84,7 @@
     "defaultTitleChannel": "チャンネル通話",
     "defaultTitleMeeting": "ミーティング",
     "defaultTitleConference": "会議通話",
+    "defaultTitleCall": "通話",
     "youFallbackName": "自分",
     "addPeopleDefaultTitle": "メンバーを追加",
     "channelAlreadyInvited": "チャンネルのメンバー全員がすでに招待されています",

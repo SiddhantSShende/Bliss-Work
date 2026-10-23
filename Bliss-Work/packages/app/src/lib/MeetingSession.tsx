@@ -101,11 +101,13 @@ export function announceIncomingMeeting(
   );
 }
 
-/** Present when the announced call is an ad-hoc call (a conference somebody was
- *  added to), which is worded as a call and not as a meeting. `actorName` is who
- *  added them, when the server said. */
+/** Present when the announced call is an ad-hoc call, which is worded as a call and
+ *  not as a meeting. `actorName` is who rang or added them, when the server said;
+ *  `participantCount` is the roster's seat count, which is what tells a 1:1 from a
+ *  conference (isConferenceSize) — absent when the source did not know it. */
 export interface AdhocIncoming {
   actorName?: string;
+  participantCount?: number;
 }
 
 export function onIncomingMeetingAnnounced(
@@ -117,7 +119,13 @@ export function onIncomingMeetingAnnounced(
     if (typeof detail?.callId !== "string" || !detail.callId) return;
     const adhoc =
       detail.adhoc && typeof detail.adhoc === "object"
-        ? { actorName: typeof (detail.adhoc as AdhocIncoming).actorName === "string" ? (detail.adhoc as AdhocIncoming).actorName : undefined }
+        ? {
+            actorName: typeof (detail.adhoc as AdhocIncoming).actorName === "string" ? (detail.adhoc as AdhocIncoming).actorName : undefined,
+            participantCount:
+              typeof (detail.adhoc as AdhocIncoming).participantCount === "number"
+                ? (detail.adhoc as AdhocIncoming).participantCount
+                : undefined,
+          }
         : undefined;
     listener(detail.callId, typeof detail.title === "string" ? detail.title : "", adhoc, detail.ringing === true);
   };
@@ -249,7 +257,7 @@ export function MeetingSessionProvider({ children }: { children: ReactNode }) {
       // that platform; there is no overlay to show, minimise or resume here
       // because this window never renders the room at all.
       if (config.openMeetingWindow) {
-        config.openMeetingWindow(next.id);
+        config.openMeetingWindow(next.id, media);
         return;
       }
       onExitRef.current = onExit ?? null;

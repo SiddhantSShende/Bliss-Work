@@ -1277,9 +1277,11 @@ ipcMain.on("meeting-invite:ready", (e, callId: unknown) => {
 // cross this channel, same trust level as sticky:pin-chat/task:pin.
 ipcMain.on("meeting-window:open", (_e, payload: unknown) => {
   if (!payload || typeof payload !== "object") return;
-  const { callId } = payload as Record<string, unknown>;
+  const { callId, media } = payload as Record<string, unknown>;
   if (typeof callId !== "string" || !callId) return;
-  meetingWindows.open(callId);
+  // Anything but the two known values is "no explicit choice", not an error:
+  // an older renderer sends only { callId }.
+  meetingWindows.open(callId, media === "voice" || media === "video" ? media : undefined);
 });
 
 // Forward a meeting window's own live status to the main window's status

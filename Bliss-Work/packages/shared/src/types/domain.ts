@@ -1526,6 +1526,23 @@ export type CallStatus = z.infer<typeof CallStatus>;
 export const isAdhocCall = (c: { kind: CallKind; scheduledAt?: string | null }): boolean =>
   c.kind === "DIRECT" && !c.scheduledAt;
 
+/** Seats an ad-hoc call may hold and still be a 1:1: the caller and one other. */
+export const ONE_TO_ONE_CALL_SEATS = 2;
+
+/** Whether a roster of this many seats is a conference. Mirrors messaging-svc's
+ *  adhocConferenceSQL, which counts every seat the call has ever had. */
+export const isConferenceSize = (seats: number): boolean => seats > ONE_TO_ONE_CALL_SEATS;
+
+/** A conference call: an ad-hoc call whose roster holds more than two seats. The
+ *  roster is the one authority — not the title, not whether a room component
+ *  happens to be mounted, and not the media type — so a two-person voice call and
+ *  a two-person video call are both 1:1, and every surface agrees which is which. */
+export const isConferenceCall = (c: {
+  kind: CallKind;
+  scheduledAt?: string | null;
+  participants: readonly unknown[];
+}): boolean => isAdhocCall(c) && isConferenceSize(c.participants.length);
+
 /** The most people one ad-hoc call seats at once, the caller included. Mirrors
  *  messaging-svc store.MaxAdhocCallParticipants, which is what enforces it. */
 export const MAX_ADHOC_CALL_PARTICIPANTS = 20;

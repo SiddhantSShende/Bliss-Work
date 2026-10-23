@@ -556,6 +556,12 @@ type CallLifecycle struct {
 	// "X added you to a conference call" be written without every consumer
 	// resolving a user.
 	ActorName string `json:"actorName,omitempty"`
+	// ParticipantCount is how many seats the call's roster holds, on call.ring
+	// only. It is what tells a 1:1 ("X is calling you") from a conference ("X
+	// added you to a conference call") without every consumer fetching the
+	// roster: the same count the server's own leave rule keys off. Absent on an
+	// event from before it existed, which a consumer must read as "unknown".
+	ParticipantCount int `json:"participantCount,omitempty"`
 	// ShareSource is SCREEN, WINDOW or TAB, on the screen-share events only.
 	ShareSource string `json:"shareSource,omitempty"`
 	// Members is who should RECEIVE this, which is usually but not always the

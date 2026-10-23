@@ -600,3 +600,234 @@ describe("CallRoom — the caller waiting on a fresh ad-hoc ring", () => {
     expect(screen.queryByText(/Calling jordan/)).toBeNull();
   });
 });
+
+describe("CallRoom — the camera follows the call's own media, never a default", () => {
+  const ADHOC_VOICE: CallDTO = { ...ADHOC_CALL, media: "audio" };
+  const ADHOC_VIDEO: CallDTO = { ...ADHOC_CALL, media: "video" };
+  const lastRoom = () => h.useCallRoomMock.mock.results.at(-1)!.value as ReturnType<typeof room>;
+
+  // The Electron meeting window, the /call/:id tab and a reload all open a room
+  // by id alone, so none of them can carry `autoJoin`.
+  it("an ad-hoc VOICE call opened with no autoJoin connects mic-only: the camera is never toggled on", async () => {
+    renderWithoutAutoJoin(ADHOC_VOICE);
+
+    await waitFor(() => expect(lastRoom().toggleMic).toHaveBeenCalledTimes(1));
+    expect(lastRoom().toggleCam).not.toHaveBeenCalled();
+  });
+
+  it("an ad-hoc VIDEO call opened with no autoJoin still turns the camera on — video calls are unchanged", async () => {
+    renderWithoutAutoJoin(ADHOC_VIDEO);
+
+    await waitFor(() => expect(lastRoom().toggleCam).toHaveBeenCalledTimes(1));
+    expect(lastRoom().toggleMic).toHaveBeenCalledTimes(1);
+  });
+
+  it("a voice call stays camera-off across a reconnect and a later re-render", async () => {
+    const view = renderWithoutAutoJoin(ADHOC_VOICE);
+    await waitFor(() => expect(lastRoom().toggleMic).toHaveBeenCalled());
+    const first = lastRoom();
+
+    // The socket drops and comes back: status leaves "connected" and returns.
+    for (const status of ["reconnecting", "connected"] as RoomStatus[]) {
+      h.useCallRoomMock.mockReturnValue({ ...first, status });
+      view.rerender(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <CallRoom call={ADHOC_VOICE} onClose={() => {}} />
+        </QueryClientProvider>,
+      );
+    }
+
+    expect(first.toggleCam).not.toHaveBeenCalled();
+    expect(first.toggleMic).toHaveBeenCalledTimes(1);
+  });
+
+  it("an explicit autoJoin=video on a voice-row call is a deliberate choice and is honoured", async () => {
+    h.useCallRoomMock.mockReturnValue(room([]));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CallRoom call={ADHOC_VOICE} onClose={() => {}} autoJoin="video" />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(lastRoom().toggleCam).toHaveBeenCalledTimes(1));
+  });
+
+  it("an explicit autoJoin=voice on a VIDEO call keeps the camera off", async () => {
+    h.useCallRoomMock.mockReturnValue(room([]));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CallRoom call={ADHOC_VIDEO} onClose={() => {}} autoJoin="voice" />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(lastRoom().toggleMic).toHaveBeenCalledTimes(1));
+    expect(lastRoom().toggleCam).not.toHaveBeenCalled();
+  });
+
+  it("the lobby of an audio meeting shows the camera OFF, and joining from it does not publish one", async () => {
+    const AUDIO_MEETING: CallDTO = { ...CALL, media: "audio" };
+    renderWithoutAutoJoin(AUDIO_MEETING);
+
+    // The control offers to turn it ON — i.e. it currently reads off.
+    expect(screen.getByRole("button", { name: "Turn camera on" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Join meeting" }));
+
+    await waitFor(() => expect(lastRoom().toggleMic).toHaveBeenCalled());
+    expect(lastRoom().toggleCam).not.toHaveBeenCalled();
+  });
+
+  it("the lobby of a video meeting still defaults the camera ON — unchanged", async () => {
+    renderWithoutAutoJoin(CALL);
+
+    expect(screen.getByRole("button", { name: "Turn camera off" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Join meeting" }));
+
+    await waitFor(() => expect(lastRoom().toggleCam).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("CallRoom — a voice call's lobby acquires the camera only on an explicit action", () => {
+  const AUDIO_MEETING: CallDTO = { ...CALL, media: "audio" };
+  const lastRoom = () => h.useCallRoomMock.mock.results.at(-1)!.value as ReturnType<typeof room>;
+  const original = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+
+  function fakeStream(kind: "audio" | "video") {
+    const track = { kind, enabled: true, stop: vi.fn() };
+    return {
+      track,
+      stream: {
+        getTracks: () => [track],
+        getAudioTracks: () => (kind === "audio" ? [track] : []),
+        getVideoTracks: () => (kind === "video" ? [track] : []),
+      } as unknown as MediaStream,
+    };
+  }
+
+  /** getUserMedia fake: audio-only requests get a mic, video requests a camera
+   *  (resolved by hand so a test can leave the prompt open). */
+  function stubDevices() {
+    const mic = fakeStream("audio");
+    const cams: Array<ReturnType<typeof fakeStream>> = [];
+    const pending: Array<(s: MediaStream) => void> = [];
+    const gum = vi.fn((c: MediaStreamConstraints) =>
+      c.video
+        ? new Promise<MediaStream>((resolve) =>
+            pending.push((s) => resolve(s)),
+          )
+        : Promise.resolve(mic.stream),
+    );
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: gum } });
+    const grantCamera = () => {
+      const cam = fakeStream("video");
+      cams.push(cam);
+      pending.shift()?.(cam.stream);
+      return cam;
+    };
+    return { gum, mic, cams, grantCamera };
+  }
+
+  beforeEach(() => {
+    // MediaStream is absent in jsdom; the lobby builds a new one around the tracks.
+    (globalThis as unknown as { MediaStream: unknown }).MediaStream = class {
+      private tracks: Array<{ kind: string }>;
+      constructor(tracks: Array<{ kind: string }> = []) {
+        this.tracks = tracks;
+      }
+      getTracks() {
+        return this.tracks;
+      }
+      getAudioTracks() {
+        return this.tracks.filter((t) => t.kind === "audio");
+      }
+      getVideoTracks() {
+        return this.tracks.filter((t) => t.kind === "video");
+      }
+    };
+  });
+  afterEach(() => {
+    if (original) Object.defineProperty(navigator, "mediaDevices", original);
+    else delete (navigator as unknown as Record<string, unknown>).mediaDevices;
+  });
+
+  it("opens the lobby with the microphone only — no camera request at all", async () => {
+    const dev = stubDevices();
+    renderWithoutAutoJoin(AUDIO_MEETING);
+
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+    expect(dev.gum.mock.calls[0]![0]).toMatchObject({ audio: true, video: false });
+  });
+
+  it("a video meeting's lobby still asks for the camera up front — unchanged", async () => {
+    const dev = stubDevices();
+    renderWithoutAutoJoin(CALL);
+
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+    expect(dev.gum.mock.calls[0]![0].video).toBeTruthy();
+  });
+
+  it("turning the camera on acquires it exactly once, even if clicked again while the prompt is open", async () => {
+    const dev = stubDevices();
+    renderWithoutAutoJoin(AUDIO_MEETING);
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+
+    const on = screen.getByRole("button", { name: "Turn camera on" });
+    await userEvent.click(on);
+    await userEvent.click(on);
+    expect(dev.gum).toHaveBeenCalledTimes(2); // mic + ONE camera request
+
+    dev.grantCamera();
+    expect(await screen.findByRole("button", { name: "Turn camera off" })).toBeInTheDocument();
+    expect(dev.gum).toHaveBeenCalledTimes(2);
+  });
+
+  it("turning the camera off releases the device, not just hides it", async () => {
+    const dev = stubDevices();
+    renderWithoutAutoJoin(AUDIO_MEETING);
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Turn camera on" }));
+    const cam = dev.grantCamera();
+    await userEvent.click(await screen.findByRole("button", { name: "Turn camera off" }));
+
+    expect(cam.track.stop).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Turn camera on" })).toBeInTheDocument();
+    expect(dev.mic.track.stop).not.toHaveBeenCalled();
+  });
+
+  it("a refused camera leaves the lobby camera-off and the microphone untouched", async () => {
+    const dev = stubDevices();
+    dev.gum.mockImplementation((c: MediaStreamConstraints) =>
+      c.video ? Promise.reject(new Error("nope")) : Promise.resolve(dev.mic.stream),
+    );
+    renderWithoutAutoJoin(AUDIO_MEETING);
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Turn camera on" }));
+
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Turn camera on" })).toBeInTheDocument();
+    expect(dev.mic.track.stop).not.toHaveBeenCalled();
+  });
+
+  it("a camera that is granted after the lobby closed is released immediately", async () => {
+    const dev = stubDevices();
+    renderWithoutAutoJoin(AUDIO_MEETING);
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Turn camera on" }));
+    await userEvent.click(screen.getByRole("button", { name: "Join meeting" }));
+
+    const cam = dev.grantCamera();
+    await waitFor(() => expect(cam.track.stop).toHaveBeenCalled());
+    expect(lastRoom().toggleCam).not.toHaveBeenCalled();
+  });
+
+  it("explicitly turned on in the lobby, the camera is published on join", async () => {
+    const dev = stubDevices();
+    renderWithoutAutoJoin(AUDIO_MEETING);
+    await waitFor(() => expect(dev.gum).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Turn camera on" }));
+    dev.grantCamera();
+    await screen.findByRole("button", { name: "Turn camera off" });
+    await userEvent.click(screen.getByRole("button", { name: "Join meeting" }));
+
+    await waitFor(() => expect(lastRoom().toggleCam).toHaveBeenCalledTimes(1));
+  });
+});

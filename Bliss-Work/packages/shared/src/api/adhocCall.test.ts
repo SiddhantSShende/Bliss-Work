@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client";
-import { CallDTO, MAX_ADHOC_CALL_PARTICIPANTS, isAdhocCall } from "../types/domain";
+import { CallDTO, MAX_ADHOC_CALL_PARTICIPANTS, isAdhocCall, isConferenceCall, isConferenceSize } from "../types/domain";
 import { EventType, ServerEvent } from "../types/events";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -27,6 +27,47 @@ describe("isAdhocCall", () => {
     expect(isAdhocCall({ kind: "DIRECT", scheduledAt: "2031-03-14T09:30:00.000Z" })).toBe(false);
     expect(isAdhocCall({ kind: "MEETING" })).toBe(false);
     expect(isAdhocCall({ kind: "CHANNEL" })).toBe(false);
+  });
+});
+
+describe("isConferenceCall", () => {
+  const seats = (n: number) => Array.from({ length: n }, (_, i) => ({ userId: String(i) }));
+
+  it("is an ad-hoc call whose roster holds more than two seats", () => {
+    expect(isConferenceCall({ kind: "DIRECT", participants: seats(3) })).toBe(true);
+    expect(isConferenceCall({ kind: "DIRECT", participants: seats(20) })).toBe(true);
+  });
+
+  it("is a 1:1 at two seats, however it was placed", () => {
+    expect(isConferenceCall({ kind: "DIRECT", participants: seats(2) })).toBe(false);
+    expect(isConferenceCall({ kind: "DIRECT", participants: seats(1) })).toBe(false);
+    expect(isConferenceCall({ kind: "DIRECT", participants: [] })).toBe(false);
+  });
+
+  it("is never a meeting, a channel call, or a scheduled direct call", () => {
+    expect(isConferenceCall({ kind: "MEETING", participants: seats(5) })).toBe(false);
+    expect(isConferenceCall({ kind: "CHANNEL", participants: seats(5) })).toBe(false);
+    expect(isConferenceCall({ kind: "DIRECT", scheduledAt: "2031-03-14T09:30:00.000Z", participants: seats(5) })).toBe(false);
+  });
+
+  it("agrees with the bare seat-count rule the ring event is read with", () => {
+    expect(isConferenceSize(2)).toBe(false);
+    expect(isConferenceSize(3)).toBe(true);
+  });
+});
+
+describe("the call.ring event", () => {
+  it("carries the roster's seat count through the schema", () => {
+    const parsed = ServerEvent.parse({
+      type: EventType.CallRing,
+      eventId: "55555555-5555-4555-8555-555555555555",
+      occurredAt: "2026-10-23T10:00:00.000Z",
+      orgId: A,
+      callId: CALL,
+      kind: "DIRECT",
+      participantCount: 2,
+    });
+    expect((parsed as { participantCount?: number }).participantCount).toBe(2);
   });
 });
 

@@ -78,14 +78,16 @@ export class MeetingWindowManager {
   /** Open a meeting's own window, or focus it if it is already open —
    *  idempotent for the same reason ChatStickyManager.pin() is: joining the
    *  same meeting twice must focus the window already in it, never spawn a
-   *  second one. */
-  open(callId: string): void {
+   *  second one. `media` is the opener's explicit Voice/Video choice, if any;
+   *  it only matters when the window is created — a window already open is
+   *  just focused and keeps whatever it joined with. */
+  open(callId: string, media?: "video" | "voice"): void {
     const existing = this.windows.get(callId);
     if (existing && !existing.isDestroyed()) {
       existing.focus();
       return;
     }
-    const win = this.createWindow(callId);
+    const win = this.createWindow(callId, media);
     this.windows.set(callId, win);
     this.wireGracefulClose(win);
     this.wireCrashRecovery(win, callId);
@@ -167,7 +169,7 @@ export class MeetingWindowManager {
     });
   }
 
-  private createWindow(callId: string): BrowserWindow {
+  private createWindow(callId: string, media?: "video" | "voice"): BrowserWindow {
     // Sized off the CURRENT display's own available space — never a fixed
     // literal. This used to open at a hardcoded 1180×800 regardless of the
     // user's actual screen, which could exceed a small/constrained display's
@@ -207,7 +209,7 @@ export class MeetingWindowManager {
     // race against on first paint; renderer/main.tsx seeds location.hash from
     // it, imperatively, before the app ever renders — the same technique
     // onMeetingDeepLink already uses for an inbound deep link.
-    const query = `?w=meeting&callId=${encodeURIComponent(callId)}`;
+    const query = `?w=meeting&callId=${encodeURIComponent(callId)}${media ? `&media=${media}` : ""}`;
     if (DEV_URL) void win.loadURL(`${DEV_URL}${query}`);
     else void win.loadFile(join(rendererDir, "index.html"), { search: query });
 

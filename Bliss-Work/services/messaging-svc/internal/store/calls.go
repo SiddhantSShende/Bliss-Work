@@ -1221,6 +1221,11 @@ type callerSeat struct {
 	// is what lets the steady-state waiting poll skip its UPDATE entirely and
 	// stay a read-only transaction.
 	waiting bool
+	// joined is whether they have ever been in the call's room (joined_at is
+	// set). It separates someone who WALKS OUT of a 1:1 from someone who was
+	// only ever rung: the first ends it (adhocShouldEnd), the second is a
+	// decline and goes through DeclineCall.
+	joined bool
 }
 
 // getCallAndSeatTx reads the call and the caller's place in it together.
@@ -1251,13 +1256,14 @@ func getCallAndSeatTx(
 	err := tx.QueryRow(ctx, `
 		SELECT c.id, c.org_id, c.kind, `+effectiveStatusSQL("c")+`, c.channel_id,
 		       `+lapsedSQL("c")+`, `+adhocDirectSQL("c")+`,
-		       COALESCE(p.role, ''), p.waiting_since IS NOT NULL
+		       COALESCE(p.role, ''), p.waiting_since IS NOT NULL,
+		       COALESCE(p.joined_at IS NOT NULL, false)
 		FROM calls c
 		LEFT JOIN call_participants p
 		       ON p.call_id = c.id AND p.user_id = $2
 		WHERE c.id = $1`, callID, userID).
 		Scan(&c.id, &c.orgID, &c.kind, &c.status, &c.channelID, &c.lapsed, &c.adhoc,
-			&seat.role, &seat.waiting)
+			&seat.role, &seat.waiting, &seat.joined)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, seat, ErrForbidden
 	}
@@ -2182,6 +2188,16 @@ func (s *Store) EmitCallLifecycle(ctx context.Context, c *CallDTO, n CallNotice)
 			evt.ActorName = display
 			if evt.ActorName == "" {
 				evt.ActorName = uname
+			}
+		}
+		if n.Type == events.TypeCallRing {
+			// The roster as it stands NOW, in this transaction: a ring is how a
+			// 1:1 is told from a conference on the other end, so it carries the
+			// seat count rather than leaving each client to guess.
+			if err := tx.QueryRow(ctx,
+				`SELECT count(*) FROM call_participants WHERE call_id = $1`, c.ID).
+				Scan(&evt.ParticipantCount); err != nil {
+				return err
 			}
 		}
 		// Keyed by call id so every event for one call lands on the same Kafka

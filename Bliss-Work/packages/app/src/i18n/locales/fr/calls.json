@@ -165,6 +165,8 @@
     "leave": "Quitter",
     "conferenceTitle": "Appel en conférence",
     "addedYou": "{{name}} vous a ajouté à un appel en conférence",
+    "callTitle": "Appel",
+    "callingYou": "{{name}} vous appelle",
     "ariaLabelCall": "Appel entrant : {{title}}",
     "decline": "Refuser",
     "declineFailed": "Impossible de refuser l’appel. Veuillez réessayer.",

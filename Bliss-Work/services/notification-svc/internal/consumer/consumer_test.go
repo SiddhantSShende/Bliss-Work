@@ -331,6 +331,21 @@ func TestCallNoticeWordsAnAdhocRingAsACallNotAMeeting(t *testing.T) {
 	}{
 		{"added to a conference", ring("DIRECT", "", "Jordan Doe"),
 			events.KindCallAdded, "Jordan Doe added you to a conference call"},
+		{"a 1:1 ring is a call, not a conference", func() events.CallLifecycle {
+			e := ring("DIRECT", "", "Jordan Doe")
+			e.ParticipantCount = 2
+			return e
+		}(), events.KindCallAdded, "Jordan Doe is calling you"},
+		{"a 1:1 ring, caller not resolvable", func() events.CallLifecycle {
+			e := ring("DIRECT", "", "")
+			e.ParticipantCount = 2
+			return e
+		}(), events.KindCallAdded, "You have an incoming call"},
+		{"three seats is a conference", func() events.CallLifecycle {
+			e := ring("DIRECT", "", "Jordan Doe")
+			e.ParticipantCount = 3
+			return e
+		}(), events.KindCallAdded, "Jordan Doe added you to a conference call"},
 		{"adder not resolvable", ring("DIRECT", "", ""),
 			events.KindCallAdded, "You were added to a conference call"},
 		{"a titled ad-hoc call is still a call", func() events.CallLifecycle {

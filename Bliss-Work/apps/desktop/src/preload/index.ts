@@ -34,7 +34,8 @@ const api = {
 
   /** Open (or focus) a meeting in its own window. See
    *  PlatformConfig.openMeetingWindow / lib/MeetingSession.tsx's `enter()`. */
-  openMeetingWindow: (callId: string) => ipcRenderer.send("meeting-window:open", { callId }),
+  openMeetingWindow: (callId: string, media?: "video" | "voice") =>
+    ipcRenderer.send("meeting-window:open", { callId, media }),
 
   /** Called from the MEETING window: push this call's live status to the
    *  main window's status pill. See PlatformConfig.pushMeetingWindowStatus. */

@@ -84,6 +84,7 @@
     "defaultTitleChannel": "Channel call",
     "defaultTitleMeeting": "Meeting",
     "defaultTitleConference": "Conference call",
+    "defaultTitleCall": "Call",
     "youFallbackName": "You",
     "addPeopleDefaultTitle": "Add people",
     "channelAlreadyInvited": "Everyone in the channel is already invited",
