@@ -2,6 +2,9 @@ package push
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -49,13 +52,20 @@ import (
 // WS_GATEWAY_INTERNAL_TOKEN, not a new system.
 //
 // ── Migration posture ────────────────────────────────────────────────────────
-// Provisioning real keys to delivery-svc / every gateway node in prod is a
-// deployment change this pass cannot make (no touching .env.prod or deploying
-// anything). So this is additive: when a process has no signing/verify keys
-// configured, it falls back to exactly Batch 2's existing shared-token +
-// header behaviour, which keeps working unchanged. When keys ARE configured,
-// the signed path is authoritative and the header becomes informational only
-// — see internal/server/push.go's handlePush for exactly how the two compose.
+// The signed path is the only default. The shared-token + header path is a
+// legacy fallback that must be switched on explicitly
+// (WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH) and is refused outright for any role that
+// has a verify key configured, so a caller cannot dodge the signature by
+// simply not sending one. See internal/server/push.go's handlePush.
+//
+// ── What a token binds (phase 2) ─────────────────────────────────────────────
+// Besides issuer, audience, signature and expiry, the verifier now requires:
+//   - bh: base64url SHA-256 of the exact request body, so a token captured for
+//     one batch cannot be attached to a different payload or recipient list;
+//   - jti: a unique id, which handlePush refuses to accept twice (ReplayGuard);
+//   - iat/exp no more than pushJWTMaxLifetime apart, so a leaked token has a
+//     short life whatever a (compromised) signer put in it;
+//   - sub equal to the role of the key that verified it.
 
 // PushJWTHeader carries the signed credential, independent of CallerHeader.
 const PushJWTHeader = "X-Internal-Push-JWT" //nolint:gosec // G101: header name, not a credential
@@ -65,10 +75,27 @@ const PushJWTHeader = "X-Internal-Push-JWT" //nolint:gosec // G101: header name,
 // replayed here, and vice versa.
 const pushJWTAudience = "ws-gateway-internal-push"
 
+// bodyHashClaim is the private claim binding a token to its request body.
+const bodyHashClaim = "bh"
+
 // pushJWTTTL is deliberately short: this token is minted fresh for every
 // outbound push (see Client.SendTo), never cached, so there is no benefit to
 // a longer window — only a larger replay-if-intercepted blast radius.
 const pushJWTTTL = 30 * time.Second
+
+// pushJWTMaxLifetime is the longest exp-iat the verifier accepts. Well above
+// pushJWTTTL so clock handling cannot reject a legitimate token, far below
+// anything that would make a leaked token worth keeping.
+const pushJWTMaxLifetime = 60 * time.Second
+
+// pushJWTSkew is the clock skew tolerated between caller and gateway.
+const pushJWTSkew = 5 * time.Second
+
+// BodyHash is the value carried in a push token's bh claim for body.
+func BodyHash(body []byte) string {
+	sum := sha256.Sum256(body)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
 
 // ParseEd25519PrivateKey decodes a base64 (standard, unpadded-or-padded, both
 // accepted) 32-byte Ed25519 seed, as produced by ed25519.GenerateKey and
@@ -110,21 +137,28 @@ func decodeKeyB64(b64 string) ([]byte, error) {
 }
 
 // MintPushJWT builds and signs a short-lived credential asserting role,
-// signed by priv. The `sub` claim is informational only (useful in logs to
+// signed by priv and bound to body (the exact bytes of the request it
+// accompanies). The `sub` claim is informational only (useful in logs to
 // see what a caller THINKS it is) — the authoritative role, on the verifying
 // side, is whichever public key validated the signature, never this claim.
 //
 // Exported so tests in other packages (e.g. internal/server's handlePush
 // tests) can mint credentials directly without going through a live HTTP
 // round-trip; Client.SendTo is the only production caller.
-func MintPushJWT(role string, priv ed25519.PrivateKey) (string, error) {
+func MintPushJWT(role string, priv ed25519.PrivateKey, body []byte) (string, error) {
 	now := time.Now()
+	jti := make([]byte, 16)
+	if _, err := rand.Read(jti); err != nil {
+		return "", fmt.Errorf("push: jti: %w", err)
+	}
 	tok, err := jwt.NewBuilder().
 		Issuer("ws-gateway").
 		Audience([]string{pushJWTAudience}).
 		Subject(role).
+		JwtID(base64.RawURLEncoding.EncodeToString(jti)).
 		IssuedAt(now).
 		Expiration(now.Add(pushJWTTTL)).
+		Claim(bodyHashClaim, BodyHash(body)).
 		Build()
 	if err != nil {
 		return "", fmt.Errorf("push: build jwt: %w", err)
@@ -136,24 +170,34 @@ func MintPushJWT(role string, priv ed25519.PrivateKey) (string, error) {
 	return string(signed), nil
 }
 
+// PushClaims is what a verified push token established.
+type PushClaims struct {
+	// Role is the caller role whose public key verified the signature.
+	Role string
+	// ID and Expires identify the token for replay detection.
+	ID      string
+	Expires time.Time
+}
+
 // VerifyPushJWT checks token's signature against each candidate key in turn
-// and returns the role name of whichever one verified it.
+// and, for the key that verifies it, checks every required claim against body.
 //
 // This is the cryptographic source of truth for caller identity: the
 // returned role is never read out of the token's own claims, only out of
-// which caller's public key the signature matches — so a forged `sub` inside
-// a token signed with role A's key is simply a token that still, correctly,
-// identifies as A.
+// which caller's public key the signature matches — and the token's `sub`
+// must agree with it, so a signer cannot present itself as another role.
 //
 // Fails closed: an empty token, an empty key set, a signature that matches no
-// configured key, an expired token, or a wrong-audience/issuer token all
-// return an error and no role.
-func VerifyPushJWT(token string, keys map[string]ed25519.PublicKey) (string, error) {
+// configured key, an expired or over-long-lived token, a wrong audience or
+// issuer, a missing jti, or a body hash that does not match body all return an
+// error and no claims. Once a key has verified the signature, a claim failure
+// is final — other keys are not tried.
+func VerifyPushJWT(token string, keys map[string]ed25519.PublicKey, body []byte) (PushClaims, error) {
 	if token == "" {
-		return "", errors.New("push: empty jwt")
+		return PushClaims{}, errors.New("push: empty jwt")
 	}
 	if len(keys) == 0 {
-		return "", errors.New("push: no verify keys configured")
+		return PushClaims{}, errors.New("push: no verify keys configured")
 	}
 	var lastErr error = errors.New("push: signature did not match any configured key")
 	for role, pub := range keys {
@@ -163,7 +207,7 @@ func VerifyPushJWT(token string, keys map[string]ed25519.PublicKey) (string, err
 			jwt.WithValidate(true),
 			jwt.WithIssuer("ws-gateway"),
 			jwt.WithAudience(pushJWTAudience),
-			jwt.WithAcceptableSkew(5*time.Second),
+			jwt.WithAcceptableSkew(pushJWTSkew),
 		)
 		if err != nil {
 			// Wrong key for this token (or truly invalid) — try the next
@@ -171,8 +215,28 @@ func VerifyPushJWT(token string, keys map[string]ed25519.PublicKey) (string, err
 			lastErr = err
 			continue
 		}
-		_ = parsed
-		return role, nil
+		return checkPushClaims(role, parsed, body)
 	}
-	return "", fmt.Errorf("push: jwt verification failed: %w", lastErr)
+	return PushClaims{}, fmt.Errorf("push: jwt verification failed: %w", lastErr)
+}
+
+// checkPushClaims enforces the claims signature validation does not: the ones a
+// valid signer must still have set correctly.
+func checkPushClaims(role string, tok jwt.Token, body []byte) (PushClaims, error) {
+	if tok.Subject() != role {
+		return PushClaims{}, errors.New("push: jwt subject does not match signing key role")
+	}
+	if tok.JwtID() == "" {
+		return PushClaims{}, errors.New("push: jwt has no jti")
+	}
+	iat, exp := tok.IssuedAt(), tok.Expiration()
+	if iat.IsZero() || exp.IsZero() || exp.Sub(iat) > pushJWTMaxLifetime {
+		return PushClaims{}, errors.New("push: jwt lifetime missing or too long")
+	}
+	bh, _ := tok.Get(bodyHashClaim)
+	got, _ := bh.(string)
+	if subtle.ConstantTimeCompare([]byte(got), []byte(BodyHash(body))) != 1 {
+		return PushClaims{}, errors.New("push: jwt is not bound to this request body")
+	}
+	return PushClaims{Role: role, ID: tok.JwtID(), Expires: exp}, nil
 }

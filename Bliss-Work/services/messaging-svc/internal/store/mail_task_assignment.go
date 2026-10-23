@@ -12,6 +12,18 @@ import (
 	"github.com/task-board/messaging-svc/internal/events"
 )
 
+// ErrAssigneeEmailMissing means the assignee has no address in user_projection, so
+// the Mail-history record cannot be built. It is wrapped, never returned bare, so
+// callers match it with errors.Is.
+//
+// The projection is built from auth-svc's user.created, and a member who joined
+// before that event carried an address has none until auth-svc re-emits it
+// (POST /internal/users/reproject/{org}, docs/OPERATIONS.md). Briefly missing is
+// a race with that projection; missing for good is a data gap. Either way it is
+// a statement about THIS side effect only — the inbox row for the same event is
+// written independently, before this is attempted.
+var ErrAssigneeEmailMissing = errors.New("assignee has no projected email")
+
 // TaskAssignmentMailInput is what the task projector consumer passes on every
 // task.assigned event, to also file a durable record into both participants'
 // Mail history.
@@ -78,7 +90,7 @@ func (s *Store) DeliverTaskAssignmentMail(ctx context.Context, in TaskAssignment
 			// last). Returning a plain error (not a pgconn error) routes
 			// this through the consumer's normal retry-with-backoff path
 			// rather than being misclassified as a permanent failure.
-			return fmt.Errorf("task assignment mail: assignee %s has no projected email in org %s", in.AssigneeID, in.OrgID)
+			return fmt.Errorf("task assignment mail: assignee %s in org %s: %w", in.AssigneeID, in.OrgID, ErrAssigneeEmailMissing)
 		}
 
 		if err := s.insertTaskAssignmentMail(ctx, tx, in, mailID, sender, subject, body, sentAt); err != nil {

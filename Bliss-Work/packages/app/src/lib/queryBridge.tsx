@@ -212,17 +212,27 @@ export function WsEventBridge() {
       : source.onStatus
         ? { onStatus: source.onStatus }
         : undefined;
+    let ringRecoveryInFlight = false;
     const offResync = statusSource
       ? watchReconnectResync(statusSource, qc, undefined, () => {
           // Recover a ring that started, or is still open, while this client
           // was offline — the gateway's own replay deliberately never
           // re-announces one (see the CallRing case above), so this is the
           // only way a reconnecting client learns about it.
-          void api.myRingingCalls().then((calls) => {
-            for (const c of calls) {
-              announceIncomingMeeting(c.id, c.title || "", undefined, true);
-            }
-          });
+          // One request at a time: a link that keeps dropping reconnects many
+          // times a minute, and the answer to the second is the answer to the first.
+          if (ringRecoveryInFlight) return;
+          ringRecoveryInFlight = true;
+          void api
+            .myRingingCalls()
+            .then((calls) => {
+              for (const c of calls) {
+                announceIncomingMeeting(c.id, c.title || "", undefined, true);
+              }
+            })
+            .finally(() => {
+              ringRecoveryInFlight = false;
+            });
         })
       : undefined;
 

@@ -41,10 +41,13 @@ func TestHandleWS_LargeMessageRoundTrip(t *testing.T) {
 	readUntil(t, ctx, c, "replay.done")
 
 	clientPad := strings.Repeat("x", 8000) // far exceeds smallBufHijackSize (1024) both ways
-	send(t, ctx, c, map[string]any{"type": "ping", "pad": clientPad})
-	got := readUntil(t, ctx, c, "pong")
-	if got["type"] != "pong" {
-		t.Fatalf("expected pong, got %v", got)
+	// An oversized token is the largest frame a client may legitimately send that
+	// is answered (auth.renew allows 16 KiB; ping is capped at 256 bytes), and it
+	// is refused explicitly, which proves the whole frame was read intact.
+	send(t, ctx, c, map[string]any{"type": "auth.renew", "token": clientPad})
+	got := readUntil(t, ctx, c, "auth.renew_failed")
+	if got["reason"] != renewInvalid {
+		t.Fatalf("expected auth.renew_failed(invalid), got %v", got)
 	}
 
 	serverPad := strings.Repeat("y", 8000)
@@ -92,7 +95,7 @@ func TestHandleWS_PipelinedBacklogFallsBackToDefaultBuffers(t *testing.T) {
 
 	// 2000 bytes of JSON payload — comfortably larger than smallBufHijackSize
 	// (1024), so the backlog genuinely cannot fit the shrunk buffer.
-	payload := []byte(`{"type":"ping","pad":"` + strings.Repeat("z", 2000) + `"}`)
+	payload := []byte(`{"type":"auth.renew","token":"` + strings.Repeat("z", 2000) + `"}`)
 	wireFrame := maskedTextFrame(t, payload)
 
 	req := "GET /ws?token=" + token + " HTTP/1.1\r\n" +
@@ -121,9 +124,10 @@ func TestHandleWS_PipelinedBacklogFallsBackToDefaultBuffers(t *testing.T) {
 		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
 
-	// The pipelined "ping" must have been preserved intact (not dropped,
+	// The pipelined frame must have been preserved intact (not dropped,
 	// reordered, or corrupted) despite the fallback keeping the larger
-	// default buffers, and answered normally with "pong".
+	// default buffers, and answered normally (an invalid token is refused with
+	// auth.renew_failed — the answer to a frame whose 2 KB body arrived whole).
 	opcode, got := readRawFrame(t, br)
 	if opcode != 1 {
 		t.Fatalf("opcode = %d, want 1 (text)", opcode)
@@ -132,8 +136,8 @@ func TestHandleWS_PipelinedBacklogFallsBackToDefaultBuffers(t *testing.T) {
 	if err := json.Unmarshal(got, &f); err != nil {
 		t.Fatalf("unmarshal reply: %v (%q)", err, got)
 	}
-	if f["type"] != "pong" {
-		t.Fatalf("got %v, want pong", f)
+	if f["type"] != "auth.renew_failed" {
+		t.Fatalf("got %v, want auth.renew_failed", f)
 	}
 }
 

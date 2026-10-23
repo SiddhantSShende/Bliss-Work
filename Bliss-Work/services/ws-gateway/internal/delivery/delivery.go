@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/task-board/shared-backoff"
+	"github.com/task-board/ws-gateway/internal/metrics"
 	"github.com/task-board/ws-gateway/internal/safego"
 )
 
@@ -232,6 +233,7 @@ func (d *Dispatcher) sendChunk(ctx context.Context, recipientID string, ids []st
 	// Fail fast while the breaker is open: messaging-svc is (recently) down,
 	// so don't spend httpTimeout*maxAttempts only to drop the batch anyway.
 	if d.breakerOpen() {
+		metrics.StageTerminalTotal.WithLabelValues(metrics.StageAckPost).Inc()
 		d.log.Warn("delivery ack skipped: circuit open", "recipient", recipientID, "count", len(ids))
 		return
 	}
@@ -268,6 +270,7 @@ func (d *Dispatcher) sendChunk(ctx context.Context, recipientID string, ids []st
 	if retryable {
 		d.recordFailure()
 	}
+	metrics.StageTerminalTotal.WithLabelValues(metrics.StageAckPost).Inc()
 	d.log.Warn("delivery ack POST failed after retries",
 		"recipient", recipientID, "count", len(ids), "attempts", maxAttempts, "retryable", retryable, "err", lastErr)
 }
@@ -292,14 +295,18 @@ func (d *Dispatcher) postOnce(ctx context.Context, url string, payload []byte, r
 	if reqID != "" {
 		req.Header.Set("X-Request-Id", reqID)
 	}
+	started := time.Now()
 	resp, err := d.client.Do(req)
+	metrics.AckPostDurationSeconds.Observe(time.Since(started).Seconds())
 	if err != nil {
+		metrics.StageError(metrics.StageAckPost, err)
 		// Don't retry once the context is done (shutdown / parent cancel) —
 		// there is no point and the drain should finish promptly.
 		return ctx.Err() == nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
+		metrics.StageError(metrics.StageAckPost, fmt.Errorf("status %d", resp.StatusCode))
 		retry := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
 		return retry, fmt.Errorf("delivery ack non-2xx: status %d", resp.StatusCode)
 	}

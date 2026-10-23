@@ -7,6 +7,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/task-board/ws-gateway/internal/durable"
 	"github.com/task-board/ws-gateway/internal/metrics"
 )
 
@@ -105,8 +106,60 @@ func (s *Store) AppendOutboxMulti(
 		pipe.ZRemRangeByRank(ctx, key, 0, -(maxReplayHard + 1))
 		pipe.Expire(ctx, key, outboxTTL)
 	}
-	_, err = pipe.Exec(ctx)
-	return err
+	cmds, execErr := pipe.Exec(ctx)
+	if execErr == nil {
+		return nil
+	}
+	return outboxFailure(userIDs, cmds, execErr)
+}
+
+// OutboxError is the error of a bulk outbox write in which some users' commands
+// failed. A pipeline is not a transaction: the other users' writes were applied,
+// so Failed is exactly the set still owed, which is what lets the caller retry —
+// or park — one recipient instead of the 500 it was written with.
+type OutboxError struct {
+	Failed   []string // users with at least one failed command
+	Rejected []string // the subset Redis refused (see durable.Rejected) rather than failed to serve
+	Err      error    // the first underlying error
+}
+
+func (e *OutboxError) Error() string {
+	return fmt.Sprintf("outbox write failed for %d users: %v", len(e.Failed), e.Err)
+}
+func (e *OutboxError) Unwrap() error           { return e.Err }
+func (e *OutboxError) FailedUsers() []string   { return e.Failed }
+func (e *OutboxError) RejectedUsers() []string { return e.Rejected }
+
+// outboxFailure attributes each failed command to its user (three commands per
+// user, in order). When the pipeline reports an error but no command carries one —
+// a failure before any reply, which is how a dead connection looks — every user
+// is owed.
+func outboxFailure(userIDs []string, cmds []redis.Cmder, execErr error) error {
+	const perUser = 3
+	if len(cmds) != perUser*len(userIDs) {
+		return execErr
+	}
+	oe := &OutboxError{Err: execErr}
+	for i, uid := range userIDs {
+		var first error
+		for _, c := range cmds[i*perUser : (i+1)*perUser] {
+			if err := c.Err(); err != nil {
+				first = err
+				break
+			}
+		}
+		if first == nil {
+			continue
+		}
+		oe.Failed = append(oe.Failed, uid)
+		if durable.Rejected(first) {
+			oe.Rejected = append(oe.Rejected, uid)
+		}
+	}
+	if len(oe.Failed) == 0 {
+		return execErr
+	}
+	return oe
 }
 
 // Replay returns events for catch-up, oldest-first. When lastSeenSeq <= 0 it

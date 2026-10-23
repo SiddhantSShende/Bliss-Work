@@ -48,6 +48,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/task-board/ws-gateway/internal/hub"
+	"github.com/task-board/ws-gateway/internal/metrics"
 	"github.com/task-board/ws-gateway/internal/push"
 	"github.com/task-board/ws-gateway/internal/store"
 )
@@ -82,18 +83,52 @@ type snapshotEvent struct {
 	Online     []string `json:"online"`
 }
 
-// Broadcaster resolves the audience for a presence transition and delivers it.
+// Broadcaster resolves the audience for presence transitions and delivers them.
+//
+// ── What a transition costs, and what is done about it ───────────────────────
+// Per transition: one read of the org's whole online set (O(N), a reap write plus
+// a range read), one node lookup per recipient when other gateways exist, and one
+// frame per online member. The frames are the product and stay; the reads are
+// overhead, and used to be paid once per transition — so a restart, a deploy or a
+// morning rush that moves K people in the same org paid K full-set reads.
+//
+// Transitions are therefore coalesced per org (see batch.go): everything that
+// arrives within a short window is resolved against ONE read of the online set,
+// and a user who flaps inside the window is announced once, in their final state.
+// Ordering per user is preserved (latest wins), nothing is dropped, and the wire
+// protocol is unchanged.
 type Broadcaster struct {
 	hub    *hub.Hub
 	store  *store.Store
 	fanout *push.Fanout
 	log    *slog.Logger
+
+	batch *batcher
+	snaps *snapshotCache
+}
+
+// Options tune a Broadcaster. The zero value coalesces nothing and caches
+// nothing, which is the original behaviour.
+type Options struct {
+	// BatchWindow is how long transitions for one org are gathered before being
+	// delivered. 0 delivers each immediately.
+	BatchWindow time.Duration
+	// SnapshotTTL is how long an org's online set is reused across hellos.
+	SnapshotTTL time.Duration
 }
 
 // New constructs a Broadcaster. `fanout` may be nil in tests, in which case
 // transitions reach only this node's sockets.
 func New(h *hub.Hub, st *store.Store, f *push.Fanout, log *slog.Logger) *Broadcaster {
-	return &Broadcaster{hub: h, store: st, fanout: f, log: log}
+	return NewWithOptions(h, st, f, log, Options{})
+}
+
+// NewWithOptions is New with batching and snapshot caching configured.
+func NewWithOptions(h *hub.Hub, st *store.Store, f *push.Fanout, log *slog.Logger, opt Options) *Broadcaster {
+	b := &Broadcaster{hub: h, store: st, fanout: f, log: log}
+	b.batch = newBatcher(opt.BatchWindow, b.deliver)
+	b.snaps = newSnapshotCache(opt.SnapshotTTL, st.OnlineUserIDs)
+	return b
 }
 
 func nowRFC3339() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -108,40 +143,58 @@ func (b *Broadcaster) Offline(ctx context.Context, orgID, userID string) {
 	b.publish(ctx, typeOffline, orgID, userID)
 }
 
-func (b *Broadcaster) publish(ctx context.Context, typ, orgID, userID string) {
-	ev := event{
-		Type:       typ,
-		EventID:    uuid.NewString(),
-		OrgID:      orgID,
-		OccurredAt: nowRFC3339(),
-		UserID:     userID,
-	}
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return
-	}
+// Stop delivers everything still waiting and makes later transitions immediate.
+// For graceful shutdown: nothing would flush them afterwards.
+func (b *Broadcaster) Stop() { b.batch.stop() }
 
-	// Recipients = everyone currently online in the org, resolved ONCE. For a
-	// presence.offline the subject has already been removed from the set, so
-	// they are naturally excluded; everyone else gets the event and flips the
-	// avatar.
+func (b *Broadcaster) publish(ctx context.Context, typ, orgID, userID string) {
+	// Any transition makes a cached online set wrong from this moment on.
+	b.snaps.invalidate(orgID)
+	b.batch.add(ctx, orgID, userID, typ)
+}
+
+// deliver sends a batch of transitions for one org: ONE read of the online set
+// resolves the audience for all of them.
+//
+// Recipients = everyone currently online in the org. For a presence.offline the
+// subject has already been removed from the set, so they are naturally excluded;
+// everyone else gets the event and flips the avatar. A presence.online is also
+// echoed to its subject, as it always was: their hello snapshot may have been read
+// before their own registration landed.
+func (b *Broadcaster) deliver(ctx context.Context, orgID string, transitions map[string]string) {
 	ids, err := b.store.OnlineUserIDs(ctx, orgID)
 	if err != nil {
+		metrics.PresenceTransitionsTotal.WithLabelValues("lookup_failed").Add(float64(len(transitions)))
 		b.log.Warn("presence recipients lookup failed", "org", orgID, "err", err)
 		return
 	}
 	if len(ids) == 0 {
 		return
 	}
-	if b.fanout == nil {
-		// Same-node only (tests, or a single-gateway deployment where there is
-		// nowhere else a socket could be).
-		for _, uid := range ids {
-			b.hub.Fanout(uid, raw)
+	for userID, typ := range transitions {
+		raw, err := json.Marshal(event{
+			Type:       typ,
+			EventID:    uuid.NewString(),
+			OrgID:      orgID,
+			OccurredAt: nowRFC3339(),
+			UserID:     userID,
+		})
+		if err != nil {
+			continue
 		}
-		return
+		audience := ids
+		metrics.PresenceTransitionsTotal.WithLabelValues("sent").Inc()
+		metrics.PresenceRecipients.Observe(float64(len(audience)))
+		if b.fanout == nil {
+			// Same-node only (tests, or a single-gateway deployment where there is
+			// nowhere else a socket could be).
+			for _, uid := range audience {
+				b.hub.Fanout(uid, raw)
+			}
+			continue
+		}
+		b.fanout.Deliver(ctx, audience, raw)
 	}
-	b.fanout.Deliver(ctx, ids, raw)
 }
 
 // SnapshotRaw builds a presence.snapshot frame carrying the org's full online
@@ -157,6 +210,19 @@ func (b *Broadcaster) SnapshotRaw(orgID string, online []string) ([]byte, error)
 		OccurredAt: nowRFC3339(),
 		Online:     online,
 	})
+}
+
+// OnlineSnapshot returns the org's online set as a presence.snapshot frame for
+// one socket. The set itself may be shared with other hellos arriving at the same
+// moment (a reconnect storm asks the same question hundreds of times); the frame,
+// with its own eventId, is always built fresh — a client dedupes on eventId, so
+// reusing one across reconnects would make it discard the second snapshot.
+func (b *Broadcaster) OnlineSnapshot(ctx context.Context, orgID string) ([]byte, error) {
+	ids, err := b.snaps.get(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return b.SnapshotRaw(orgID, ids)
 }
 
 // NOTE: there is deliberately no RunSubscriber any more.

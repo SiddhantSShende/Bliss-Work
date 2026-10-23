@@ -32,7 +32,8 @@ COPY services/shared/backoff services/shared/backoff
 COPY services/shared/internalauth services/shared/internalauth
 WORKDIR /src/services/ws-gateway
 
-# TWO binaries from one module, because they are one bounded context: the
+# THREE binaries from one module (gateway, delivery-svc, and the outbox-redrive
+# operator tool), because they are one bounded context: the
 # delivery service needs the same recipient-routing contract, the same Redis
 # store, the same Kafka security config and the same metrics as the gateway.
 # Splitting them into separate modules would duplicate all of it to gain
@@ -40,7 +41,9 @@ WORKDIR /src/services/ws-gateway
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
     -o /out/ws-gateway ./cmd/ws-gateway \
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
-    -o /out/delivery-svc ./cmd/delivery-svc
+    -o /out/delivery-svc ./cmd/delivery-svc \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
+    -o /out/outbox-redrive ./cmd/outbox-redrive
 
 # ── Final stage ──────────────────────────────────────────────────────────────
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
@@ -51,6 +54,7 @@ RUN adduser -D -u 10001 app
 
 COPY --from=build /out/ws-gateway /usr/local/bin/ws-gateway
 COPY --from=build /out/delivery-svc /usr/local/bin/delivery-svc
+COPY --from=build /out/outbox-redrive /usr/local/bin/outbox-redrive
 
 USER app
 

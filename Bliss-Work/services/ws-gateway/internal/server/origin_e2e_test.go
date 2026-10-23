@@ -77,3 +77,73 @@ func TestHandleWS_AcceptsElectronOrigin(t *testing.T) {
 	}
 	defer c.Close(websocket.StatusNormalClosure, "")
 }
+
+// TestHandleWS_RejectsMissingOrigin is the regression for the desktop
+// utilityProcess incident: a non-browser client (Node's ws) sends no Origin at
+// all, and the gateway must keep refusing that — the fix is for the client to
+// present its Origin, not for the server to accept an empty one.
+func TestHandleWS_RejectsMissingOrigin(t *testing.T) {
+	ts := newTestServer(t, context.Background())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	token := ts.auth.mint(t, uuid.NewString(), uuid.NewString(), uuid.NewString(), time.Minute)
+
+	_, resp, err := websocket.Dial(ctx, ts.wsURL()+"?token="+token, nil)
+	if err == nil {
+		t.Fatal("expected dial with no Origin to fail, it succeeded")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("response = %v, want status %d", resp, http.StatusForbidden)
+	}
+}
+
+// TestHandleWS_DesktopOriginStillRequiresValidToken proves the desktop
+// carve-out is an Origin policy only: the right Origin with no token, a garbage
+// token, or an expired token is still refused with 401. Origin is never a
+// substitute for authentication.
+func TestHandleWS_DesktopOriginStillRequiresValidToken(t *testing.T) {
+	ts := newTestServer(t, context.Background())
+
+	expired := ts.auth.mint(t, uuid.NewString(), uuid.NewString(), uuid.NewString(), -time.Minute)
+	cases := map[string]string{
+		"no token":      "",
+		"garbage token": "?token=not-a-jwt",
+		"expired token": "?token=" + expired,
+	}
+	for name, query := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, resp, err := websocket.Dial(ctx, ts.wsURL()+query, &websocket.DialOptions{
+				HTTPHeader: http.Header{"Origin": {"file://"}},
+			})
+			if err == nil {
+				t.Fatal("expected dial to fail without a valid token, it succeeded")
+			}
+			if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("response = %v, want status %d", resp, http.StatusUnauthorized)
+			}
+		})
+	}
+}
+
+// TestHandleWS_AcceptsBareFileOrigin is the positive half: exactly what the
+// desktop utilityProcess sends, with a valid token, connects.
+func TestHandleWS_AcceptsBareFileOrigin(t *testing.T) {
+	ts := newTestServer(t, context.Background())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	token := ts.auth.mint(t, uuid.NewString(), uuid.NewString(), uuid.NewString(), time.Minute)
+
+	c, _, err := websocket.Dial(ctx, ts.wsURL()+"?token="+token, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"file://"}},
+	})
+	if err != nil {
+		t.Fatalf("dial with desktop file:// origin: %v", err)
+	}
+	defer c.Close(websocket.StatusNormalClosure, "")
+}

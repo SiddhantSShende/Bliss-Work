@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WsStatus } from "@taskboard/shared";
-import { RESYNC_DELAY_MS } from "./reconnectResync";
+import { RESYNC_MAX_DELAY_MS } from "./reconnectResync";
 import { WsEventBridge } from "./queryBridge";
 
 const rt = vi.hoisted(() => ({
@@ -70,13 +70,13 @@ describe("WsEventBridge reconnect resync", () => {
 
     emit("connecting");
     emit("open");
-    act(() => void vi.advanceTimersByTime(RESYNC_DELAY_MS * 2));
+    act(() => void vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS * 2));
     expect(invalidate).not.toHaveBeenCalled();
 
     emit("closed");
     emit("connecting");
     emit("open");
-    act(() => void vi.advanceTimersByTime(RESYNC_DELAY_MS));
+    act(() => void vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS));
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
@@ -101,7 +101,7 @@ describe("WsEventBridge reconnect resync", () => {
     emit("open");
     emit("closed");
     emit("open");
-    act(() => void vi.advanceTimersByTime(RESYNC_DELAY_MS));
+    act(() => void vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS));
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 });

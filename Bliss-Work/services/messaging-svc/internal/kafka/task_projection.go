@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 
 	"github.com/task-board/messaging-svc/internal/events"
+	"github.com/task-board/messaging-svc/internal/metrics"
 	"github.com/task-board/messaging-svc/internal/store"
 	"github.com/task-board/shared-kafkaauth"
 )
@@ -63,11 +65,10 @@ func NewTaskProjectionConsumer(st *store.Store, brokers []string, log *slog.Logg
 
 // Run consumes until ctx is cancelled.
 //
-// FetchMessage + an explicit CommitMessages after a SUCCESSFUL handle — see
-// consumer.go's Run for why: ReadMessage commits before returning whenever
-// the reader belongs to a consumer group, which could commit an offset before
-// the message behind it was ever actually applied. A failed message is retried
-// in place (handleWithRetry) so a later commit cannot carry the offset past it.
+// FetchMessage + an explicit CommitMessages after the event has been APPLIED or
+// durably PARKED (process) — see consumer.go's Run for why: ReadMessage commits
+// before returning whenever the reader belongs to a consumer group, which could
+// commit an offset before the message behind it was ever actually applied.
 func (c *TaskProjectionConsumer) Run(ctx context.Context) {
 	defer c.r.Close()
 	for {
@@ -88,9 +89,7 @@ func (c *TaskProjectionConsumer) Run(ctx context.Context) {
 			}
 			continue
 		}
-		if !handleWithRetry(ctx, c.log, "task projector", m, func(msgCtx context.Context) bool {
-			return c.handleSafely(msgCtx, m.Value)
-		}) {
+		if !c.process(ctx, m) {
 			return // shutting down mid-retry: left uncommitted, so a restart redelivers it
 		}
 		if err := c.r.CommitMessages(ctx, m); err != nil {
@@ -99,17 +98,156 @@ func (c *TaskProjectionConsumer) Run(ctx context.Context) {
 	}
 }
 
+// Lag is the reader's current offset lag, for the scrape-time gauge in
+// cmd/server. (kafka-go resets only its counters on Stats(); Lag is a gauge.)
+func (c *TaskProjectionConsumer) Lag() int64 { return c.r.Stats().Lag }
+
+// taskProjectorMaxAttempts is how many times an event that fails for a reason
+// about the EVENT (not an outage) is attempted before it is parked. With the
+// 1 s → 30 s backoff of handleWithRetry that is about a minute and a half —
+// comfortably longer than the race it is meant to ride out (an assignee whose
+// user.created projection is still arriving), and far shorter than the 21+ hours
+// one such event once held a partition. A var only so a test need not wait.
+var taskProjectorMaxAttempts = 8
+
+const taskProjectorName = "task_projector"
+
+// process applies one message and reports whether its offset is now safe to
+// commit; false only when ctx ended first (leave it uncommitted for a restart).
+//
+// The commit rule is the one the whole codebase keeps: an event is committed
+// past only when it has been applied, or when it has been durably recorded in
+// consumer_dead_letters. Nothing is dropped, and a poison event cannot hold a
+// partition for longer than the bounded retry below:
+//
+//   - applied                       → commit.
+//   - can never succeed (malformed,
+//     permanent data error)         → park, then commit.
+//   - infrastructure trouble        → retry for as long as it lasts; the event is
+//     fine and parking it needs the same database.
+//   - anything else that keeps
+//     failing                       → retry taskProjectorMaxAttempts times, then
+//     park and commit.
+//
+// A parked event is NOT marked consumed, so re-driving it later (see
+// cmd/redrive-dead-letters) runs the full handler again.
+func (c *TaskProjectionConsumer) process(ctx context.Context, m kafka.Message) bool {
+	// attempts is every try, for the parked record; eventFailures counts only the
+	// failures that are about the event. An outage's retries must not use up the
+	// allowance: after a long database outage the first event-class failure would
+	// otherwise already be "attempt 500" and park the event with no retries at all.
+	var attempts, eventFailures int
+	var firstFailed time.Time
+
+	return handleWithRetry(ctx, c.log, "task projector", m, func(msgCtx context.Context) bool {
+		attempts++
+		res := c.applySafely(msgCtx, m.Value)
+		if res.done && res.skipped == "" {
+			return true
+		}
+		if firstFailed.IsZero() {
+			firstFailed = time.Now().UTC()
+		}
+		if res.skipped != "" {
+			return c.park(msgCtx, m, res, res.skipped, attempts, firstFailed)
+		}
+		class := "event"
+		if isInfrastructureError(res.err) {
+			class = "infrastructure"
+		}
+		metrics.ConsumerRetriesTotal.WithLabelValues(taskProjectorName, class).Inc()
+		if class == "infrastructure" {
+			return false
+		}
+		eventFailures++
+		if eventFailures < taskProjectorMaxAttempts {
+			return false
+		}
+		return c.park(msgCtx, m, res, "retries_exhausted", attempts, firstFailed)
+	})
+}
+
+// park durably records an event that is about to be committed past without being
+// applied. Reports true (commit) only if the record was written; if it was not,
+// the event stays uncommitted and is retried, loudly, rather than lost.
+func (c *TaskProjectionConsumer) park(
+	ctx context.Context, m kafka.Message, res projectResult, reason string, attempts int, first time.Time,
+) bool {
+	errText := ""
+	if res.err != nil {
+		errText = res.err.Error()
+	}
+	err := c.store.QuarantineConsumerEvent(ctx, store.DeadLetter{
+		Consumer: taskProjectorName, Topic: m.Topic, Partition: m.Partition, Offset: m.Offset,
+		OrgID: res.evt.OrgID, EventID: res.evt.EventID, EventType: res.evt.Type,
+		Reason: reason, Err: errText, Attempts: attempts, Payload: m.Value, FirstFailedAt: first,
+	})
+	if err != nil {
+		c.log.Error("task projector could not park an unapplied event; will retry rather than lose it",
+			"topic", m.Topic, "partition", m.Partition, "offset", m.Offset, "reason", reason, "err", err)
+		metrics.ConsumerRetriesTotal.WithLabelValues(taskProjectorName, "infrastructure").Inc()
+		return false
+	}
+	metrics.ConsumerQuarantinedTotal.WithLabelValues(taskProjectorName, reason).Inc()
+	// No payload, no task text: coordinates, ids and the reason only.
+	c.log.Error("task projector parked an event it could not apply; offset will be committed",
+		"topic", m.Topic, "partition", m.Partition, "offset", m.Offset,
+		"eventId", res.evt.EventID, "type", res.evt.Type, "taskId", res.evt.TaskID,
+		"reason", reason, "attempts", attempts, "err", errText)
+	return true
+}
+
+// projectResult is the full outcome of applying one event.
+type projectResult struct {
+	// done: the offset is safe to commit (applied, ignored, or — with skipped set —
+	// unappliable and awaiting parking by process).
+	done bool
+	// err is why the event was not applied (a retry, or the reason it was skipped).
+	err error
+	// skipped is "malformed" or "permanent_db" when the event can never be applied.
+	skipped string
+	// evt is the decoded envelope when it could be decoded, for the parked record.
+	evt taskEvent
+}
+
+// Reapply runs the projection for one stored payload without the retry/commit
+// machinery — the entry point for cmd/redrive-dead-letters. Every write the
+// projector makes is an idempotent upsert, so re-driving an event that was
+// partly applied (the inbox row, before the mail record failed) is safe.
+func (c *TaskProjectionConsumer) Reapply(ctx context.Context, payload []byte) error {
+	res := c.applySafely(ctx, payload)
+	switch {
+	case res.done && res.skipped == "":
+		return nil
+	case res.err != nil:
+		return res.err
+	default:
+		return errors.New("event cannot be applied")
+	}
+}
+
+// NewTaskProjectionRedriver builds a consumer that has no Kafka reader, only the
+// handler, for cmd/redrive-dead-letters.
+func NewTaskProjectionRedriver(st *store.Store, log *slog.Logger) *TaskProjectionConsumer {
+	return &TaskProjectionConsumer{store: st, log: log}
+}
+
 // handleSafely recovers a panic in handle — see consumer.go's handleSafely
 // for why a crash-loop is worse than logging and moving on to the next
 // message. Reports false (do not commit) on a recovered panic.
-func (c *TaskProjectionConsumer) handleSafely(ctx context.Context, value []byte) (ok bool) {
+func (c *TaskProjectionConsumer) handleSafely(ctx context.Context, value []byte) bool {
+	return c.applySafely(ctx, value).done
+}
+
+// applySafely is apply with a recovered panic reported as a failure to retry.
+func (c *TaskProjectionConsumer) applySafely(ctx context.Context, value []byte) (res projectResult) {
 	defer func() {
 		if r := recover(); r != nil {
 			c.log.Error("task projector handler panicked", "panic", r)
-			ok = false
+			res = projectResult{done: false, err: fmt.Errorf("handler panicked: %v", r)}
 		}
 	}()
-	return c.handle(ctx, value)
+	return c.apply(ctx, value)
 }
 
 // taskEvent is the union envelope we partially decode for routing. Only the
@@ -133,15 +271,30 @@ type taskEvent struct {
 // handle processes one message and reports whether its offset is safe to
 // commit — see consumer.go's handle for the true/false contract.
 func (c *TaskProjectionConsumer) handle(ctx context.Context, value []byte) bool {
+	return c.apply(ctx, value).done
+}
+
+// apply is handle with the reason attached. See projectResult.
+func (c *TaskProjectionConsumer) apply(ctx context.Context, value []byte) projectResult {
 	var evt taskEvent
 	if err := json.Unmarshal(value, &evt); err != nil {
-		return skipMalformed(c.log, "task_projector", "task projector bad json", "err", err)
+		skipMalformed(c.log, "task_projector", "task projector bad json", "err", err)
+		return projectResult{done: true, skipped: "malformed", err: err}
+	}
+	// fail reports a store error: a permanent one is skipped (and parked by
+	// process), anything else is a retry carrying its cause.
+	fail := func(msg string, err error, args ...any) projectResult {
+		if ok, retryErr := skipIfPermanentErr(c.log, "task_projector", msg, err, args...); ok {
+			return projectResult{done: true, skipped: "permanent_db", err: err, evt: evt}
+		} else {
+			return projectResult{err: retryErr, evt: evt}
+		}
 	}
 	switch evt.Type {
 	case typeTaskAssigned, typeTaskWithdrawn, typeTaskAcknowledged, typeTaskCompleted, typeTaskIgnored, typeTaskLeft, typeTaskMissed, typeTaskDeleted:
 		// supported
 	default:
-		return true
+		return projectResult{done: true, evt: evt}
 	}
 
 	// Cheap pre-check, not a claim — see consumer.go's IsConsumed call for
@@ -149,10 +302,10 @@ func (c *TaskProjectionConsumer) handle(ctx context.Context, value []byte) bool 
 	// genuine write failure indistinguishable from success on redelivery.
 	done, err := c.store.IsConsumedInboxTasks(ctx, evt.EventID)
 	if err != nil {
-		return skipIfPermanent(c.log, "task_projector", "task projector dedup check failed", err, "eventId", evt.EventID)
+		return fail("task projector dedup check failed", err, "eventId", evt.EventID)
 	}
 	if done {
-		return true
+		return projectResult{done: true, evt: evt}
 	}
 
 	occurred, err := time.Parse(time.RFC3339Nano, evt.OccurredAt)
@@ -196,7 +349,7 @@ func (c *TaskProjectionConsumer) handle(ctx context.Context, value []byte) bool 
 		werr = c.store.DeleteTaskInboxItem(ctx, evt.AssigneeID, evt.TaskID, occurred)
 	}
 	if werr != nil {
-		return skipIfPermanent(c.log, "task_projector", "task projector write failed", werr,
+		return fail("task projector write failed", werr,
 			"eventId", evt.EventID, "taskId", evt.TaskID, "type", evt.Type)
 	}
 
@@ -206,9 +359,9 @@ func (c *TaskProjectionConsumer) handle(ctx context.Context, value []byte) bool 
 	// fails would make that failure permanent, since the redelivery this fix
 	// exists to enable would just see the event already claimed and skip it.
 	if _, err := c.store.MarkConsumedInboxTasks(ctx, evt.EventID); err != nil {
-		return skipIfPermanent(c.log, "task_projector", "task projector dedup failed", err, "eventId", evt.EventID)
+		return fail("task projector dedup failed", err, "eventId", evt.EventID)
 	}
-	return true
+	return projectResult{done: true, evt: evt}
 }
 
 func (c *TaskProjectionConsumer) updateBadge(ctx context.Context, evt taskEvent, occurred time.Time, badge string) error {

@@ -1,12 +1,16 @@
 package kafka
 
 import (
+	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/task-board/messaging-svc/internal/crypto"
 	"github.com/task-board/messaging-svc/internal/metrics"
 )
 
@@ -40,6 +44,67 @@ func skipIfPermanent(log *slog.Logger, consumer, msg string, err error, args ...
 	}
 	log.Error(msg, args...)
 	return false
+}
+
+// skipIfPermanentErr is skipIfPermanent for a caller that needs to know WHY an
+// event was not applied: ok is the same commit decision, and retryErr is the
+// error that made it a retry (nil when ok).
+func skipIfPermanentErr(log *slog.Logger, consumer, msg string, err error, args ...any) (ok bool, retryErr error) {
+	if skipIfPermanent(log, consumer, msg, err, args...) {
+		return true, nil
+	}
+	return false, err
+}
+
+// isInfrastructureError reports a failure that says nothing about the event: the
+// database or network is unavailable, the statement timed out, or the context
+// ended. Such a failure is retried for as long as it lasts — the event is fine,
+// and parking it would need the very database that is down. Anything else that
+// keeps failing while the database is answering is about the event, and is
+// retried only a bounded number of times before being parked (see
+// TaskProjectionConsumer.process).
+func isInfrastructureError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	// The key service (Vault Transit) being unreachable is an outage like the
+	// database being down, not something wrong with the event.
+	if errors.Is(err, crypto.ErrUnavailable) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var connErr *pgconn.ConnectError
+	if errors.As(err, &connErr) || pgconn.Timeout(err) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "55P03", "42P01":
+			// lock not available; undefined table (a deploy fixes that).
+			return true
+		}
+		if len(pgErr.Code) >= 2 {
+			switch pgErr.Code[:2] {
+			case "08", "40", "53", "57", "58":
+				// connection exception, transaction rollback (serialization/
+				// deadlock), insufficient resources, operator intervention,
+				// system error.
+				return true
+			}
+		}
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "conn closed") || strings.Contains(msg, "closed pool") ||
+		strings.Contains(msg, "connection refused") || strings.Contains(msg, "broken pipe")
 }
 
 // isPermanentDBError reports a Postgres error that is about the event's own

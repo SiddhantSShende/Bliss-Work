@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -208,6 +209,30 @@ type OutboxRow struct {
 	Payload []byte
 }
 
+// RowFailure is why ONE row of a batch was not accepted by the broker, when the
+// broker said so row by row (kafka-go's WriteErrors) rather than failing the whole
+// call.
+type RowFailure struct {
+	Err error
+	// Defer marks a rejection the broker reported for this row specifically, as
+	// opposed to a whole-call failure. A row that keeps being rejected is retried
+	// with exponential backoff instead of on every tick, so it cannot occupy the
+	// claim window ahead of healthy rows. The first two rejections are retried at
+	// the normal pace, which covers a leader election; backoff starts at the third.
+	// Either way the row is retried forever and never quarantined here.
+	Defer bool
+}
+
+// PublishOutcome is what a publish callback reports for one batch.
+type PublishOutcome struct {
+	// BatchErr means the call failed as a whole (broker unreachable, timeout) and
+	// nothing can be said about individual rows: none are marked, all are retried.
+	BatchErr error
+	// Failed holds the rows the broker rejected individually, keyed by row id. Every
+	// other row of the batch was accepted and is marked published.
+	Failed map[string]RowFailure
+}
+
 // DrainOptions bounds what the poller will keep trying.
 //
 // Both fields exist because a publish failure has two completely different
@@ -239,6 +264,13 @@ type DrainOptions struct {
 type DrainStats struct {
 	Published    int
 	DeadLettered int
+	// Failed counts rows the broker rejected individually; Deferred is the subset
+	// put on backoff.
+	Failed   int
+	Deferred int
+	// PublishLatencies is created_at → published_at for each row published, on the
+	// database clock, for the latency histogram.
+	PublishLatencies []time.Duration
 }
 
 // DrainUnpublished claims up to limit unpublished rows and hands the WHOLE
@@ -287,6 +319,23 @@ type DrainStats struct {
 func (s *Store) DrainUnpublished(
 	ctx context.Context, limit int, opts DrainOptions, publish func([]OutboxRow) error,
 ) (DrainStats, error) {
+	return s.Drain(ctx, limit, opts, func(rows []OutboxRow) PublishOutcome {
+		return PublishOutcome{BatchErr: publish(rows)}
+	})
+}
+
+// Drain is DrainUnpublished for a publisher that can report row-level outcomes.
+//
+// Rows the broker accepted are marked published even when others in the same
+// batch were rejected, so one bad row can no longer hold back the 499 healthy rows
+// claimed with it (previously the whole batch was rolled back and re-claimed, in
+// the same order, on every tick). The rejected rows are updated in the SAME
+// transaction that holds their locks — attempts, last error and, for a failure
+// about the row itself, next_attempt_at — so none of that bookkeeping can be lost
+// to a rollback. A whole-call failure keeps the old all-or-nothing behaviour.
+func (s *Store) Drain(
+	ctx context.Context, limit int, opts DrainOptions, publish func([]OutboxRow) PublishOutcome,
+) (DrainStats, error) {
 	var stats DrainStats
 
 	tx, err := s.pool.Begin(ctx)
@@ -298,6 +347,7 @@ func (s *Store) DrainUnpublished(
 	rows, err := tx.Query(ctx,
 		`SELECT id, topic, kafka_key, payload FROM outbox
 		 WHERE published_at IS NULL AND dead_lettered_at IS NULL
+		   AND (next_attempt_at IS NULL OR next_attempt_at <= now())
 		 ORDER BY created_at LIMIT $1
 		 FOR UPDATE SKIP LOCKED`, limit)
 	if err != nil {
@@ -357,7 +407,8 @@ func (s *Store) DrainUnpublished(
 
 	// Produce. Only rows that actually reached Kafka get marked, so a failure
 	// here leaves every one of them unpublished for the next tick.
-	if perr := publish(batch); perr != nil {
+	outcome := publish(batch)
+	if perr := outcome.BatchErr; perr != nil {
 		// Roll back the claim so the locks are released and the rows stay
 		// unpublished, then record the attempt SEPARATELY — the counter has to
 		// survive a rollback or it can never reach the quarantine threshold.
@@ -370,18 +421,85 @@ func (s *Store) DrainUnpublished(
 		return stats, errors.Join(perr, cerr)
 	}
 
-	if _, err := tx.Exec(ctx,
-		`UPDATE outbox SET published_at = now() WHERE id = ANY($1)`, rowIDs(batch)); err != nil {
-		return stats, err
+	okIDs := make([]string, 0, len(batch))
+	for _, r := range batch {
+		if _, bad := outcome.Failed[r.ID]; !bad {
+			okIDs = append(okIDs, r.ID)
+		}
+	}
+	if len(okIDs) > 0 {
+		lat, err := tx.Query(ctx,
+			`UPDATE outbox SET published_at = now(), next_attempt_at = NULL WHERE id = ANY($1)
+			 RETURNING EXTRACT(EPOCH FROM (now() - created_at))::float8`, okIDs)
+		if err != nil {
+			return stats, err
+		}
+		for lat.Next() {
+			var secs float64
+			if err := lat.Scan(&secs); err != nil {
+				lat.Close()
+				return stats, err
+			}
+			stats.PublishLatencies = append(stats.PublishLatencies, time.Duration(secs*float64(time.Second)))
+		}
+		lat.Close()
+		if err := lat.Err(); err != nil {
+			return stats, err
+		}
+	}
+	if len(outcome.Failed) > 0 {
+		ids := make([]string, 0, len(outcome.Failed))
+		errs := make([]string, 0, len(outcome.Failed))
+		defers := make([]bool, 0, len(outcome.Failed))
+		for id, f := range outcome.Failed {
+			ids = append(ids, id)
+			errs = append(errs, truncateErr(f.Err))
+			defers = append(defers, f.Defer)
+			if f.Defer {
+				stats.Deferred++
+			}
+		}
+		stats.Failed = len(ids)
+		// The first two rejections keep the normal pace (a leader election clears in
+		// seconds); from the third the delay doubles from 1 s, capped at five minutes.
+		// The exponent is row_rejections (migration 0043): consecutive rejections of
+		// THIS row by the broker. It is deliberately not publish_attempts, which
+		// whole-batch outages also drive up (a 5-minute outage is ~600 attempts, which
+		// would put the first real rejection straight on the 5-minute cap). Both are
+		// the values BEFORE this increment.
+		if _, err := tx.Exec(ctx, `
+			UPDATE outbox o
+			   SET publish_attempts = o.publish_attempts + 1,
+			       row_rejections   = o.row_rejections + 1,
+			       publish_error    = f.err,
+			       next_attempt_at  = CASE WHEN f.defer AND o.row_rejections >= 2
+			           THEN now() + make_interval(secs => LEAST(power(2, LEAST(o.row_rejections - 2, 8))::int, 300))
+			           ELSE o.next_attempt_at END
+			  FROM unnest($1::uuid[], $2::text[], $3::bool[]) AS f(id, err, defer)
+			 WHERE o.id = f.id`, ids, errs, defers); err != nil {
+			return stats, err
+		}
 	}
 	// Commit also releases the row locks. If it fails the rows are already on
 	// the wire and stay unpublished, so a later tick re-produces them — the
 	// same rare at-least-once duplicate the batch semantics above describe.
 	if err := tx.Commit(ctx); err != nil {
+		stats.PublishLatencies = nil
 		return stats, err
 	}
-	stats.Published = len(batch)
+	stats.Published = len(okIDs)
 	return stats, nil
+}
+
+func truncateErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	if len(s) > 500 {
+		s = s[:500]
+	}
+	return s
 }
 
 // recordPublishFailure bumps the attempt counter for a failed batch and
@@ -460,4 +578,93 @@ func rowIDs(rows []OutboxRow) []string {
 		ids[i] = r.ID
 	}
 	return ids
+}
+
+// OutboxBacklog is the standing state of the publish queue, read at scrape time.
+type OutboxBacklog struct {
+	// Pending rows are eligible to be claimed now.
+	Pending int64
+	// Deferred rows are on backoff after a row-level rejection.
+	Deferred int64
+	// OldestAgeSeconds is the age of the oldest ELIGIBLE row: unpublished,
+	// non-quarantined and not on backoff. It answers "is the publisher keeping up",
+	// which is what the stale-event alerts page on. A row deferred after a broker
+	// rejection is deliberately excluded: migration 0042 made it non-blocking, so
+	// it is not evidence the pipeline is stuck, and it is counted by Deferred
+	// instead.
+	OldestAgeSeconds float64
+}
+
+// OutboxBacklog reads the queue state. One indexed scan of the unpublished rows.
+func (s *Store) OutboxBacklog(ctx context.Context) (OutboxBacklog, error) {
+	var b OutboxBacklog
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE next_attempt_at IS NULL OR next_attempt_at <= now()),
+		       count(*) FILTER (WHERE next_attempt_at > now()),
+		       COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at)
+		                FILTER (WHERE next_attempt_at IS NULL OR next_attempt_at <= now()))), 0)::float8
+		  FROM outbox
+		 WHERE published_at IS NULL AND dead_lettered_at IS NULL`).
+		Scan(&b.Pending, &b.Deferred, &b.OldestAgeSeconds)
+	return b, err
+}
+
+// OutboxWakeChannel is the Postgres NOTIFY channel migration 0042's trigger sends
+// on after an outbox INSERT commits.
+const OutboxWakeChannel = "outbox_wake"
+
+// ListenOutbox blocks, sending a (coalesced) signal on wake each time the outbox
+// trigger fires, until ctx ends. It uses its OWN connection rather than one from
+// the pool: LISTEN holds a connection for its whole life, and the pool is small
+// (10 per replica) and shared with request handling.
+//
+// The signal is a hint. A notification can be lost — the connection drops, or
+// the process was not yet listening — and nothing depends on one arriving; the
+// caller's periodic poll still finds every row. `up` is told when the listener
+// is established and when it is lost, for the gauge. A lost connection is
+// re-established with backoff; this only returns when ctx is done.
+func (s *Store) ListenOutbox(ctx context.Context, wake chan<- struct{}, up func(bool), onErr func(error)) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		err := s.listenOnce(ctx, wake, up)
+		up(false)
+		if ctx.Err() != nil {
+			return
+		}
+		onErr(err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+func (s *Store) listenOnce(ctx context.Context, wake chan<- struct{}, up func(bool)) error {
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(ctx, `LISTEN `+OutboxWakeChannel); err != nil {
+		return err
+	}
+	up(true)
+	// Anything committed before LISTEN took effect produced no notification for us;
+	// wake once so it is not left to the next poll.
+	signal(wake)
+	for {
+		if _, err := conn.WaitForNotification(ctx); err != nil {
+			return err
+		}
+		signal(wake)
+	}
+}
+
+func signal(wake chan<- struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default: // one is already pending; coalesce
+	}
 }

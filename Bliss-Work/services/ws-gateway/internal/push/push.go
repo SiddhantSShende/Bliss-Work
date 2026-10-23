@@ -32,6 +32,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -75,6 +76,12 @@ const (
 	CallerDeliverySvc = "delivery-svc"
 	CallerGatewayPeer = "ws-gateway-peer"
 )
+
+// MaxBatchRecipients caps how many recipients one push may name. The largest
+// legitimate batch is one presence frame to every online member of an
+// organisation on a node; this is several times that, and finite so one
+// authenticated request cannot turn into unbounded work.
+const MaxBatchRecipients = 50_000
 
 // MaxBodyBytes caps a push request. Generous next to a realistic batch — a
 // thousand recipients of a chat message is well under this — but finite, so a
@@ -144,7 +151,9 @@ type Client struct {
 }
 
 // NewClient builds a push client that authenticates with the legacy shared
-// token plus a self-asserted X-Internal-Caller header only.
+// token plus a self-asserted X-Internal-Caller header only. The gateway rejects
+// such requests unless WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH is set on it, so this
+// is only useful during a migration.
 //
 // caller must be one of the CallerHeader constants above — it is stamped on
 // every request this client sends, so the receiving handlePush can enforce
@@ -215,6 +224,40 @@ func (c *Client) Push(ctx context.Context, addr string, deliveries []Delivery) (
 	return c.SendTo(ctx, addr, Batch{Deliveries: deliveries})
 }
 
+// StatusError is a gateway answering a push with something other than 200.
+type StatusError struct {
+	Addr   string
+	Status int
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("push to %s: status %d", e.Addr, e.Status) }
+
+// permanentError marks a failure that is this process's own (a payload that will
+// not marshal, a signing key that will not sign): sending it again changes nothing.
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
+// Retryable reports whether sending the same push again could succeed: a
+// transport failure or timeout, a gateway that is overloaded or restarting
+// (429, 5xx). It is false for a refusal that would be repeated (a rejected
+// credential, an oversize body), for this process's own errors, and for a
+// cancelled context.
+func Retryable(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var perm permanentError
+	if errors.As(err, &perm) {
+		return false
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		return se.Status == http.StatusTooManyRequests || se.Status >= 500
+	}
+	return true
+}
+
 // SendTo posts one batch to one node, in whichever shape it carries.
 //
 // Named SendTo rather than Send so that *Client does NOT structurally satisfy
@@ -236,11 +279,11 @@ func (c *Client) SendTo(ctx context.Context, addr string, batch Batch) (Result, 
 	}
 	body, err := json.Marshal(batch)
 	if err != nil {
-		return out, fmt.Errorf("push: marshal: %w", err)
+		return out, fmt.Errorf("push: marshal: %w", permanentError{err})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+Path, bytes.NewReader(body))
 	if err != nil {
-		return out, fmt.Errorf("push: build request: %w", err)
+		return out, fmt.Errorf("push: build request: %w", permanentError{err})
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(TokenHeader, c.token)
@@ -251,9 +294,9 @@ func (c *Client) SendTo(ctx context.Context, addr string, batch Batch) (Result, 
 		// (wrong length, etc.); fail this push rather than silently sending
 		// it unsigned and falling back to the legacy path the server may no
 		// longer fully trust.
-		jwtStr, err := MintPushJWT(c.caller, c.signKey)
+		jwtStr, err := MintPushJWT(c.caller, c.signKey, body)
 		if err != nil {
-			return Result{}, fmt.Errorf("push: mint credential: %w", err)
+			return Result{}, fmt.Errorf("push: mint credential: %w", permanentError{err})
 		}
 		req.Header.Set(PushJWTHeader, jwtStr)
 	}
@@ -269,7 +312,7 @@ func (c *Client) SendTo(ctx context.Context, addr string, batch Batch) (Result, 
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return out, fmt.Errorf("push to %s: status %d", addr, resp.StatusCode)
+		return out, &StatusError{Addr: addr, Status: resp.StatusCode}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
 		// The deliveries landed; only the accounting did not. Assume the whole

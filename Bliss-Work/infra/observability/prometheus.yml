@@ -79,6 +79,21 @@ scrape_configs:
     static_configs:
       - targets: ["ws-gateway:8080"]
 
+  # Routed delivery (compose profile `routed`; not running in production today).
+  # DNS service discovery yields no targets while it is down, so this adds no `up`
+  # series (Prometheus logs a lookup failure each refresh interval, nothing more)
+  # until it is deployed — at which point ws_route_* and the
+  # parked-recipient counters it exports (see rules/gateway.yml) start to count.
+  - job_name: delivery-svc
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["delivery-svc"]
+        type: A
+        port: 8090
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+
   # Read-composition GraphQL gateway. graphql_loader_batch_size is the series
   # that would catch it regressing into an N+1: if the p99 batch stays at 1
   # while pages grow, batching has stopped working and the gateway is costing

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/task-board/shared-backoff"
 	"github.com/task-board/ws-gateway/internal/contract"
+	"github.com/task-board/ws-gateway/internal/metrics"
 )
 
 // The frame Hydrate rebuilds is what a reconnecting client replays. The client
@@ -235,5 +237,31 @@ func TestHydrate_NoCompactEntriesNeedsNoCall(t *testing.T) {
 	out, err := quietHydrator("http://127.0.0.1:1").Hydrate(context.Background(), entries)
 	if err != nil || len(out) != 2 {
 		t.Fatalf("Hydrate = %d entries, %v; want both passed through untouched", len(out), err)
+	}
+}
+
+func TestHydrate_StageMetricsCountEachFailedAttemptAndOneTerminalFailure(t *testing.T) {
+	fastRetries(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	attempts := func() float64 {
+		return testutil.ToFloat64(metrics.StageErrorsTotal.WithLabelValues(metrics.StageHydrate, "error"))
+	}
+	terminal := func() float64 {
+		return testutil.ToFloat64(metrics.StageTerminalTotal.WithLabelValues(metrics.StageHydrate))
+	}
+	a0, t0 := attempts(), terminal()
+
+	ref, _ := compactRef(t)
+	if _, err := quietHydrator(srv.URL).Hydrate(context.Background(), [][]byte{ref}); err == nil {
+		t.Fatal("expected failure")
+	}
+	if got := attempts() - a0; got != float64(fetchMaxAttempts) {
+		t.Fatalf("stage errors = %v, want %d (one per attempt)", got, fetchMaxAttempts)
+	}
+	if got := terminal() - t0; got != 1 {
+		t.Fatalf("terminal failures = %v, want 1", got)
 	}
 }

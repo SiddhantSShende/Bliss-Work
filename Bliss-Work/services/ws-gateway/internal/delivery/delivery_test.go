@@ -13,6 +13,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
+
+	"github.com/task-board/ws-gateway/internal/metrics"
 )
 
 func testDispatcher(url string) *Dispatcher {
@@ -187,5 +191,60 @@ func TestFlushDueIsConcurrentAndBounded(t *testing.T) {
 	d.mu.Unlock()
 	if left != 0 {
 		t.Fatalf("%d batches left pending", left)
+	}
+}
+
+// Stage metrics: every failed POST attempt is counted by kind, every abandoned
+// batch is counted as terminal, and every attempt's duration is observed.
+func TestAckStageMetrics_AttemptsErrorsAndTerminalDrops(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	d := testDispatcher(srv.URL)
+
+	errs := func() float64 {
+		return testutil.ToFloat64(metrics.StageErrorsTotal.WithLabelValues(metrics.StageAckPost, "error"))
+	}
+	terminal := func() float64 {
+		return testutil.ToFloat64(metrics.StageTerminalTotal.WithLabelValues(metrics.StageAckPost))
+	}
+	e0, t0 := errs(), terminal()
+	var h dto.Metric
+	_ = metrics.AckPostDurationSeconds.Write(&h)
+	n0 := h.GetHistogram().GetSampleCount()
+
+	d.Ack(uuid.NewString(), uuid.NewString())
+	d.flushAll(context.Background())
+
+	if got := errs() - e0; got != float64(maxAttempts) {
+		t.Fatalf("stage errors = %v, want one per attempt (%d)", got, maxAttempts)
+	}
+	if got := terminal() - t0; got != 1 {
+		t.Fatalf("terminal failures = %v, want exactly 1 for the abandoned batch", got)
+	}
+	_ = metrics.AckPostDurationSeconds.Write(&h)
+	if got := h.GetHistogram().GetSampleCount() - n0; got != uint64(maxAttempts) {
+		t.Fatalf("duration observations = %d, want one per attempt", got)
+	}
+}
+
+func TestAckStageMetrics_ATimeoutIsClassifiedAsATimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	d := testDispatcher(srv.URL)
+	d.client.Timeout = 30 * time.Millisecond
+
+	timeouts := func() float64 {
+		return testutil.ToFloat64(metrics.StageErrorsTotal.WithLabelValues(metrics.StageAckPost, "timeout"))
+	}
+	before := timeouts()
+	if _, err := d.postOnce(context.Background(), srv.URL+"/x", []byte("{}"), ""); err == nil {
+		t.Fatal("expected a timeout")
+	}
+	if timeouts() != before+1 {
+		t.Fatal("a client timeout must be counted with kind=timeout, not kind=error")
 	}
 }

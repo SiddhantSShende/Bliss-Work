@@ -39,6 +39,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/gc-atta
 # had no retention at all, so they grew one row per event forever on the single
 # Postgres primary. See the command's own doc comment.
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/prune-event-tables ./cmd/prune-event-tables
+# Operator tool: re-applies events a consumer parked in consumer_dead_letters once
+# the cause is fixed. A one-shot, never run by the server.
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/redrive-dead-letters ./cmd/redrive-dead-letters
 
 # ── final stage ─────────────────────────────────────────────────────────────────
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
@@ -51,6 +54,7 @@ WORKDIR /app
 COPY --from=build /out/messaging-svc /app/messaging-svc
 COPY --from=build /out/gc-attachments /app/gc-attachments
 COPY --from=build /out/prune-event-tables /app/prune-event-tables
+COPY --from=build /out/redrive-dead-letters /app/redrive-dead-letters
 RUN chown -R app:app /app
 
 # Attachment blob volume. Creating and chowning the MOUNTPOINT here is what

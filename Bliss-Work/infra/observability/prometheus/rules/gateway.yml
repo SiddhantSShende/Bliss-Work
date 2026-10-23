@@ -183,9 +183,11 @@ groups:
         annotations:
           summary: "Replay-outbox writes to Redis are failing"
           description: >-
-            Events are being fanned out to live sockets but not persisted for
-            replay, so anyone who reconnects loses the gap. Usually Redis at its
-            maxmemory ceiling with noeviction — check RedisMemoryCritical.
+            Events are being pushed to live sockets but not persisted for
+            replay, so anyone who reconnects loses the gap until the write
+            succeeds. Their Kafka offsets are NOT committed meanwhile, so nothing
+            is lost — see WSGatewayPersistBacklog. Usually Redis at its maxmemory
+            ceiling with noeviction — check RedisMemoryCritical.
 
       # Presence and replay share one Redis. Splitting latency by purpose is
       # what distinguishes "Redis is slow" from "the presence keys are hot".
@@ -201,6 +203,306 @@ groups:
             Presence writes ride the ping ticker on every socket, so latency
             here scales with connection count. If purpose="presence" is the slow
             one, that tier is the first candidate for its own Redis.
+
+      # The gateway asks each socket to renew shortly before its access token
+      # expires (token.refresh.required → auth.renew → auth.renewed). A socket that
+      # is nonetheless closed for an expired token is one whose client did not
+      # answer. Before renewal was server-initiated this was ~89% of ALL
+      # disconnects; now it should be near zero. A sustained high ratio means a
+      # client population that cannot renew (an old build, or auth refresh failing)
+      # and is reconnecting every token lifetime.
+      - alert: WSGatewayClientsNotRenewingTokens
+        expr: >-
+          (
+            sum(rate(ws_token_expiry_closes_total[15m]))
+              / clamp_min(sum(rate(ws_token_renew_requests_total[15m])), 0.001) > 0.5
+          )
+          and on() (max(ws_token_renew_lead_seconds) > 0)
+        for: 20m
+        labels: { severity: warning }
+        annotations:
+          summary: "Over half of token-renewal requests end in an expiry close"
+          description: >-
+            Only evaluated while renewal is enabled (ws_token_renew_lead_seconds > 0);
+            with WS_TOKEN_RENEW_LEAD_SECONDS=0 every socket closes at expiry by design.
+            Compare ws_token_renewals_total by result: mostly "invalid" means the
+            tokens clients send do not verify (check auth-svc /auth/refresh and
+            clock skew); no renewals at all means the client build ignores
+            token.refresh.required.
+
+  # ── Delivery pipeline: lag age, latency, durability, stage failures ───────────
+  #
+  # Live delivery no longer waits for the replay-outbox write (Redis can be down
+  # while sockets keep receiving), so "events are arriving" and "events are
+  # durable" are separate facts. These watch each.
+  - name: ws-gateway-delivery
+    rules:
+      # Events pushed live whose replay-outbox write is still owed. Their Kafka
+      # offsets are held, so a restart re-reads them: this is the size of the
+      # re-delivery a crash would cause, not data at risk.
+      - alert: WSGatewayPersistBacklog
+        expr: ws_fanout_persist_backlog > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} fan-out events are live but not yet durable in the replay outbox"
+          description: >-
+            Redis writes for the replay outbox are failing or slow (see
+            WSGatewayOutboxWriteErrors, ws_stage_errors_total{stage="fanout_persist"}
+            and ws_fanout_retries_total). Live delivery continues; clients that
+            reconnect meanwhile may miss events until the writes land.
+
+      - alert: WSGatewayPersistStuck
+        expr: ws_fanout_persist_oldest_age_seconds > 300
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The oldest un-persisted fan-out event is {{ $value | printf \"%.0f\" }}s old"
+          description: >-
+            Kafka offsets for this gateway have not advanced for minutes. If the
+            backlog never drains with Redis healthy, one recipient's write is
+            failing permanently and holds the commit point; the gateway log names
+            the event type and id. Consumption pauses when the backlog reaches its
+            bound, after which delivery degrades to the old head-of-line behaviour.
+
+      # Age of what is being consumed (now − Kafka timestamp), not an offset count:
+      # a stalled consumer and a busy topic have the same lag number.
+      - alert: WSGatewayConsumeLagAgeHigh
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (le) (rate(ws_fanout_event_age_seconds_bucket[5m]))) > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "ws-gateway is consuming events more than 5s after they were produced (p95)"
+          description: >-
+            Compare messaging_outbox_oldest_pending_age_seconds (events not yet
+            published) with kafka_consumergroup_lag for the ws-gateway group
+            (events published but not consumed).
+
+      # Producer-stamped occurredAt → push to a local socket. Excludes the network
+      # and the client; the number the audit's p95 ≤ 250 ms target is checked against.
+      - alert: WSGatewayDeliveryLatencyHigh
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (le) (rate(ws_fanout_delivery_latency_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 server-side delivery latency is above 1s"
+          description: >-
+            Split it: outbox publish latency (messaging_outbox_publish_latency_seconds),
+            consumer age (ws_fanout_event_age_seconds), then this node's own work.
+
+      - alert: WSGatewayDeliveryAcksFailing
+        expr: sum(rate(ws_stage_terminal_failures_total{stage="ack_post"}[10m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Delivery acknowledgements to messaging-svc are being dropped"
+          description: >-
+            Senders will not see "Delivered" for these messages. Check
+            ws_stage_errors_total{stage="ack_post"} by kind (timeout vs error) and
+            ws_ack_post_duration_seconds; the breaker skips batches while open.
+
+      - alert: WSGatewayReplayHydrateFailing
+        expr: sum(rate(ws_stage_terminal_failures_total{stage="hydrate"}[10m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Reconnecting clients are being refused replay because message hydration fails"
+          description: >-
+            messaging-svc /internal/messages/hydrate is failing or slow; each
+            affected reconnect is closed and retried, which adds load to the same
+            dependency. Check ws_stage_errors_total{stage="hydrate"}.
+
+      # Replay outcome, as the client experienced it. WSGatewayReplayHydrateFailing
+      # watches one dependency; this watches the result, whatever failed (the Redis
+      # read, the hydrate call): unavailable / (ok + unavailable).
+      - alert: WSGatewayReplayFailing
+        expr: >-
+          sum(rate(ws_replay_outcomes_total{outcome="unavailable"}[10m]))
+            / clamp_min(sum(rate(ws_replay_outcomes_total{outcome=~"ok|unavailable"}[10m])), 0.001) > 0.05
+          and sum(rate(ws_replay_outcomes_total{outcome="unavailable"}[10m])) > 0.005
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 5% of reconnect catch-ups are failing"
+          description: >-
+            Clients that understand replay.failed retry on the same socket and then
+            reconnect with a REST resync; older clients are closed (1013) and
+            reconnect. Either way each failure adds load to the dependency that
+            caused it. Split by cause: ws_stage_errors_total{stage="hello"} (the
+            Redis read) vs {stage="hydrate"} (messaging-svc).
+
+      # Owed replay-outbox writes that were given up on and parked for redrive.
+      # Distinct from WSGatewayPersistBacklog (still retrying) — this is terminal.
+      - alert: WSGatewayRecipientsParked
+        expr: sum(increase(ws_fanout_parked_recipients_total[24h])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Replay-outbox writes were parked in the last 24h: until redriven, recipients who have not reconnected since will not get the event from their replay"
+          description: >-
+            Stays firing for 24h (the outbox's useful life) so it cannot resolve before
+            someone has dealt with it; run `outbox-redrive` (dry run, then -apply) once the
+            cause is fixed — a second run is harmless.
+            reason="rejected" means Redis refused the write for that key (find the
+            WRONGTYPE / bad key named in the gateway log by eventId); reason="timeout"
+            means it kept failing for WS_FANOUT_PARK_AFTER_S while Redis served
+            others (a dead shard). Events live-pushed to connected users were not
+            affected. A redrive restores the replay copy for recipients whose cursor is
+            older than the event; recipients who reconnected meanwhile and moved on get
+            their state from the reconnect REST resync instead. See
+            docs/WEBSOCKET_PHASE4_REMEDIATION.md.
+
+      # The escape hatch itself. While this fires, an unwritable recipient is
+      # holding the consumer's commit point again.
+      - alert: WSGatewayParkFailing
+        expr: sum(increase(ws_fanout_park_failures_total[10m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Parking an owed replay-outbox write is failing; the offset stays held"
+          description: >-
+            Usually the parked topic does not exist (ws.fanout.parked.v1 — see
+            infra/kafka/create-topics.sh) or Kafka is unavailable to the producer.
+            Nothing is lost: the source records stay uncommitted.
+
+      # Parking can be turned off (WS_FANOUT_PARK_TOPIC=). That is supported but it
+      # restores the old failure mode, so it must not be a silent state.
+      - alert: WSGatewayParkingDisabled
+        expr: min(ws_fanout_parking_enabled) == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Replay-outbox parking is disabled on a fan-out consumer"
+          description: >-
+            WS_FANOUT_PARK_TOPIC is empty, so a recipient whose outbox write can never
+            succeed holds its partition's Kafka offset indefinitely and, after 5000
+            uncommittable records, pauses consumption (WSGatewayConsumerPaused). Intended
+            only as a temporary measure (e.g. while the parked topic is being created).
+            -1 means the process is not a fan-out consumer and is ignored.
+
+      # Deliberate back-pressure vs a consumer that is merely idle: paused == 1 means
+      # it stopped fetching because too many records are uncommittable.
+      - alert: WSGatewayConsumerPaused
+        expr: max by (instance) (ws_fanout_consumer_paused) == 1
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "A fan-out consumer has stopped fetching: too many records are uncommittable"
+          description: >-
+            Live delivery from this instance is paused behind replay-outbox writes that are
+            not completing (ws_fanout_commit_outstanding_records at its limit). Look
+            at ws_fanout_persist_oldest_age_seconds, ws_fanout_retries_total and
+            ws_fanout_parked_recipients_total. An idle consumer shows paused == 0 with
+            no ws_fanout_events_consumed_total movement while kafka_consumergroup_lag > 0.
+
+      # Routed mode (delivery-svc).
+      - alert: WSRoutedConsumerStuck
+        expr: max(ws_route_stuck_seconds) > 300
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "delivery-svc has been retrying one record for over 5 minutes; nothing behind it is moving"
+          description: >-
+            The routed consumer is serial. A general Redis outage is the usual cause
+            (nothing can be written or routed); a single recipient Redis refuses is
+            parked after a few attempts, so a long stall with Redis healthy means
+            parking is failing — check ws_fanout_park_failures_total.
+
+      - alert: WSRoutedLivePushAbandoned
+        expr: sum(increase(ws_route_abandoned_total[10m])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "delivery-svc gave up on live pushes because the routing lookup kept failing"
+          description: >-
+            The events are in the replay outboxes; connected recipients see them only
+            after a reconnect or resync. The routing lookup is the same Redis the
+            outbox uses — check WSGatewayRedisSlow.
+
+      - alert: WSGatewayStageTimeouts
+        expr: sum by (stage) (rate(ws_stage_errors_total{kind="timeout"}[10m])) > 0.05
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Timeouts in the {{ $labels.stage }} stage"
+          description: >-
+            A dependency is slow rather than down. fanout_persist/fanout_commit
+            point at Redis/Kafka, ack_post and hydrate at messaging-svc.
+
+      # A conforming client trips none of these: they are frames the gateway refused
+      # to act on (malformed, oversize, over-rate, duplicate hello/renew, or one user
+      # cycling connections to repeat the hello). Sustained, it is a client bug or
+      # someone probing; abuse closes are the gateway acting on it.
+      - alert: WSGatewayClientFramesRejected
+        expr: sum by (reason) (rate(ws_frames_rejected_total{reason!="queue_full"}[10m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "ws-gateway is refusing client frames ({{ $labels.reason }})"
+          description: >-
+            reason=malformed/oversize/binary: a client sending what no shipped build
+            sends. rate_limited/duplicate: faster or more often than the clients do.
+            user_hello_budget: connection cycling. ws_frame_abuse_closes_total counts
+            the connections closed for it.
+
+      # queue_full is not the client's fault: frames needing a dependency (hello,
+      # renewals, call signalling) are queued per connection and shed when the
+      # dependency is too slow to keep up.
+      - alert: WSGatewayFramesShedBehindSlowDependency
+        expr: sum(rate(ws_frames_rejected_total{reason="queue_full"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Client frames are being shed because a dependency is slow"
+          description: >-
+            Check ws_stage_errors_total{stage=~"hello|frame_handler"} by kind and
+            ws_redis_op_duration_seconds; hellos and signalling are waiting on Redis,
+            messaging-svc (hydrate, block checks) or the JWKS endpoint.
+
+      - alert: WSGatewayHelloSlow
+        expr: >-
+          histogram_quantile(0.95, sum by (le) (rate(ws_hello_duration_seconds_bucket[10m]))) > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 hello (reconnect catch-up) takes over 5s"
+          description: >-
+            Reconnecting clients are waiting that long for their replay. Hello is a
+            Redis read, a presence snapshot and possibly a hydrate call; see
+            WSGatewayReplayHydrateFailing and WSGatewayRedisSlow.
+
+      - alert: WSGatewayPushShed
+        expr: sum(rate(ws_push_shed_total[10m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "delivery-svc is shedding pushes to a slow or unreachable gateway pod"
+          description: >-
+            Routed mode only. Nothing is lost — the deliveries are in the replay
+            outboxes — but those users get them on their next reconnect instead of
+            live. Check the pod's health and ws_stage_errors_total{stage="push"}.
+
+      # /internal/push has NO legitimate caller in the single-gateway deployment
+      # (no delivery-svc, no peers), so any rejected request is somebody probing
+      # it; in a fleet, a steady rate means a caller is misconfigured.
+      - alert: WSGatewayInternalPushRejected
+        expr: >-
+          sum by (result) (rate(ws_push_received_total{result=~"unauthorized|legacy_rejected|downgrade_rejected|replayed|replay_guard_full|forbidden|forbidden_type|too_large"}[10m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "ws-gateway /internal/push is rejecting requests ({{ $labels.result }})"
+          description: >-
+            Requests reach the internal push endpoint and fail authentication or
+            authorization. legacy_rejected/downgrade_rejected: an unsigned caller
+            (provision WS_GATEWAY_PUSH_SIGNING_KEY). unauthorized: wrong shared
+            token or invalid signed credential. replayed: a captured request was
+            re-sent. forbidden*: a caller sent a shape or event type its role may
+            not. The gateway logs the reason, never the credential.
 
   - name: ws-gateway-media
     rules:

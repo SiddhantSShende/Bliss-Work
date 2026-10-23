@@ -23,7 +23,15 @@
 // assumption made while sizing one.
 package metrics
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"context"
+	"errors"
+	"net"
+	"sync/atomic"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
 
 // ── Connections ──────────────────────────────────────────────────────────────
 
@@ -207,7 +215,13 @@ var (
 		Help: "Recipients with no live gateway node; left for replay on reconnect.",
 	})
 
-	// PushReceivedTotal counts deliveries arriving at a gateway node.
+	// PushReceivedTotal counts requests and deliveries arriving at a gateway
+	// node's internal push endpoint, by outcome. Besides delivered/missing it
+	// records WHY a request was refused: unauthorized (bad shared token or
+	// signed credential), legacy_rejected (unsigned while legacy auth is off),
+	// downgrade_rejected (unsigned for a role that has a key), replayed,
+	// replay_guard_full, forbidden (wrong batch shape for the role),
+	// forbidden_type (event type outside the role's vocabulary) and too_large.
 	//
 	// `missing` means the recipient had already disconnected by the time the
 	// push landed. A steady stream of it means the routing table is lagging
@@ -216,6 +230,14 @@ var (
 		Name: "ws_push_received_total",
 		Help: "Deliveries received by this node from the delivery service.",
 	}, []string{"result"})
+
+	// PushShedTotal counts deliveries NOT sent because the target node's push queue
+	// was full (a slow or unreachable gateway). They are already in the recipients'
+	// replay outboxes, so this costs those users a reconnect, never a message.
+	PushShedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_push_shed_total",
+		Help: "Deliveries dropped from a gateway node's push queue because it was full; recovered from replay.",
+	})
 
 	// PushNodeExpiredTotal counts deliveries dropped because the node that was
 	// supposed to receive them had no address in the registry by push time —
@@ -411,8 +433,376 @@ const (
 	TurnUnavailable = "unavailable"
 )
 
+// ── Token renewal ────────────────────────────────────────────────────────────
+
+var (
+	// TokenRenewRequestsTotal counts server-initiated `token.refresh.required`
+	// nudges. The access token is short-lived (300 s in production) and the
+	// socket is closed at its expiry, so the gateway asks the client to renew
+	// shortly before. Roughly one per live socket per token lifetime is the
+	// healthy rate.
+	TokenRenewRequestsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_token_renew_requests_total",
+		Help: "Renewal requests (token.refresh.required) sent to clients ahead of token expiry.",
+	})
+
+	// TokenRenewalsTotal counts auth.renew outcomes. `result` is "success" or a
+	// failure reason: "invalid" (token did not verify), "identity_mismatch"
+	// (a different user), "session_mismatch" (a different refresh-token family).
+	TokenRenewalsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_token_renewals_total",
+		Help: "auth.renew frames handled, by outcome.",
+	}, []string{"result"})
+
+	// TokenExpiryClosesTotal counts sockets closed because their token expired
+	// without being renewed. Before renewal was server-initiated this was ~89% of
+	// all disconnects; it should now be near zero, and a sustained non-zero rate
+	// means clients are not answering the renewal request.
+	TokenExpiryClosesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_token_expiry_closes_total",
+		Help: "Sockets closed by the gateway because the access token expired un-renewed.",
+	})
+)
+
+// ── Delivery latency, stage errors and persistence backlog ───────────────────
+//
+// What the gateway adds to "why was this message late" and "what is failing".
+// Labels are bounded by code (five fan-out topics, a handful of named stages) —
+// never a user, message or event id, which belong in logs.
+
+var (
+	// FanoutEventAgeSeconds is now − the Kafka record's timestamp when the
+	// consumer picks it up: how far behind the log this node is, in time rather
+	// than in offsets. An offset count cannot tell a busy topic from a stalled
+	// consumer; the age of what is being consumed can.
+	FanoutEventAgeSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "ws_fanout_event_age_seconds",
+		Help:    "Age (now − Kafka timestamp) of a fan-out event when this node began processing it.",
+		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 60, 300, 1800},
+	}, []string{"topic"})
+
+	// FanoutDeliveryLatencySeconds is now − the event's occurredAt when it has been
+	// handed to the sockets on this node: the server-side latency from the
+	// producer stamping the event (outbox, Kafka, consumer, hub) to the push
+	// leaving for a socket. It excludes the network and the client.
+	FanoutDeliveryLatencySeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "ws_fanout_delivery_latency_seconds",
+		Help:    "Time from an event's occurredAt to this node pushing it to local sockets.",
+		Buckets: []float64{0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 60, 300},
+	})
+
+	// FanoutPersistDeferredTotal counts events whose replay-outbox write was not
+	// completed inline and was handed to the background persister, so live delivery
+	// of later events could continue. Each is still uncommitted in Kafka until it
+	// is durable. A sustained rate means Redis is slow or down.
+	FanoutPersistDeferredTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_fanout_persist_deferred_total",
+		Help: "Events whose replay-outbox write was deferred to the background persister.",
+	})
+
+	// FanoutParkedRecipientsTotal counts recipients whose replay-outbox write was
+	// given up on and parked on the Kafka parked topic so the offset could move.
+	// Every increment is data that is NOT in Redis and is recoverable only by a
+	// redrive (cmd/outbox-redrive), so any rate here is an operator task.
+	// reason is rejected (Redis refused the write for that key) or timeout (kept
+	// failing past WS_FANOUT_PARK_AFTER_S while Redis served other writes).
+	FanoutParkedRecipientsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_fanout_parked_recipients_total",
+		Help: "Recipients whose replay-outbox write was parked on the Kafka parked topic, by reason (rejected|timeout).",
+	}, []string{"reason"})
+
+	// FanoutParkFailuresTotal counts attempts to park that failed (topic missing,
+	// broker down, record too large). The write stays owed and the offset held, so
+	// this is the signal that the escape hatch itself is not working.
+	FanoutParkFailuresTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_fanout_park_failures_total",
+		Help: "Attempts to park an owed replay-outbox write that failed; the write stays owed.",
+	})
+
+	// TokenRenewLeadSeconds is the effective lead before expiry at which the
+	// gateway asks clients to renew; 0 means renewal is deliberately off
+	// (WS_TOKEN_RENEW_LEAD_SECONDS=0) and every socket closes at expiry by design.
+	// Lets alerts on expiry closes tell "clients ignore the request" from "nobody
+	// was asked".
+	TokenRenewLeadSeconds = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "ws_token_renew_lead_seconds",
+		Help: "Effective renewal lead in seconds; 0 when renewal requests are disabled.",
+	})
+
+	// ParkingEnabled says whether this process can park an owed replay-outbox write:
+	// 1 yes, 0 no (WS_FANOUT_PARK_TOPIC is empty, so a write that can never succeed
+	// holds its partition's offset indefinitely again), -1 not applicable (a process
+	// that does not consume the fan-out topics). Alerted on == 0.
+	ParkingEnabled = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "ws_fanout_parking_enabled",
+		Help: "1 if this consumer can park an unwritable replay-outbox write, 0 if parking is disabled, -1 if not a fan-out consumer.",
+	})
+
+	// PushRetriesTotal counts re-sends of a push batch to a gateway node after a
+	// failure a repeat could cure. A rising rate with ws_push_sent_total{result="ok"}
+	// still healthy is a node that is flaky; with ws_push_shed_total rising it is a
+	// node that is down or too slow to keep up.
+	PushRetriesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_push_retries_total",
+		Help: "Push batches re-sent to a gateway node after a retryable failure.",
+	})
+
+	// RouteAbandonedTotal counts events whose live push was abandoned because the
+	// routing lookup kept failing for longer than the give-up window. The event IS
+	// in every recipient's replay outbox (it is written first); recipients who are
+	// connected will not see it until they reconnect or resync.
+	RouteAbandonedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_route_abandoned_total",
+		Help: "Events whose live push was abandoned after the routing lookup kept failing; the replay outbox holds them.",
+	})
+
+	// ReplayOutcomesTotal counts how each hello's catch-up ended. ok is a complete
+	// replay.done; unavailable is a dependency failure (Redis read or message
+	// hydration) — the client was sent replay.failed, or closed to retry if it
+	// predates that frame; auth, bad_request and too_soon are refusals about the
+	// hello itself; cancelled is a socket that went away mid-hello. The split
+	// between ok and unavailable is the replay SLO; before this, a failed replay
+	// was indistinguishable from a successful one in every metric.
+	ReplayOutcomesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_replay_outcomes_total",
+		Help: "How hello catch-up ended, by outcome (ok|unavailable|auth|bad_request|too_soon|cancelled).",
+	}, []string{"outcome"})
+
+	// AckPostDurationSeconds is how long one delivery-ack POST to messaging-svc
+	// took (a single attempt, success or not).
+	AckPostDurationSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "ws_ack_post_duration_seconds",
+		Help:    "Duration of one delivery-ack POST attempt to messaging-svc.",
+		Buckets: []float64{0.005, 0.025, 0.1, 0.25, 0.5, 1, 2.5, 5},
+	})
+
+	// FramesRejectedTotal counts client frames the gateway refused to act on, by
+	// why. None of these is a normal event for a conforming client: malformed and
+	// oversize frames are bugs or probing; rate_limited and duplicate mean a
+	// client is sending faster or more often than any shipped client does;
+	// queue_full means a dependency is slow enough that frames are being shed;
+	// user_hello_budget means one user is cycling connections to repeat the
+	// expensive hello.
+	FramesRejectedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_frames_rejected_total",
+		Help: "Client frames refused, by reason (binary|malformed|oversize|rate_limited|duplicate|queue_full|user_hello_budget).",
+	}, []string{"reason"})
+
+	// FrameAbuseClosesTotal counts connections closed because a client kept
+	// sending frames that were refused faster than its violation budget refills.
+	FrameAbuseClosesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_frame_abuse_closes_total",
+		Help: "Connections closed for sustained malformed, oversize or excessive traffic.",
+	})
+
+	// HelloDurationSeconds is how long a hello took to finish (ready, presence
+	// snapshot, replay, hydrate, replay.done) — the time a reconnecting client
+	// spends catching up, and the first thing to grow when a dependency is slow.
+	HelloDurationSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "ws_hello_duration_seconds",
+		Help:    "Duration of hello handling (catch-up burst) for a connection.",
+		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30},
+	})
+
+	// StageErrorsTotal counts failed attempts at a pipeline stage; kind separates
+	// a timeout from any other error, because they call for different responses
+	// (a slow dependency versus a broken one). Stages: fanout_fetch, fanout_persist,
+	// fanout_commit, ack_post, hydrate.
+	StageErrorsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_stage_errors_total",
+		Help: "Failed attempts at a delivery pipeline stage, by stage and kind (timeout|error).",
+	}, []string{"stage", "kind"})
+
+	// StageTerminalTotal counts work a stage gave up on for good — nothing will
+	// retry it. Every increment is a delivery that did not happen (today: a
+	// dropped delivery-ack batch, a failed replay hydrate).
+	StageTerminalTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_stage_terminal_failures_total",
+		Help: "Work abandoned by a delivery pipeline stage after exhausting its retries.",
+	}, []string{"stage"})
+)
+
+// Pipeline stage names for StageErrorsTotal / StageTerminalTotal.
+const (
+	StageFanoutFetch   = "fanout_fetch"
+	StageFanoutPersist = "fanout_persist"
+	StageFanoutCommit  = "fanout_commit"
+	StageAckPost       = "ack_post"
+	StageHydrate       = "hydrate"
+	// StageHello is the dependency work of a hello (presence snapshot, replay
+	// read); StageFrame is any other frame handler that outlived its deadline.
+	StageHello = "hello"
+	StageFrame = "frame_handler"
+	// StagePush is a routed-delivery push to a gateway node.
+	StagePush = "push"
+)
+
+// StageError records one failed attempt at stage, classifying a deadline or
+// network timeout separately from other errors.
+func StageError(stage string, err error) {
+	if err == nil {
+		return
+	}
+	kind := "error"
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		kind = "timeout"
+	}
+	StageErrorsTotal.WithLabelValues(stage, kind).Inc()
+}
+
+// commitProbe reports the commit watermark's state at scrape time.
+var commitProbe atomic.Pointer[func() (outstanding int, paused bool)]
+
+// SetFanoutCommitProbe installs the function the commit gauges read.
+func SetFanoutCommitProbe(f func() (outstanding int, paused bool)) { commitProbe.Store(&f) }
+
+func commitState() (int, bool) {
+	if f := commitProbe.Load(); f != nil {
+		return (*f)()
+	}
+	return 0, false
+}
+
+var (
+	fanoutCommitOutstanding = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "ws_fanout_commit_outstanding_records",
+		Help: "Records fetched from Kafka but not yet committable (unfinished, or finished behind an unfinished earlier record).",
+	}, func() float64 { n, _ := commitState(); return float64(n) })
+
+	fanoutConsumerPaused = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "ws_fanout_consumer_paused",
+		Help: "1 while the consumer has stopped fetching because too many records are uncommittable (back-pressure); 0 otherwise. Distinguishes a deliberate pause from an idle or dead consumer.",
+	}, func() float64 {
+		if _, p := commitState(); p {
+			return 1
+		}
+		return 0
+	})
+)
+
+// routeStuckProbe reports how long the routed consumer has been retrying its
+// current record (0 when it is not).
+var routeStuckProbe atomic.Pointer[func() time.Duration]
+
+// SetRouteStuckProbe installs the function the gauge below reads.
+func SetRouteStuckProbe(f func() time.Duration) { routeStuckProbe.Store(&f) }
+
+var routeStuck = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+	Name: "ws_route_stuck_seconds",
+	Help: "How long delivery-svc has been retrying one record without finishing it (0 when it is not blocked). The routed consumer is serial, so while this is non-zero nothing behind that record moves.",
+}, RouteStuckSeconds)
+
+// RouteStuckSeconds is the value the gauge above reports.
+func RouteStuckSeconds() float64 {
+	if f := routeStuckProbe.Load(); f != nil {
+		return (*f)().Seconds()
+	}
+	return 0
+}
+
+// persistProbe reports the background persister's backlog at scrape time. It is
+// read through a GaugeFunc rather than kept as a Set() gauge so an idle or
+// stuck persister cannot leave a stale number behind: the oldest-age gauge must
+// keep climbing while nothing is happening.
+var persistProbe atomic.Pointer[func() (pending int, oldest time.Duration)]
+
+// SetFanoutPersistProbe installs the function the backlog gauges read.
+func SetFanoutPersistProbe(f func() (pending int, oldest time.Duration)) { persistProbe.Store(&f) }
+
+func probe() (int, time.Duration) {
+	if f := persistProbe.Load(); f != nil {
+		return (*f)()
+	}
+	return 0, 0
+}
+
+var (
+	fanoutPersistBacklog = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "ws_fanout_persist_backlog",
+		Help: "Events consumed and pushed live but not yet durably written to the replay outbox (their Kafka offsets are uncommitted).",
+	}, func() float64 { n, _ := probe(); return float64(n) })
+
+	fanoutPersistOldest = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "ws_fanout_persist_oldest_age_seconds",
+		Help: "Age of the oldest event still waiting for a durable replay-outbox write (0 when none).",
+	}, func() float64 { _, d := probe(); return d.Seconds() })
+)
+
+// ── Presence ─────────────────────────────────────────────────────────────────
+
+// PresenceOfflineTotal counts what became of each deferred presence.offline.
+// `broadcast` means the user stayed away for the whole grace period and org
+// members were told; `suppressed` means they reconnected within it, which is a
+// flap that no longer reaches anybody. A high suppressed share is the grace
+// period doing its job; a high broadcast share with a short session length means
+// real, repeated disconnects.
+var PresenceOfflineTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "ws_presence_offline_total",
+	Help: "Deferred presence.offline decisions, by outcome.",
+}, []string{"outcome"})
+
+// PresenceTransitionsTotal counts presence transitions by what became of them:
+// sent (delivered as an event to the org), coalesced (merged into a later
+// transition for the same user inside the batching window), lookup_failed
+// (the audience could not be resolved).
+var PresenceTransitionsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "ws_presence_transitions_total",
+	Help: "Presence transitions, by outcome (sent|coalesced|lookup_failed).",
+}, []string{"outcome"})
+
+// PresenceRecipients is the audience size of each presence event sent — the
+// per-transition fan-out that grows with organisation size.
+var PresenceRecipients = prometheus.NewHistogram(prometheus.HistogramOpts{
+	Name:    "ws_presence_event_recipients",
+	Help:    "Recipients of each presence.online/offline event sent.",
+	Buckets: []float64{1, 5, 25, 100, 500, 2000, 10000, 50000},
+})
+
+// PresenceSnapshotTotal counts hello presence-snapshot reads: miss (read Redis),
+// hit (reused a recent read), shared (waited on a read already in flight),
+// uncached (caching off).
+var PresenceSnapshotTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "ws_presence_snapshot_reads_total",
+	Help: "Presence snapshot lookups for hello, by whether Redis was read.",
+}, []string{"result"})
+
+// Presence offline outcome label values.
+const (
+	PresenceOfflineBroadcast  = "broadcast"
+	PresenceOfflineSuppressed = "suppressed"
+)
+
 func init() {
 	prometheus.MustRegister(
+		PresenceTransitionsTotal,
+		PresenceRecipients,
+		PresenceSnapshotTotal,
+		FramesRejectedTotal,
+		FrameAbuseClosesTotal,
+		HelloDurationSeconds,
+		FanoutEventAgeSeconds,
+		FanoutDeliveryLatencySeconds,
+		FanoutPersistDeferredTotal,
+		FanoutParkedRecipientsTotal,
+		FanoutParkFailuresTotal,
+		ReplayOutcomesTotal,
+		ParkingEnabled,
+		TokenRenewLeadSeconds,
+		PushRetriesTotal,
+		RouteAbandonedTotal,
+		routeStuck,
+		fanoutCommitOutstanding,
+		fanoutConsumerPaused,
+		AckPostDurationSeconds,
+		StageErrorsTotal,
+		StageTerminalTotal,
+		fanoutPersistBacklog,
+		fanoutPersistOldest,
+		PresenceOfflineTotal,
+		TokenRenewRequestsTotal,
+		TokenRenewalsTotal,
+		TokenExpiryClosesTotal,
 		ConnectionsRejectedTotal,
 		ConnectionsShedTotal,
 		SendBufferDepth,
@@ -429,6 +819,7 @@ func init() {
 		PushRequestsTotal,
 		PushUnroutableTotal,
 		PushReceivedTotal,
+		PushShedTotal,
 		PushNodeExpiredTotal,
 		NodeFanoutRequestsTotal,
 		NodeFanoutRecipientsTotal,
@@ -452,7 +843,18 @@ func init() {
 		PushRequestsTotal.WithLabelValues(r)
 	}
 	FanoutEventsSkippedTotal.WithLabelValues(SkipUnparseable)
-	for _, r := range []string{"delivered", "missing"} {
+	ParkingEnabled.Set(-1)
+	for _, o := range []string{"ok", "unavailable", "auth", "bad_request", "too_soon", "cancelled"} {
+		ReplayOutcomesTotal.WithLabelValues(o)
+	}
+	for _, r := range []string{"rejected", "timeout"} { // durable.ReasonRejected / ReasonTimeout
+		FanoutParkedRecipientsTotal.WithLabelValues(r)
+	}
+	for _, r := range []string{
+		"delivered", "missing", "legacy_header_path",
+		"unauthorized", "legacy_rejected", "downgrade_rejected", "replayed", "replay_guard_full",
+		"forbidden", "forbidden_type", "too_large",
+	} {
 		PushReceivedTotal.WithLabelValues(r)
 	}
 	for _, r := range []string{"ok", "error"} {
@@ -477,6 +879,26 @@ func init() {
 		// against a family Prometheus has never seen does not error, it
 		// evaluates to empty and the alert silently never fires.
 		RedisOpDuration.WithLabelValues(p)
+	}
+	for _, o := range []string{"sent", "coalesced", "lookup_failed"} {
+		PresenceTransitionsTotal.WithLabelValues(o)
+	}
+	for _, r := range []string{"hit", "miss", "shared", "uncached"} {
+		PresenceSnapshotTotal.WithLabelValues(r)
+	}
+	for _, r := range []string{"binary", "malformed", "oversize", "rate_limited", "duplicate", "queue_full", "user_hello_budget"} {
+		FramesRejectedTotal.WithLabelValues(r)
+	}
+	for _, st := range []string{StageFanoutFetch, StageFanoutPersist, StageFanoutCommit, StageAckPost, StageHydrate, StageHello, StageFrame, StagePush} {
+		for _, k := range []string{"timeout", "error"} {
+			StageErrorsTotal.WithLabelValues(st, k)
+		}
+	}
+	for _, st := range []string{StageAckPost, StageHydrate} {
+		StageTerminalTotal.WithLabelValues(st)
+	}
+	for _, o := range []string{PresenceOfflineBroadcast, PresenceOfflineSuppressed} {
+		PresenceOfflineTotal.WithLabelValues(o)
 	}
 	for _, t := range []string{TurnOffered, TurnUnavailable} {
 		TurnCredentialsTotal.WithLabelValues(t)

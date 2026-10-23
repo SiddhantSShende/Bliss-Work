@@ -7,7 +7,7 @@
  *   in : {type:'config', ...baseUrls}, {type:'token', token}, {type:'intent', taskId, action}
  *   out: {type:'event', event}, {type:'sticky', tasks}, {type:'need-token'}
  */
-import { WebSocket as NodeWebSocket } from "ws";
+import { DesktopWebSocket } from "./ws-origin";
 import { ApiClient, ApiError, WsClient, type ServerEvent, type StickyTaskDTO, type ClientFrame, type WsEventMeta, type WsStatus } from "@taskboard/shared";
 import type { Endpoints } from "../shared/endpoints";
 import { buildApiConfig } from "./ws-api-config";
@@ -82,7 +82,8 @@ function build(cfg: Endpoints) {
     url: cfg.wsUrl,
     getToken: () => token ?? "",
     refreshToken: requestToken,
-    WebSocketImpl: NodeWebSocket as unknown as typeof WebSocket,
+    // Node's ws sends no Origin and the gateway rejects that — see ws-origin.ts.
+    WebSocketImpl: DesktopWebSocket as unknown as typeof WebSocket,
   });
   ws.on(onEvent);
   // Sole observability into this process's independent WS connection — without

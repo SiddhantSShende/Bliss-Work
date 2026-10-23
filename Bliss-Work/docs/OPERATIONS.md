@@ -97,7 +97,10 @@ Three limits to know before turning the dial:
   socket. Broadcast fan-out also keys each gateway's Kafka group to its
   hostname, which churns on every recreate. A gateway fleet means
   `WS_FANOUT_MODE=routed` plus `delivery-svc` (compose profile `routed`) and a
-  per-replica advertise address.
+  per-replica advertise address. Cross-node pushes are authenticated with signed
+  credentials: a fleet (or `delivery-svc`) needs `WS_GATEWAY_PUSH_SIGNING_KEY` on
+  each caller and the matching `WS_GATEWAY_PUSH_VERIFY_KEY_*` on the gateways, or
+  the gateways reject every push — see `docs/WEBSOCKET_PHASE2_REMEDIATION.md` §1.
 - **Health checking at the edge is passive**, because Caddy does not actively
   probe dynamically-resolved upstreams. A replica is ejected after two failures
   and retried 30s later, and a request that hits a refused connection is
@@ -654,7 +657,7 @@ Members who joined before their auth-svc release carried the address on the
 event have no value. Re-emit the directory for an org to fill them in:
 
 ```
-curl -fsS -X POST -H "X-Internal-Token: $TB_INTERNAL_TOKEN" \
+curl -fsS -X POST -H "X-Internal-Token: $AUTH_INTERNAL_TOKEN" \
   http://auth-svc:8001/internal/users/reproject/<orgId>
 ```
 

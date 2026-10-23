@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/task-board/messaging-svc/internal/blob"
 	"github.com/task-board/messaging-svc/internal/events"
+	"github.com/task-board/messaging-svc/internal/metrics"
 	"github.com/task-board/messaging-svc/internal/store"
 	"github.com/task-board/messaging-svc/internal/tracing"
 	"github.com/task-board/shared-kafkaauth"
@@ -68,12 +70,25 @@ var (
 // event" true across a long outage. Shutdown stays responsive because both the
 // handler's context and the pause between attempts end with ctx.
 func handleWithRetry(ctx context.Context, log *slog.Logger, what string, m kafka.Message, handle func(context.Context) bool) bool {
+	// "task projector" -> "task_projector": the metric label is the consumer's
+	// name, a handful of fixed values chosen in code.
+	consumer := strings.ReplaceAll(what, " ", "_")
+	head := metrics.ConsumerHeadEventAgeSeconds.WithLabelValues(consumer)
+	defer head.Set(0)
+	started := time.Now()
 	backoff := handleRetryBackoff
 	for attempt := 1; ; attempt++ {
+		if !m.Time.IsZero() {
+			head.Set(time.Since(m.Time).Seconds())
+		}
 		msgCtx, span := startConsumeSpan(ctx, m)
 		ok := handle(msgCtx)
 		span.End()
 		if ok {
+			metrics.ConsumerProcessSeconds.WithLabelValues(consumer).Observe(time.Since(started).Seconds())
+			if !m.Time.IsZero() {
+				metrics.ConsumerEventAgeSeconds.WithLabelValues(consumer).Observe(time.Since(m.Time).Seconds())
+			}
 			return true
 		}
 		log.Warn(what+" handler failed, retrying",
@@ -150,7 +165,13 @@ func (c *AuthConsumer) Run(ctx context.Context) {
 			continue
 		}
 		if !handleWithRetry(ctx, c.log, "auth consumer", m, func(msgCtx context.Context) bool {
-			return c.handleSafely(msgCtx, m.Value)
+			ok := c.handleSafely(msgCtx, m.Value)
+			if !ok {
+				// This consumer retries every failure indefinitely and does not
+				// classify them, unlike the task projector which counts its own.
+				metrics.ConsumerRetriesTotal.WithLabelValues("auth_consumer", "unclassified").Inc()
+			}
+			return ok
 		}) {
 			return // shutting down mid-retry: left uncommitted, so a restart redelivers it
 		}

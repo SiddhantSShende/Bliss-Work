@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -11,13 +12,13 @@ import (
 
 	"github.com/task-board/ws-gateway/internal/auth"
 	"github.com/task-board/ws-gateway/internal/hub"
+	wsmetrics "github.com/task-board/ws-gateway/internal/metrics"
 	"github.com/task-board/ws-gateway/internal/safego"
 	"github.com/task-board/ws-gateway/internal/signal"
 	"github.com/task-board/ws-gateway/internal/store"
 )
 
 const (
-	pingInterval = 20 * time.Second
 	pingTimeout  = 10 * time.Second
 	writeTimeout = 10 * time.Second
 
@@ -26,7 +27,16 @@ const (
 	// pingTimeout; this only has to cover the common case, and a wedged Redis
 	// fails the removal too.
 	writerStopWait = 5 * time.Second
+
+	// workerStopWait is the same bound for the frame worker. Every handler's
+	// dependency call is cancelled with the connection, so this is a backstop.
+	workerStopWait = 5 * time.Second
 )
+
+// pingInterval is how often writeLoop pings the client, checks token expiry and
+// (see renew.go) asks for renewal. A variable only so tests can run a tick
+// without waiting out the production interval, like heartbeatInterval.
+var pingInterval = 20 * time.Second
 
 // heartbeatInterval is how often writeLoop re-stamps presence. A variable only
 // so tests can run a beat without waiting out the production interval.
@@ -42,16 +52,42 @@ var heartbeatInterval = store.PresenceHeartbeatInterval
 type session struct {
 	claims  atomic.Pointer[auth.Claims]
 	rtcRate signal.Limiter
+	// limits is the read loop's per-connection rate state (frames.go); worker runs
+	// the frames that need a dependency. Both are nil/zero in tests that call the
+	// frame handlers directly.
+	limits frameLimits
+	worker *frameWorker
+	// registered is closed when connect-time presence registration has finished
+	// (or timed out). nil in tests that build a session by hand.
+	registered chan struct{}
+}
+
+// awaitRegistered waits, up to d, for the connection's presence registration.
+func (sess *session) awaitRegistered(ctx context.Context, d time.Duration) {
+	if sess.registered == nil {
+		return
+	}
+	select {
+	case <-sess.registered:
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 func (s *Server) serveConn(parent context.Context, ws *websocket.Conn, claims *auth.Claims) {
+	// Counted so a graceful shutdown can wait for every connection's cleanup (the
+	// presence withdrawal below) instead of racing process exit. Registered first so
+	// it runs last. Hijacked sockets are invisible to http.Server.Shutdown.
+	s.activeConns.Add(1)
+	defer s.activeConns.Add(-1)
 	connID := uuid.NewString()
 	conn := hub.NewConn(claims.UserID, connID, claims.SessionID)
-	sess := &session{}
+	sess := &session{limits: newFrameLimits(time.Now())}
 	sess.claims.Store(claims)
 
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	sess.worker = &frameWorker{s: s, ctx: ctx, conn: conn, sess: sess}
 
 	// Enforce per-node and per-user connection caps BEFORE registering presence.
 	// On rejection, close with 1013 (Try Again Later) so a connection storm or a
@@ -75,22 +111,19 @@ func (s *Server) serveConn(parent context.Context, ws *websocket.Conn, claims *a
 	// org for the same person, so each org gets its own id from the claim rather
 	// than claims.UserID. Verify guarantees the current membership is in the
 	// list, so the single-org case is just a loop of one.
-	for _, m := range claims.Memberships {
-		if err := s.store.AddPresence(ctx, m.UserID, s.nodeID, connID); err != nil {
-			s.log.Error("add presence failed", "err", err, "org", m.OrgID)
-		}
-		becameOnline, err := s.store.AddOrgPresence(ctx, m.OrgID, m.UserID)
-		if err != nil {
-			s.log.Error("add org presence failed", "err", err, "org", m.OrgID)
-		}
-		// Broadcast presence.online ONLY on the absent→present transition (first
-		// socket/tab), so org-mates flip the avatar live without one event per
-		// tab. Evaluated per org: opening a second tab in A is not a transition
-		// there, but it may well be the first signal B has seen.
-		if becameOnline && s.presence != nil {
-			s.presence.Online(ctx, m.OrgID, m.UserID)
-		}
-	}
+	//
+	// Done off the connection's critical path: registration is three Redis calls
+	// per organisation, and until they returned the socket was neither read nor
+	// pinged — a slow Redis froze every new connection before it could say hello.
+	// Cleanup waits for it (below), so it can never land after the withdrawal.
+	regDone := make(chan struct{})
+	sess.registered = regDone
+	safego.Go(s.log, "server.registerPresence", func() {
+		defer close(regDone)
+		rctx, rc := context.WithTimeout(ctx, registerPresenceTimeout)
+		defer rc()
+		s.registerPresence(rctx, claims, connID)
+	})
 	s.log.Info("ws connected", "user", claims.UserID, "conn", connID, "org", claims.OrgID,
 		"orgs", len(claims.Memberships))
 
@@ -111,6 +144,20 @@ func (s *Server) serveConn(parent context.Context, ws *websocket.Conn, claims *a
 		case <-time.After(writerStopWait):
 			s.log.Warn("writeLoop did not stop before presence cleanup", "conn", connID)
 		}
+		// Same for any frame still being handled (a renewal's presence
+		// reconciliation, a hello): its dependency calls were cancelled with ctx
+		// above, and it must be finished before presence is withdrawn or it could
+		// re-add what cleanup is about to remove.
+		if !sess.worker.wait(workerStopWait) {
+			s.log.Warn("frame worker did not stop before presence cleanup", "conn", connID)
+		}
+		// And for the registration itself, which was cancelled with ctx: removing
+		// presence while it is still adding it would leave a ghost entry.
+		select {
+		case <-regDone:
+		case <-time.After(workerStopWait):
+			s.log.Warn("presence registration did not stop before cleanup", "conn", connID)
+		}
 		// Use a fresh short-lived context for cleanup (parent may be done).
 		cleanupCtx, cc := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cc()
@@ -129,15 +176,9 @@ func (s *Server) serveConn(parent context.Context, ws *websocket.Conn, claims *a
 			if err := s.store.RemovePresence(cleanupCtx, m.UserID, s.nodeID, connID); err != nil {
 				s.log.Error("remove presence failed", "err", err, "org", m.OrgID)
 			}
-			becameOffline, err := s.store.RemoveOrgPresenceIfLast(cleanupCtx, m.OrgID, m.UserID)
-			if err != nil {
-				s.log.Error("remove org presence failed", "err", err, "org", m.OrgID)
-			}
-			// Broadcast presence.offline ONLY on the present→absent transition
-			// (last socket closed across all nodes).
-			if becameOffline && s.presence != nil {
-				s.presence.Offline(cleanupCtx, m.OrgID, m.UserID)
-			}
+			// The per-connection entry is gone; whether the PERSON is offline is
+			// decided after a short grace so a reconnect doesn't flap the org.
+			s.offlineAfterGrace(m.OrgID, m.UserID)
 		}
 		s.log.Info("ws disconnected", "user", claims.UserID, "conn", connID)
 	}()
@@ -147,6 +188,59 @@ func (s *Server) serveConn(parent context.Context, ws *websocket.Conn, claims *a
 		s.writeLoop(ctx, cancel, ws, conn, sess)
 	})
 	s.readLoop(ctx, ws, conn, sess)
+
+	// readLoop also ends when THIS side decided to close from inside a frame
+	// handler (CloseWithReason after a refused auth.renew, conn.Close after an
+	// overfull buffer). writeLoop normally delivers the close frame, but the
+	// deferred cancel() below can reach it first — it then abandons the socket
+	// without closing it, and the client is left holding a half-dead connection
+	// until its own pong timeout. Deliver the close here, once, before cancelling.
+	select {
+	case <-conn.Done:
+		code, text := closeFrameFor(conn)
+		_ = ws.Close(code, text)
+	default:
+	}
+}
+
+// registerPresence records this connection in every organisation the person
+// belongs to; see serveConn for why it runs beside the read loop.
+func (s *Server) registerPresence(ctx context.Context, claims *auth.Claims, connID string) {
+	for _, m := range claims.Memberships {
+		if err := s.store.AddPresence(ctx, m.UserID, s.nodeID, connID); err != nil {
+			s.log.Error("add presence failed", "err", err, "org", m.OrgID)
+		}
+		becameOnline, err := s.store.AddOrgPresence(ctx, m.OrgID, m.UserID)
+		if err != nil {
+			s.log.Error("add org presence failed", "err", err, "org", m.OrgID)
+		}
+		// Broadcast presence.online ONLY on the absent→present transition (first
+		// socket/tab), so org-mates flip the avatar live without one event per
+		// tab. Evaluated per org: opening a second tab in A is not a transition
+		// there, but it may well be the first signal B has seen.
+		if becameOnline && s.presence != nil {
+			s.presence.Online(ctx, m.OrgID, m.UserID)
+		}
+	}
+}
+
+// registerPresenceTimeout bounds the connect-time presence registration. Failures
+// are logged and tolerated, as before: the heartbeat re-stamps the entry.
+const registerPresenceTimeout = 8 * time.Second
+
+// closeFrameFor maps why a connection is being closed locally to the WebSocket
+// close code and text. Only valid after conn.Done has been observed closed —
+// see hub.Conn.CloseReason for why that makes the read race-free.
+func closeFrameFor(conn *hub.Conn) (websocket.StatusCode, string) {
+	switch reason := conn.CloseReason(); reason {
+	case "":
+	case closeReasonHelloLimit, closeReasonReplayUnavailable:
+		// The existing "try again later" signal; the client backs off.
+		return websocket.StatusTryAgainLater, reason
+	default:
+		return websocket.StatusPolicyViolation, reason
+	}
+	return websocket.StatusInternalError, "send buffer full"
 }
 
 // reconcilePresence updates presence for a token renewal's membership DELTA.
@@ -242,6 +336,9 @@ func (s *Server) writeLoop(ctx context.Context, cancel context.CancelFunc, ws *w
 	// This socket's own heartbeat count, for the presence TTL cadence. Per socket
 	// by design: see store.TouchPresence.
 	var beat uint64
+	// Token-renewal reminders for the current expiry; this goroutine only.
+	var nudge renewNudge
+	renewLead := effectiveRenewLead(s.cfg.TokenRenewLead)
 
 	for {
 		select {
@@ -252,11 +349,8 @@ func (s *Server) writeLoop(ctx context.Context, cancel context.CancelFunc, ws *w
 			// from CloseWithReason (e.g. hub.CloseSession on session.revoked)
 			// — see Conn.closeReason's doc comment for why reading it here,
 			// after the receive above, needs no lock.
-			if reason := conn.CloseReason(); reason != "" {
-				_ = ws.Close(websocket.StatusPolicyViolation, reason)
-			} else {
-				_ = ws.Close(websocket.StatusInternalError, "send buffer full")
-			}
+			code, text := closeFrameFor(conn)
+			_ = ws.Close(code, text)
 			return
 		case payload := <-conn.Send:
 			wctx, wc := context.WithTimeout(ctx, writeTimeout)
@@ -278,10 +372,21 @@ func (s *Server) writeLoop(ctx context.Context, cancel context.CancelFunc, ws *w
 			// past its token's exp gets force-closed here and has to
 			// reconnect, which re-verifies from scratch.
 			claims := sess.claims.Load()
-			if time.Now().After(claims.Expiry) {
+			now := time.Now()
+			if now.After(claims.Expiry) {
 				s.log.Info("ws closing: token expired", "user", claims.UserID, "conn", conn.ConnID)
+				wsmetrics.TokenExpiryClosesTotal.Inc()
 				_ = ws.Close(websocket.StatusPolicyViolation, "token expired")
 				return
+			}
+			// Ask the client to renew BEFORE the expiry above can fire (see
+			// renew.go). A failed write is the same dead connection the ping
+			// below would find.
+			if nudge.due(now, claims.Expiry, renewLead) {
+				if err := requestRenewal(ctx, ws); err != nil {
+					s.log.Debug("ws renew request failed", "err", err)
+					return
+				}
 			}
 			pctx, pc := context.WithTimeout(ctx, pingTimeout)
 			err := ws.Ping(pctx)
@@ -330,7 +435,9 @@ func (s *Server) writeLoop(ctx context.Context, cancel context.CancelFunc, ws *w
 	}
 }
 
-// readLoop processes client control frames.
+// readLoop reads client frames and routes them (see frames.go). It performs no
+// dependency work itself, so it is always back in Read — where the library
+// answers pongs and close frames — within microseconds.
 func (s *Server) readLoop(ctx context.Context, ws *websocket.Conn, conn *hub.Conn, sess *session) {
 	for {
 		select {
@@ -345,18 +452,17 @@ func (s *Server) readLoop(ctx context.Context, ws *websocket.Conn, conn *hub.Con
 		if err != nil {
 			return
 		}
-		if typ != websocket.MessageText {
-			continue
-		}
-		s.handleClientFrame(ctx, conn, sess, data)
+		s.dispatchFrame(ctx, conn, sess, typ, data, time.Now())
 	}
 }
 
 type clientFrame struct {
-	Type        string   `json:"type"`
-	LastSeenSeq *int64   `json:"lastSeenSeq"`
-	Token       string   `json:"token"`
-	MessageIDs  []string `json:"messageIds"`
+	Type        string `json:"type"`
+	LastSeenSeq *int64 `json:"lastSeenSeq"`
+	// Caps are what a hello says the client understands (see replay.go).
+	Caps       []string `json:"caps"`
+	Token      string   `json:"token"`
+	MessageIDs []string `json:"messageIds"`
 	// rtc.* discriminants
 	ToUserID             string `json:"toUserId"`
 	OfferID              string `json:"offerId"`
@@ -376,15 +482,32 @@ type clientFrame struct {
 // over-batches is throttled at the source.
 const maxAckBatch = 64
 
+// handleClientFrame parses and runs one frame synchronously. The read loop does
+// not use it (it dispatches, see frames.go); it is the in-process entry point for
+// code and tests that want a frame handled to completion.
 func (s *Server) handleClientFrame(ctx context.Context, conn *hub.Conn, sess *session, data []byte) {
 	var f clientFrame
 	if err := json.Unmarshal(data, &f); err != nil {
 		return
 	}
+	s.runFrame(ctx, conn, sess, &f)
+}
+
+// runFrame executes one validated frame under its own deadline, so a slow
+// dependency delays that frame and nothing else.
+func (s *Server) runFrame(ctx context.Context, conn *hub.Conn, sess *session, f *clientFrame) {
+	fctx, cancel := context.WithTimeout(ctx, frameTimeout(f.Type))
+	defer cancel()
+	defer func() {
+		if errors.Is(fctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			wsmetrics.StageError(wsmetrics.StageFrame, fctx.Err())
+			s.log.Warn("frame handler exceeded its deadline", "type", f.Type, "conn", conn.ConnID)
+		}
+	}()
 
 	switch f.Type {
 	case "hello":
-		s.onHello(ctx, conn, sess, f.LastSeenSeq)
+		s.hello(fctx, conn, sess, f)
 	case "ping":
 		s.enqueueJSON(conn, map[string]string{"type": "pong"})
 	case "message.ack":
@@ -398,32 +521,21 @@ func (s *Server) handleClientFrame(ctx context.Context, conn *hub.Conn, sess *se
 		if len(ids) > maxAckBatch {
 			ids = ids[:maxAckBatch]
 		}
+		user := sess.claims.Load().UserID
 		for _, id := range ids {
-			s.dispatcher.Ack(sess.claims.Load().UserID, id)
+			if len(id) > maxAckIDLen {
+				continue
+			}
+			s.dispatcher.Ack(user, id)
 		}
 	case "auth.renew":
-		newClaims, err := s.verifier.Verify(ctx, f.Token)
-		if err != nil {
-			s.log.Warn("auth.renew rejected", "err", err)
-			s.enqueueJSON(conn, map[string]string{"type": "token.refresh.required"})
-			return
-		}
-		oldClaims := sess.claims.Load()
-		if newClaims.UserID != oldClaims.UserID {
-			// Refuse to switch identity on an existing socket.
-			s.log.Warn("auth.renew identity mismatch", "old", oldClaims.UserID, "new", newClaims.UserID)
-			conn.Close()
-			return
-		}
-		s.reconcilePresence(ctx, conn, oldClaims.Memberships, newClaims.Memberships)
-		sess.claims.Store(newClaims)
-		s.log.Debug("auth.renew accepted", "user", newClaims.UserID)
+		s.handleAuthRenew(fctx, conn, sess, f.Token)
 	case "rtc.offer", "rtc.answer", "rtc.ice", "rtc.cancel":
-		s.handleSignalingFrame(ctx, conn, sess, &f)
+		s.handleSignalingFrame(fctx, conn, sess, f)
 	case "typing":
-		s.handleTypingFrame(ctx, sess, &f)
+		s.handleTypingFrame(fctx, sess, f)
 	case "call.invite", "call.accept", "call.decline", "call.cancel", "call.end":
-		s.handleCallFrame(ctx, conn, sess, &f)
+		s.handleCallFrame(fctx, conn, sess, f)
 	default:
 		// "subscribe" and any unknown frames are ignored (fan-out is implicit).
 	}
@@ -591,6 +703,24 @@ func (s *Server) handleCallFrame(ctx context.Context, conn *hub.Conn, sess *sess
 // disconnect loop. A genuinely stuck client is still bounded: writeLoop's
 // writeTimeout fails the write, cancels ctx, and deliverCtx then returns false.
 func (s *Server) onHello(ctx context.Context, conn *hub.Conn, sess *session, lastSeenSeq *int64) {
+	s.hello(ctx, conn, sess, &clientFrame{Type: "hello", LastSeenSeq: lastSeenSeq})
+}
+
+// hello is onHello for a parsed frame, which also carries the client's caps.
+func (s *Server) hello(ctx context.Context, conn *hub.Conn, sess *session, f *clientFrame) {
+	lastSeenSeq := f.LastSeenSeq
+	started := time.Now()
+	defer func() { wsmetrics.HelloDurationSeconds.Observe(time.Since(started).Seconds()) }()
+	// Every exit that is not a completed replay or an explicit failure below —
+	// most importantly this hello's own deadline expiring while the socket is fine —
+	// ends in a replay.failed for a client that understands it, never in silence.
+	finished := false
+	defer func() {
+		if !finished {
+			s.failReplay(conn, f, outcomeUnavailable, replayUnavailable, true, false, started)
+		}
+	}()
+
 	if !s.deliverJSONCtx(ctx, conn, map[string]string{
 		"type":   "ready",
 		"userId": sess.claims.Load().UserID,
@@ -603,12 +733,32 @@ func (s *Server) onHello(ctx context.Context, conn *hub.Conn, sess *session, las
 	// online/offline state immediately, rather than waiting for the next 20s poll
 	// or for the next transition event from a peer.
 	if s.presence != nil {
-		if ids, err := s.store.OnlineUserIDs(ctx, sess.claims.Load().OrgID); err == nil {
-			if raw, err := s.presence.SnapshotRaw(sess.claims.Load().OrgID, ids); err == nil {
-				if !deliverCtx(ctx, conn, raw) {
-					return
-				}
-			}
+		// The snapshot should include this very connection, whose presence is
+		// registered beside the read loop (serveConn) — give it a moment.
+		sess.awaitRegistered(ctx, helloStepTimeout)
+		sctx, cancel := context.WithTimeout(ctx, helloStepTimeout)
+		raw, err := s.presence.OnlineSnapshot(sctx, sess.claims.Load().OrgID)
+		cancel()
+		if err != nil {
+			// Skipped, as before: the client's own presence poll fills it in.
+			wsmetrics.StageError(wsmetrics.StageHello, err)
+		} else if !deliverCtx(ctx, conn, raw) {
+			return
+		}
+	}
+
+	// A capable client is told, explicitly, about a hello that cannot succeed as
+	// sent. Legacy clients keep the old treatment of both (served as usual).
+	if f.wants(capReplayFailed) {
+		if !cursorAcceptable(lastSeenSeq, started) {
+			finished = true
+			s.failReplay(conn, f, outcomeBadRequest, replayBadRequest, false, false, started)
+			return
+		}
+		if c := sess.claims.Load(); !c.Expiry.IsZero() && started.After(c.Expiry) {
+			finished = true
+			s.failReplay(conn, f, outcomeAuth, replayAuth, false, false, started)
+			return
 		}
 	}
 
@@ -616,9 +766,17 @@ func (s *Server) onHello(ctx context.Context, conn *hub.Conn, sess *session, las
 	if lastSeenSeq != nil {
 		seq = *lastSeenSeq
 	}
-	events, truncated, err := s.store.Replay(ctx, sess.claims.Load().UserID, seq)
+	rctx, cancel := context.WithTimeout(ctx, helloStepTimeout)
+	events, truncated, err := s.store.Replay(rctx, sess.claims.Load().UserID, seq)
+	cancel()
 	if err != nil {
-		s.log.Error("replay failed", "user", sess.claims.Load().UserID, "err", err)
+		wsmetrics.StageError(wsmetrics.StageHello, err)
+		if ctx.Err() == nil {
+			s.log.Error("replay failed", "user", sess.claims.Load().UserID, "err", err)
+		}
+		finished = true
+		// Not closeLegacy: see failReplay.
+		s.failReplay(conn, f, outcomeUnavailable, replayUnavailable, true, false, started)
 		return
 	}
 	// Some entries may be compact {eventId, messageId} references rather than
@@ -636,10 +794,11 @@ func (s *Server) onHello(ctx context.Context, conn *hub.Conn, sess *session, las
 			// had before this attempt, and the entries are still in the outbox.
 			// (A cancelled ctx means the socket is already going away.)
 			if ctx.Err() == nil {
-				s.log.Error("replay hydrate failed; closing so the client reconnects and retries",
+				s.log.Error("replay hydrate failed; nothing from this replay was delivered",
 					"user", sess.claims.Load().UserID, "entries", len(events), "err", err)
-				conn.CloseWithReason("replay unavailable")
 			}
+			finished = true
+			s.failReplay(conn, f, outcomeUnavailable, replayUnavailable, true, true, started)
 			return
 		}
 		events = hydrated
@@ -664,8 +823,16 @@ func (s *Server) onHello(ctx context.Context, conn *hub.Conn, sess *session, las
 	// caught up — silent, permanent loss of everything older than the cap.
 	// Omitted (false) when there was nothing to truncate, so old/new servers
 	// and old/new clients both see a well-formed frame either way.
-	s.deliverJSONCtx(ctx, conn, map[string]any{"type": "replay.done", "truncated": truncated})
+	if s.deliverJSONCtx(ctx, conn, map[string]any{"type": "replay.done", "truncated": truncated}) {
+		finished = true
+		wsmetrics.ReplayOutcomesTotal.WithLabelValues(outcomeOK).Inc()
+	}
 }
+
+// helloStepTimeout (a variable only so tests can shorten it) bounds each Redis step of a hello (presence snapshot, replay
+// read). A healthy Redis answers in milliseconds; this only ever fires when it is
+// stuck, and it fires inside the hello's own 30 s deadline.
+var helloStepTimeout = 5 * time.Second
 
 // deliverCtx pushes one frame to the connection's outbound buffer with
 // backpressure: it blocks until writeLoop frees a slot, the connection closes,
@@ -704,5 +871,67 @@ func (s *Server) enqueueJSON(conn *hub.Conn, v any) {
 	case conn.Send <- b:
 	default:
 		conn.Close()
+	}
+}
+
+// offlineAfterGrace withdraws userID from orgID's online set, and announces
+// presence.offline, once the person has stayed without any connection for the
+// grace period (see offlineGrace). The check-and-remove is atomic in the store,
+// so a user who reconnected in the meantime is left online and nothing is sent.
+func (s *Server) offlineAfterGrace(orgID, userID string) {
+	s.offline.run(orgID+"|"+userID, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		becameOffline, err := s.store.RemoveOrgPresenceIfLast(ctx, orgID, userID)
+		if err != nil {
+			s.log.Error("remove org presence failed", "err", err, "org", orgID)
+			return
+		}
+		// Broadcast presence.offline ONLY on the present→absent transition
+		// (last socket closed across all nodes).
+		if !becameOffline {
+			wsmetrics.PresenceOfflineTotal.WithLabelValues(wsmetrics.PresenceOfflineSuppressed).Inc()
+			return
+		}
+		wsmetrics.PresenceOfflineTotal.WithLabelValues(wsmetrics.PresenceOfflineBroadcast).Inc()
+		if s.presence != nil {
+			s.presence.Offline(ctx, orgID, userID)
+		}
+	})
+}
+
+// GracefulShutdown is what a stopping process calls: settle deferred
+// presence.offline decisions, close every socket, WAIT for each connection's
+// cleanup to withdraw its presence (bounded by ctx), and only then stop the
+// presence batcher so the last transitions are flushed. Before this the process
+// could exit while those cleanups were still queued, leaving users shown online
+// until the 120 s stale cutoff, and with the batcher already stopped every late
+// cleanup took the immediate O(N) path.
+func (s *Server) GracefulShutdown(ctx context.Context) {
+	s.offline.stop()
+	s.hub.CloseAll()
+	for s.activeConns.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			s.log.Warn("shutdown: connections still cleaning up", "open", s.activeConns.Load())
+			if s.presence != nil {
+				s.presence.Stop()
+			}
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if s.presence != nil {
+		s.presence.Stop()
+	}
+}
+
+// BeginShutdown settles every deferred presence.offline immediately and makes
+// later ones immediate, so a stopping process leaves no user shown online.
+func (s *Server) BeginShutdown() {
+	s.offline.stop()
+	// Their presence.offline events were just queued; deliver them now.
+	if s.presence != nil {
+		s.presence.Stop()
 	}
 }

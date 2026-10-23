@@ -15,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -103,6 +104,9 @@ func isAllowedOrigin(cfg Config, origin string) bool {
 
 // Server wires HTTP + websocket handling.
 type Server struct {
+	// activeConns counts connections inside serveConn (see GracefulShutdown).
+	activeConns atomic.Int64
+
 	cfg        Config
 	verifier   *auth.Verifier
 	hub        *hub.Hub
@@ -127,8 +131,14 @@ type Server struct {
 	// pushVerifyKeys maps a push.Caller* role to its public key, built once
 	// in New from cfg.PushVerifyKeyDeliverySvc/PushVerifyKeyGatewayPeer. A
 	// role missing here (unset or unparseable at startup) has no signed path
-	// available — handlePush falls back to the legacy header for it.
+	// available; its pushes are accepted only if PushAllowLegacy is set.
 	pushVerifyKeys map[string]ed25519.PublicKey
+	// pushReplay makes each signed push token single-use (see push.ReplayGuard).
+	pushReplay *push.ReplayGuard
+	// offline defers the per-person presence.offline decision (offlineGrace).
+	offline *offlineGrace
+	// helloBudget limits hellos per user across all of that user's connections.
+	helloBudget *userBudget
 }
 
 // Config holds server dependencies.
@@ -137,6 +147,9 @@ type Config struct {
 	// Connection caps enforced at upgrade time (see hub.Add). 0 = unlimited.
 	MaxConnections  int
 	MaxConnsPerUser int
+	// TokenRenewLead is how long before token expiry the connection asks its
+	// client to renew (see config.Config.TokenRenewLead). 0 = never ask.
+	TokenRenewLead time.Duration
 	// WSGatewayInternalToken authorizes the routed-delivery push endpoint (see
 	// push.go) — this service's OWN secret (WS_GATEWAY_INTERNAL_TOKEN), not
 	// shared with any other service's callees. Empty disables the endpoint
@@ -145,10 +158,17 @@ type Config struct {
 	WSGatewayInternalToken string
 	// PushVerifyKeyDeliverySvc / PushVerifyKeyGatewayPeer are the public
 	// halves of each role's push-signing keypair, base64 — see
-	// internal/push/svcjwt.go. Either or both may be empty; handlePush falls
-	// back to the legacy header for whichever role has no key configured.
+	// internal/push/svcjwt.go. Either or both may be empty; a role with no key
+	// can push only while PushAllowLegacy is set.
 	PushVerifyKeyDeliverySvc string
 	PushVerifyKeyGatewayPeer string
+	// PushAllowLegacy re-enables the deprecated unsigned push form (shared token
+	// plus a self-asserted X-Internal-Caller) for roles with no verify key. Off
+	// by default: without it an unsigned push is rejected.
+	PushAllowLegacy bool
+	// PresenceOfflineGrace is how long a person with no remaining connection is
+	// still shown online before presence.offline is sent (0 = immediately).
+	PresenceOfflineGrace time.Duration
 }
 
 // New constructs a Server. dispatcher / hyd / sig may be nil in tests; in
@@ -168,18 +188,21 @@ func New(
 	log *slog.Logger,
 	rootCtx context.Context,
 ) *Server {
+	wsmetrics.TokenRenewLeadSeconds.Set(effectiveRenewLead(cfg.TokenRenewLead).Seconds())
 	return &Server{
 		cfg: cfg, verifier: v, hub: h, store: st, dispatcher: d, hydrator: hyd,
 		signal: sig, presence: pres, nodeID: nodeID, log: log, rootCtx: rootCtx,
 		pushVerifyKeys: buildPushVerifyKeys(cfg, log),
+		pushReplay:     push.NewReplayGuard(push.DefaultReplayGuardSize),
+		offline:        newOfflineGrace(cfg.PresenceOfflineGrace),
+		helloBudget:    newUserBudget(userHelloPerSec, userHelloBurst, 10*time.Minute, 50_000),
 	}
 }
 
 // buildPushVerifyKeys parses the configured public keys for the signed
-// /internal/push path, logging (never failing startup — see
-// push/svcjwt.go's migration posture) any role whose key is absent or
-// unparseable. A role with no entry here simply has no signed path; its
-// callers keep using the legacy header until a valid key is provisioned.
+// /internal/push path, logging any role whose key is unparseable. A role with
+// no entry here has no signed path and, unless PushAllowLegacy is set, cannot
+// push at all: a bad key fails closed for that role, it does not fall open.
 func buildPushVerifyKeys(cfg Config, log *slog.Logger) map[string]ed25519.PublicKey {
 	keys := map[string]ed25519.PublicKey{}
 	add := func(role, b64 string) {

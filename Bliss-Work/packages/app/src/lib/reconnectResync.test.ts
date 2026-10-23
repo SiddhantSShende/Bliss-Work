@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { WsStatus } from "@taskboard/shared";
-import { RESYNC_DELAY_MS, watchReconnectResync } from "./reconnectResync";
+import {
+  RESYNC_DELAY_MS,
+  RESYNC_JITTER_MS,
+  RESYNC_MAX_DELAY_MS,
+  RESYNC_MIN_INTERVAL_MS,
+  watchReconnectResync,
+} from "./reconnectResync";
 import { qk } from "./queryKeys";
 
 function fakeSocketStatus() {
@@ -30,7 +36,7 @@ describe("watchReconnectResync", () => {
     sock.emit("connecting");
     sock.emit("open");
     expect(qc.invalidateQueries).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(RESYNC_DELAY_MS);
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS);
     expect(qc.invalidateQueries).toHaveBeenCalledTimes(1);
   });
 
@@ -43,7 +49,7 @@ describe("watchReconnectResync", () => {
     sock.emit("closed"); // first attempt failed
     sock.emit("connecting");
     sock.emit("open");
-    vi.advanceTimersByTime(RESYNC_DELAY_MS * 2);
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS * 2);
     expect(qc.invalidateQueries).not.toHaveBeenCalled();
   });
 
@@ -54,7 +60,7 @@ describe("watchReconnectResync", () => {
     sock.emit("open");
     sock.emit("reauth");
     sock.emit("open");
-    vi.advanceTimersByTime(RESYNC_DELAY_MS * 2);
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS * 2);
     expect(qc.invalidateQueries).not.toHaveBeenCalled();
   });
 
@@ -68,7 +74,7 @@ describe("watchReconnectResync", () => {
       sock.emit("open");
       vi.advanceTimersByTime(RESYNC_DELAY_MS / 4);
     }
-    vi.advanceTimersByTime(RESYNC_DELAY_MS);
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS);
     expect(qc.invalidateQueries).toHaveBeenCalledTimes(1);
   });
 
@@ -80,7 +86,7 @@ describe("watchReconnectResync", () => {
     sock.emit("closed");
     sock.emit("open");
     stop();
-    vi.advanceTimersByTime(RESYNC_DELAY_MS * 2);
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS * 2);
     expect(qc.invalidateQueries).not.toHaveBeenCalled();
     expect(sock.count()).toBe(0);
   });
@@ -92,7 +98,7 @@ describe("watchReconnectResync", () => {
     sock.emit("open");
     sock.emit("closed");
     sock.emit("open");
-    vi.advanceTimersByTime(RESYNC_DELAY_MS);
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS);
 
     const { predicate } = invalidateQueries.mock.calls[0]![0] as {
       predicate: (q: { queryKey: readonly unknown[] }) => boolean;
@@ -131,7 +137,7 @@ describe("watchReconnectResync", () => {
     await vi.waitFor(() => expect(fetches.messages).toBe(1));
 
     const sock = fakeSocketStatus();
-    watchReconnectResync(sock, qc, 5);
+    watchReconnectResync(sock, qc, 5, undefined, () => 0);
     sock.emit("open");
     sock.emit("closed");
     sock.emit("open");
@@ -141,5 +147,56 @@ describe("watchReconnectResync", () => {
     expect(fetches.inactiveChannels).toBe(1);
     expect(qc.getQueryState(qk.channels)?.isInvalidated).toBe(true);
     unsubs.forEach((u) => u());
+  });
+  it("spreads clients that reconnect together across the jitter window", () => {
+    const early = { invalidateQueries: vi.fn() };
+    const late = { invalidateQueries: vi.fn() };
+    for (const [qc, rnd] of [[early, 0], [late, 0.999]] as const) {
+      const sock = fakeSocketStatus();
+      watchReconnectResync(sock, qc as never, RESYNC_DELAY_MS, undefined, () => rnd);
+      sock.emit("open");
+      sock.emit("closed");
+      sock.emit("open");
+    }
+    vi.advanceTimersByTime(RESYNC_DELAY_MS);
+    expect(early.invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(late.invalidateQueries).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(RESYNC_JITTER_MS);
+    expect(late.invalidateQueries).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not refetch against a dead link: a drop before the resync runs cancels it", () => {
+    const sock = fakeSocketStatus();
+    const qc = { invalidateQueries: vi.fn() };
+    watchReconnectResync(sock, qc as never, RESYNC_DELAY_MS, undefined, () => 0);
+    sock.emit("open");
+    sock.emit("closed");
+    sock.emit("open"); // reconnected, resync armed
+    sock.emit("closed"); // dropped again before it ran
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS * 3);
+    expect(qc.invalidateQueries).not.toHaveBeenCalled();
+    sock.emit("open"); // the next reconnect re-arms it
+    vi.advanceTimersByTime(RESYNC_MAX_DELAY_MS);
+    expect(qc.invalidateQueries).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps consecutive resyncs at least RESYNC_MIN_INTERVAL_MS apart, but never drops one", () => {
+    const sock = fakeSocketStatus();
+    const qc = { invalidateQueries: vi.fn() };
+    watchReconnectResync(sock, qc as never, RESYNC_DELAY_MS, undefined, () => 0);
+    sock.emit("open");
+    sock.emit("closed");
+    sock.emit("open");
+    vi.advanceTimersByTime(RESYNC_DELAY_MS);
+    expect(qc.invalidateQueries).toHaveBeenCalledTimes(1);
+
+    // Another gap, reconnected 2s after the last resync.
+    vi.advanceTimersByTime(2_000);
+    sock.emit("closed");
+    sock.emit("open");
+    vi.advanceTimersByTime(RESYNC_DELAY_MS + 100);
+    expect(qc.invalidateQueries).toHaveBeenCalledTimes(1); // held back by the spacing
+    vi.advanceTimersByTime(RESYNC_MIN_INTERVAL_MS);
+    expect(qc.invalidateQueries).toHaveBeenCalledTimes(2); // but it did run
   });
 });

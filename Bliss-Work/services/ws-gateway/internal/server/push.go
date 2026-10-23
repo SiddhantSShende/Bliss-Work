@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/task-board/shared-internalauth"
@@ -25,39 +27,30 @@ import (
 // whole authorization, which is the same trust model the delivery-ack path
 // already uses in the other direction.
 //
-// That makes WS_GATEWAY_INTERNAL_TOKEN a credential of real weight: anyone holding it
-// can deliver an arbitrary payload to any connected user. It must never be
-// exposed off the internal network, and this route is deliberately not part of
-// the CORS-allowed browser surface.
+// Authentication has two factors. WS_GATEWAY_INTERNAL_TOKEN says "an internal
+// caller"; a short-lived Ed25519-signed credential (X-Internal-Push-JWT, see
+// internal/push/svcjwt.go) says WHICH caller, for THIS request body, once. The
+// route must never be exposed off the internal network and is deliberately not
+// part of the CORS-allowed browser surface.
 //
-// ── Authorization beyond the shared secret ───────────────────────────────────
-// The secret alone used to be the entire trust model (see security-review.md
-// S1/D3): any holder of WS_GATEWAY_INTERNAL_TOKEN could post either batch
-// shape on behalf of either legitimate caller. The token is held by two
-// distinct roles — delivery-svc (routed fan-out) and every OTHER ws-gateway
-// node (RTC signalling / presence, via push.Fanout) — and each one only ever
-// needs to send ONE of the two batch shapes. push.CallerHeader now names which
-// role the caller claims to be, and this handler enforces that a
-// `delivery-svc` caller may only post `Deliveries` and a `ws-gateway-peer`
-// caller may only post `Broadcast`. This is least-privilege scoping of what an
-// authenticated caller may DO, not a second secret — the shared token is still
-// the sole authentication step, so a caller who holds the token can still lie
-// about its own role. What this closes is the case where a caller that should
-// only ever send one shape is silently accepted sending the other, which is a
-// real gap today: nothing stops a compromised/misbehaving gateway peer from
-// posting addressed `Deliveries` as if it were delivery-svc.
+// With no verify key configured the endpoint accepts nothing, unless
+// WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH re-enables the old shared-token +
+// self-asserted-header form for roles that have no key. A single-gateway
+// deployment has no legitimate callers at all and needs neither.
+//
+// ── Authorization beyond authentication ──────────────────────────────────────
+// Two roles exist: delivery-svc posts addressed `Deliveries` of fan-out events,
+// and every other gateway node posts a `Broadcast` of presence/signalling
+// frames (see authorizePushBatch). Each may send only its own shape and its own
+// event vocabulary, in bounded batches, and only to sockets held by this node.
 //
 // ── What this does NOT fix ────────────────────────────────────────────────────
-// This endpoint still performs no per-recipient authorization: it still trusts
-// that the caller's UserID/UserIDs were computed correctly upstream (by
-// router.Route's RecipientsOf for delivery-svc, by presence/signal lookups for
-// a gateway peer). ws-gateway has no org/tenant membership table of its own to
-// check a recipient against, so recipient-level authorization — "is this
-// caller actually entitled to reach THIS user" — is not something this layer
-// can verify without a architectural change (giving the gateway its own
-// membership source, or having the caller present a signed claim per
-// recipient). That remains an explicit, documented residual risk, not claimed
-// as fixed by this change. See batch-2-push-auth-fix.md.
+// Whether a caller is entitled to reach a particular user is still decided
+// upstream (router.Route's RecipientsOf for delivery-svc, presence/signal
+// lookups for a gateway peer): the gateway has no org/tenant membership data of
+// its own. A holder of a role's private key can therefore still address any user
+// connected to this node with that role's event types. That residual risk is
+// confined to the signing keys, which only the two legitimate processes hold.
 func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -70,82 +63,29 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 	// measure it.
 	got := r.Header.Get(push.TokenHeader)
 	if !internalauth.Matches(got, s.cfg.WSGatewayInternalToken) {
-		wsmetrics.PushReceivedTotal.WithLabelValues("unauthorized").Inc()
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		pushRejected(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	// ── Caller identity: cryptographic when available, header otherwise ─────
-	// See internal/push/svcjwt.go for the full rationale. If the caller
-	// presents push.PushJWTHeader at all, that is the ONLY thing this
-	// handler trusts for identity from this point on: it must verify against
-	// a configured role's public key or the request is rejected outright,
-	// even if the legacy token+header would otherwise have been accepted.
-	// Falling back to the header once an (invalid) crypto credential has been
-	// offered would let a caller probe for whichever check is weaker; a
-	// caller that wants the legacy path must not send the header at all.
-	//
-	// X-Internal-Caller is never the source of truth once a verified role is
-	// in hand — it is logged only as a cross-check, so a mismatch (a caller
-	// whose verified key is delivery-svc but whose header claims to be the
-	// gateway peer) is visible without ever being authoritative.
-	var caller string
-	if jwtStr := r.Header.Get(push.PushJWTHeader); jwtStr != "" {
-		verifiedRole, err := push.VerifyPushJWT(jwtStr, s.pushVerifyKeys)
-		if err != nil {
-			wsmetrics.PushReceivedTotal.WithLabelValues("unauthorized").Inc()
-			if s.log != nil {
-				// Never logs the token itself — only that verification failed.
-				s.log.Warn("push: signed caller identity rejected", "err", err)
-			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		caller = verifiedRole
-		if claimed := r.Header.Get(push.CallerHeader); claimed != "" && claimed != caller && s.log != nil {
-			s.log.Warn("push: X-Internal-Caller does not match verified signer; verified identity used", "claimed", claimed, "verified", caller)
-		}
-	} else {
-		wsmetrics.PushReceivedTotal.WithLabelValues("legacy_header_path").Inc()
-		caller = r.Header.Get(push.CallerHeader)
-		switch caller {
-		case push.CallerDeliverySvc, push.CallerGatewayPeer:
-			// Recognized role; which batch shape it may post is enforced
-			// below, once the body is decoded. This is the pre-Batch-5
-			// trust level: a self-asserted header, not a verified claim —
-			// kept only so callers not yet provisioned with a signing key
-			// keep working. See svcjwt.go's migration posture.
-		default:
-			// Missing, misspelled, or a role that does not exist. Fail closed —
-			// an authenticated-but-unidentified caller is rejected rather than
-			// defaulted into either role.
-			wsmetrics.PushReceivedTotal.WithLabelValues("unauthorized").Inc()
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-	}
-
-	var batch push.Batch
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, push.MaxBodyBytes))
-	if err := dec.Decode(&batch); err != nil {
+	// The body is read before identity is decided: the signed credential is
+	// bound to its exact bytes.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, push.MaxBodyBytes))
+	if err != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
-
-	// Least-privilege: a role is authorized for exactly the batch shape it
-	// legitimately sends. Mirrors push.Client's own doc comment on why the
-	// two shapes exist (addressed deliveries vs. one payload to many users) —
-	// delivery-svc only ever builds the former, a gateway peer only ever
-	// builds the latter (push.Fanout.Deliver), so a request crossing that
-	// line is never a legitimate caller, successful or not.
-	if len(batch.Deliveries) > 0 && caller != push.CallerDeliverySvc {
-		wsmetrics.PushReceivedTotal.WithLabelValues("forbidden").Inc()
-		http.Error(w, "forbidden", http.StatusForbidden)
+	caller, ok := s.authenticatePush(w, r, body)
+	if !ok {
 		return
 	}
-	if batch.Broadcast != nil && hasPayload(batch.Broadcast.Payload) && caller != push.CallerGatewayPeer {
-		wsmetrics.PushReceivedTotal.WithLabelValues("forbidden").Inc()
-		http.Error(w, "forbidden", http.StatusForbidden)
+
+	var batch push.Batch
+	if err := json.Unmarshal(body, &batch); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if result, status := authorizePushBatch(caller, batch); status != 0 {
+		pushRejected(w, result, status)
 		return
 	}
 
@@ -188,6 +128,137 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
+}
+
+// authenticatePush decides who the caller is, writing the rejection itself
+// when it cannot.
+//
+// A request that carries push.PushJWTHeader is judged on that credential alone:
+// it must verify against a configured role key, match the body, and not have
+// been seen before, or it is rejected outright. Falling back to the header once
+// an invalid signed credential has been offered would let a caller probe for
+// whichever check is weaker.
+//
+// A request with no signed credential is accepted only when the operator has
+// set WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH, and then only for a role that has no
+// verify key configured. Once a role has a key, the unsigned form is refused for
+// it, so holding the shared token is never enough to impersonate a role that
+// has been migrated. X-Internal-Caller is logged as a cross-check against the
+// verified signer but is never the source of truth.
+func (s *Server) authenticatePush(w http.ResponseWriter, r *http.Request, body []byte) (string, bool) {
+	jwtStr := r.Header.Get(push.PushJWTHeader)
+	if jwtStr == "" {
+		return s.authenticateLegacyPush(w, r)
+	}
+	claims, err := push.VerifyPushJWT(jwtStr, s.pushVerifyKeys, body)
+	if err == nil {
+		err = s.pushReplay.Admit(claims.ID, claims.Expires)
+	}
+	if err != nil {
+		result := "unauthorized"
+		switch {
+		case errors.Is(err, push.ErrReplayed):
+			result = "replayed"
+		case errors.Is(err, push.ErrReplayGuardFull):
+			result = "replay_guard_full"
+		}
+		if s.log != nil {
+			// Never logs the token itself — only that verification failed.
+			s.log.Warn("push: signed caller identity rejected", "err", err)
+		}
+		pushRejected(w, result, http.StatusUnauthorized)
+		return "", false
+	}
+	if claimed := r.Header.Get(push.CallerHeader); claimed != "" && claimed != claims.Role && s.log != nil {
+		s.log.Warn("push: X-Internal-Caller does not match verified signer; verified identity used", "claimed", claimed, "verified", claims.Role)
+	}
+	return claims.Role, true
+}
+
+func (s *Server) authenticateLegacyPush(w http.ResponseWriter, r *http.Request) (string, bool) {
+	caller := r.Header.Get(push.CallerHeader)
+	_, hasKey := s.pushVerifyKeys[caller]
+	switch {
+	case !s.cfg.PushAllowLegacy:
+		pushRejected(w, "legacy_rejected", http.StatusUnauthorized)
+	case hasKey:
+		// This role is provisioned for signing; an unsigned request claiming it
+		// is a downgrade attempt, not a straggler.
+		pushRejected(w, "downgrade_rejected", http.StatusUnauthorized)
+	case caller != push.CallerDeliverySvc && caller != push.CallerGatewayPeer:
+		// Missing, misspelled, or a role that does not exist. An authenticated
+		// but unidentified caller is rejected rather than defaulted into a role.
+		pushRejected(w, "unauthorized", http.StatusUnauthorized)
+	default:
+		wsmetrics.PushReceivedTotal.WithLabelValues("legacy_header_path").Inc()
+		return caller, true
+	}
+	return "", false
+}
+
+// peerFrameTypes are the event types a gateway peer relays on behalf of its
+// own sockets: presence transitions and the client-originated signalling frames
+// the dispatcher forwards (see conn.go's frame switch). They are the entire
+// vocabulary of the Broadcast shape.
+var peerFrameTypes = map[string]bool{
+	"presence.online": true, "presence.offline": true, "presence.snapshot": true,
+	"rtc.offer": true, "rtc.answer": true, "rtc.ice": true, "rtc.cancel": true,
+	"typing":      true,
+	"call.invite": true, "call.accept": true, "call.decline": true, "call.cancel": true, "call.end": true,
+}
+
+// payloadType returns the event type of a push payload, "" if it has none.
+func payloadType(p json.RawMessage) string {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(p, &head) != nil {
+		return ""
+	}
+	return head.Type
+}
+
+// authorizePushBatch applies what this endpoint can know about a verified
+// caller: which batch shape and which event types its role may send, and how
+// much it may send at once. It returns a metrics result and HTTP status when
+// the batch is refused, and status 0 when it is allowed.
+//
+// What it cannot know is whether the caller is entitled to reach a named
+// recipient: the gateway holds no membership data. Recipient selection stays
+// the sender's responsibility; here a role can only reach users connected to
+// this node (hub.Fanout), only with event types its role legitimately emits,
+// and only in bounded numbers.
+func authorizePushBatch(caller string, batch push.Batch) (string, int) {
+	recipients := len(batch.Deliveries)
+	if batch.Broadcast != nil {
+		recipients += len(batch.Broadcast.UserIDs)
+	}
+	if recipients > push.MaxBatchRecipients {
+		return "too_large", http.StatusRequestEntityTooLarge
+	}
+	if len(batch.Deliveries) > 0 && caller != push.CallerDeliverySvc {
+		return "forbidden", http.StatusForbidden
+	}
+	if batch.Broadcast != nil && hasPayload(batch.Broadcast.Payload) && caller != push.CallerGatewayPeer {
+		return "forbidden", http.StatusForbidden
+	}
+	for _, d := range batch.Deliveries {
+		// A fan-out event is anything the contract produces EXCEPT the peer
+		// vocabulary: delivery-svc must not be able to forge presence or a call
+		// signalling frame that appears to come from another user.
+		if t := payloadType(d.Payload); hasPayload(d.Payload) && (t == "" || peerFrameTypes[t]) {
+			return "forbidden_type", http.StatusForbidden
+		}
+	}
+	if b := batch.Broadcast; b != nil && hasPayload(b.Payload) && !peerFrameTypes[payloadType(b.Payload)] {
+		return "forbidden_type", http.StatusForbidden
+	}
+	return "", 0
+}
+
+func pushRejected(w http.ResponseWriter, result string, status int) {
+	wsmetrics.PushReceivedTotal.WithLabelValues(result).Inc()
+	http.Error(w, http.StatusText(status), status)
 }
 
 // hasPayload reports whether a delivery carries an actual event.

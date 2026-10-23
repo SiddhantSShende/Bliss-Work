@@ -17,6 +17,7 @@ import (
 
 	"github.com/task-board/shared-backoff"
 	"github.com/task-board/ws-gateway/internal/contract"
+	"github.com/task-board/ws-gateway/internal/metrics"
 )
 
 // httpTimeout bounds the one hydrate call a reconnect's replay burst may
@@ -175,6 +176,7 @@ func (h *Hydrator) fetchWithRetry(ctx context.Context, ids []string) (map[string
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		metrics.StageError(metrics.StageHydrate, err)
 		h.log.Warn("hydrate call failed", "attempt", attempt, "of", fetchMaxAttempts, "count", len(ids), "err", err)
 		if attempt == fetchMaxAttempts || !fetchRetryPolicy.Sleep(ctx.Done(), attempt) {
 			break
@@ -183,6 +185,7 @@ func (h *Hydrator) fetchWithRetry(ctx context.Context, ids []string) (map[string
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	metrics.StageTerminalTotal.WithLabelValues(metrics.StageHydrate).Inc()
 	return nil, fmt.Errorf("hydrate failed after %d attempts: %w", fetchMaxAttempts, err)
 }
 

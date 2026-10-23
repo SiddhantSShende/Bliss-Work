@@ -24,6 +24,7 @@ func signedPushTestServer(token string, keys map[string]ed25519.PublicKey) *Serv
 		cfg:            Config{WSGatewayInternalToken: token},
 		hub:            hub.New(),
 		pushVerifyKeys: keys,
+		pushReplay:     push.NewReplayGuard(1000),
 	}
 }
 
@@ -48,9 +49,9 @@ func doSignedPush(t *testing.T, s *Server, token, forgedCallerHeader, jwtStr str
 // push.MintPushJWT call push.Client.SendTo makes internally for a signed
 // client, exercised directly here so these tests don't need a live HTTP
 // round-trip on the client side.
-func mustSignedToken(t *testing.T, role string, priv ed25519.PrivateKey) string {
+func mustSignedToken(t *testing.T, role string, priv ed25519.PrivateKey, body []byte) string {
 	t.Helper()
-	tok, err := push.MintPushJWT(role, priv)
+	tok, err := push.MintPushJWT(role, priv, body)
 	if err != nil {
 		t.Fatalf("mint jwt: %v", err)
 	}
@@ -104,11 +105,12 @@ func mustWrongAudienceToken(t *testing.T, priv ed25519.PrivateKey) string {
 func TestHandlePush_ValidSignedDeliverySvcCallerSucceeds(t *testing.T) {
 	pub, priv := genTestKeypair(t)
 	s := signedPushTestServer("supersecret", map[string]ed25519.PublicKey{push.CallerDeliverySvc: pub})
-	tok := mustSignedToken(t, push.CallerDeliverySvc, priv)
+	body := deliveriesBody(t)
+	tok := mustSignedToken(t, push.CallerDeliverySvc, priv, body)
 
 	// Forged header claims to be the gateway peer; the verified JWT says
 	// delivery-svc, and delivery-svc is entitled to post Deliveries.
-	rec := doSignedPush(t, s, "supersecret", push.CallerGatewayPeer, tok, deliveriesBody(t))
+	rec := doSignedPush(t, s, "supersecret", push.CallerGatewayPeer, tok, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
@@ -117,9 +119,10 @@ func TestHandlePush_ValidSignedDeliverySvcCallerSucceeds(t *testing.T) {
 func TestHandlePush_ValidSignedGatewayPeerCallerSucceeds(t *testing.T) {
 	pub, priv := genTestKeypair(t)
 	s := signedPushTestServer("supersecret", map[string]ed25519.PublicKey{push.CallerGatewayPeer: pub})
-	tok := mustSignedToken(t, push.CallerGatewayPeer, priv)
+	body := broadcastBody(t)
+	tok := mustSignedToken(t, push.CallerGatewayPeer, priv, body)
 
-	rec := doSignedPush(t, s, "supersecret", "", tok, broadcastBody(t))
+	rec := doSignedPush(t, s, "supersecret", "", tok, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
@@ -131,9 +134,10 @@ func TestHandlePush_ValidSignedGatewayPeerCallerSucceeds(t *testing.T) {
 func TestHandlePush_ForgedCallerHeaderCannotEscalateRole(t *testing.T) {
 	pub, priv := genTestKeypair(t)
 	s := signedPushTestServer("supersecret", map[string]ed25519.PublicKey{push.CallerDeliverySvc: pub})
-	tok := mustSignedToken(t, push.CallerDeliverySvc, priv)
+	body := broadcastBody(t)
+	tok := mustSignedToken(t, push.CallerDeliverySvc, priv, body)
 
-	rec := doSignedPush(t, s, "supersecret", push.CallerGatewayPeer, tok, broadcastBody(t))
+	rec := doSignedPush(t, s, "supersecret", push.CallerGatewayPeer, tok, body)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("delivery-svc-signed token posting Broadcast despite a gateway-peer header claim: got %d, want 403", rec.Code)
 	}
@@ -147,7 +151,7 @@ func TestHandlePush_InvalidSignedCredentialRejectedNoFallback(t *testing.T) {
 	_, otherPriv := genTestKeypair(t) // not in the server's key set
 	s := signedPushTestServer("supersecret", map[string]ed25519.PublicKey{push.CallerDeliverySvc: pub})
 
-	badTok := mustSignedToken(t, push.CallerDeliverySvc, otherPriv)
+	badTok := mustSignedToken(t, push.CallerDeliverySvc, otherPriv, deliveriesBody(t))
 	rec := doSignedPush(t, s, "supersecret", push.CallerDeliverySvc, badTok, deliveriesBody(t))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unverifiable signed credential: got %d, want 401 (must not fall back to the legacy, otherwise-valid header)", rec.Code)
@@ -186,9 +190,10 @@ func TestHandlePush_ExpiredOrWrongAudienceCredentialRejected(t *testing.T) {
 func TestHandlePush_SignedValidRoleWrongBatchShapeRejected(t *testing.T) {
 	pub, priv := genTestKeypair(t)
 	s := signedPushTestServer("supersecret", map[string]ed25519.PublicKey{push.CallerGatewayPeer: pub})
-	tok := mustSignedToken(t, push.CallerGatewayPeer, priv)
+	body := deliveriesBody(t)
+	tok := mustSignedToken(t, push.CallerGatewayPeer, priv, body)
 
-	rec := doSignedPush(t, s, "supersecret", "", tok, deliveriesBody(t))
+	rec := doSignedPush(t, s, "supersecret", "", tok, body)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("gateway-peer signed identity posting Deliveries: got %d, want 403", rec.Code)
 	}
@@ -201,9 +206,10 @@ func TestHandlePush_SignedValidRoleWrongBatchShapeRejected(t *testing.T) {
 func TestHandlePush_NoVerifyKeysConfiguredFailsClosedForSignedCaller(t *testing.T) {
 	_, priv := genTestKeypair(t)
 	s := signedPushTestServer("supersecret", nil) // no verify keys at all
-	tok := mustSignedToken(t, push.CallerDeliverySvc, priv)
+	body := deliveriesBody(t)
+	tok := mustSignedToken(t, push.CallerDeliverySvc, priv, body)
 
-	rec := doSignedPush(t, s, "supersecret", push.CallerDeliverySvc, tok, deliveriesBody(t))
+	rec := doSignedPush(t, s, "supersecret", push.CallerDeliverySvc, tok, body)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401 when the server has no verify keys and a JWT was presented", rec.Code)
 	}
@@ -221,6 +227,7 @@ func TestHandlePush_LegacyHeaderPathStillWorksWhenNoJWTPresented(t *testing.T) {
 	// succeed on the header alone — configuring crypto for one role must not
 	// break callers of the other role that have not been migrated yet.
 	s := signedPushTestServer("supersecret", map[string]ed25519.PublicKey{push.CallerDeliverySvc: pub})
+	s.cfg.PushAllowLegacy = true
 
 	rec := doSignedPush(t, s, "supersecret", push.CallerGatewayPeer, "", broadcastBody(t))
 	if rec.Code != http.StatusOK {

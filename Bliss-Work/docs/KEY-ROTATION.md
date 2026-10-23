@@ -73,6 +73,28 @@ validates its own independent secret against its own env var (see
 | `INTEGRATIONS_INTERNAL_TOKEN` | integrations-svc (`app/routes/internal.py`) |
 | `STICKY_INTERNAL_TOKEN` | sticky-relay (`internal/config/config.go`) |
 
+`/internal/push` additionally needs a signed credential (not a shared secret):
+Ed25519 keypairs `WS_GATEWAY_PUSH_SIGNING_KEY` (private, only on the calling
+process) and `WS_GATEWAY_PUSH_VERIFY_KEY_DELIVERY_SVC` /
+`WS_GATEWAY_PUSH_VERIFY_KEY_GATEWAY_PEER` (public, on the gateway). Only needed
+for a routed or multi-gateway deployment; see
+`docs/WEBSOCKET_PHASE2_REMEDIATION.md` §1 for generation and rotation. There is one
+key per role (no overlap window is supported), so a rotation is a short outage of
+that role's pushes, and what is lost differs by role:
+
+* `delivery-svc` pushes carry events that are also in the replay outbox; a push
+  rejected during the roll is recovered when the recipient reconnects or resyncs.
+* `gateway-peer` pushes carry presence and call/RTC signalling (`call.invite`,
+  `rtc.*`, `presence.*`). These are **never** in the outbox and are best-effort: during
+  the roll, cross-node calls and presence are dropped. Every gateway node holds the
+  peer private seed, so rotating it means rolling **all** nodes; do it in a quiet
+  window. Treat a suspected compromise of a gateway host as a reason to rotate both
+  roles at once.
+* The private seeds must NOT go in the shared `.env.prod`: every service reads it,
+  and `docker-compose.prod.yml` has no per-service secret scaffold for these two
+  variables yet (the same variable name needs a different value on `delivery-svc` and
+  on the gateways). Add that wiring before enabling routed mode.
+
 Rotate one at a time via the secret manager (`openssl rand -hex 32` for a new
 value). **Which containers you must roll depends on how the secrets are
 currently wired**, per the dated addendum in Phase 2 of

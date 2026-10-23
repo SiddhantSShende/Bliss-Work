@@ -71,6 +71,45 @@ func cryptoErrf(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrCrypto}, a...)...)
 }
 
+// ErrUnavailable marks a crypto failure that is about reaching the key service
+// (Vault Transit unreachable, timing out, sealed, rejecting our credentials), not
+// about the data being decrypted. It also satisfies ErrCrypto. Callers that must
+// tell "retry when the service is back" from "this ciphertext/key can never be
+// used" — a consumer deciding whether to park an event — test for this with
+// errors.Is. Bad ciphertext, a missing org key and similar stay plain ErrCrypto.
+var ErrUnavailable = errors.New("key service unavailable")
+
+// unavailableError keeps the transport error in the chain (so errors.Is/As see a
+// net.Error or context.DeadlineExceeded) while its TEXT stays the fixed, secret-
+// and address-free message cryptoErrf always produced: the cause's own text
+// carries the Vault URL.
+type unavailableError struct {
+	msg   string
+	cause error
+}
+
+func (e *unavailableError) Error() string { return e.msg }
+func (e *unavailableError) Unwrap() []error {
+	if e.cause == nil {
+		return []error{ErrCrypto, ErrUnavailable}
+	}
+	return []error{ErrCrypto, ErrUnavailable, e.cause}
+}
+
+func unavailablef(cause error, format string, a ...any) error {
+	return &unavailableError{msg: ErrCrypto.Error() + ": " + fmt.Sprintf(format, a...), cause: cause}
+}
+
+// vaultStatusUnavailable reports an HTTP status that is the service (or our
+// access to it) being wrong rather than this one ciphertext: server errors and
+// 429 (overloaded, sealed, standby), and 401/403/404 (token, policy or key-path
+// misconfiguration, which affects every request and is fixed by an operator). A
+// 400 is Vault rejecting the ciphertext itself and stays permanent.
+func vaultStatusUnavailable(code int) bool {
+	return code >= 500 || code == http.StatusTooManyRequests ||
+		code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusNotFound
+}
+
 // Querier is the subset of pgx used by the Cryptor. Both *pgxpool.Pool and
 // pgx.Tx satisfy it, so a read can pass the pool while a write passes its tx —
 // letting the org_keys row be created atomically inside the insert's tx.
@@ -192,17 +231,21 @@ func (p *KMSKEKProvider) transit(op string, payload map[string]string) (map[stri
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, cryptoErrf("vault transit/%s failed", op)
+		return nil, unavailablef(err, "vault transit/%s failed", op)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
+		if vaultStatusUnavailable(resp.StatusCode) {
+			return nil, unavailablef(nil, "vault transit/%s status %d", op, resp.StatusCode)
+		}
 		return nil, cryptoErrf("vault transit/%s status %d", op, resp.StatusCode)
 	}
 	var out struct {
 		Data map[string]any `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, cryptoErrf("vault transit/%s decode failed", op)
+		// A 2xx whose body cannot be read is a connection cut mid-response.
+		return nil, unavailablef(err, "vault transit/%s decode failed", op)
 	}
 	return out.Data, nil
 }

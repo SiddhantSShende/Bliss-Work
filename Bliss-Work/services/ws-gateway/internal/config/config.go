@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds all runtime configuration sourced from environment variables.
@@ -52,6 +53,7 @@ type Config struct {
 	// rationale. These are additive to WSGatewayInternalToken above, not a
 	// replacement for it: a process with none of these set keeps using
 	// exactly the pre-existing shared-token + self-asserted-header behaviour.
+	// (Superseded in phase 2: that behaviour is now opt-in, see PushAllowLegacy.)
 	//
 	// PushSigningKey is set on a CLIENT process (cmd/delivery-svc or
 	// cmd/ws-gateway) to its own Ed25519 private key (base64 seed or raw
@@ -68,6 +70,12 @@ type Config struct {
 	// push.go's handlePush doc comment).
 	PushVerifyKeyDeliverySvc string
 	PushVerifyKeyGatewayPeer string
+	// PushAllowLegacy (WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH) accepts the deprecated
+	// unsigned push form for roles that have no verify key. Default false: the
+	// endpoint authenticates callers cryptographically or not at all. Set it
+	// only while migrating a fleet whose callers are not yet signing, and clear
+	// it afterwards.
+	PushAllowLegacy bool
 
 	// MaxConnections caps the number of concurrent WebSockets this node accepts.
 	// Beyond it the upgrade is rejected (1013 Try Again Later) so a connection
@@ -76,6 +84,44 @@ type Config struct {
 	// MaxConnsPerUser caps concurrent sockets for a single user (web + desktop +
 	// a few tabs is normal; a runaway reconnect loop is not). 0 = unlimited.
 	MaxConnsPerUser int
+
+	// TokenRenewLead is how long before an access token's expiry the gateway asks
+	// the client to renew it (`token.refresh.required`). 0 disables the request
+	// and restores the old behaviour of closing the socket at expiry.
+	//
+	// It is rounded up to at least two ping intervals at the point of use (the
+	// request rides the 20 s ping tick, so anything smaller can arrive late), and
+	// should comfortably exceed the time a client needs to refresh its session.
+	// Production tokens last 300 s, so the default of 60 s leaves four fifths of
+	// the lifetime before the first request.
+	TokenRenewLead time.Duration
+
+	// PresenceOfflineGrace (WS_PRESENCE_OFFLINE_GRACE_MS) is how long a person
+	// whose last connection closed is still shown online before org members are
+	// told they went offline. A token refresh, network blip or gateway restart
+	// reconnects within seconds and should not flicker everyone's roster. 0
+	// restores the immediate behaviour.
+	PresenceOfflineGrace time.Duration
+
+	// PresenceBatchWindow (WS_PRESENCE_BATCH_MS) is how long presence transitions
+	// for one org are gathered so a single read of the online set serves all of
+	// them and a user who flaps is announced once. 0 delivers each immediately.
+	PresenceBatchWindow time.Duration
+	// PresenceSnapshotTTL (WS_PRESENCE_SNAPSHOT_TTL_MS) is how long hellos share one
+	// read of an org's online set. 0 reads it for every hello.
+	PresenceSnapshotTTL time.Duration
+
+	// ParkTopic (WS_FANOUT_PARK_TOPIC) is the Kafka topic an owed replay-outbox
+	// write is parked on when it can never succeed, so one recipient cannot hold
+	// the consumer's commit point forever. It must exist (brokers do not
+	// auto-create; see infra/kafka/create-topics.sh). Empty disables parking, which
+	// restores the older behaviour of retrying such a write indefinitely.
+	ParkTopic string
+	// ParkAfter (WS_FANOUT_PARK_AFTER_S) is how long a write that fails without
+	// being refused (so it might be an outage, not the key) is retried before it is
+	// parked — and only while Redis is serving other writes. Refused writes are
+	// parked after a few attempts regardless.
+	ParkAfter time.Duration
 
 	// FanoutMode selects how events reach this node's sockets.
 	//
@@ -151,6 +197,11 @@ func getenv(key, def string) string {
 	return def
 }
 
+func getenvBool(key string) bool {
+	b, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv(key)))
+	return b
+}
+
 func getenvInt(key string, def int) int {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
@@ -182,8 +233,15 @@ func Load() Config {
 		PushSigningKey:           os.Getenv("WS_GATEWAY_PUSH_SIGNING_KEY"),
 		PushVerifyKeyDeliverySvc: os.Getenv("WS_GATEWAY_PUSH_VERIFY_KEY_DELIVERY_SVC"),
 		PushVerifyKeyGatewayPeer: os.Getenv("WS_GATEWAY_PUSH_VERIFY_KEY_GATEWAY_PEER"),
+		PushAllowLegacy:          getenvBool("WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH"),
 		MaxConnections:           getenvInt("WS_MAX_CONNECTIONS", 50000),
 		MaxConnsPerUser:          getenvInt("WS_MAX_CONNS_PER_USER", 20),
+		TokenRenewLead:           time.Duration(getenvInt("WS_TOKEN_RENEW_LEAD_SECONDS", 60)) * time.Second,
+		PresenceOfflineGrace:     time.Duration(getenvInt("WS_PRESENCE_OFFLINE_GRACE_MS", 5000)) * time.Millisecond,
+		PresenceBatchWindow:      time.Duration(getenvInt("WS_PRESENCE_BATCH_MS", 200)) * time.Millisecond,
+		PresenceSnapshotTTL:      time.Duration(getenvInt("WS_PRESENCE_SNAPSHOT_TTL_MS", 300)) * time.Millisecond,
+		ParkTopic:                parkTopic(),
+		ParkAfter:                time.Duration(getenvInt("WS_FANOUT_PARK_AFTER_S", 900)) * time.Second,
 		// Defaults to the existing behaviour. Routed delivery is opt-in, and
 		// stays that way until an operator has delivery-svc running.
 		FanoutMode:       normalizeFanoutMode(getenv("WS_FANOUT_MODE", FanoutBroadcast)),
@@ -250,4 +308,13 @@ func normalizeFanoutMode(v string) string {
 	default:
 		return FanoutBroadcast
 	}
+}
+
+// parkTopic resolves WS_FANOUT_PARK_TOPIC. Unlike the other settings an explicitly
+// EMPTY value is meaningful — it turns parking off — so unset and empty differ.
+func parkTopic() string {
+	if v, ok := os.LookupEnv("WS_FANOUT_PARK_TOPIC"); ok {
+		return strings.TrimSpace(v)
+	}
+	return "ws.fanout.parked.v1"
 }

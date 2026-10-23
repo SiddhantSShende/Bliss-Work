@@ -29,6 +29,9 @@ func TestIsAllowedOrigin(t *testing.T) {
 		{"origin with path rejected", prodCfg, "https://app.example.com/path", false},
 		{"localhost rejected in prod", prodCfg, "http://localhost:5173", false},
 		{"electron file origin allowed in prod", prodCfg, "file:///index.html", true},
+		// The desktop utilityProcess (apps/desktop/src/main/ws-origin.ts) presents
+		// exactly this bare form. Pinned so the two cannot drift apart.
+		{"desktop utilityProcess bare file:// origin allowed in prod", prodCfg, "file://", true},
 		{"electron app origin allowed in prod", prodCfg, "app://desktop", true},
 		{"electron null origin allowed in prod", prodCfg, "null", true},
 		{"electron null origin case-insensitive", prodCfg, "NULL", true},

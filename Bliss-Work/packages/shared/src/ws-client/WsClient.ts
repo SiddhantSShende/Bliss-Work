@@ -49,7 +49,15 @@ const PING_INTERVAL_MS = 20_000;
  *  (10s — see services/ws-gateway/internal/server/conn.go) so the client
  *  notices a stall on roughly the same timescale the server would. */
 const PONG_TIMEOUT_MS = 10_000;
+/** First retry waits between half of this and all of it; each failure doubles
+ *  the window up to MAX_BACKOFF_MS. */
+const BASE_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
+/** A socket has to stay up this long before the backoff resets. Resetting on
+ *  `onopen` meant a gateway that accepts the upgrade and immediately closes it
+ *  (a failing hello, an overloaded node, a replay error) was redialled at the
+ *  FIRST step forever — a tight loop that scales with the number of clients. */
+const STABLE_AFTER_MS = 30_000;
 const DEDUP_LRU = 2048;
 /** How long to wait for `onopen` before giving up on this attempt. A refused
  *  connection fires `onerror`/`onclose` promptly on its own; this exists for the
@@ -61,17 +69,41 @@ const DEDUP_LRU = 2048;
  *  token-forward a silent no-op too. Generous by design — bound the failure,
  *  don't time the happy path — same reasoning as REPLAY_GRACE_MS. */
 const CONNECT_TIMEOUT_MS = 10_000;
-/** How long to wait for `replay.done` before assuming it isn't coming. The
- *  catch-up burst is written in one pass immediately after `hello`, so this is
- *  generous by an order of magnitude — it exists to bound the failure, not to
- *  time the happy path. */
-const REPLAY_GRACE_MS = 10_000;
+/** How long to wait for `replay.done` before assuming it isn't coming. On a
+ *  healthy gateway the catch-up burst follows `hello` within milliseconds, but the
+ *  gateway lets a hello run up to 30 s when a dependency is slow (and then says so
+ *  with `replay.failed`); a shorter grace would announce up to 100 replayed events
+ *  as live ones — a toast storm — whenever that happens. It exists to bound the
+ *  failure of an older gateway that never sends the marker, not to time the happy
+ *  path. */
+const REPLAY_GRACE_MS = 35_000;
 // Phase 5: per-thread (or per-conversation when no thread is set) ack batching
 // window. 500 ms keeps "Delivered" feeling instant to the sender while
 // preventing a 1-msg-per-second-per-recipient HTTP storm to messaging-svc
 // when a recipient catches up on a busy thread.
 const ACK_FLUSH_MS = 500;
+/** How long to wait for the gateway's `auth.renewed` / `auth.renew_failed` after
+ *  sending `auth.renew`. A gateway that predates those frames never answers, so
+ *  this only releases the in-flight guard — it never closes the socket. */
+const RENEW_ACK_TIMEOUT_MS = 10_000;
+/** A token already in hand (e.g. refreshed by the app's own proactive timer) is
+ *  only worth sending if it outlives this margin. */
+const RENEW_MIN_VALIDITY_SEC = 30;
+/** After a refused renewal the client retries once with a freshly refreshed
+ *  token, then gives up and reconnects. */
+const RENEW_MAX_ATTEMPTS = 2;
 const ACK_MAX_BATCH = 32;
+/** How many times a failed catch-up is retried on the same socket before the
+ *  socket is closed and the ordinary reconnect (backoff + REST resync) takes
+ *  over. Two retries at the gateway's ≥10 s hello spacing still end well inside
+ *  STABLE_AFTER_MS, so the reconnect backoff keeps growing through a long outage. */
+const REPLAY_MAX_RETRIES = 2;
+/** Bounds on the wait the gateway suggests (`retryAfterMs`), whatever it says. */
+const REPLAY_RETRY_MIN_MS = 1_000;
+const REPLAY_RETRY_MAX_MS = 60_000;
+/** Used when a retryable failure carries no hint, and for the one retry after the
+ *  gateway rejected our cursor: it must clear the gateway's minimum hello spacing. */
+const REPLAY_RETRY_DEFAULT_MS = 11_000;
 
 export class WsClient {
   private ws?: WebSocket;
@@ -81,6 +113,8 @@ export class WsClient {
   private readonly seen = new Set<string>();
   private seenOrder: string[] = [];
   private attempt = 0;
+  /** Resets `attempt` once the current socket has proven stable (STABLE_AFTER_MS). */
+  private stableTimer?: ReturnType<typeof setTimeout>;
   private pingTimer?: ReturnType<typeof setInterval>;
   /** Dead-man's switch armed on every ping, cleared on the matching pong — see
    *  PONG_TIMEOUT_MS. */
@@ -109,6 +143,24 @@ export class WsClient {
    * one connect round-trip, so anything still waiting after this is not coming.
    */
   private replayTimer?: ReturnType<typeof setTimeout>;
+  /** Failed catch-ups retried on the current socket, and the pending retry. */
+  private replayRetries = 0;
+  private replayRetryTimer?: ReturnType<typeof setTimeout>;
+  /** The gateway refused our cursor, so neither it nor the host's hint is sent again. */
+  private cursorRejected = false;
+  /** The cursor the current catch-up was first requested with. A retry reuses it:
+   *  live events keep arriving (and raising `highWaterMs`) while a replay is
+   *  failing, and a retry that asked "since the newest thing I have" would skip
+   *  everything the failed replay should have delivered. */
+  private replayCursor?: number;
+  private replayCursorSet = false;
+  /** A catch-up failed on the current socket. Such a socket is not "stable", however
+   *  long it stays up, or a slow outage would reset the backoff every cycle. */
+  private replayFailedOnSocket = false;
+  /** A catch-up has failed and has not yet succeeded on ANY socket. Holds the cursor
+   *  it was first requested with, so a reconnect (the give-up path) asks for the same
+   *  range instead of "since the newest live event", which would skip it. */
+  private owedCatchup?: { cursor: number | undefined };
   /**
    * Highest `occurredAt` (epoch ms) seen on this client, which is the score the
    * gateway's replay ZSET is keyed by. Sent as the next `hello`'s cursor so a
@@ -117,6 +169,14 @@ export class WsClient {
    * and a fresh process legitimately wants the full catch-up.
    */
   private highWaterMs = 0;
+  /** The access token that authenticated the current socket (handshake, or the
+   *  last accepted `auth.renew`). Used to tell a genuinely newer token from the
+   *  one the gateway already holds. */
+  private authToken = "";
+  /** The renewal in flight, if any. One per socket: nudges that arrive while it
+   *  is pending are ignored, so a repeated request or a racing timer can never
+   *  start a second refresh. */
+  private renewal?: { ws: WebSocket; attempt: number; sentToken?: string; ackTimer?: ReturnType<typeof setTimeout> };
 
   constructor(private readonly opts: WsClientOptions) {}
 
@@ -166,6 +226,14 @@ export class WsClient {
     // up the freshest token. readyState: 0=CONNECTING, 1=OPEN.
     const generation = this.generation;
     if (this.hasLiveSocket() || this.openingGeneration === generation) return;
+    // This dial supersedes any reconnect wait already armed (a host forwarding a
+    // fresh token after a drop is how a client recovers promptly). Cancelling it
+    // keeps exactly one chain alive: if this attempt fails, its own onclose arms
+    // the next wait; if it succeeds, nothing is left pending to fire later.
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     await this.open(generation);
   }
 
@@ -175,8 +243,13 @@ export class WsClient {
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.pongTimer) clearTimeout(this.pongTimer);
     if (this.replayTimer) clearTimeout(this.replayTimer);
+    this.clearReplayRetry();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    if (this.stableTimer) clearTimeout(this.stableTimer);
+    this.stableTimer = undefined;
     if (this.ackFlushTimer) clearTimeout(this.ackFlushTimer);
+    this.clearRenewal();
     // Best-effort drain: ack any buffered messageIds before the socket goes.
     this.flushAcks();
     const socket = this.ws;
@@ -273,6 +346,7 @@ export class WsClient {
       return;
     }
     const Impl = this.opts.WebSocketImpl ?? (globalThis as any).WebSocket;
+    this.authToken = token;
     const url = `${this.opts.url}?token=${encodeURIComponent(token)}`;
     const ws = new Impl(url);
     this.ws = ws;
@@ -290,13 +364,18 @@ export class WsClient {
         if (ws.readyState < 2) ws.close();
         return;
       }
-      this.attempt = 0;
+      // Not `attempt = 0` yet: the backoff only resets once this socket has
+      // survived STABLE_AFTER_MS (see there).
+      if (this.stableTimer) clearTimeout(this.stableTimer);
+      this.stableTimer = setTimeout(() => {
+        this.stableTimer = undefined;
+        if (this.ws === ws && !this.stopped && !this.replayFailedOnSocket) this.attempt = 0;
+      }, STABLE_AFTER_MS);
       this.setStatus("open");
-      // Prefer our own high-water mark over the host's initial hint: within a
-      // session it is always the more advanced of the two.
-      const lastSeenSeq = this.highWaterMs || this.opts.lastSeenSeq?.();
-      this.startReplay();
-      this.sendIfOpen(ws, JSON.stringify({ type: "hello", lastSeenSeq }));
+      this.replayRetries = 0;
+      this.replayFailedOnSocket = false;
+      this.replayCursorSet = false;
+      this.sendHello(ws);
       this.flushAcks();
       this.startPing(ws);
     };
@@ -312,6 +391,11 @@ export class WsClient {
       // up, stop that socket's heartbeat, and queue a reconnect.
       if (this.ws !== ws) return;
       this.ws = undefined;
+      this.clearRenewal();
+      if (this.stableTimer) clearTimeout(this.stableTimer);
+      this.stableTimer = undefined;
+      this.endReplay();
+      this.clearReplayRetry();
       this.setStatus("closed");
       if (this.pingTimer) clearInterval(this.pingTimer);
       if (this.pongTimer) clearTimeout(this.pongTimer);
@@ -321,6 +405,84 @@ export class WsClient {
     ws.onerror = () => {
       // onclose follows; reconnect handled there.
     };
+  }
+
+  /** Ask for the catch-up burst. Prefer our own high-water mark over the host's
+   *  initial hint: within a session it is always the more advanced of the two. */
+  private sendHello(ws: WebSocket) {
+    if (!this.replayCursorSet) {
+      this.replayCursor = this.owedCatchup
+        ? this.owedCatchup.cursor
+        : this.highWaterMs || (this.cursorRejected ? undefined : this.opts.lastSeenSeq?.());
+      this.replayCursorSet = true;
+    }
+    const lastSeenSeq = this.replayCursor;
+    this.startReplay();
+    this.sendIfOpen(ws, JSON.stringify({ type: "hello", lastSeenSeq, caps: ["replay.failed"] }));
+  }
+
+  private clearReplayRetry() {
+    if (this.replayRetryTimer) clearTimeout(this.replayRetryTimer);
+    this.replayRetryTimer = undefined;
+  }
+
+  /**
+   * The gateway said the catch-up did not complete. Nothing from that attempt
+   * was delivered, so the cursor is where it was and asking again cannot skip or
+   * (past the eventId dedup) duplicate anything.
+   *
+   * Bounded on purpose: a transient failure is retried on this socket after the
+   * gateway's suggested wait, at most REPLAY_MAX_RETRIES times; after that — or
+   * for a failure a retry cannot fix — the socket is closed, which hands the
+   * problem to the reconnect path that already exists: backoff, a fresh hello from
+   * the same cursor, and the REST resync of every pushed query on reopen. That
+   * resync is what covers anything the outbox could not give us.
+   */
+  private onReplayFailed(ws: WebSocket, f: { reason: string; retryable?: boolean; retryAfterMs?: number }) {
+    this.endReplay();
+    this.replayFailedOnSocket = true;
+    if (!this.owedCatchup) this.owedCatchup = { cursor: this.replayCursor };
+    logger.warn("[ws] replay failed", { reason: f.reason, attempt: this.replayRetries });
+    // The credentials had lapsed when the hello ran. The gateway will close the
+    // socket on its next tick unless a renewal lands first — and a renewed socket
+    // would then live on with no catch-up at all. Reconnect with a fresh token
+    // instead; the new hello replays from the same cursor.
+    if (f.reason === "auth") {
+      this.giveUpReplay(ws);
+      return;
+    }
+
+    let waitMs = f.retryAfterMs ?? REPLAY_RETRY_DEFAULT_MS;
+    if (f.reason === "bad_request") {
+      // The cursor is the problem. Drop it (and the host's hint) and ask once for a
+      // fresh catch-up; if that fails too the retry budget below closes the socket.
+      this.highWaterMs = 0;
+      this.cursorRejected = true;
+      this.replayCursor = undefined;
+      this.owedCatchup = { cursor: undefined };
+      waitMs = REPLAY_RETRY_DEFAULT_MS;
+    } else if (f.retryable === false) {
+      this.giveUpReplay(ws);
+      return;
+    }
+    if (this.replayRetries >= REPLAY_MAX_RETRIES) {
+      this.giveUpReplay(ws);
+      return;
+    }
+    this.replayRetries += 1;
+    const delay = Math.min(REPLAY_RETRY_MAX_MS, Math.max(REPLAY_RETRY_MIN_MS, waitMs)) + Math.random() * 500;
+    this.clearReplayRetry();
+    this.replayRetryTimer = setTimeout(() => {
+      this.replayRetryTimer = undefined;
+      if (this.ws !== ws || this.stopped) return;
+      this.sendHello(ws);
+    }, delay);
+  }
+
+  private giveUpReplay(ws: WebSocket) {
+    this.clearReplayRetry();
+    logger.warn("[ws] replay could not be completed; reconnecting so the REST resync covers the gap");
+    if (this.ws === ws && ws.readyState === 1) ws.close();
   }
 
   /** Enter catch-up mode, armed with the dead-man's switch. */
@@ -379,24 +541,44 @@ export class WsClient {
     // Control frames first.
     const control = ControlFrame.safeParse(parsed);
     if (control.success) {
-      if (control.data.type === "token.refresh.required" && this.opts.refreshToken) {
-        this.setStatus("reauth");
-        try {
-          const token = await this.opts.refreshToken();
-          if (this.ws === ws) this.sendIfOpen(ws, JSON.stringify({ type: "auth.renew", token }));
-        } catch {
-          // Refresh failed (e.g. dead refresh cookie) — same as open()'s
-          // identical call. Unlike there, this socket is already open with no
-          // handshake left to reject it, so nothing else would ever move us
-          // out of "reauth": force it closed and let the ordinary
-          // onclose -> scheduleReconnect() -> open() path recover it, the
-          // same backstop armPongTimeout uses for a zombie connection.
-          if (this.ws === ws && ws.readyState < 2) ws.close();
-        }
+      // Token lifecycle frames belong to this client alone: nothing else listens
+      // for them, so they are handled here and not fanned out.
+      if (control.data.type === "token.refresh.required") {
+        void this.onRenewalRequested(ws);
+        return;
+      }
+      if (control.data.type === "auth.renewed") {
+        this.onRenewalAccepted(ws);
+        return;
+      }
+      if (control.data.type === "auth.renew_failed") {
+        void this.onRenewalRefused(ws, control.data.reason);
+        return;
       }
       // Catch-up is over; everything from here is genuinely new.
+      if (control.data.type === "replay.failed") {
+        this.onReplayFailed(ws, control.data);
+        for (const h of this.controlHandlers) {
+          try {
+            h(control.data);
+          } catch (err) {
+            logger.error("[ws] control handler threw", control.data.type, err);
+          }
+        }
+        return;
+      }
       if (control.data.type === "replay.done") {
         this.endReplay();
+        this.replayRetries = 0;
+        this.replayCursorSet = false;
+        this.owedCatchup = undefined;
+        this.clearReplayRetry();
+        if (this.replayFailedOnSocket) {
+          // The catch-up recovered. If the socket has already outlived the stability
+          // window it is stable now; otherwise the pending stability timer will say so.
+          this.replayFailedOnSocket = false;
+          if (!this.stableTimer) this.attempt = 0;
+        }
         // The gateway capped the backlog since our cursor (see
         // store.Replay/onHello server-side) — this burst was not the full
         // set of what we missed. Logged here unconditionally so the gap is
@@ -461,6 +643,109 @@ export class WsClient {
     }
   }
 
+  // ── Token renewal ──────────────────────────────────────────────────────────
+  //
+  // The gateway closes a socket the moment its access token expires. It asks for
+  // a replacement shortly before (`token.refresh.required`); we answer with
+  // `auth.renew` on the SAME socket, so a renewal costs no reconnect, no presence
+  // flap, no replay and no REST resync. This is the only renewal path — there is
+  // deliberately no client-side timer competing with it.
+
+  private clearRenewal() {
+    if (this.renewal?.ackTimer) clearTimeout(this.renewal.ackTimer);
+    this.renewal = undefined;
+  }
+
+  /** True while `ws` is still the live socket this renewal was started for. */
+  private isCurrent(ws: WebSocket): boolean {
+    return !this.stopped && this.ws === ws && ws.readyState === 1;
+  }
+
+  private async onRenewalRequested(ws: WebSocket) {
+    if (!this.opts.refreshToken) return;
+    // Single flight per socket: a repeated request while one is pending (the
+    // gateway reminds a bounded number of times) must not start another refresh.
+    if (this.renewal?.ws === ws) return;
+    this.renewal = { ws, attempt: 0 };
+    await this.sendRenewal(ws, false);
+  }
+
+  /** Obtains a token and sends it. `forceRefresh` skips the token already in hand
+   *  — used for the retry after the gateway refused the first one. */
+  private async sendRenewal(ws: WebSocket, forceRefresh: boolean) {
+    const state = this.renewal;
+    if (!state || state.ws !== ws) return;
+    let token: string | undefined;
+    try {
+      token = forceRefresh ? undefined : await this.newerTokenInHand();
+      if (!token) token = (await this.opts.refreshToken!()) || undefined;
+    } catch {
+      token = undefined;
+    }
+    // The socket may have closed, been replaced, or been superseded while the
+    // refresh was in flight.
+    if (this.renewal !== state || !this.isCurrent(ws)) return;
+    if (!token) {
+      // Could not get credentials. A terminal session cannot be revived, so park
+      // exactly as a handshake would; otherwise leave the socket be — the gateway
+      // repeats the request a few times and then closes at expiry, which lands in
+      // the ordinary reconnect path.
+      this.clearRenewal();
+      if (this.opts.isDead?.() && ws.readyState < 2) ws.close();
+      return;
+    }
+    state.sentToken = token;
+    if (!this.sendIfOpen(ws, JSON.stringify({ type: "auth.renew", token }))) {
+      this.clearRenewal();
+      return;
+    }
+    if (state.ackTimer) clearTimeout(state.ackTimer);
+    state.ackTimer = setTimeout(() => {
+      // No answer: an older gateway that never confirms. Release the guard so a
+      // later request can try again; the socket is untouched either way.
+      if (this.renewal === state) this.clearRenewal();
+    }, RENEW_ACK_TIMEOUT_MS);
+  }
+
+  /** A token other than the one the gateway holds, with real life left in it —
+   *  typically one the app's own proactive refresh already obtained. Reusing it
+   *  avoids rotating the refresh token a second time for the same expiry. */
+  private async newerTokenInHand(): Promise<string | undefined> {
+    const t = await this.opts.getToken();
+    if (!t || t === this.authToken) return undefined;
+    if (isExpiredJwt(t, RENEW_MIN_VALIDITY_SEC)) return undefined;
+    const have = decodeJwtPayload<{ exp?: number }>(t)?.exp;
+    const held = decodeJwtPayload<{ exp?: number }>(this.authToken)?.exp;
+    if (typeof have === "number" && typeof held === "number" && have <= held) return undefined;
+    return t;
+  }
+
+  private onRenewalAccepted(ws: WebSocket) {
+    const state = this.renewal;
+    if (!state || state.ws !== ws) return;
+    if (state.sentToken) this.authToken = state.sentToken;
+    this.clearRenewal();
+  }
+
+  private async onRenewalRefused(ws: WebSocket, reason: string) {
+    const state = this.renewal;
+    if (!state || state.ws !== ws) return;
+    if (state.ackTimer) clearTimeout(state.ackTimer);
+    state.ackTimer = undefined;
+    state.attempt += 1;
+    // Identity/session mismatches are final (the gateway is closing the socket
+    // anyway), and a second refusal means the credentials we can obtain are not
+    // acceptable. Either way: stop, and let the ordinary reconnect authenticate
+    // from scratch — which also learns of a dead session. Bounded: no loop.
+    const terminal = reason === "identity_mismatch" || reason === "session_mismatch";
+    if (terminal || state.attempt >= RENEW_MAX_ATTEMPTS) {
+      this.clearRenewal();
+      if (ws.readyState < 2) ws.close();
+      return;
+    }
+    await this.sendRenewal(ws, true);
+  }
+
   /** Bucket a messageId for a 500ms-deferred batched ack frame. */
   private queueAck(bucket: string, messageId: string) {
     let s = this.ackBuf.get(bucket);
@@ -510,8 +795,6 @@ export class WsClient {
     // but stopping here keeps a dead client from holding a pending timeout.
     if (this.stopped || this.opts.isDead?.()) return;
     this.attempt += 1;
-    const base = Math.min(MAX_BACKOFF_MS, 500 * 2 ** this.attempt);
-    const jitter = Math.random() * base * 0.3;
     // Clear rather than leak: a timer already pending here (shouldn't happen
     // in practice — see class field comment) would otherwise dodge close()'s
     // cancellation entirely.
@@ -527,8 +810,23 @@ export class WsClient {
       // socket with a second one.
       if (this.hasLiveSocket()) return;
       void this.open();
-    }, base + jitter);
+    }, reconnectDelayMs(this.attempt));
   }
+}
+
+/**
+ * How long to wait before reconnect attempt number `attempt` (1 = first retry).
+ *
+ * "Equal jitter": half the exponential step is fixed and half is random, so the
+ * wait is always at least half the step (a failing gateway is never hit sooner
+ * than that) yet clients that dropped together spread across the other half
+ * instead of arriving in a 30% band after the same instant. The step doubles
+ * from BASE_BACKOFF_MS and is capped at MAX_BACKOFF_MS, so the wait never
+ * exceeds MAX_BACKOFF_MS.
+ */
+export function reconnectDelayMs(attempt: number, random: () => number = Math.random): number {
+  const step = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempt - 1));
+  return step / 2 + random() * (step / 2);
 }
 
 /**

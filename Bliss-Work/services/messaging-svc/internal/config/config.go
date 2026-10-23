@@ -19,6 +19,13 @@ type Config struct {
 	// means every read goes to the primary, exactly as before.
 	DatabaseReplicaURL string
 	KafkaBrokers       []string
+	// Outbox publisher tuning. The publisher wakes on a Postgres NOTIFY sent when
+	// an outbox row commits, and ALSO polls as a safety net; see
+	// kafka.OutboxPoller. OutboxPollInterval is that safety-net period (and the
+	// whole latency story if LISTEN is unavailable); OutboxListen=false turns the
+	// wake-up off and restores pure polling.
+	OutboxPollInterval time.Duration
+	OutboxListen       bool
 	JWKSURL            string
 	JWTIssuer          string
 	WebOrigin          string
@@ -225,6 +232,11 @@ func Load() (*Config, error) {
 			c.KafkaBrokers = append(c.KafkaBrokers, b)
 		}
 	}
+
+	// Clamped: a zero or negative interval would panic time.NewTicker, and
+	// anything under 10 ms is a busy loop against Postgres rather than a safety net.
+	c.OutboxPollInterval = time.Duration(max(10, getenvInt("OUTBOX_POLL_INTERVAL_MS", 500))) * time.Millisecond
+	c.OutboxListen = getenvBool("OUTBOX_LISTEN", true)
 
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("MESSAGING_DATABASE_URL is required")

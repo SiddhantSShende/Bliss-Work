@@ -1199,7 +1199,9 @@ const CallCancelClient = z.object({ type: z.literal("call.cancel"), toUserId: z.
 const CallEndClient = z.object({ type: z.literal("call.end"), toUserId: z.string().uuid(), callId: z.string().uuid() });
 
 export const ClientFrame = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("hello"), lastSeenSeq: z.number().int().optional() }),
+  /** `caps` lists optional gateway behaviours this client understands; today only
+   *  "replay.failed". A gateway sends a frame a client did not ask for to no one. */
+  z.object({ type: z.literal("hello"), lastSeenSeq: z.number().int().optional(), caps: z.array(z.string()).optional() }),
   z.object({ type: z.literal("ping") }),
   z.object({ type: z.literal("auth.renew"), token: z.string() }),
   z.object({ type: z.literal("subscribe"), topics: z.array(z.string()) }),
@@ -1262,7 +1264,21 @@ const CallEndServer = z.object({ type: z.literal("call.end"), fromUserId: z.stri
 
 export const ControlFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pong") }),
+  /**
+   * The gateway asks the client to send `auth.renew` with a fresh access token,
+   * shortly before the current one expires. Sent a bounded number of times per
+   * expiry. Older gateways sent it only after a failed renewal.
+   */
   z.object({ type: z.literal("token.refresh.required") }),
+  /** The gateway accepted `auth.renew`; the socket stays open. `expiresAt` is the new token's expiry, epoch seconds. */
+  z.object({ type: z.literal("auth.renewed"), expiresAt: z.number().optional() }),
+  /**
+   * The gateway refused `auth.renew`. `reason` is `invalid` (the token did not
+   * verify — retrying with a freshly refreshed one may succeed) or
+   * `identity_mismatch` / `session_mismatch` (terminal: the gateway closes the
+   * socket). Typed as a string so a newer gateway's extra reasons still parse.
+   */
+  z.object({ type: z.literal("auth.renew_failed"), reason: z.string() }),
   z.object({ type: z.literal("ready"), userId: z.string(), orgId: z.string() }),
   /**
    * Marks the end of the connect-time catch-up burst. Everything between
@@ -1283,6 +1299,26 @@ export const ControlFrame = z.discriminatedUnion("type", [
      * See services/ws-gateway/internal/store/outbox.go's Replay doc comment.
      */
     truncated: z.boolean().optional(),
+  }),
+  /**
+   * The catch-up burst could NOT be completed. Sent only to a client that listed
+   * "replay.failed" in its hello `caps`; a client that did not is closed instead
+   * (1013) and recovers by reconnecting. Nothing from the failed attempt was
+   * delivered, so the client's cursor has not moved past anything.
+   *
+   * `reason` (a string, so a newer gateway's extra reasons still parse):
+   *   unavailable  — a dependency failed or timed out; retryable.
+   *   too_soon     — this hello followed the previous one too closely; retryable.
+   *   auth         — the credentials are no longer valid; not retryable here.
+   *   bad_request  — the hello (its cursor) was unacceptable; drop the cursor.
+   * `retryAfterMs` is present when `retryable`, already jittered and already past
+   * the gateway's minimum interval between hellos.
+   */
+  z.object({
+    type: z.literal("replay.failed"),
+    reason: z.string(),
+    retryable: z.boolean().optional(),
+    retryAfterMs: z.number().optional(),
   }),
   // WebRTC control frames pushed by the gateway. Treated as control (not
   // ServerEvent) so the WS dedup LRU / replay outbox does NOT see them.

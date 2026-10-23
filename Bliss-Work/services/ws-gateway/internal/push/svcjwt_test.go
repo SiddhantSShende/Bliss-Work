@@ -19,56 +19,91 @@ func genKeypair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return pub, priv
 }
 
-// A token signed by one role's key verifies as that role, never as whatever
-// `sub` claim it happens to carry — the central property this file exists to
-// test.
-func TestVerifyPushJWT_RoleComesFromKeyNotClaim(t *testing.T) {
-	pubDelivery, privDelivery := genKeypair(t)
-	pubPeer, _ := genKeypair(t)
-	keys := map[string]ed25519.PublicKey{
-		CallerDeliverySvc: pubDelivery,
-		CallerGatewayPeer: pubPeer,
-	}
+var testBody = []byte(`{"broadcast":{"userIds":["u1"],"payload":{"type":"presence.online"}}}`)
 
-	// Forged sub: this token is signed with delivery-svc's key but claims to
-	// be the gateway peer in its own `sub` field.
-	tok, err := jwt.NewBuilder().
+// signClaims signs a hand-built token, so tests can omit or distort claims that
+// MintPushJWT always sets correctly.
+func signClaims(t *testing.T, priv ed25519.PrivateKey, mutate func(*jwt.Builder) *jwt.Builder) string {
+	t.Helper()
+	b := jwt.NewBuilder().
 		Issuer("ws-gateway").
 		Audience([]string{pushJWTAudience}).
-		Subject(CallerGatewayPeer). // forged
+		Subject(CallerDeliverySvc).
+		JwtID("jti-1").
 		IssuedAt(time.Now()).
 		Expiration(time.Now().Add(pushJWTTTL)).
-		Build()
+		Claim(bodyHashClaim, BodyHash(testBody))
+	tok, err := mutate(b).Build()
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.EdDSA, privDelivery))
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.EdDSA, priv))
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
+	return string(signed)
+}
 
-	role, err := VerifyPushJWT(string(signed), keys)
-	if err != nil {
-		t.Fatalf("verify: %v", err)
-	}
-	if role != CallerDeliverySvc {
-		t.Fatalf("got role %q, want %q (the key that signed it, not the forged sub claim)", role, CallerDeliverySvc)
+func same(b *jwt.Builder) *jwt.Builder { return b }
+
+// A token signed with one role's key but carrying another role's `sub` is
+// rejected: identity comes from the key, and the claim must agree with it.
+func TestVerifyPushJWT_ForgedSubjectRejected(t *testing.T) {
+	pubDelivery, privDelivery := genKeypair(t)
+	pubPeer, _ := genKeypair(t)
+	keys := map[string]ed25519.PublicKey{CallerDeliverySvc: pubDelivery, CallerGatewayPeer: pubPeer}
+	tok := signClaims(t, privDelivery, func(b *jwt.Builder) *jwt.Builder { return b.Subject(CallerGatewayPeer) })
+	if _, err := VerifyPushJWT(tok, keys, testBody); err == nil {
+		t.Fatal("a delivery-svc-signed token claiming to be the gateway peer must be rejected")
 	}
 }
 
-// mintPushJWT/VerifyPushJWT round-trip for a legitimately minted token.
 func TestMintAndVerifyPushJWT_RoundTrip(t *testing.T) {
 	pub, priv := genKeypair(t)
-	tok, err := MintPushJWT(CallerGatewayPeer, priv)
+	tok, err := MintPushJWT(CallerGatewayPeer, priv, testBody)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	role, err := VerifyPushJWT(tok, map[string]ed25519.PublicKey{CallerGatewayPeer: pub})
+	claims, err := VerifyPushJWT(tok, map[string]ed25519.PublicKey{CallerGatewayPeer: pub}, testBody)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if role != CallerGatewayPeer {
-		t.Fatalf("got %q, want %q", role, CallerGatewayPeer)
+	if claims.Role != CallerGatewayPeer || claims.ID == "" || claims.Expires.IsZero() {
+		t.Fatalf("got %+v, want gateway-peer role with an id and expiry", claims)
+	}
+}
+
+// A token is bound to the body it was minted for.
+func TestVerifyPushJWT_BodyMismatchRejected(t *testing.T) {
+	pub, priv := genKeypair(t)
+	tok, err := MintPushJWT(CallerGatewayPeer, priv, testBody)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	other := []byte(`{"broadcast":{"userIds":["victim"],"payload":{"type":"presence.offline"}}}`)
+	if _, err := VerifyPushJWT(tok, map[string]ed25519.PublicKey{CallerGatewayPeer: pub}, other); err == nil {
+		t.Fatal("a token must not authorize a different body")
+	}
+}
+
+// A validly signed token that omits or distorts a required claim is rejected.
+func TestVerifyPushJWT_RequiredClaims(t *testing.T) {
+	pub, priv := genKeypair(t)
+	keys := map[string]ed25519.PublicKey{CallerDeliverySvc: pub}
+	cases := map[string]func(*jwt.Builder) *jwt.Builder{
+		"no body hash": func(b *jwt.Builder) *jwt.Builder { return b.Claim(bodyHashClaim, "") },
+		"no jti":       func(b *jwt.Builder) *jwt.Builder { return b.JwtID("") },
+		"no iat":       func(b *jwt.Builder) *jwt.Builder { return b.IssuedAt(time.Time{}) },
+		"too long":     func(b *jwt.Builder) *jwt.Builder { return b.Expiration(time.Now().Add(time.Hour)) },
+		"wrong issuer": func(b *jwt.Builder) *jwt.Builder { return b.Issuer("someone-else") },
+	}
+	for name, mutate := range cases {
+		if _, err := VerifyPushJWT(signClaims(t, priv, mutate), keys, testBody); err == nil {
+			t.Errorf("%s: expected rejection", name)
+		}
+	}
+	if _, err := VerifyPushJWT(signClaims(t, priv, same), keys, testBody); err != nil {
+		t.Fatalf("control token should verify: %v", err)
 	}
 }
 
@@ -76,11 +111,11 @@ func TestMintAndVerifyPushJWT_RoundTrip(t *testing.T) {
 func TestVerifyPushJWT_UnknownSignerRejected(t *testing.T) {
 	_, privUnknown := genKeypair(t)
 	pubKnown, _ := genKeypair(t)
-	tok, err := MintPushJWT(CallerDeliverySvc, privUnknown)
+	tok, err := MintPushJWT(CallerDeliverySvc, privUnknown, testBody)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	if _, err := VerifyPushJWT(tok, map[string]ed25519.PublicKey{CallerDeliverySvc: pubKnown}); err == nil {
+	if _, err := VerifyPushJWT(tok, map[string]ed25519.PublicKey{CallerDeliverySvc: pubKnown}, testBody); err == nil {
 		t.Fatal("expected verification failure for a signer outside the configured key set")
 	}
 }
@@ -102,7 +137,7 @@ func TestVerifyPushJWT_ExpiredRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	if _, err := VerifyPushJWT(string(signed), map[string]ed25519.PublicKey{CallerDeliverySvc: pub}); err == nil {
+	if _, err := VerifyPushJWT(string(signed), map[string]ed25519.PublicKey{CallerDeliverySvc: pub}, testBody); err == nil {
 		t.Fatal("expected expired token to be rejected")
 	}
 }
@@ -124,7 +159,7 @@ func TestVerifyPushJWT_WrongAudienceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	if _, err := VerifyPushJWT(string(signed), map[string]ed25519.PublicKey{CallerDeliverySvc: pub}); err == nil {
+	if _, err := VerifyPushJWT(string(signed), map[string]ed25519.PublicKey{CallerDeliverySvc: pub}, testBody); err == nil {
 		t.Fatal("expected wrong-audience token to be rejected")
 	}
 }
@@ -133,15 +168,15 @@ func TestVerifyPushJWT_WrongAudienceRejected(t *testing.T) {
 // configured at all) both fail closed.
 func TestVerifyPushJWT_MissingCredentialOrKeysFailsClosed(t *testing.T) {
 	pub, _ := genKeypair(t)
-	if _, err := VerifyPushJWT("", map[string]ed25519.PublicKey{CallerDeliverySvc: pub}); err == nil {
+	if _, err := VerifyPushJWT("", map[string]ed25519.PublicKey{CallerDeliverySvc: pub}, testBody); err == nil {
 		t.Fatal("expected empty token to be rejected")
 	}
 	priv := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	tok, err := MintPushJWT(CallerDeliverySvc, priv)
+	tok, err := MintPushJWT(CallerDeliverySvc, priv, testBody)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	if _, err := VerifyPushJWT(tok, nil); err == nil {
+	if _, err := VerifyPushJWT(tok, nil, testBody); err == nil {
 		t.Fatal("expected verification with no configured keys at all to fail closed")
 	}
 }

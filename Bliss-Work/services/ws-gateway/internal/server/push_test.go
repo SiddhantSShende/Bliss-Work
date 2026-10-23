@@ -13,11 +13,14 @@ import (
 
 // pushTestServer builds a minimal Server sufficient to exercise handlePush in
 // isolation: a real (unregistered-with-anyone-else) *hub.Hub with no live
-// sockets, and a fixed internal token. No network, no Redis, no Kafka.
+// sockets, and a fixed internal token. No network, no Redis, no Kafka. It opts
+// in to the legacy unsigned form, which these tests exercise; the default
+// (secure) behaviour is covered by push_hardening_test.go.
 func pushTestServer(token string) *Server {
 	return &Server{
-		cfg: Config{WSGatewayInternalToken: token},
-		hub: hub.New(),
+		cfg:        Config{WSGatewayInternalToken: token, PushAllowLegacy: true},
+		hub:        hub.New(),
+		pushReplay: push.NewReplayGuard(1000),
 	}
 }
 
@@ -37,7 +40,7 @@ func doPush(t *testing.T, s *Server, token, caller string, body []byte) *httptes
 
 func deliveriesBody(t *testing.T) []byte {
 	t.Helper()
-	b, err := json.Marshal(push.Batch{Deliveries: []push.Delivery{{UserID: "u1", Payload: json.RawMessage(`{"a":1}`)}}})
+	b, err := json.Marshal(push.Batch{Deliveries: []push.Delivery{{UserID: "u1", Payload: json.RawMessage(`{"type":"message.created"}`)}}})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -46,7 +49,7 @@ func deliveriesBody(t *testing.T) []byte {
 
 func broadcastBody(t *testing.T) []byte {
 	t.Helper()
-	b, err := json.Marshal(push.Batch{Broadcast: &push.Broadcast{UserIDs: []string{"u1", "u2"}, Payload: json.RawMessage(`{"a":1}`)}})
+	b, err := json.Marshal(push.Batch{Broadcast: &push.Broadcast{UserIDs: []string{"u1", "u2"}, Payload: json.RawMessage(`{"type":"presence.online"}`)}})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -159,7 +162,7 @@ func TestHandlePush_WrongMethodRejected(t *testing.T) {
 func TestHandlePush_EmptyBroadcastAlongsideDeliveriesStillAuthorized(t *testing.T) {
 	s := pushTestServer("supersecret")
 	body, err := json.Marshal(push.Batch{
-		Deliveries: []push.Delivery{{UserID: "u1", Payload: json.RawMessage(`{"a":1}`)}},
+		Deliveries: []push.Delivery{{UserID: "u1", Payload: json.RawMessage(`{"type":"message.created"}`)}},
 		Broadcast:  &push.Broadcast{},
 	})
 	if err != nil {

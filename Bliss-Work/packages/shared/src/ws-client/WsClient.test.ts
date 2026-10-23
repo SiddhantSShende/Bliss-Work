@@ -6,7 +6,7 @@
  * report "closed", stop the NEW socket's heartbeat, and queue a reconnect.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WsClient, type WsStatus } from "./WsClient";
+import { WsClient, reconnectDelayMs, type WsStatus } from "./WsClient";
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -336,6 +336,430 @@ describe("WsClient mail.delivered", () => {
     expect(JSON.stringify(warning.mock.calls)).not.toContain("private message");
     expect(JSON.stringify(warning.mock.calls)).not.toContain("person@example.test");
     warning.mockRestore();
+    client.close();
+  });
+});
+
+/**
+ * Token renewal. The gateway asks (`token.refresh.required`) shortly before the
+ * access token expires; the client answers on the SAME socket and the gateway
+ * confirms. A successful renewal must cost nothing visible: no close, no status
+ * change, no second `hello`, no replay, no resync.
+ */
+describe("WsClient token renewal", () => {
+  const b64url = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  /** An unsigned JWT-shaped string; WsClient only reads `exp`. */
+  const jwt = (expInSec: number) => `h.${b64url({ exp: Math.floor(Date.now() / 1000) + expInSec })}.s`;
+  const frames = (s: FakeSocket) => s.sent.map((f) => JSON.parse(f) as { type: string; token?: string });
+  const renews = (s: FakeSocket) => frames(s).filter((f) => f.type === "auth.renew");
+  const deliver = (s: FakeSocket, frame: object) => s.onmessage?.({ data: JSON.stringify(frame) });
+  const REQUIRED = { type: "token.refresh.required" };
+
+  async function setup(opts: { refresh?: () => Promise<string>; isDead?: () => boolean } = {}) {
+    const state = { current: jwt(60) };
+    const refreshToken = vi.fn(opts.refresh ?? (async () => (state.current = jwt(300))));
+    const client = new WsClient({
+      url: "wss://gateway.test/ws",
+      getToken: async () => state.current,
+      refreshToken,
+      isDead: opts.isDead,
+      WebSocketImpl: FakeSocket as unknown as typeof WebSocket,
+    });
+    const statuses: WsStatus[] = [];
+    client.onStatus((s) => statuses.push(s));
+    await client.connect();
+    const socket = FakeSocket.instances[0]!;
+    socket.open();
+    statuses.length = 0; // only what happens AFTER the socket is up matters
+    return { client, socket, state, refreshToken, statuses };
+  }
+
+  it("answers the request with auth.renew on the same socket, and an accepted renewal changes nothing else", async () => {
+    const { client, socket, refreshToken, statuses } = await setup();
+    const helloCount = frames(socket).filter((f) => f.type === "hello").length;
+
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(renews(socket)).toHaveLength(1);
+    expect(renews(socket)[0]!.token).toMatch(/^h\./);
+
+    deliver(socket, { type: "auth.renewed", expiresAt: 1_900_000_000 });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(FakeSocket.instances).toHaveLength(1); // no reconnect
+    expect(socket.readyState).toBe(1); // not closed
+    expect(statuses).toEqual([]); // no "reauth", no "closed", no "open" (so no resync)
+    expect(frames(socket).filter((f) => f.type === "hello")).toHaveLength(helloCount); // no new catch-up
+    client.close();
+  });
+
+  it("uses a newer token already in hand instead of rotating the refresh token again", async () => {
+    const { client, socket, state, refreshToken } = await setup();
+    state.current = jwt(300); // the app's own proactive refresh got there first
+
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(refreshToken).not.toHaveBeenCalled();
+    expect(renews(socket)[0]!.token).toBe(state.current);
+    client.close();
+  });
+
+  it("refreshes when the token in hand is the one the gateway already holds", async () => {
+    const { client, socket, refreshToken } = await setup(); // current === the handshake token
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    client.close();
+  });
+
+  it("starts only one renewal per socket however many requests or timers arrive", async () => {
+    let release!: (t: string) => void;
+    const { client, socket, refreshToken } = await setup({ refresh: () => new Promise<string>((r) => (release = r)) });
+
+    deliver(socket, REQUIRED);
+    deliver(socket, REQUIRED);
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+
+    release(jwt(300));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews(socket)).toHaveLength(1);
+    client.close();
+  });
+
+  it("lets a later request start a fresh renewal once the previous one is confirmed", async () => {
+    const { client, socket, refreshToken } = await setup();
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(socket, { type: "auth.renewed" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    deliver(socket, REQUIRED); // next token lifetime
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    expect(renews(socket)).toHaveLength(2);
+    client.close();
+  });
+
+  it("releases the guard if an older gateway never confirms, without touching the socket", async () => {
+    const { client, socket, refreshToken } = await setup();
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10_000); // RENEW_ACK_TIMEOUT_MS
+
+    expect(socket.readyState).toBe(1);
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    // The token from the first attempt is still the newest one in hand, so it is
+    // simply sent again — no second rotation of the refresh token.
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(renews(socket)).toHaveLength(2);
+    client.close();
+  });
+
+  it("retries once with a freshly refreshed token after an 'invalid' refusal", async () => {
+    const { client, socket, refreshToken } = await setup();
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(socket, { type: "auth.renew_failed", reason: "invalid" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    expect(renews(socket)).toHaveLength(2);
+    expect(socket.readyState).toBe(1); // still bounded: one retry, socket kept for now
+    client.close();
+  });
+
+  it("gives up after the retry is also refused, closes, and reconnects with a fresh handshake token", async () => {
+    const { client, socket, state } = await setup();
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(socket, { type: "auth.renew_failed", reason: "invalid" });
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(socket, { type: "auth.renew_failed", reason: "invalid" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(renews(socket)).toHaveLength(2); // no third attempt
+    expect(socket.readyState).toBe(2); // closing
+
+    state.current = jwt(300);
+    socket.finishClose();
+    await vi.advanceTimersByTimeAsync(2_000); // first backoff step
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(FakeSocket.instances[1]!.url).toContain(encodeURIComponent(state.current));
+    client.close();
+  });
+
+  it.each(["identity_mismatch", "session_mismatch"])("treats '%s' as final: no retry, socket closed", async (reason) => {
+    const { client, socket, refreshToken } = await setup();
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(socket, { type: "auth.renew_failed", reason });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(renews(socket)).toHaveLength(1);
+    expect(socket.readyState).toBe(2);
+    client.close();
+  });
+
+  it("keeps the socket and sends nothing when the refresh itself fails (the gateway will ask again)", async () => {
+    const { client, socket, refreshToken } = await setup({ refresh: async () => Promise.reject(new Error("offline")) });
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(renews(socket)).toHaveLength(0);
+    expect(socket.readyState).toBe(1);
+    deliver(socket, REQUIRED); // the reminder
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    client.close();
+  });
+
+  it("parks the socket when the refresh fails because the session is dead", async () => {
+    let dead = false;
+    const { client, socket } = await setup({
+      refresh: async () => {
+        dead = true;
+        throw new Error("revoked");
+      },
+      isDead: () => dead,
+    });
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(socket.readyState).toBe(2);
+    socket.finishClose();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeSocket.instances).toHaveLength(1); // no reconnect storm into a dead session
+    client.close();
+  });
+
+  it("sends nothing and leaves no timers behind when closed while the refresh is in flight", async () => {
+    let release!: (t: string) => void;
+    const { client, socket } = await setup({ refresh: () => new Promise<string>((r) => (release = r)) });
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+
+    client.close();
+    release(jwt(300));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(renews(socket)).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not send a renewal for an old socket onto its replacement", async () => {
+    let release!: (t: string) => void;
+    const { client, socket } = await setup({ refresh: () => new Promise<string>((r) => (release = r)) });
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+
+    socket.readyState = 2;
+    socket.finishClose(); // old socket gone; the client schedules a reconnect
+    await vi.advanceTimersByTimeAsync(2_000);
+    const replacement = FakeSocket.instances[1]!;
+    replacement.open();
+
+    release(jwt(300));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews(replacement)).toHaveLength(0);
+    expect(renews(socket)).toHaveLength(0);
+    client.close();
+  });
+
+  it("clears its confirmation timer when the socket closes", async () => {
+    const { client, socket } = await setup();
+    deliver(socket, REQUIRED);
+    await vi.advanceTimersByTimeAsync(0);
+    client.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("reconnectDelayMs", () => {
+  it("doubles the window from 1s to the 30s cap, with half of each step fixed", () => {
+    const steps = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => 1_000 * 2 ** (n - 1));
+    steps.forEach((step, i) => {
+      const capped = Math.min(30_000, step);
+      expect(reconnectDelayMs(i + 1, () => 0)).toBe(capped / 2);
+      expect(reconnectDelayMs(i + 1, () => 1)).toBe(capped);
+    });
+  });
+
+  it("never exceeds the cap, however many attempts have failed", () => {
+    for (const n of [10, 50, 1_000, 100_000]) {
+      expect(reconnectDelayMs(n, () => 1)).toBe(30_000);
+      expect(reconnectDelayMs(n, () => 0)).toBe(15_000);
+    }
+  });
+
+  it("is spread across a real range rather than a narrow band", () => {
+    const samples = Array.from({ length: 200 }, (_, i) => reconnectDelayMs(4, () => i / 199));
+    expect(Math.min(...samples)).toBe(4_000);
+    expect(Math.max(...samples)).toBe(8_000);
+    expect(new Set(samples).size).toBeGreaterThan(150);
+  });
+});
+
+describe("WsClient reconnect loop", () => {
+  const dialCount = () => FakeSocket.instances.length;
+
+  /** Fails the newest socket the way a refused/unreachable dial does. */
+  const failDial = () => FakeSocket.instances.at(-1)!.finishClose();
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("backs off exponentially across repeated failures and keeps recovering", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0); // the shortest wait of each step
+    const { client } = makeClient();
+    await client.connect();
+    expect(dialCount()).toBe(1);
+
+    // Waits: 500, 1000, 2000, 4000 ms.
+    for (const [wait, expected] of [[500, 2], [1_000, 3], [2_000, 4], [4_000, 5]] as const) {
+      failDial();
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(dialCount()).toBe(expected - 1); // not yet
+      await vi.advanceTimersByTimeAsync(1);
+      expect(dialCount()).toBe(expected);
+    }
+    client.close();
+  });
+
+  it("recovers promptly once the gateway is back: the first success ends the failures", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client, statuses } = makeClient();
+    await client.connect();
+    for (let i = 0; i < 3; i++) {
+      failDial();
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    FakeSocket.instances.at(-1)!.open();
+    expect(statuses.at(-1)).toBe("open");
+    client.close();
+  });
+
+  it("does not reset the backoff just because the upgrade succeeded and the socket then died", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client } = makeClient();
+    await client.connect();
+
+    // Accept-then-close, repeatedly: the old behaviour redialed at the first
+    // step every time.
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.finishClose(); // attempt 1 -> 500ms
+    await vi.advanceTimersByTimeAsync(500);
+    FakeSocket.instances[1]!.open();
+    FakeSocket.instances[1]!.finishClose(); // attempt 2 -> 1000ms
+    await vi.advanceTimersByTimeAsync(999);
+    expect(dialCount()).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dialCount()).toBe(3);
+    FakeSocket.instances[2]!.open();
+    FakeSocket.instances[2]!.finishClose(); // attempt 3 -> 2000ms
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(dialCount()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dialCount()).toBe(4);
+    client.close();
+  });
+
+  it("resets the backoff once a socket has stayed up long enough", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client } = makeClient();
+    await client.connect();
+    for (let i = 0; i < 3; i++) {
+      failDial();
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    const stable = FakeSocket.instances.at(-1)!;
+    stable.open();
+    await vi.advanceTimersByTimeAsync(30_000); // proves itself
+    const before = dialCount();
+    stable.finishClose();
+    await vi.advanceTimersByTimeAsync(500); // back at the first step
+    expect(dialCount()).toBe(before + 1);
+    client.close();
+  });
+
+  it("lets a host-forwarded connect() recover promptly, and leaves exactly one attempt in flight", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client } = makeClient();
+    await client.connect();
+    for (let i = 0; i < 2; i++) {
+      failDial();
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    const before = dialCount();
+
+    failDial(); // another drop: a reconnect wait is armed
+    await client.connect(); // the host forwards a fresh token
+    expect(dialCount()).toBe(before + 1); // dialed now rather than after the wait
+    await client.connect(); // while that socket is still connecting: no second one
+    expect(dialCount()).toBe(before + 1);
+
+    // The superseded wait must not fire a second, competing dial.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(dialCount()).toBe(before + 1);
+    client.close();
+  });
+
+  it("runs one reconnect chain however many triggers fire", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client } = makeClient();
+    await client.connect();
+    const socket = FakeSocket.instances[0]!;
+    socket.open();
+
+    socket.finishClose();
+    socket.finishClose(); // a duplicate close notification
+    expect(vi.getTimerCount()).toBe(1); // a single pending reconnect
+
+    await client.connect(); // a host forward during the wait
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(dialCount()).toBe(2);
+    client.close();
+  });
+
+  it("leaves no timers behind after close(), whatever phase it lands in", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client } = makeClient();
+    await client.connect();
+    const socket = FakeSocket.instances[0]!;
+    socket.open(); // ping, replay, stability and connect timers are now live
+    socket.finishClose(); // reconnect wait pending
+    client.close();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(dialCount()).toBe(1);
+
+    // And while a socket is still inside its stability window.
+    const { client: c2 } = makeClient();
+    await c2.connect();
+    FakeSocket.instances.at(-1)!.open();
+    c2.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stability timer of a replaced socket cannot reset the backoff of its successor", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { client } = makeClient();
+    await client.connect();
+    failDial();
+    await vi.advanceTimersByTimeAsync(500);
+    failDial();
+    await vi.advanceTimersByTimeAsync(1_000); // third dial, attempt counter is 2
+    const third = FakeSocket.instances.at(-1)!;
+    third.open();
+    third.finishClose(); // before 30s: attempt becomes 3 (wait 2000)
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(dialCount()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dialCount()).toBe(4);
     client.close();
   });
 });
