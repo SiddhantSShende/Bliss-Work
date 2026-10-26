@@ -10,6 +10,7 @@ import {
   MAX_GRAPHQL_INBOX_RESPONSE_BYTES,
   MAX_INBOX_PEER_RESPONSE_BYTES,
   MAX_INBOX_PEERS,
+  MAX_USER_ROLES,
 } from "./responseLimits";
 import {
   AttachmentDTO,
@@ -24,6 +25,7 @@ import {
   IntegrationConnectionDTO,
   AvailabilityDTO,
   BillingBalanceDTO,
+  BillingDonationDTO,
   BillingLedgerEntryDTO,
   BillingPackageDTO,
   BillingPricingEntryDTO,
@@ -321,11 +323,13 @@ function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembers
 interface JsonResponseLimits {
   readonly maxBytes?: number;
   readonly array?: { readonly path: readonly string[]; readonly maxItems: number };
+  readonly nestedArrays?: readonly { readonly path: readonly string[]; readonly maxItems: number }[];
 }
 
 async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
   const contentLength = Number(res.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await res.body?.cancel();
     throw new ApiError(502, "response exceeded configured size limit");
   }
 
@@ -359,13 +363,25 @@ async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown
 }
 
 function enforceArrayLimit(value: unknown, path: readonly string[], maxItems: number): void {
-  let target = value;
+  let targets = [value];
   for (const key of path) {
-    if (!target || typeof target !== "object") return;
-    target = (target as Record<string, unknown>)[key];
+    const next: unknown[] = [];
+    for (const target of targets) {
+      if (!target || typeof target !== "object") continue;
+      if (key === "*") {
+        if (Array.isArray(target)) {
+          for (const item of target) next.push(item);
+        }
+      } else {
+        next.push((target as Record<string, unknown>)[key]);
+      }
+    }
+    targets = next;
   }
-  if (Array.isArray(target) && target.length > maxItems) {
-    throw new ApiError(502, "response exceeded configured collection limit");
+  for (const target of targets) {
+    if (Array.isArray(target) && target.length > maxItems) {
+      throw new ApiError(502, "response exceeded configured collection limit");
+    }
   }
 }
 
@@ -455,6 +471,9 @@ export class ApiClient {
         if (responseLimits?.array) {
           enforceArrayLimit(body, responseLimits.array.path, responseLimits.array.maxItems);
         }
+        for (const limit of responseLimits?.nestedArrays ?? []) {
+          enforceArrayLimit(body, limit.path, limit.maxItems);
+        }
         const parsed = schema.safeParse(body);
         if (!parsed.success) {
           logger.warn("response validation failed", { issueCount: parsed.error.issues.length });
@@ -496,7 +515,7 @@ export class ApiClient {
     operationName: GraphqlOperationName,
     variables: Record<string, unknown> | undefined,
     schema: z.ZodType<T, z.ZodTypeDef, unknown>,
-    responseLimits?: {
+    responseLimits: {
       readonly maxBytes: number;
       readonly arrayPath: readonly string[];
       readonly maxArrayLength: number;
@@ -518,7 +537,7 @@ export class ApiClient {
       `/graphql?${qs.toString()}`,
       {},
       GraphqlEnvelope,
-      responseLimits ? { maxBytes: responseLimits.maxBytes } : undefined,
+      { maxBytes: responseLimits.maxBytes },
     );
 
     if (envelope.data === null || envelope.data === undefined) {
@@ -537,9 +556,7 @@ export class ApiClient {
       });
     }
 
-    if (responseLimits) {
-      enforceArrayLimit(envelope.data, responseLimits.arrayPath, responseLimits.maxArrayLength);
-    }
+    enforceArrayLimit(envelope.data, responseLimits.arrayPath, responseLimits.maxArrayLength);
     const parsed = schema.safeParse(envelope.data);
     if (!parsed.success) {
       logger.warn("graphql response validation failed", {
@@ -637,7 +654,10 @@ export class ApiClient {
       `/auth/directory${q}`,
       {},
       z.array(UserDTO),
-      { array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS } },
+      {
+        array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS },
+        nestedArrays: [{ path: ["*", "roles"], maxItems: MAX_USER_ROLES }],
+      },
     );
   }
   /**
@@ -661,7 +681,10 @@ export class ApiClient {
       `/auth/directory${qs ? `?${qs}` : ""}`,
       {},
       z.array(UserDTO),
-      { array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS } },
+      {
+        array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS },
+        nestedArrays: [{ path: ["*", "roles"], maxItems: MAX_USER_ROLES }],
+      },
     );
   }
 
@@ -874,7 +897,9 @@ export class ApiClient {
     return this.req(this.cfg.authBase, `/auth/audit${qs ? `?${qs}` : ""}`, {}, AuditPage);
   }
   me() {
-    return this.req(this.cfg.authBase, "/auth/me", {}, UserDTO);
+    return this.req(this.cfg.authBase, "/auth/me", {}, UserDTO, {
+      nestedArrays: [{ path: ["roles"], maxItems: MAX_USER_ROLES }],
+    });
   }
   /** The locales auth-svc can currently translate the UI into — live from
    *  Google Cloud Translation (Redis-cached server-side), never a client-side
@@ -904,7 +929,9 @@ export class ApiClient {
     return this.req(this.cfg.authBase, "/auth/me", {
       method: "PATCH",
       body: JSON.stringify(body),
-    }, UserDTO);
+    }, UserDTO, {
+      nestedArrays: [{ path: ["roles"], maxItems: MAX_USER_ROLES }],
+    });
   }
   /** `refreshToken` mirrors /auth/refresh's own body-token support: desktop
    *  and mobile cannot rely on the refresh cookie travelling (it's read from
@@ -2618,6 +2645,49 @@ export class ApiClient {
       `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/confirm`,
       { method: "POST", body: JSON.stringify(body) },
       BillingPurchaseDTO,
+    );
+  }
+
+  /** Starts a one-time USD donation through the existing Razorpay billing
+   *  gateway. Any authenticated user may donate; no org credits are granted. */
+  billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/donations",
+      {
+        method: "POST",
+        body: JSON.stringify({ amountUsd }),
+        headers: { "idempotency-key": idempotencyKey },
+      },
+      BillingDonationDTO,
+    );
+  }
+  billingGetDonation(donationId: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/donations/${encodeURIComponent(donationId)}`,
+      {},
+      BillingDonationDTO,
+    );
+  }
+  billingConfirmDonation(
+    donationId: string,
+    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/donations/${encodeURIComponent(donationId)}/confirm`,
+      { method: "POST", body: JSON.stringify(body) },
+      BillingDonationDTO,
     );
   }
 

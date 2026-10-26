@@ -28,4 +28,30 @@ describe("inbox peer resolver response limits", () => {
       { maxResponseBytes: expect.any(Number) },
     );
   });
+
+  it("accepts the full messaging-service peer count", async () => {
+    const upstream = {
+      get: vi.fn(async () =>
+        Array.from({ length: MAX_INBOX_PEERS }, (_, index) => ({
+          peerId: `00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`,
+          username: "peer",
+          displayName: "Peer",
+          lastEventAt: "2026-10-26T00:00:00Z",
+          unreadCount: 0,
+          itemCount: 1,
+        })),
+      ),
+    };
+    const result = await resolvers.Query.inboxPeers(
+      null,
+      { kinds: [] },
+      {
+        cfg: { messagingBase: "http://messaging.test" },
+        caller: { authorization: "******", forwarded: {} },
+        upstream,
+      } as never,
+    );
+
+    expect(result).toHaveLength(MAX_INBOX_PEERS);
+  });
 });

@@ -14,6 +14,8 @@ export const MAX_GRAPHQL_USER_LOOKUP_RESPONSE_BYTES = 2 * 1024 * 1024;
  *  avatar URL up to 500,000 characters, so 100 MiB preserves that maximum. */
 export const MAX_USER_LOOKUP_ROWS = 200;
 export const MAX_USER_LOOKUP_RESPONSE_BYTES = 100 * 1024 * 1024;
+/** UserDTO roles come from the two-role enum and unique membership role rows. */
+export const MAX_USER_ROLES = 2;
 
 /** The auth directory endpoint clamps its page size to 5,000 rows. */
 export const MAX_AUTH_DIRECTORY_ROWS = 5_000;

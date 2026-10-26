@@ -23,13 +23,14 @@ import { useGoBack } from "../lib/useGoBack";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
 import { loadDesktopNotifs, saveDesktopNotifs } from "../lib/notificationPrefs";
 import { AnchoredPopover } from "../features/AnchoredPopover";
+import { SettingsSupport } from "../features/SettingsSupport";
 
 const CONTACT_EMAIL = "mailto:siddhant.shende@consultrnr.com";
 
 export function Settings() {
   const { t } = useTranslation(["settings", "common", "billing"]);
   const { theme, customThemeActive } = useTheme();
-  const { config } = useRuntime();
+  const { api, config } = useRuntime();
   const isOrgAdmin = Boolean(useSession((s) => s.user)?.roles.includes("org_admin"));
   const goBack = useGoBack();
   const [desktopNotifs, setDesktopNotifs] = useState(loadDesktopNotifs);
@@ -86,6 +87,7 @@ export function Settings() {
           <SettingRow
             icon={<Mail size={18} />}
             title="Contact us"
+            action={null}
             description={
               <a
                 href={CONTACT_EMAIL}
@@ -95,6 +97,8 @@ export function Settings() {
               </a>
             }
           />
+
+          <SettingsSupport api={api} billingConfigured={Boolean(config.billingBase)} />
 
           <SettingRow
             icon={<Palette size={18} />}

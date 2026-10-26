@@ -16,6 +16,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@taskboard/ui";
 
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ config: {} }) }));
+vi.mock("../features/SettingsSupport", () => ({ SettingsSupport: () => null }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { Settings } from "./Settings";

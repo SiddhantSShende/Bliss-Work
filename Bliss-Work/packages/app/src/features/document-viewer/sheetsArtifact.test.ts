@@ -22,6 +22,14 @@ describe("parseSheetsArtifact", () => {
     expect(p!.moreSheets).toBe(false);
   });
 
+  it("accepts the existing maximum sheet count", () => {
+    const parsed = parseSheetsArtifact({
+      sheets: Array.from({ length: SHEET_MAX_SHEETS }, (_, index) => sheet({ name: `Sheet${index + 1}` })),
+    });
+
+    expect(parsed?.sheets).toHaveLength(SHEET_MAX_SHEETS);
+  });
+
   it("keeps the sandbox's own truncation flag and total row count", () => {
     const p = parseSheetsArtifact({ sheets: [sheet({ totalRows: 90000, truncated: true })] });
     expect(p!.sheets[0]).toMatchObject({ totalRows: 90000, truncated: true });

@@ -44,15 +44,17 @@ the same purchase serialize instead of racing into duplicate orders.
 """
 from __future__ import annotations
 
+import json
 import uuid6
+from decimal import Decimal, ROUND_HALF_UP
+
 import httpx
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, Field
-import json
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
 from .. import pricing_quote, razorpay
-from ..auth import OrgAdminDep, Principal
+from ..auth import OrgAdminDep, Principal, PrincipalDep
 from ..config import settings
 from ..db import get_engine, session
 from ..logging_setup import log
@@ -95,6 +97,116 @@ class ConfirmPurchaseRequest(BaseModel):
     razorpayOrderId: str
     razorpayPaymentId: str
     razorpaySignature: str
+
+
+class DonationRequest(BaseModel):
+    amountUsd: Decimal = Field(ge=Decimal("1"), le=Decimal("1000000"))
+
+    @field_validator("amountUsd")
+    @classmethod
+    def validate_cent_precision(cls, value: Decimal) -> Decimal:
+        if value.as_tuple().exponent < -2:
+            raise ValueError("donation amount must be in whole cents")
+        return value
+
+
+class DonationResponse(BaseModel):
+    id: str
+    amountUsd: str
+    amountInrPaise: int
+    status: str
+    gatewayOrderId: str | None = None
+    razorpayKeyId: str | None = None
+    gatewayEnabled: bool
+
+
+def _donation_to_response(row) -> DonationResponse:
+    return DonationResponse(
+        id=str(row.id),
+        amountUsd=str(row.amount_usd),
+        amountInrPaise=int(row.amount_inr_paise),
+        status=row.status,
+        gatewayOrderId=row.gateway_order_id,
+        razorpayKeyId=settings.razorpay_key_id if settings.razorpay_ready else None,
+        gatewayEnabled=settings.razorpay_ready,
+    )
+
+
+async def _fetch_donation(db, donation_id: str, principal: Principal):
+    return (
+        await db.execute(
+            text(
+                "SELECT * FROM support_donations "
+                "WHERE id = :id AND user_id = :user_id AND org_id = :org_id"
+            ),
+            {"id": donation_id, "user_id": principal.user_id, "org_id": principal.org_id},
+        )
+    ).first()
+
+
+async def _ensure_donation_order(row) -> DonationResponse:
+    if row.status != "pending" or row.gateway_order_id:
+        return _donation_to_response(row)
+    if not settings.razorpay_ready:
+        raise HTTPException(status_code=503, detail="payment gateway is not configured")
+
+    try:
+        order = await razorpay.create_order(
+            amount_paise=int(row.amount_inr_paise),
+            receipt=row.receipt,
+            notes={"donation_id": str(row.id)},
+        )
+    except razorpay.RazorpayApiError as exc:
+        if not razorpay.is_duplicate_receipt_error(exc):
+            log.warning("razorpay_donation_order_failed", donation_id=str(row.id), status_code=exc.status_code)
+            raise HTTPException(status_code=502, detail="could not start donation checkout") from exc
+        try:
+            order = await razorpay.find_order_by_receipt(row.receipt)
+        except (httpx.HTTPError, razorpay.RazorpayApiError) as recovery_error:
+            log.warning(
+                "razorpay_donation_order_recovery_failed",
+                donation_id=str(row.id),
+                error=type(recovery_error).__name__,
+            )
+            raise HTTPException(status_code=503, detail="could not confirm donation checkout status") from exc
+        if order is None:
+            raise HTTPException(status_code=503, detail="donation checkout is still being prepared") from exc
+    except httpx.HTTPError as exc:
+        try:
+            order = await razorpay.find_order_by_receipt(row.receipt)
+        except (httpx.HTTPError, razorpay.RazorpayApiError) as recovery_error:
+            log.warning(
+                "razorpay_donation_order_recovery_failed",
+                donation_id=str(row.id),
+                error=type(recovery_error).__name__,
+            )
+            raise HTTPException(status_code=503, detail="could not confirm donation checkout status") from exc
+        if order is None:
+            raise HTTPException(status_code=503, detail="could not start donation checkout") from exc
+
+    if (
+        order.get("amount") != int(row.amount_inr_paise)
+        or order.get("currency") != "INR"
+        or not order.get("id")
+    ):
+        log.error("razorpay_donation_order_mismatch", donation_id=str(row.id))
+        raise HTTPException(status_code=502, detail="payment gateway returned an invalid donation order")
+
+    async with session() as db:
+        await db.execute(
+            text(
+                "UPDATE support_donations SET gateway_order_id = :order_id "
+                "WHERE id = :id AND gateway_order_id IS NULL"
+            ),
+            {"order_id": order["id"], "id": row.id},
+        )
+        await db.commit()
+        refreshed = (
+            await db.execute(text("SELECT * FROM support_donations WHERE id = :id"), {"id": row.id})
+        ).first()
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="donation not found")
+    return _donation_to_response(refreshed)
 
 
 class PurchaseResponse(BaseModel):
@@ -147,6 +259,163 @@ async def quote_purchase(body: QuoteRequest, principal: Principal = OrgAdminDep)
         fxSource=q.fx_source,
         minCredits=min_credits,
     )
+
+
+@router.post("/donations", response_model=DonationResponse, status_code=201)
+async def initiate_donation(
+    body: DonationRequest,
+    principal: Principal = PrincipalDep,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> DonationResponse:
+    """Create a donation using the shared Razorpay gateway. Any authenticated
+    member may donate; donations never create org credit purchases."""
+    if not settings.razorpay_ready:
+        raise HTTPException(status_code=503, detail="payment gateway is not configured")
+
+    key = idempotency_key or str(uuid6.uuid7())
+    async with session() as db:
+        row = (
+            await db.execute(
+                text(
+                    "SELECT * FROM support_donations "
+                    "WHERE org_id = :org_id AND user_id = :user_id AND idempotency_key = :key"
+                ),
+                {"org_id": principal.org_id, "user_id": principal.user_id, "key": key},
+            )
+        ).first()
+        if row is None:
+            try:
+                rate, _source, _quoted_at = await pricing_quote.fx.get_usd_rate(db, "INR")
+            except pricing_quote.fx.FxUnavailableError as exc:
+                log.warning("donation_fx_quote_failed", error=type(exc).__name__)
+                raise HTTPException(status_code=503, detail="could not quote the donation exchange rate") from exc
+            fx_rate = Decimal(str(rate))
+            amount_inr_paise = int(
+                (body.amountUsd * fx_rate * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP)
+            )
+            if amount_inr_paise <= 0:
+                raise HTTPException(status_code=422, detail="donation amount is too small for payment")
+            donation_id = str(uuid6.uuid7())
+            receipt = str(uuid6.uuid7())
+            inserted = (
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO support_donations (
+                            id, user_id, org_id, amount_usd, amount_inr_paise, fx_rate,
+                            idempotency_key, receipt
+                        ) VALUES (
+                            :id, :user_id, :org_id, :amount_usd, :amount_inr_paise, :fx_rate,
+                            :idempotency_key, :receipt
+                        )
+                        ON CONFLICT (org_id, user_id, idempotency_key) DO NOTHING
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "id": donation_id,
+                        "user_id": principal.user_id,
+                        "org_id": principal.org_id,
+                        "amount_usd": body.amountUsd,
+                        "amount_inr_paise": amount_inr_paise,
+                        "fx_rate": fx_rate,
+                        "idempotency_key": key,
+                        "receipt": receipt,
+                    },
+                )
+            ).first()
+            await db.commit()
+            row = inserted or (
+                await db.execute(
+                    text(
+                        "SELECT * FROM support_donations "
+                        "WHERE org_id = :org_id AND user_id = :user_id AND idempotency_key = :key"
+                    ),
+                    {"org_id": principal.org_id, "user_id": principal.user_id, "key": key},
+                )
+            ).first()
+        else:
+            await db.commit()
+    if row is None:
+        raise HTTPException(status_code=503, detail="could not create donation")
+    return await _ensure_donation_order(row)
+
+
+@router.get("/donations/{donation_id}", response_model=DonationResponse)
+async def get_donation(donation_id: str, principal: Principal = PrincipalDep) -> DonationResponse:
+    async with session() as db:
+        row = await _fetch_donation(db, donation_id, principal)
+    if row is None:
+        raise HTTPException(status_code=404, detail="donation not found")
+    return _donation_to_response(row)
+
+
+@router.post("/donations/{donation_id}/confirm", response_model=DonationResponse)
+async def confirm_donation(
+    donation_id: str,
+    body: ConfirmPurchaseRequest,
+    principal: Principal = PrincipalDep,
+) -> DonationResponse:
+    async with session() as db:
+        row = await _fetch_donation(db, donation_id, principal)
+    if row is None:
+        raise HTTPException(status_code=404, detail="donation not found")
+    if row.status == "completed":
+        return _donation_to_response(row)
+    if body.razorpayOrderId != row.gateway_order_id:
+        raise HTTPException(status_code=409, detail="order id does not match this donation")
+    if not razorpay.verify_checkout_signature(
+        order_id=row.gateway_order_id,
+        payment_id=body.razorpayPaymentId,
+        signature=body.razorpaySignature,
+    ):
+        raise HTTPException(status_code=401, detail="invalid checkout signature")
+
+    try:
+        payment = await razorpay.get_payment(body.razorpayPaymentId)
+    except (httpx.HTTPError, razorpay.RazorpayApiError) as exc:
+        log.warning("razorpay_donation_confirmation_failed", donation_id=donation_id, error=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="could not verify donation payment yet") from exc
+    if payment.get("id") != body.razorpayPaymentId or payment.get("order_id") != row.gateway_order_id:
+        raise HTTPException(status_code=409, detail="payment does not match this donation")
+    if payment.get("status") != "captured":
+        if payment.get("status") == "failed":
+            async with session() as db:
+                await db.execute(
+                    text("UPDATE support_donations SET status = 'failed' WHERE id = :id AND status = 'pending'"),
+                    {"id": donation_id},
+                )
+                await db.commit()
+            async with session() as db:
+                refreshed = await _fetch_donation(db, donation_id, principal)
+            return _donation_to_response(refreshed)
+        return _donation_to_response(row)
+    if payment.get("amount") != int(row.amount_inr_paise) or payment.get("currency") != "INR":
+        log.error("razorpay_donation_amount_mismatch", donation_id=donation_id)
+        raise HTTPException(status_code=409, detail="payment amount does not match this donation")
+
+    async with session() as db:
+        locked = (
+            await db.execute(
+                text("SELECT * FROM support_donations WHERE id = :id FOR UPDATE"),
+                {"id": donation_id},
+            )
+        ).first()
+        if locked is None:
+            raise HTTPException(status_code=404, detail="donation not found")
+        if locked.status != "completed":
+            await db.execute(
+                text(
+                    "UPDATE support_donations SET status = 'completed', gateway_payment_id = :payment_id, "
+                    "completed_at = now() WHERE id = :id"
+                ),
+                {"payment_id": payment["id"], "id": donation_id},
+            )
+        await db.commit()
+        refreshed = (
+            await db.execute(text("SELECT * FROM support_donations WHERE id = :id"), {"id": donation_id})
+        ).first()
+    return _donation_to_response(refreshed)
 
 
 def _row_to_response(row) -> PurchaseResponse:

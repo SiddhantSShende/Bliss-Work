@@ -1943,3 +1943,14 @@ export const BillingPurchaseDTO = z.object({
   idempotencyKey: z.string().nullable().default(null),
 });
 export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;
+
+export const BillingDonationDTO = z.object({
+  id: z.string(),
+  amountUsd: z.string(),
+  amountInrPaise: z.number().int().positive(),
+  status: z.enum(["pending", "completed", "failed"]),
+  gatewayOrderId: z.string().nullable().default(null),
+  razorpayKeyId: z.string().nullable().default(null),
+  gatewayEnabled: z.boolean(),
+});
+export type BillingDonationDTO = z.infer<typeof BillingDonationDTO>;

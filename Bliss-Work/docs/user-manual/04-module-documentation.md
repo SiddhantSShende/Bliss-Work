@@ -122,7 +122,7 @@ The sections below describe source-visible screens and controls. Since a running
 
 **Profile:** `/app/profile` / **Edit profile**. Fields include **Display name**, **Email**, and **Username**; email/username are read-only in the observed code. **Change photo** accepts JPG, PNG, or WebP; unsupported types or failed image processing show errors. **Save changes** saves profile edits.
 
-**Settings:** `/app/settings` includes appearance/theme and notification-related settings. The About area can show a build/version identifier and desktop update actions when the host provides them. The exact toggles and preference labels are not fully catalogued here and need live-screen confirmation.
+**Settings:** `/app/settings` includes appearance/theme and notification-related settings. The Contact us card displays the support email address. Members can also open **Donate to BlissWork** for a $1, $5, $10, $25, or custom USD donation when billing and the payment gateway are configured; checkout shows the converted INR amount. **Request On-Prem Deployment** and **Customizable Support** submit organization details to BlissWork for review; on-prem deployments are paid and customization may be chargeable, with pricing and timelines determined after review. The About area can show a build/version identifier and desktop update actions when the host provides them.
 
 **Security:** `/app/settings/security` provides MFA enrollment/status, backup-code regeneration, disable actions, and password change. Sensitive actions can ask for a password, authenticator code, or backup code.
 
@@ -130,7 +130,7 @@ The sections below describe source-visible screens and controls. Since a running
 
 ## 4.12 Billing and platform pricing
 
-**Organization billing:** `/app/settings/billing` displays **Credits & Billing**, balance, monthly cost per member, credit packages, and transaction history when billing is configured. Source UI says only organization admins can view it. If billing is not set up, a **Billing unavailable** message appears. Purchase/checkout actions may depend on configuration and are not confirmed as generally available.
+**Organization billing:** `/app/settings/billing` displays **Credits & Billing**, balance, monthly cost per member, credit packages, and transaction history when billing is configured. Source UI says only organization admins can view it. If billing is not set up, a **Billing unavailable** message appears. Credit purchases are admin-only; one-time donations are offered to all signed-in users from Settings when the shared Razorpay gateway is ready.
 
 **Platform pricing:** `/app/operator/pricing` is an unlinked, platform-operator-only route for global pricing and credit-package catalog management. It is not a normal workspace user feature. Do not attempt to access it unless explicitly authorized as a platform operator.
 

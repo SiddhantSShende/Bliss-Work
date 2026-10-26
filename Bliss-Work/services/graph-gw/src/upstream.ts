@@ -61,6 +61,7 @@ class OversizedUpstreamResponseError extends Error {
 async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
   const contentLength = Number(res.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await res.body?.cancel();
     throw new OversizedUpstreamResponseError(maxBytes);
   }
 

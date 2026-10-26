@@ -57,6 +57,7 @@ async def db_app(database_url):
         # the global config migration 0002 seeds once; wiping them here would
         # delete the seeded defaults for every test after the first.
         for table in (
+            "support_donations",
             "billing_renewal_runs",
             "membership_renewal_runs",
             "org_membership_billing",

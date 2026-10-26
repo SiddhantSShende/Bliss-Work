@@ -18,7 +18,7 @@
  * operation into a single upstream call.
  */
 import DataLoader from "dataloader";
-import { MAX_USER_LOOKUP_RESPONSE_BYTES, MAX_USER_LOOKUP_ROWS, UserDTO } from "@taskboard/shared";
+import { MAX_USER_LOOKUP_RESPONSE_BYTES, MAX_USER_LOOKUP_ROWS, MAX_USER_ROLES, UserDTO } from "@taskboard/shared";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
 import { upstreamError, type CallerContext, type Upstream } from "./upstream.js";
@@ -75,8 +75,17 @@ export function createLoaders(
           caller,
           { maxResponseBytes: MAX_USER_LOOKUP_RESPONSE_BYTES },
         );
-        if (Array.isArray(raw) && raw.length > chunk.length) {
-          throw upstreamError("internal_error", "auth-svc returned more users than requested", "auth-svc");
+        if (Array.isArray(raw)) {
+          if (raw.length > chunk.length) {
+            throw upstreamError("internal_error", "auth-svc returned more users than requested", "auth-svc");
+          }
+          if (raw.some((user) => {
+            if (!user || typeof user !== "object") return false;
+            const roles = (user as { roles?: unknown }).roles;
+            return Array.isArray(roles) && roles.length > MAX_USER_ROLES;
+          })) {
+            throw upstreamError("internal_error", "auth-svc returned too many user roles", "auth-svc");
+          }
         }
         // Validate at the boundary: this is another service's response, and the
         // resolvers below type it as a UserDTO on the strength of this parse.

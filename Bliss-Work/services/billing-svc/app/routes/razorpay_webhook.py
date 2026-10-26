@@ -99,8 +99,53 @@ async def razorpay_webhook(request: Request) -> dict:
     async with session() as db:
         purchase_id = await resolve_purchase_id(db, gateway_order_id)
         if purchase_id is None:
+            donation = (
+                await db.execute(
+                    text("SELECT * FROM support_donations WHERE gateway_order_id = :order_id FOR UPDATE"),
+                    {"order_id": gateway_order_id},
+                )
+            ).first()
+            if donation is None:
+                await db.commit()
+                return {"status": "ignored", "reason": "unknown order"}
+            if event_type in _CAPTURED_EVENTS:
+                if not payment_id:
+                    await db.commit()
+                    return {"status": "ignored", "reason": "missing payment id"}
+                if (
+                    entity.get("amount") != int(donation.amount_inr_paise)
+                    or entity.get("currency") != "INR"
+                ):
+                    log.error("razorpay_donation_webhook_amount_mismatch", donation_id=str(donation.id))
+                    await db.commit()
+                    return {"status": "amount_mismatch", "donationStatus": donation.status}
+                if donation.status == "completed":
+                    if donation.gateway_payment_id != payment_id:
+                        log.error(
+                            "razorpay_donation_double_capture",
+                            donation_id=str(donation.id),
+                            captured_payment_id=payment_id,
+                        )
+                    await db.commit()
+                    return {"status": "noop", "donationStatus": donation.status}
+                await db.execute(
+                    text(
+                        "UPDATE support_donations SET status = 'completed', gateway_payment_id = :payment_id, "
+                        "completed_at = now() WHERE id = :id"
+                    ),
+                    {"payment_id": payment_id, "id": donation.id},
+                )
+                await db.commit()
+                return {"status": "completed"}
+            if event_type in _FAILED_EVENTS and donation.status != "completed":
+                await db.execute(
+                    text("UPDATE support_donations SET status = 'failed' WHERE id = :id"),
+                    {"id": donation.id},
+                )
+                await db.commit()
+                return {"status": "failed", "donationStatus": "failed"}
             await db.commit()
-            return {"status": "ignored", "reason": "unknown order"}
+            return {"status": "noop", "donationStatus": donation.status}
 
         row = (
             await db.execute(
