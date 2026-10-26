@@ -1288,6 +1288,9 @@ export const NOTIFICATION_KINDS = [
   "MEETING_CANCELLED",
   "CALL_ADDED",
   "CALL_MISSED",
+  "MEMBERSHIP_GRACE_STARTED",
+  "MEMBERSHIP_SUSPENDED",
+  "MEMBERSHIP_LOW_BALANCE",
 ] as const;
 export type KnownNotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1906,7 +1909,7 @@ export const BillingPricingEntryDTO = z.object({
 });
 export type BillingPricingEntryDTO = z.infer<typeof BillingPricingEntryDTO>;
 
-// Credit-purchase quote + initiation (Cashfree). Prices are server-computed
+// Credit-purchase quote + initiation (Razorpay). Prices are server-computed
 // decimal strings (e.g. "1083.24") so no float precision is lost in transit —
 // the UI formats them for display but never recomputes them.
 export const BillingQuoteDTO = z.object({
@@ -1933,7 +1936,9 @@ export const BillingPurchaseDTO = z.object({
   displayCurrency: z.string().nullable().default(null),
   displayCurrencyAmount: z.string().nullable().default(null),
   gatewayOrderId: z.string().nullable().default(null),
-  paymentSessionId: z.string().nullable().default(null),
+  // The Razorpay publishable Key ID (never the secret) the frontend hands
+  // to Checkout.js — null until an order exists or the gateway is disabled.
+  razorpayKeyId: z.string().nullable().default(null),
   gatewayEnabled: z.boolean(),
   idempotencyKey: z.string().nullable().default(null),
 });

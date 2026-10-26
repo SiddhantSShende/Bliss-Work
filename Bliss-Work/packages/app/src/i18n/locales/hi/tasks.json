@@ -229,6 +229,8 @@
   "createTaskDialog": {
     "title": "नया टास्क",
     "fields": {
+      "taskTitle": "टास्क शीर्षक",
+      "taskTitlePlaceholder": "टास्क का शीर्षक लिखें",
       "title": "प्रोजेक्ट का नाम",
       "titlePlaceholder": "प्रोजेक्ट का नाम लिखें",
       "description": "विवरण",
@@ -272,6 +274,7 @@
       "time": "समय-सीमा का समय"
     },
     "errors": {
+      "needTaskTitle": "टास्क को शीर्षक दें",
       "needTitle": "टास्क को शीर्षक दें",
       "needAssignee": "कम से कम एक व्यक्ति चुनें",
       "invalidSchedule": "भविष्य की तारीख़ और समय चुनें",

@@ -9,7 +9,8 @@
  * how many upstream calls did one client request cost (the whole N+1 argument),
  * and is a breaker open right now.
  */
-import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from "prom-client";
+import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from "@prometheus-io/client";
+import type { ServerResponse } from "node:http";
 
 /** The platform's Go services use prometheus.DefBuckets; matching them keeps
  *  histogram_quantile() comparable across services on one dashboard. */
@@ -97,4 +98,17 @@ export class Metrics {
   get contentType(): string {
     return this.registry.contentType;
   }
+}
+
+export function writeMetricsResponse(res: ServerResponse, metrics: Metrics): void {
+  void metrics
+    .render()
+    .then((body) => {
+      res.writeHead(200, { "content-type": metrics.contentType });
+      res.end(body);
+    })
+    .catch(() => {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "error" }));
+    });
 }

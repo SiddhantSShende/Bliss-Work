@@ -6,6 +6,12 @@
 import { z } from "zod";
 import { logger } from "../logging";
 import {
+  MAX_AUTH_DIRECTORY_ROWS,
+  MAX_GRAPHQL_INBOX_RESPONSE_BYTES,
+  MAX_INBOX_PEER_RESPONSE_BYTES,
+  MAX_INBOX_PEERS,
+} from "./responseLimits";
+import {
   AttachmentDTO,
   AttachmentLinkDTO,
   type AttachmentScope,
@@ -312,6 +318,57 @@ function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembers
   return needle ? sorted.filter((o) => o.orgName.toLowerCase().includes(needle)) : sorted;
 }
 
+interface JsonResponseLimits {
+  readonly maxBytes?: number;
+  readonly array?: { readonly path: readonly string[]; readonly maxItems: number };
+}
+
+async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
+  const contentLength = Number(res.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new ApiError(502, "response exceeded configured size limit");
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) return res.json();
+
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maxBytes) {
+        await reader.cancel();
+        throw new ApiError(502, "response exceeded configured size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+}
+
+function enforceArrayLimit(value: unknown, path: readonly string[], maxItems: number): void {
+  let target = value;
+  for (const key of path) {
+    if (!target || typeof target !== "object") return;
+    target = (target as Record<string, unknown>)[key];
+  }
+  if (Array.isArray(target) && target.length > maxItems) {
+    throw new ApiError(502, "response exceeded configured collection limit");
+  }
+}
+
 export class ApiClient {
   constructor(private readonly cfg: ApiConfig) {}
 
@@ -325,6 +382,7 @@ export class ApiClient {
     // isLocked/iAmMember) — otherwise T would resolve to the looser input type
     // where those fields are optional, leaking `boolean | undefined` downstream.
     schema?: z.ZodType<T, z.ZodTypeDef, unknown>,
+    responseLimits?: JsonResponseLimits,
     retried = false,
   ): Promise<T> {
     assertSafeRequestPath(path);
@@ -382,7 +440,7 @@ export class ApiClient {
         if (fresh) {
           // Carry the same support-correlation id into the retry.
           const retryInit = { ...init, headers: { ...(init.headers as Record<string, string>), "x-request-id": requestId } };
-          return await this.req<T>(base, path, retryInit, schema, true);
+          return await this.req<T>(base, path, retryInit, schema, responseLimits, true);
         }
       }
       if (!res.ok) {
@@ -390,7 +448,14 @@ export class ApiClient {
       }
       if (res.status === 204) return undefined as T;
       if (schema) {
-        const parsed = schema.safeParse(await res.json());
+        const body =
+          responseLimits?.maxBytes !== undefined
+            ? await readBoundedJson(res, responseLimits.maxBytes)
+            : await res.json();
+        if (responseLimits?.array) {
+          enforceArrayLimit(body, responseLimits.array.path, responseLimits.array.maxItems);
+        }
+        const parsed = schema.safeParse(body);
         if (!parsed.success) {
           logger.warn("response validation failed", { issueCount: parsed.error.issues.length });
           throw new ApiError(502, "invalid response from server", { code: undefined });
@@ -431,6 +496,11 @@ export class ApiClient {
     operationName: GraphqlOperationName,
     variables: Record<string, unknown> | undefined,
     schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    responseLimits?: {
+      readonly maxBytes: number;
+      readonly arrayPath: readonly string[];
+      readonly maxArrayLength: number;
+    },
   ): Promise<T> {
     const base = this.cfg.graphBase;
     if (!base) {
@@ -443,7 +513,13 @@ export class ApiClient {
     const qs = new URLSearchParams({ operationName });
     if (variables) qs.set("variables", JSON.stringify(variables));
 
-    const envelope = await this.req(base, `/graphql?${qs.toString()}`, {}, GraphqlEnvelope);
+    const envelope = await this.req(
+      base,
+      `/graphql?${qs.toString()}`,
+      {},
+      GraphqlEnvelope,
+      responseLimits ? { maxBytes: responseLimits.maxBytes } : undefined,
+    );
 
     if (envelope.data === null || envelope.data === undefined) {
       const first = envelope.errors?.[0];
@@ -461,6 +537,9 @@ export class ApiClient {
       });
     }
 
+    if (responseLimits) {
+      enforceArrayLimit(envelope.data, responseLimits.arrayPath, responseLimits.maxArrayLength);
+    }
     const parsed = schema.safeParse(envelope.data);
     if (!parsed.success) {
       logger.warn("graphql response validation failed", {
@@ -553,7 +632,13 @@ export class ApiClient {
    *  in historical exports. */
   directory(includeInactive = false) {
     const q = includeInactive ? "?includeInactive=true" : "";
-    return this.req(this.cfg.authBase, `/auth/directory${q}`, {}, z.array(UserDTO));
+    return this.req(
+      this.cfg.authBase,
+      `/auth/directory${q}`,
+      {},
+      z.array(UserDTO),
+      { array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS } },
+    );
   }
   /**
    * One page of the directory, optionally narrowed by a search.
@@ -571,7 +656,13 @@ export class ApiClient {
     if (opts.limit != null) q.set("limit", String(opts.limit));
     if (opts.offset != null) q.set("offset", String(opts.offset));
     const qs = q.toString();
-    return this.req(this.cfg.authBase, `/auth/directory${qs ? `?${qs}` : ""}`, {}, z.array(UserDTO));
+    return this.req(
+      this.cfg.authBase,
+      `/auth/directory${qs ? `?${qs}` : ""}`,
+      {},
+      z.array(UserDTO),
+      { array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS } },
+    );
   }
 
   // ── active sessions (sign-in sessions, not activity/telemetry ones) ────────
@@ -1320,6 +1411,10 @@ export class ApiClient {
       `/api/v1/inbox/peers${qs}`,
       {},
       z.array(InboxPeerDTO),
+      {
+        maxBytes: MAX_INBOX_PEER_RESPONSE_BYTES,
+        array: { path: [], maxItems: MAX_INBOX_PEERS },
+      },
     );
   }
   thread(threadId: string) {
@@ -2459,8 +2554,8 @@ export class ApiClient {
     );
   }
   /** Creates (or, with the same idempotencyKey, re-returns) a pending credit
-   *  purchase and — if Cashfree is enabled server-side — a payment session
-   *  to redirect the org_admin to. org_admin only. */
+   *  purchase and — if Razorpay is enabled server-side — the Razorpay order
+   *  id + publishable key id needed to launch Checkout.js. org_admin only. */
   billingInitiatePurchase(
     body: { credits: number; displayCurrency?: string },
     idempotencyKey: string,
@@ -2479,8 +2574,8 @@ export class ApiClient {
       BillingPurchaseDTO,
     );
   }
-  /** Poll a purchase's status (e.g. after returning from Cashfree checkout) —
-   *  never used to optimistically credit the balance client-side. */
+  /** Poll a purchase's status (e.g. while Checkout is open, or after it
+   *  closes) — never used to optimistically credit the balance client-side. */
   billingGetPurchase(purchaseId: string) {
     if (!this.cfg.billingBase) {
       return Promise.reject(new Error("billing service is not configured"));
@@ -2489,6 +2584,39 @@ export class ApiClient {
       this.cfg.billingBase,
       `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}`,
       {},
+      BillingPurchaseDTO,
+    );
+  }
+  /** Creates a NEW Razorpay order for a purchase whose current attempt the
+   *  backend has authoritatively confirmed failed — refused (409) otherwise
+   *  (e.g. a mere Checkout dismissal is never sufficient). org_admin only. */
+  billingRetryPurchase(purchaseId: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/retry`,
+      { method: "POST" },
+      BillingPurchaseDTO,
+    );
+  }
+  /** Reports a Checkout success callback to the backend. This NEVER grants
+   *  credits by itself — the backend independently re-verifies the payment
+   *  with Razorpay before settling, through the same path a webhook uses.
+   *  Call billingGetPurchase (or keep polling it) to learn the authoritative
+   *  outcome. org_admin only. */
+  billingConfirmPurchase(
+    purchaseId: string,
+    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/confirm`,
+      { method: "POST", body: JSON.stringify(body) },
       BillingPurchaseDTO,
     );
   }

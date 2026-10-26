@@ -46,6 +46,15 @@ export interface SheetsPreview {
 
 /** Validate and parse the sandbox's JSON. Returns null for anything that is not that artifact. */
 export function parseSheetsArtifact(raw: unknown): SheetsPreview | null {
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    "sheets" in raw &&
+    Array.isArray(raw.sheets) &&
+    raw.sheets.length > SHEET_MAX_SHEETS
+  ) {
+    return null;
+  }
   const parsed = ArtifactSchema.safeParse(raw);
   if (!parsed.success) return null;
   const sheets = parsed.data.sheets.map((s): SheetData => {

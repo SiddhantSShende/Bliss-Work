@@ -42,7 +42,7 @@ describe("Contact card", () => {
       "href",
       "mailto:siddhant.shende@consultrnr.com",
     );
-    expect(screen.getByRole("button", { name: "Email us" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Email us" })).not.toBeInTheDocument();
   });
 });
 

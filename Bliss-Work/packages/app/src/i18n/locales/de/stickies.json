@@ -80,6 +80,7 @@
     "empty": "Noch keine Kommentare.",
     "loading": "Kommentare werden geladen…",
     "loadError": "Kommentare konnten nicht geladen werden.",
+    "unavailable": "Kommentare sind in diesem Fenster nicht verfügbar. Öffnen Sie die Aufgabe im Hauptfenster, um Kommentare zu sehen und hinzuzufügen.",
     "retry": "Erneut versuchen",
     "loadMore": "Mehr laden",
     "loadingMore": "Wird geladen…",

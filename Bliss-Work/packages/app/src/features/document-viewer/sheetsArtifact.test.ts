@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSheetsArtifact } from "./sheetsArtifact";
+import { parseSheetsArtifact, SHEET_MAX_SHEETS } from "./sheetsArtifact";
 
 const sheet = (over: Record<string, unknown> = {}) => ({
   name: "Sheet1",
@@ -49,7 +49,7 @@ describe("parseSheetsArtifact", () => {
     ["a string", "{}"],
     ["no sheets", { sheets: [] }],
     ["sheets missing", {}],
-    ["too many sheets", { sheets: Array.from({ length: 65 }, () => sheet()) }],
+    ["too many malformed sheets", { sheets: Array.from({ length: SHEET_MAX_SHEETS + 1 }, () => null) }],
     ["a sheet with no name", { sheets: [{ csv: "", totalRows: 0, truncated: false }] }],
     ["a non-string csv", { sheets: [sheet({ csv: 42 })] }],
     ["a negative row count", { sheets: [sheet({ totalRows: -1 })] }],

@@ -40,48 +40,43 @@ class Settings(BaseSettings):
     auth_internal_base: str = Field(default="http://auth-svc:8001", validation_alias="AUTH_INTERNAL_BASE")
     auth_internal_token: str = Field(default="", validation_alias="AUTH_INTERNAL_TOKEN")
 
-    # Cashfree payment gateway — OFF by default (see app/cashfree.py). Real
-    # outbound calls only happen when cashfree_enabled is true AND both
+    # Razorpay payment gateway — OFF by default (see app/razorpay.py). Real
+    # outbound calls only happen when razorpay_enabled is true AND both
     # credentials are non-empty. Never log/echo these; never send to frontend.
-    cashfree_enabled: bool = Field(default=False, validation_alias="CASHFREE_ENABLED")
-    cashfree_env: str = Field(default="sandbox", validation_alias="CASHFREE_ENV")  # "sandbox" | "production"
-    cashfree_client_id: str = Field(default="", validation_alias="CASHFREE_CLIENT_ID")
-    cashfree_client_secret: str = Field(default="", validation_alias="CASHFREE_CLIENT_SECRET")
-    cashfree_webhook_secret: str = Field(default="", validation_alias="CASHFREE_WEBHOOK_SECRET")
-    cashfree_api_version: str = Field(default="2023-08-01", validation_alias="CASHFREE_API_VERSION")
+    # No separate sandbox/production host (unlike the former Cashfree
+    # integration) -- Razorpay distinguishes test vs live purely by which
+    # key pair is configured.
+    razorpay_enabled: bool = Field(default=False, validation_alias="RAZORPAY_ENABLED")
+    razorpay_key_id: str = Field(default="", validation_alias="RAZORPAY_KEY_ID")
+    razorpay_key_secret: str = Field(default="", validation_alias="RAZORPAY_KEY_SECRET")
+    razorpay_webhook_secret: str = Field(default="", validation_alias="RAZORPAY_WEBHOOK_SECRET")
     checkout_return_url: str = Field(
         default="http://localhost:5173/billing/purchase/return",
         validation_alias="CHECKOUT_RETURN_URL",
     )
 
     @property
-    def cashfree_config_errors(self) -> list[str]:
-        """Names (never values) of required Cashfree settings that are missing
+    def razorpay_config_errors(self) -> list[str]:
+        """Names (never values) of required Razorpay settings that are missing
         while the integration is enabled. Empty when disabled or complete.
 
         The webhook secret is required as soon as the gateway is enabled:
         creating orders without it would take money we could never verify a
         webhook for, so readiness must fail closed."""
-        if not self.cashfree_enabled:
+        if not self.razorpay_enabled:
             return []
         missing: list[str] = []
-        if not self.cashfree_client_id:
-            missing.append("CASHFREE_CLIENT_ID")
-        if not self.cashfree_client_secret:
-            missing.append("CASHFREE_CLIENT_SECRET")
-        if not self.cashfree_webhook_secret:
-            missing.append("CASHFREE_WEBHOOK_SECRET")
+        if not self.razorpay_key_id:
+            missing.append("RAZORPAY_KEY_ID")
+        if not self.razorpay_key_secret:
+            missing.append("RAZORPAY_KEY_SECRET")
+        if not self.razorpay_webhook_secret:
+            missing.append("RAZORPAY_WEBHOOK_SECRET")
         return missing
 
     @property
-    def cashfree_ready(self) -> bool:
-        return self.cashfree_enabled and not self.cashfree_config_errors
-
-    @property
-    def cashfree_base_url(self) -> str:
-        if self.cashfree_env.strip().lower() in {"production", "prod"}:
-            return "https://api.cashfree.com/pg"
-        return "https://sandbox.cashfree.com/pg"
+    def razorpay_ready(self) -> bool:
+        return self.razorpay_enabled and not self.razorpay_config_errors
 
     @property
     def sqlalchemy_url(self) -> str:

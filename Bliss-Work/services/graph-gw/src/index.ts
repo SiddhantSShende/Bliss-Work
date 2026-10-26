@@ -7,7 +7,7 @@
  */
 import { loadConfig } from "./config.js";
 import { createLogger } from "./logging.js";
-import { Metrics } from "./metrics.js";
+import { Metrics, writeMetricsResponse } from "./metrics.js";
 import { matchAdminRoute, routeMetricPath } from "./routeLabels.js";
 import { startTracing } from "./tracing.js";
 
@@ -44,13 +44,7 @@ const server = createServer((req, res) => {
       : respond(res, 200, { status: "ok" });
   }
   if (route === "/metrics") {
-    void metrics
-      .render()
-      .then((body) => {
-        res.writeHead(200, { "content-type": metrics.contentType });
-        res.end(body);
-      })
-      .catch(() => respond(res, 500, { status: "error" }));
+    writeMetricsResponse(res, metrics);
     return;
   }
 

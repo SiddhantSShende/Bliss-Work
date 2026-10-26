@@ -1,4 +1,5 @@
-"""Credit-purchase quote/initiation + Cashfree webhook integration tests.
+"""Credit-purchase quote/initiation/retry/confirm + Razorpay webhook
+integration tests.
 
 FX is monkeypatched to a fixed rate (never hits the live provider in tests)
 so these are deterministic; a separate unit test covers the "no fallback on
@@ -7,7 +8,6 @@ provider failure" behaviour of app/fx.py directly.
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import hmac
 import json
@@ -26,7 +26,7 @@ ADMIN = "44444444-4444-4444-4444-444444444444"
 MEMBER = "33333333-3333-3333-3333-333333333333"
 
 _FIXED_RATE = Decimal("90")  # 1 USD = 90 INR, for deterministic math
-_TOTAL_CENTS = 108324  # 10 credits @ $1 -> INR 1083.24
+_TOTAL_CENTS = 108324  # 10 credits @ $1 -> INR 1083.24 -> 108324 paise
 
 
 def _id() -> str:
@@ -51,6 +51,23 @@ def _fixed_fx(monkeypatch):
 
     monkeypatch.setattr("app.pricing_quote.fx.get_usd_rate", fake_get_usd_rate)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _razorpay_webhook_secret(monkeypatch):
+    # Webhook signature verification needs this regardless of whether a
+    # test also enables outbound order-creation calls.
+    monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "test-webhook-secret")
+    monkeypatch.setattr("app.config.settings.razorpay_key_secret", "test-key-secret")
+    yield
+
+
+def _enable_razorpay_gateway(monkeypatch) -> None:
+    """Opt-in only -- most tests in this file never need outbound order
+    creation, and `razorpay_enabled=True` with no mock would otherwise make
+    `_try_create_first_order` attempt a REAL network call to Razorpay."""
+    monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
+    monkeypatch.setattr("app.config.settings.razorpay_key_id", "rzp_test_key")
 
 
 @pytest.mark.asyncio
@@ -169,29 +186,25 @@ def _get_engine_conn():
     return get_engine().begin()
 
 
-def _sign(secret: str, timestamp: str, body: bytes) -> str:
-    digest = hmac.new(secret.encode(), timestamp.encode() + body, hashlib.sha256).digest()
-    return base64.b64encode(digest).decode()
-
-
-def _now_ms() -> str:
-    return str(int(datetime.now(timezone.utc).timestamp() * 1000))
+def _sign(secret: str, body: bytes) -> str:
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
 async def _make_pending_purchase(
-    db_app, *, status: str = "pending", org: str = ORG, credits: int = 10
+    db_app, *, status: str = "pending", org: str = ORG, credits: int = 10, attempt_status: str = "pending"
 ) -> tuple[str, str]:
     from app.db import session
 
     purchase_id = _id()
-    gw_order_id = f"po_{uuid.uuid4().hex[:24]}"
+    gw_order_id = f"order_{uuid.uuid4().hex[:18]}"
+    attempt_id = _id()
     async with session() as db:
         await db.execute(
             text(
                 "INSERT INTO credit_purchases (id, org_id, credits, amount_cents, currency, "
                 "payment_provider, status, requested_credits, gateway_order_id, "
                 "total_payable_inr_cents) "
-                "VALUES (:id, :org, :credits, :amount_cents, 'inr', 'cashfree', :status, "
+                "VALUES (:id, :org, :credits, :amount_cents, 'inr', 'razorpay', :status, "
                 ":credits, :gw, :amount_cents)"
             ),
             {
@@ -203,58 +216,38 @@ async def _make_pending_purchase(
                 "gw": gw_order_id,
             },
         )
+        await db.execute(
+            text(
+                "INSERT INTO credit_purchase_attempts (id, purchase_id, gateway_order_id, status) "
+                "VALUES (:aid, :pid, :oid, :astatus)"
+            ),
+            {"aid": attempt_id, "pid": purchase_id, "oid": gw_order_id, "astatus": attempt_status},
+        )
         await db.commit()
     return purchase_id, gw_order_id
 
 
-def _success_body(
-    gw_order_id: str,
-    *,
-    amount: str | None = "1083.24",
-    currency: str = "INR",
-    payment_id: str | None = None,
-) -> bytes:
-    payment: dict = {
-        "cf_payment_id": payment_id or f"pay_{uuid.uuid4().hex[:12]}",
-        "payment_status": "SUCCESS",
-    }
+def _captured_webhook_body(gw_order_id: str, *, amount: int | None = 108324, currency: str = "INR", payment_id: str | None = None) -> bytes:
+    entity = {"id": payment_id or f"pay_{uuid.uuid4().hex[:12]}", "order_id": gw_order_id, "status": "captured"}
     if amount is not None:
-        payment["payment_amount"] = amount
-        payment["payment_currency"] = currency
-    order: dict = {"order_id": gw_order_id}
-    if amount is not None:
-        order["order_amount"] = amount
-        order["order_currency"] = currency
-    return json.dumps(
-        {"type": "PAYMENT_SUCCESS_WEBHOOK", "data": {"order": order, "payment": payment}}
-    ).encode()
+        entity["amount"] = amount
+        entity["currency"] = currency
+    return json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": entity}}}).encode()
 
 
-def _attempt_body(gw_order_id: str, event_type: str) -> bytes:
-    return json.dumps(
-        {
-            "type": event_type,
-            "data": {
-                "order": {"order_id": gw_order_id},
-                "payment": {"cf_payment_id": f"pay_{uuid.uuid4().hex[:12]}", "payment_status": "FAILED"},
-            },
-        }
-    ).encode()
+def _failed_webhook_body(gw_order_id: str) -> bytes:
+    entity = {"id": f"pay_{uuid.uuid4().hex[:12]}", "order_id": gw_order_id, "status": "failed"}
+    return json.dumps({"event": "payment.failed", "payload": {"payment": {"entity": entity}}}).encode()
 
 
-async def _post_webhook(body: bytes, secret: str = "test-secret") -> httpx.Response:
+async def _post_webhook(body: bytes, secret: str = "test-webhook-secret") -> httpx.Response:
     from app.main import app
 
-    ts = _now_ms()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         return await c.post(
-            "/webhooks/cashfree",
+            "/webhooks/razorpay",
             content=body,
-            headers={
-                "x-webhook-timestamp": ts,
-                "x-webhook-signature": _sign(secret, ts, body),
-                "content-type": "application/json",
-            },
+            headers={"x-razorpay-signature": _sign(secret, body), "content-type": "application/json"},
         )
 
 
@@ -265,6 +258,19 @@ async def _purchase_status(purchase_id: str) -> str:
         row = (
             await db.execute(
                 text("SELECT status FROM credit_purchases WHERE id = :id"), {"id": purchase_id}
+            )
+        ).first()
+    return row.status
+
+
+async def _attempt_status(gw_order_id: str) -> str:
+    from app.db import session
+
+    async with session() as db:
+        row = (
+            await db.execute(
+                text("SELECT status FROM credit_purchase_attempts WHERE gateway_order_id = :oid"),
+                {"oid": gw_order_id},
             )
         ).first()
     return row.status
@@ -283,22 +289,17 @@ async def _balance(org_id: str = ORG) -> int:
 
 
 @pytest.mark.asyncio
-async def test_invalid_webhook_signature_rejected(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
+async def test_invalid_webhook_signature_rejected(db_app):
     purchase_id, gw_order_id = await _make_pending_purchase(db_app)
-    body = _success_body(gw_order_id)
+    body = _captured_webhook_body(gw_order_id)
 
     from app.main import app
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         r = await c.post(
-            "/webhooks/cashfree",
+            "/webhooks/razorpay",
             content=body,
-            headers={
-                "x-webhook-timestamp": _now_ms(),
-                "x-webhook-signature": "not-the-right-signature",
-                "content-type": "application/json",
-            },
+            headers={"x-razorpay-signature": "not-the-right-signature", "content-type": "application/json"},
         )
     assert r.status_code == 401
     assert await _purchase_status(purchase_id) == "pending"
@@ -306,10 +307,20 @@ async def test_invalid_webhook_signature_rejected(db_app, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_duplicate_webhook_is_noop_and_grants_credits_once(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
+async def test_unknown_order_id_does_not_grant_credits(db_app):
+    """A webhook for an order id this service never created must no-op,
+    never 500, never grant."""
+    body = _captured_webhook_body(f"order_{uuid.uuid4().hex[:18]}")
+    r = await _post_webhook(body)
+    assert r.status_code == 200
+    assert r.json()["status"] == "ignored"
+    assert await _balance() == 0
+
+
+@pytest.mark.asyncio
+async def test_duplicate_webhook_is_noop_and_grants_credits_once(db_app):
     purchase_id, gw_order_id = await _make_pending_purchase(db_app)
-    body = _success_body(gw_order_id)
+    body = _captured_webhook_body(gw_order_id)
 
     r1 = await _post_webhook(body)
     r2 = await _post_webhook(body)
@@ -318,122 +329,206 @@ async def test_duplicate_webhook_is_noop_and_grants_credits_once(db_app, monkeyp
 
     assert await _purchase_status(purchase_id) == "completed"
     assert await _balance() == 10  # granted exactly once
+    assert await _attempt_status(gw_order_id) == "captured"
 
 
 @pytest.mark.asyncio
-async def test_failed_payment_attempt_then_success_grants_credits_once(db_app, monkeypatch):
-    """PAYMENT_FAILED is a retryable attempt, not a terminal order outcome."""
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
+async def test_failed_payment_attempt_then_success_grants_credits_once(db_app):
+    """payment.failed is a retryable attempt, not a terminal purchase outcome."""
     purchase_id, gw_order_id = await _make_pending_purchase(db_app)
 
-    failed = await _post_webhook(_attempt_body(gw_order_id, "PAYMENT_FAILED_WEBHOOK"))
+    failed = await _post_webhook(_failed_webhook_body(gw_order_id))
     assert failed.status_code == 200
     assert failed.json()["status"] == "attempt_failed"
     assert failed.json()["purchaseStatus"] == "pending"
     assert await _purchase_status(purchase_id) == "pending"
+    assert await _attempt_status(gw_order_id) == "failed"
     assert await _balance() == 0
 
-    success = await _post_webhook(_success_body(gw_order_id))
+    success = await _post_webhook(_captured_webhook_body(gw_order_id))
     assert success.json()["status"] == "completed"
     assert await _purchase_status(purchase_id) == "completed"
     assert await _balance() == 10
 
-    duplicate = await _post_webhook(_success_body(gw_order_id))
+    duplicate = await _post_webhook(_captured_webhook_body(gw_order_id))
     assert duplicate.json()["status"] == "noop"
     assert await _balance() == 10
 
 
 @pytest.mark.asyncio
-async def test_user_dropped_then_success_grants_credits_once(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
+async def test_out_of_order_failed_after_success_does_not_regress(db_app):
     purchase_id, gw_order_id = await _make_pending_purchase(db_app)
 
-    dropped = await _post_webhook(_attempt_body(gw_order_id, "PAYMENT_USER_DROPPED_WEBHOOK"))
-    assert dropped.json()["status"] == "attempt_failed"
-    assert await _purchase_status(purchase_id) == "pending"
-
-    success = await _post_webhook(_success_body(gw_order_id))
-    assert success.json()["status"] == "completed"
-    assert await _balance() == 10
-
-
-@pytest.mark.asyncio
-async def test_out_of_order_failed_after_success_does_not_regress(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
-    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
-
-    await _post_webhook(_success_body(gw_order_id))
-    r = await _post_webhook(_attempt_body(gw_order_id, "PAYMENT_FAILED_WEBHOOK"))
+    await _post_webhook(_captured_webhook_body(gw_order_id))
+    r = await _post_webhook(_failed_webhook_body(gw_order_id))
     assert r.json()["status"] == "noop"
     assert await _purchase_status(purchase_id) == "completed"
     assert await _balance() == 10
 
 
 @pytest.mark.asyncio
-async def test_legacy_failed_purchase_can_still_complete_on_success(db_app, monkeypatch):
-    """Rows marked failed by the old buggy handler must be recoverable."""
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
-    purchase_id, gw_order_id = await _make_pending_purchase(db_app, status="failed")
+async def test_paid_amount_mismatch_does_not_grant_then_correct_amount_does(db_app):
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
 
-    r = await _post_webhook(_success_body(gw_order_id))
+    r = await _post_webhook(_captured_webhook_body(gw_order_id, amount=108323))
+    assert r.status_code == 200
+    assert r.json()["status"] == "amount_mismatch"
+    assert await _purchase_status(purchase_id) == "pending"
+    assert await _balance() == 0
+
+    ok = await _post_webhook(_captured_webhook_body(gw_order_id, amount=108324))
+    assert ok.json()["status"] == "completed"
+    assert await _balance() == 10
+
+
+@pytest.mark.asyncio
+async def test_paid_currency_mismatch_does_not_grant(db_app):
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    r = await _post_webhook(_captured_webhook_body(gw_order_id, currency="USD"))
+    assert r.json()["status"] == "amount_mismatch"
+    assert await _purchase_status(purchase_id) == "pending"
+    assert await _balance() == 0
+
+
+@pytest.mark.asyncio
+async def test_success_without_amount_is_not_credited(db_app):
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    r = await _post_webhook(_captured_webhook_body(gw_order_id, amount=None))
+    assert r.json()["status"] == "amount_mismatch"
+    assert await _purchase_status(purchase_id) == "pending"
+    assert await _balance() == 0
+
+
+@pytest.mark.asyncio
+async def test_late_capture_on_superseded_order_still_settles(db_app):
+    """The core F1-analogue for Razorpay: order A superseded by retry-created
+    order B, then A's capture arrives late. It must still resolve to the
+    purchase and settle it (credit_purchase_attempts, not the purchase's
+    current gateway_order_id, is what makes this possible)."""
+    purchase_id, order_a = await _make_pending_purchase(db_app)
+
+    from app.db import session
+
+    order_b = f"order_{uuid.uuid4().hex[:18]}"
+    attempt_b = _id()
+    async with session() as db:
+        await db.execute(
+            text("UPDATE credit_purchase_attempts SET status = 'superseded', superseded_at = now() WHERE gateway_order_id = :oid"),
+            {"oid": order_a},
+        )
+        await db.execute(
+            text(
+                "INSERT INTO credit_purchase_attempts (id, purchase_id, gateway_order_id, status) "
+                "VALUES (:aid, :pid, :oid, 'pending')"
+            ),
+            {"aid": attempt_b, "pid": purchase_id, "oid": order_b},
+        )
+        await db.execute(
+            text("UPDATE credit_purchases SET gateway_order_id = :oid WHERE id = :id"),
+            {"oid": order_b, "id": purchase_id},
+        )
+        await db.commit()
+
+    # order A's (superseded) capture arrives late.
+    r = await _post_webhook(_captured_webhook_body(order_a))
+    assert r.status_code == 200
     assert r.json()["status"] == "completed"
     assert await _purchase_status(purchase_id) == "completed"
     assert await _balance() == 10
 
 
 @pytest.mark.asyncio
-async def test_paid_amount_mismatch_does_not_grant_then_correct_amount_does(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
-    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+async def test_double_capture_emits_distinct_structured_log_event(db_app, monkeypatch):
+    """Two different orders for one purchase both capturing is a REAL double
+    charge -- credits must still be granted at most once, AND it must emit a
+    genuinely distinct purchase_double_capture_detected structured error,
+    verified directly against the logging call (not a balance side-effect,
+    and not a best-effort caplog guess that may never actually capture
+    structlog output in this image)."""
+    from app import purchase_attempts
+    from unittest.mock import MagicMock
 
-    r = await _post_webhook(_success_body(gw_order_id, amount="1083.23"))
-    assert r.status_code == 200
-    assert r.json()["status"] == "amount_mismatch"
-    assert await _purchase_status(purchase_id) == "pending"
-    assert await _balance() == 0
+    fake_log = MagicMock()
+    monkeypatch.setattr(purchase_attempts, "log", fake_log)
 
-    ok = await _post_webhook(_success_body(gw_order_id, amount="1083.24"))
-    assert ok.json()["status"] == "completed"
+    purchase_id, order_a = await _make_pending_purchase(db_app)
+
+    from app.db import session
+
+    order_b = f"order_{uuid.uuid4().hex[:18]}"
+    attempt_b = _id()
+    async with session() as db:
+        await db.execute(
+            text("UPDATE credit_purchase_attempts SET status = 'superseded', superseded_at = now() WHERE gateway_order_id = :oid"),
+            {"oid": order_a},
+        )
+        await db.execute(
+            text(
+                "INSERT INTO credit_purchase_attempts (id, purchase_id, gateway_order_id, status) "
+                "VALUES (:aid, :pid, :oid, 'pending')"
+            ),
+            {"aid": attempt_b, "pid": purchase_id, "oid": order_b},
+        )
+        await db.execute(
+            text("UPDATE credit_purchases SET gateway_order_id = :oid WHERE id = :id"),
+            {"oid": order_b, "id": purchase_id},
+        )
+        await db.commit()
+
+    first = await _post_webhook(_captured_webhook_body(order_b))
+    assert first.json()["status"] == "completed"
     assert await _balance() == 10
+    fake_log.error.assert_not_called()  # the FIRST real capture is not a "double" anything
+
+    second = await _post_webhook(_captured_webhook_body(order_a))
+    assert second.json()["status"] == "noop"
+    assert await _balance() == 10  # never granted twice
+
+    fake_log.error.assert_called_once()
+    event, kwargs = fake_log.error.call_args[0][0], fake_log.error.call_args[1]
+    assert event == "purchase_double_capture_detected"
+    assert kwargs["purchase_id"] == purchase_id
+    assert kwargs["settled_order_id"] == order_b
+    assert kwargs["duplicate_order_id"] == order_a
+    # No secrets, signatures, or raw payment payloads in the event.
+    assert set(kwargs.keys()) == {"purchase_id", "settled_order_id", "duplicate_order_id"}
 
 
-@pytest.mark.asyncio
-async def test_paid_currency_mismatch_does_not_grant(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
+async def test_ordinary_duplicate_webhook_never_triggers_double_capture_log(db_app, monkeypatch):
+    """The exact same order delivering `payment.captured` twice (a normal
+    at-least-once webhook redelivery) must NOT be misclassified as a double
+    capture -- it's the same money, same order, reported twice."""
+    from app import purchase_attempts
+    from unittest.mock import MagicMock
+
+    fake_log = MagicMock()
+    monkeypatch.setattr(purchase_attempts, "log", fake_log)
+
     purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+    body = _captured_webhook_body(gw_order_id)
 
-    r = await _post_webhook(_success_body(gw_order_id, currency="USD"))
-    assert r.json()["status"] == "amount_mismatch"
-    assert await _purchase_status(purchase_id) == "pending"
-    assert await _balance() == 0
-
-
-@pytest.mark.asyncio
-async def test_success_without_amount_is_not_credited(db_app, monkeypatch):
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "test-secret")
-    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
-
-    r = await _post_webhook(_success_body(gw_order_id, amount=None))
-    assert r.json()["status"] == "amount_mismatch"
-    assert await _purchase_status(purchase_id) == "pending"
-    assert await _balance() == 0
+    r1 = await _post_webhook(body)
+    r2 = await _post_webhook(body)
+    assert r1.json()["status"] == "completed"
+    assert r2.json()["status"] == "noop"
+    assert await _balance() == 10
+    fake_log.error.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_purchase_initiation_uses_gateway_idempotency_key(db_app, monkeypatch):
-    from app import cashfree
+async def test_purchase_initiation_creates_first_order_via_razorpay(db_app, monkeypatch):
+    from app import razorpay
 
+    _enable_razorpay_gateway(monkeypatch)
     calls: list[dict] = []
 
     async def fake_create_order(**kwargs):
         calls.append(kwargs)
-        return {"payment_session_id": "sess_1", "cf_order_id": "cf_1"}
+        return {"id": "order_fake1"}
 
-    monkeypatch.setattr("app.config.settings.cashfree_enabled", True)
-    monkeypatch.setattr("app.config.settings.cashfree_client_id", "client")
-    monkeypatch.setattr("app.config.settings.cashfree_client_secret", "secret")
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "webhook")
-    monkeypatch.setattr(cashfree, "create_order", fake_create_order)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
 
     key = _id()
     async with _as(ADMIN) as c:
@@ -442,37 +537,33 @@ async def test_purchase_initiation_uses_gateway_idempotency_key(db_app, monkeypa
         )
 
     assert r.status_code == 201, r.text
-    assert r.json()["paymentSessionId"] == "sess_1"
+    assert r.json()["gatewayOrderId"] == "order_fake1"
+    assert r.json()["razorpayKeyId"] == "rzp_test_key"
     assert len(calls) == 1
-    assert calls[0]["idempotency_key"] == cashfree.normalize_idempotency_key(ORG, key)
+    assert calls[0]["amount_paise"] == _TOTAL_CENTS
 
 
 @pytest.mark.asyncio
-async def test_retry_after_failed_gateway_call_reuses_order(db_app, monkeypatch):
-    """A pending row with no payment session (earlier gateway failure) must
-    be recoverable by retrying with the same idempotency key."""
-    from app import cashfree
+async def test_retry_after_failed_gateway_call_creates_first_order_on_replay(db_app, monkeypatch):
+    """A pending row with no order yet (earlier gateway failure/disabled
+    gateway) must be recoverable by replaying the same idempotency key --
+    this is still the FIRST order, not a retry-after-failed-attempt."""
+    from app import razorpay
 
+    monkeypatch.setattr("app.config.settings.razorpay_enabled", False)
     key = _id()
     async with _as(ADMIN) as c:
         first = await c.post(
             "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key}
         )
     assert first.status_code == 201
-    assert first.json()["paymentSessionId"] is None
-    gateway_order_id = first.json()["gatewayOrderId"]
-
-    calls: list[dict] = []
+    assert first.json()["gatewayOrderId"] is None
 
     async def fake_create_order(**kwargs):
-        calls.append(kwargs)
-        return {"payment_session_id": "sess_retry", "cf_order_id": "cf_retry"}
+        return {"id": "order_fake2"}
 
-    monkeypatch.setattr("app.config.settings.cashfree_enabled", True)
-    monkeypatch.setattr("app.config.settings.cashfree_client_id", "client")
-    monkeypatch.setattr("app.config.settings.cashfree_client_secret", "secret")
-    monkeypatch.setattr("app.config.settings.cashfree_webhook_secret", "webhook")
-    monkeypatch.setattr(cashfree, "create_order", fake_create_order)
+    _enable_razorpay_gateway(monkeypatch)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
 
     async with _as(ADMIN) as c:
         second = await c.post(
@@ -481,5 +572,541 @@ async def test_retry_after_failed_gateway_call_reuses_order(db_app, monkeypatch)
 
     assert second.status_code == 201, second.text
     assert second.json()["id"] == first.json()["id"]
-    assert second.json()["paymentSessionId"] == "sess_retry"
-    assert calls[0]["order_id"] == gateway_order_id
+    assert second.json()["gatewayOrderId"] == "order_fake2"
+
+
+@pytest.mark.asyncio
+async def test_retry_refused_when_current_attempt_not_confirmed_failed(db_app, monkeypatch):
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "authorized"}]  # not failed -- Razorpay would reject a retry too
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_retry_refused_on_browser_dismissal_with_zero_attempts(db_app, monkeypatch):
+    """A browser-side dismiss/cancel is NOT authoritative evidence of
+    failure -- with zero real payment attempts against the order, retry
+    must be refused (the existing order/checkout is still perfectly usable)."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return []  # nothing was ever attempted server-side
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_retry_creates_new_order_after_confirmed_failure(db_app, monkeypatch):
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "failed"}]
+
+    async def fake_create_order(**kwargs):
+        return {"id": "order_retry1"}
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 200, r.text
+    assert r.json()["gatewayOrderId"] == "order_retry1"
+    assert await _attempt_status(gw_order_id) == "superseded"
+    assert await _attempt_status("order_retry1") == "pending"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_retries_create_only_one_new_order(db_app, monkeypatch):
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "failed"}]
+
+    calls = 0
+
+    async def fake_create_order(**kwargs):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return {"id": f"order_retry_{calls}"}
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        responses = await asyncio.gather(
+            c.post(f"/api/v1/billing/purchases/{purchase_id}/retry"),
+            c.post(f"/api/v1/billing/purchases/{purchase_id}/retry"),
+        )
+
+    statuses = sorted(r.status_code for r in responses)
+    assert statuses == [200, 409], [r.text for r in responses]
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_endpoint_never_grants_on_signature_alone(db_app, monkeypatch):
+    """Checkout confirmation must independently verify a CAPTURED payment
+    from Razorpay before settling -- a valid signature alone must not
+    grant credits."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+    payment_id = "pay_confirm1"
+    signature = razorpay.verify_checkout_signature  # noqa: F841 (documents intent below)
+    sig = __import__("hmac").new(b"test-key-secret", f"{gw_order_id}|{payment_id}".encode(), __import__("hashlib").sha256).hexdigest()
+
+    async def fake_get_payment(pid):
+        return {"id": payment_id, "order_id": gw_order_id, "status": "authorized", "amount": _TOTAL_CENTS, "currency": "INR"}
+
+    monkeypatch.setattr(razorpay, "get_payment", fake_get_payment)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            f"/api/v1/billing/purchases/{purchase_id}/confirm",
+            json={"razorpayOrderId": gw_order_id, "razorpayPaymentId": payment_id, "razorpaySignature": sig},
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "pending"  # NOT completed -- not captured yet
+    assert await _balance() == 0
+
+
+@pytest.mark.asyncio
+async def test_confirm_endpoint_settles_on_verified_captured_payment(db_app, monkeypatch):
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+    payment_id = "pay_confirm2"
+    sig = __import__("hmac").new(b"test-key-secret", f"{gw_order_id}|{payment_id}".encode(), __import__("hashlib").sha256).hexdigest()
+
+    async def fake_get_payment(pid):
+        return {"id": payment_id, "order_id": gw_order_id, "status": "captured", "amount": _TOTAL_CENTS, "currency": "INR"}
+
+    monkeypatch.setattr(razorpay, "get_payment", fake_get_payment)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            f"/api/v1/billing/purchases/{purchase_id}/confirm",
+            json={"razorpayOrderId": gw_order_id, "razorpayPaymentId": payment_id, "razorpaySignature": sig},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed"
+    assert await _balance() == 10
+
+
+@pytest.mark.asyncio
+async def test_confirm_endpoint_rejects_tampered_signature(db_app):
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            f"/api/v1/billing/purchases/{purchase_id}/confirm",
+            json={"razorpayOrderId": gw_order_id, "razorpayPaymentId": "pay_x", "razorpaySignature": "tampered"},
+        )
+    assert r.status_code == 401
+    assert await _balance() == 0
+
+
+async def _ambiguous_attempt_for(purchase_id: str):
+    from app.db import session
+
+    async with session() as db:
+        row = (
+            await db.execute(
+                text(
+                    "SELECT * FROM credit_purchase_attempts WHERE purchase_id = :pid "
+                    "AND gateway_order_id IS NULL ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"pid": purchase_id},
+            )
+        ).first()
+    return row
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_timeout_then_recovery_lookup_also_errors_persists_receipt(db_app, monkeypatch):
+    """P0 regression: create_order times out, AND the recovery lookup
+    itself errors. The receipt must be durably persisted (not discarded),
+    no order/credits exist, and the purchase stays cleanly pending."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+
+    async def fake_create_order(**kwargs):
+        raise httpx.ReadTimeout("boom")
+
+    async def fake_find_order_by_receipt(receipt):
+        raise httpx.ConnectError("also broken")
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    assert r.status_code == 201, r.text
+    assert r.json()["gatewayOrderId"] is None
+
+    attempt = await _ambiguous_attempt_for(r.json()["id"])
+    assert attempt is not None
+    assert attempt.pending_receipt  # durably persisted, not discarded
+    assert attempt.gateway_order_id is None
+    assert attempt.status == "pending"
+    assert await _balance() == 0
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_timeout_then_recovery_lookup_returns_none(db_app, monkeypatch):
+    """create_order times out, recovery lookup runs cleanly but finds
+    nothing (order genuinely never reached Razorpay, or not yet visible) --
+    must be treated as unresolved, not as proof of failure, and no credits
+    or second order appear."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+
+    async def fake_create_order(**kwargs):
+        raise httpx.ReadTimeout("boom")
+
+    calls: list[str] = []
+
+    async def fake_find_order_by_receipt(receipt):
+        calls.append(receipt)
+        return None
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    assert r.json()["gatewayOrderId"] is None
+    assert len(calls) == 1
+    attempt = await _ambiguous_attempt_for(r.json()["id"])
+    assert attempt.pending_receipt == calls[0]
+    assert await _balance() == 0
+
+
+@pytest.mark.asyncio
+async def test_subsequent_replay_reuses_same_receipt_not_a_new_one(db_app, monkeypatch):
+    """A later idempotency-key replay, while the first attempt is still
+    ambiguous, must retry with the SAME persisted receipt -- never mint a
+    second one (which would risk a genuinely duplicate order)."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    receipts_seen: list[str] = []
+
+    async def fake_create_order_times_out(**kwargs):
+        receipts_seen.append(kwargs["receipt"])
+        raise httpx.ReadTimeout("boom")
+
+    async def fake_find_order_by_receipt_none(receipt):
+        return None
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order_times_out)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt_none)
+
+    key = _id()
+    async with _as(ADMIN) as c:
+        first = await c.post("/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key})
+        second = await c.post("/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key})
+
+    assert first.json()["id"] == second.json()["id"]
+    assert len(receipts_seen) == 2
+    assert receipts_seen[0] == receipts_seen[1]  # same receipt reused, not a fresh one
+
+    # Only ONE ambiguous attempt row exists -- not two.
+    from app.db import session
+
+    async with session() as db:
+        count = (
+            await db.execute(
+                text("SELECT count(*) FROM credit_purchase_attempts WHERE purchase_id = :pid"),
+                {"pid": first.json()["id"]},
+            )
+        ).first()
+    assert count[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_recovery_later_discovers_order_and_persists_mapping(db_app, monkeypatch):
+    """The receipt was persisted on an earlier ambiguous attempt; a later
+    call (e.g. an idempotency-key replay, or reconciliation) discovers the
+    order and backfills the mapping -- never creating a second order. This
+    exercises the duplicate-receipt-rejection recovery path specifically:
+    Razorpay itself confirms the earlier remote creation succeeded."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+
+    async def fake_create_order_times_out(**kwargs):
+        raise httpx.ReadTimeout("boom")
+
+    async def fake_find_order_by_receipt_none(receipt):
+        return None
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order_times_out)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt_none)
+
+    key = _id()
+    async with _as(ADMIN) as c:
+        first = await c.post("/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key})
+    purchase_id = first.json()["id"]
+    attempt = await _ambiguous_attempt_for(purchase_id)
+    receipt = attempt.pending_receipt
+
+    # The remote order did in fact get created on the first (ambiguous)
+    # attempt -- Razorpay now rejects a second create_order call with the
+    # same receipt, which is itself the recovery signal.
+    async def fake_create_order_duplicate(**kwargs):
+        assert kwargs["receipt"] == receipt  # the SAME receipt was reused
+        raise razorpay.RazorpayApiError(400, '{"error":{"description":"receipt already exists"}}')
+
+    async def fake_find_order_by_receipt_found(r):
+        assert r == receipt
+        return {"id": "order_recovered_1"}
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order_duplicate)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt_found)
+
+    async with _as(ADMIN) as c:
+        second = await c.post("/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key})
+
+    assert second.json()["gatewayOrderId"] == "order_recovered_1"
+    # Only one attempt/order ever exists for this purchase.
+    from app.db import session
+
+    async with session() as db:
+        count = (
+            await db.execute(
+                text("SELECT count(*) FROM credit_purchase_attempts WHERE purchase_id = :pid"),
+                {"pid": purchase_id},
+            )
+        ).first()
+    assert count[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_order_requests_create_only_one_order(db_app, monkeypatch):
+    """P1 regression: concurrent requests for the SAME idempotency key must
+    not both call create_order for the same purchase's first attempt."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    calls = 0
+
+    async def fake_create_order(**kwargs):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return {"id": f"order_first_{calls}"}
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    key = _id()
+    async with _as(ADMIN) as c:
+        responses = await asyncio.gather(
+            c.post("/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key}),
+            c.post("/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": key}),
+        )
+
+    assert all(r.status_code == 201 for r in responses), [r.text for r in responses]
+    ids = {r.json()["id"] for r in responses}
+    assert len(ids) == 1
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_connect_error_on_retry_is_treated_as_definite_not_ambiguous(db_app, monkeypatch):
+    """A pre-request connection failure (never reached Razorpay) must be
+    distinguished from an ambiguous timeout -- no recovery lookup is
+    needed, and the next attempt with the same receipt creates the order
+    for real."""
+    from app import razorpay
+
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "failed"}]
+
+    lookup_calls = 0
+
+    async def fake_find_order_by_receipt(receipt):
+        nonlocal lookup_calls
+        lookup_calls += 1
+        return None
+
+    connect_error_raised = {"count": 0}
+
+    async def fake_create_order(**kwargs):
+        connect_error_raised["count"] += 1
+        if connect_error_raised["count"] == 1:
+            raise httpx.ConnectError("never reached razorpay")
+        return {"id": "order_after_connect_error"}
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        first = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert first.status_code == 503
+    assert lookup_calls == 0  # a definite connect failure skips the recovery lookup entirely
+
+    async with _as(ADMIN) as c:
+        second = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert second.status_code == 200, second.text
+    assert second.json()["gatewayOrderId"] == "order_after_connect_error"
+
+
+@pytest.mark.asyncio
+async def test_non_timeout_http_error_on_retry_is_handled_safely(db_app, monkeypatch):
+    """A generic (non-timeout) httpx.HTTPError during retry's create_order
+    call must produce a safe response, not an unhandled 500, and must still
+    attempt recovery since it's ambiguous (not a definite connect failure)."""
+    from app import razorpay
+
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "failed"}]
+
+    async def fake_create_order(**kwargs):
+        raise httpx.RemoteProtocolError("server disconnected")
+
+    lookup_calls = 0
+
+    async def fake_find_order_by_receipt(receipt):
+        nonlocal lookup_calls
+        lookup_calls += 1
+        return None
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 503  # safe response, not a 500
+    assert lookup_calls == 1  # ambiguous -- recovery WAS attempted
+
+
+@pytest.mark.asyncio
+async def test_retry_authorized_when_all_payments_refunded(db_app, monkeypatch):
+    """A payment that captured then was refunded means THIS order can never
+    capture again (Razorpay: an order stays 'paid' forever once a payment
+    on it is captured, refunded or not) -- a brand-new order is required
+    and must be authorized, exactly like an ordinary failure."""
+    from app import razorpay
+
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "refunded"}]
+
+    async def fake_create_order(**kwargs):
+        return {"id": "order_after_refund"}
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 200, r.text
+    assert r.json()["gatewayOrderId"] == "order_after_refund"
+
+
+@pytest.mark.asyncio
+async def test_retry_refused_when_refunded_mixed_with_authorized(db_app, monkeypatch):
+    """A `refunded` entry alongside a still-`authorized` one must NOT
+    authorize a retry -- the attempt might still succeed via the
+    authorized payment, so no new order may be created."""
+    from app import razorpay
+
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "refunded"}, {"status": "authorized"}]
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_resolves_ambiguous_order_creation(db_app, monkeypatch):
+    """The durable, retryable half of the P0 fix: reconciliation finds an
+    ambiguous attempt (no gateway_order_id yet) old enough to recheck, and
+    backfills it once Razorpay confirms the order exists -- WITHOUT ever
+    calling create_order again."""
+    from app import razorpay, reconciliation
+    from app.db import session
+
+    _enable_razorpay_gateway(monkeypatch)
+
+    async def fake_create_order(**kwargs):
+        raise httpx.ReadTimeout("boom")
+
+    async def fake_find_order_by_receipt_none(receipt):
+        return None
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt_none)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    purchase_id = r.json()["id"]
+    assert r.json()["gatewayOrderId"] is None
+
+    # Backdate the ambiguous attempt past the grace period so reconciliation
+    # will actually look at it.
+    async with session() as db:
+        await db.execute(
+            text("UPDATE credit_purchase_attempts SET created_at = now() - interval '10 minutes' WHERE purchase_id = :pid"),
+            {"pid": purchase_id},
+        )
+        await db.commit()
+
+    async def fake_find_order_by_receipt_found(receipt):
+        return {"id": "order_reconciled_1"}
+
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt_found)
+
+    results = await reconciliation.resolve_ambiguous_order_creations(session)
+    assert any(res.action == "order_recovered" and res.gateway_order_id == "order_reconciled_1" for res in results)
+
+    async with session() as db:
+        row = (await db.execute(text("SELECT gateway_order_id FROM credit_purchases WHERE id = :id"), {"id": purchase_id})).first()
+    assert row.gateway_order_id == "order_reconciled_1"

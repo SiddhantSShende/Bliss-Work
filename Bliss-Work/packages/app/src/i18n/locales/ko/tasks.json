@@ -223,6 +223,8 @@
   "createTaskDialog": {
     "title": "새 태스크",
     "fields": {
+      "taskTitle": "태스크 제목",
+      "taskTitlePlaceholder": "태스크 제목을 입력하세요",
       "title": "프로젝트 이름",
       "titlePlaceholder": "프로젝트 이름을 입력하세요",
       "description": "설명",
@@ -266,6 +268,7 @@
       "time": "마감 시각"
     },
     "errors": {
+      "needTaskTitle": "태스크 제목을 입력해 주세요",
       "needTitle": "태스크 제목을 입력해 주세요",
       "needAssignee": "담당자를 한 명 이상 선택해 주세요",
       "invalidSchedule": "미래의 날짜와 시간을 선택해 주세요",

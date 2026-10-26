@@ -80,6 +80,7 @@
     "empty": "Aucun commentaire pour le moment.",
     "loading": "Chargement des commentaires…",
     "loadError": "Impossible de charger les commentaires.",
+    "unavailable": "Les commentaires ne sont pas disponibles dans cette fenêtre. Ouvrez la tâche dans la fenêtre principale pour voir et ajouter des commentaires.",
     "retry": "Réessayer",
     "loadMore": "Charger plus",
     "loadingMore": "Chargement…",

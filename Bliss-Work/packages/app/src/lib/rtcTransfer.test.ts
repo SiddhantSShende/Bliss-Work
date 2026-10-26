@@ -70,7 +70,9 @@ describe("startReceiverTransfer — async sink ordering (F1)", () => {
     });
 
     const handle = startReceiverTransfer({
-      meta: { offerId: "o1", name: "f.bin", size: 20, sha256: "deadbeef", mimeType: "application/octet-stream" },
+      // size must bound at least 4 chunks (CHUNK_SIZE is 256KiB) — the
+      // receiver rejects any chunkIndex >= ceil(size / CHUNK_SIZE).
+      meta: { offerId: "o1", name: "f.bin", size: 4 * 256 * 1024, sha256: "deadbeef", mimeType: "application/octet-stream" },
       peerUserId: "peer-1",
       wire: {
         sendAnswer: vi.fn(),

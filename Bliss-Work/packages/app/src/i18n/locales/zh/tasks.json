@@ -223,6 +223,8 @@
   "createTaskDialog": {
     "title": "新建任务",
     "fields": {
+      "taskTitle": "任务标题",
+      "taskTitlePlaceholder": "输入任务标题",
       "title": "项目名称",
       "titlePlaceholder": "输入项目名称",
       "description": "描述",
@@ -266,6 +268,7 @@
       "time": "截止时刻"
     },
     "errors": {
+      "needTaskTitle": "请为任务填写标题",
       "needTitle": "请为任务填写标题",
       "needAssignee": "请至少选择一位负责人",
       "invalidSchedule": "请选择未来的日期和时间",

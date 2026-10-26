@@ -7,11 +7,18 @@
  * gateway from an N+1 generator, and `test/gateway.test.ts` asserts it by
  * counting upstream calls rather than by inspecting the code.
  */
-import { InboxItemKind, InboxPeerDTO, UserDTO } from "@taskboard/shared";
+import {
+  InboxItemKind,
+  InboxPeerDTO,
+  MAX_INBOX_PEER_RESPONSE_BYTES,
+  MAX_INBOX_PEERS,
+  UserDTO,
+} from "@taskboard/shared";
 import { z } from "zod";
 import type { GraphContext } from "./context.js";
 import { MAX_USERS_QUERY_IDS } from "./loaders.js";
 import { badRequest } from "./persisted.js";
+import { upstreamError } from "./upstream.js";
 
 const InboxPeerList = z.array(InboxPeerDTO);
 
@@ -59,7 +66,11 @@ export const resolvers = {
         ctx.cfg.messagingBase,
         `/api/v1/inbox/peers${qs}`,
         ctx.caller,
+        { maxResponseBytes: MAX_INBOX_PEER_RESPONSE_BYTES },
       );
+      if (Array.isArray(raw) && raw.length > MAX_INBOX_PEERS) {
+        throw upstreamError("internal_error", "messaging-svc returned too many inbox peers", "messaging-svc");
+      }
       return InboxPeerList.parse(raw);
     },
   },

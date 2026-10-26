@@ -12,6 +12,7 @@ EXPECTED_TABLES = {
     "credit_ledger",
     "credit_packages",
     "credit_purchases",
+    "credit_purchase_attempts",
     "billing_pricing",
     "platform_operators",
     "org_billing_state",

@@ -223,6 +223,8 @@
   "createTaskDialog": {
     "title": "新規タスク",
     "fields": {
+      "taskTitle": "タスクのタイトル",
+      "taskTitlePlaceholder": "タスクのタイトルを入力",
       "title": "プロジェクト名",
       "titlePlaceholder": "プロジェクト名を入力",
       "description": "説明",
@@ -266,6 +268,7 @@
       "time": "期限の時刻"
     },
     "errors": {
+      "needTaskTitle": "タスクのタイトルを入力してください",
       "needTitle": "タスクのタイトルを入力してください",
       "needAssignee": "割り当て先を1人以上選択してください",
       "invalidSchedule": "未来の日時を選択してください",

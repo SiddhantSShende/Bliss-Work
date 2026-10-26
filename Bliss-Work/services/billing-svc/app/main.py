@@ -13,7 +13,7 @@ from .errors import register_exception_handlers
 from .logging_setup import configure_logging, log
 from .middleware import BodySizeLimitMiddleware, RequestIDMiddleware
 from .outbox_poller import poller as outbox_poller
-from .routes import cashfree_webhook_router, internal_router, router
+from .routes import internal_router, razorpay_webhook_router, router
 
 configure_logging(settings.log_level)
 
@@ -56,7 +56,7 @@ app.add_middleware(
 )
 app.include_router(router)
 app.include_router(internal_router)
-app.include_router(cashfree_webhook_router)
+app.include_router(razorpay_webhook_router)
 
 
 @app.get("/healthz")
@@ -71,16 +71,16 @@ async def readyz():
         await conn.execute(text("SELECT 1"))
 
     # Fail closed if the gateway is enabled but cannot actually complete a
-    # purchase end to end (missing client credentials OR webhook secret).
+    # purchase end to end (missing key id/secret OR webhook secret).
     # Report only setting NAMES, never values.
-    config_errors = settings.cashfree_config_errors
+    config_errors = settings.razorpay_config_errors
     if config_errors:
-        log.error("billing_not_ready_cashfree_config", missing=config_errors)
+        log.error("billing_not_ready_razorpay_config", missing=config_errors)
         return JSONResponse(
             status_code=503,
             content={
                 "status": "not_ready",
-                "reason": "Cashfree is enabled but required configuration is missing",
+                "reason": "Razorpay is enabled but required configuration is missing",
                 "missing": config_errors,
             },
         )

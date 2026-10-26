@@ -61,6 +61,7 @@ async def db_app(database_url):
             "membership_renewal_runs",
             "org_membership_billing",
             "org_billing_state",
+            "credit_purchase_attempts",
             "credit_purchases",
             "credit_packages",
             "credit_ledger",

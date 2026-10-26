@@ -23,6 +23,7 @@
     "balance": {
       "label": "Solde actuel",
       "credits_one": "{{count}} crédit",
+      "credits_many": "{{count}} de crédits",
       "credits_other": "{{count}} crédits"
     },
     "insufficientBanner": {
@@ -34,12 +35,14 @@
       "admin": "Admin",
       "member": "Membre",
       "creditsPerMonth_one": "{{count}} crédit/mois",
+      "creditsPerMonth_many": "{{count}} de crédits/mois",
       "creditsPerMonth_other": "{{count}} crédits/mois"
     },
     "packages": {
       "title": "Forfaits de crédits",
       "empty": "Aucun forfait disponible pour le moment.",
       "creditsLabel_one": "{{count}} crédit",
+      "creditsLabel_many": "{{count}} de crédits",
       "creditsLabel_other": "{{count}} crédits"
     },
     "ledger": {
@@ -65,7 +68,7 @@
         "gst": "GST (18%)",
         "total": "Total payable",
         "displayEquivalent": "≈ {{amount}} {{currency}} (reference only — you're charged in INR)",
-        "gatewayNote": "Cashfree's checkout page will show any additional gateway/network charges before you pay.",
+        "gatewayNote": "Razorpay's checkout page will show any additional gateway/network charges before you pay.",
         "tocNote": "By continuing you agree to our Terms & Conditions, which disclose the uplift applied to INR pricing."
       },
       "buyNow": "Buy now",
@@ -78,7 +81,12 @@
         "expired": "Checkout expired. No credits were charged.",
         "refunded": "Purchase refunded."
       },
-      "refreshBalance": "Refresh balance"
+      "refreshBalance": "Refresh balance",
+      "checkoutName": "Credits",
+      "checkoutLoadFailed": "Couldn't load the checkout page — please try again.",
+      "checkoutDismissed": "Checkout was closed before completing payment.",
+      "retry": "Retry payment",
+      "retryNotYetAvailable": "Retry isn't available yet — please wait a moment and try again."
     }
   },
   "operator": {

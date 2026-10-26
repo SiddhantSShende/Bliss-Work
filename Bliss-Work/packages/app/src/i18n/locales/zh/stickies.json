@@ -80,6 +80,7 @@
     "empty": "暂无评论。",
     "loading": "正在加载评论…",
     "loadError": "无法加载评论。",
+    "unavailable": "此窗口中无法使用评论功能。请在主窗口中打开任务以查看和添加评论。",
     "retry": "重试",
     "loadMore": "加载更多",
     "loadingMore": "正在加载更多…",

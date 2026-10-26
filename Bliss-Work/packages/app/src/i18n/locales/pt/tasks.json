@@ -235,6 +235,8 @@
   "createTaskDialog": {
     "title": "Nova tarefa",
     "fields": {
+      "taskTitle": "Título da tarefa",
+      "taskTitlePlaceholder": "Digite o título da tarefa",
       "title": "Nome do projeto",
       "titlePlaceholder": "Qual é o nome do projeto?",
       "description": "Descrição",
@@ -278,6 +280,7 @@
       "time": "Horário do prazo"
     },
     "errors": {
+      "needTaskTitle": "Dê um título à tarefa",
       "needTitle": "Dê um título à tarefa",
       "needAssignee": "Escolha pelo menos uma pessoa responsável",
       "invalidSchedule": "Escolha uma data e hora futuras",

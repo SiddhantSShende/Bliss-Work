@@ -80,6 +80,7 @@
     "empty": "Ainda não há comentários.",
     "loading": "Carregando comentários…",
     "loadError": "Não foi possível carregar os comentários.",
+    "unavailable": "Os comentários não estão disponíveis nesta janela. Abra a tarefa na janela principal para ver e adicionar comentários.",
     "retry": "Tentar novamente",
     "loadMore": "Carregar mais",
     "loadingMore": "Carregando mais…",

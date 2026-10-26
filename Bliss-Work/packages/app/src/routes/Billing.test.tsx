@@ -12,10 +12,17 @@ const h = vi.hoisted(() => ({
   billingPurchaseQuote: vi.fn(),
   billingInitiatePurchase: vi.fn(),
   billingGetPurchase: vi.fn(),
+  billingRetryPurchase: vi.fn(),
+  billingConfirmPurchase: vi.fn(),
 }));
 const configMock = vi.hoisted(() => ({ billingBase: "http://billing.test" as string | undefined }));
 vi.mock("../lib/runtime", () => ({
   useRuntime: () => ({ api: h, config: configMock }),
+}));
+
+const checkoutMock = vi.hoisted(() => ({ openRazorpayCheckout: vi.fn() }));
+vi.mock("../lib/razorpayCheckout", () => ({
+  openRazorpayCheckout: checkoutMock.openRazorpayCheckout,
 }));
 
 const sessionMock = vi.hoisted(() => ({ roles: ["org_admin"] }));
@@ -30,6 +37,7 @@ afterEach(() => {
   vi.clearAllMocks();
   sessionMock.roles = ["org_admin"];
   configMock.billingBase = "http://billing.test";
+  checkoutMock.openRazorpayCheckout.mockReset();
 });
 
 function renderBilling() {
@@ -163,7 +171,7 @@ describe("Billing (org settings)", () => {
       displayCurrency: null,
       displayCurrencyAmount: null,
       gatewayOrderId: "po_abc",
-      paymentSessionId: null,
+      razorpayKeyId: null,
       gatewayEnabled: false,
       idempotencyKey: "k1",
     });
@@ -177,7 +185,7 @@ describe("Billing (org settings)", () => {
       displayCurrency: null,
       displayCurrencyAmount: null,
       gatewayOrderId: "po_abc",
-      paymentSessionId: null,
+      razorpayKeyId: null,
       gatewayEnabled: false,
       idempotencyKey: "k1",
     });
@@ -200,5 +208,133 @@ describe("Billing (org settings)", () => {
     expect(idempotencyKey.length).toBeGreaterThan(0);
 
     await waitFor(() => expect(screen.getByText(/payment pending/i)).toBeInTheDocument());
+    // razorpayKeyId was null on this mocked purchase -- Checkout must never
+    // be launched without it.
+    expect(checkoutMock.openRazorpayCheckout).not.toHaveBeenCalled();
+  });
+
+  function mockQuoteAndQueries() {
+    h.billingBalance.mockResolvedValue({ orgId: "org-1", balance: 42 });
+    h.billingLedger.mockResolvedValue([]);
+    h.billingPackages.mockResolvedValue([]);
+    h.billingPricing.mockResolvedValue([]);
+    h.billingPurchaseQuote.mockResolvedValue({
+      credits: 10,
+      baseUsd: "10",
+      baseInr: "918.00",
+      gstInr: "165.24",
+      totalPayableInr: "1083.24",
+      displayCurrency: null,
+      displayCurrencyAmount: null,
+      fxRate: "90",
+      fxSource: "test",
+      minCredits: 10,
+    });
+  }
+
+  function purchasePayload(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: "purchase-1",
+      status: "pending",
+      credits: 10,
+      baseInrCents: 91800,
+      gstInrCents: 16524,
+      totalPayableInrCents: 108324,
+      displayCurrency: null,
+      displayCurrencyAmount: null,
+      gatewayOrderId: "order_abc",
+      razorpayKeyId: "rzp_test_key",
+      gatewayEnabled: true,
+      idempotencyKey: "k1",
+      ...overrides,
+    };
+  }
+
+  it("opens Razorpay Checkout with the order id and key, and never shows completion from the browser callback alone", async () => {
+    mockQuoteAndQueries();
+    const pending = purchasePayload();
+    h.billingInitiatePurchase.mockResolvedValue(pending);
+    h.billingGetPurchase.mockResolvedValue(pending); // still pending even after the "success" callback
+    h.billingConfirmPurchase.mockResolvedValue(purchasePayload({ status: "pending" }));
+    checkoutMock.openRazorpayCheckout.mockImplementation(async (opts) => {
+      opts.handler({
+        razorpay_order_id: "order_abc",
+        razorpay_payment_id: "pay_1",
+        razorpay_signature: "sig_1",
+      });
+    });
+
+    renderBilling();
+    await waitFor(() => expect(screen.getByText("42 credits")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /get quote/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /buy now/i })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /buy now/i }));
+
+    await waitFor(() => expect(checkoutMock.openRazorpayCheckout).toHaveBeenCalledTimes(1));
+    const opts = checkoutMock.openRazorpayCheckout.mock.calls[0]?.[0];
+    expect(opts).toMatchObject({ key: "rzp_test_key", order_id: "order_abc" });
+
+    await waitFor(() => expect(h.billingConfirmPurchase).toHaveBeenCalledWith("purchase-1", {
+      razorpayOrderId: "order_abc",
+      razorpayPaymentId: "pay_1",
+      razorpaySignature: "sig_1",
+    }));
+
+    // Backend still says pending (confirm alone never grants) -- UI must
+    // reflect that, not a browser-side "success".
+    await waitFor(() => expect(screen.getByText(/payment pending/i)).toBeInTheDocument());
+  });
+
+  it("shows a retry option on Checkout dismissal, never marking anything failed client-side, and retry opens a new order", async () => {
+    mockQuoteAndQueries();
+    const pending = purchasePayload();
+    h.billingInitiatePurchase.mockResolvedValue(pending);
+    h.billingGetPurchase.mockResolvedValue(pending);
+    let dismiss: (() => void) | undefined;
+    checkoutMock.openRazorpayCheckout.mockImplementation(async (opts) => {
+      dismiss = opts.modal?.ondismiss;
+    });
+
+    renderBilling();
+    await waitFor(() => expect(screen.getByText("42 credits")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /get quote/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /buy now/i })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /buy now/i }));
+    await waitFor(() => expect(checkoutMock.openRazorpayCheckout).toHaveBeenCalledTimes(1));
+
+    dismiss?.();
+    // Dismissal is not a failure -- status must still read pending.
+    await waitFor(() => expect(screen.getByText(/payment pending/i)).toBeInTheDocument());
+
+    const retried = purchasePayload({ gatewayOrderId: "order_retry1" });
+    h.billingRetryPurchase.mockResolvedValue(retried);
+    const retryButton = await screen.findByRole("button", { name: /retry/i });
+    await user.click(retryButton);
+
+    await waitFor(() => expect(h.billingRetryPurchase).toHaveBeenCalledWith("purchase-1"));
+    await waitFor(() => expect(checkoutMock.openRazorpayCheckout).toHaveBeenCalledTimes(2));
+    expect(checkoutMock.openRazorpayCheckout.mock.calls[1]?.[0]).toMatchObject({ order_id: "order_retry1" });
+  });
+
+  it("shows an error when the Checkout script itself fails to load", async () => {
+    mockQuoteAndQueries();
+    const pending = purchasePayload();
+    h.billingInitiatePurchase.mockResolvedValue(pending);
+    h.billingGetPurchase.mockResolvedValue(pending);
+    checkoutMock.openRazorpayCheckout.mockRejectedValue(new Error("script failed to load"));
+
+    renderBilling();
+    await waitFor(() => expect(screen.getByText("42 credits")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /get quote/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /buy now/i })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /buy now/i }));
+
+    await waitFor(() => expect(screen.getByText(/couldn't load the checkout/i)).toBeInTheDocument());
   });
 });

@@ -1,6 +1,6 @@
 """Server-side credit-purchase quote calculation. The ONLY place that prices
 a credit purchase — the purchase-initiation endpoint calls this and nothing
-else is trusted to produce a price; Cashfree receives the resulting final
+else is trusted to produce a price; Razorpay receives the resulting final
 amount and never computes it itself.
 
 Rounding: all INR money values are rounded to paise (2 decimal places) using

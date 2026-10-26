@@ -6,9 +6,11 @@
  *
  * Balance, monthly cost, reference/discounted pricing, the active package
  * catalog, transaction history, and a credit-purchase flow (quote ->
- * initiate -> Cashfree checkout redirect -> poll for completion). All
- * pricing shown here is computed server-side by billing-svc
- * (app/pricing_quote.py) — this view only formats and displays it.
+ * initiate -> Razorpay Checkout.js -> confirm -> poll for authoritative
+ * completion). All pricing shown here is computed server-side by
+ * billing-svc (app/pricing_quote.py) — this view only formats and displays
+ * it. Checkout's own success callback is NEVER trusted to mean "paid" —
+ * see handleCheckoutSuccess below, which always defers to the backend.
  */
 import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +22,7 @@ import { useSession } from "../store/session";
 import { useGoBack } from "../lib/useGoBack";
 import { qk } from "../lib/queryKeys";
 import { formatCents } from "../lib/money";
+import { openRazorpayCheckout } from "../lib/razorpayCheckout";
 
 const MIN_CREDITS_FALLBACK = 10;
 
@@ -43,6 +46,10 @@ export function Billing() {
   const [purchase, setPurchase] = useState<Awaited<ReturnType<typeof api.billingInitiatePurchase>> | null>(null);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [initiating, setInitiating] = useState(false);
+  const [checkoutState, setCheckoutState] = useState<"idle" | "opening" | "confirming" | "dismissed" | "error">(
+    "idle",
+  );
+  const [retrying, setRetrying] = useState(false);
 
   const purchaseStatusQ = useQuery({
     queryKey: purchase ? qk.billingPurchase(purchase.id) : qk.billingPurchase("none"),
@@ -84,10 +91,79 @@ export function Billing() {
       setPurchase(p);
       queryClient.invalidateQueries({ queryKey: qk.billingBalance });
       queryClient.invalidateQueries({ queryKey: qk.billingLedger });
+      await launchCheckout(p);
     } catch {
       setPurchaseError(t("billing:org.purchase.initiateFailed"));
     } finally {
       setInitiating(false);
+    }
+  }
+
+  async function launchCheckout(p: NonNullable<typeof purchase>) {
+    if (!p.gatewayOrderId || !p.razorpayKeyId) return;
+    setCheckoutState("opening");
+    try {
+      await openRazorpayCheckout({
+        key: p.razorpayKeyId,
+        order_id: p.gatewayOrderId,
+        name: t("billing:org.purchase.checkoutName", { defaultValue: "Credits" }),
+        handler: (response) => {
+          void handleCheckoutSuccess(p.id, response);
+        },
+        modal: {
+          ondismiss: () => {
+            // A dismiss is NOT evidence of failure — never marks anything
+            // failed client-side. Polling (purchaseStatusQ) keeps watching
+            // the backend-authoritative status regardless.
+            setCheckoutState("dismissed");
+          },
+        },
+      });
+    } catch {
+      setCheckoutState("error");
+      setPurchaseError(t("billing:org.purchase.checkoutLoadFailed"));
+    }
+  }
+
+  async function handleCheckoutSuccess(
+    purchaseId: string,
+    response: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string },
+  ) {
+    setCheckoutState("confirming");
+    try {
+      // The backend independently re-verifies this with Razorpay before
+      // settling — this call alone never implies credits were granted.
+      await api.billingConfirmPurchase(purchaseId, {
+        razorpayOrderId: response.razorpay_order_id,
+        razorpayPaymentId: response.razorpay_payment_id,
+        razorpaySignature: response.razorpay_signature,
+      });
+    } catch {
+      // Confirmation failing here doesn't mean the payment failed — the
+      // webhook/reconciliation paths are still authoritative. Keep polling.
+    } finally {
+      setCheckoutState("idle");
+      queryClient.invalidateQueries({ queryKey: qk.billingPurchase(purchaseId) });
+      queryClient.invalidateQueries({ queryKey: qk.billingBalance });
+      queryClient.invalidateQueries({ queryKey: qk.billingLedger });
+    }
+  }
+
+  async function handleRetryCheckout() {
+    if (!purchase) return;
+    setRetrying(true);
+    setPurchaseError(null);
+    try {
+      const retried = await api.billingRetryPurchase(purchase.id);
+      setPurchase(retried);
+      await launchCheckout(retried);
+    } catch {
+      // Most commonly a 409: the backend couldn't authoritatively confirm
+      // the previous attempt failed yet (e.g. still authorized, or a
+      // retry is already in flight) — never silently retried anyway.
+      setPurchaseError(t("billing:org.purchase.retryNotYetAvailable"));
+    } finally {
+      setRetrying(false);
     }
   }
 
@@ -292,8 +368,22 @@ export function Billing() {
                       {effectivePurchase.status === "pending" && !effectivePurchase.gatewayEnabled && (
                         <p className="mt-1 text-xs text-amber-600">{t("billing:org.purchase.gatewayDisabled")}</p>
                       )}
+                      {effectivePurchase.status === "pending" &&
+                        effectivePurchase.gatewayEnabled &&
+                        (checkoutState === "dismissed" || checkoutState === "error") && (
+                          <p className="mt-1 text-xs text-muted">{t("billing:org.purchase.checkoutDismissed")}</p>
+                        )}
                     </div>
-                    <Button onClick={handleRefreshBalance}>{t("billing:org.purchase.refreshBalance")}</Button>
+                    <div className="flex items-center gap-2">
+                      {effectivePurchase.status === "pending" &&
+                        effectivePurchase.gatewayEnabled &&
+                        (checkoutState === "dismissed" || checkoutState === "error") && (
+                          <Button onClick={handleRetryCheckout} disabled={retrying}>
+                            {t("billing:org.purchase.retry")}
+                          </Button>
+                        )}
+                      <Button onClick={handleRefreshBalance}>{t("billing:org.purchase.refreshBalance")}</Button>
+                    </div>
                   </div>
                 )}
               </Card>

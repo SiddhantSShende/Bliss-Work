@@ -94,16 +94,6 @@ export function Settings() {
                 siddhant.shende@consultrnr.com
               </a>
             }
-            action={
-              <Button
-                size="sm"
-                onClick={() => {
-                  window.location.href = CONTACT_EMAIL;
-                }}
-              >
-                Email us
-              </Button>
-            }
           />
 
           <SettingRow

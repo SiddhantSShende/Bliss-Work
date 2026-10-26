@@ -18,10 +18,10 @@
  * operation into a single upstream call.
  */
 import DataLoader from "dataloader";
-import { UserDTO } from "@taskboard/shared";
+import { MAX_USER_LOOKUP_RESPONSE_BYTES, MAX_USER_LOOKUP_ROWS, UserDTO } from "@taskboard/shared";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
-import type { CallerContext, Upstream } from "./upstream.js";
+import { upstreamError, type CallerContext, type Upstream } from "./upstream.js";
 import type { Metrics } from "./metrics.js";
 
 /**
@@ -30,7 +30,7 @@ import type { Metrics } from "./metrics.js";
  * batch outright — so a page rendering more than this many distinct people
  * becomes two upstream calls rather than one failed query.
  */
-export const USER_BATCH_SIZE = 200;
+export const USER_BATCH_SIZE = MAX_USER_LOOKUP_ROWS;
 
 /**
  * Ceiling for `Query.users(ids)` ITSELF — distinct from `USER_BATCH_SIZE`,
@@ -73,7 +73,11 @@ export function createLoaders(
           cfg.authBase,
           `/auth/users?ids=${chunk.map(encodeURIComponent).join(",")}`,
           caller,
+          { maxResponseBytes: MAX_USER_LOOKUP_RESPONSE_BYTES },
         );
+        if (Array.isArray(raw) && raw.length > chunk.length) {
+          throw upstreamError("internal_error", "auth-svc returned more users than requested", "auth-svc");
+        }
         // Validate at the boundary: this is another service's response, and the
         // resolvers below type it as a UserDTO on the strength of this parse.
         for (const user of UserList.parse(raw)) byId.set(user.id, user);
