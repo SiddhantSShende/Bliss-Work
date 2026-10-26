@@ -171,8 +171,10 @@ services:
     # --ignore-scripts: apps/desktop depends on get-windows, a native module with
     # no musl prebuild whose install script fails on Alpine and takes the whole
     # `npm ci` with it. Vite needs no install scripts — esbuild and @swc ship
-    # their binaries as optional dependency packages — so skipping them is both
-    # the fix and one less place arbitrary install-time code runs.
+    # their binaries as optional dependency packages. The web workspace pins
+    # LightningCSS's Alpine binary as an optional dependency for the same reason.
+    # Skipping scripts avoids the unrelated desktop installer and arbitrary
+    # install-time code.
     command: >-
       sh -lc "npm ci --ignore-scripts && npm run build -w @taskboard/web && rm -rf /dist/* && cp -a apps/web/dist/. /dist/"
 
@@ -1380,25 +1382,15 @@ services:
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
     restart: unless-stopped
-    # Read-only host mounts: this reports on containers, it never changes them.
-    #
-    # Docker root is NOT /var/lib/docker on this host — Docker runs as a snap
-    # package here, with its real data-root at
-    # /var/snap/docker/common/var-lib-docker (see `docker info` -> "Docker
-    # Root Dir"). /var/lib/docker is a leftover symlink to /tmp/docker, and
-    # /tmp is tmpfs (wiped every reboot), so that mount source often doesn't
-    # exist and Docker can't always recreate it — `docker compose up` with no
-    # service filter (which recreates cadvisor along with everything else)
-    # then fails outright with "mkdir /var/lib/docker: read-only file
-    # system" before touching anything else. Mounted at its REAL path (not
-    # remapped to /var/lib/docker) so cadvisor's own container introspection
-    # — which correlates a container's GraphDriver path from the Docker API
-    # against what it sees mounted — still lines up.
+    # Keep the source and destination identical so cAdvisor can correlate
+    # Docker's GraphDriver paths with the host filesystem. The migrated VM uses
+    # /var/lib/docker; set DOCKER_ROOT_DIR to `docker info`'s Docker Root Dir
+    # on hosts with a different layout (for example, Snap Docker).
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
       - /sys:/sys:ro
-      - /var/snap/docker/common/var-lib-docker/:/var/snap/docker/common/var-lib-docker/:ro
+      - ${DOCKER_ROOT_DIR:-/var/lib/docker}:${DOCKER_ROOT_DIR:-/var/lib/docker}:ro
       - /dev/disk/:/dev/disk:ro
     devices:
       - /dev/kmsg

@@ -134,6 +134,108 @@ test("rollback refuses a mismatched or dirty source and does not report completi
   assert.match(rollback, /\[ "\$\$PULL_MODE" != "1" \]/);
 });
 
+test("production deploy preflights the web build and preserves the rollback tag until verification", () => {
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  const deployStart = makefile.indexOf("deploy_run() {");
+  const deployRun = makefile.slice(deployStart, makefile.indexOf("\nendef", deployStart));
+  const buildImages = makefile.slice(makefile.indexOf("deploy_build_or_pull_images() {"), makefile.indexOf("deploy_tag_latest() {"));
+  assert.ok(deployRun.indexOf("No known-good release") < deployRun.indexOf("deploy_fetch"));
+  assert.ok(deployRun.indexOf("deploy_web_build") < deployRun.indexOf("deploy_core"));
+  assert.ok(deployRun.indexOf("deploy_wait_healthy") < deployRun.indexOf("deploy_tag_latest"));
+  assert.ok(deployRun.indexOf("deploy_tag_latest") < deployRun.indexOf("mv -f"));
+  assert.match(deployRun, /DEPLOY_ALLOW_NO_ROLLBACK/);
+  assert.match(deployRun, /git rev-parse "\$\$prev_tag\^\{commit\}"/);
+  assert.match(deployRun, /Candidate tag .* current known-good tag/);
+  assert.doesNotMatch(buildImages, /docker tag .*:latest/);
+  assert.match(makefile, /compose up -d --no-deps --force-recreate nginx/);
+  assert.match(makefile, /compose up -d --no-deps --force-recreate caddy/);
+});
+
+test("web lock pins the musl LightningCSS binary to the locked LightningCSS version", () => {
+  const manifest = JSON.parse(readFileSync(join(repoRoot, "apps/web/package.json"), "utf8"));
+  const lock = JSON.parse(readFileSync(join(repoRoot, "package-lock.json"), "utf8"));
+  const muslVersion = manifest.optionalDependencies?.["lightningcss-linux-x64-musl"];
+  assert.ok(muslVersion);
+  assert.equal(lock.packages["node_modules/lightningcss"]?.version, muslVersion);
+  assert.equal(lock.packages["node_modules/lightningcss-linux-x64-musl"]?.version, muslVersion);
+});
+
+test("deploy build failures leave services and last-good untouched; rollout failures restore last-good", () => {
+  for (const failMode of ["missing-marker", "web-build", "core-rollout"]) {
+    const root = mkdtempSync(join(tmpdir(), "prod-deploy-fixture-"));
+    try {
+      const repo = join(root, "repo");
+      const bin = join(root, "bin");
+      const bare = join(root, "origin.git");
+      const dockerLog = join(root, "docker.log");
+      const failOnce = join(root, "fail-once");
+      mkdirSync(repo);
+      mkdirSync(bin);
+      mkdirSync(join(repo, ".deploy"));
+      writeFileSync(join(repo, "Makefile"), readFileSync(join(repoRoot, "Makefile")));
+      writeFileSync(join(repo, ".env"), "");
+      writeFileSync(join(repo, ".env.prod"), "");
+      writeFileSync(join(repo, "docker-compose.prod.yml"), "");
+      const initialMarker = failMode === "missing-marker" ? "" : "known-good\n";
+      writeFileSync(join(repo, ".deploy/last-good"), initialMarker);
+      writeFileSync(join(bin, "docker"), `#!/bin/sh
+printf '%s|%s\\n' "\${IMAGE_TAG:-}" "$*" >> "$DOCKER_LOG"
+[ "$1" = "info" ] && exit 0
+case "$*" in
+  *"npm ci"*) [ "$FAIL_MODE" = "web-build" ] && exit 1 ;;
+  *"up -d --remove-orphans"*)
+    if [ "$FAIL_MODE" = "core-rollout" ] && [ "\${IMAGE_TAG:-}" = "$CANDIDATE_TAG" ] && [ ! -e "$FAIL_ONCE" ]; then
+      : > "$FAIL_ONCE"
+      exit 1
+    fi
+    ;;
+  *" ps -q "*) printf 'fixture-container\\n'; exit 0 ;;
+esac
+[ "$1" = "inspect" ] && { printf 'healthy\\n'; exit 0; }
+exit 0
+`, { mode: 0o755 });
+      execFileSync("git", ["init", "-b", "Prod-Sid"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Deploy Fixture"], { cwd: repo });
+      execFileSync("git", ["config", "user.email", "fixture@example.test"], { cwd: repo });
+      execFileSync("git", ["add", "."], { cwd: repo });
+      execFileSync("git", ["commit", "-m", "seed fixture"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["tag", "known-good"], { cwd: repo });
+      execFileSync("git", ["clone", "--bare", repo, bare], { stdio: "ignore" });
+      execFileSync("git", ["remote", "add", "origin", bare], { cwd: repo });
+      const candidate = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+      const result = spawnSync("make", ["prod-deploy"], {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          DOCKER_LOG: dockerLog,
+          FAIL_MODE: failMode,
+          FAIL_ONCE: failOnce,
+          CANDIDATE_TAG: candidate,
+        },
+      });
+      const logged = readFileSync(dockerLog, "utf8");
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      assert.notEqual(result.status, 0, output);
+      assert.equal(readFileSync(join(repo, ".deploy/last-good"), "utf8"), initialMarker);
+      if (failMode === "missing-marker") {
+        assert.match(output, /No known-good release/);
+        assert.doesNotMatch(logged, /\|compose /);
+      } else if (failMode === "web-build") {
+        assert.doesNotMatch(logged, /\|compose .* up -d/);
+      } else {
+        assert.match(output, /Rollback complete: production is back on known-good/);
+        assert.ok(logged.includes("known-good|compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml up -d --remove-orphans"));
+        assert.ok(logged.includes("known-good|tag task-board/auth-svc:known-good task-board/auth-svc:latest"));
+        assert.ok(!logged.includes(`${candidate}|tag task-board/auth-svc:${candidate} task-board/auth-svc:latest`));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("S3 migration keeps credentials out of docker argv and rejects mutable image tags", () => {
   const source = readFileSync(join(scripts, "migrate-blobs-to-s3.sh"), "utf8");
   assert.match(source, /export MC_HOST_tb=/);

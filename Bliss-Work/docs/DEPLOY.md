@@ -62,24 +62,27 @@ What `make prod-deploy` does, in order:
 
 1. **Guards.** Refuses to run unless the checkout is on `Prod-Sid` with a clean tree.
 2. **Fast-forwards** to `origin/Prod-Sid` (never `reset --hard`, never a merge commit).
-3. **Tags images with the commit SHA** — `IMAGE_TAG=$(git rev-parse --short HEAD)`,
-   exported so it wins over the value in `.env`. The previous image set stays in
-   the local store, which is what makes rollback fast.
-4. **Builds and rolls** `CORE_SERVICES` — the application + its infra (postgres,
-   redis, kafka, livekit, coturn, the 8 app services, graph-gw, caddy, nginx) —
-   via `compose up -d`, explicitly scoped to that list rather than the whole
-   compose file. The observability stack (prometheus, grafana, loki, tempo,
-   otel-collector, alertmanager, 3 exporters, cadvisor) declares no `profiles:`,
-   so an unscoped `up -d` would sweep it into every application deploy; naming
-   `CORE_SERVICES` explicitly leaves it untouched. Each app service runs its own
-   migrations at boot, so there is no separate migration step.
-5. **Rebuilds the web bundle** via the one-shot `web-builder`, then force-recreates
-   `nginx`. `index.html` is served `no-cache`, so browsers pick the new bundle up
-   on their next load — that is the web app's "auto-update".
-6. **Waits for healthchecks** on all seven health-declaring services, then makes
-   one HTTPS request to the site.
+3. **Requires a previous known-good tag** in `.deploy/last-good` unless the
+   operator explicitly authorizes a no-rollback first release. A candidate tag
+   must be immutable and different from the current known-good tag; that tag is
+   never rebuilt or overwritten.
+4. **Builds all candidate images and the web bundle before changing services.**
+   The web bundle is built into the checkout, not published to the live `web_dist`
+   volume at this stage. A failed `npm ci` or Vite/TypeScript build therefore
+   leaves production containers and the served bundle untouched.
+5. **Rolls core services** — postgres, redis, kafka, livekit, coturn and the
+   application services — via `compose up -d`, then waits for their healthchecks.
+   Caddy and nginx are deliberately excluded: nginx depends on `web-builder`, so
+   including it in the core `up` would trigger a second build as a Compose
+   dependency; Caddy in turn depends on nginx and the app services.
+6. **Publishes the built bundle**, recreates nginx without starting its Compose
+   dependencies, waits for nginx to become healthy, then recreates Caddy. The
+   deploy then waits for every health-declaring service and makes one HTTPS
+   request plus the browser smoke test.
 7. **Rolls back automatically** if any of that fails: back to the previous commit
-   and the previous image tag, then exits non-zero so the job goes red.
+   and complete previous image tag set, then exits non-zero so the job goes red.
+   `latest` aliases and `.deploy/last-good` are advanced only after health and
+   smoke checks pass; the marker is atomically replaced.
 8. **Prunes** all but the 3 most recent image tags per service.
 
 Compose is always called with **both** `--env-file .env --env-file .env.prod`.
@@ -87,6 +90,15 @@ Compose is always called with **both** `--env-file .env --env-file .env.prod`.
 interpolated directly into livekit's `LIVEKIT_KEYS` in `docker-compose.prod.yml`
 and exist only in `.env.prod` — with `.env` alone that resolves to `": "` and
 LiveKit authenticates nobody.
+
+### Host-specific Docker data root
+
+cAdvisor must mount Docker's actual data root at the same path inside its
+container so its filesystem paths match Docker's container metadata.
+`DOCKER_ROOT_DIR` defaults to `/var/lib/docker`, verified on the migrated VM.
+For hosts with a different layout, set it in a Compose env file to the exact
+`docker info --format '{{.DockerRootDir}}'` value; do not infer it from a
+symlink or a volume name.
 
 ### Account-wide theme preferences
 
@@ -121,6 +133,29 @@ running image set differ, stop before `make prod-rollback` or another automatic
 deploy: record the live service/image mapping, confirm a complete healthy image
 set that can serve as the rollback target, and reconcile the marker only through
 an explicitly approved release operation.
+
+If `.deploy/last-good` is absent or empty, `make prod-deploy` now stops before
+building or changing production services. Missing metadata is not proof that
+there was no previous release. First identify the running Compose project and
+all service image tags, compare immutable image IDs, confirm the whole app is
+healthy, and pass the HTTPS smoke test. The marker must resolve to a commit in
+the checkout's Git history so the exact rollback source can be restored. Only
+then may an operator explicitly record the verified release tag in
+`.deploy/last-good`; never use the failed candidate tag as a substitute.
+
+For a genuine first release with no previous production version, verify the
+target host, Compose project, production certificates, data backups and
+migration compatibility first, then explicitly authorize the lack of an
+automatic rollback:
+
+```bash
+DEPLOY_ALLOW_NO_ROLLBACK=1 make prod-deploy
+```
+
+If that first rollout fails, the task exits non-zero and reports that recovery
+is manual; do not write the failed candidate to `.deploy/last-good`. Restore
+service configuration and data only from a verified recovery source. Never use
+`docker compose down -v` or remove production volumes as part of recovery.
 
 ### The clean-tree guard, and why it exists
 
@@ -431,6 +466,15 @@ the SHA is current, you are looking at a cached page — hard-reload. If it is s
 
 **Deploy job failed and the site is up.** That is the rollback working. The job log
 ends with the tail of each unhealthy service's output — start there.
+
+**`web-builder` fails at `npm ci` with `Missing: <package> from lock file`.**
+The committed `package-lock.json` is inconsistent with the workspace manifests.
+Regenerate it with the pinned Node image/npm version, verify a clean
+`npm ci --ignore-scripts` and the web build in an isolated checkout, and deploy
+only after those checks pass. The web workspace also pins the Alpine
+`lightningcss-linux-x64-musl` optional binary to the locked LightningCSS version;
+keep those versions aligned if the CSS toolchain is upgraded. Do not bypass
+`npm ci` or substitute `npm install` in production.
 
 **Desktop app never updates.** In order:
 1. `curl -i https://communication.rnrtechs.com/downloads/latest.yml` — expect 200,

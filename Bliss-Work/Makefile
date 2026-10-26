@@ -295,14 +295,15 @@ DEPLOY_LAST_GOOD     := $(DEPLOY_STATE_DIR)/last-good
 HEALTH_TIMEOUT       ?= 420
 KEEP_IMAGE_TAGS      ?= 3
 
-# Exactly the sets scripts/deploy-prod.sh used. Keep in sync with
-# docker-compose.prod.yml by hand — there is no way to derive "these are the
-# ones we build, health-check, and roll" from the compose file itself without
-# adding a `profiles:`/label convention it doesn't have today.
+# Keep these sets in sync with docker-compose.prod.yml by hand. The core set
+# intentionally excludes nginx and caddy: nginx depends on web-builder, and
+# caddy depends on nginx plus the app services, so both edges are rolled only
+# after the web bundle and core health gates have passed.
 DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy
 DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy-waf
 DEPLOY_HEALTH_SERVICES := auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw nginx caddy
-DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy nginx
+DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw
+DEPLOY_CORE_HEALTH_SERVICES := auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc ws-gateway graph-gw
 
 # Deliberately EXCLUDES the observability stack (otel-collector, prometheus,
 # the exporters, cadvisor, alertmanager, tempo, loki, grafana) — none of those
@@ -327,6 +328,7 @@ COMPOSE_ARGS=($(DEPLOY_COMPOSE_ARGS))
 BUILT_SERVICES=($(DEPLOY_BUILT_SERVICES))
 SHA_TAGGED_IMAGES=($(DEPLOY_SHA_IMAGES))
 HEALTH_SERVICES=($(DEPLOY_HEALTH_SERVICES))
+CORE_HEALTH_SERVICES=($(DEPLOY_CORE_HEALTH_SERVICES))
 CORE_SERVICES=($(DEPLOY_CORE_SERVICES))
 
 # IMAGE_TAG must reach compose EXPLICITLY: sudo sanitizes the environment, so
@@ -384,43 +386,61 @@ deploy_build_or_pull_images() {
 	else
 		log "Building service images"
 		compose build "$${BUILT_SERVICES[@]}"
-		# Keep `:latest` pointing at the live set so a bare `docker compose up
-		# -d` with no IMAGE_TAG exported still starts what's actually
-		# deployed. In pull mode the registry publishes its own `:latest`.
-		local img
-		for img in "$${SHA_TAGGED_IMAGES[@]}"; do
-			$(SUDO) docker tag "$$REGISTRY_PREFIX/$$img:$$IMAGE_TAG" "$$REGISTRY_PREFIX/$$img:latest"
-		done
 	fi
+}
+
+deploy_tag_latest() {
+	[ "$$PULL_MODE" != "1" ] || return 0
+	local img
+	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
+		$(SUDO) docker tag "$$REGISTRY_PREFIX/$$img:$$IMAGE_TAG" "$$REGISTRY_PREFIX/$$img:latest"
+	done
 }
 
 deploy_core() {
-	log "Rolling services (each service runs its migrations at boot)"
+	log "Rolling core services (each service runs its migrations at boot)"
 	compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
 }
 
-deploy_web_bundle() {
+deploy_web_build() {
 	if [ "$$PULL_MODE" = "1" ]; then
-		# The bundle is baked into the nginx image, and deploy_core already
-		# recreated nginx because its image tag changed. Nothing to build,
-		# no volume to fill — see docker-compose.registry.yml.
 		log "Web bundle ships inside the nginx image — nothing to build"
 		return 0
 	fi
-	log "Building web bundle (web-builder one-shot)"
-	compose run --rm --no-deps web-builder
-	log "Recreating nginx"
-	compose up -d --force-recreate nginx
+	log "Building web bundle before changing production services"
+	compose run --rm --no-deps web-builder sh -lc \
+		"npm ci --ignore-scripts && npm run build -w @taskboard/web"
+}
+
+deploy_web_publish() {
+	if [ "$$PULL_MODE" != "1" ]; then
+		log "Publishing verified web bundle"
+		compose run --rm --no-deps web-builder sh -lc \
+			"rm -rf /dist/* && cp -a apps/web/dist/. /dist/"
+	fi
+	log "Recreating nginx without re-running its web-builder dependency"
+	compose up -d --no-deps --force-recreate nginx
+}
+
+deploy_web_bundle() {
+	deploy_web_build
+	deploy_web_publish
+}
+
+deploy_caddy() {
+	log "Recreating Caddy after nginx and core services are ready"
+	compose up -d --no-deps --force-recreate caddy
 }
 
 deploy_wait_healthy() {
 	local deadline=$$((SECONDS + HEALTH_TIMEOUT))
 	local svc cid status
-	local -a cids pending
+	local -a cids pending services=("$${@}")
+	[ "$${#services[@]}" -gt 0 ] || services=("$${HEALTH_SERVICES[@]}")
 
 	while :; do
 		pending=()
-		for svc in "$${HEALTH_SERVICES[@]}"; do
+		for svc in "$${services[@]}"; do
 			# `ps -q` prints one container ID per line for a replicated
 			# service (auth-svc, task-svc, etc. run 2 replicas) — inspect
 			# each separately rather than joining them into one `docker
@@ -442,7 +462,7 @@ deploy_wait_healthy() {
 
 		if [ "$$SECONDS" -ge "$$deadline" ]; then
 			warn "not healthy after $${HEALTH_TIMEOUT}s: $${pending[*]}"
-			for svc in "$${HEALTH_SERVICES[@]}"; do
+			for svc in "$${services[@]}"; do
 				printf -- '--- %s ---\n' "$$svc" >&2
 				compose logs --tail 40 "$$svc" >&2 2>&1 || true
 			done
@@ -469,12 +489,9 @@ deploy_smoke_test() {
 	node scripts/smoke-web.mjs "https://$$domain"
 }
 
-# $1 = prev_sha to `git reset --hard` to; EMPTY skips the reset. Used both by
-#      prod-deploy's automatic failure path (real prev_sha, from just before
-#      this run advanced the tree) and by standalone `make prod-rollback`
-#      (empty — there is no "this run's start" to unwind to, only a known-good
-#      image tag, and resetting git state from an unrelated manual invocation
-#      would be its own destructive surprise).
+# $1 = previous known-good commit to reset to; EMPTY skips the reset. Used by
+#      prod-deploy's automatic failure path and standalone `make prod-rollback`
+#      (empty — manual rollback does not rewrite git state).
 # $2 = prev_tag to redeploy. Required.
 # $3 = "1" when this deploy STARTED on a dirty working tree or under
 #      DEPLOY_ALLOW_DIRTY=1. `git reset --hard` would then destroy the
@@ -482,14 +499,14 @@ deploy_smoke_test() {
 #      moves HEAD back and refuses (leaving everything untouched) rather than
 #      overwrite a local change.
 deploy_rollback() {
-	local prev_sha="$$1" prev_tag="$$2" started_dirty="$${3:-0}"
-	local web_source_matches=1 rollback_sha
+	local prev_release_sha="$$1" prev_tag="$$2" started_dirty="$${3:-0}"
+	local web_source_matches=1 rollback_sha rollback_incomplete=0
 	[ -n "$$prev_tag" ] || die "rollback: no previous known-good tag recorded ($$DEPLOY_LAST_GOOD is empty or missing)."
-	warn "Rolling back to $${prev_sha:-the current checkout} (images: $$prev_tag)"
+	warn "Rolling back to $${prev_release_sha:-the current checkout} (images: $$prev_tag)"
 
 	# The local web bundle is built from this checkout, not from the image tag.
 	# Never rebuild it unless the source is known to match the image being restored.
-	if [ -z "$$prev_sha" ] && [ "$$PULL_MODE" != "1" ]; then
+	if [ -z "$$prev_release_sha" ] && [ "$$PULL_MODE" != "1" ]; then
 		rollback_sha="$$(git rev-parse "$$prev_tag^{commit}" 2>/dev/null || true)"
 		[ -n "$$rollback_sha" ] && [ "$$rollback_sha" = "$$(git rev-parse HEAD)" ] || \
 			die "rollback: check out the source commit for image tag $$prev_tag before rolling back the web bundle."
@@ -500,19 +517,25 @@ deploy_rollback() {
 	if [ "$$PULL_MODE" != "1" ] && [ "$$started_dirty" = "1" ]; then
 		web_source_matches=0
 	fi
-	if [ -z "$$prev_sha" ]; then
+	if [ -z "$$prev_release_sha" ]; then
 		:
 	elif [ "$$started_dirty" != "1" ]; then
-		git reset --hard "$$prev_sha"
-	elif ! git reset --keep "$$prev_sha"; then
+		git reset --hard "$$prev_release_sha"
+	elif ! git reset --keep "$$prev_release_sha"; then
 		if [ "$$PULL_MODE" != "1" ]; then web_source_matches=0; fi
 		warn "Deploy started on a dirty tree (or DEPLOY_ALLOW_DIRTY=1), so the working tree was NOT hard-reset and your uncommitted changes are intact."
-		warn "git could not move HEAD back to $$prev_sha without touching them; HEAD is still at $$(git rev-parse HEAD). Move it yourself when ready: git reset --keep $$prev_sha"
+		warn "git could not move HEAD back to $$prev_release_sha without touching them; HEAD is still at $$(git rev-parse HEAD). Move it yourself when ready: git reset --keep $$prev_release_sha"
 	fi
 
-	if $(SUDO) docker image inspect "$$REGISTRY_PREFIX/auth-svc:$$prev_tag" >/dev/null 2>&1; then
-		# Previous image set is still in the local store — a container
-		# restart, not a rebuild.
+	local images_available=1 img
+	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
+		if ! $(SUDO) docker image inspect "$$REGISTRY_PREFIX/$$img:$$prev_tag" >/dev/null 2>&1; then
+			images_available=0
+			break
+		fi
+	done
+	if [ "$$images_available" = "1" ]; then
+		# Restore the complete known-good image set from the local store.
 		export IMAGE_TAG="$$prev_tag"
 		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
 	elif [ "$$PULL_MODE" = "1" ]; then
@@ -523,12 +546,22 @@ deploy_rollback() {
 	else
 		warn "No local image set tagged '$$prev_tag' — rebuilding from it."
 		export IMAGE_TAG="$$prev_tag"
-		compose up -d --build --remove-orphans "$${CORE_SERVICES[@]}"
+		compose build "$${BUILT_SERVICES[@]}"
+		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
 	fi
+	deploy_wait_healthy "$${CORE_HEALTH_SERVICES[@]}"
 	if [ "$$web_source_matches" = "1" ]; then
 		deploy_web_bundle
 	else
 		warn "Rollback incomplete: skipped web bundle rebuild because this checkout may not match rollback image $$prev_tag. Check out the matching source and rebuild the web bundle before considering rollback complete."
+		rollback_incomplete=1
+	fi
+	deploy_caddy
+	deploy_wait_healthy
+	deploy_smoke_test
+	export IMAGE_TAG="$$prev_tag"
+	deploy_tag_latest
+	if [ "$$rollback_incomplete" = "1" ]; then
 		return 1
 	fi
 
@@ -555,19 +588,27 @@ deploy_prune_old_images() {
 	done
 }
 
-# The full pipeline, in the same order and with the same failure semantics as
-# the old script: guard → lock → fetch → compute tag → [trap armed] → build/
-# pull → core → web → health → smoke → [trap disarmed] → save last-good →
-# prune. Anything failing between the trap being armed and disarmed rolls
-# back to exactly what was running before this call started.
+# The full pipeline: guard → lock → verify rollback target → fetch → build/
+# pull → web preflight → core → core health → publish web/roll edges → full
+# health → smoke → promote aliases and last-good → prune. Anything failing
+# after the trap is armed rolls back to the complete previously verified set.
 deploy_run() {
 	mkdir -p "$$DEPLOY_STATE_DIR"
-	local prev_sha prev_tag new_sha started_dirty
-	prev_sha="$$(git rev-parse HEAD)"
+	local prev_tag prev_tag_sha new_sha candidate_sha started_dirty
 	prev_tag="$$(cat "$$DEPLOY_LAST_GOOD" 2>/dev/null || true)"
-	log "Current: $$prev_sha (images: $${prev_tag:-unknown})"
-	# Decided BEFORE deploy_fetch: a failed deploy's rollback must not
-	# `git reset --hard` over uncommitted work (see deploy_rollback).
+	log "Current checkout: $$(git rev-parse HEAD) (images: $${prev_tag:-unknown})"
+	if [ -z "$$prev_tag" ] && [ "$${DEPLOY_ALLOW_NO_ROLLBACK:-0}" != "1" ]; then
+		die "No known-good release in $$DEPLOY_LAST_GOOD. No production services were changed. Verify the running image set and establish an approved recovery target, or use the documented first-release procedure."
+	fi
+	if [ -n "$$prev_tag" ]; then
+		prev_tag_sha="$$(git rev-parse "$$prev_tag^{commit}" 2>/dev/null || true)"
+		[ -n "$$prev_tag_sha" ] || die "Known-good image tag '$$prev_tag' does not resolve to a Git commit; verify and reconcile the rollback source before deployment."
+	fi
+	if [ -z "$$prev_tag" ]; then
+		warn "DEPLOY_ALLOW_NO_ROLLBACK=1 — this rollout has no automatic rollback target; a failure requires the documented manual recovery procedure."
+	fi
+	# Decided before fetching: a failed deploy must not hard-reset uncommitted
+	# work when restoring the source commit for the known-good image tag.
 	started_dirty=0
 	if [ "$${DEPLOY_ALLOW_DIRTY:-0}" = "1" ] || [ -n "$$(git status --porcelain)" ]; then
 		started_dirty=1
@@ -583,25 +624,38 @@ deploy_run() {
 	else
 		log "Deploying $$new_sha as image tag '$$IMAGE_TAG'"
 	fi
-
-	# `trap - ERR` first thing INSIDE the handler: a failure during rollback
-	# itself must not recurse. The final `exit 1` is deliberate even though
-	# rollback succeeded — the DEPLOY still failed, and callers (Jenkins,
-	# GitHub Actions) need that reflected in the exit code.
-	trap 'trap - ERR; deploy_rollback "$$prev_sha" "$$prev_tag" "$$started_dirty"; exit 1' ERR
+	[ "$$IMAGE_TAG" != "latest" ] || die "prod-deploy requires an immutable image tag, not 'latest'."
+	candidate_sha="$$(git rev-parse "$$IMAGE_TAG^{commit}" 2>/dev/null || true)"
+	[ "$$candidate_sha" = "$$new_sha" ] || die "Candidate image tag '$$IMAGE_TAG' must resolve to deployed commit $$new_sha."
+	if [ -n "$$prev_tag" ] && [ "$$IMAGE_TAG" = "$$prev_tag" ]; then
+		die "Candidate tag '$$IMAGE_TAG' is the current known-good tag; refusing to overwrite the rollback image. Use a new immutable tag."
+	fi
 
 	deploy_build_or_pull_images
-	deploy_core
-	deploy_web_bundle
+	deploy_web_build
 
-	log "Waiting for healthchecks (timeout $${HEALTH_TIMEOUT}s)"
+	# Image pulls/builds and the web preflight have not changed production
+	# services. Arm rollback only once the first production mutation is next.
+	# `trap - ERR` first thing INSIDE the handler prevents recursive rollback.
+	trap 'trap - ERR; if [ -n "$$prev_tag" ]; then deploy_rollback "$$prev_tag_sha" "$$prev_tag" "$$started_dirty"; else warn "Deployment failed with no known-good release; automatic rollback is unavailable. Production may be partially updated. Follow the documented first-release recovery procedure."; fi; exit 1' ERR
+
+	deploy_core
+
+	log "Waiting for core healthchecks (timeout $${HEALTH_TIMEOUT}s)"
+	deploy_wait_healthy "$${CORE_HEALTH_SERVICES[@]}"
+	deploy_web_publish
+	deploy_wait_healthy nginx
+	deploy_caddy
+	log "Waiting for all healthchecks (timeout $${HEALTH_TIMEOUT}s)"
 	deploy_wait_healthy
 
 	deploy_smoke_test
+	deploy_tag_latest
 
+	local marker_tmp="$${DEPLOY_LAST_GOOD}.tmp.$$"
+	printf '%s\n' "$$IMAGE_TAG" > "$$marker_tmp"
+	mv -f "$$marker_tmp" "$$DEPLOY_LAST_GOOD"
 	trap - ERR
-
-	echo "$$IMAGE_TAG" > "$$DEPLOY_LAST_GOOD"
 	log "Pruning old image tags (keeping $$KEEP_IMAGE_TAGS per service)"
 	deploy_prune_old_images
 
@@ -669,6 +723,7 @@ prod-deploy-web:
 	$(DEPLOY_LIB)
 	IMAGE_TAG="$(IMAGE_TAG)"; export IMAGE_TAG
 	deploy_web_bundle
+	deploy_wait_healthy nginx
 
 prod-health:
 	@set -Eeuo pipefail
