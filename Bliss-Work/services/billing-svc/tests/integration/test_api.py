@@ -195,28 +195,51 @@ async def test_pricing_defaults_seeded_by_migration(db_app):
 
 @pytest.mark.asyncio
 async def test_pricing_write_requires_platform_operator_and_is_audited(db_app):
+    import json
+
     from app.db import get_engine
 
-    async with _as(ADMIN, org=ORG, roles=["org_admin"]) as c:
-        r = await c.put("/api/v1/billing/pricing/admin_current_price_cents", json={"value": 250})
-    assert r.status_code == 403, r.text
-
-    await _grant_operator(OPERATOR)
-    async with _as(OPERATOR) as c:
-        r = await c.put("/api/v1/billing/pricing/admin_current_price_cents", json={"value": 250})
-    assert r.status_code == 200, r.text
-    assert r.json()["value"] == 250
-    assert r.json()["updatedBy"] == OPERATOR
-
+    # billing_pricing is global config, not per-test data (see conftest), so a
+    # write here would otherwise leak into every later test AND every rerun
+    # against the same test database — including the migration-seed assertions
+    # in test_pricing_defaults_seeded_by_migration.
     async with get_engine().begin() as conn:
-        outbox_row = (
+        original = (
             await conn.execute(
-                text("SELECT payload FROM outbox WHERE topic = 'billing.pricing_changed.v1'")
+                text("SELECT value FROM billing_pricing WHERE key = 'admin_current_price_cents'")
             )
-        ).first()
-    assert outbox_row is not None
-    assert outbox_row.payload["newValue"] == 250
-    assert outbox_row.payload["changedBy"] == OPERATOR
+        ).scalar_one()
+
+    try:
+        async with _as(ADMIN, org=ORG, roles=["org_admin"]) as c:
+            r = await c.put("/api/v1/billing/pricing/admin_current_price_cents", json={"value": 250})
+        assert r.status_code == 403, r.text
+
+        await _grant_operator(OPERATOR)
+        async with _as(OPERATOR) as c:
+            r = await c.put("/api/v1/billing/pricing/admin_current_price_cents", json={"value": 250})
+        assert r.status_code == 200, r.text
+        assert r.json()["value"] == 250
+        assert r.json()["updatedBy"] == OPERATOR
+
+        async with get_engine().begin() as conn:
+            outbox_row = (
+                await conn.execute(
+                    text("SELECT payload FROM outbox WHERE topic = 'billing.pricing_changed.v1'")
+                )
+            ).first()
+        assert outbox_row is not None
+        assert outbox_row.payload["newValue"] == 250
+        assert outbox_row.payload["changedBy"] == OPERATOR
+    finally:
+        async with get_engine().begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE billing_pricing SET value = CAST(:v AS jsonb) "
+                    "WHERE key = 'admin_current_price_cents'"
+                ),
+                {"v": json.dumps(original)},
+            )
 
 
 @pytest.mark.asyncio

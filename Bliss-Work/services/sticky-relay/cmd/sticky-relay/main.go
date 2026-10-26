@@ -28,6 +28,7 @@ import (
 	kafkaauth "github.com/task-board/shared-kafkaauth"
 	"github.com/task-board/sticky-relay/internal/config"
 	"github.com/task-board/sticky-relay/internal/emit"
+	"github.com/task-board/sticky-relay/internal/metrics"
 	"github.com/task-board/sticky-relay/internal/pins"
 	"github.com/task-board/sticky-relay/internal/sweep"
 )
@@ -127,6 +128,7 @@ func (r *relay) runSweep(ctx context.Context) {
 	// loop past its next tick.
 	sweepCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	metrics.RecordSweep()
 
 	// Nudges already claimed on an earlier tick go out before anything new is
 	// claimed: while Kafka is unreachable, claiming more would only spend more
@@ -134,20 +136,25 @@ func (r *relay) runSweep(ctx context.Context) {
 	if len(r.pending) > 0 {
 		if err := r.sink.Publish(sweepCtx, r.pending, time.Now()); err != nil {
 			r.log.Warn("sweep_publish_retry_failed", "error", err, "refreshes", len(r.pending))
+			metrics.RecordPublishFailure()
 			return
 		}
 		r.log.Info("sweep_published_pending", "refreshes", len(r.pending), "dry_run", r.sink.DryRun())
+		metrics.RecordNudgesPublished(len(r.pending))
 		r.pending = nil
 	}
 
 	undelivered, err := r.src.Undelivered(sweepCtx, r.cfg.StaleAfter, r.cfg.BatchLimit)
 	if err != nil {
 		r.log.Warn("sweep_fetch_failed", "error", err)
+		metrics.RecordFetchFailure()
 		return
 	}
 	if len(undelivered) == 0 {
+		metrics.RecordSuccess()
 		return
 	}
+	metrics.RecordPinsClaimed(len(undelivered))
 
 	now := time.Now()
 	refreshes := sweep.Plan(undelivered)
@@ -156,6 +163,7 @@ func (r *relay) runSweep(ctx context.Context) {
 		// Worth saying, because it is the difference between "nothing to do"
 		// and "we are giving up on these".
 		r.log.Info("sweep_no_nudges_due", "claimed", len(undelivered))
+		metrics.RecordSuccess()
 		return
 	}
 
@@ -163,6 +171,7 @@ func (r *relay) runSweep(ctx context.Context) {
 		// The pins are claimed already; keep the nudges for the next tick.
 		r.pending = refreshes
 		r.log.Warn("sweep_publish_failed", "error", err, "refreshes", len(refreshes))
+		metrics.RecordPublishFailure()
 		return
 	}
 
@@ -171,6 +180,8 @@ func (r *relay) runSweep(ctx context.Context) {
 		"pins_claimed", len(undelivered),
 		"dry_run", r.sink.DryRun(),
 	)
+	metrics.RecordNudgesPublished(len(refreshes))
+	metrics.RecordSuccess()
 }
 
 // serveHealth exposes /healthz so the orchestrator can tell the process apart
@@ -182,6 +193,10 @@ func serveHealth(ctx context.Context, port string, log *slog.Logger) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		_, _ = w.Write(metrics.Render())
 	})
 
 	srv := &http.Server{

@@ -128,6 +128,20 @@ scrape_configs:
       - source_labels: [__address__]
         target_label: instance
 
+  # Single-replica background sweeper (no request traffic — see its own
+  # package doc) — exposes sweep-loop counters, not http_requests_total.
+  - job_name: sticky-relay
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["sticky-relay:8010"]
+
+  # NOT SCRAPED: doc-converter. It exposes /metrics (app/metrics.py, hand-rolled
+  # Prometheus text format — no new dependency in this locked-down sandbox) but
+  # only on the `converter` compose network, deliberately not `taskboard` where
+  # this Prometheus runs (see docker-compose.yml's doc-converter/messaging-svc
+  # network split). Bridging it in just for scraping would widen the isolation
+  # boundary the service exists to keep narrow; not done here.
+
   # NOT SCRAPED: email-worker. It is a Kafka consumer with no HTTP listener and
   # no Prometheus client, so there is nothing to scrape — adding a job here would
   # only produce a permanently-down target. Giving it a metrics endpoint is a

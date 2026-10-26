@@ -7,8 +7,10 @@ Per-membership (revised plan, phase 6): each membership has its own trial
 window and renewal anchor. Charges `billing_accounts` via the normal ledger
 and advances the membership's `next_renewal_at`. A membership that can't
 afford its renewal moves to `cycle_status='grace'` (first miss) and then
-`'suspended'` (grace deadline passed) — see `app/renewal.py` for the full
-state machine and the outbox events it emits.
+`'suspended'` (grace deadline passed). Suspended memberships are retried on
+later runs and return to `active` once the org can afford the one outstanding
+period — see `app/renewal.py` for the full state machine and the outbox events
+it emits.
 
 `--dry-run` reports what each due membership would be charged without
 debiting, writing a renewal_runs row, or advancing its renewal date.

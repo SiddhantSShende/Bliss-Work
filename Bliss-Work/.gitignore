@@ -20,6 +20,7 @@ build/
 __pycache__/
 *.pyc
 .venv/
+.venv-test/
 venv/
 .mypy_cache/
 .pytest_cache/
@@ -33,6 +34,7 @@ bin/
 # env / secrets
 .env
 .env.prod
+.env.backup.*
 *.local
 
 # deploy state written on the prod host by `make prod-deploy` (Makefile)

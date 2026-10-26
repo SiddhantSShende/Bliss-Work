@@ -40,6 +40,9 @@ from .routes import org_lifecycle as org_routes
 from .routes import password_reset as password_reset_routes
 from .routes import sessions as sessions_routes
 from .routes import super_admin as super_admin_routes
+from .admin.db import dispose_engines as dispose_admin_engines
+from .admin.internal import router as admin_internal_router
+from .admin.routes import router as admin_router
 from .security.keys import jwks  # warm key load
 from .tracing import setup_tracing
 from tracing import shutdown_tracing
@@ -80,6 +83,7 @@ async def lifespan(app: FastAPI):
         await _capacity_reporter.stop()
         await _routing_consumer.stop()
         await _poller.stop()
+        await dispose_admin_engines()
         await engine.dispose()
         shutdown_tracing(log=log)  # flush any buffered spans (no-op when disabled)
         log.info("auth_svc_stopped")
@@ -167,5 +171,7 @@ app.include_router(mfa_totp_routes.router)
 app.include_router(mfa_challenge_routes.router)
 app.include_router(sessions_routes.router)
 app.include_router(super_admin_routes.router)
+app.include_router(admin_router)
+app.include_router(admin_internal_router)
 app.include_router(internal_routes.router)
 app.include_router(internal_file_audit_routes.router)

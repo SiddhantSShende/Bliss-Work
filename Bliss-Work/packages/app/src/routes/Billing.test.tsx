@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
@@ -8,6 +9,9 @@ const h = vi.hoisted(() => ({
   billingLedger: vi.fn(),
   billingPackages: vi.fn(),
   billingPricing: vi.fn(),
+  billingPurchaseQuote: vi.fn(),
+  billingInitiatePurchase: vi.fn(),
+  billingGetPurchase: vi.fn(),
 }));
 const configMock = vi.hoisted(() => ({ billingBase: "http://billing.test" as string | undefined }));
 vi.mock("../lib/runtime", () => ({
@@ -101,5 +105,100 @@ describe("Billing (org settings)", () => {
       screen.getByText("BlissWork currently operates on a freemium model. Billing and paid plans are not available in this version."),
     ).toBeInTheDocument();
     expect(h.billingBalance).not.toHaveBeenCalled();
+  });
+
+  it("fetches and displays a server-computed quote without recomputing it client-side", async () => {
+    h.billingBalance.mockResolvedValue({ orgId: "org-1", balance: 42 });
+    h.billingLedger.mockResolvedValue([]);
+    h.billingPackages.mockResolvedValue([]);
+    h.billingPricing.mockResolvedValue([]);
+    h.billingPurchaseQuote.mockResolvedValue({
+      credits: 10,
+      baseUsd: "10",
+      baseInr: "918.00",
+      gstInr: "165.24",
+      totalPayableInr: "1083.24",
+      displayCurrency: null,
+      displayCurrencyAmount: null,
+      fxRate: "90",
+      fxSource: "test",
+      minCredits: 10,
+    });
+
+    renderBilling();
+    await waitFor(() => expect(screen.getByText("42 credits")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /get quote/i }));
+
+    await waitFor(() => expect(screen.getByText("₹1083.24")).toBeInTheDocument());
+    expect(h.billingPurchaseQuote).toHaveBeenCalledWith({ credits: 10 });
+    expect(screen.getByRole("button", { name: /buy now/i })).toBeInTheDocument();
+  });
+
+  it("initiates a purchase with an idempotency key and shows the pending status", async () => {
+    h.billingBalance.mockResolvedValue({ orgId: "org-1", balance: 42 });
+    h.billingLedger.mockResolvedValue([]);
+    h.billingPackages.mockResolvedValue([]);
+    h.billingPricing.mockResolvedValue([]);
+    h.billingPurchaseQuote.mockResolvedValue({
+      credits: 10,
+      baseUsd: "10",
+      baseInr: "918.00",
+      gstInr: "165.24",
+      totalPayableInr: "1083.24",
+      displayCurrency: null,
+      displayCurrencyAmount: null,
+      fxRate: "90",
+      fxSource: "test",
+      minCredits: 10,
+    });
+    h.billingInitiatePurchase.mockResolvedValue({
+      id: "purchase-1",
+      status: "pending",
+      credits: 10,
+      baseInrCents: 91800,
+      gstInrCents: 16524,
+      totalPayableInrCents: 108324,
+      displayCurrency: null,
+      displayCurrencyAmount: null,
+      gatewayOrderId: "po_abc",
+      paymentSessionId: null,
+      gatewayEnabled: false,
+      idempotencyKey: "k1",
+    });
+    h.billingGetPurchase.mockResolvedValue({
+      id: "purchase-1",
+      status: "pending",
+      credits: 10,
+      baseInrCents: 91800,
+      gstInrCents: 16524,
+      totalPayableInrCents: 108324,
+      displayCurrency: null,
+      displayCurrencyAmount: null,
+      gatewayOrderId: "po_abc",
+      paymentSessionId: null,
+      gatewayEnabled: false,
+      idempotencyKey: "k1",
+    });
+
+    renderBilling();
+    await waitFor(() => expect(screen.getByText("42 credits")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /get quote/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /buy now/i })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /buy now/i }));
+
+    await waitFor(() => expect(h.billingInitiatePurchase).toHaveBeenCalledTimes(1));
+    const call = h.billingInitiatePurchase.mock.calls[0];
+    expect(call).toBeDefined();
+    if (!call) throw new Error("expected billingInitiatePurchase to have been called");
+    const [body, idempotencyKey] = call;
+    expect(body).toEqual({ credits: 10 });
+    expect(typeof idempotencyKey).toBe("string");
+    expect(idempotencyKey.length).toBeGreaterThan(0);
+
+    await waitFor(() => expect(screen.getByText(/payment pending/i)).toBeInTheDocument());
   });
 });

@@ -4,19 +4,24 @@
  * backend already scopes every billing-svc endpoint to the caller's own org
  * and requires org_admin for the reconcile diagnostic).
  *
- * Read-only: balance, monthly cost, reference/discounted pricing, the active
- * package catalog, and transaction history. There is no purchase/checkout
- * flow yet, so packages are shown for information only — no "Buy" button.
+ * Balance, monthly cost, reference/discounted pricing, the active package
+ * catalog, transaction history, and a credit-purchase flow (quote ->
+ * initiate -> Cashfree checkout redirect -> poll for completion). All
+ * pricing shown here is computed server-side by billing-svc
+ * (app/pricing_quote.py) — this view only formats and displays it.
  */
-import { useQuery } from "@tanstack/react-query";
+import { useId, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Badge, Card, EmptyState, PageHeader, Spinner, StatTile } from "@taskboard/ui";
+import { Badge, Button, Card, EmptyState, Input, PageHeader, Spinner, StatTile } from "@taskboard/ui";
 import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
 import { useGoBack } from "../lib/useGoBack";
 import { qk } from "../lib/queryKeys";
 import { formatCents } from "../lib/money";
+
+const MIN_CREDITS_FALLBACK = 10;
 
 const MONTHLY_CREDIT_KEYS = { admin: "admin_monthly_credits", member: "member_monthly_credits" } as const;
 const REFERENCE_PRICE_KEYS = { admin: "admin_reference_price_cents", member: "member_reference_price_cents" } as const;
@@ -26,9 +31,71 @@ export function Billing() {
   const { t } = useTranslation(["billing", "common"]);
   const { api, config } = useRuntime();
   const goBack = useGoBack();
+  const queryClient = useQueryClient();
   const user = useSession((s) => s.user);
   const isAdmin = Boolean(user?.roles.includes("org_admin"));
   const billingConfigured = Boolean(config.billingBase);
+
+  const idemBase = useId();
+  const [creditsInput, setCreditsInput] = useState("10");
+  const [quote, setQuote] = useState<Awaited<ReturnType<typeof api.billingPurchaseQuote>> | null>(null);
+  const [quoteState, setQuoteState] = useState<"idle" | "loading" | "error">("idle");
+  const [purchase, setPurchase] = useState<Awaited<ReturnType<typeof api.billingInitiatePurchase>> | null>(null);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [initiating, setInitiating] = useState(false);
+
+  const purchaseStatusQ = useQuery({
+    queryKey: purchase ? qk.billingPurchase(purchase.id) : qk.billingPurchase("none"),
+    queryFn: () => api.billingGetPurchase(purchase!.id),
+    enabled: Boolean(purchase) && isAdmin && billingConfigured,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status ?? purchase?.status;
+      return status === "pending" ? 4000 : false;
+    },
+  });
+  const effectivePurchase = purchaseStatusQ.data ?? purchase;
+
+  const creditsRequested = Number.parseInt(creditsInput, 10);
+  const minCredits = quote?.minCredits ?? MIN_CREDITS_FALLBACK;
+  const creditsValid = Number.isInteger(creditsRequested) && creditsRequested > 0;
+  const belowMinimum = creditsValid && creditsRequested < minCredits;
+
+  async function handleGetQuote() {
+    if (!creditsValid) return;
+    setQuoteState("loading");
+    setPurchaseError(null);
+    try {
+      const q = await api.billingPurchaseQuote({ credits: creditsRequested });
+      setQuote(q);
+      setQuoteState("idle");
+    } catch {
+      setQuote(null);
+      setQuoteState("error");
+    }
+  }
+
+  async function handleBuyNow() {
+    if (!creditsValid || !quote) return;
+    setInitiating(true);
+    setPurchaseError(null);
+    try {
+      const key = `${idemBase}:${creditsRequested}:${Date.now()}`;
+      const p = await api.billingInitiatePurchase({ credits: creditsRequested }, key);
+      setPurchase(p);
+      queryClient.invalidateQueries({ queryKey: qk.billingBalance });
+      queryClient.invalidateQueries({ queryKey: qk.billingLedger });
+    } catch {
+      setPurchaseError(t("billing:org.purchase.initiateFailed"));
+    } finally {
+      setInitiating(false);
+    }
+  }
+
+  function handleRefreshBalance() {
+    queryClient.invalidateQueries({ queryKey: qk.billingBalance });
+    queryClient.invalidateQueries({ queryKey: qk.billingLedger });
+    if (purchase) queryClient.invalidateQueries({ queryKey: qk.billingPurchase(purchase.id) });
+  }
 
   const balanceQ = useQuery({
     queryKey: qk.billingBalance,
@@ -145,6 +212,93 @@ export function Billing() {
               </Card>
 
               <Card className="p-4">
+                <h2 className="mb-3 text-sm font-semibold text-fg">{t("billing:org.purchase.title")}</h2>
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="flex flex-col gap-1 text-xs text-muted">
+                    {t("billing:org.purchase.creditsLabel")}
+                    <Input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={creditsInput}
+                      onChange={(e) => {
+                        setCreditsInput(e.target.value);
+                        setQuote(null);
+                      }}
+                      className="w-28"
+                    />
+                  </label>
+                  <Button
+                    onClick={handleGetQuote}
+                    disabled={!creditsValid || belowMinimum || quoteState === "loading"}
+                  >
+                    {quoteState === "loading" ? t("billing:org.purchase.quoteLoading") : t("billing:org.purchase.getQuote")}
+                  </Button>
+                </div>
+
+                {belowMinimum && (
+                  <p className="mt-2 text-xs text-amber-600">
+                    {t("billing:org.purchase.minHint", { count: minCredits })}
+                  </p>
+                )}
+                {quoteState === "error" && (
+                  <p className="mt-2 text-xs text-red-600">{t("billing:org.purchase.quoteError")}</p>
+                )}
+
+                {quote && (
+                  <div className="mt-3 space-y-1 rounded-lg border border-border/60 p-3 text-sm">
+                    <Row label={t("billing:org.purchase.quote.usdValue")} value={`$${quote.baseUsd}`} />
+                    <Row label={t("billing:org.purchase.quote.inrValue")} value={`₹${quote.baseInr}`} />
+                    <Row label={t("billing:org.purchase.quote.gst")} value={`₹${quote.gstInr}`} />
+                    <Row label={t("billing:org.purchase.quote.total")} value={`₹${quote.totalPayableInr}`} strong />
+                    {quote.displayCurrency && quote.displayCurrencyAmount && (
+                      <p className="pt-1 text-xs text-muted">
+                        {t("billing:org.purchase.quote.displayEquivalent", {
+                          amount: quote.displayCurrencyAmount,
+                          currency: quote.displayCurrency,
+                        })}
+                      </p>
+                    )}
+                    <p className="pt-1 text-xs text-muted">{t("billing:org.purchase.quote.gatewayNote")}</p>
+                    <p className="text-xs text-muted">{t("billing:org.purchase.quote.tocNote")}</p>
+
+                    <div className="pt-2">
+                      <Button onClick={handleBuyNow} disabled={initiating}>
+                        {t("billing:org.purchase.buyNow")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {purchaseError && <p className="mt-2 text-xs text-red-600">{purchaseError}</p>}
+
+                {effectivePurchase && (
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-border/60 p-3 text-sm">
+                    <div>
+                      <Badge
+                        className={
+                          effectivePurchase.status === "completed"
+                            ? "bg-emerald-500/15 text-emerald-600"
+                            : effectivePurchase.status === "pending"
+                              ? "bg-amber-500/15 text-amber-600"
+                              : "bg-red-500/15 text-red-600"
+                        }
+                      >
+                        {effectivePurchase.status}
+                      </Badge>
+                      <p className="mt-1 text-xs text-muted">
+                        {t(`billing:org.purchase.status.${effectivePurchase.status}`)}
+                      </p>
+                      {effectivePurchase.status === "pending" && !effectivePurchase.gatewayEnabled && (
+                        <p className="mt-1 text-xs text-amber-600">{t("billing:org.purchase.gatewayDisabled")}</p>
+                      )}
+                    </div>
+                    <Button onClick={handleRefreshBalance}>{t("billing:org.purchase.refreshBalance")}</Button>
+                  </div>
+                )}
+              </Card>
+
+              <Card className="p-4">
                 <h2 className="mb-3 text-sm font-semibold text-fg">{t("billing:org.ledger.title")}</h2>
                 {ledgerQ.data && ledgerQ.data.length > 0 ? (
                   <ul className="space-y-1.5">
@@ -172,6 +326,15 @@ export function Billing() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-muted">{label}</span>
+      <span className={strong ? "font-semibold text-fg" : "text-fg"}>{value}</span>
     </div>
   );
 }

@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     # env — the two must be the same value, but each service validates its own.
     internal_token: str = Field(default="", validation_alias="BILLING_INTERNAL_TOKEN")
 
+    # Where to ask "is this debit covered by an exemption?". The policy lives in
+    # auth-svc's admin surface (the only place Super Admin grants are made), and
+    # billing enforces it before charging. Empty token disables the check, which
+    # is the correct behaviour for a deployment that has not enabled exemptions.
+    auth_internal_base: str = Field(default="http://auth-svc:8001", validation_alias="AUTH_INTERNAL_BASE")
+    auth_internal_token: str = Field(default="", validation_alias="AUTH_INTERNAL_TOKEN")
+
     # Cashfree payment gateway — OFF by default (see app/cashfree.py). Real
     # outbound calls only happen when cashfree_enabled is true AND both
     # credentials are non-empty. Never log/echo these; never send to frontend.
@@ -48,10 +55,27 @@ class Settings(BaseSettings):
     )
 
     @property
+    def cashfree_config_errors(self) -> list[str]:
+        """Names (never values) of required Cashfree settings that are missing
+        while the integration is enabled. Empty when disabled or complete.
+
+        The webhook secret is required as soon as the gateway is enabled:
+        creating orders without it would take money we could never verify a
+        webhook for, so readiness must fail closed."""
+        if not self.cashfree_enabled:
+            return []
+        missing: list[str] = []
+        if not self.cashfree_client_id:
+            missing.append("CASHFREE_CLIENT_ID")
+        if not self.cashfree_client_secret:
+            missing.append("CASHFREE_CLIENT_SECRET")
+        if not self.cashfree_webhook_secret:
+            missing.append("CASHFREE_WEBHOOK_SECRET")
+        return missing
+
+    @property
     def cashfree_ready(self) -> bool:
-        return bool(
-            self.cashfree_enabled and self.cashfree_client_id and self.cashfree_client_secret
-        )
+        return self.cashfree_enabled and not self.cashfree_config_errors
 
     @property
     def cashfree_base_url(self) -> str:

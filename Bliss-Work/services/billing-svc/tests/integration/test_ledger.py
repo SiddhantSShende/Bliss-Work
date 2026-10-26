@@ -107,6 +107,52 @@ async def test_duplicate_debit_with_same_idempotency_key_is_a_noop(db_app):
 
 
 @pytest.mark.asyncio
+async def test_concurrent_exempted_debit_retry_consumes_one_usage_slot(db_app, monkeypatch):
+    from app import ledger
+    from app.db import session
+
+    org = _org()
+    user_id = str(uuid.uuid4())
+    check_calls = 0
+
+    async def fake_exemption_check(**_kwargs):
+        nonlocal check_calls
+        check_calls += 1
+        await asyncio.sleep(0.05)
+        return {"id": "exemption-1"}
+
+    monkeypatch.setattr(ledger.exemptions, "check", fake_exemption_check)
+
+    async def attempt():
+        async with session() as db:
+            entry = await ledger.debit_credits(
+                db,
+                org,
+                5,
+                "feature_usage",
+                idempotency_key="same-exempted-debit",
+                user_id=user_id,
+            )
+            await db.commit()
+            return entry
+
+    entries = await asyncio.gather(attempt(), attempt())
+
+    assert check_calls == 1
+    assert entries[0].id == entries[1].id
+    assert entries[0].delta == 0
+    async with session() as db:
+        count = await db.scalar(
+            text(
+                "SELECT count(*) FROM credit_ledger "
+                "WHERE org_id = :org AND idempotency_key = :key"
+            ),
+            {"org": org, "key": "same-exempted-debit"},
+        )
+    assert count == 1
+
+
+@pytest.mark.asyncio
 async def test_concurrent_debits_cannot_overspend(db_app):
     """Ten concurrent debits of 3 against a balance of 10: the row lock in
     _lock_or_create_account serializes them, so exactly 3 succeed (9 spent)

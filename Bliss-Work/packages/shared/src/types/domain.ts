@@ -1905,3 +1905,36 @@ export const BillingPricingEntryDTO = z.object({
   updatedBy: z.string().nullable().default(null),
 });
 export type BillingPricingEntryDTO = z.infer<typeof BillingPricingEntryDTO>;
+
+// Credit-purchase quote + initiation (Cashfree). Prices are server-computed
+// decimal strings (e.g. "1083.24") so no float precision is lost in transit —
+// the UI formats them for display but never recomputes them.
+export const BillingQuoteDTO = z.object({
+  credits: z.number().int(),
+  baseUsd: z.string(),
+  baseInr: z.string(),
+  gstInr: z.string(),
+  totalPayableInr: z.string(),
+  displayCurrency: z.string().nullable().default(null),
+  displayCurrencyAmount: z.string().nullable().default(null),
+  fxRate: z.string(),
+  fxSource: z.string(),
+  minCredits: z.number().int(),
+});
+export type BillingQuoteDTO = z.infer<typeof BillingQuoteDTO>;
+
+export const BillingPurchaseDTO = z.object({
+  id: z.string(),
+  status: z.enum(["pending", "completed", "failed", "refunded", "expired"]),
+  credits: z.number().int(),
+  baseInrCents: z.number().int(),
+  gstInrCents: z.number().int(),
+  totalPayableInrCents: z.number().int(),
+  displayCurrency: z.string().nullable().default(null),
+  displayCurrencyAmount: z.string().nullable().default(null),
+  gatewayOrderId: z.string().nullable().default(null),
+  paymentSessionId: z.string().nullable().default(null),
+  gatewayEnabled: z.boolean(),
+  idempotencyKey: z.string().nullable().default(null),
+});
+export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;

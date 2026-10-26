@@ -43,9 +43,8 @@ class Settings(BaseSettings):
     # answers 503 rather than silently accepting any password.
     #
     # SUPER_ADMIN_PASSWORD_HASH is an Argon2id hash (see security/passwords.py),
-    # never the plaintext password — generate it with:
-    #   docker compose exec auth-svc python -c \
-    #     "from app.security.passwords import hash_password; print(hash_password('your-password'))"
+    # never the plaintext password. For local setup, use
+    # reset_super_admin.py from the project root to provision or rotate it safely.
     super_admin_email: str = ""
     super_admin_password_hash: str = ""
     # Longer than jwt_access_ttl_seconds (5 min): this surface has no refresh
@@ -53,6 +52,26 @@ class Settings(BaseSettings):
     # a re-login every few minutes. Still bounded, and the only mitigation
     # logout has — see routes/super_admin.py.
     super_admin_session_ttl_seconds: int = 3600
+
+    # ── Admin Panel read models ───────────────────────────────────────────────
+    # The admin API lives in auth-svc because the Super Admin credential and its
+    # JWKS-verified role already do. It reads the platform's analytics from the
+    # OWNING services' databases instead of copying them: authdb (accounts),
+    # telemetrydb (activity), and billingdb (credits/revenue) when that service
+    # is deployed. These are READ-ONLY, cross-service connections used only by
+    # routes gated on require_super_admin.
+    #
+    # Empty means "derive the same host/credentials as auth_database_url with
+    # this database name". That keeps local development working with the dev
+    # role already configured, while production can set the explicit URLs to
+    # least-privileged read roles. A database that is absent or unreachable is
+    # reported as unavailable by /admin/v1/* — never as zero-filled fake data.
+    admin_telemetry_database_url: str = Field(
+        default="", validation_alias="TELEMETRY_DATABASE_URL"
+    )
+    admin_billing_database_url: str = Field(
+        default="", validation_alias="BILLING_DATABASE_URL"
+    )
 
     # Public URLs
     web_origin: str = "http://localhost:5173"
@@ -65,6 +84,20 @@ class Settings(BaseSettings):
     # dependency on a service that may not exist in every deployment yet.
     billing_internal_base: str = ""
     billing_internal_token: str = Field(default="", validation_alias="BILLING_INTERNAL_TOKEN")
+
+    # ── Observability (admin monitoring page, /admin/v1/monitoring/*) ────────
+    # OPTIONAL, same posture as billing_internal_base: unset means the
+    # monitoring endpoints report `available: false` instead of erroring, so a
+    # deployment that never enabled the `observability` compose profile isn't
+    # broken by this. In-network compose DNS names, not the host-published
+    # 127.0.0.1 ports (those are for a human's browser, not this service).
+    prometheus_url: str = Field(default="http://prometheus:9090", validation_alias="PROMETHEUS_URL")
+    alertmanager_url: str = Field(default="http://alertmanager:9093", validation_alias="ALERTMANAGER_URL")
+    # Public URL for the "open in Grafana" link the admin UI renders — NOT used
+    # for any server-to-server call, so it's fine for this to be the
+    # browser-reachable host:port rather than the in-network name.
+    grafana_public_url: str = Field(default="http://localhost:3000", validation_alias="GRAFANA_PUBLIC_URL")
+
     # Base URLs for the emailed password-reset and email-verification links.
     # These MUST point at the WEB app (browser), not the desktop app — the
     # emailed link opens in a browser. `?token=<raw>` is appended.
@@ -242,6 +275,67 @@ class Settings(BaseSettings):
         if ssl_context is not None:
             connect_args["ssl"] = ssl_context
         return connect_args
+
+    # ── Admin Panel cross-database read models (see app/admin/db.py) ──────────
+    def _admin_read_url(self, explicit: str, database: str) -> str:
+        """Resolve an admin read database URL.
+
+        Prefer the explicit env value. Otherwise reuse auth_database_url's
+        host/credentials with a different database name, so a dev deployment
+        works out of the box; production should set the explicit variables to
+        read-only roles scoped to each database.
+        """
+        if explicit.strip():
+            return explicit
+        parts = urlsplit(self.auth_database_url)
+        # Preserve sslmode/sslrootcert: dropping them would silently downgrade
+        # the analytics connection to plaintext in a TLS-only deployment.
+        return urlunsplit((parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment))
+
+    @classmethod
+    def _as_sqlalchemy_url(cls, url: str) -> str:
+        if url.startswith("postgresql+asyncpg://"):
+            converted = url
+        elif url.startswith("postgresql://"):
+            converted = "postgresql+asyncpg://" + url[len("postgresql://") :]
+        elif url.startswith("postgres://"):
+            converted = "postgresql+asyncpg://" + url[len("postgres://") :]
+        else:
+            converted = url
+        # asyncpg does not understand libpq's sslmode query parameter; the SSL
+        # semantics are translated into a connect_arg instead.
+        return cls._strip_query(converted)
+
+    @property
+    def admin_telemetry_sqlalchemy_url(self) -> str:
+        return self._as_sqlalchemy_url(
+            self._admin_read_url(self.admin_telemetry_database_url, "telemetrydb")
+        )
+
+    @property
+    def admin_billing_sqlalchemy_url(self) -> str:
+        return self._as_sqlalchemy_url(
+            self._admin_read_url(self.admin_billing_database_url, "billingdb")
+        )
+
+    def admin_read_connect_args(self, url: str) -> dict[str, object]:
+        ssl_context = self._ssl_context_from_database_url(url)
+        connect_args: dict[str, object] = {"server_settings": {"statement_timeout": "30000"}}
+        if ssl_context is not None:
+            connect_args["ssl"] = ssl_context
+        return connect_args
+
+    @property
+    def admin_telemetry_connect_args(self) -> dict[str, object]:
+        return self.admin_read_connect_args(
+            self._admin_read_url(self.admin_telemetry_database_url, "telemetrydb")
+        )
+
+    @property
+    def admin_billing_connect_args(self) -> dict[str, object]:
+        return self.admin_read_connect_args(
+            self._admin_read_url(self.admin_billing_database_url, "billingdb")
+        )
 
     # ── Multi-site placement and routing ─────────────────────────────────────
     #

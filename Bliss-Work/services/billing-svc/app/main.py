@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from .config import settings
@@ -68,4 +69,20 @@ async def readyz():
     engine = get_engine()
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
+
+    # Fail closed if the gateway is enabled but cannot actually complete a
+    # purchase end to end (missing client credentials OR webhook secret).
+    # Report only setting NAMES, never values.
+    config_errors = settings.cashfree_config_errors
+    if config_errors:
+        log.error("billing_not_ready_cashfree_config", missing=config_errors)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "reason": "Cashfree is enabled but required configuration is missing",
+                "missing": config_errors,
+            },
+        )
+
     return {"status": "ready"}

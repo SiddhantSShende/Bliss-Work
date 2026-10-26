@@ -29,7 +29,7 @@ import uuid6
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import outbox_helpers
+from . import exemptions, outbox_helpers
 
 BILLING_EVENTS_TOPIC = "billing.events.v1"
 _DEFAULT_LOW_BALANCE_THRESHOLD_CREDITS = 20
@@ -92,6 +92,13 @@ async def _existing_entry(db: AsyncSession, org_id: str, idempotency_key: str) -
     if row is None:
         return None
     return LedgerEntry(*row)
+
+
+async def _lock_debit_idempotency(db: AsyncSession, org_id: str, idempotency_key: str) -> None:
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"credit-debit:{org_id}:{idempotency_key}"},
+    )
 
 
 async def _lock_or_create_account(db: AsyncSession, org_id: str) -> int:
@@ -293,14 +300,56 @@ async def debit_credits(
     reference_type: str | None = None,
     reference_id: str | None = None,
     idempotency_key: str | None = None,
+    user_id: str | None = None,
+    module_key: str | None = None,
+    feature_key: str | None = None,
 ) -> LedgerEntry:
-    """Debit an org's balance. `amount` must be positive (the delta applied is
-    negative). Raises InsufficientCreditsError rather than taking the balance
-    negative — the caller decides how to handle that (grace period, etc.)."""
+    """Debit an org's balance, honoring a live admin exemption first.
+
+    `amount` must be positive (the delta applied is negative). Raises
+    InsufficientCreditsError rather than taking the balance negative — the
+    caller decides how to handle that (grace period, etc.).
+
+    Exemptions are enforced HERE, in the single ledger choke point, not in a
+    route or UI. When a matching exemption is live, a zero-delta ledger entry
+    with reason ``exemption_applied`` is written instead of a charge: the
+    balance is untouched, but the exempted usage is still auditable and keeps
+    the ledger append-only. The exemption's own usage counter is consumed
+    atomically by auth-svc.
+    """
     if amount <= 0:
         raise ValueError("debit amount must be positive")
     if not _is_uuid(org_id):
         raise ValueError("org_id must be a uuid")
+
+    # Serialize retries for the same debit before checking the exemption. Two
+    # concurrent retries must not consume two exemption slots before either
+    # one has written the idempotent ledger row.
+    if idempotency_key is not None:
+        await _lock_debit_idempotency(db, org_id, idempotency_key)
+        existing = await _existing_entry(db, org_id, idempotency_key)
+        if existing is not None:
+            return existing
+
+    exemption = await exemptions.check(
+        workspace_id=org_id,
+        user_id=user_id,
+        module_key=module_key,
+        feature_key=feature_key,
+        consume=True,
+    )
+    if exemption is not None:
+        exemption_id = str(exemption.get("id") or "")
+        return await _apply_delta(
+            db,
+            org_id,
+            0,
+            "exemption_applied",
+            "exemption",
+            exemption_id,
+            idempotency_key,
+        )
+
     return await _apply_delta(db, org_id, -amount, reason, reference_type, reference_id, idempotency_key)
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -191,6 +192,239 @@ async def test_rejoin_after_removal_does_not_backcharge(db_app):
             )
         ).first()
     assert (row.status, row.pending_monthly_credits, row.monthly_credits) == ("active", 2, 0)
+
+
+@pytest.mark.asyncio
+async def test_removal_clears_stale_cycle_state_but_preserves_trial(db_app):
+    from app import ledger, membership_commitment
+    from app.db import session
+
+    org, user = _id(), _id()
+    now = datetime.now(timezone.utc)
+    async with session() as db:
+        await ledger.grant_credits(db, org, 10, "test_seed")
+        await membership_commitment.apply_membership_commitment(db, org, user, "member")
+        await db.commit()
+
+    # Simulate the stale state the old release path could leave behind.
+    async with session() as db:
+        await db.execute(
+            text(
+                "UPDATE org_membership_billing SET cycle_status='suspended', "
+                "grace_deadline=:gd, suspended_at=:sa, next_renewal_at=:nr "
+                "WHERE org_id=:o AND user_id=:u"
+            ),
+            {
+                "gd": now - timedelta(days=1),
+                "sa": now - timedelta(days=2),
+                "nr": now - timedelta(days=30),
+                "o": org,
+                "u": user,
+            },
+        )
+        await db.commit()
+
+    async with session() as db:
+        before = (
+            await db.execute(
+                text(
+                    "SELECT trial_started_at, trial_ends_at, anchor_day "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+        await membership_commitment.release_membership_commitment(db, org, user)
+        # Idempotent: a second release changes nothing either.
+        await membership_commitment.release_membership_commitment(db, org, user)
+        await db.commit()
+
+    async with session() as db:
+        after = (
+            await db.execute(
+                text(
+                    "SELECT status, cycle_status, pending_monthly_credits, "
+                    "grace_deadline, suspended_at, next_renewal_at, "
+                    "trial_started_at, trial_ends_at, anchor_day "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+    assert (after.status, after.cycle_status, after.pending_monthly_credits) == (
+        "removed",
+        "removed",
+        0,
+    )
+    assert (after.grace_deadline, after.suspended_at, after.next_renewal_at) == (
+        None,
+        None,
+        None,
+    )
+    # Trial/anchor survive removal so a rejoin cannot grant a second trial.
+    assert (after.trial_started_at, after.trial_ends_at, after.anchor_day) == (
+        before.trial_started_at,
+        before.trial_ends_at,
+        before.anchor_day,
+    )
+
+
+@pytest.mark.asyncio
+async def test_rejoin_rebuilds_active_cycle_and_never_regrants_trial(db_app):
+    from app import ledger, membership_commitment
+    from app.db import session
+    from app.renewal import next_period_after
+
+    org, user = _id(), _id()
+    now = datetime.now(timezone.utc)
+    async with session() as db:
+        await ledger.grant_credits(db, org, 10, "test_seed")
+        await membership_commitment.apply_membership_commitment(db, org, user, "member")
+        await db.commit()
+
+    async with session() as db:
+        original = (
+            await db.execute(
+                text(
+                    "SELECT trial_started_at, trial_ends_at, anchor_day "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+        await membership_commitment.release_membership_commitment(db, org, user)
+        # Legacy/stale removed row: cycle state and a past renewal date survived
+        # the old release implementation.
+        await db.execute(
+            text(
+                "UPDATE org_membership_billing SET cycle_status='suspended', "
+                "grace_deadline=:gd, suspended_at=:sa, next_renewal_at=:nr "
+                "WHERE org_id=:o AND user_id=:u"
+            ),
+            {
+                "gd": now - timedelta(days=10),
+                "sa": now - timedelta(days=11),
+                "nr": now - timedelta(days=40),
+                "o": org,
+                "u": user,
+            },
+        )
+        await db.commit()
+
+    before = datetime.now(timezone.utc)
+    async with session() as db:
+        ok, total, _ = await membership_commitment.apply_membership_commitment(db, org, user, "member")
+        await db.commit()
+    after = datetime.now(timezone.utc)
+    assert (ok, total) == (True, 2)
+
+    async with session() as db:
+        row = (
+            await db.execute(
+                text(
+                    "SELECT status, cycle_status, pending_monthly_credits, "
+                    "grace_deadline, suspended_at, next_renewal_at, "
+                    "trial_started_at, trial_ends_at, anchor_day "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+    assert (row.status, row.cycle_status, row.pending_monthly_credits) == ("active", "active", 2)
+    assert (row.grace_deadline, row.suspended_at) == (None, None)
+    assert row.next_renewal_at > before
+    # Correct cadence: the first anchored date strictly after now (allowing the
+    # test to straddle an anchor/month boundary between apply and assertion).
+    assert row.next_renewal_at in {
+        next_period_after(before, row.anchor_day),
+        next_period_after(after, row.anchor_day),
+    }
+    assert (row.trial_started_at, row.trial_ends_at, row.anchor_day) == (
+        original.trial_started_at,
+        original.trial_ends_at,
+        original.anchor_day,
+    )
+
+    # Even an explicit init call cannot start a second trial on the rejoin row.
+    async with session() as db:
+        await membership_commitment.init_membership_trial(db, org, user)
+        await db.commit()
+    async with session() as db:
+        trial_after = (
+            await db.execute(
+                text(
+                    "SELECT trial_started_at, trial_ends_at, next_renewal_at "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+    assert (trial_after.trial_started_at, trial_after.trial_ends_at) == (
+        original.trial_started_at,
+        original.trial_ends_at,
+    )
+    assert trial_after.next_renewal_at == row.next_renewal_at
+
+
+@pytest.mark.asyncio
+async def test_role_change_preserves_existing_billing_cycle_and_date(db_app):
+    """A role change is not a rejoin: it must only re-price the projected
+    commitment, never clear grace/suspension or move the renewal date.
+    """
+    from app import ledger, membership_commitment
+    from app.db import session
+
+    org, user = _id(), _id()
+    now = datetime.now(timezone.utc)
+    grace_deadline = now + timedelta(days=3)
+    next_renewal_at = now + timedelta(days=5)
+    async with session() as db:
+        await ledger.grant_credits(db, org, 10, "test_seed")
+        await membership_commitment.apply_membership_commitment(db, org, user, "member")
+        await db.execute(
+            text(
+                "UPDATE org_membership_billing SET cycle_status='grace', "
+                "grace_deadline=:gd, next_renewal_at=:nr "
+                "WHERE org_id=:o AND user_id=:u"
+            ),
+            {"gd": grace_deadline, "nr": next_renewal_at, "o": org, "u": user},
+        )
+        await db.commit()
+
+    async with session() as db:
+        before = (
+            await db.execute(
+                text(
+                    "SELECT trial_started_at, trial_ends_at, anchor_day, monthly_credits "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+        ok, total, _ = await membership_commitment.apply_membership_commitment(db, org, user, "org_admin")
+        await db.commit()
+    assert (ok, total) == (True, 5)
+
+    async with session() as db:
+        row = (
+            await db.execute(
+                text(
+                    "SELECT status, cycle_status, pending_monthly_credits, "
+                    "monthly_credits, grace_deadline, next_renewal_at, "
+                    "trial_started_at, trial_ends_at, anchor_day "
+                    "FROM org_membership_billing WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+    assert (row.status, row.cycle_status, row.pending_monthly_credits) == ("active", "grace", 5)
+    assert row.monthly_credits == before.monthly_credits
+    assert (row.grace_deadline, row.next_renewal_at) == (grace_deadline, next_renewal_at)
+    assert (row.trial_started_at, row.trial_ends_at, row.anchor_day) == (
+        before.trial_started_at,
+        before.trial_ends_at,
+        before.anchor_day,
+    )
 
 
 @pytest.mark.asyncio

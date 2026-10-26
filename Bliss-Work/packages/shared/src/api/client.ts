@@ -21,6 +21,8 @@ import {
   BillingLedgerEntryDTO,
   BillingPackageDTO,
   BillingPricingEntryDTO,
+  BillingPurchaseDTO,
+  BillingQuoteDTO,
   BillingReconcileDTO,
   BulkDeleteResultDTO,
   BulkForwardResultDTO,
@@ -2440,6 +2442,54 @@ export class ApiClient {
       `/api/v1/billing/pricing/${encodeURIComponent(key)}`,
       { method: "PUT", body: JSON.stringify({ value }) },
       BillingPricingEntryDTO,
+    );
+  }
+  /** Server-computed price quote for a credit purchase — org_admin only.
+   *  credits/rate/tax are never client-supplied for the actual purchase;
+   *  this is purely a preview the UI shows before the org_admin confirms. */
+  billingPurchaseQuote(body: { credits: number; displayCurrency?: string }) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/purchases/quote",
+      { method: "POST", body: JSON.stringify(body) },
+      BillingQuoteDTO,
+    );
+  }
+  /** Creates (or, with the same idempotencyKey, re-returns) a pending credit
+   *  purchase and — if Cashfree is enabled server-side — a payment session
+   *  to redirect the org_admin to. org_admin only. */
+  billingInitiatePurchase(
+    body: { credits: number; displayCurrency?: string },
+    idempotencyKey: string,
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/purchases",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "idempotency-key": idempotencyKey },
+      },
+      BillingPurchaseDTO,
+    );
+  }
+  /** Poll a purchase's status (e.g. after returning from Cashfree checkout) —
+   *  never used to optimistically credit the balance client-side. */
+  billingGetPurchase(purchaseId: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}`,
+      {},
+      BillingPurchaseDTO,
     );
   }
 

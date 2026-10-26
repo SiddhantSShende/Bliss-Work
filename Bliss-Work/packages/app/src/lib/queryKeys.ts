@@ -191,4 +191,5 @@ export const qk = {
   billingLedger: ["billing", "ledger"] as const,
   billingPackages: ["billing", "packages"] as const,
   billingPricing: ["billing", "pricing"] as const,
+  billingPurchase: (purchaseId: string) => ["billing", "purchase", purchaseId] as const,
 };

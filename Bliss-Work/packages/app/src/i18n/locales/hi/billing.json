@@ -48,8 +48,37 @@
       "reasons": {
         "monthly_grant": "मासिक क्रेडिट अनुदान",
         "renewal_debit": "मासिक नवीनीकरण शुल्क",
-        "manual_adjustment": "मैनुअल समायोजन"
+        "manual_adjustment": "मैनुअल समायोजन",
+        "credit_purchase": "Credit purchase"
       }
+    },
+    "purchase": {
+      "title": "Buy credits",
+      "creditsLabel": "Credits",
+      "minHint": "Your organization's first purchase must be at least {{count}} credits.",
+      "getQuote": "Get quote",
+      "quoteLoading": "Calculating…",
+      "quoteError": "Couldn't calculate a quote — please try again.",
+      "quote": {
+        "usdValue": "USD value",
+        "inrValue": "INR (incl. any applicable uplift)",
+        "gst": "GST (18%)",
+        "total": "Total payable",
+        "displayEquivalent": "≈ {{amount}} {{currency}} (reference only — you're charged in INR)",
+        "gatewayNote": "Cashfree's checkout page will show any additional gateway/network charges before you pay.",
+        "tocNote": "By continuing you agree to our Terms & Conditions, which disclose the uplift applied to INR pricing."
+      },
+      "buyNow": "Buy now",
+      "gatewayDisabled": "Online payments aren't enabled for this deployment yet. Contact support to complete a purchase.",
+      "initiateFailed": "Couldn't start the purchase — please try again.",
+      "status": {
+        "pending": "Payment pending — complete checkout to add credits.",
+        "completed": "Purchase complete — credits added to your balance.",
+        "failed": "Payment failed. No credits were charged.",
+        "expired": "Checkout expired. No credits were charged.",
+        "refunded": "Purchase refunded."
+      },
+      "refreshBalance": "Refresh balance"
     }
   },
   "operator": {

@@ -23,9 +23,24 @@ Grace/suspension: insufficient funds at a due renewal moves the membership to
 `billing_pricing.grace_period_days`) instead of leaving it untouched — the
 org gets a window to top up before the membership is suspended. A later pass
 that finds the deadline has passed and funds are still short flips it to
-`suspended`; if funds exist by then it renews normally. `org_billing_state`
-and `billing_renewal_runs` (the old org-level tables) are no longer read or
-written by this module — left in place as unused relics per the plan.
+`suspended`; if funds exist by then it renews normally. The same pass also
+attempts recovery for an already-`suspended` membership: once the org can
+afford the outstanding period, it is charged once and reactivated. The
+`insufficient_funds` renewal-run row is a record of the failed attempt, NOT a
+"this period is finished" marker — only a `processed` row short-circuits the
+period. That is what makes repeated runs idempotent while still allowing grace
+expiry and top-up recovery.
+
+No back-charge for a gap: when recovering from `grace`/`suspended`, only ONE
+outstanding period is charged. If the next period boundary is already in the
+past, the anchor is advanced past `now` without charging the missed periods,
+so a long suspension cannot turn into a burst of catch-up debits. Active
+memberships keep the previous catch-up behaviour for ordinary scheduler
+downtime.
+
+`org_billing_state` and `billing_renewal_runs` (the old org-level tables) are
+no longer read or written by this module — left in place as unused relics per
+the plan.
 """
 from __future__ import annotations
 
@@ -57,6 +72,22 @@ def next_period(current: datetime, anchor_day: int) -> datetime:
     year = current.year + total // 12
     month = total % 12 + 1
     return period_at(year, month, anchor_day)
+
+
+def next_period_after(current: datetime, anchor_day: int) -> datetime:
+    """First anchored renewal date strictly after `current`.
+
+    Used when a membership starts a fresh active lifecycle (rejoin). The
+    grace/suspension recovery path applies the same rule by advancing its next
+    boundary until it is strictly after `now`. A renewal date in the past would
+    make the next job run immediately charge for a period that has already
+    elapsed. `period_at` clamps short months, so an anchor of 31 still works in
+    February.
+    """
+    candidate = period_at(current.year, current.month, anchor_day)
+    if candidate <= current:
+        candidate = next_period(candidate, anchor_day)
+    return candidate
 
 
 async def _grace_period_days(db: AsyncSession) -> int:
@@ -102,13 +133,73 @@ async def _due_memberships(db: AsyncSession, now: datetime) -> list[tuple[str, s
         await db.execute(
             text(
                 "SELECT org_id, user_id FROM org_membership_billing "
-                "WHERE next_renewal_at <= :now AND cycle_status IN ('trial', 'active', 'grace') "
+                "WHERE status = 'active' AND next_renewal_at IS NOT NULL "
+                "AND next_renewal_at <= :now "
+                "AND cycle_status IN ('trial', 'active', 'grace', 'suspended') "
                 "ORDER BY org_id, user_id"
             ),
             {"now": now},
         )
     ).all()
     return [(str(r[0]), str(r[1])) for r in rows]
+
+
+async def _record_insufficient_run(
+    db: AsyncSession,
+    org_id: str,
+    user_id: str,
+    period_start: datetime,
+    period_end: datetime,
+    cost: int,
+) -> None:
+    """Record the first failed attempt for a period without overwriting an
+    existing run (a repeat failure is the same row)."""
+    await db.execute(
+        text(
+            "INSERT INTO membership_renewal_runs "
+            "(id, org_id, user_id, period_start, period_end, credits_due, status) "
+            "VALUES (:id, :o, :u, :ps, :pe, :due, 'insufficient_funds') "
+            "ON CONFLICT (org_id, user_id, period_start) DO NOTHING"
+        ),
+        {
+            "id": str(uuid6.uuid7()),
+            "o": org_id,
+            "u": user_id,
+            "ps": period_start,
+            "pe": period_end,
+            "due": cost,
+        },
+    )
+
+
+async def _mark_run_processed(
+    db: AsyncSession,
+    org_id: str,
+    user_id: str,
+    period_start: datetime,
+    period_end: datetime,
+    cost: int,
+) -> None:
+    """Mark a period paid, including a row first written as
+    `insufficient_funds` that has now recovered after a top-up."""
+    await db.execute(
+        text(
+            "INSERT INTO membership_renewal_runs "
+            "(id, org_id, user_id, period_start, period_end, credits_due, status) "
+            "VALUES (:id, :o, :u, :ps, :pe, :due, 'processed') "
+            "ON CONFLICT (org_id, user_id, period_start) DO UPDATE SET "
+            "status = 'processed', credits_due = EXCLUDED.credits_due, "
+            "period_end = EXCLUDED.period_end"
+        ),
+        {
+            "id": str(uuid6.uuid7()),
+            "o": org_id,
+            "u": user_id,
+            "ps": period_start,
+            "pe": period_end,
+            "due": cost,
+        },
+    )
 
 
 async def run_renewal_for_membership(
@@ -118,7 +209,7 @@ async def run_renewal_for_membership(
         await db.execute(
             text(
                 "SELECT anchor_day, next_renewal_at, cycle_status, grace_deadline, "
-                "monthly_credits, pending_monthly_credits "
+                "monthly_credits, pending_monthly_credits, status "
                 "FROM org_membership_billing WHERE org_id = :o AND user_id = :u FOR UPDATE"
             ),
             {"o": org_id, "u": user_id},
@@ -126,7 +217,21 @@ async def run_renewal_for_membership(
     ).first()
     if row is None:
         return RenewalOutcome(org_id, user_id, "skipped", reason="no_membership_billing")
-    anchor_day, next_renewal_at, cycle_status, grace_deadline, monthly_credits, pending_monthly_credits = row
+    (
+        anchor_day,
+        next_renewal_at,
+        cycle_status,
+        grace_deadline,
+        monthly_credits,
+        pending_monthly_credits,
+        membership_status,
+    ) = row
+    if membership_status != "active":
+        # Removed (or otherwise non-active) commitments must never be charged,
+        # even if a stale cycle_status/date would otherwise look due.
+        return RenewalOutcome(org_id, user_id, "skipped", reason=f"membership_{membership_status}")
+    if next_renewal_at is None:
+        return RenewalOutcome(org_id, user_id, "skipped", reason="no_next_renewal")
     if next_renewal_at > now:
         return RenewalOutcome(org_id, user_id, "skipped", reason="not_due")
     anchor_day = int(anchor_day) if anchor_day is not None else int(next_renewal_at.day)
@@ -144,21 +249,39 @@ async def run_renewal_for_membership(
             {"o": org_id, "u": user_id, "ps": period_start},
         )
     ).first()
-    if already is not None:
-        # Already processed this period (retry/overlap). A prior "processed"
-        # run may have crashed after this row but before advancing
-        # next_renewal_at — advance it now so this membership isn't asked
-        # about the same period again. A prior "insufficient_funds" run is
-        # left exactly as grace/suspend handling below already left it.
-        if not dry_run and already[0] == "processed" and next_renewal_at <= now:
-            await db.execute(
-                text(
-                    "UPDATE org_membership_billing SET next_renewal_at = :pe "
-                    "WHERE org_id = :o AND user_id = :u AND next_renewal_at = :ps"
-                ),
-                {"pe": period_end, "o": org_id, "u": user_id, "ps": period_start},
-            )
-        return RenewalOutcome(org_id, user_id, "skipped", credits_due=int(already[1]), reason=f"already_{already[0]}")
+    if already is not None and already[0] == "processed":
+        # This period is genuinely finished. A prior "processed" run may have
+        # crashed after the run row but before advancing next_renewal_at —
+        # advance it now so this membership isn't asked about the same period
+        # again. Also repair cycle state left behind by the old code, which
+        # could charge a suspended membership and leave it suspended.
+        if not dry_run:
+            next_due = period_end
+            if cycle_status in ("grace", "suspended"):
+                while next_due <= now:
+                    next_due = next_period(next_due, anchor_day)
+                await db.execute(
+                    text(
+                        "UPDATE org_membership_billing SET next_renewal_at = :pe, "
+                        "cycle_status = 'active', grace_deadline = NULL, "
+                        "suspended_at = NULL, updated_at = now() "
+                        "WHERE org_id = :o AND user_id = :u AND next_renewal_at = :ps"
+                    ),
+                    {"pe": next_due, "o": org_id, "u": user_id, "ps": period_start},
+                )
+            else:
+                await db.execute(
+                    text(
+                        "UPDATE org_membership_billing SET next_renewal_at = :pe "
+                        "WHERE org_id = :o AND user_id = :u AND next_renewal_at = :ps"
+                    ),
+                    {"pe": next_due, "o": org_id, "u": user_id, "ps": period_start},
+                )
+        return RenewalOutcome(org_id, user_id, "skipped", credits_due=int(already[1]), reason="already_processed")
+
+    # An existing "insufficient_funds" row means this period was attempted and
+    # not charged — not that it is finished. Fall through so a later run can
+    # suspend at the deadline (still unfunded) or recover (funded).
 
     if dry_run:
         return RenewalOutcome(org_id, user_id, "processed", credits_due=cost, reason="dry_run")
@@ -176,27 +299,33 @@ async def run_renewal_for_membership(
                 reference_type="membership_renewal",
                 reference_id=f"{user_id}:{period_start.isoformat()}",
                 idempotency_key=f"membership_renewal:{org_id}:{user_id}:{period_start.isoformat()}",
+                # A user-level exemption makes this membership renewal free;
+                # module/feature exemptions are checked by whichever usage path
+                # passes those keys. The ledger is the single enforcement point.
+                user_id=user_id,
             )
         except ledger.InsufficientCreditsError:
             insufficient = True
 
     if insufficient:
+        if cycle_status == "suspended":
+            # Already suspended and still unfunded: no second suspension event,
+            # no state change. Keep the run row for audit/idempotency.
+            await _record_insufficient_run(db, org_id, user_id, period_start, period_end, cost)
+            return RenewalOutcome(
+                org_id, user_id, "skipped", credits_due=cost, reason="already_suspended"
+            )
+
         if grace_expired:
             await db.execute(
                 text(
-                    "UPDATE org_membership_billing SET cycle_status = 'suspended', suspended_at = now(), "
-                    "updated_at = now() WHERE org_id = :o AND user_id = :u"
+                    "UPDATE org_membership_billing SET cycle_status = 'suspended', "
+                    "suspended_at = COALESCE(suspended_at, now()), updated_at = now() "
+                    "WHERE org_id = :o AND user_id = :u"
                 ),
                 {"o": org_id, "u": user_id},
             )
-            await db.execute(
-                text(
-                    "INSERT INTO membership_renewal_runs (id, org_id, user_id, period_start, period_end, credits_due, status) "
-                    "VALUES (:id, :o, :u, :ps, :pe, :due, 'insufficient_funds') "
-                    "ON CONFLICT (org_id, user_id, period_start) DO NOTHING"
-                ),
-                {"id": str(uuid6.uuid7()), "o": org_id, "u": user_id, "ps": period_start, "pe": period_end, "due": cost},
-            )
+            await _record_insufficient_run(db, org_id, user_id, period_start, period_end, cost)
             await outbox_helpers.enqueue_outbox(
                 db,
                 BILLING_EVENTS_TOPIC,
@@ -210,7 +339,8 @@ async def run_renewal_for_membership(
             await db.execute(
                 text(
                     "UPDATE org_membership_billing SET cycle_status = 'grace', "
-                    "grace_deadline = :gd, updated_at = now() WHERE org_id = :o AND user_id = :u"
+                    "grace_deadline = :gd, suspended_at = NULL, updated_at = now() "
+                    "WHERE org_id = :o AND user_id = :u"
                 ),
                 {"gd": now + timedelta(days=grace_days), "o": org_id, "u": user_id},
             )
@@ -221,35 +351,27 @@ async def run_renewal_for_membership(
                 {"kind": "membership.grace_started", "orgId": org_id, "userId": user_id, "periodStart": period_start.isoformat()},
             )
         # else: already in grace, deadline not yet passed — leave as is.
-        await db.execute(
-            text(
-                "INSERT INTO membership_renewal_runs (id, org_id, user_id, period_start, period_end, credits_due, status) "
-                "VALUES (:id, :o, :u, :ps, :pe, :due, 'insufficient_funds') "
-                "ON CONFLICT (org_id, user_id, period_start) DO NOTHING"
-            ),
-            {"id": str(uuid6.uuid7()), "o": org_id, "u": user_id, "ps": period_start, "pe": period_end, "due": cost},
-        )
+        await _record_insufficient_run(db, org_id, user_id, period_start, period_end, cost)
         return RenewalOutcome(org_id, user_id, "insufficient_funds", credits_due=cost)
 
-    # Success: promote pending -> current, advance the anchor, and clear any
-    # trial/grace state this membership was in.
-    new_cycle_status = "active" if cycle_status in ("trial", "grace") else cycle_status
+    # Success: promote pending -> current, advance the anchor, clear trial/
+    # grace/suspension state. When recovering from grace/suspension, charge
+    # only this outstanding period and move the anchor past `now` — never
+    # bill the elapsed gap as a burst of catch-up renewals.
+    next_due = period_end
+    if cycle_status in ("grace", "suspended"):
+        while next_due <= now:
+            next_due = next_period(next_due, anchor_day)
     await db.execute(
         text(
             "UPDATE org_membership_billing SET monthly_credits = :c, pending_monthly_credits = NULL, "
-            "cycle_status = :cs, grace_deadline = NULL, next_renewal_at = :pe, updated_at = now() "
+            "cycle_status = 'active', grace_deadline = NULL, suspended_at = NULL, "
+            "next_renewal_at = :pe, updated_at = now() "
             "WHERE org_id = :o AND user_id = :u"
         ),
-        {"c": cost, "cs": new_cycle_status, "pe": period_end, "o": org_id, "u": user_id},
+        {"c": cost, "pe": next_due, "o": org_id, "u": user_id},
     )
-    await db.execute(
-        text(
-            "INSERT INTO membership_renewal_runs (id, org_id, user_id, period_start, period_end, credits_due, status) "
-            "VALUES (:id, :o, :u, :ps, :pe, :due, 'processed') "
-            "ON CONFLICT (org_id, user_id, period_start) DO NOTHING"
-        ),
-        {"id": str(uuid6.uuid7()), "o": org_id, "u": user_id, "ps": period_start, "pe": period_end, "due": cost},
-    )
+    await _mark_run_processed(db, org_id, user_id, period_start, period_end, cost)
     return RenewalOutcome(org_id, user_id, "processed", credits_due=cost)
 
 

@@ -72,21 +72,27 @@ async def test_grace_started_fires_once_not_once_per_retry(db_app):
         await db.commit()
     assert outcome1.status == "insufficient_funds"
 
-    # membership_renewal_runs now has a row for this (org, user, period_start),
-    # so a literal re-run of run_renewal_for_membership short-circuits via the
-    # "already processed this period" guard before reaching the grace/suspend
-    # branch at all — that path is exercised by
-    # test_rerun_on_same_period_is_idempotent_no_double_charge. The retry this
-    # test is about is a DIFFERENT real shape: next_renewal_at was never
-    # advanced (see the assertion in test_insufficient_funds_moves_to_grace_
-    # without_advancing_anchor), so the scheduler's `_due_memberships` query
-    # (next_renewal_at <= now AND cycle_status IN ('trial','active','grace'))
-    # keeps finding this membership due on every subsequent pass. Simulate
-    # exactly that second pass directly against cycle_status='grace'.
+    # membership_renewal_runs has an `insufficient_funds` row for this period,
+    # but that row records a failed attempt, NOT a finished period. A literal
+    # re-run must still make the grace/suspend decision (and must still be able
+    # to top-up-recover later) without emitting grace_started again.
     async with session() as db:
         outcome2 = await run_renewal_for_membership(db, org, user, now)
         await db.commit()
-    assert outcome2.status == "skipped"  # membership_renewal_runs guard, not a fresh decision
+    assert outcome2.status == "insufficient_funds"
+
+    async with session() as db:
+        state = (
+            await db.execute(
+                text(
+                    "SELECT cycle_status, next_renewal_at FROM org_membership_billing "
+                    "WHERE org_id=:o AND user_id=:u"
+                ),
+                {"o": org, "u": user},
+            )
+        ).first()
+    assert state.cycle_status == "grace"
+    assert state.next_renewal_at == now
 
     async with session() as db:
         grace_events = await _outbox_rows(db, "membership.grace_started")

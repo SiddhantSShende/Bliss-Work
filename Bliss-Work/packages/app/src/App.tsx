@@ -61,8 +61,8 @@ import { ForgotPassword } from "./routes/ForgotPassword";
 import { ResetPassword } from "./routes/ResetPassword";
 import { VerifyEmail } from "./routes/VerifyEmail";
 import { MfaChallenge } from "./routes/MfaChallenge";
-import { SuperAdminLogin } from "./routes/SuperAdminLogin";
-import { SuperAdminDashboard } from "./routes/SuperAdminDashboard";
+import { AdminLogin } from "./routes/AdminLogin";
+import { AdminDashboard } from "./routes/AdminDashboard";
 
 // AppShell is separate from the routes it frames: it is needed by EVERY
 // authenticated route, so it belongs in the app-core chunk rather than being
@@ -251,15 +251,26 @@ export function App({ config }: { config: PlatformConfig }) {
                       is still owed — carries its pendingToken only in router
                       state, never the URL. */}
                   <Route path="/mfa-challenge" element={<MfaChallenge />} />
-                  {/* Super Admin — a single operator credential, wholly
+                  {/* Admin Panel — a single operator credential, wholly
                       separate from the org login above: no registration,
                       no CAPTCHA/MFA flow of its own. Auth-gating for the
-                      dashboard happens INSIDE SuperAdminDashboard (re-checks
+                      dashboard happens INSIDE AdminDashboard (re-checks
                       the token against the server on every mount), not via
                       a route-level guard, since this session is not stored
-                      in store/session.ts. */}
-                  <Route path="/super-admin/login" element={<SuperAdminLogin />} />
-                  <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
+                      in store/session.ts.
+
+                      /admin/login is the canonical entry point. The old
+                      /super-admin/* URLs redirect here so existing
+                      bookmarks and documentation keep working. */}
+                  <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+                  <Route path="/admin/login" element={<AdminLogin />} />
+                  <Route path="/admin/dashboard/*" element={<AdminDashboard />} />
+                  <Route path="/super-admin" element={<Navigate to="/admin/dashboard" replace />} />
+                  <Route path="/super-admin/login" element={<Navigate to="/admin/login" replace />} />
+                  <Route
+                    path="/super-admin/dashboard/*"
+                    element={<Navigate to="/admin/dashboard" replace />}
+                  />
                   {/* Meeting invite links land here, OUTSIDE /app so someone
                       in another organisation is not bounced through an app
                       shell scoped to an org they do not belong to. Auth-gating
@@ -467,22 +478,20 @@ function SessionBootstrap({
 }) {
   const { t } = useTranslation("common");
   const status = useSession((s) => s.status);
-  // The Super Admin surface (routes/SuperAdminLogin.tsx, SuperAdminDashboard.tsx)
-  // has no org, no `users` row, and no refresh-token cookie to rotate — it is a
+  // The Admin Panel surface (routes/AdminLogin.tsx, AdminDashboard.tsx) has no
+  // org, no `users` row, and no refresh-token cookie to rotate — it is a
   // wholly separate credential (see auth-svc/app/routes/super_admin.py). Before
-  // this check, EVERY load of /super-admin/login or /super-admin/dashboard sat
-  // behind this component's own refreshSession() call below (an attempt to
-  // refresh a session that was never going to exist on this path), showing a
-  // blocking "Loading…" screen ahead of anything that route renders — the
-  // visible extra step reported as still appearing after the dashboard's own
-  // redundant /me check was removed. That earlier fix was correct but
-  // addressed a different, inner layer; this is the actual gate every
-  // /super-admin/* load was passing through first.
-  const isSuperAdminRoute = useLocation().pathname.startsWith("/super-admin");
-  const [ready, setReady] = useState(isSuperAdminRoute);
+  // this check, EVERY load of an admin route sat behind this component's own
+  // refreshSession() call below (an attempt to refresh a session that was
+  // never going to exist on this path), showing a blocking "Loading…" screen
+  // ahead of anything that route renders.
+  const { pathname } = useLocation();
+  const isAdminRoute =
+    pathname === "/admin" || pathname.startsWith("/admin/") || pathname.startsWith("/super-admin");
+  const [ready, setReady] = useState(isAdminRoute);
 
   useEffect(() => {
-    if (isSuperAdminRoute) return;
+    if (isAdminRoute) return;
     let alive = true;
     (async () => {
       // The Electron meeting window's own credential IPC is deliberately
@@ -506,7 +515,7 @@ function SessionBootstrap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (isSuperAdminRoute) return <>{children}</>;
+  if (isAdminRoute) return <>{children}</>;
   if (!ready || status === "loading")
     return (
       <div className="flex h-full items-center justify-center text-[var(--color-muted)]">

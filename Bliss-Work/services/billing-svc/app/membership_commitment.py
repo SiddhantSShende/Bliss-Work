@@ -24,8 +24,12 @@ past calls needed.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from .renewal import next_period_after
 
 _ROLE_PRICING_KEYS = {
     "org_admin": "admin_monthly_credits",
@@ -91,29 +95,78 @@ async def apply_membership_commitment(
         return False, projected_total, balance
 
     # Trial/anchor columns are only ever set on a genuine first INSERT (a
-    # brand-new (org_id, user_id) row) — the ON CONFLICT branch below never
-    # touches them, so a role change or rejoin can never reset or re-grant a
-    # trial. init_membership_trial is called separately, after we know
-    # whether this was an insert or an update.
+    # brand-new (org_id, user_id) row) — the rejoin branch below preserves
+    # trial_started_at/trial_ends_at, so a role change or rejoin can never
+    # reset or re-grant a trial. init_membership_trial is called separately,
+    # after we know whether this was an insert or an update.
     existing = (
         await db.execute(
-            text("SELECT 1 FROM org_membership_billing WHERE org_id = :o AND user_id = :u"),
+            text(
+                "SELECT status, anchor_day, trial_started_at FROM org_membership_billing "
+                "WHERE org_id = :o AND user_id = :u"
+            ),
             {"o": org_id, "u": user_id},
         )
     ).first()
     is_new_row = existing is None
+    was_removed = existing is not None and existing.status == "removed"
 
-    await db.execute(
-        text(
-            "INSERT INTO org_membership_billing (org_id, user_id, monthly_credits, pending_monthly_credits, status) "
-            "VALUES (:o, :u, 0, :cost, 'active') "
-            "ON CONFLICT (org_id, user_id) DO UPDATE SET "
-            "pending_monthly_credits = EXCLUDED.pending_monthly_credits, status = 'active', updated_at = now()"
-        ),
-        {"o": org_id, "u": user_id, "cost": cost},
-    )
     if is_new_row:
+        await db.execute(
+            text(
+                "INSERT INTO org_membership_billing (org_id, user_id, monthly_credits, pending_monthly_credits, status) "
+                "VALUES (:o, :u, 0, :cost, 'active')"
+            ),
+            {"o": org_id, "u": user_id, "cost": cost},
+        )
         await init_membership_trial(db, org_id, user_id)
+    elif was_removed:
+        # Rejoin: start a fresh ACTIVE billing cycle. The old row kept its
+        # trial timestamps (and therefore can never get a second trial) but
+        # may still be suspended/grace/removed at the cycle level and carry a
+        # renewal date from the previous life. Rebuild those explicitly.
+        #
+        # next_renewal_at is the next anchored date strictly after now, i.e.
+        # a valid future date on the member's existing cadence — never the
+        # stale past date, which would immediately charge for the period(s)
+        # they were absent (the no-back-charge-for-the-gap rule).
+        now = datetime.now(timezone.utc)
+        if existing.anchor_day is not None:
+            anchor_day = int(existing.anchor_day)
+        elif existing.trial_started_at is not None:
+            anchor_day = int(existing.trial_started_at.day)
+        else:
+            anchor_day = now.day
+        next_renewal_at = next_period_after(now, anchor_day)
+
+        await db.execute(
+            text(
+                "UPDATE org_membership_billing SET pending_monthly_credits = :cost, "
+                "status = 'active', cycle_status = 'active', grace_deadline = NULL, "
+                "suspended_at = NULL, next_renewal_at = :next_renewal_at, "
+                "anchor_day = :anchor_day, updated_at = now() "
+                "WHERE org_id = :o AND user_id = :u"
+            ),
+            {
+                "cost": cost,
+                "next_renewal_at": next_renewal_at,
+                "anchor_day": anchor_day,
+                "o": org_id,
+                "u": user_id,
+            },
+        )
+    else:
+        # Existing active/trial/grace/suspended row: this is a role change or
+        # idempotent retry, not a rejoin. Update only the projected cost and
+        # commitment status; the current billing cycle/date is authoritative.
+        await db.execute(
+            text(
+                "UPDATE org_membership_billing SET pending_monthly_credits = :cost, "
+                "status = 'active', updated_at = now() "
+                "WHERE org_id = :o AND user_id = :u"
+            ),
+            {"cost": cost, "o": org_id, "u": user_id},
+        )
     return True, projected_total, balance
 
 
@@ -139,11 +192,21 @@ async def init_membership_trial(db: AsyncSession, org_id: str, user_id: str) -> 
 
 async def release_membership_commitment(db: AsyncSession, org_id: str, user_id: str) -> None:
     """No refund, no ledger entry — this only stops the member from counting
-    toward the org's PROJECTED future commitment. Idempotent (a second call
-    on an already-removed row is a no-op update)."""
+    toward the org's PROJECTED future commitment and removes them from the
+    renewal schedule. Idempotent (a second call on an already-removed row is
+    a no-op update).
+
+    Clearing cycle_status/grace/suspended_at/next_renewal_at matters: a
+    removed row must never look due to the renewal worker, and a later rejoin
+    must not inherit a stale suspension or a past renewal date. Trial
+    timestamps and anchor_day are deliberately preserved — rejoin resumes the
+    existing membership lifecycle and can never grant a second trial.
+    """
     await db.execute(
         text(
-            "UPDATE org_membership_billing SET pending_monthly_credits = 0, status = 'removed', updated_at = now() "
+            "UPDATE org_membership_billing SET pending_monthly_credits = 0, "
+            "status = 'removed', cycle_status = 'removed', grace_deadline = NULL, "
+            "suspended_at = NULL, next_renewal_at = NULL, updated_at = now() "
             "WHERE org_id = :o AND user_id = :u"
         ),
         {"o": org_id, "u": user_id},

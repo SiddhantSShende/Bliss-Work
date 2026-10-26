@@ -14,7 +14,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config
+from . import config, metrics
 from .convert import convert
 from .errors import ConvertError
 from .spec import SPECS
@@ -51,8 +51,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(err.status, json.dumps({"code": code}).encode(), "application/json")
 
     def do_GET(self) -> None:
-        if urlparse(self.path).path == "/healthz":
+        path = urlparse(self.path).path
+        if path == "/healthz":
             self._send(200, b"ok", "text/plain")
+        elif path == "/metrics":
+            self._send(200, metrics.render(), "text/plain; version=0.0.4")
         else:
             self._fail(ConvertError.UNSUPPORTED)
 
@@ -73,7 +76,9 @@ class Handler(BaseHTTPRequestHandler):
         if length > config.MAX_INPUT_BYTES:
             return self._fail(ConvertError.TOO_LARGE)
         if not _slots.acquire(blocking=False):
+            metrics.record_request(spec.kind, ConvertError.BUSY, 0.0)
             return self._fail(ConvertError.BUSY)
+        metrics.mark_in_progress(1)
 
         started = time.monotonic()
         job_dir = os.path.join(config.JOBS_ROOT, uuid.uuid4().hex)
@@ -92,7 +97,10 @@ class Handler(BaseHTTPRequestHandler):
             # is sent back, and the slot is freed only once the disk is clean.
             shutil.rmtree(job_dir, ignore_errors=True)
             _slots.release()
-        ms = int((time.monotonic() - started) * 1000)
+            metrics.mark_in_progress(-1)
+        duration = time.monotonic() - started
+        ms = int(duration * 1000)
+        metrics.record_request(spec.kind, code, duration)
         _log(event="convert", kind=spec.kind, result=code, in_bytes=length, out_bytes=len(data), ms=ms)
         if code != "ok":
             return self._fail(code)
