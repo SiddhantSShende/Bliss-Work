@@ -1,0 +1,71 @@
+/* Admin Panel theme tokens — scoped under `[data-admin-theme]`, never on
+ * `:root`/`.dark`. The main app's theme.css already defines these same
+ * custom-property NAMES (--color-bg, --color-fg, --color-surface, …) and
+ * every admin component already consumes them through Tailwind's
+ * `bg-surface`/`text-fg`/`border-border`/etc. utilities (see features/admin/
+ * ui.tsx, AdminPanel.tsx, AdminDashboard.tsx's loading/error screens).
+ * CSS custom properties resolve to the NEAREST ancestor's declaration, so
+ * redeclaring them here on a wrapper div — rather than on `:root` or toggling
+ * the main app's `.dark` class — repaints every admin screen correctly
+ * without touching a single existing className, and without leaking into
+ * the website/desktop app outside that wrapper.
+ *
+ * Secondary tokens (success/danger/warning/chart-ink/accent/…) are not part
+ * of this feature's required palette; they're carried over unchanged from
+ * the main theme's own light/.dark blocks (already contrast-validated
+ * there — see theme.css) so charts, status badges and the trend sparkline
+ * keep working inside the Admin Panel exactly as they do today.
+ */
+
+[data-admin-theme="light"] {
+  --color-bg: #f5f7fa;
+  --color-surface: #ffffff;
+  --color-surface-2: #eef1f5;
+  --color-border: #e5e7eb;
+  --color-fg: #111827;
+  --color-muted: #6b7280;
+  --color-accent: #2563eb;
+  --color-accent-strong: #1d4ed8;
+  --color-accent-fg: #ffffff;
+  --color-accent-soft: #eff6ff;
+  --color-brand-from: #60a5fa;
+  --color-brand-mid: color-mix(in oklab, var(--color-brand-from) 50%, var(--color-brand-to));
+  --color-brand-to: #2563eb;
+  --color-success: oklch(0.7 0.15 158);
+  --color-danger: oklch(0.62 0.21 25);
+  --color-warning: oklch(0.8 0.15 80);
+  --color-chart-ink: oklch(0.58 0.22 285);
+  --color-chart-context: oklch(0.72 0.02 280);
+  --color-chart-grid: oklch(0.93 0.008 285);
+}
+
+[data-admin-theme="dark"] {
+  --color-bg: #0b0f14;
+  --color-surface: #141a22;
+  --color-surface-2: #1b232d;
+  --color-border: #2a3441;
+  --color-fg: #f3f4f6;
+  --color-muted: #94a3b8;
+  --color-accent: #3b82f6;
+  --color-accent-strong: #60a5fa;
+  --color-accent-fg: #000000;
+  --color-accent-soft: #172554;
+  --color-brand-from: #60a5fa;
+  --color-brand-mid: color-mix(in oklab, var(--color-brand-from) 50%, var(--color-brand-to));
+  --color-brand-to: #3b82f6;
+  --color-success: oklch(0.75 0.15 158);
+  --color-danger: oklch(0.68 0.2 25);
+  --color-warning: oklch(0.82 0.15 80);
+  --color-chart-ink: oklch(0.66 0.2 288);
+  --color-chart-context: oklch(0.5 0.02 280);
+  --color-chart-grid: oklch(0.3 0.025 280);
+}
+
+/* The wrapper itself paints the scoped background/text so every admin route
+ * (including a loading/error screen rendered before any inner Card mounts)
+ * is correct from the first frame, not just the cards inside it. */
+.admin-theme-root {
+  min-height: 100vh;
+  background-color: var(--color-bg);
+  color: var(--color-fg);
+}

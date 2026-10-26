@@ -416,6 +416,14 @@ export function startReceiverTransfer(opts: {
   // Subscribe the wire BEFORE the offer flow so we don't race the sender's
   // first ICE candidate. Populated below; torn down in teardown().
   let offIce: (() => void) | null = null;
+  // Serializes writes to an async `onChunk` sink. dc.onmessage dispatches
+  // synchronously per frame, so with an async sink the handler for chunk
+  // N+1 can run — and would otherwise need to validate ordering — before
+  // chunk N's onChunk() promise resolves. Ordering is therefore validated
+  // and nextExpected advanced synchronously on receipt (below); only the
+  // actual write is chained onto this promise so writes still land in
+  // order without the receipt-side race dropping valid chunks.
+  let writeChain: Promise<void> = Promise.resolve();
 
   const update = (s: TransferState) => {
     state = s;
@@ -478,6 +486,11 @@ export function startReceiverTransfer(opts: {
               progress: { bytesDone, bytesTotal: opts.meta.size, chunkIndex: 0, chunkTotal },
             });
           } else if (msg.type === "FIN") {
+            // FIN is the last ordered frame, but the last chunk's write may
+            // still be in flight on writeChain — wait for it before
+            // finalizing, otherwise onDone can verify a sink that's missing
+            // its final bytes.
+            await writeChain;
             // Integrity gate: onDone finalizes the sink, which verifies the
             // received bytes' sha256 against the offer. true → DONE; false →
             // MISMATCH (the sink discards the corrupt file).
@@ -514,9 +527,14 @@ export function startReceiverTransfer(opts: {
         // which would just let it retry forever). See maxChunkIndex above.
         throw new Error("peer sent more data than the offer's negotiated size");
       }
-      await opts.onChunk(idx, payload);
+      // Advance the expected index synchronously so the next frame (which
+      // dc.onmessage may dispatch before this chunk's write below settles)
+      // is validated against the right value instead of racing it. The
+      // write itself is chained to preserve order on the sink.
       nextExpected += 1;
       bytesDone += payload.byteLength;
+      writeChain = writeChain.then(() => opts.onChunk(idx, payload));
+      await writeChain;
       opts.onProgress({
         bytesDone,
         bytesTotal: opts.meta.size,
