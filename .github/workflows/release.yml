@@ -10,9 +10,10 @@ name: Release Desktop
 # checkout still clones from the true root and none of those paths exist there
 # directly.
 #
-# Builds the BlissWork desktop installers on each platform's native runner,
-# CODE-SIGNS them, publishes SHA-256 checksums, and deploys straight to our VPS
-# download host (NOT GitHub Releases — the marketing site + web app link to
+# Builds the BlissWork desktop installers on hosted platform runners and a
+# repository-scoped Windows build VM, CODE-SIGNS them, publishes SHA-256
+# checksums, and deploys to our VPS download host (NOT GitHub Releases — the
+# marketing site + web app link to
 # https://communication.rnrtechs.com/downloads/<stable-name>).
 #
 # ── Auto-update ──────────────────────────────────────────────────────────────
@@ -36,9 +37,10 @@ name: Release Desktop
 #
 # ── Triggers ─────────────────────────────────────────────────────────────────
 #   - every push to `Prod-Sid` (the production branch — see below) →
-#     auto-publishes version 0.1.<run_number>
+#     publishes the next version resolved from the live updater feed
 #   - a `v*` tag            → publishes that exact version
-#   - manual dispatch       → 0.1.<run_number>
+#   - manual dispatch       → next version from the live update feed
+#   - manual build_only     → validation build, never signs or publishes
 #
 # This used to be `workflow_run: workflows: ["CI"]`, gated on CI passing first.
 # `ci.yml` had the same undiscovered-location problem as this file — it had
@@ -54,8 +56,8 @@ name: Release Desktop
 # (also its GitHub default branch, since 2026-08-28); `main` exists only as a
 # stale first commit with no remote pushes. Update this if that ever changes.
 #
-# Every run also uploads the installers as workflow artifacts, so a dry run
-# without secrets still produces (unsigned) builds you can inspect.
+# Builds also upload installers as workflow artifacts. A build_only dispatch
+# skips release secrets and publishing so its unsigned outputs can be inspected.
 #
 # ── Repository secrets ───────────────────────────────────────────────────────
 # Windows signing (SSL.com eSigner — cloud, cross-platform; see apps/desktop/SIGNING.md):
@@ -63,7 +65,7 @@ name: Release Desktop
 # macOS signing + notarization (Apple Developer ID):
 #   MAC_CSC_LINK (base64 of the Developer ID Application .p12)   MAC_CSC_KEY_PASSWORD
 #   APPLE_ID     APPLE_APP_SPECIFIC_PASSWORD     APPLE_TEAM_ID
-# Deploy to the VPS (optional — skipped if unset):
+# Normal-release VPS publication credentials (required by preflight):
 #   VPS_HOST  VPS_USER  VPS_PATH (/home/ubuntu/BlissWork/downloads)
 #   VPS_SSH_KEY (a private key whose public half is in the VPS user's authorized_keys)
 #
@@ -72,8 +74,9 @@ name: Release Desktop
 # `npm run build` empties it, so every website rebuild silently deleted the whole
 # installer set and update feed until the next release run.
 #
-# Any signing/deploy stage whose secrets are absent is SKIPPED, so this workflow
-# is safe to run before you've bought a certificate. See docs/DEPLOY.md.
+# Build-only dispatches skip preflight and the entire signing/publishing job.
+# Normal releases require VPS credentials; signing credentials remain optional.
+# See docs/DEPLOY.md.
 
 on:
   push:
@@ -81,6 +84,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      build_only:
+        description: Build and validate artifacts without signing or publishing
+        required: false
+        type: boolean
+        default: false
 
 # Serialize: releases publish into a single shared directory on the VPS, so two
 # concurrent rsyncs could interleave a manifest with another version's binary.
@@ -97,7 +106,7 @@ env:
 
 jobs:
   # ───────────────────────────────────────────────────────────────────────────
-  # Decide the version once, so all three platform builds agree on it. They must:
+  # Decide the version once, so all platform builds agree on it. They must:
   # electron-updater compares the version in latest.yml against the running app,
   # and a mac build numbered differently from the Windows one would advertise a
   # different release under the same feed.
@@ -112,6 +121,7 @@ jobs:
   # ───────────────────────────────────────────────────────────────────────────
   preflight:
     name: Preflight (secrets)
+    if: ${{ inputs.build_only != true }}
     runs-on: ubuntu-latest
     env:
       VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -157,6 +167,7 @@ jobs:
   version:
     name: Resolve version
     needs: preflight
+    if: ${{ always() && (needs.preflight.result == 'success' || inputs.build_only == true) }}
     runs-on: ubuntu-latest
     env:
       VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -174,28 +185,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # `github.run_number` used to be the whole version formula: "monotonic
-      # across the repo, so successive pushes always produce a strictly
-      # increasing semver." That was true for run_number itself, but this
-      # workflow had NEVER run before 2026-08-28 (see the file-location note
-      # at the top) — meanwhile scripts/publish-desktop.sh / `make
-      # desktop-release` had been publishing manually for weeks and had
-      # already reached 0.1.22. The very first automated run started counting
-      # from run_number≈12 and silently published 0.1.12 over the live 0.1.22
-      # — a downgrade electron-updater will never offer to an already-updated
-      # client, permanently stranding it. Verified against
-      # downloads-backup/20260827T123710Z/latest.yml (version: 0.1.21, backed
-      # up moments before that manual release wrote 0.1.22) and a client
-      # report of running 0.1.22 while the feed had regressed to 0.1.13.
-      #
-      # Fix: ask the live feed itself, the same way `make desktop-release` /
-      # scripts/build-desktop-container.sh already do via
-      # scripts/next-desktop-version.mjs — read every latest*.yml that is
-      # ACTUALLY published right now and bump the highest patch found, so
-      # this path and the manual path share one strictly-increasing number
-      # no matter which one published last.
+      # A validation dispatch deliberately avoids the live feed and gets a
+      # clearly non-production version. Normal tags use their tagged version;
+      # other releases resolve the next version from the live updater feed.
       - name: Fetch the live update feed
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ inputs.build_only != true && !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy
@@ -212,7 +206,9 @@ jobs:
           # `push` now covers BOTH a tag push and an ordinary branch push (see
           # the trigger block above) — event_name alone no longer distinguishes
           # them, so check the ref itself.
-          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
+          if [ "${{ inputs.build_only }}" = "true" ]; then
+            VERSION="0.0.0-validation.${GITHUB_RUN_NUMBER}"
+          elif [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
             # Tag push: v1.2.3 → 1.2.3
             VERSION="${GITHUB_REF_NAME#v}"
           else
@@ -223,9 +219,8 @@ jobs:
           echo "Releasing $VERSION"
 
   # ───────────────────────────────────────────────────────────────────────────
-  # Build each OS on its native runner. macOS is signed + notarized in-place here
-  # (electron-builder signs the .app during packaging); Windows is signed in the
-  # `release` job below (CodeSignTool is cross-platform, so we sign on Linux).
+  # Build Linux/macOS on hosted native runners. The Windows NSIS build runs in
+  # its own repository-scoped VM job below; AppX/MSIX remains in build-msix.yml.
   # ───────────────────────────────────────────────────────────────────────────
   build:
     name: Build (${{ matrix.os }})
@@ -235,7 +230,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     # The npm workspace root is Bliss-Work/, not the checkout root — this repo
     # has Bliss-Work/ and Bliss-Website/ as siblings at the top. Applies to
     # every plain `run:` step below; a step with its OWN `working-directory:`
@@ -250,7 +245,7 @@ jobs:
     # GitHub's workflow schema validator (the whole run fails before any job
     # starts, with no logs — verified 2026-08-28).
     env:
-      MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      MAC_CSC_LINK: ${{ inputs.build_only != true && secrets.MAC_CSC_LINK || '' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -299,7 +294,7 @@ jobs:
       # expression still creates the key. Only export them here, in a step
       # that plainly does not run at all when the secret is absent.
       - name: Configure macOS signing credentials
-        if: runner.os == 'macOS' && env.MAC_CSC_LINK != ''
+        if: runner.os == 'macOS' && env.MAC_CSC_LINK != '' && inputs.build_only != true
         env:
           CSC_LINK_VALUE: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD_VALUE: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
@@ -325,10 +320,10 @@ jobs:
           # instead of failing. The afterSign hook (build/notarize.cjs) notarizes
           # only when the APPLE_* creds are also set. CSC_LINK/CSC_KEY_PASSWORD
           # are NOT set here — see "Configure macOS signing credentials" above.
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ (runner.os == 'macOS' && env.MAC_CSC_LINK != '') && 'true' || 'false' }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ (runner.os == 'macOS' && env.MAC_CSC_LINK != '' && inputs.build_only != true) && 'true' || 'false' }}
+          APPLE_ID: ${{ inputs.build_only != true && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.build_only != true && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ inputs.build_only != true && secrets.APPLE_TEAM_ID || '' }}
         # `--publish never` is required, not merely cautious: the `generic`
         # provider is download-only, so electron-builder has nowhere to upload.
         # It still WRITES the latest*.yml manifests into release/, which is what
@@ -398,14 +393,48 @@ jobs:
           # build itself succeeded.
           retention-days: 1
 
+  build-windows:
+    name: Build (Windows NSIS on release VM)
+    needs: version
+    runs-on: [self-hosted, Windows, X64, blisswork-release]
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: Bliss-Work
+    env:
+      TB_GOOGLE_API_KEY: ${{ inputs.build_only != true && secrets.TB_GOOGLE_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+
+      - name: Build and validate Windows NSIS installer
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_COMMIT_SHA: ${{ needs.version.outputs.sha }}
+        run: bash scripts/build-desktop-container.sh "$RELEASE_VERSION" "$RELEASE_COMMIT_SHA"
+
+      - name: Upload Windows installer
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installers-windows-latest
+          path: |
+            Bliss-Work/apps/desktop/release/*.exe
+            Bliss-Work/apps/desktop/release/*.blockmap
+            Bliss-Work/apps/desktop/release/latest*.yml
+          if-no-files-found: ignore
+          retention-days: 1
+
   # ───────────────────────────────────────────────────────────────────────────
   # Sign Windows (SSL.com eSigner — cross-platform, runs here on Linux), repair
   # the Windows update manifest, publish checksums, and deploy the signed set to
-  # the VPS. Signing/deploy steps skip cleanly when their secrets are absent.
+  # the VPS. Normal releases pass preflight; signing credentials are optional.
   # ───────────────────────────────────────────────────────────────────────────
   release:
     name: Sign Windows, checksum & deploy
-    needs: [version, build]
+    needs: [version, build, build-windows]
     # `build` is fail-fast: false so a broken platform doesn't cancel the others
     # — but with a plain `needs:` this job is SKIPPED whenever any leg fails, so
     # one bad platform silently shipped NOTHING. That is what stranded /downloads
@@ -417,7 +446,7 @@ jobs:
     # failed one keeps its previous manifest and its users simply stay where they
     # are. The "installers are real" and coverage checks below still refuse to
     # publish junk, and the summary names exactly which platforms shipped.
-    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && inputs.build_only != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -594,7 +623,7 @@ jobs:
       - name: Fail if a real release published nothing
         # `push` now covers both a tag push and a push to the production
         # branch — the only two triggers that mean "a real release", as
-        # opposed to a workflow_dispatch dry run.
+        # opposed to a workflow_dispatch build_only validation.
         if: env.VPS_HOST == '' && github.event_name == 'push'
         run: |
           echo "::error::VPS_HOST is not set, so this release deployed nothing."

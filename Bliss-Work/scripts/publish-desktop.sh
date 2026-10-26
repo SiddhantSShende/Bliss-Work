@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish desktop installers to the live download host — without GitHub Actions.
+# Publish desktop installers to a downloads directory — outside GitHub Actions.
 #
 #   bash scripts/publish-desktop.sh <dir-with-installers> [--dry-run]
 #
@@ -112,6 +112,16 @@ done
 if [ "$DRY" = "--dry-run" ]; then
   echo "dry run — nothing copied."
   exit 0
+fi
+
+# Direct writes to the canonical production download directory are exceptional:
+# the release workflow remains the normal path and owns its signing/publish
+# safeguards. Resolve aliases as well as the literal default destination.
+PRODUCTION_DEST="/home/ubuntu/BlissWork/downloads"
+if [ "$(realpath -m "$DEST")" = "$(realpath -m "$PRODUCTION_DEST")" ] &&
+   [ "${ALLOW_DIRECT_DESKTOP_PUBLISH:-}" != "1" ]; then
+  echo "refusing direct publication to $PRODUCTION_DEST without ALLOW_DIRECT_DESKTOP_PUBLISH=1" >&2
+  exit 1
 fi
 
 # ── Back up what's live, so a bad publish is one command to undo ────────────

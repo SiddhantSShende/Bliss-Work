@@ -21,10 +21,11 @@ only `deploy-prod.yml` additionally waits on CI.
  │  CI (ci.yml)│ │release  │ │ deploy-site  │ │ (deploy-prod    │
  │  lint·test  │ │.yml     │ │ .yml         │ │  waits below)   │
  │  go -race   │ │build    │ │ ssh → VPS    │ └────────────────┘
- │  trivy·e2e  │ │win/mac/ │ │ deploy-site  │
- └──────┬──────┘ │linux    │ │ .sh          │
-        │success │sign     │ └──────┬───────┘
-        ▼        │manifest │        ▼
+ │  trivy·e2e  │ │VM win + │ │ deploy-site  │
+ └──────┬──────┘ │hosted   │ │ .sh          │
+        │success │mac/linux│ └──────┬───────┘
+        ▼        │artifact │        ▼
+                 │sign/pub │
  ┌──────────────┐└────┬────┘  marketing site live at
  │deploy-prod   │     ▼       blisswork.rnrtechs.com
  │.yml          │  rsync → /downloads/
@@ -227,9 +228,29 @@ sudo docker compose -f docker-compose.prod.yml exec ws-gateway wget -qO- http://
 
 ## Desktop app
 
-`.github/workflows/release.yml` builds on all three native runners, signs, and
-rsyncs to `/home/ubuntu/BlissWork/downloads` on the VPS, which nginx serves at
-`/downloads/` for both `communication.rnrtechs.com` and `blisswork.rnrtechs.com`.
+`.github/workflows/release.yml` builds the Windows x64 NSIS `.exe` on the
+repository-scoped self-hosted Windows runner on the build VM
+(`192.168.30.200`, label `blisswork-release`). Linux and macOS stay on their
+existing GitHub-hosted runners; Store AppX/MSIX packaging remains in
+`.github/workflows/build-msix.yml` on its supported hosted Windows runner.
+
+The VM receives the version resolved by the release coordinator and triggering
+commit SHA, checks out that exact commit, and uploads its installer, blockmap,
+and `latest.yml` as `installers-windows-latest`. The existing hosted release
+job merges that artifact with the Linux/macOS artifacts, performs optional
+Windows signing, regenerates the Windows updater manifest after signing,
+generates checksums, and publishes the release. The VM receives no VPS
+publishing credentials or code-signing secrets.
+
+The hosted job continues to publish to `/home/ubuntu/BlissWork/downloads` on the
+VPS. nginx still serves that directory at `/downloads/` for both
+`communication.rnrtechs.com` and `blisswork.rnrtechs.com`; public URLs and
+updater feeds do not change.
+
+The production Compose `desktop-builder` service and its dedicated caches,
+node_modules, downloads, and backup mounts are retired. Production deployment
+still rebuilds the web bundle with `web-builder`; it no longer runs or depends
+on any desktop builder.
 
 That directory is owned by the release pipeline and nothing else. It deliberately
 sits **outside** any build output: it used to be `Bliss-Website/dist/downloads`,
@@ -238,16 +259,29 @@ the marketing site wiped the entire installer set and update feed. If you ever
 repoint it, keep that property — and update the `VPS_PATH` secret, the nginx
 bind-mount in `docker-compose.prod.yml`, and nothing else.
 
-**Versioning is automatic.** Every push to `Prod-Sid` publishes
-`0.1.<github.run_number>`. `run_number` only ever increases, so each release
-compares greater than the last, which is the only reason electron-updater sees an
-update at all. `scripts/set-desktop-version.mjs` stamps it at build time and
-deliberately does **not** commit the bump back — that would retrigger CI, which
-would retrigger the release, forever. The repo therefore stays at `0.1.0`; a
-locally-packaged build is always `0.1.0` and always thinks an update is available,
-which is correct, because it is not a release.
+**Versioning is coordinated centrally.** Normal branch/manual releases resolve
+the version from the live updater feed; a `v1.2.3` tag uses exactly `1.2.3`.
+The coordinator passes the same version and triggering commit SHA to every
+build. `scripts/set-desktop-version.mjs` stamps the version at build time and
+deliberately does **not** commit the bump back. The repo therefore stays at
+`0.1.0`; a locally-packaged build is not a release.
 
-Pushing a `v1.2.3` tag publishes that exact version instead.
+For a non-publishing validation run, ensure `gh` is installed and authenticated
+to this repository, then run:
+
+```bash
+make desktop-release build_only=true
+```
+
+This dispatches `release.yml` with its actual `build_only` input, skips live-feed
+version lookup and release-secret preflight, and stamps
+`0.0.0-validation.<github.run_number>`. It builds and validates Windows,
+Linux, and macOS installers, leaving the artifacts in the workflow run.
+Signing, checksums, VPS access, and publication are not run. To dispatch a
+normal release instead, use `make desktop-release`; it checks GitHub CLI
+availability, authentication, and workflow registration, then requires typing
+`RELEASE` before dispatching a workflow that can publish production artifacts.
+There is no fallback to the retired VPS builder.
 
 ### The update feed
 
@@ -298,14 +332,17 @@ release pipeline can push a malicious auto-installed update with a hash that
 Genuinely separate infrastructure from `communication.rnrtechs.com`: a
 different host, different DNS, different credentials.
 
-Required after **every** installer publish (`scripts/publish-desktop.sh` or
-the `desktop-builder` compose profile), once `latest*.yml` is live:
+Required after **every** installer publish, once `latest*.yml` is live:
 
 ```bash
 node scripts/publish-second-source-manifest.mjs /home/ubuntu/BlissWork/downloads
 ```
 
-It reads the just-published `latest*.yml` files (all platforms) and pushes
+The normal release workflow publishes the primary feed. Direct use of
+`scripts/publish-desktop.sh` is an exceptional/manual path and requires
+`ALLOW_DIRECT_DESKTOP_PUBLISH=1` when the destination resolves to the canonical
+production downloads directory. The mirror script reads the just-published
+`latest*.yml` files (all platforms) and pushes
 an updated `manifest.json` to the mirror repo — see that script's own header
 for the env vars that control which repo/checkout it uses. It does not
 recompute any hash itself: the point is to catch the primary feed
@@ -339,17 +376,18 @@ by however long review takes.
 
 | Secret | Used by | Required? | If absent |
 |---|---|---|---|
-| `VPS_HOST` | deploy-prod, release | **Yes** | Both deploys skip cleanly; CI still passes |
+| `VPS_HOST` | deploy-prod, release | **Yes** | `deploy-prod` skips; normal release preflight fails |
 | `VPS_USER` | deploy-prod, release | **Yes** | — |
 | `VPS_SSH_KEY` | deploy-prod, release | **Yes** | — |
-| `VPS_PATH` | release | **Yes** | Installer rsync has no destination |
+| `VPS_PATH` | release | **Yes** | Normal release preflight fails |
 | `VPS_REPO_DIR` | deploy-prod | No | Defaults to `/home/ubuntu/BlissWork/Bliss-Work` |
 | `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID`, `ES_TOTP_SECRET` | release | No | Windows installer ships **unsigned** (SmartScreen warnings) |
 | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | release | No | macOS build ships unsigned |
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | release | No | macOS build is not notarized |
 
-The pipeline is safe to merge before any of these exist — every stage that needs a
-secret is gated on its presence.
+Build-only release dispatches skip release-secret preflight and cannot publish.
+Normal releases require the VPS credentials; signing secrets are optional, so
+normal releases can be unsigned when a signing credential is not configured.
 
 ### Setting up the deploy key
 

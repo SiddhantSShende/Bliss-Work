@@ -63,6 +63,7 @@ REGISTRY_PREFIX := $(if $(REGISTRY),$(REGISTRY)/$(NAMESPACE),task-board)
 
 service ?=
 env ?= dev
+build_only ?= false
 ifneq ($(filter-out dev prod,$(env)),)
 $(error env must be 'dev' or 'prod' (got '$(env)'))
 endif
@@ -111,8 +112,8 @@ help:
 	@echo "                      from .deploy/last-good) + status. Does NOT pull new code"
 	@echo "                      or images — for that, see 'make prod-deploy' below."
 	@echo "  make prod-up      - start; scoped to service=X runs directly (--no-deps),"
-	@echo "                      except web-builder/desktop-builder which CONFIRM first"
-	@echo "                      (one-shots that publish to the live site/downloads);"
+	@echo "                      except web-builder which CONFIRMS first"
+	@echo "                      (one-shot that publishes to the live site);"
 	@echo "                      the no-service form shows a dry-run, then asks"
 	@echo "  make prod-down    - CONFIRM, then down       (no service = whole site!)"
 	@echo "  make prod-restart - CONFIRM, then restart (no service = every RUNNING"
@@ -156,9 +157,9 @@ help:
 	@echo "                          it's actually served"
 	@echo "  make desktop-dev      - run the desktop app against the dev stack"
 	@echo "  make desktop-build    - package installers locally (electron-builder)"
-	@echo "  make desktop-release  - CONFIRM, then build Linux+Windows installers in the"
-	@echo "                          builder container and PUBLISH them to the live downloads"
-	@echo "                          (DESKTOP_VERSION=x.y.z overrides the auto patch bump)"
+	@echo "  make desktop-release  - check gh/auth/workflow, then dispatch release.yml;"
+	@echo "                          type RELEASE to confirm a normal publishing release"
+	@echo "                          build_only=true runs validation without signing/publishing"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make exec service=X [env=prod]   - shell inside a running container"
@@ -215,8 +216,8 @@ ifeq ($(service),)
 	$(PROD_COMPOSE) up -d --no-build --dry-run
 	$(call confirm,bring up / recreate the ENTIRE prod stack as previewed above)
 	$(PROD_COMPOSE) up -d --no-build
-else ifneq ($(filter web-builder desktop-builder,$(service)),)
-	$(call confirm,run the one-shot $(service) - this REBUILDS from the working tree and PUBLISHES the result to the live site/download feed)
+else ifneq ($(filter web-builder,$(service)),)
+	$(call confirm,run web-builder - this REBUILDS from the working tree and PUBLISHES the result to the live site)
 	$(PROD_COMPOSE) up -d --no-build --no-deps $(service)
 else
 	$(PROD_COMPOSE) up -d --no-build --no-deps $(service)
@@ -307,8 +308,7 @@ DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-sv
 # the exporters, cadvisor, alertmanager, tempo, loki, grafana) — none of those
 # declare a compose `profiles:` key, so an unscoped `up -d` over the whole
 # file would sweep them into every deploy. Also excludes delivery-svc
-# (`profiles: [routed]`) and desktop-builder (`profiles: [desktop]`), which
-# are already opt-in via those profiles and need no listing here.
+# (`profiles: [routed]`), which is already opt-in and needs no listing here.
 DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(if $(REGISTRY), -f docker-compose.registry.yml)
 
 define DEPLOY_LIB
@@ -747,12 +747,40 @@ desktop-dev:
 desktop-build:
 	npm run package -w @taskboard/desktop
 
-# Builds Linux + Windows(wine) installers inside electronuserland/builder and
-# publishes them straight into the live /downloads feed (auto version bump —
-# see scripts/next-desktop-version.mjs). That is user-facing, hence the gate.
+# The retired VPS desktop-builder must never be used as a fallback.
 desktop-release:
-	$(call confirm,build desktop installers and PUBLISH them to the live download feed)
-	$(PROD_COMPOSE) run --rm desktop-builder
+	@set -Eeuo pipefail
+	if ! command -v gh >/dev/null 2>&1; then
+		echo "✗ GitHub CLI (gh) is required; no VPS build/publish fallback is available." >&2
+		exit 1
+	fi
+	if ! gh auth status >/dev/null 2>&1; then
+		echo "✗ Authenticate GitHub CLI first with 'gh auth login'." >&2
+		exit 1
+	fi
+	if ! gh workflow view release.yml >/dev/null 2>&1; then
+		echo "✗ release.yml is not registered/available in this repository." >&2
+		exit 1
+	fi
+	branch="$$(git branch --show-current)"
+	if [ -z "$$branch" ]; then
+		echo "✗ Cannot dispatch from a detached HEAD; check out a branch first." >&2
+		exit 1
+	fi
+	if [ "$(build_only)" = "true" ]; then
+		gh workflow run release.yml --ref "$$branch" -f build_only=true
+	elif [ "$(build_only)" = "false" ]; then
+		printf '\nThis dispatch can sign and publish production desktop artifacts.\nType RELEASE to continue: '
+		read -r confirmation
+		if [ "$$confirmation" != "RELEASE" ]; then
+			echo "Aborted — nothing was dispatched."
+			exit 1
+		fi
+		gh workflow run release.yml --ref "$$branch"
+	else
+		echo "✗ build_only must be exactly 'true' or 'false'." >&2
+		exit 2
+	fi
 
 # ── Utilities (exec/clean are service-aware; env=prod switches stack) ────────
 exec:
