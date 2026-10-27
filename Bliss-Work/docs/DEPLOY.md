@@ -507,11 +507,11 @@ same four one-word edits, run `npx patch-package zod`, and rename the file to th
 
 | Secret | Used by | Required? | If absent |
 |---|---|---|---|
-| `VPS_HOST` | deploy-prod, release | **Yes** | `deploy-prod` skips; normal release preflight fails |
-| `VPS_USER` | deploy-prod, release | **Yes** | — |
+| `VPS_HOST` | deploy-prod, release | **Yes** | `deploy-prod` fails; normal release preflight fails |
+| `VPS_USER` | deploy-prod, release | Required for release; optional for deploy-prod | deploy-prod defaults to `blisswork` |
 | `VPS_SSH_KEY` | deploy-prod, release | **Yes** | — |
 | `VPS_PATH` | release | **Yes** | Normal release preflight fails |
-| `VPS_REPO_DIR` | deploy-prod | No | Defaults to `/home/ubuntu/BlissWork/Bliss-Work` |
+| `VPS_REPO_DIR` | deploy-prod | No | Defaults to `/home/blisswork/projects/Bliss-Work/Bliss-Work` |
 | `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID`, `ES_TOTP_SECRET` | release | No | Windows installer ships **unsigned** (SmartScreen warnings) |
 | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | release | No | macOS build ships unsigned |
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | release | No | macOS build is not notarized |
@@ -537,16 +537,22 @@ Then in **Settings → Secrets and variables → Actions**, add:
 
 | Name | Value |
 |---|---|
-| `VPS_HOST` | the server's IP or hostname |
-| `VPS_USER` | `ubuntu` |
+| `VPS_HOST` | the provider-assigned public hostname/IP that reaches this VM |
+| `VPS_USER` | `blisswork` (or omit for deploy-prod; required by release) |
 | `VPS_SSH_KEY` | the full private key, `-----BEGIN` through `-----END` inclusive |
 | `VPS_PATH` | `/home/ubuntu/BlissWork/downloads` |
+
+The VM's local interface uses a private address. Do not use that address as
+`VPS_HOST` unless the GitHub runner can reach the private network. Configure the
+provider's public IP/NAT and DNS so `communication.rnrtechs.com` reaches this VM
+on TCP 80/443, and so `VPS_HOST` reaches it on SSH (TCP 22). The production
+workflow now fails rather than reporting success when `VPS_HOST` is unset.
 
 Verify before relying on it:
 
 ```bash
 # From your laptop, with the private key
-ssh -i /path/to/key ubuntu@$VPS_HOST 'make -C /home/ubuntu/BlissWork/Bliss-Work prod-deploy'
+ssh -i /path/to/key blisswork@$VPS_HOST 'make -C /home/blisswork/projects/Bliss-Work/Bliss-Work prod-deploy'
 ```
 
 Then run **deploy-prod** once from the Actions tab via *Run workflow* — manual

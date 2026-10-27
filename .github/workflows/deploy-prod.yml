@@ -23,11 +23,12 @@ name: Deploy Production
 # means a red CI run leaves the deploy job skipped, not failed.
 #
 # ── Repository secrets ───────────────────────────────────────────────────────
-#   VPS_HOST     production host (also the download host; see release.yml)
-#   VPS_USER     ssh user, e.g. ubuntu
+#   VPS_HOST     public endpoint whose SSH service reaches this VM
+#   VPS_USER     ssh user; defaults to blisswork
 #   VPS_SSH_KEY  private key whose public half is in that user's authorized_keys
-#   VPS_REPO_DIR optional; defaults to /home/ubuntu/BlissWork/Bliss-Work
+#   VPS_REPO_DIR optional; defaults to this VM's production checkout
 #
+<<<<<<< HEAD
 # ── Repository variable (not a secret) ───────────────────────────────────────
 #   RELEASE_MODE  unset (default): deploy this host only, exactly as before
 #                 (`make prod-deploy`, bundle built on the host).
@@ -40,6 +41,10 @@ name: Deploy Production
 # With VPS_HOST unset the job exits cleanly without deploying, matching the
 # convention in release.yml — the pipeline is safe to merge before the secrets
 # exist. See docs/DEPLOY.md.
+=======
+# VPS_HOST is required. Failing when it is absent prevents a green workflow from
+# silently leaving the production containers unchanged. See docs/DEPLOY.md.
+>>>>>>> 972ac823 (Require VPS_HOST for prod deploy and point defaults at the VM)
 
 on:
   workflow_run:
@@ -68,20 +73,25 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     env:
       VPS_HOST: ${{ secrets.VPS_HOST }}
+<<<<<<< HEAD
       VPS_USER: ${{ secrets.VPS_USER }}
       VPS_REPO_DIR: ${{ secrets.VPS_REPO_DIR || '/home/ubuntu/BlissWork/Bliss-Work' }}
       RELEASE_MODE: ${{ vars.RELEASE_MODE }}
+=======
+      VPS_USER: ${{ secrets.VPS_USER || 'blisswork' }}
+      VPS_REPO_DIR: ${{ secrets.VPS_REPO_DIR || '/home/blisswork/projects/Bliss-Work/Bliss-Work' }}
+>>>>>>> 972ac823 (Require VPS_HOST for prod deploy and point defaults at the VM)
     steps:
       - name: Report what triggered this
         run: |
           echo "event:  ${{ github.event_name }}"
           echo "commit: ${{ github.event.workflow_run.head_sha || github.sha }}"
           if [ -z "$VPS_HOST" ]; then
-            echo "::warning::VPS_HOST is not set — skipping deploy. See docs/DEPLOY.md."
+            echo "::error::VPS_HOST is required and must reach this VM. See docs/DEPLOY.md."
+            exit 1
           fi
 
       - name: Configure SSH
-        if: env.VPS_HOST != ''
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
@@ -92,7 +102,6 @@ jobs:
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
       - name: Deploy
-        if: env.VPS_HOST != ''
         run: |
           # -T: no pty, so `make`'s output streams into the job log verbatim.
           # prod-deploy does its own locking, guarding and rollback.
