@@ -71,7 +71,9 @@ What `make prod-deploy` does, in order:
    volume at this stage. A failed `npm ci` or Vite/TypeScript build therefore
    leaves production containers and the served bundle untouched.
 5. **Rolls core services** — postgres, redis, kafka, livekit, coturn and the
-   application services — via `compose up -d`, then waits for their healthchecks.
+   application services — via `compose up -d`, then waits for PostgreSQL and
+   application healthchecks. PostgreSQL is also checked in the final all-service
+   gate, so an unhealthy database cannot be masked by a later successful check.
    Caddy and nginx are deliberately excluded: nginx depends on `web-builder`, so
    including it in the core `up` would trigger a second build as a Compose
    dependency; Caddy in turn depends on nginx and the app services.
@@ -79,8 +81,10 @@ What `make prod-deploy` does, in order:
    dependencies, waits for nginx to become healthy, then recreates Caddy. The
    deploy then waits for every health-declaring service and makes one HTTPS
    request plus the browser smoke test.
-7. **Rolls back automatically** if any of that fails: back to the previous commit
-   and complete previous image tag set, then exits non-zero so the job goes red.
+7. **Reports the live Compose status and rolls back** if any production step
+   fails and a verified previous release is available. If no known-good release
+   exists, it reports that automatic rollback is unavailable and leaves recovery
+   to an operator; it never describes that path as a successful rollback.
    `latest` aliases and `.deploy/last-good` are advanced only after health and
    smoke checks pass; the marker is atomically replaced.
 8. **Prunes** all but the 3 most recent image tags per service.
@@ -90,6 +94,13 @@ Compose is always called with **both** `--env-file .env --env-file .env.prod`.
 interpolated directly into livekit's `LIVEKIT_KEYS` in `docker-compose.prod.yml`
 and exist only in `.env.prod` — with `.env` alone that resolves to `": "` and
 LiveKit authenticates nobody.
+
+Before building images, the deploy also requires non-empty PostgreSQL TLS files
+at `infra/postgres/certs/{server.crt,server.key,ca.crt}` and verifies that
+`server.key` is mode `0600`, owned by uid `70`. These files are intentionally
+gitignored and must be provisioned on the host. A missing server certificate
+prevents PostgreSQL from starting; the Compose dependency health gates then stop
+dependent services from starting.
 
 ### Host-specific Docker data root
 
@@ -153,9 +164,37 @@ DEPLOY_ALLOW_NO_ROLLBACK=1 make prod-deploy
 ```
 
 If that first rollout fails, the task exits non-zero and reports that recovery
-is manual; do not write the failed candidate to `.deploy/last-good`. Restore
-service configuration and data only from a verified recovery source. Never use
-`docker compose down -v` or remove production volumes as part of recovery.
+is manual; it prints the current Compose service/image/status set, but does not
+claim a rollback. Do not write the failed candidate to `.deploy/last-good`.
+Inspect the exact project and its containers without printing their environment:
+
+```bash
+docker compose --project-name task-board-prod \
+  --env-file .env --env-file .env.prod -f docker-compose.prod.yml ps -a
+docker ps -a --filter label=com.docker.compose.project=task-board-prod \
+  --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+docker inspect --format 'image={{.Config.Image}} id={{.Image}} status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+  task-board-prod-postgres-1
+docker inspect --format '{{json .State.Health}}' task-board-prod-postgres-1
+docker volume ls --filter label=com.docker.compose.project=task-board-prod
+```
+
+For PostgreSQL startup failures, check its logs and the `infra/postgres/certs`
+bind mount. After a host/VM migration, restore the existing trusted
+`server.crt`, `server.key`, and `ca.crt` from an approved secure source before
+restarting services. Keep `server.key` mode `0600` and uid `70`; verify the
+certificate chain with
+`openssl verify -CAfile infra/postgres/certs/ca.crt infra/postgres/certs/server.crt`.
+Do not run `scripts/gen-db-certs.sh` as a production repair unless the operator
+has explicitly approved a CA rotation and has updated every client's trust
+bundle: a newly generated CA can make existing clients unable to connect.
+
+If `.deploy/last-good` exists, compare its tag and immutable image IDs against
+every running production service before `make prod-rollback`; a stale marker is
+not a recovery target. If no complete verified image set is available, stop and
+restore service configuration and data only from a verified recovery source.
+Never use `docker compose down -v`, delete/reinitialize `pgdata`, or remove
+production volumes as part of recovery.
 
 ### The clean-tree guard, and why it exists
 

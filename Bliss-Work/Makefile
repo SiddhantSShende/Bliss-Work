@@ -301,9 +301,9 @@ KEEP_IMAGE_TAGS      ?= 3
 # after the web bundle and core health gates have passed.
 DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy
 DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy-waf
-DEPLOY_HEALTH_SERVICES := auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw nginx caddy
+DEPLOY_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw nginx caddy
 DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw
-DEPLOY_CORE_HEALTH_SERVICES := auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc ws-gateway graph-gw
+DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc ws-gateway graph-gw
 
 # Deliberately EXCLUDES the observability stack (otel-collector, prometheus,
 # the exporters, cadvisor, alertmanager, tempo, loki, grafana) — none of those
@@ -387,6 +387,17 @@ deploy_build_or_pull_images() {
 		log "Building service images"
 		compose build "$${BUILT_SERVICES[@]}"
 	fi
+}
+
+deploy_preflight() {
+	local file key_metadata
+	for file in infra/postgres/certs/server.crt infra/postgres/certs/server.key infra/postgres/certs/ca.crt; do
+		[ -s "$$file" ] || die "PostgreSQL TLS material is missing or empty: $$file. Restore the existing trusted production certificates before deploying; do not generate a replacement CA without updating clients."
+	done
+	key_metadata="$$(stat -c '%a:%u' infra/postgres/certs/server.key 2>/dev/null)" || \
+		die "Cannot verify infra/postgres/certs/server.key permissions; expected mode 600 and uid 70."
+	[ "$$key_metadata" = "600:70" ] || \
+		die "Unsafe infra/postgres/certs/server.key ownership or mode ($$key_metadata); expected mode 600 and uid 70."
 }
 
 deploy_tag_latest() {
@@ -487,6 +498,19 @@ deploy_smoke_test() {
 	# degrades to asset checks (and says so) where no browser is available.
 	log "Smoke test: does the app boot?"
 	node scripts/smoke-web.mjs "https://$$domain"
+}
+
+deploy_failure() {
+	local failure_status="$$1"
+	trap - ERR
+	warn "Deployment failed with exit status $$failure_status. Production Compose services, images, and statuses before recovery:"
+	compose ps -a >&2 || warn "Could not obtain the production Compose status; inspect the project manually before recovery."
+	if [ -n "$$prev_tag" ]; then
+		deploy_rollback "$$prev_tag_sha" "$$prev_tag" "$$started_dirty"
+	else
+		warn "Deployment failed with no known-good release; automatic rollback is unavailable. Production may be partially updated. Follow the documented first-release recovery procedure."
+	fi
+	exit 1
 }
 
 # $1 = previous known-good commit to reset to; EMPTY skips the reset. Used by
@@ -631,13 +655,14 @@ deploy_run() {
 		die "Candidate tag '$$IMAGE_TAG' is the current known-good tag; refusing to overwrite the rollback image. Use a new immutable tag."
 	fi
 
+	deploy_preflight
 	deploy_build_or_pull_images
 	deploy_web_build
 
 	# Image pulls/builds and the web preflight have not changed production
 	# services. Arm rollback only once the first production mutation is next.
 	# `trap - ERR` first thing INSIDE the handler prevents recursive rollback.
-	trap 'trap - ERR; if [ -n "$$prev_tag" ]; then deploy_rollback "$$prev_tag_sha" "$$prev_tag" "$$started_dirty"; else warn "Deployment failed with no known-good release; automatic rollback is unavailable. Production may be partially updated. Follow the documented first-release recovery procedure."; fi; exit 1' ERR
+	trap 'deploy_failure "$$?"' ERR
 
 	deploy_core
 

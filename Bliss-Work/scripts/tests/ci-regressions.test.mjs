@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -160,8 +160,29 @@ test("web lock pins the musl LightningCSS binary to the locked LightningCSS vers
   assert.equal(lock.packages["node_modules/lightningcss-linux-x64-musl"]?.version, muslVersion);
 });
 
-test("deploy build failures leave services and last-good untouched; rollout failures restore last-good", () => {
-  for (const failMode of ["missing-marker", "web-build", "core-rollout"]) {
+test("PostgreSQL readiness remains a required deploy gate with its configured healthcheck", () => {
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  const compose = readFileSync(join(repoRoot, "docker-compose.prod.yml"), "utf8");
+  const postgres = compose.slice(compose.indexOf("\n  postgres:"), compose.indexOf("\n  redis:"));
+  assert.match(makefile, /DEPLOY_HEALTH_SERVICES\s*:= postgres/);
+  assert.match(makefile, /DEPLOY_CORE_HEALTH_SERVICES\s*:= postgres/);
+  assert.match(postgres, /test:\s*\["CMD-SHELL",\s*"pg_isready -U \$\{POSTGRES_USER\} -d postgres"\]/);
+  assert.match(postgres, /interval:\s*10s/);
+  assert.match(postgres, /timeout:\s*5s/);
+  assert.match(postgres, /retries:\s*20/);
+  assert.match(compose, /postgres:\s*\{ condition: service_healthy \}/);
+  assert.doesNotMatch(postgres, /disable:\s*true/);
+});
+
+test("deployment reports partial state, blocks on unhealthy critical services, and does not invent rollback", () => {
+  for (const failMode of [
+    "missing-marker",
+    "missing-certs",
+    "web-build",
+    "core-rollout",
+    "postgres-unhealthy",
+    "dependency-unhealthy",
+  ]) {
     const root = mkdtempSync(join(tmpdir(), "prod-deploy-fixture-"));
     try {
       const repo = join(root, "repo");
@@ -176,8 +197,19 @@ test("deploy build failures leave services and last-good untouched; rollout fail
       writeFileSync(join(repo, ".env"), "");
       writeFileSync(join(repo, ".env.prod"), "");
       writeFileSync(join(repo, "docker-compose.prod.yml"), "");
-      const initialMarker = failMode === "missing-marker" ? "" : "known-good\n";
+      const noRollbackFailure = ["postgres-unhealthy", "dependency-unhealthy"].includes(failMode);
+      const initialMarker = ["missing-marker", "postgres-unhealthy", "dependency-unhealthy"].includes(failMode)
+        ? ""
+        : "known-good\n";
       writeFileSync(join(repo, ".deploy/last-good"), initialMarker);
+      if (failMode !== "missing-certs") {
+        const certs = join(repo, "infra", "postgres", "certs");
+        mkdirSync(certs, { recursive: true });
+        for (const name of ["server.crt", "server.key", "ca.crt"]) {
+          writeFileSync(join(certs, name), "fixture");
+        }
+        chmodSync(join(certs, "server.key"), 0o600);
+      }
       writeFileSync(join(bin, "docker"), `#!/bin/sh
 printf '%s|%s\\n' "\${IMAGE_TAG:-}" "$*" >> "$DOCKER_LOG"
 [ "$1" = "info" ] && exit 0
@@ -189,10 +221,21 @@ case "$*" in
       exit 1
     fi
     ;;
-  *" ps -q "*) printf 'fixture-container\\n'; exit 0 ;;
+  *" ps -a"*) printf 'fixture-current-services\\n'; exit 0 ;;
+  *" ps -q "*)
+    for service do :; done
+    printf 'fixture-%s\\n' "$service"
+    exit 0
 esac
-[ "$1" = "inspect" ] && { printf 'healthy\\n'; exit 0; }
+if [ "$1" = "inspect" ]; then
+  for container do :; done
+  if [ "$container" = "fixture-$UNHEALTHY_SERVICE" ]; then printf 'unhealthy\\n'; else printf 'healthy\\n'; fi
+  exit 0
+fi
 exit 0
+`, { mode: 0o755 });
+      writeFileSync(join(bin, "stat"), `#!/bin/sh
+if [ "$1" = "-c" ] && [ "$2" = "%a:%u" ]; then printf '600:70\\n'; else exec /usr/bin/stat "$@"; fi
 `, { mode: 0o755 });
       execFileSync("git", ["init", "-b", "Prod-Sid"], { cwd: repo, stdio: "ignore" });
       execFileSync("git", ["config", "user.name", "Deploy Fixture"], { cwd: repo });
@@ -213,22 +256,40 @@ exit 0
           FAIL_MODE: failMode,
           FAIL_ONCE: failOnce,
           CANDIDATE_TAG: candidate,
+          DEPLOY_ALLOW_NO_ROLLBACK: noRollbackFailure ? "1" : "0",
+          HEALTH_TIMEOUT: "0",
+          UNHEALTHY_SERVICE: failMode === "postgres-unhealthy"
+            ? "postgres"
+            : failMode === "dependency-unhealthy"
+              ? "task-svc"
+              : "no-unhealthy-service",
         },
       });
       const logged = readFileSync(dockerLog, "utf8");
       const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
       assert.notEqual(result.status, 0, output);
-      assert.equal(readFileSync(join(repo, ".deploy/last-good"), "utf8"), initialMarker);
+      assert.equal(readFileSync(join(repo, ".deploy/last-good"), "utf8"), initialMarker, failMode);
       if (failMode === "missing-marker") {
         assert.match(output, /No known-good release/);
         assert.doesNotMatch(logged, /\|compose /);
+      } else if (failMode === "missing-certs") {
+        assert.match(output, /PostgreSQL TLS material is missing or empty/);
+        assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
       } else if (failMode === "web-build") {
         assert.doesNotMatch(logged, /\|compose .* up -d/);
-      } else {
+      } else if (failMode === "core-rollout") {
         assert.match(output, /Rollback complete: production is back on known-good/);
+        assert.match(output, /fixture-current-services/);
         assert.ok(logged.includes("known-good|compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml up -d --remove-orphans"));
         assert.ok(logged.includes("known-good|tag task-board/auth-svc:known-good task-board/auth-svc:latest"));
         assert.ok(!logged.includes(`${candidate}|tag task-board/auth-svc:${candidate} task-board/auth-svc:latest`));
+      } else {
+        const unhealthyService = failMode === "postgres-unhealthy" ? "postgres" : "task-svc";
+        assert.match(output, new RegExp(`not healthy after 0s: ${unhealthyService}\\(unhealthy\\)`));
+        assert.match(output, /fixture-current-services/);
+        assert.match(output, /no known-good release; automatic rollback is unavailable/);
+        assert.doesNotMatch(output, /Rollback complete|Deployed .* successfully/);
+        assert.doesNotMatch(logged, new RegExp(`\\|tag task-board/auth-svc:${candidate} task-board/auth-svc:latest`));
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
