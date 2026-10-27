@@ -178,6 +178,8 @@ test("deployment reports partial state, blocks on unhealthy critical services, a
   for (const failMode of [
     "missing-marker",
     "missing-certs",
+    "missing-signing-keys",
+    "bad-signing-key-permissions",
     "web-build",
     "core-rollout",
     "postgres-unhealthy",
@@ -210,6 +212,13 @@ test("deployment reports partial state, blocks on unhealthy critical services, a
         }
         chmodSync(join(certs, "server.key"), 0o600);
       }
+      if (failMode !== "missing-signing-keys") {
+        const keys = join(repo, "keys");
+        mkdirSync(keys);
+        writeFileSync(join(keys, "ed25519_private.pem"), "fixture");
+        chmodSync(join(keys, "ed25519_private.pem"), 0o600);
+        writeFileSync(join(keys, "ed25519_public.pem"), "fixture");
+      }
       writeFileSync(join(bin, "docker"), `#!/bin/sh
 printf '%s|%s\\n' "\${IMAGE_TAG:-}" "$*" >> "$DOCKER_LOG"
 [ "$1" = "info" ] && exit 0
@@ -235,7 +244,15 @@ fi
 exit 0
 `, { mode: 0o755 });
       writeFileSync(join(bin, "stat"), `#!/bin/sh
-if [ "$1" = "-c" ] && [ "$2" = "%a:%u" ]; then printf '600:70\\n'; else exec /usr/bin/stat "$@"; fi
+if [ "$1" = "-c" ] && [ "$2" = "%a:%u" ]; then
+  if [ "$3" = "keys/ed25519_private.pem" ]; then
+    [ "$BAD_SIGNING_KEY_PERMISSIONS" != "1" ] && printf '600:10001\\n' || printf '600:1000\\n'
+  else
+    printf '600:70\\n'
+  fi
+else
+  exec /usr/bin/stat "$@"
+fi
 `, { mode: 0o755 });
       execFileSync("git", ["init", "-b", "Prod-Sid"], { cwd: repo, stdio: "ignore" });
       execFileSync("git", ["config", "user.name", "Deploy Fixture"], { cwd: repo });
@@ -255,6 +272,7 @@ if [ "$1" = "-c" ] && [ "$2" = "%a:%u" ]; then printf '600:70\\n'; else exec /us
           DOCKER_LOG: dockerLog,
           FAIL_MODE: failMode,
           FAIL_ONCE: failOnce,
+          BAD_SIGNING_KEY_PERMISSIONS: failMode === "bad-signing-key-permissions" ? "1" : "0",
           CANDIDATE_TAG: candidate,
           DEPLOY_ALLOW_NO_ROLLBACK: noRollbackFailure ? "1" : "0",
           HEALTH_TIMEOUT: "0",
@@ -274,6 +292,12 @@ if [ "$1" = "-c" ] && [ "$2" = "%a:%u" ]; then printf '600:70\\n'; else exec /us
         assert.doesNotMatch(logged, /\|compose /);
       } else if (failMode === "missing-certs") {
         assert.match(output, /PostgreSQL TLS material is missing or empty/);
+        assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
+      } else if (failMode === "missing-signing-keys") {
+        assert.match(output, /JWT signing key material is missing or empty/);
+        assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
+      } else if (failMode === "bad-signing-key-permissions") {
+        assert.match(output, /Unsafe keys\/ed25519_private\.pem ownership or mode/);
         assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
       } else if (failMode === "web-build") {
         assert.doesNotMatch(logged, /\|compose .* up -d/);

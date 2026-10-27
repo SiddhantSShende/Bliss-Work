@@ -97,10 +97,16 @@ LiveKit authenticates nobody.
 
 Before building images, the deploy also requires non-empty PostgreSQL TLS files
 at `infra/postgres/certs/{server.crt,server.key,ca.crt}` and verifies that
-`server.key` is mode `0600`, owned by uid `70`. These files are intentionally
-gitignored and must be provisioned on the host. A missing server certificate
-prevents PostgreSQL from starting; the Compose dependency health gates then stop
-dependent services from starting.
+`server.key` is mode `0600`, owned by uid `70`. It also requires the existing
+Ed25519 signing pair at `keys/{ed25519_private.pem,ed25519_public.pem}`; auth-svc
+loads its private key during startup, so a missing key makes it unhealthy and
+blocks dependent services. The private key must be mode `0600`, owned by uid
+`10001` to remain readable by auth-svc's non-root runtime user. These files are
+intentionally gitignored and must be restored from the trusted production
+backup or secret manager before deploying. The preflight never generates
+replacement keys or certificates. Missing TLS material prevents PostgreSQL
+from starting; the Compose dependency health gates then stop dependent services
+from starting.
 
 ### Host-specific Docker data root
 

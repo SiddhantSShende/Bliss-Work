@@ -221,14 +221,20 @@ rotation possible.
 ### Provisioning keys (per environment)
 
 `keys/*.pem` is **gitignored and MUST be provisioned per environment** — never
-ship the dev keypair to prod. Generate a fresh pair per environment:
+ship the dev keypair to prod. For a new environment, generate a fresh pair.
+For an existing production environment or recovery, restore its existing pair
+from the trusted backup or secret manager; do not generate a replacement:
 
 ```bash
 # private (PKCS#8) + public (SubjectPublicKeyInfo) PEM
 openssl genpkey -algorithm ed25519 -out keys/ed25519_private.pem
 openssl pkey -in keys/ed25519_private.pem -pubout -out keys/ed25519_public.pem
+chown 10001:10001 keys/ed25519_private.pem
 chmod 600 keys/ed25519_private.pem
 ```
+
+The owner uid must match auth-svc's non-root container uid (`10001`); otherwise
+the process cannot read the mode-`0600` private key from the bind mount.
 
 Mount these read-only into `auth-svc` (the compose file already does
 `./keys:/keys:ro`) or, better, inject them from the secret manager (§1).

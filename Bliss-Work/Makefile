@@ -394,6 +394,13 @@ deploy_preflight() {
 	for file in infra/postgres/certs/server.crt infra/postgres/certs/server.key infra/postgres/certs/ca.crt; do
 		[ -s "$$file" ] || die "PostgreSQL TLS material is missing or empty: $$file. Restore the existing trusted production certificates before deploying; do not generate a replacement CA without updating clients."
 	done
+	for file in keys/ed25519_private.pem keys/ed25519_public.pem; do
+		[ -s "$$file" ] || die "JWT signing key material is missing or empty: $$file. Restore the existing production keypair before deploying; do not generate a replacement keypair."
+	done
+	key_metadata="$$(stat -c '%a:%u' keys/ed25519_private.pem 2>/dev/null)" || \
+		die "Cannot verify keys/ed25519_private.pem permissions; expected mode 600 and uid 10001."
+	[ "$$key_metadata" = "600:10001" ] || \
+		die "Unsafe keys/ed25519_private.pem ownership or mode ($$key_metadata); expected mode 600 and uid 10001."
 	key_metadata="$$(stat -c '%a:%u' infra/postgres/certs/server.key 2>/dev/null)" || \
 		die "Cannot verify infra/postgres/certs/server.key permissions; expected mode 600 and uid 70."
 	[ "$$key_metadata" = "600:70" ] || \
