@@ -21,10 +21,11 @@ only `deploy-prod.yml` additionally waits on CI.
  │  CI (ci.yml)│ │release  │ │ deploy-site  │ │ (deploy-prod    │
  │  lint·test  │ │.yml     │ │ .yml         │ │  waits below)   │
  │  go -race   │ │build    │ │ ssh → VPS    │ └────────────────┘
- │  trivy·e2e  │ │win/mac/ │ │ deploy-site  │
- └──────┬──────┘ │linux    │ │ .sh          │
-        │success │sign     │ └──────┬───────┘
-        ▼        │manifest │        ▼
+ │  trivy·e2e  │ │VM win + │ │ deploy-site  │
+ └──────┬──────┘ │hosted   │ │ .sh          │
+        │success │mac/linux│ └──────┬───────┘
+        ▼        │artifact │        ▼
+                 │sign/pub │
  ┌──────────────┐└────┬────┘  marketing site live at
  │deploy-prod   │     ▼       blisswork.rnrtechs.com
  │.yml          │  rsync → /downloads/
@@ -61,24 +62,31 @@ What `make prod-deploy` does, in order:
 
 1. **Guards.** Refuses to run unless the checkout is on `Prod-Sid` with a clean tree.
 2. **Fast-forwards** to `origin/Prod-Sid` (never `reset --hard`, never a merge commit).
-3. **Tags images with the commit SHA** — `IMAGE_TAG=$(git rev-parse --short HEAD)`,
-   exported so it wins over the value in `.env`. The previous image set stays in
-   the local store, which is what makes rollback fast.
-4. **Builds and rolls** `CORE_SERVICES` — the application + its infra (postgres,
-   redis, kafka, livekit, coturn, the 8 app services, graph-gw, caddy, nginx) —
-   via `compose up -d`, explicitly scoped to that list rather than the whole
-   compose file. The observability stack (prometheus, grafana, loki, tempo,
-   otel-collector, alertmanager, 3 exporters, cadvisor) declares no `profiles:`,
-   so an unscoped `up -d` would sweep it into every application deploy; naming
-   `CORE_SERVICES` explicitly leaves it untouched. Each app service runs its own
-   migrations at boot, so there is no separate migration step.
-5. **Rebuilds the web bundle** via the one-shot `web-builder`, then force-recreates
-   `nginx`. `index.html` is served `no-cache`, so browsers pick the new bundle up
-   on their next load — that is the web app's "auto-update".
-6. **Waits for healthchecks** on all seven health-declaring services, then makes
-   one HTTPS request to the site.
-7. **Rolls back automatically** if any of that fails: back to the previous commit
-   and the previous image tag, then exits non-zero so the job goes red.
+3. **Requires a previous known-good tag** in `.deploy/last-good` unless the
+   operator explicitly authorizes a no-rollback first release. A candidate tag
+   must be immutable and different from the current known-good tag; that tag is
+   never rebuilt or overwritten.
+4. **Builds all candidate images and the web bundle before changing services.**
+   The web bundle is built into the checkout, not published to the live `web_dist`
+   volume at this stage. A failed `npm ci` or Vite/TypeScript build therefore
+   leaves production containers and the served bundle untouched.
+5. **Rolls core services** — postgres, redis, kafka, livekit, coturn and the
+   application services — via `compose up -d`, then waits for PostgreSQL and
+   application healthchecks. PostgreSQL is also checked in the final all-service
+   gate, so an unhealthy database cannot be masked by a later successful check.
+   Caddy and nginx are deliberately excluded: nginx depends on `web-builder`, so
+   including it in the core `up` would trigger a second build as a Compose
+   dependency; Caddy in turn depends on nginx and the app services.
+6. **Publishes the built bundle**, recreates nginx without starting its Compose
+   dependencies, waits for nginx to become healthy, then recreates Caddy. The
+   deploy then waits for every health-declaring service and makes one HTTPS
+   request plus the browser smoke test.
+7. **Reports the live Compose status and rolls back** if any production step
+   fails and a verified previous release is available. If no known-good release
+   exists, it reports that automatic rollback is unavailable and leaves recovery
+   to an operator; it never describes that path as a successful rollback.
+   `latest` aliases and `.deploy/last-good` are advanced only after health and
+   smoke checks pass; the marker is atomically replaced.
 8. **Prunes** all but the 3 most recent image tags per service.
 
 Compose is always called with **both** `--env-file .env --env-file .env.prod`.
@@ -86,6 +94,28 @@ Compose is always called with **both** `--env-file .env --env-file .env.prod`.
 interpolated directly into livekit's `LIVEKIT_KEYS` in `docker-compose.prod.yml`
 and exist only in `.env.prod` — with `.env` alone that resolves to `": "` and
 LiveKit authenticates nobody.
+
+Before building images, the deploy also requires non-empty PostgreSQL TLS files
+at `infra/postgres/certs/{server.crt,server.key,ca.crt}` and verifies that
+`server.key` is mode `0600`, owned by uid `70`. It also requires the existing
+Ed25519 signing pair at `keys/{ed25519_private.pem,ed25519_public.pem}`; auth-svc
+loads its private key during startup, so a missing key makes it unhealthy and
+blocks dependent services. The private key must be mode `0600`, owned by uid
+`10001` to remain readable by auth-svc's non-root runtime user. These files are
+intentionally gitignored and must be restored from the trusted production
+backup or secret manager before deploying. The preflight never generates
+replacement keys or certificates. Missing TLS material prevents PostgreSQL
+from starting; the Compose dependency health gates then stop dependent services
+from starting.
+
+### Host-specific Docker data root
+
+cAdvisor must mount Docker's actual data root at the same path inside its
+container so its filesystem paths match Docker's container metadata.
+`DOCKER_ROOT_DIR` defaults to `/var/lib/docker`, verified on the migrated VM.
+For hosts with a different layout, set it in a Compose env file to the exact
+`docker info --format '{{.DockerRootDir}}'` value; do not infer it from a
+symlink or a volume name.
 
 ### Account-wide theme preferences
 
@@ -120,6 +150,57 @@ running image set differ, stop before `make prod-rollback` or another automatic
 deploy: record the live service/image mapping, confirm a complete healthy image
 set that can serve as the rollback target, and reconcile the marker only through
 an explicitly approved release operation.
+
+If `.deploy/last-good` is absent or empty, `make prod-deploy` now stops before
+building or changing production services. Missing metadata is not proof that
+there was no previous release. First identify the running Compose project and
+all service image tags, compare immutable image IDs, confirm the whole app is
+healthy, and pass the HTTPS smoke test. The marker must resolve to a commit in
+the checkout's Git history so the exact rollback source can be restored. Only
+then may an operator explicitly record the verified release tag in
+`.deploy/last-good`; never use the failed candidate tag as a substitute.
+
+For a genuine first release with no previous production version, verify the
+target host, Compose project, production certificates, data backups and
+migration compatibility first, then explicitly authorize the lack of an
+automatic rollback:
+
+```bash
+DEPLOY_ALLOW_NO_ROLLBACK=1 make prod-deploy
+```
+
+If that first rollout fails, the task exits non-zero and reports that recovery
+is manual; it prints the current Compose service/image/status set, but does not
+claim a rollback. Do not write the failed candidate to `.deploy/last-good`.
+Inspect the exact project and its containers without printing their environment:
+
+```bash
+docker compose --project-name task-board-prod \
+  --env-file .env --env-file .env.prod -f docker-compose.prod.yml ps -a
+docker ps -a --filter label=com.docker.compose.project=task-board-prod \
+  --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+docker inspect --format 'image={{.Config.Image}} id={{.Image}} status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+  task-board-prod-postgres-1
+docker inspect --format '{{json .State.Health}}' task-board-prod-postgres-1
+docker volume ls --filter label=com.docker.compose.project=task-board-prod
+```
+
+For PostgreSQL startup failures, check its logs and the `infra/postgres/certs`
+bind mount. After a host/VM migration, restore the existing trusted
+`server.crt`, `server.key`, and `ca.crt` from an approved secure source before
+restarting services. Keep `server.key` mode `0600` and uid `70`; verify the
+certificate chain with
+`openssl verify -CAfile infra/postgres/certs/ca.crt infra/postgres/certs/server.crt`.
+Do not run `scripts/gen-db-certs.sh` as a production repair unless the operator
+has explicitly approved a CA rotation and has updated every client's trust
+bundle: a newly generated CA can make existing clients unable to connect.
+
+If `.deploy/last-good` exists, compare its tag and immutable image IDs against
+every running production service before `make prod-rollback`; a stale marker is
+not a recovery target. If no complete verified image set is available, stop and
+restore service configuration and data only from a verified recovery source.
+Never use `docker compose down -v`, delete/reinitialize `pgdata`, or remove
+production volumes as part of recovery.
 
 ### The clean-tree guard, and why it exists
 
@@ -227,9 +308,29 @@ sudo docker compose -f docker-compose.prod.yml exec ws-gateway wget -qO- http://
 
 ## Desktop app
 
-`.github/workflows/release.yml` builds on all three native runners, signs, and
-rsyncs to `/home/ubuntu/BlissWork/downloads` on the VPS, which nginx serves at
-`/downloads/` for both `communication.rnrtechs.com` and `blisswork.rnrtechs.com`.
+`.github/workflows/release.yml` builds the Windows x64 NSIS `.exe` on the
+repository-scoped self-hosted Windows runner on the build VM
+(`192.168.30.200`, label `blisswork-release`). Linux and macOS stay on their
+existing GitHub-hosted runners; Store AppX/MSIX packaging remains in
+`.github/workflows/build-msix.yml` on its supported hosted Windows runner.
+
+The VM receives the version resolved by the release coordinator and triggering
+commit SHA, checks out that exact commit, and uploads its installer, blockmap,
+and `latest.yml` as `installers-windows-latest`. The existing hosted release
+job merges that artifact with the Linux/macOS artifacts, performs optional
+Windows signing, regenerates the Windows updater manifest after signing,
+generates checksums, and publishes the release. The VM receives no VPS
+publishing credentials or code-signing secrets.
+
+The hosted job continues to publish to `/home/ubuntu/BlissWork/downloads` on the
+VPS. nginx still serves that directory at `/downloads/` for both
+`communication.rnrtechs.com` and `blisswork.rnrtechs.com`; public URLs and
+updater feeds do not change.
+
+The production Compose `desktop-builder` service and its dedicated caches,
+node_modules, downloads, and backup mounts are retired. Production deployment
+still rebuilds the web bundle with `web-builder`; it no longer runs or depends
+on any desktop builder.
 
 That directory is owned by the release pipeline and nothing else. It deliberately
 sits **outside** any build output: it used to be `Bliss-Website/dist/downloads`,
@@ -238,16 +339,29 @@ the marketing site wiped the entire installer set and update feed. If you ever
 repoint it, keep that property — and update the `VPS_PATH` secret, the nginx
 bind-mount in `docker-compose.prod.yml`, and nothing else.
 
-**Versioning is automatic.** Every push to `Prod-Sid` publishes
-`0.1.<github.run_number>`. `run_number` only ever increases, so each release
-compares greater than the last, which is the only reason electron-updater sees an
-update at all. `scripts/set-desktop-version.mjs` stamps it at build time and
-deliberately does **not** commit the bump back — that would retrigger CI, which
-would retrigger the release, forever. The repo therefore stays at `0.1.0`; a
-locally-packaged build is always `0.1.0` and always thinks an update is available,
-which is correct, because it is not a release.
+**Versioning is coordinated centrally.** Normal branch/manual releases resolve
+the version from the live updater feed; a `v1.2.3` tag uses exactly `1.2.3`.
+The coordinator passes the same version and triggering commit SHA to every
+build. `scripts/set-desktop-version.mjs` stamps the version at build time and
+deliberately does **not** commit the bump back. The repo therefore stays at
+`0.1.0`; a locally-packaged build is not a release.
 
-Pushing a `v1.2.3` tag publishes that exact version instead.
+For a non-publishing validation run, ensure `gh` is installed and authenticated
+to this repository, then run:
+
+```bash
+make desktop-release build_only=true
+```
+
+This dispatches `release.yml` with its actual `build_only` input, skips live-feed
+version lookup and release-secret preflight, and stamps
+`0.0.0-validation.<github.run_number>`. It builds and validates Windows,
+Linux, and macOS installers, leaving the artifacts in the workflow run.
+Signing, checksums, VPS access, and publication are not run. To dispatch a
+normal release instead, use `make desktop-release`; it checks GitHub CLI
+availability, authentication, and workflow registration, then requires typing
+`RELEASE` before dispatching a workflow that can publish production artifacts.
+There is no fallback to the retired VPS builder.
 
 ### The update feed
 
@@ -298,14 +412,17 @@ release pipeline can push a malicious auto-installed update with a hash that
 Genuinely separate infrastructure from `communication.rnrtechs.com`: a
 different host, different DNS, different credentials.
 
-Required after **every** installer publish (`scripts/publish-desktop.sh` or
-the `desktop-builder` compose profile), once `latest*.yml` is live:
+Required after **every** installer publish, once `latest*.yml` is live:
 
 ```bash
 node scripts/publish-second-source-manifest.mjs /home/ubuntu/BlissWork/downloads
 ```
 
-It reads the just-published `latest*.yml` files (all platforms) and pushes
+The normal release workflow publishes the primary feed. Direct use of
+`scripts/publish-desktop.sh` is an exceptional/manual path and requires
+`ALLOW_DIRECT_DESKTOP_PUBLISH=1` when the destination resolves to the canonical
+production downloads directory. The mirror script reads the just-published
+`latest*.yml` files (all platforms) and pushes
 an updated `manifest.json` to the mirror repo — see that script's own header
 for the env vars that control which repo/checkout it uses. It does not
 recompute any hash itself: the point is to catch the primary feed
@@ -339,17 +456,18 @@ by however long review takes.
 
 | Secret | Used by | Required? | If absent |
 |---|---|---|---|
-| `VPS_HOST` | deploy-prod, release | **Yes** | Both deploys skip cleanly; CI still passes |
+| `VPS_HOST` | deploy-prod, release | **Yes** | `deploy-prod` skips; normal release preflight fails |
 | `VPS_USER` | deploy-prod, release | **Yes** | — |
 | `VPS_SSH_KEY` | deploy-prod, release | **Yes** | — |
-| `VPS_PATH` | release | **Yes** | Installer rsync has no destination |
+| `VPS_PATH` | release | **Yes** | Normal release preflight fails |
 | `VPS_REPO_DIR` | deploy-prod | No | Defaults to `/home/ubuntu/BlissWork/Bliss-Work` |
 | `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID`, `ES_TOTP_SECRET` | release | No | Windows installer ships **unsigned** (SmartScreen warnings) |
 | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | release | No | macOS build ships unsigned |
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | release | No | macOS build is not notarized |
 
-The pipeline is safe to merge before any of these exist — every stage that needs a
-secret is gated on its presence.
+Build-only release dispatches skip release-secret preflight and cannot publish.
+Normal releases require the VPS credentials; signing secrets are optional, so
+normal releases can be unsigned when a signing credential is not configured.
 
 ### Setting up the deploy key
 
@@ -393,6 +511,15 @@ the SHA is current, you are looking at a cached page — hard-reload. If it is s
 
 **Deploy job failed and the site is up.** That is the rollback working. The job log
 ends with the tail of each unhealthy service's output — start there.
+
+**`web-builder` fails at `npm ci` with `Missing: <package> from lock file`.**
+The committed `package-lock.json` is inconsistent with the workspace manifests.
+Regenerate it with the pinned Node image/npm version, verify a clean
+`npm ci --ignore-scripts` and the web build in an isolated checkout, and deploy
+only after those checks pass. The web workspace also pins the Alpine
+`lightningcss-linux-x64-musl` optional binary to the locked LightningCSS version;
+keep those versions aligned if the CSS toolchain is upgraded. Do not bypass
+`npm ci` or substitute `npm install` in production.
 
 **Desktop app never updates.** In order:
 1. `curl -i https://communication.rnrtechs.com/downloads/latest.yml` — expect 200,
