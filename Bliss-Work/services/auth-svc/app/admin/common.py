@@ -114,17 +114,3 @@ def pct_change(value: int | float | None, previous: int | float | None) -> float
     if value is None or previous is None or previous == 0:
         return None
     return round(((float(value) - float(previous)) / abs(float(previous))) * 100, 1)
-
-
-def count_by_day(rows: list[object]) -> list[dict[str, object]]:
-    """Turn ``(day, value)`` rows into JSON-safe chart points.
-
-    Kept here so every chart uses the same ISO date shape; no chart endpoint
-    invents a zero for a day that has no row — the frontend renders a gap as a
-    gap rather than a false "we measured zero" dip.
-    """
-    out: list[dict[str, object]] = []
-    for row in rows:
-        day, value = row  # type: ignore[misc]
-        out.append({"date": day.isoformat() if hasattr(day, "isoformat") else str(day), "value": int(value or 0)})
-    return out

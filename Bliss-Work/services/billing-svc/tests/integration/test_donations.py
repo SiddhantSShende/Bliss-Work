@@ -38,7 +38,7 @@ def _gateway_settings(monkeypatch):
     async def fixed_fx(db, target_currency):
         return 90.0, "test-fixed", datetime.now(timezone.utc)
 
-    monkeypatch.setattr("app.routes.purchases.pricing_quote.fx.get_usd_rate", fixed_fx)
+    monkeypatch.setattr("app.routes.donations.pricing_quote.fx.get_usd_rate", fixed_fx)
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,7 @@ async def test_member_can_donate_with_shared_gateway_without_receiving_credits(d
         created_orders.append((amount_paise, receipt, notes))
         return {"id": "order_donation_1", "amount": amount_paise, "currency": "INR"}
 
-    monkeypatch.setattr("app.routes.purchases.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
 
     async with _as() as client:
         response = await client.post(
@@ -94,7 +94,7 @@ async def test_donation_idempotency_reuses_same_order(db_app, monkeypatch):
         calls += 1
         return {"id": "order_donation_same", "amount": amount_paise, "currency": "INR"}
 
-    monkeypatch.setattr("app.routes.purchases.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
     headers = {"Idempotency-Key": "same-donation"}
     async with _as() as client:
         first = await client.post("/api/v1/billing/donations", json={"amountUsd": 10}, headers=headers)
@@ -118,7 +118,7 @@ async def test_gateway_failure_is_reported_and_same_donation_can_be_retried(db_a
             raise RazorpayApiError(502, "gateway unavailable")
         return {"id": "order_after_retry", "amount": amount_paise, "currency": "INR"}
 
-    monkeypatch.setattr("app.routes.purchases.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
     headers = {"Idempotency-Key": "retry-donation"}
     async with _as() as client:
         failed = await client.post("/api/v1/billing/donations", json={"amountUsd": 1}, headers=headers)
@@ -144,10 +144,10 @@ async def test_donation_confirmation_requires_matching_captured_payment(db_app, 
             "currency": "INR",
         }
 
-    monkeypatch.setattr("app.routes.purchases.razorpay.create_order", create_order)
-    monkeypatch.setattr("app.routes.purchases.razorpay.get_payment", get_payment)
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donation_confirmation.razorpay.get_payment", get_payment)
     monkeypatch.setattr(
-        "app.routes.purchases.razorpay.verify_checkout_signature",
+        "app.routes.donation_confirmation.razorpay.verify_checkout_signature",
         lambda **kwargs: kwargs["signature"] == "valid",
     )
 
@@ -194,7 +194,7 @@ async def test_donation_webhook_is_authoritative_and_amount_checked(db_app, monk
     async def create_order(*, amount_paise, receipt, notes=None):
         return {"id": "order_donation_webhook", "amount": amount_paise, "currency": "INR"}
 
-    monkeypatch.setattr("app.routes.purchases.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
     monkeypatch.setattr("app.routes.razorpay_webhook.razorpay.verify_webhook_signature", lambda *_: True)
 
     async with _as() as client:

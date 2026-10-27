@@ -243,7 +243,16 @@ class Settings(BaseSettings):
             problems.append("AUTH_INTERNAL_TOKEN must be set in production")
         if self.billing_internal_base and not self.billing_internal_token:
             problems.append("BILLING_INTERNAL_TOKEN must be set in production when BILLING_INTERNAL_BASE is")
-        if self.data_kek_provider == "kms":
+        # Dev KEK is fine behind the sentinel checks above in dev/test, but in
+        # production it means the master key is derivable from an env var this
+        # process holds, not sealed in Vault — a config that merely sets a
+        # *custom* (non-default) passphrase without ALSO switching the provider
+        # would sail past every check above while still never touching KMS.
+        if self.data_kek_provider != "kms":
+            problems.append(
+                f"DATA_KEK_PROVIDER must be kms in production (got {self.data_kek_provider!r})"
+            )
+        else:
             if not self.data_kms_key_id:
                 problems.append("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms")
             if self.data_kms_backend == "vault-transit" and not (self.vault_addr and self.vault_token):

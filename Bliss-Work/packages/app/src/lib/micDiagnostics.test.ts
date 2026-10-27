@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TrackEvent, type LocalAudioTrack } from "livekit-client";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
-import { inspectMicProcessing, logMicProcessing, watchLivekitMic } from "./micDiagnostics";
+import { inspectMicProcessing, logMicProcessing } from "./callMediaErrors";
+import { watchLivekitMic } from "./micDiagnostics";
 
 const SHARED = Object.keys(AUDIO_CAPTURE_DEFAULTS);
 const allOn = { noiseSuppression: true, echoCancellation: true, autoGainControl: true };

@@ -9,6 +9,7 @@ structlog==24.4.0
 uuid6==2024.7.10
 pydantic==2.10.4
 pydantic-settings==2.7.1
+prometheus_client==0.26.0
 
 # structlog -> stdout JSON bootstrap, shared with every other Python service.
 # See services/shared/logging_setup/shared_logging_setup.py.

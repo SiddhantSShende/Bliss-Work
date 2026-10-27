@@ -7,7 +7,6 @@ whole page. This is a PII-bearing response restricted to `super_admin`.
 """
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -15,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from crypto import cryptor
 
+from ..logging_config import log
 from .common import DateRange
 
 
@@ -190,7 +190,8 @@ async def list_users(
         params["q"] = f"%{q}%"
         try:
             params["bidx"] = cryptor.blind_index(q.strip().lower())
-        except Exception:
+        except Exception as exc:
+            log.warning("admin_blind_index_compute_failed", error=str(exc))
             params["bidx"] = None
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
 
@@ -227,12 +228,24 @@ async def list_users(
         if not email and row["email_enc"]:
             try:
                 email = await cryptor.decrypt(conn, str(row["org_id"]), row["email_enc"])
-            except Exception:
+            except Exception as exc:
+                log.warning(
+                    "admin_user_email_decrypt_failed",
+                    userId=str(row["id"]),
+                    orgId=str(row["org_id"]),
+                    error=str(exc),
+                )
                 email = None
         if not display and row["display_name_enc"]:
             try:
                 display = await cryptor.decrypt(conn, str(row["org_id"]), row["display_name_enc"])
-            except Exception:
+            except Exception as exc:
+                log.warning(
+                    "admin_user_display_name_decrypt_failed",
+                    userId=str(row["id"]),
+                    orgId=str(row["org_id"]),
+                    error=str(exc),
+                )
                 display = None
         items.append(
             {
@@ -297,25 +310,3 @@ async def list_workspaces(
         ],
         total,
     )
-
-
-async def failed_logins_since(conn: AsyncConnection, since: datetime) -> int:
-    return int(
-        await conn.scalar(
-            text(
-                "SELECT count(*) FROM audit_log WHERE action = 'auth.login_failed' AND at >= :since"
-            ),
-            {"since": since},
-        )
-        or 0
-    )
-
-
-async def export_users(conn: AsyncConnection, *, limit: int = 20_000) -> list[dict[str, object]]:
-    items, _ = await list_users(
-        conn, q=None, workspace_id=None, status=None, page=1, page_size=min(limit, 200)
-    )
-    # Export is intentionally capped at the same page limit as the endpoint;
-    # a full-table decrypt loop is not a safe synchronous request path. The CSV
-    # route returns a clear truncation note in the response.
-    return items

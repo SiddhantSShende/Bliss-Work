@@ -29,6 +29,31 @@ remaining copy of something a consumer was supposed to receive.
 from __future__ import annotations
 
 from sqlalchemy import text
+from prometheus_client import Counter
+
+# Mirrors messaging-svc's `messaging_outbox_dead_lettered_total` (Go,
+# services/messaging-svc/internal/metrics/metrics.go) for the five Python
+# services that share this module. One counter, labelled by the calling
+# service and the dead-letter reason, rather than five near-identical
+# per-service metrics — `eventpipeline.yml` already has to know only one
+# name to alert on all of them.
+#
+# Labels are bounded by construction: `service` is one of a handful of
+# compile-time-known service names passed by each caller, `reason` is one of
+# the two literals below. Never widen either to anything caller-supplied
+# (an event id, a topic, an error string) — that is unbounded cardinality
+# and a secret/PII leak risk in label values a scrape exposes in plaintext.
+OUTBOX_DEAD_LETTERED_TOTAL = Counter(
+    "outbox_dead_lettered_total",
+    "Outbox rows quarantined as permanently unpublishable. Any increase is silent event loss.",
+    ["service", "reason"],
+)
+
+# Reason labels. "oversize": payload exceeds MAX_PUBLISH_BYTES, caught before
+# ever reaching the producer. "poison": ran out of MAX_PUBLISH_ATTEMPTS on a
+# producer that keeps rejecting it (bad broker config, malformed row, etc).
+REASON_OVERSIZE = "oversize"
+REASON_POISON = "poison"
 
 # The largest single event any poller will attempt.
 #
@@ -111,15 +136,25 @@ def payload_bytes(payload: object) -> int:
     return len(json.dumps(payload).encode("utf-8"))
 
 
-async def quarantine_oversize(conn, ids: list) -> int:
-    """Set aside rows too large to publish. Returns how many."""
+async def quarantine_oversize(conn, ids: list, *, service: str) -> int:
+    """Set aside rows too large to publish. Returns how many.
+
+    `service` is the caller's own name (e.g. "task-svc") for the shared
+    `outbox_dead_lettered_total` metric — see its definition above for why
+    it must stay a small fixed label, never anything derived from the row.
+    """
     if not ids:
         return 0
     await conn.execute(_QUARANTINE_OVERSIZE, {"ids": ids, "limit": MAX_PUBLISH_BYTES})
+    # Every id passed here is quarantined unconditionally by the UPDATE
+    # above (no WHERE guard narrowing which ones land), so the metric can
+    # count the batch directly instead of re-deriving it from a RETURNING
+    # clause the way record_publish_failure must.
+    OUTBOX_DEAD_LETTERED_TOTAL.labels(service=service, reason=REASON_OVERSIZE).inc(len(ids))
     return len(ids)
 
 
-async def record_publish_failure(conn, ids: list, cause: BaseException) -> int:
+async def record_publish_failure(conn, ids: list, cause: BaseException, *, service: str) -> int:
     """Count a failed publish and quarantine anything that has run out of tries.
 
     Returns how many rows this call quarantined.
@@ -128,6 +163,9 @@ async def record_publish_failure(conn, ids: list, cause: BaseException) -> int:
     inside the rolled-back claim transaction would be discarded, leaving the row
     retrying forever with a permanently zero attempt count — which is the bug
     this module exists to remove, restored quietly.
+
+    `service` is the caller's own name for the shared `outbox_dead_lettered_total`
+    metric (see its definition above).
     """
     if not ids:
         return 0
@@ -137,4 +175,13 @@ async def record_publish_failure(conn, ids: list, cause: BaseException) -> int:
         {"ids": ids, "reason": reason, "max_attempts": MAX_PUBLISH_ATTEMPTS},
     )
     row = result.first()
-    return int(row[0]) if row else 0
+    quarantined = int(row[0]) if row else 0
+    # _RECORD_FAILURE's RETURNING already filters to rows THIS call newly
+    # dead-lettered (published_at IS NULL AND dead_lettered_at IS NULL at
+    # claim time), so `quarantined` is never a re-count of a row already
+    # dead-lettered by an earlier tick — the increment fires exactly once
+    # per row, on the call that actually set dead_lettered_at, not once per
+    # retry attempt that merely bumped publish_attempts.
+    if quarantined:
+        OUTBOX_DEAD_LETTERED_TOTAL.labels(service=service, reason=REASON_POISON).inc(quarantined)
+    return quarantined

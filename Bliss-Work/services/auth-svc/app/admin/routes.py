@@ -141,13 +141,6 @@ def _actor_email(principal: Principal) -> str:
     return settings.super_admin_email or principal.username
 
 
-def _offset_reason(group: str) -> str:
-    return (
-        f"{group} is not attributable from the current data model. "
-        "The dashboard reports it as unavailable rather than assigning a platform."
-    )
-
-
 @router.get("/me")
 async def admin_me(principal: AdminDep) -> dict[str, object]:
     return {

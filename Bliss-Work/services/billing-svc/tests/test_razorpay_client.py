@@ -92,20 +92,43 @@ async def test_create_order_success(monkeypatch):
     assert captured["auth"] == ("key_id", "key_secret")
 
 
-def test_is_duplicate_receipt_error_detects_receipt_conflict():
+def test_is_duplicate_receipt_error_detects_genuine_receipt_conflict():
     from app import razorpay
 
-    exc = razorpay.RazorpayApiError(400, '{"error":{"description":"Order with this receipt already exists"}}')
+    exc = razorpay.RazorpayApiError(
+        400,
+        '{"error":{"code":"BAD_REQUEST_ERROR","description":"Order with this receipt already exists",'
+        '"field":"receipt"}}',
+    )
     assert razorpay.is_duplicate_receipt_error(exc)
 
 
-def test_is_duplicate_receipt_error_false_for_other_errors():
+def test_is_duplicate_receipt_error_false_for_unrelated_receipt_validation_error():
+    """A receipt that is merely missing/malformed also names "receipt" as
+    the field, but its description doesn't say the value already exists --
+    must NOT be misclassified as a duplicate (which would otherwise trigger
+    a lookup for an order that was never created)."""
+    from app import razorpay
+
+    exc = razorpay.RazorpayApiError(
+        400,
+        '{"error":{"code":"BAD_REQUEST_ERROR","description":"receipt must be at most 40 characters",'
+        '"field":"receipt"}}',
+    )
+    assert not razorpay.is_duplicate_receipt_error(exc)
+
+
+def test_is_duplicate_receipt_error_false_for_unknown_400():
     from app import razorpay
 
     exc = razorpay.RazorpayApiError(401, '{"error":{"description":"Authentication failed"}}')
     assert not razorpay.is_duplicate_receipt_error(exc)
-    exc2 = razorpay.RazorpayApiError(400, '{"error":{"description":"amount must be at least 100"}}')
+    exc2 = razorpay.RazorpayApiError(
+        400, '{"error":{"code":"BAD_REQUEST_ERROR","description":"amount must be at least 100","field":"amount"}}'
+    )
     assert not razorpay.is_duplicate_receipt_error(exc2)
+    exc3 = razorpay.RazorpayApiError(400, "not even json")
+    assert not razorpay.is_duplicate_receipt_error(exc3)
 
 
 @pytest.mark.asyncio

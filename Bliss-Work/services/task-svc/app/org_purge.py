@@ -9,6 +9,7 @@ these deletes over an org that is already gone is a no-op.
 """
 from __future__ import annotations
 
+from crypto import cryptor
 from org_purge_tables import purge_org_tables
 
 from .db import session, set_bypass_rls
@@ -39,3 +40,7 @@ _TABLES = (
 
 async def purge_org(org_id: str) -> None:
     await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES)
+    # org_keys is committed-gone now — drop this process's cached plaintext
+    # DEK for the org too, or it stays decryptable from memory until
+    # data_dek_cache_ttl_seconds expires despite the crypto-shred.
+    cryptor().purge_org(org_id)

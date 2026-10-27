@@ -265,7 +265,7 @@ func (i *Importer) terminate(msg jetstream.Msg, reason string) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), dlqWriteTimeout)
 	defer cancel()
 	hdr := msg.Headers()
 	// No Topic on the message — see the note in export.go's deadLetter.

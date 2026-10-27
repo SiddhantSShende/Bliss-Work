@@ -187,7 +187,7 @@ class OutboxPoller:
                 # advisory lock, on the REST of the batch while it is still
                 # queued to be produced below. The UPDATE rides this
                 # transaction and commits with it, after the send loop.
-                await quarantine_oversize(db, [str(r.id) for r in oversize])
+                await quarantine_oversize(db, [str(r.id) for r in oversize], service="task-svc")
             oversize_ids = {r.id for r in oversize}
             rows = [r for r in rows if r.id not in oversize_ids]
 
@@ -258,7 +258,7 @@ class OutboxPoller:
         # replaces. See app/outbox_dlq.py.
         async with session() as db:
             await set_bypass_rls(db)
-            quarantined = await record_publish_failure(db, failed_ids, send_failed)
+            quarantined = await record_publish_failure(db, failed_ids, send_failed, service="task-svc")
             await db.commit()
         if quarantined:
             log.error(

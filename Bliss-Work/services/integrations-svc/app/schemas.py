@@ -34,19 +34,6 @@ class ConnectStartOut(BaseModel):
     connection: ConnectionOut | None = None
 
 
-class ProviderActivityOut(BaseModel):
-    """One row of the unified hub activity timeline (inbound + outbound)."""
-
-    id: str
-    provider: str
-    direction: str  # 'inbound' | 'outbound'
-    kind: str  # 'message' | 'call' | 'email'
-    peer: str
-    body: str
-    status: str | None = None
-    occurredAt: str
-
-
 class MentionOut(BaseModel):
     """One @-mention of the caller on a connected external account.
 

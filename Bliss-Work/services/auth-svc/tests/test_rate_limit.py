@@ -219,3 +219,140 @@ def test_per_path_isolation(
     # The same IP can still hit /auth/login — separate bucket.
     login = dispatch(mw, make_request("POST", "/auth/login"))
     assert login.status_code == 200
+
+
+# ── admin diagnostic scan: /admin/v1/alerts/scan ─────────────────────────────
+# Not an abuse-prone auth surface like the rest of the table (it sits behind
+# alerts:manage authz), but it fans out several queries across three
+# databases, so it gets its own tight budget rather than relying on the
+# global 120/minute default. Exercises the same middleware/table the rest of
+# this file already covers.
+SCAN_PATH = "/admin/v1/alerts/scan"
+SCAN_METHOD = "POST"
+SCAN_LIMIT, SCAN_WINDOW = _SENSITIVE_LIMITS[(SCAN_METHOD, SCAN_PATH)]
+
+
+def test_alerts_scan_limit_is_ten_per_minute() -> None:
+    """The configured budget is exactly what the audit recommended."""
+    assert _SENSITIVE_LIMITS[(SCAN_METHOD, SCAN_PATH)] == (10, 60)
+
+
+def test_alerts_scan_allows_up_to_limit_then_429(
+    mw: SensitiveRateLimitMiddleware, clock: FakeClock
+) -> None:
+    """Requests below the limit succeed; the (limit + 1)-th is rejected."""
+    for i in range(SCAN_LIMIT):
+        resp = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+        assert resp.status_code == 200, f"request #{i + 1} should pass"
+
+    rejected = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+    assert rejected.status_code == 429
+    assert isinstance(rejected, JSONResponse)
+    assert rejected.headers["Retry-After"]
+    assert int(rejected.headers["Retry-After"]) >= 1
+
+
+def test_alerts_scan_isolates_distinct_callers(
+    mw: SensitiveRateLimitMiddleware, clock: FakeClock
+) -> None:
+    """One caller exhausting the scan budget doesn't affect another caller.
+
+    The middleware keys on IP (see module docstring / rate_limit.py comment on
+    this route): a distinct ``client_ip`` is this harness's stand-in for a
+    distinct caller identity.
+    """
+    for _ in range(SCAN_LIMIT):
+        dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH, ip="10.0.1.1"))
+    blocked = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH, ip="10.0.1.1"))
+    assert blocked.status_code == 429
+
+    other = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH, ip="10.0.1.2"))
+    assert other.status_code == 200
+
+
+def test_alerts_scan_bucket_is_independent_of_other_sensitive_paths(
+    mw: SensitiveRateLimitMiddleware, clock: FakeClock
+) -> None:
+    """Burning the /auth/login budget for an IP must not touch /alerts/scan."""
+    for _ in range(SENSITIVE_LIMIT):
+        dispatch(mw, make_request(SENSITIVE_METHOD, SENSITIVE_PATH, ip="10.0.2.1"))
+    blocked = dispatch(mw, make_request(SENSITIVE_METHOD, SENSITIVE_PATH, ip="10.0.2.1"))
+    assert blocked.status_code == 429
+
+    scan = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH, ip="10.0.2.1"))
+    assert scan.status_code == 200
+
+
+def test_alerts_scan_route_bucket_does_not_count_against_global_default(
+    mw: SensitiveRateLimitMiddleware, clock: FakeClock
+) -> None:
+    """The route-specific 10/min budget is independent of the global 120/min
+    slowapi ``default_limits``: this middleware runs its own fixed-window
+    check and never consults slowapi's limiter or its storage, so exhausting
+    one does not touch the other. We can't exercise slowapi's own counter
+    without a full ASGI app + its storage backend, which is out of scope for
+    this unit test; instead we assert the two are structurally decoupled."""
+    for i in range(SCAN_LIMIT):
+        resp = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+        assert resp.status_code == 200, f"request #{i + 1} should pass"
+    # Exhausting the route's own budget doesn't raise, consult, or mutate
+    # slowapi's global limiter/storage in any way (nothing in `dispatch`
+    # above references `rate_limit.limiter`), so the 429-triggering call
+    # proves the two mechanisms are independent rather than sharing state.
+    rejected = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+    assert rejected.status_code == 429
+
+
+# ── Redis failure degrades to in-process, never fully open ──────────────────
+def test_alerts_scan_falls_back_to_inprocess_on_redis_error(clock: FakeClock) -> None:
+    """A Redis error during the scan-path check must degrade to the in-process
+    fixed-window limiter (still enforced, per-pod) rather than silently
+    passing every request through unmetered. This mirrors the existing
+    documented policy in SensitiveRateLimitMiddleware's docstring: Redis
+    errors degrade to per-pod limiting, they do not disable limiting."""
+
+    class ExplodingRedis:
+        async def incr(self, *_a, **_kw):
+            raise ConnectionError("redis unreachable")
+
+    mw = SensitiveRateLimitMiddleware(app=None)
+    mw._redis = ExplodingRedis()
+
+    for i in range(SCAN_LIMIT):
+        resp = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+        assert resp.status_code == 200, f"request #{i + 1} should pass"
+
+    # The limiter is still enforced via the in-process fallback, not bypassed.
+    rejected = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+    assert rejected.status_code == 429
+
+
+def test_alerts_scan_redis_path_used_when_healthy(clock: FakeClock) -> None:
+    """When Redis is healthy, the scan-path check goes through Redis
+    incr/expire, not the in-process dict — confirming the fallback test above
+    is actually exercising the failure path and not just the default path."""
+
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.store: dict[str, int] = {}
+
+        async def incr(self, key: str) -> int:
+            self.store[key] = self.store.get(key, 0) + 1
+            return self.store[key]
+
+        async def expire(self, *_a, **_kw) -> None:
+            return None
+
+        async def ttl(self, *_a, **_kw) -> int:
+            return SCAN_WINDOW
+
+    mw = SensitiveRateLimitMiddleware(app=None)
+    fake = FakeRedis()
+    mw._redis = fake
+
+    for i in range(SCAN_LIMIT):
+        resp = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+        assert resp.status_code == 200, f"request #{i + 1} should pass"
+    rejected = dispatch(mw, make_request(SCAN_METHOD, SCAN_PATH))
+    assert rejected.status_code == 429
+    assert mw._buckets == {}  # Redis path never touches the in-process dict

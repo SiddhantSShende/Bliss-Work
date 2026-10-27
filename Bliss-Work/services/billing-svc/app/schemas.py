@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from decimal import Decimal
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class BalanceResponse(BaseModel):
@@ -57,3 +59,68 @@ class PricingEntryDTO(BaseModel):
 
 class UpdatePricingRequest(BaseModel):
     value: object
+
+
+class QuoteRequest(BaseModel):
+    credits: int = Field(gt=0, le=1_000_000)
+    displayCurrency: str | None = Field(default=None, max_length=8)
+
+
+class QuoteResponse(BaseModel):
+    credits: int
+    baseUsd: str
+    baseInr: str
+    gstInr: str
+    totalPayableInr: str
+    displayCurrency: str | None = None
+    displayCurrencyAmount: str | None = None
+    fxRate: str
+    fxSource: str
+    minCredits: int
+
+
+class InitiatePurchaseRequest(BaseModel):
+    credits: int = Field(gt=0, le=1_000_000)
+    displayCurrency: str | None = Field(default=None, max_length=8)
+
+
+class ConfirmPurchaseRequest(BaseModel):
+    razorpayOrderId: str
+    razorpayPaymentId: str
+    razorpaySignature: str
+
+
+class PurchaseResponse(BaseModel):
+    id: str
+    status: str
+    credits: int
+    baseInrCents: int
+    gstInrCents: int
+    totalPayableInrCents: int
+    displayCurrency: str | None = None
+    displayCurrencyAmount: str | None = None
+    gatewayOrderId: str | None = None
+    razorpayKeyId: str | None = None
+    gatewayEnabled: bool
+    idempotencyKey: str | None = None
+
+
+class DonationRequest(BaseModel):
+    amountUsd: Decimal = Field(ge=Decimal("1"), le=Decimal("1000000"))
+
+    @field_validator("amountUsd")
+    @classmethod
+    def validate_cent_precision(cls, value: Decimal) -> Decimal:
+        if value.as_tuple().exponent < -2:
+            raise ValueError("donation amount must be in whole cents")
+        return value
+
+
+class DonationResponse(BaseModel):
+    id: str
+    amountUsd: str
+    amountInrPaise: int
+    status: str
+    gatewayOrderId: str | None = None
+    razorpayKeyId: str | None = None
+    gatewayEnabled: bool

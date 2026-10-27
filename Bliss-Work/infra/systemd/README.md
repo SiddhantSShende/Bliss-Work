@@ -362,3 +362,100 @@ PURGE_DRY_RUN=1 bash scripts/purge-orgs.sh
 | --- | --- | --- |
 | `PURGE_DRY_RUN` | unset | Report the due orgs and delete nothing. |
 | `ORG_DELETE_GRACE_DAYS` | `7` | Read by auth-svc when a deletion is REQUESTED, not by this job — changing it does not move an already-scheduled purge. |
+
+## blisswork-billing-reconciliation-staging.{service,timer}
+
+**Not yet production infrastructure — this unit targets the isolated
+`docker-compose.billing-staging.yml` stack, not `docker-compose.prod.yml`.**
+billing-svc has no entry in the production compose file yet (it is still in
+Razorpay test-mode verification); these files are prepared here so the
+convention exists and can be reviewed, not because they have been installed
+or enabled on this host. Do not `cp`/`enable` them against a production
+compose file — there is no production billing-svc service for them to target.
+
+Reconciles stale `pending` credit_purchases rows against Razorpay (a lost
+webhook recovery path), via `scripts/run-billing-reconciliation.sh` →
+`python -m app.jobs.run_reconciliation` inside the `billing-svc-staging`
+container. Every 10 minutes, `Persistent=true` — see
+`services/billing-svc/app/jobs/run_reconciliation.py`'s docstring for why
+5-10 minutes (frequent enough to catch a lost webhook promptly, infrequent
+enough not to hammer Razorpay's API for what should be a rare case) and
+`app/reconciliation.py` for the state machine (idempotent, safe to run
+concurrently with live webhook traffic, never double-grants credit).
+
+**To enable, once an operator has decided this host should run the billing
+staging stack persistently** (otherwise just run
+`bash scripts/run-billing-reconciliation.sh` by hand, or leave it to CI/manual
+verification sessions — a persistent timer is not required to verify Razorpay
+test-mode end to end):
+
+```bash
+# Bring the staging stack up first (see docker-compose.billing-staging.yml's
+# own header for the full procedure) — the timer's job is a no-op, loudly
+# (non-zero exit), if billing-svc-staging is not running.
+docker compose -f docker-compose.billing-staging.yml --env-file .env.billing-staging up -d
+
+sudo cp infra/systemd/blisswork-billing-reconciliation-staging.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now blisswork-billing-reconciliation-staging.timer
+
+systemctl list-timers blisswork-billing-reconciliation-staging.timer
+sudo journalctl -u blisswork-billing-reconciliation-staging.service
+
+# See what WOULD be reconciled, without writing anything:
+RECONCILE_DRY_RUN=1 bash scripts/run-billing-reconciliation.sh
+```
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `COMPOSE_FILE` | `docker-compose.billing-staging.yml` | Which compose file to exec into. Change this (and `SERVICE_NAME`) once billing-svc has a production compose entry — never point it at a production file before that service exists there. |
+| `SERVICE_NAME` | `billing-svc-staging` | The compose service to `exec` the job inside. |
+| `RECONCILE_DRY_RUN` | unset | Report what would be reconciled; write nothing. |
+| `RECONCILE_MAX_AGE_MINUTES` | job default (`15`) | Forwarded to `--max-age-minutes`. |
+| `RECONCILE_LIMIT` | job default (`50`) | Forwarded to `--limit`. |
+
+### Detecting stuck/ambiguous purchases and double-captures (no new monitoring dependency)
+
+billing-svc exposes no `/metrics` endpoint and is not wired into
+`infra/observability/prometheus.yml` (it is not yet in any compose file
+Prometheus scrapes) — adding Prometheus instrumentation for a staging-only
+service would be new infrastructure this task does not justify. Both
+conditions below are already fully detectable through the **structured JSON
+logs every run already emits** (`services/billing-svc/app/logging_setup.py`,
+the same stdout-JSON convention as every other Python service here):
+
+- **Long-lived ambiguous attempts** (an authorized-but-not-yet-captured
+  payment, or an order with zero payment attempts) log as
+  `reconciliation_outcome` with `action: "left_pending"` on every run that
+  still finds them. The same `purchase_id` recurring across multiple runs
+  is the "long-lived" signal — it requires this job to actually be
+  scheduled (above) to be observable at all.
+
+  ```bash
+  # Count how many times each purchase has shown up as still-ambiguous:
+  sudo journalctl -u blisswork-billing-reconciliation-staging.service --output=cat \
+    | grep '"event":"reconciliation_outcome"' \
+    | grep '"action":"left_pending"' \
+    | grep -o '"purchase_id":"[^"]*"' | sort | uniq -c | sort -rn
+  ```
+
+- **Double-captures** (the customer was genuinely charged twice on two
+  different Razorpay orders for the same purchase — never double-granted,
+  the existing `FINAL_STATUSES` guard in `purchase_settlement.py` prevents
+  that, but a human needs to know to issue a manual refund) log a
+  standalone **ERROR**, `purchase_double_capture_detected`, from
+  `app/purchase_attempts.py:log_double_capture` — see that function's
+  docstring, which already documents this limitation.
+
+  ```bash
+  sudo journalctl -u blisswork-billing-reconciliation-staging.service --output=cat \
+    | grep '"event":"purchase_double_capture_detected"'
+  ```
+
+  A double-capture is rare enough, and consequential enough, that this
+  should eventually page a human rather than wait to be grepped — that is a
+  real monitoring-pipeline addition (e.g. a log-based alert once this
+  service has a log aggregator, or a Prometheus counter once it is wired
+  into `infra/observability/`), which is deployment infrastructure this
+  task does not have standing to add. Until then, grepping the above after
+  every staging verification session is the manual equivalent.

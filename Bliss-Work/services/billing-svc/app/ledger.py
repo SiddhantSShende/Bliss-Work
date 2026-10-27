@@ -91,7 +91,13 @@ async def _existing_entry(db: AsyncSession, org_id: str, idempotency_key: str) -
     ).first()
     if row is None:
         return None
-    return LedgerEntry(*row)
+    # id/org_id are native Postgres `uuid` columns -- asyncpg deserializes
+    # those as uuid.UUID, not str, when read via a raw text() query. Coerce
+    # both back to str so an entry found here (the idempotent-duplicate path)
+    # compares equal to one freshly built by _apply_delta below, which always
+    # constructs LedgerEntry with str ids.
+    row_id, org, *rest = row
+    return LedgerEntry(str(row_id), str(org), *rest)
 
 
 async def _lock_debit_idempotency(db: AsyncSession, org_id: str, idempotency_key: str) -> None:

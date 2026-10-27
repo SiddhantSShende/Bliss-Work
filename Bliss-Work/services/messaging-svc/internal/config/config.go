@@ -268,6 +268,21 @@ func Load() (*Config, error) {
 		if u, err := url.Parse(c.DatabaseURL); err == nil && u.User != nil && u.User.Username() == "taskboard" {
 			return nil, fmt.Errorf("MESSAGING_DATABASE_URL must not use the taskboard superuser role — use the least-privileged messaging_user role (bypasses Row-Level Security); refusing to start in production")
 		}
+		// Dev KEK is fine behind the two checks above in dev/test, but in
+		// production it means the master key is derivable from an env var this
+		// process holds, not sealed in Vault — a config that merely sets a
+		// *custom* (non-default) passphrase without ALSO switching the provider
+		// would sail past both checks above while still never touching KMS.
+		// Mirrors the Python services' identical DATA_KEK_PROVIDER check.
+		if c.Data.KEKProvider != "kms" {
+			return nil, fmt.Errorf("DATA_KEK_PROVIDER must be kms in production (got %q); refusing to start in production", c.Data.KEKProvider)
+		}
+		if c.Data.KMSKeyID == "" {
+			return nil, fmt.Errorf("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms; refusing to start in production")
+		}
+		if c.Data.KMSBackend == "vault-transit" && (c.Data.VaultAddr == "" || c.Data.VaultToken == "") {
+			return nil, fmt.Errorf("VAULT_ADDR and VAULT_TOKEN are required for vault-transit KMS; refusing to start in production")
+		}
 	}
 	// Required, with no default, deliberately. This key signs every attachment
 	// download URL: a defaulted or guessable value is not a degraded mode, it is

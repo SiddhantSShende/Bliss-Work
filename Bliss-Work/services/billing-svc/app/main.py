@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
 from .config import settings
@@ -62,6 +63,17 @@ app.include_router(razorpay_webhook_router)
 @app.get("/healthz")
 async def healthz():
     return {"status": "ok"}
+
+
+# Unauthenticated scrape endpoint, deliberately not in the OpenAPI schema —
+# matches the other Python services (e.g. sticky-svc's Instrumentator
+# .expose(..., include_in_schema=False)). billing-svc has never had a
+# /metrics route before this; kept to the bare registry export rather than
+# also pulling in prometheus-fastapi-instrumentator's HTTP RED metrics,
+# which is a separate, unrelated change.
+@app.get("/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/readyz")

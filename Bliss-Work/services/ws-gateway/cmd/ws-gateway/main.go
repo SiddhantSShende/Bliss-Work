@@ -33,13 +33,7 @@ import (
 
 func main() {
 	cfg := config.Load()
-
-	level := slog.LevelInfo
-	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
-		level = slog.LevelInfo
-	}
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
-	slog.SetDefault(log)
+	log := setupLogging(cfg)
 
 	nodeID := uuid.NewString()
 	log.Info("ws-gateway starting", "node", nodeID, "port", cfg.Port)
@@ -282,21 +276,7 @@ func main() {
 		PresenceOfflineGrace:     cfg.PresenceOfflineGrace,
 	}, verifier, h, st, dispatcher, hydrator, signalDispatcher, presenceBroadcaster, nodeID, log, rootCtx)
 
-	// Wrap the root handler with otelhttp so every request becomes a server span
-	// and incoming W3C tracecontext is extracted. The /ws route HIJACKS the
-	// connection for the WebSocket upgrade; otelhttp's ResponseWriter wrapper can
-	// interfere with hijacking, so /ws is routed to the raw handler unwrapped —
-	// preserving the working WebSocket. When tracing is disabled (no provider
-	// installed) otelhttp uses a no-op tracer, so this stays cheap either way.
-	rootHandler := srv.Handler()
-	tracedHandler := otelhttp.NewHandler(rootHandler, "ws-gateway")
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ws" {
-			rootHandler.ServeHTTP(w, r)
-			return
-		}
-		tracedHandler.ServeHTTP(w, r)
-	})
+	handler := tracedHandler(srv)
 
 	httpServer := &http.Server{
 		Addr:              "0.0.0.0:" + cfg.Port,
@@ -314,18 +294,21 @@ func main() {
 
 	<-rootCtx.Done()
 	log.Info("shutting down", "open_conns", h.Count())
+	gracefulShutdown(srv, consumerDone, httpServer, log)
+}
 
-	// Drain active WebSockets first: close them cleanly so clients reconnect to
-	// another node, rather than letting http.Shutdown block on long-lived sockets
-	// for the full timeout and then drop them abruptly on process exit.
-	// Deferred presence.offline decisions are settled first so the sockets
-	// closing below announce immediately instead of leaving ghosts behind.
+// gracefulShutdown drains active WebSockets first: closes them cleanly so
+// clients reconnect to another node, rather than letting http.Shutdown block
+// on long-lived sockets for the full timeout and then drop them abruptly on
+// process exit. Deferred presence.offline decisions are settled first so the
+// sockets closing below announce immediately instead of leaving ghosts
+// behind. It then lets the fan-out consumer finish its last commits and leave
+// its group — exiting under it only costs duplicates and a session-timeout
+// wait, but there is no reason to take either — before shutting down HTTP.
+func gracefulShutdown(srv *server.Server, consumerDone chan struct{}, httpServer *http.Server, log *slog.Logger) {
 	drainCtx, dc := context.WithTimeout(context.Background(), 8*time.Second)
 	srv.GracefulShutdown(drainCtx)
 	dc()
-	// Let the fan-out consumer finish its last commits and leave its group; exiting
-	// under it only costs duplicates and a session-timeout wait, but there is no
-	// reason to take either.
 	if consumerDone != nil {
 		select {
 		case <-consumerDone:
@@ -337,6 +320,38 @@ func main() {
 	shutdownCtx, sc := context.WithTimeout(context.Background(), 10*time.Second)
 	defer sc()
 	_ = httpServer.Shutdown(shutdownCtx)
+}
+
+// setupLogging builds the process-wide structured logger from the configured
+// level, falling back to info on an unparseable value, and installs it as
+// slog's default so packages that log via the top-level slog functions (not
+// just this one) pick it up too.
+func setupLogging(cfg config.Config) *slog.Logger {
+	level := slog.LevelInfo
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		level = slog.LevelInfo
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+	return log
+}
+
+// tracedHandler wraps the root handler with otelhttp so every request becomes
+// a server span and incoming W3C tracecontext is extracted. The /ws route
+// HIJACKS the connection for the WebSocket upgrade; otelhttp's ResponseWriter
+// wrapper can interfere with hijacking, so /ws is routed to the raw handler
+// unwrapped — preserving the working WebSocket. When tracing is disabled (no
+// provider installed) otelhttp uses a no-op tracer, so this stays cheap either way.
+func tracedHandler(srv *server.Server) http.Handler {
+	rootHandler := srv.Handler()
+	otelWrapped := otelhttp.NewHandler(rootHandler, "ws-gateway")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			rootHandler.ServeHTTP(w, r)
+			return
+		}
+		otelWrapped.ServeHTTP(w, r)
+	})
 }
 
 // startNodeRegistration advertises this pod as reachable and keeps doing so.

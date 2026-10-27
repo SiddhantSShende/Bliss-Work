@@ -137,6 +137,15 @@ _SENSITIVE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     # own right — see CAPTCHA_RATE_LIMIT_PER_MINUTE in config.py. Read from
     # settings (not hardcoded) like every other CAPTCHA knob.
     ("GET", "/auth/captcha"): (settings.captcha_rate_limit_per_minute, 60),
+    # Admin diagnostic scan (app/admin/routes.py:scan_alerts) fans out ~6-8
+    # queries across auth/telemetry/billing on every call. It's gated by
+    # alerts:manage authz, not abuse-prone like the rest of this table, but it
+    # has no business being called more than a few times a minute by a human
+    # operator, and the global 120/minute default is far looser than that. Key
+    # is IP (not principal) only because this mechanism is IP-keyed throughout;
+    # see the module docstring for why that's fine here (authenticated admin
+    # traffic is not NAT'd the way anonymous auth traffic can be).
+    ("POST", "/admin/v1/alerts/scan"): (10, 60),
 }
 
 _MAX_BUCKETS = 100_000  # bound memory under an IP-rotating flood

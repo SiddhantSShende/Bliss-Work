@@ -9,6 +9,7 @@ served traffic yet) shows those fields as unavailable, not zero.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -245,11 +246,19 @@ async def timeseries(range_key: str) -> dict[str, Any]:
     start = end - _RANGE_SECONDS[range_key]
     step = _RANGE_STEP_SECONDS[range_key]
 
-    series: dict[str, Any] = {}
-    for key, expr in _TIMESERIES_QUERIES.items():
-        data = await _prom_get(
-            "/api/v1/query_range", {"query": expr, "start": start, "end": end, "step": step}
+    keys = list(_TIMESERIES_QUERIES.keys())
+    datasets = await asyncio.gather(
+        *(
+            _prom_get(
+                "/api/v1/query_range",
+                {"query": _TIMESERIES_QUERIES[key], "start": start, "end": end, "step": step},
+            )
+            for key in keys
         )
+    )
+
+    series: dict[str, Any] = {}
+    for key, data in zip(keys, datasets):
         result = (data or {}).get("result") if data is not None else None
         if not result:
             series[key] = {"available": False, "reason": "no data for this range", "points": []}

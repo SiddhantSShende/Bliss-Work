@@ -132,7 +132,7 @@ describe("Analytics route", () => {
     h.projects.mockResolvedValue([]);
     h.workspaceAnalyticsOverview.mockResolvedValue(EMPTY_OVERVIEW);
     mount("/app/analytics");
-    const selector = await screen.findByRole("combobox", { name: "Projects" });
+    const selector = await screen.findByRole("combobox", { name: "Project" });
     await waitFor(() => expect(h.workspaceAnalyticsOverview).toHaveBeenCalled());
     expect(within(selector).queryByRole("option", { name: "Design" })).not.toBeInTheDocument();
     expect(h.channelAnalytics).not.toHaveBeenCalled();
@@ -172,8 +172,8 @@ describe("Analytics route", () => {
     mount("/app/analytics");
 
     await waitFor(() => expect(h.workspaceAnalyticsOverview).toHaveBeenCalled());
-    expect(screen.getByRole("combobox", { name: "Projects" })).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Overview" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("");
+    expect(screen.getByRole("option", { name: "All projects" })).toHaveValue("");
   });
 
   it("exposes project selection in the header dropdown", async () => {
@@ -182,9 +182,9 @@ describe("Analytics route", () => {
     h.workspaceAnalyticsOverview.mockResolvedValue(EMPTY_OVERVIEW);
     mount("/app/analytics");
 
-    const selector = await screen.findByRole("combobox", { name: "Projects" });
+    const selector = await screen.findByRole("combobox", { name: "Project" });
     expect(await within(selector).findByRole("option", { name: "Launch Plan" })).toHaveValue(
-      `project:${PROJECT_ID}`,
+      PROJECT_ID,
     );
     expect(h.projectAnalytics).not.toHaveBeenCalled();
   });
@@ -195,7 +195,7 @@ describe("Analytics route", () => {
     h.workspaceAnalyticsOverview.mockResolvedValue(EMPTY_OVERVIEW);
     mount("/app/analytics");
 
-    const selector = await screen.findByRole("combobox", { name: "Projects" });
+    const selector = await screen.findByRole("combobox", { name: "Project" });
     expect(await within(selector).findAllByRole("option", { name: /launch plan/i })).toHaveLength(1);
     expect(within(selector).queryByRole("option", { name: "Design" })).not.toBeInTheDocument();
   });

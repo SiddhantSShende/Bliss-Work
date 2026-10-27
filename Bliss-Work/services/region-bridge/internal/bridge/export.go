@@ -394,7 +394,7 @@ func (e *Exporter) deadLetter(ctx context.Context, m kafka.Message, reason strin
 	if e.dlq == nil {
 		return
 	}
-	writeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	writeCtx, cancel := context.WithTimeout(ctx, dlqWriteTimeout)
 	defer cancel()
 	// No Topic on the message: the writer already carries it, and kafka-go
 	// refuses a message that sets both ("Topic must not be specified for both

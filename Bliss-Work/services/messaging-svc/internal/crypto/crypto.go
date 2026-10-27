@@ -494,6 +494,10 @@ func (c *Cryptor) orgLock(orgID string) *sync.Mutex {
 	return lk
 }
 
+// orgDEKLockKey is the pg_advisory_xact_lock key shared by generateDEK and
+// RotateDEK — see RotateDEK's doc comment for why both need it.
+func orgDEKLockKey(orgID string) string { return "org_dek_rotate:" + orgID }
+
 // currentDEK returns the org's newest (non-retired) DEK, generating one on
 // first use. Single-flight per org so a cold cache can't stampede org_keys.
 func (c *Cryptor) currentDEK(ctx context.Context, q Querier, orgID string) ([]byte, int, error) {
@@ -604,7 +608,25 @@ func (c *Cryptor) createFirstDEK(ctx context.Context, orgID string) ([]byte, int
 // org_keys row inside q's tx (ON CONFLICT DO NOTHING for races). It re-reads to
 // win any concurrent insert; if our own INSERT is still in-flight in the same
 // tx, the SELECT inside that tx sees it.
+//
+// Takes the SAME pg_advisory_xact_lock key RotateDEK uses (see that method's
+// doc comment). Without it, this path (an org's first-ever key, reached from
+// currentDEK) and RotateDEK's own bootstrap case (an explicit rotate of an
+// org that has never had a key) can run on two different replicas at the same
+// moment: both see "no key yet" and both try to write key_version=1. This
+// path's ON CONFLICT DO NOTHING makes IT safe either way, but RotateDEK's
+// INSERT is a plain INSERT (deliberately — a real rotation must error, not
+// silently no-op, if its computed version already exists), so an unlocked
+// race between the two would surface there as an unhandled unique-constraint
+// violation. Taking the lock here serializes the two across replicas; within
+// ONE replica they are already mutually exclusive because currentDEK and
+// RotateDEK share this org's single sync.Mutex (see orgLock) before either
+// reaches here.
 func (c *Cryptor) generateDEK(ctx context.Context, q Querier, orgID string) ([]byte, int, error) {
+	if _, err := q.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, orgDEKLockKey(orgID)); err != nil {
+		return nil, 0, err
+	}
 	dek := make([]byte, dekLen)
 	if _, err := rand.Read(dek); err != nil {
 		return nil, 0, err
@@ -652,10 +674,40 @@ func (c *Cryptor) store(orgID string, version int, dek []byte) {
 // embedded key_version (old DEK rows are retained, just marked retired); only NEW
 // writes use the new DEK. q must be a tx with app.org_id set (org_keys is RLS).
 // Returns (oldVersion, newVersion).
+//
+// orgLock(orgID) is a per-process sync.Mutex. It avoids redundant work when two
+// goroutines on the SAME pod race, but two replicas each hold their own
+// instance of it, so it does nothing to stop pod A and pod B from both reading
+// "current version 3" and both computing newVersion = 4, then colliding on
+// org_keys' (org_id, key_version) primary key. The correctness boundary is
+// pg_advisory_xact_lock: a transaction-scoped, Postgres-side lock keyed by
+// org_id, the same idiom already used in internal/store (attachments.go's
+// per-blob lock, store.go's migration lock). It is held for the lifetime of
+// THIS transaction — released automatically on commit, rollback, or connection
+// loss — and is cross-process/cross-replica because it lives in Postgres, not
+// in either pod. Acquiring it BEFORE re-reading the current/max version closes
+// the race: whichever transaction gets the lock first sees the true latest
+// state, and the loser blocks until the winner's transaction has ended, then
+// re-reads and proceeds from the winner's result rather than its own stale
+// snapshot. generateDEK (an org's first-ever key) takes this same lock key —
+// see its doc comment — so an explicit rotate of a brand-new, keyless org
+// cannot race that path across replicas either.
+//
+// This method does NOT touch the in-process DEK cache — q's transaction is
+// owned by the CALLER, who alone knows whether it actually commits. Caching
+// the new generation here, before that commit, let a caller whose transaction
+// later rolled back leave the cache pointing at a key_version that was never
+// durably written (see InvalidateCurrentDEK). The caller must call
+// InvalidateCurrentDEK(orgID) itself, and only after its transaction commits.
 func (c *Cryptor) RotateDEK(ctx context.Context, q Querier, orgID string) (int, int, error) {
 	lk := c.orgLock(orgID)
 	lk.Lock()
 	defer lk.Unlock()
+
+	if _, err := q.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, orgDEKLockKey(orgID)); err != nil {
+		return 0, 0, err
+	}
 
 	var oldVersion int
 	if err := q.QueryRow(ctx,
@@ -690,12 +742,38 @@ func (c *Cryptor) RotateDEK(ctx context.Context, q Querier, orgID string) (int, 
 			return 0, 0, err
 		}
 	}
-	// Bust cache so the next encrypt picks up the new generation.
+	// Cache publication is deliberately NOT done here — see the doc comment
+	// above. The caller invalidates via InvalidateCurrentDEK once q's
+	// transaction has actually committed.
+	return oldVersion, newVersion, nil
+}
+
+// InvalidateCurrentDEK drops the cached "current DEK" pointer for orgID, so
+// the next Encrypt re-reads org_keys instead of using a pointer that predates
+// a rotation. Call this ONLY after the transaction that performed the
+// rotation (RotateDEK) has actually committed — see RotateDEK's doc comment.
+// Does not need to warm byVer for the new version: dekForVersion falls back to
+// the database on a cache miss exactly as it would here.
+func (c *Cryptor) InvalidateCurrentDEK(orgID string) {
 	c.mu.Lock()
 	delete(c.current, orgID)
-	c.byVer[dekKey{orgID, newVersion}] = dekEntry{dek: newDEK, expires: time.Now().Add(c.ttl)}
 	c.mu.Unlock()
-	return oldVersion, newVersion, nil
+}
+
+// PurgeOrgDEKs drops every cached plaintext DEK for orgID — the "current"
+// pointer AND every per-version entry in byVer — so a crypto-shredded org's
+// keys stop being usable from this process's memory immediately, rather than
+// lingering for up to DEKCacheTTLSecond after org_keys has been deleted.
+// Call this from the org-deletion consumer after org_keys rows are gone.
+func (c *Cryptor) PurgeOrgDEKs(orgID string) {
+	c.mu.Lock()
+	delete(c.current, orgID)
+	for k := range c.byVer {
+		if k.org == orgID {
+			delete(c.byVer, k)
+		}
+	}
+	c.mu.Unlock()
 }
 
 // ── construction from config ─────────────────────────────────────────────────

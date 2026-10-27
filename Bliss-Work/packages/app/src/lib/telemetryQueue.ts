@@ -248,8 +248,10 @@ export class TelemetryQueue {
 
   private backOff(): void {
     this.failures += 1;
-    this.retryNotBefore =
-      Date.now() + Math.min(BACKOFF_BASE_MS * 2 ** (this.failures - 1), BACKOFF_MAX_MS);
+    const delay = Math.min(BACKOFF_BASE_MS * 2 ** (this.failures - 1), BACKOFF_MAX_MS);
+    // Jitter so every client that failed during the same outage doesn't retry
+    // in lockstep; subtracting (never adding) keeps the result under the cap.
+    this.retryNotBefore = Date.now() + delay - Math.random() * delay * 0.2;
   }
 
   /** Drop everything without sending — used on sign-out, when the queue belongs

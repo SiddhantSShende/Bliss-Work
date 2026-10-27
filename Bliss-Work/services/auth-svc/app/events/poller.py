@@ -193,7 +193,7 @@ class OutboxPoller:
             # trip — or to let it block the rows batched with it.
             oversize = [r for r in rows if payload_bytes(r.payload) > MAX_PUBLISH_BYTES]
             if oversize:
-                await quarantine_oversize(conn, [str(r.id) for r in oversize])
+                await quarantine_oversize(conn, [str(r.id) for r in oversize], service="auth-svc")
                 # ERROR, not warning: these are events a user's action produced
                 # that no consumer will ever see. Nothing else reports it.
                 log.error(
@@ -256,7 +256,7 @@ class OutboxPoller:
         # any path where that rolls back the counter would vanish — leaving the
         # row retrying forever with a permanently zero attempt count.
         async with engine.begin() as conn:
-            quarantined = await record_publish_failure(conn, failed_ids, failure)
+            quarantined = await record_publish_failure(conn, failed_ids, failure, service="auth-svc")
         if quarantined:
             log.error(
                 "outbox_dead_lettered_after_retries",

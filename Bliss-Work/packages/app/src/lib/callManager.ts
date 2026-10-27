@@ -1,6 +1,6 @@
 import type { ClientFrame } from "@taskboard/shared";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
-import { logMicProcessing } from "./micDiagnostics";
+import { logMicProcessing } from "./callMediaErrors";
 import i18n from "../i18n";
 
 export type CallMedia = "audio" | "video";

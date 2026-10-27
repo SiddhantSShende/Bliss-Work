@@ -888,7 +888,7 @@ async def test_recovery_later_discovers_order_and_persists_mapping(db_app, monke
     # same receipt, which is itself the recovery signal.
     async def fake_create_order_duplicate(**kwargs):
         assert kwargs["receipt"] == receipt  # the SAME receipt was reused
-        raise razorpay.RazorpayApiError(400, '{"error":{"description":"receipt already exists"}}')
+        raise razorpay.RazorpayApiError(400, '{"error":{"description":"receipt already exists","field":"receipt"}}')
 
     async def fake_find_order_by_receipt_found(r):
         assert r == receipt
@@ -1110,3 +1110,214 @@ async def test_reconciliation_resolves_ambiguous_order_creation(db_app, monkeypa
     async with session() as db:
         row = (await db.execute(text("SELECT gateway_order_id FROM credit_purchases WHERE id = :id"), {"id": purchase_id})).first()
     assert row.gateway_order_id == "order_reconciled_1"
+
+
+async def _checked_out_connections() -> int:
+    from app.db import get_engine
+
+    pool = get_engine().pool
+    return pool.checkedout()
+
+
+@pytest.mark.asyncio
+async def test_first_order_creation_holds_no_ordinary_session_during_gateway_call(db_app, monkeypatch):
+    """Resource-lifecycle regression: at most ONE pooled connection (the
+    dedicated advisory-lock connection) may be checked out while
+    razorpay.create_order is actually running -- an ordinary SQLAlchemy
+    session must already be closed by then."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    observed: list[int] = []
+
+    async def fake_create_order(**kwargs):
+        observed.append(await _checked_out_connections())
+        return {"id": "order_lifecycle_1"}
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    assert r.status_code == 201, r.text
+    assert observed == [1]  # exactly the advisory-lock connection -- no ordinary session held
+
+
+@pytest.mark.asyncio
+async def test_first_order_creation_holds_no_ordinary_session_during_recovery_lookup(db_app, monkeypatch):
+    """Same guarantee for the recovery lookup (find_order_by_receipt),
+    which runs after an ambiguous create_order failure."""
+    from app import razorpay
+
+    _enable_razorpay_gateway(monkeypatch)
+    observed: list[int] = []
+
+    async def fake_create_order(**kwargs):
+        raise httpx.ReadTimeout("boom")
+
+    async def fake_find_order_by_receipt(receipt):
+        observed.append(await _checked_out_connections())
+        return {"id": "order_lifecycle_2"}
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+    monkeypatch.setattr(razorpay, "find_order_by_receipt", fake_find_order_by_receipt)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    assert r.status_code == 201, r.text
+    assert r.json()["gatewayOrderId"] == "order_lifecycle_2"
+    assert observed == [1]  # advisory-lock connection only, no ordinary session
+
+
+@pytest.mark.asyncio
+async def test_retry_holds_no_ordinary_session_during_gateway_call(db_app, monkeypatch):
+    """Same resource-lifecycle guarantee for the explicit /retry endpoint."""
+    from app import razorpay
+
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+    observed: list[int] = []
+
+    async def fake_list_payments(order_id):
+        return [{"status": "failed"}]
+
+    async def fake_create_order(**kwargs):
+        observed.append(await _checked_out_connections())
+        return {"id": "order_lifecycle_retry"}
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+    assert r.status_code == 200, r.text
+    assert observed == [1]
+
+
+@pytest.mark.asyncio
+async def test_order_result_persisted_with_fresh_session_after_gateway_call(db_app, monkeypatch):
+    """The resolved order id must be visible under a NEW session opened
+    after the gateway call returns, not the (already-closed) one used to
+    persist the pending attempt beforehand."""
+    from app import razorpay
+    from app.db import session as session_factory
+
+    _enable_razorpay_gateway(monkeypatch)
+    opened_sessions: list[object] = []
+    real_session = session_factory
+
+    async def fake_create_order(**kwargs):
+        # No session should be open right now -- opening and immediately
+        # closing one here must not interfere with the caller's own
+        # phase-3 session afterward.
+        return {"id": "order_fresh_session"}
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    assert r.json()["gatewayOrderId"] == "order_fresh_session"
+
+    # Independently re-read via a brand-new session to confirm durability.
+    async with real_session() as db:
+        row = (
+            await db.execute(text("SELECT gateway_order_id FROM credit_purchases WHERE id = :id"), {"id": r.json()["id"]})
+        ).first()
+    assert row.gateway_order_id == "order_fresh_session"
+
+
+@pytest.mark.asyncio
+async def test_state_change_during_gateway_call_is_safely_rechecked(db_app, monkeypatch):
+    """If the purchase gets settled (via webhook, on a DIFFERENT/superseded
+    attempt) while a retry's create_order call is still in flight,
+    credit_purchases.gateway_order_id must NOT be overwritten once the new
+    order resolves -- the purchase is already done."""
+    from app import razorpay
+    from app.db import session as session_factory
+
+    purchase_id, gw_order_id = await _make_pending_purchase(db_app)
+
+    async def fake_list_payments(order_id):
+        return [{"status": "failed"}]
+
+    async def fake_create_order(**kwargs):
+        # Simulate a webhook settling the purchase via a DIFFERENT order
+        # while this (the retry's) HTTP call is "in flight".
+        async with session_factory() as db:
+            await db.execute(text("UPDATE credit_purchases SET status = 'completed' WHERE id = :id"), {"id": purchase_id})
+            await db.commit()
+        return {"id": "order_too_late"}
+
+    monkeypatch.setattr(razorpay, "list_order_payments", fake_list_payments)
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(f"/api/v1/billing/purchases/{purchase_id}/retry")
+
+    # The retry's own order was still recorded in the attempts table...
+    assert await _attempt_status("order_too_late") == "pending"
+    # ...but credit_purchases itself was never clobbered back to "pending"
+    # semantics, and its gateway_order_id was never overwritten with the
+    # too-late order.
+    async with session_factory() as db:
+        row = (await db.execute(text("SELECT status, gateway_order_id FROM credit_purchases WHERE id = :id"), {"id": purchase_id})).first()
+    assert row.status == "completed"
+    assert row.gateway_order_id != "order_too_late"
+
+
+@pytest.mark.asyncio
+async def test_unlock_failure_does_not_raise_and_releases_connection(db_app):
+    """P2 regression: _release_order_lock must not raise even when its
+    dedicated connection is already dead (e.g. dropped mid-request) -- this
+    must never override a caller's real result with an unhandled 500."""
+    from app import purchase_order_orchestration as orchestration_module
+
+    pid = _id()
+    claim = await orchestration_module._claim_order_lock(pid)
+    assert claim is not None
+    await claim.close()  # simulate the connection dying underneath it
+
+    # Must not raise.
+    await orchestration_module._release_order_lock(claim, pid)
+
+    # The advisory lock itself must not be leaked: a fresh claim for the
+    # SAME purchase id must succeed (Postgres released it when the backend
+    # connection that held it closed).
+    second_claim = await orchestration_module._claim_order_lock(pid)
+    assert second_claim is not None
+    await orchestration_module._release_order_lock(second_claim, pid)
+
+
+@pytest.mark.asyncio
+async def test_unlock_failure_does_not_mask_successful_result(db_app, monkeypatch):
+    """A broken unlock connection must not affect a request's own outcome
+    -- the lock's internal failure is logged and swallowed, never
+    propagated as the endpoint's response."""
+    from app import razorpay
+    from app import purchase_order_orchestration as orchestration_module
+
+    _enable_razorpay_gateway(monkeypatch)
+
+    async def fake_create_order(**kwargs):
+        return {"id": "order_survives_unlock_failure"}
+
+    monkeypatch.setattr(razorpay, "create_order", fake_create_order)
+
+    real_release = orchestration_module._release_order_lock
+
+    async def flaky_release(conn, purchase_id):
+        await conn.close()  # connection already gone by the time we try to unlock
+        await real_release(conn, purchase_id)  # must swallow the resulting error
+
+    monkeypatch.setattr(orchestration_module, "_release_order_lock", flaky_release)
+
+    async with _as(ADMIN) as c:
+        r = await c.post(
+            "/api/v1/billing/purchases", json={"credits": 10}, headers={"Idempotency-Key": _id()}
+        )
+    assert r.status_code == 201, r.text
+    assert r.json()["gatewayOrderId"] == "order_survives_unlock_failure"

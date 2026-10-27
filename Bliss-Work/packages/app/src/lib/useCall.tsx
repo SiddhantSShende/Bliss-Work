@@ -4,7 +4,7 @@ import type { UserDTO } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { useSession } from "../store/session";
 import { CallSession, type CallMedia } from "./callManager";
-import { isGetUserMediaDenied } from "./useCallRoom";
+import { isGetUserMediaDenied } from "./callMediaErrors";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { addCallParticipants } from "./addCallParticipants";

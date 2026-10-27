@@ -62,12 +62,20 @@ export function useWhatsAppMediaForward() {
           // rather than failing the whole hand-off.
           const link = byId.get(a.id);
           if (!link) continue;
+          // Bounded like every other request in the app (ApiClient.req's
+          // identical 30s abort, see refresh.ts) — unbounded, one slow or
+          // hanging media host would stall every attachment after it in
+          // this batch indefinitely.
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 30_000);
           try {
-            const res = await fetch(api.mediaUrl(link.url));
+            const res = await fetch(api.mediaUrl(link.url), { signal: controller.signal });
             if (!res.ok) continue;
             files.push(new File([await res.blob()], a.name, { type: a.mime }));
           } catch {
-            // One file failing to fetch should not sink the rest of the batch.
+            // One file failing to fetch (including a timeout) should not sink the rest of the batch.
+          } finally {
+            clearTimeout(timer);
           }
         }
         if (files.length === 0) {

@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 
 import httpx
 
@@ -133,12 +134,35 @@ def is_duplicate_receipt_error(exc: RazorpayApiError) -> bool:
     """True if `exc` is Razorpay rejecting create_order because `receipt`
     is already in use on this account -- i.e. the order from an earlier,
     ambiguous attempt at this SAME receipt already exists remotely.
-    Detected heuristically (status 400 + "receipt" in the error body) since
-    Razorpay does not document a distinct machine-readable error code for
-    this case as of this writing -- NOT independently verified against a
-    live account; treat as a staging-verification item alongside the
-    automatic-capture hedge above."""
-    return exc.status_code == 400 and "receipt" in exc.body.lower()
+
+    Razorpay's error responses follow {"error": {"code", "description",
+    "field", "source", "step", "reason", ...}} (see
+    https://razorpay.com/docs/api/errors/). This checks the structured
+    "field" the error names (== "receipt") together with a semantic check
+    on "description" (mentions the value already existing) -- narrower
+    than a bare substring search over the whole body, which could
+    otherwise misclassify an unrelated validation error (e.g. a missing or
+    malformed receipt, which also mentions "receipt" but means something
+    different) as a duplicate. Razorpay does not document a distinct
+    machine-readable error CODE specific to this case as of this writing,
+    so this remains a heuristic built from the strongest documented
+    signals available -- NOT independently verified against a live
+    account; treat as a staging-verification item alongside the
+    automatic-capture hedge above. An unparseable or unrecognized body
+    safely returns False (treated as a genuine, non-recoverable failure by
+    the caller, never as "assume duplicate and skip creating a receipt")."""
+    if exc.status_code != 400:
+        return False
+    try:
+        body = json.loads(exc.body)
+    except (ValueError, TypeError):
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return False
+    field = str(error.get("field") or "").strip().lower()
+    description = str(error.get("description") or "").lower()
+    return field == "receipt" and "exist" in description
 
 
 async def find_order_by_receipt(receipt: str) -> dict | None:

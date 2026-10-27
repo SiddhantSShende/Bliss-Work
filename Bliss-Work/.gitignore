@@ -35,6 +35,7 @@ bin/
 .env
 .env.prod
 .env.backup.*
+.env.billing-staging
 *.local
 
 # deploy state written on the prod host by `make prod-deploy` (Makefile)

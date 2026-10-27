@@ -28,9 +28,19 @@ import pytest
 from sqlalchemy import text
 
 from app import service
+from app.config import settings
 from app.jobs import purge_orgs
+from crypto import init_cryptor
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _init_cryptor():
+    # run() clears the cryptor's cached plaintext DEKs for each purged org
+    # (Phase 6 fix) — mirror main.py's lifespan, which always inits the
+    # cryptor before anything can reach run() in production.
+    init_cryptor(settings)
 
 
 class _FakeLog:

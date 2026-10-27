@@ -20,6 +20,7 @@ import { ApiError, EventType, isDevelopmentBuild, logger, type ServerEvent, type
 import { useRuntime } from "./runtime";
 import { decodeRoomMessage, encodeRoomMessage, type RoomMessage } from "./roomMessages";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
+import { isGetUserMediaDenied } from "./callMediaErrors";
 import { watchLivekitMic } from "./micDiagnostics";
 
 setLiveKitLogLevel(isDevelopmentBuild ? LiveKitLogLevel.debug : LiveKitLogLevel.warn);
@@ -79,10 +80,6 @@ const LOBBY_POLL_MS = 30_000;
  *  "already in use" (NotReadableError), or anything else. Shared by every
  *  getUserMedia/getDisplayMedia call site below (mic, camera, screen share)
  *  since they all throw the same DOMException shape on denial. */
-export function isGetUserMediaDenied(e: unknown): boolean {
-  return e instanceof DOMException && e.name === "NotAllowedError";
-}
-
 /**
  * Whether `track` is one `sync()` should still treat as live.
  *

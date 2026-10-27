@@ -25,7 +25,7 @@ from .rate_limit import limiter, rate_limit_handler
 from .routes.analytics import router as analytics_router
 from .routes.ingest import router as ingest_router
 from .routes.timeline import router as timeline_router
-from .sessions import sweeper
+from .sweeper import sweeper
 from .tracing import setup_tracing
 from tracing import shutdown_tracing
 

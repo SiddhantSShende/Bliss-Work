@@ -1,23 +1,15 @@
-import { app, screen } from "electron";
-import { readFileSync, renameSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { screen } from "electron";
+import { getState, scheduleFlush } from "./sticky-state-io";
+import type { StickyGeometry } from "./sticky-state-io";
+
+export { initStickyState, getMainWindowBounds, saveMainWindowBounds, flushSync } from "./sticky-state-io";
+export type { StickyGeometry, MainWindowBounds } from "./sticky-state-io";
+
+const GC_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
- * Per-widget geometry + pinned-set persistence.
- *
- * Layout on disk:
- *   userData/sticky-state.json:
- *     {
- *       version: 1,
- *       geometry: {
- *         [taskId|threadId]: {
- *           x, y, width, height, minimized, lastSeenAt,
- *           collapsed?, expandedWidth?, expandedHeight?   // task pill state
- *         }
- *       },
- *       pinned: string[],    // task ids pinned to the desktop
- *       unpinned: string[]   // task ids the user explicitly unpinned
- *     }
+ * Pinned-set + per-widget geometry business rules, operating on the shared
+ * on-disk record owned by sticky-state-io.ts.
  *
  * `pinned` is the load-bearing source of truth for the "pin a task to the
  * desktop" feature: StickyManager floats a note iff its id is in `pinned` AND
@@ -48,136 +40,10 @@ import { dirname, join } from "node:path";
  * the cache can be invalidated and rewritten on every server message; state
  * survives logouts and migrates with the user.
  *
- * Writes are 200ms-debounced. Atomic-rename (temp→final) so a SIGKILL during
- * write can't leave a half-written JSON the next launch trips over. On parse
- * failure we MERGE defaults instead of nuking the file outright.
- *
  * GC: geometry entries whose lastSeenAt is older than 30 days AND aren't in the
  * current live snapshot are dropped on the next flush. Pinned ids are EXEMPT —
  * a pinned note must restore its geometry no matter how long the app was closed.
  */
-
-const SCHEMA_VERSION = 1;
-const GC_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const DEBOUNCE_MS = 200;
-
-export interface StickyGeometry {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  minimized: boolean;
-  lastSeenAt: number; // ms since epoch — drives the 30-day GC.
-  /** Collapsed-to-pill state (task widgets only). Survives relaunch so a
-   *  pinned note that the user shrank comes back as a pill, not full size. */
-  collapsed?: boolean;
-  /** Last full (expanded) size, captured on collapse so expand can restore it
-   *  instead of snapping to the default 320×200. */
-  expandedWidth?: number;
-  expandedHeight?: number;
-}
-
-/**
- * The MAIN window's last geometry. Deliberately not stored as a `geometry`
- * entry: that map is GC'd on age and clamped to the primary display, both of
- * which are right for a desktop note and wrong for the app window, which may
- * legitimately live on a second monitor and must survive a month of not being
- * opened.
- */
-export interface MainWindowBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  /** Restored maximized rather than at the stored rectangle. */
-  maximized: boolean;
-}
-
-interface OnDisk {
-  version: number;
-  geometry: Record<string, StickyGeometry>;
-  /** Absent until the window has been moved or resized at least once. */
-  main?: MainWindowBounds;
-  /** Task ids the user has explicitly pinned to the desktop. The single source
-   *  of truth for which acknowledged tasks float (StickyManager gates on this ∩
-   *  ACKNOWLEDGED). Persisted so a pinned note re-floats after relaunch — the
-   *  "only Complete removes it" promise must survive a restart. */
-  pinned: string[];
-  /** Task ids the user explicitly unpinned. Auto-pin skips these so an Unpin is
-   *  not undone by the next server push — see the file doc. */
-  unpinned: string[];
-}
-
-let filePath = "";
-let mem: OnDisk = { version: SCHEMA_VERSION, geometry: {}, pinned: [], unpinned: [] };
-let dirty = false;
-let flushTimer: NodeJS.Timeout | null = null;
-
-export function initStickyState(): void {
-  filePath = join(app.getPath("userData"), "sticky-state.json");
-  if (!existsSync(filePath)) {
-    try {
-      mkdirSync(dirname(filePath), { recursive: true });
-    } catch {
-      /* userData always exists in practice */
-    }
-    return;
-  }
-  try {
-    const raw = readFileSync(filePath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<OnDisk>;
-    mem = {
-      version: SCHEMA_VERSION,
-      geometry:
-        parsed.geometry && typeof parsed.geometry === "object"
-          ? parsed.geometry
-          : {},
-      pinned: stringList(parsed.pinned),
-      unpinned: stringList(parsed.unpinned),
-      main: isMainBounds(parsed.main) ? parsed.main : undefined,
-    };
-    // A note recorded as minimized cannot be brought back: the window is built
-    // minimizable:false + skipTaskbar:true, so there is no taskbar button and
-    // no show path. Clearing it on load is what rescues an install that already
-    // has one — otherwise that task's note is invisible for good.
-    for (const g of Object.values(mem.geometry)) {
-      if (g && g.minimized) g.minimized = false;
-    }
-  } catch {
-    // Don't crash on a corrupted file; merge defaults instead.
-    mem = { version: SCHEMA_VERSION, geometry: {}, pinned: [], unpinned: [] };
-  }
-}
-
-function stringList(v: unknown): string[] {
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-}
-
-function isMainBounds(v: unknown): v is MainWindowBounds {
-  if (!v || typeof v !== "object") return false;
-  const b = v as Record<string, unknown>;
-  return (
-    Number.isFinite(b.x) &&
-    Number.isFinite(b.y) &&
-    // A zero or negative size would open an invisible window that the user then
-    // has no way to grab — reject the whole record rather than half-apply it.
-    typeof b.width === "number" && b.width > 0 &&
-    typeof b.height === "number" && b.height > 0 &&
-    typeof b.maximized === "boolean"
-  );
-}
-
-/** Last known main-window geometry, or undefined for a first run. */
-export function getMainWindowBounds(): MainWindowBounds | undefined {
-  return mem.main ? { ...mem.main } : undefined;
-}
-
-/** Record the main window's geometry (debounced, atomic — same writer as the
- *  sticky geometry). */
-export function saveMainWindowBounds(b: MainWindowBounds): void {
-  mem.main = { ...b };
-  scheduleFlush();
-}
 
 // ── Pinned set ────────────────────────────────────────────────────────────────
 // The desktop-local set of task ids the user has pinned. Kept here (alongside
@@ -185,17 +51,18 @@ export function saveMainWindowBounds(b: MainWindowBounds): void {
 
 /** Current pinned task ids (a copy — callers must not mutate the array). */
 export function getPinned(): string[] {
-  return [...mem.pinned];
+  return [...getState().pinned];
 }
 
 export function isPinned(id: string): boolean {
-  return mem.pinned.includes(id);
+  return getState().pinned.includes(id);
 }
 
 /** Pin a task id. Idempotent. Ignores non-string/empty ids so a malformed IPC
  *  payload can never poison the persisted set. */
 export function addPinned(id: string): void {
   if (typeof id !== "string" || !id) return;
+  const mem = getState();
   if (!mem.pinned.includes(id)) {
     mem.pinned.push(id);
     scheduleFlush();
@@ -204,6 +71,7 @@ export function addPinned(id: string): void {
 
 /** Unpin a task id (e.g. once it's completed). Idempotent. */
 export function removePinned(id: string): void {
+  const mem = getState();
   const i = mem.pinned.indexOf(id);
   if (i !== -1) {
     mem.pinned.splice(i, 1);
@@ -215,12 +83,13 @@ export function removePinned(id: string): void {
 
 /** Whether the user explicitly unpinned this task (auto-pin must skip it). */
 export function isUnpinned(id: string): boolean {
-  return mem.unpinned.includes(id);
+  return getState().unpinned.includes(id);
 }
 
 /** Record an explicit Unpin. Idempotent; ignores non-string/empty ids. */
 export function addUnpinned(id: string): void {
   if (typeof id !== "string" || !id) return;
+  const mem = getState();
   if (!mem.unpinned.includes(id)) {
     mem.unpinned.push(id);
     scheduleFlush();
@@ -230,6 +99,7 @@ export function addUnpinned(id: string): void {
 /** Forget an explicit Unpin, e.g. once its task is no longer actionable.
  *  Idempotent. */
 export function removeUnpinned(id: string): void {
+  const mem = getState();
   const i = mem.unpinned.indexOf(id);
   if (i !== -1) {
     mem.unpinned.splice(i, 1);
@@ -239,12 +109,12 @@ export function removeUnpinned(id: string): void {
 
 /** Current explicit-unpin ids (a copy). */
 export function getUnpinned(): string[] {
-  return [...mem.unpinned];
+  return [...getState().unpinned];
 }
 
 /** Return geometry for a widget, or undefined if none stored. */
 export function getGeometry(widgetId: string): StickyGeometry | undefined {
-  return mem.geometry[widgetId];
+  return getState().geometry[widgetId];
 }
 
 /**
@@ -275,13 +145,13 @@ export function isOnPrimary(b: { x: number; y: number; width: number; height: nu
 
 /** Stamp + persist (debounced) the geometry for a widget. */
 export function saveGeometry(widgetId: string, g: Omit<StickyGeometry, "lastSeenAt">): void {
-  mem.geometry[widgetId] = { ...g, lastSeenAt: Date.now() };
+  getState().geometry[widgetId] = { ...g, lastSeenAt: Date.now() };
   scheduleFlush();
 }
 
 /** Mark this widget as still alive (no geometry change). Touches lastSeenAt. */
 export function touch(widgetId: string): void {
-  const cur = mem.geometry[widgetId];
+  const cur = getState().geometry[widgetId];
   if (cur) {
     cur.lastSeenAt = Date.now();
     scheduleFlush();
@@ -290,6 +160,7 @@ export function touch(widgetId: string): void {
 
 /** Remove a widget's saved geometry (e.g. on explicit unpin / close). */
 export function forget(widgetId: string): void {
+  const mem = getState();
   if (widgetId in mem.geometry) {
     delete mem.geometry[widgetId];
     scheduleFlush();
@@ -300,6 +171,7 @@ export function forget(widgetId: string): void {
  *  Pinned ids are always kept — a pinned note must restore its geometry on the
  *  next launch no matter how long the app was closed. */
 export function gc(live: Iterable<string>): void {
+  const mem = getState();
   const liveSet = new Set(live);
   const now = Date.now();
   let changed = false;
@@ -312,40 +184,4 @@ export function gc(live: Iterable<string>): void {
     }
   }
   if (changed) scheduleFlush();
-}
-
-/** Force-flush any pending write — call on `before-quit`. */
-export function flushSync(): void {
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  if (!dirty) return;
-  writeAtomic();
-}
-
-function scheduleFlush(): void {
-  dirty = true;
-  if (flushTimer) return;
-  flushTimer = setTimeout(() => {
-    flushTimer = null;
-    writeAtomic();
-  }, DEBOUNCE_MS);
-}
-
-function writeAtomic(): void {
-  if (!filePath) return;
-  const tmp = filePath + ".tmp";
-  try {
-    writeFileSync(tmp, JSON.stringify(mem), "utf8");
-    renameSync(tmp, filePath);
-    dirty = false;
-  } catch {
-    // Best-effort. A future write will retry.
-    try {
-      unlinkSync(tmp);
-    } catch {
-      /* ignore */
-    }
-  }
 }

@@ -28,6 +28,13 @@ GOOD = dict(
         "postgresql://task_user:realpw@postgres:5432/taskdb"
         "?sslmode=verify-full&sslrootcert=/etc/ssl/db/ca.crt"
     ),
+    # Phase 3C: DATA_KEK_PROVIDER=kms is now mandatory in production, so a
+    # "good" config must include valid kms settings too.
+    data_kek_provider="kms",
+    data_kms_backend="vault-transit",
+    data_kms_key_id="taskboard-dek",
+    vault_addr="https://vault:8200",
+    vault_token="s.xxxx",
 )
 
 
@@ -74,3 +81,31 @@ def test_prod_requires_messaging_internal_token(monkeypatch):
     monkeypatch.delenv("MESSAGING_INTERNAL_TOKEN", raising=False)
     with pytest.raises(ValidationError):
         Settings(**GOOD)
+
+
+# ── Phase 3C: DATA_KEK_PROVIDER must be kms in production ──────────────────
+
+
+def test_prod_rejects_dev_provider(monkeypatch):
+    _set_both_internal_tokens(monkeypatch)
+    with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
+        Settings(**{**GOOD, "data_kek_provider": "dev"})
+
+
+def test_prod_rejects_missing_provider_default(monkeypatch):
+    """Leaving DATA_KEK_PROVIDER unset defaults to 'dev' -- the exact
+    misconfiguration this check exists to catch."""
+    _set_both_internal_tokens(monkeypatch)
+    good_without_provider = {k: v for k, v in GOOD.items() if k != "data_kek_provider"}
+    with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
+        Settings(**good_without_provider)
+
+
+def test_prod_accepts_kms_provider_with_valid_kms_config(monkeypatch):
+    _set_both_internal_tokens(monkeypatch)
+    Settings(**GOOD)  # GOOD already sets data_kek_provider="kms" + valid vault fields
+
+
+def test_dev_mode_still_allows_dev_provider():
+    # Non-production: the dev provider (the default) must remain unaffected.
+    Settings(tb_env="development", data_kek_provider="dev")

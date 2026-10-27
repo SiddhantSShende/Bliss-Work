@@ -118,6 +118,21 @@ scrape_configs:
       - source_labels: [__address__]
         target_label: instance
 
+  # Exposed since app/main.py's Instrumentator().expose(...) (same as the
+  # other services above) but, unlike them, was never scraped — only
+  # sticky-relay (a separate watchdog container) had a job here. Needed so
+  # outbox_dead_lettered_total{service="sticky-svc",...} actually reaches
+  # Prometheus for the eventpipeline.yml alerts to see.
+  - job_name: sticky-svc
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["sticky-svc"]
+        type: A
+        port: 8008
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+
   - job_name: telemetry-svc
     metrics_path: /metrics
     dns_sd_configs:

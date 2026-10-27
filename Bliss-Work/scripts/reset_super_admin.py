@@ -145,48 +145,34 @@ def _hash_in_auth_container(password: str) -> str:
     return password_hash
 
 
-def main() -> int:
+def _check_terminal_and_env_file() -> str | None:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        print("Run this command directly in a local terminal; redirected I/O is refused.", file=sys.stderr)
-        return 2
+        return "Run this command directly in a local terminal; redirected I/O is refused."
     if ENV_FILE.is_symlink() or not ENV_FILE.is_file():
-        print("Expected a regular, non-symlink .env file in the project root.", file=sys.stderr)
-        return 2
+        return "Expected a regular, non-symlink .env file in the project root."
+    return None
 
-    content = ENV_FILE.read_text(encoding="utf-8")
-    try:
-        values = configured_values(content)
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
 
+def _resolve_email(values: dict[str, str]) -> tuple[str, str] | str:
+    """Return (email, action) on success, or an error message."""
     existing_email = values.get("SUPER_ADMIN_EMAIL", "").strip()
     email = existing_email
     if not email:
         email = input("Super Admin email to provision: ").strip()
     if not _EMAIL_RE.fullmatch(email):
-        print("The configured Super Admin email is invalid; correct .env before retrying.", file=sys.stderr)
-        return 2
-
+        return "The configured Super Admin email is invalid; correct .env before retrying."
     action = "rotate" if existing_email else "provision"
+    return email, action
+
+
+def _confirm_action(email: str, action: str) -> bool:
     print(f"This will {action} the local Super Admin credential for {email}.")
-    if input("Continue? [y/N] ").strip().lower() not in {"y", "yes"}:
-        print("No changes made.")
-        return 0
+    return input("Continue? [y/N] ").strip().lower() in {"y", "yes"}
 
-    password = _new_password()
-    try:
-        password_hash = _hash_in_auth_container(password)
-        updated = replace_admin_values(content, email, password_hash)
-        validate_admin_values(updated, email, password_hash)
-        _write_env(updated)
-    except (RuntimeError, ValueError, OSError) as exc:
-        del password
-        print(str(exc), file=sys.stderr)
-        return 1
 
+def _restart_auth_svc() -> subprocess.CompletedProcess[str] | None:
     try:
-        restarted = subprocess.run(
+        return subprocess.run(
             [
                 "docker",
                 "compose",
@@ -202,7 +188,44 @@ def main() -> int:
             check=False,
         )
     except OSError:
-        restarted = None
+        return None
+
+
+def main() -> int:
+    environment_error = _check_terminal_and_env_file()
+    if environment_error:
+        print(environment_error, file=sys.stderr)
+        return 2
+
+    content = ENV_FILE.read_text(encoding="utf-8")
+    try:
+        values = configured_values(content)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    resolved = _resolve_email(values)
+    if isinstance(resolved, str):
+        print(resolved, file=sys.stderr)
+        return 2
+    email, action = resolved
+
+    if not _confirm_action(email, action):
+        print("No changes made.")
+        return 0
+
+    password = _new_password()
+    try:
+        password_hash = _hash_in_auth_container(password)
+        updated = replace_admin_values(content, email, password_hash)
+        validate_admin_values(updated, email, password_hash)
+        _write_env(updated)
+    except (RuntimeError, ValueError, OSError) as exc:
+        del password
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    restarted = _restart_auth_svc()
 
     print("\nNew Super Admin password (shown once; store it in your password manager):")
     print(password)

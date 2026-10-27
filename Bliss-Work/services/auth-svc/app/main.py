@@ -53,6 +53,14 @@ _poller = OutboxPoller()
 # Cross-site routing: the consumer keeps this site's copy of the routing
 # directory in step with every peer, and the reporter publishes this site's
 # storage position so peers can place organisations without querying us.
+#
+# The reporter is NOT multi-site-only: `place_org` (routing/placement.py)
+# always reads this site's own row out of `site_capacity` before placing an
+# org, even with no peers configured, so it must keep reporting regardless of
+# `site_endpoints`. The consumer, however, only applies events replicated FROM
+# a peer site — with `site_endpoints` empty there is no peer to redirect a
+# user to even if an event arrived, so it is started only when at least one
+# peer is actually configured.
 _routing_consumer = RoutingConsumer()
 _capacity_reporter = CapacityReporter()
 
@@ -74,14 +82,19 @@ async def lifespan(app: FastAPI):
     if settings.web_origin.startswith("https://") and not settings.cookie_secure:
         log.warning("cookie_secure_false_behind_tls", detail="set COOKIE_SECURE=true so refresh cookies are TLS-only")
     await _poller.start()
-    await _routing_consumer.start()
+    _routing_consumer_started = bool(settings.site_endpoint_map)
+    if _routing_consumer_started:
+        await _routing_consumer.start()
+    else:
+        log.info("routing_consumer_skipped", detail="no site_endpoints configured")
     await _capacity_reporter.start()
     log.info("auth_svc_ready")
     try:
         yield
     finally:
         await _capacity_reporter.stop()
-        await _routing_consumer.stop()
+        if _routing_consumer_started:
+            await _routing_consumer.stop()
         await _poller.stop()
         await dispose_admin_engines()
         await engine.dispose()
@@ -109,43 +122,66 @@ register_exception_handlers(app)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
 
-# Middleware order: Starlette runs them inside-out, so the *last* add_middleware
-# call is the outermost wrapper. We want CORS outermost (so CORS headers land
-# even on 429/500 responses), then security headers, then request-id (innermost
-# so it tags structlog before any handler runs and is visible to nested logs).
-app.add_middleware(SlowAPIMiddleware)
-# Verifies the bearer token and caches the Principal on request.state, so
-# SlowAPI (added above, therefore INNER, therefore runs after this) can bucket
-# by user instead of falling through to IP for everyone. Deliberately placed
-# INSIDE SensitiveRateLimitMiddleware: the tight per-IP budgets on the
-# credential endpoints must be spent before we do any signature work, or the
-# limiter stops protecting the thing it is in front of.
-app.add_middleware(PrincipalMiddleware)
-# Tight per-IP limits on login/orgs/refresh (runs just outside SlowAPI, after
-# RequestID so its 429 carries the request id).
-app.add_middleware(SensitiveRateLimitMiddleware)
-app.add_middleware(RequestIDMiddleware)
-app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(BodySizeLimitMiddleware)
-# CORS allowlist: the web origin (exact) + Electron desktop origins — file://,
-# app://, and the literal `null` Chromium sends from a file:// document — are
-# allowed in every environment. Loopback (localhost/127.0.0.1) origins are
-# allowed ONLY outside production, so a page on a victim's localhost can't make
-# credentialed calls to the prod API.
-_cors_origin_regex = (
-    r"^(app://.*|file://.*|null)$"
-    if _prod
-    else r"^(app://.*|file://.*|null|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.web_origin],
-    allow_origin_regex=_cors_origin_regex,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    allow_credentials=True,  # auth-svc needs the refresh cookie
-    expose_headers=["X-Request-Id", "Retry-After"],
-)
+def _configure_middleware(app: FastAPI, prod: bool) -> None:
+    # Middleware order: Starlette runs them inside-out, so the *last* add_middleware
+    # call is the outermost wrapper. We want CORS outermost (so CORS headers land
+    # even on 429/500 responses), then security headers, then request-id (innermost
+    # so it tags structlog before any handler runs and is visible to nested logs).
+    app.add_middleware(SlowAPIMiddleware)
+    # Verifies the bearer token and caches the Principal on request.state, so
+    # SlowAPI (added above, therefore INNER, therefore runs after this) can bucket
+    # by user instead of falling through to IP for everyone. Deliberately placed
+    # INSIDE SensitiveRateLimitMiddleware: the tight per-IP budgets on the
+    # credential endpoints must be spent before we do any signature work, or the
+    # limiter stops protecting the thing it is in front of.
+    app.add_middleware(PrincipalMiddleware)
+    # Tight per-IP limits on login/orgs/refresh (runs just outside SlowAPI, after
+    # RequestID so its 429 carries the request id).
+    app.add_middleware(SensitiveRateLimitMiddleware)
+    app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(BodySizeLimitMiddleware)
+    # CORS allowlist: the web origin (exact) + Electron desktop origins — file://,
+    # app://, and the literal `null` Chromium sends from a file:// document — are
+    # allowed in every environment. Loopback (localhost/127.0.0.1) origins are
+    # allowed ONLY outside production, so a page on a victim's localhost can't make
+    # credentialed calls to the prod API.
+    cors_origin_regex = (
+        r"^(app://.*|file://.*|null)$"
+        if prod
+        else r"^(app://.*|file://.*|null|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.web_origin],
+        allow_origin_regex=cors_origin_regex,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        allow_credentials=True,  # auth-svc needs the refresh cookie
+        expose_headers=["X-Request-Id", "Retry-After"],
+    )
+
+
+def _register_routers(app: FastAPI) -> None:
+    app.include_router(jwks_routes.router)
+    app.include_router(captcha_routes.router)
+    app.include_router(auth_routes.router)
+    app.include_router(invite_routes.router)
+    app.include_router(member_routes.router)
+    app.include_router(org_routes.router)
+    app.include_router(password_reset_routes.router)
+    app.include_router(email_verify_routes.router)
+    app.include_router(mfa_totp_routes.router)
+    app.include_router(mfa_challenge_routes.router)
+    app.include_router(sessions_routes.router)
+    app.include_router(super_admin_routes.router)
+    app.include_router(admin_router)
+    app.include_router(admin_internal_router)
+    app.include_router(internal_routes.router)
+    app.include_router(internal_file_audit_routes.router)
+
+
+_configure_middleware(app, _prod)
 
 # OpenTelemetry distributed tracing — no-op unless OTEL_EXPORTER_OTLP_ENDPOINT is
 # set, so dev runs without a collector are unchanged. Wired after the middleware
@@ -159,19 +195,4 @@ setup_tracing(app)
 # so security alerts can tell credential-stuffing (401) from rate-limit (429).
 Instrumentator(should_group_status_codes=False).instrument(app).expose(app, include_in_schema=False)
 
-app.include_router(jwks_routes.router)
-app.include_router(captcha_routes.router)
-app.include_router(auth_routes.router)
-app.include_router(invite_routes.router)
-app.include_router(member_routes.router)
-app.include_router(org_routes.router)
-app.include_router(password_reset_routes.router)
-app.include_router(email_verify_routes.router)
-app.include_router(mfa_totp_routes.router)
-app.include_router(mfa_challenge_routes.router)
-app.include_router(sessions_routes.router)
-app.include_router(super_admin_routes.router)
-app.include_router(admin_router)
-app.include_router(admin_internal_router)
-app.include_router(internal_routes.router)
-app.include_router(internal_file_audit_routes.router)
+_register_routers(app)

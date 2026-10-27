@@ -318,6 +318,12 @@ func TestDecryptCachedResolvesEachBlobAgainstItsOwnVersion(t *testing.T) {
 	if _, _, err := c.RotateDEK(ctx, db, org); err != nil {
 		t.Fatalf("RotateDEK: %v", err)
 	}
+	// RotateDEK itself no longer busts the cache (see its doc comment) — that
+	// is now the transaction owner's job, done only once the rotation is
+	// actually committed. This fakeDB has no transaction of its own, so the
+	// real caller's analog (store.RotateOrgDEK, after withOrg commits) is
+	// this direct call.
+	c.InvalidateCurrentDEK(org)
 	newBlob, err := c.Encrypt(ctx, db, org, "new")
 	if err != nil {
 		t.Fatalf("Encrypt(new): %v", err)
@@ -444,4 +450,43 @@ func TestKMSProviderFailsClosed(t *testing.T) {
 	if _, err := p.Unwrap("org", []byte("vault:v1:x"), 1); err == nil {
 		t.Fatal("expected Unwrap to fail against an unreachable Vault")
 	}
+}
+
+func TestPurgeOrgDEKsDropsCurrentAndAllVersionedCacheEntries(t *testing.T) {
+	// Phase 6 finding: org deletion deleted org_keys but never invalidated
+	// the in-process cache, so a purged org's plaintext DEK stayed
+	// decryptable from this process's memory until the DEK cache TTL expired.
+	kek, err := NewDevKEKProvider("pp", []byte("0123456789abcdef"), 1)
+	if err != nil {
+		t.Fatalf("NewDevKEKProvider: %v", err)
+	}
+	c := New(kek, time.Hour)
+	c.current["org-a"] = currentEntry{dek: []byte("v2"), version: 2, expires: time.Now().Add(time.Hour)}
+	c.byVer[dekKey{"org-a", 1}] = dekEntry{dek: []byte("v1"), expires: time.Now().Add(time.Hour)}
+	c.byVer[dekKey{"org-a", 2}] = dekEntry{dek: []byte("v2"), expires: time.Now().Add(time.Hour)}
+	c.byVer[dekKey{"org-b", 1}] = dekEntry{dek: []byte("other org"), expires: time.Now().Add(time.Hour)}
+
+	c.PurgeOrgDEKs("org-a")
+
+	if _, ok := c.current["org-a"]; ok {
+		t.Fatal("current[org-a] should have been dropped")
+	}
+	if _, ok := c.byVer[dekKey{"org-a", 1}]; ok {
+		t.Fatal("byVer[org-a, 1] should have been dropped")
+	}
+	if _, ok := c.byVer[dekKey{"org-a", 2}]; ok {
+		t.Fatal("byVer[org-a, 2] should have been dropped")
+	}
+	if _, ok := c.byVer[dekKey{"org-b", 1}]; !ok {
+		t.Fatal("byVer[org-b, 1] should be untouched by purging org-a")
+	}
+}
+
+func TestPurgeOrgDEKsIsANoopForAnOrgWithNoCacheEntries(t *testing.T) {
+	kek, err := NewDevKEKProvider("pp", []byte("0123456789abcdef"), 1)
+	if err != nil {
+		t.Fatalf("NewDevKEKProvider: %v", err)
+	}
+	c := New(kek, time.Hour)
+	c.PurgeOrgDEKs("org-with-nothing-cached") // must not panic
 }

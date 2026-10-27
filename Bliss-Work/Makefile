@@ -811,6 +811,8 @@ reset:
 test:
 	npm test --silent
 	node --test services/graph-gw/test/routeLabels.node.mjs services/graph-gw/test/shutdown-config.node.mjs infra/observability/tests/prometheus-discovery.node.mjs
+	node --test scripts/tests/ci-regressions.test.mjs
+	python3 scripts/tests/test_send_alert.py
 	node scripts/check-migrations.mjs
 	node scripts/check-locales.mjs
 	node scripts/check-no-office-readers.mjs

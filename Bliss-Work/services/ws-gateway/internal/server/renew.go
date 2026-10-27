@@ -6,6 +6,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/task-board/ws-gateway/internal/auth"
 	"github.com/task-board/ws-gateway/internal/hub"
 	wsmetrics "github.com/task-board/ws-gateway/internal/metrics"
 )
@@ -164,4 +165,65 @@ func (s *Server) rejectRenewAndClose(conn *hub.Conn, reason, closeReason string)
 
 func renewFailedFrame(reason string) map[string]string {
 	return map[string]string{"type": "auth.renew_failed", "reason": reason}
+}
+
+// reconcilePresence updates presence for a token renewal's membership DELTA.
+//
+// Before this, auth.renew swapped sess.claims and stopped there — it never
+// touched presence at all. Joining a new org left that org's members unaware
+// this person was even connected until their next full reconnect. Leaving an
+// org was worse: the person kept showing online, and reachable for RTC
+// signaling (signal.Dispatcher.Forward gates delivery on presence), to every
+// remaining member of an org they had just been removed from, for as long as
+// the socket stayed open — auth-svc's own token-refresh contract says a
+// membership change "reaches presence within one token lifetime without a
+// re-login"; this is what makes that true on the ws-gateway side too.
+//
+// added orgs get AddPresence/AddOrgPresence, broadcasting presence.online on
+// the absent→present transition — the same call connect-time registration
+// makes. Removed orgs get RemovePresence/RemoveOrgPresenceIfLast,
+// broadcasting presence.offline on the present→absent transition — the same
+// call disconnect cleanup makes. An org present in both lists (the ordinary
+// case: nothing changed) is touched by neither.
+func (s *Server) reconcilePresence(ctx context.Context, conn *hub.Conn, oldMemberships, newMemberships []auth.Membership) {
+	oldByOrg := make(map[string]string, len(oldMemberships)) // orgID -> member user id
+	for _, m := range oldMemberships {
+		oldByOrg[m.OrgID] = m.UserID
+	}
+	newByOrg := make(map[string]string, len(newMemberships))
+	for _, m := range newMemberships {
+		newByOrg[m.OrgID] = m.UserID
+	}
+
+	for orgID, userID := range newByOrg {
+		if _, stillMember := oldByOrg[orgID]; stillMember {
+			continue
+		}
+		if err := s.store.AddPresence(ctx, userID, s.nodeID, conn.ConnID); err != nil {
+			s.log.Error("auth.renew: add presence failed", "err", err, "org", orgID)
+		}
+		becameOnline, err := s.store.AddOrgPresence(ctx, orgID, userID)
+		if err != nil {
+			s.log.Error("auth.renew: add org presence failed", "err", err, "org", orgID)
+		}
+		if becameOnline && s.presence != nil {
+			s.presence.Online(ctx, orgID, userID)
+		}
+	}
+
+	for orgID, userID := range oldByOrg {
+		if _, stillMember := newByOrg[orgID]; stillMember {
+			continue
+		}
+		if err := s.store.RemovePresence(ctx, userID, s.nodeID, conn.ConnID); err != nil {
+			s.log.Error("auth.renew: remove presence failed", "err", err, "org", orgID)
+		}
+		becameOffline, err := s.store.RemoveOrgPresenceIfLast(ctx, orgID, userID)
+		if err != nil {
+			s.log.Error("auth.renew: remove org presence failed", "err", err, "org", orgID)
+		}
+		if becameOffline && s.presence != nil {
+			s.presence.Offline(ctx, orgID, userID)
+		}
+	}
 }

@@ -298,6 +298,10 @@ func (c *AuthConsumer) purgeOrg(ctx context.Context, value []byte) bool {
 	if err != nil {
 		return skipIfPermanent(c.log, "auth", "org purge failed", err, "orgId", evt.OrgID)
 	}
+	// org_keys rows are gone now (committed, above) — drop this process's
+	// cached plaintext DEKs for the org too, or they stay decryptable from
+	// memory for up to DEKCacheTTLSecond despite the crypto-shred.
+	c.store.PurgeOrgDEKs(evt.OrgID)
 	if err := c.blobs.RemoveOrg(evt.OrgID); err != nil {
 		if errors.Is(err, blob.ErrBadKey) {
 			// Not a UUID: no retry can make it one.

@@ -183,8 +183,7 @@ def session() -> AsyncSession:
 async def set_org_context(db: AsyncSession, org_id: str) -> None:
     """Bind `app.org_id` for this transaction so RLS exposes only this org's rows.
 
-    Call this FIRST, before any query (incl. encrypt/decrypt, which read/write
-    the RLS-protected org_keys table in the same session).
+    Call this FIRST, before any query in the same session.
     """
     await db.execute(
         text("SELECT set_config('app.org_id', :o, true)"),
