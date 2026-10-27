@@ -278,7 +278,7 @@ jobs:
         #
         # Keep this in step with the directories under services/ that have a
         # pytest.ini; the pip-audit matrix below carries the same obligation.
-        service: [auth-svc, task-svc, telemetry-svc, email-worker, integrations-svc]
+        service: [auth-svc, task-svc, telemetry-svc, email-worker, integrations-svc, billing-svc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -339,8 +339,10 @@ jobs:
         # auth-svc: RLS isolation. integrations-svc: mentions API + claim→task
         # idempotency against a real Postgres. task-svc: the internal by-title
         # delete endpoint's org-scoping (see docs/AUTH_AUTHZ_REMEDIATION_PLAN.md
-        # Phase 1). Extend as integration suites grow.
-        service: [auth-svc, integrations-svc, task-svc]
+        # Phase 1). billing-svc: Razorpay order/webhook/reconciliation flow
+        # against a real Postgres (tests/integration/, testcontainers-backed
+        # per tests/integration/conftest.py). Extend as integration suites grow.
+        service: [auth-svc, integrations-svc, task-svc, billing-svc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -531,6 +533,25 @@ jobs:
       - name: vitest / npm test (all workspaces)
         run: npm test --workspaces --if-present
 
+  test-scripts:
+    # scripts/ is not an npm workspace and has no pytest.ini, so neither
+    # test-js's `npm test --workspaces` nor test-python's per-service matrix
+    # ever reaches scripts/tests/ — these two suites had no runner at all.
+    name: Test (scripts/)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: node --test scripts/tests/ci-regressions.test.mjs
+        run: node --test scripts/tests/ci-regressions.test.mjs
+      - name: python3 scripts/tests/test_send_alert.py
+        run: python3 scripts/tests/test_send_alert.py -v
+
   # ───────────────────────────────────────────────────────────────────────────
   # SECURITY-SCAN — dependency + filesystem + image vulnerability scanning.
   # Non-blocking where appropriate, but always surfaced in the job log / SARIF.
@@ -590,7 +611,7 @@ jobs:
       fail-fast: false
       matrix:
         service:
-          [auth-svc, task-svc, email-worker, notification-svc, messaging-svc, ws-gateway, integrations-svc, doc-converter]
+          [auth-svc, task-svc, email-worker, notification-svc, messaging-svc, ws-gateway, integrations-svc, doc-converter, billing-svc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Docker Buildx
@@ -625,7 +646,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [notification-svc, messaging-svc, ws-gateway, shared/kafkaauth, shared/internalauth]
+        service: [notification-svc, messaging-svc, ws-gateway, region-bridge, sticky-relay, shared/kafkaauth, shared/internalauth]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -644,11 +665,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # telemetry-svc omitted here too, so its dependencies were never audited
-        # for known vulnerabilities. It carries the same FastAPI/SQLAlchemy/
-        # aiokafka stack as its siblings, so it was exposed to every advisory
-        # they were — with nothing watching.
-        service: [auth-svc, task-svc, telemetry-svc, email-worker, integrations-svc]
+        service: [auth-svc, task-svc, telemetry-svc, email-worker, integrations-svc, billing-svc, sticky-svc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
