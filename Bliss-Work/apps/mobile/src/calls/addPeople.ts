@@ -136,9 +136,16 @@ export function alreadyInCallIds(
 
 export type BackAction = 'dismiss' | 'confirm-leave' | 'ignore';
 
-/** What the hardware Back button does over the call UI. It must never end a live
- *  call silently: a finished call screen is dismissed, a live call asks first,
- *  and a ring is left alone (declining is an explicit button). */
+/** Whether Back should MINIMIZE rather than ask about leaving: a call (1:1 or meeting) that is live — connected, or
+ *  briefly reconnecting — keeps running behind the app, like every call app. Nothing else minimizes. */
+export function backMinimizes(directPhase: string, roomPhase: string): boolean {
+  const live = (p: string) => p === 'connected' || p === 'reconnecting';
+  return (directPhase === 'idle' && live(roomPhase)) || (roomPhase === 'idle' && live(directPhase));
+}
+
+/** What the hardware Back button does over the call UI when it is NOT minimizing (see backMinimizes). It must
+ *  never end a live call silently: a finished call screen is dismissed, a call that is still being set up asks
+ *  first, and a ring is left alone (declining is an explicit button). */
 export function backAction(directPhase: string, roomPhase: string): BackAction {
   if (directPhase === 'ended' || directPhase === 'rejected' || directPhase === 'failed') return 'dismiss';
   if (directPhase === 'idle' && (roomPhase === 'ended' || roomPhase === 'failed')) return 'dismiss';

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useJumpToMessage } from '../../hooks/useJumpToMessage';
 import { useFocusEffect } from '@react-navigation/native';
-import { ArrowLeft, MoreVertical, Phone, Trash2, X } from 'lucide-react-native';
+import { ArrowLeft, MoreVertical, Phone, X } from 'lucide-react-native';
 import {
   ActivityIndicator,
   Alert,
@@ -14,20 +15,27 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
-import type { MessageDTO, UserDTO } from '@taskboard/shared';
+import type { MessageDTO } from '@taskboard/shared';
 import { useSession } from '@taskboard/app/store/session';
-import { copyableText, copyMessageText } from '../../lib/copyMessage';
+import { copyMessageWithFeedback } from '../../lib/copyMessage';
+import { starredPreview } from '../../lib/starredMessages';
+import type { Rect } from '../../lib/messageMenuLayout';
 import { attachmentIdsOf, parseChatEnvelope, readablePrefix, type MediaItem } from '@taskboard/app/chatEnvelope';
 import { useAttachmentLinks } from '@taskboard/app/lib/useAttachmentLinks';
 import { useConversations } from '../../hooks/useConversations';
-import { useDeleteMessages, useForwardMessage, useHideMessage, useMessages } from '../../hooks/useMessages';
+import { useMessages } from '../../hooks/useMessages';
+import { useMessageSelection } from '../../hooks/useMessageSelection';
+import { useSelectionActions } from '../../hooks/useSelectionActions';
 import { ErrorState, LoadingState } from '../../components/QueryState';
 import { useReactions, useSetReaction } from '../../hooks/useReactions';
 import { useSendMessage } from '../../hooks/useSendMessage';
 import { useChatAttachments } from '../../hooks/useChatAttachments';
-import { UploadStrip } from '../../components/UploadStrip';
+import { ComposerDock } from '../../components/ComposerDock';
+import { PendingAttachmentTray } from '../../components/PendingAttachmentTray';
+import { useAttachmentDownload } from '../../hooks/useAttachmentDownload';
 import { usePresence } from '../../hooks/usePresence';
 import { useMutedConversations } from '../../hooks/useMutedConversations';
+import { isUnsentMessageId, useStarredIds, useToggleStar } from '../../hooks/useStarredMessages';
 import { useSendCallLink } from '../../hooks/useMeetings';
 import { useCalls } from '../../calls/CallProvider';
 import { clearThreadFocused, setThreadFocused } from '../../calls/messageNotifications';
@@ -35,6 +43,9 @@ import { protectThread } from '../../security/screenSecurity';
 import { Avatar } from '../../components/Avatar';
 import { EmojiPickerModal } from '../../components/EmojiPickerModal';
 import { MessageRow } from '../../components/MessageRow';
+import { MessageBubble } from '../../components/MessageBubble';
+import { MessageContextMenu } from '../../components/MessageContextMenu';
+import { SelectionToolbar } from '../../components/SelectionToolbar';
 import { ChatKeyboardAvoider } from '../../components/ChatKeyboardAvoider';
 import { Composer } from '../../components/Composer';
 import { SearchInput } from '../../components/SearchInput';
@@ -46,11 +57,17 @@ import { CallOptionsMenu } from './CallOptionsMenu';
 import { ChatHeaderMenu, type ChatHeaderMenuAnchor } from './ChatHeaderMenu';
 import { ForwardMessageSheet } from './ForwardMessageSheet';
 import { LocationShareSheet } from './LocationShareSheet';
-import { MessageActionSheet } from './MessageActionSheet';
+import { buildMessageActions } from './MessageActionSheet';
 import { PeerProfileModal } from './PeerProfileModal';
 import { ChatMediaLinksModal } from './ChatMediaLinksModal';
 
 type Props = NativeStackScreenProps<ChatsStackParamList, 'ChatConversation'>;
+
+/** Where the popup goes when the pressed message could not be measured: the middle of the screen. */
+const fallbackAnchor = (): Rect => {
+  const { width, height } = Dimensions.get('window');
+  return { x: 0, y: height / 2 - 30, width, height: 60 };
+};
 
 const URL_PATTERN = /https?:\/\/[^\s]+/gi;
 
@@ -61,7 +78,7 @@ function formatTime(iso: string): string {
 export function ChatConversationScreen({ route, navigation }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { conversationId, peerId, peerName } = route.params;
+  const { conversationId, peerId, peerName, focusMessageId } = route.params;
   const insets = useSafeAreaInsets();
   const { startDirectCall } = useCalls();
   const me = useSession((s) => s.user);
@@ -91,11 +108,11 @@ export function ChatConversationScreen({ route, navigation }: Props) {
   const reactionsFor = useReactions(conversationId, (data?.pageParams as (number | undefined)[] | undefined) ?? [undefined]);
   const setReaction = useSetReaction(conversationId);
   const send = useSendMessage(conversationId);
-  const deleteMessages = useDeleteMessages(conversationId);
-  const hideMessage = useHideMessage(conversationId);
-  const forwardMessage = useForwardMessage();
   const sendCallLink = useSendCallLink();
   const { isMuted, toggle: toggleMute } = useMutedConversations();
+  const starScope = useMemo(() => ({ kind: 'chat' as const, id: conversationId }), [conversationId]);
+  const { isStarred } = useStarredIds(starScope);
+  const { toggle: toggleStar } = useToggleStar(starScope);
   const [draft, setDraft] = useState('');
 
   // "..." → ChatHeaderMenu (the floating dropdown), which either opens one of
@@ -110,13 +127,26 @@ export function ChatConversationScreen({ route, navigation }: Props) {
   const [mediaLinksOpen, setMediaLinksOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-
-  // Long-press → MessageActionSheet, then whichever follow-up it opens.
-  const [actionSheetFor, setActionSheetFor] = useState<MessageDTO | null>(null);
+  // Long press → the reaction bar + action menu, anchored to the pressed message; Forward/Delete from it start a
+  // multi-message selection with that message ticked.
+  const [menuFor, setMenuFor] = useState<{ message: MessageDTO; anchor: Rect | null } | null>(null);
+  const selection = useMessageSelection(conversationId, messages);
+  const selectionMode = selection.active;
+  const { cancel: cancelSelection } = selection;
+  const selectionScope = useMemo(() => ({ kind: 'chat' as const, id: conversationId }), [conversationId]);
+  const describeMessage = useCallback((m: MessageDTO) => `${m.senderId === me?.id ? 'You' : peerName}: ${starredPreview(m.body)}`, [me?.id, peerName]);
+  const selectionActions = useSelectionActions({ scope: selectionScope, selection, meId: me?.id, describe: describeMessage });
+  // Leaving the screen drops the selection and any open menu: nothing stale survives.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        cancelSelection();
+        setMenuFor(null);
+      },
+      [cancelSelection],
+    ),
+  );
   const [emojiPickerFor, setEmojiPickerFor] = useState<MessageDTO | null>(null);
-  const [forwardFor, setForwardFor] = useState<MessageDTO | null>(null);
   const [replyTarget, setReplyTarget] = useState<MessageDTO | null>(null);
 
   // Batched once for the whole loaded page rather than per-bubble — see
@@ -158,11 +188,53 @@ export function ChatConversationScreen({ route, navigation }: Props) {
     return messages.filter((m) => readablePrefix(m.body).toLowerCase().includes(query));
   }, [messages, searchOpen, searchQuery]);
 
-  const sendBody = (body: string) => send.mutateAsync(body);
-  const { pickFiles, pickMedia, uploads, retry: retryUpload, dismiss: dismissUpload } = useChatAttachments(conversationId, sendBody, 'conversation');
-  const [locationOpen, setLocationOpen] = useState(false);
+  // Newest first, as the inverted list wants it.
+  const listData = useMemo(() => [...displayedMessages].reverse(), [displayedMessages]);
+  const listRef = useRef<FlatList<MessageDTO>>(null);
+  // "Go to the original message" (Star History): see hooks/useJumpToMessage.
+  const { highlightId, onScrollToIndexFailed } = useJumpToMessage<MessageDTO>({
+    focusMessageId,
+    listData,
+    listRef,
+    isLoading,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    clearFocus: () => navigation.setParams({ focusMessageId: undefined }),
+    searchOpen,
+    closeSearch: () => closeSearch(),
+    notFoundMessage: 'That message is no longer in this chat.',
+  });
 
-  const onSend = () => {
+  const sendBody = (body: string) => send.mutateAsync(body);
+  const attachments = useChatAttachments(
+    conversationId,
+    (body, replyToId) => send.mutateAsync(replyToId ? { body, replyToId } : body),
+    'conversation',
+  );
+  const [locationOpen, setLocationOpen] = useState(false);
+  const downloadFile = useAttachmentDownload();
+  /** The images/files a message carries, for the menu's Download. */
+  const mediaItemsOf = (m: MessageDTO | null): MediaItem[] => {
+    const envelope = m && !m.deletedForAll ? parseChatEnvelope(m.body) : null;
+    return envelope?.kind === 'media' ? envelope.items : [];
+  };
+
+  const onSend = async () => {
+    // Files are waiting: Send is what uploads them and sends the message. The composer is cleared only once it all
+    // went out — on any failure the text, the files and the reply target stay exactly as they were, ready to retry.
+    if (attachments.hasPending) {
+      const text = draft;
+      const replyToId = replyTarget?.id;
+      const result = await attachments.submit({ text, replyToId });
+      if (result.ok) {
+        setDraft((d) => (d === text ? '' : d)); // not if they have typed something new meanwhile
+        setReplyTarget(null);
+      } else if (result.reason === 'text-failed') {
+        setReplyTarget(null); // the attachments already carried the reply
+      }
+      return;
+    }
     const body = draft.trim();
     if (!body) return;
     setDraft('');
@@ -209,69 +281,37 @@ export function ChatConversationScreen({ route, navigation }: Props) {
     setSearchQuery('');
   };
 
-  const toggleSelected = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const cancelSelection = () => {
-    setSelectionMode(false);
-    setSelectedIds(new Set());
-  };
-
-  const confirmDeleteSelected = () => {
-    if (selectedIds.size === 0) return;
-    Alert.alert(
-      `Delete ${selectedIds.size} message${selectedIds.size > 1 ? 's' : ''}?`,
-      "You can only delete messages you sent. This can't be undone.",
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            deleteMessages.mutate([...selectedIds]);
-            cancelSelection();
-          },
-        },
-      ],
-    );
-  };
-
   const toggleReaction = (message: MessageDTO, emoji: string, on: boolean) => {
     setReaction.mutate({ messageId: message.id, emoji, on });
   };
 
-  const confirmDeleteForAll = (message: MessageDTO) => {
-    Alert.alert('Delete for everyone?', "This can't be undone.", [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteMessages.mutate([message.id]) },
-    ]);
-  };
-
-  const onForwardTo = async (users: UserDTO[]) => {
-    if (!forwardFor) return;
-    const messageId = forwardFor.id;
-    setForwardFor(null);
-    await forwardMessage.mutateAsync({ messageId, targetUserIds: users.map((u) => u.id) }).catch(() => undefined);
-  };
+  const menuMessage = menuFor?.message ?? null;
+  const menuActions = menuMessage
+    ? menuMessage.deletedForAll
+      ? // A "this message was deleted" tombstone: the only thing left to do is remove it from my own view.
+        buildMessageActions({ onReply: () => undefined, onForward: () => undefined, onCopy: () => undefined, onDelete: () => selection.start('delete', menuMessage) }).filter((a) => a.key === 'delete')
+      : buildMessageActions({
+          onReply: () => setReplyTarget(menuMessage),
+          onForward: () => selection.start('forward', menuMessage),
+          starred: isStarred(menuMessage.id),
+          onToggleStar: () => toggleStar(menuMessage.id, isStarred(menuMessage.id)),
+          onCopy: () => void copyMessageWithFeedback(menuMessage.body, menuMessage.deletedForAll),
+          onDownload: mediaItemsOf(menuMessage).length > 0 ? () => mediaItemsOf(menuMessage).forEach((item) => downloadFile(item, urlFor(item.id))) : undefined,
+          onDelete: () => selection.start('delete', menuMessage),
+        })
+    : [];
 
   return (
     <ChatKeyboardAvoider style={[styles.flex, { paddingTop: insets.top }]} iosKeyboardVerticalOffset={insets.top}>
       {selectionMode ? (
-        <View style={styles.header}>
-          <Pressable onPress={cancelSelection} hitSlop={8}>
-            <X size={22} color={colors.fg} />
-          </Pressable>
-          <Text style={[styles.headerName, styles.selectionCount]}>{selectedIds.size} selected</Text>
-          <Pressable onPress={confirmDeleteSelected} disabled={selectedIds.size === 0} hitSlop={8} style={styles.headerIcon}>
-            <Trash2 size={20} color={selectedIds.size === 0 ? colors.muted : colors.danger} />
-          </Pressable>
-        </View>
+        <SelectionToolbar
+          purpose={selection.purpose ?? 'select'}
+          count={selection.count}
+          busy={selectionActions.busy}
+          onCancel={cancelSelection}
+          onForward={selectionActions.openForward}
+          onDelete={selectionActions.requestDelete}
+        />
       ) : (
         <View style={styles.header}>
           <Pressable onPress={() => navigation.goBack()} hitSlop={8}>
@@ -310,9 +350,14 @@ export function ChatConversationScreen({ route, navigation }: Props) {
         <ErrorState title="Unable to load messages" error={error} onRetry={() => void refetch()} />
       ) : (
         <FlatList<MessageDTO>
-          data={[...displayedMessages].reverse()}
+          ref={listRef}
+          data={listData}
+          onScrollToIndexFailed={onScrollToIndexFailed}
           keyExtractor={(m) => m.id}
           inverted
+          // With the keyboard open, a long press on a message must reach the message (the popup closes the keyboard
+          // itself); the default would swallow that first touch just to dismiss the keyboard.
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.messages}
           onEndReached={() => hasNextPage && !isFetchingNextPage && void fetchNextPage()}
           onEndReachedThreshold={0.4}
@@ -328,44 +373,61 @@ export function ChatConversationScreen({ route, navigation }: Props) {
               onToggleReaction={(emoji, on) => toggleReaction(item, emoji, on)}
               reactionsDisabled={setReaction.isPending}
               selectionMode={selectionMode}
-              selected={selectedIds.has(item.id)}
-              onToggleSelected={() => toggleSelected(item.id)}
-              onLongPress={() => setActionSheetFor(item)}
+              selected={selection.isSelected(item.id)}
+              onToggleSelected={() => selection.toggle(item)}
+              selectable={selection.canSelect(item)}
+              onLongPress={(anchor) => {
+                if (isUnsentMessageId(item.id)) return; // not sent yet: nothing to react to / reply to
+                setMenuFor({ message: item, anchor: anchor ?? null });
+              }}
+              onSwipeReply={() => setReplyTarget(item)}
+              starred={isStarred(item.id)}
+              highlighted={item.id === highlightId}
             />
           )}
         />
       )}
 
-      {replyTarget && !selectionMode ? (
-        <View style={styles.replyBanner}>
-          <View style={styles.replyBannerText}>
-            <Text style={styles.replyBannerLabel}>
-              Replying to {replyTarget.senderId === me?.id ? 'yourself' : peerName}
-            </Text>
-            <Text style={styles.replyBannerBody} numberOfLines={1}>
-              {readablePrefix(replyTarget.body)}
-            </Text>
+      <ComposerDock hidden={selectionMode}>
+        {replyTarget ? (
+          <View style={styles.replyBanner}>
+            <View style={styles.replyBannerText}>
+              <Text style={styles.replyBannerLabel}>
+                Replying to {replyTarget.senderId === me?.id ? 'yourself' : peerName}
+              </Text>
+              <Text style={styles.replyBannerBody} numberOfLines={1}>
+                {readablePrefix(replyTarget.body)}
+              </Text>
+            </View>
+            <Pressable onPress={() => setReplyTarget(null)} hitSlop={8}>
+              <X size={18} color={colors.muted} />
+            </Pressable>
           </View>
-          <Pressable onPress={() => setReplyTarget(null)} hitSlop={8}>
-            <X size={18} color={colors.muted} />
-          </Pressable>
-        </View>
-      ) : null}
+        ) : null}
 
-      {!selectionMode ? <UploadStrip uploads={uploads} onRetry={retryUpload} onDismiss={dismissUpload} /> : null}
+        <PendingAttachmentTray
+          pending={attachments.pending}
+          phase={attachments.phase}
+          error={attachments.error}
+          onRemove={attachments.remove}
+          onCancelUploads={attachments.cancelUploads}
+          justRemoved={attachments.justRemoved}
+          onUndo={attachments.undoRemove}
+        />
 
-      {!selectionMode ? (
         <Composer
           value={draft}
           onChangeText={setDraft}
-          onSend={onSend}
-          sending={send.isPending}
+          onSend={() => void onSend()}
+          sending={send.isPending || attachments.submitting}
+          hasAttachments={attachments.hasPending}
+          attachBusy={attachments.submitting}
           attachAvailable
-          onAttach={() => void pickFiles()}
-          onAttachMedia={() => void pickMedia()}
+          onAttach={() => void attachments.pickFiles()}
+          onAttachMedia={() => void attachments.pickMedia()}
           onShareLocation={() => setLocationOpen(true)}
         />
-      ) : null}
+      </ComposerDock>
 
       <ChatRowMenu
         visible={menuOpen}
@@ -391,7 +453,7 @@ export function ChatConversationScreen({ route, navigation }: Props) {
         onViewProfile={() => setProfileOpen(true)}
         onSearch={() => setSearchOpen(true)}
         onMediaLinksDocs={() => setMediaLinksOpen(true)}
-        onSelectMessages={() => setSelectionMode(true)}
+        onSelectMessages={() => selection.start('select')}
         onMuteNotifications={() => toggleMute(conversationId)}
         onMore={() => setMenuOpen(true)}
         muted={isMuted(conversationId)}
@@ -412,31 +474,32 @@ export function ChatConversationScreen({ route, navigation }: Props) {
         urlFor={urlFor}
       />
 
-      <MessageActionSheet
-        visible={Boolean(actionSheetFor)}
-        onClose={() => setActionSheetFor(null)}
-        mine={actionSheetFor?.senderId === me?.id}
-        canDeleteForAll={actionSheetFor?.senderId === me?.id}
-        onQuickReact={(emoji) => {
-          if (!actionSheetFor) return;
-          const already = reactionsFor(actionSheetFor.id).some((r) => r.emoji === emoji && r.mine);
-          toggleReaction(actionSheetFor, emoji, !already);
-        }}
-        onOpenFullPicker={() => setEmojiPickerFor(actionSheetFor)}
-        onReply={() => setReplyTarget(actionSheetFor)}
-        onForward={() => setForwardFor(actionSheetFor)}
-        onCopy={
-          actionSheetFor && copyableText(actionSheetFor.body, actionSheetFor.deletedForAll)
-            ? () => void copyMessageText(copyableText(actionSheetFor.body, actionSheetFor.deletedForAll)!)
-            : undefined
+      <MessageContextMenu
+        visible={Boolean(menuFor)}
+        anchor={menuFor ? menuFor.anchor ?? fallbackAnchor() : null}
+        mine={menuFor?.message.senderId === me?.id}
+        showReactions={!menuFor?.message.deletedForAll}
+        renderMessage={() =>
+          menuFor ? (
+            <MessageBubble
+              message={menuFor.message}
+              mine={menuFor.message.senderId === me?.id}
+              time={formatTime(menuFor.message.createdAt)}
+              urlFor={urlFor}
+              isResolved={isResolved}
+              starred={isStarred(menuFor.message.id)}
+            />
+          ) : null
         }
-        onSelect={() => {
-          if (!actionSheetFor) return;
-          setSelectionMode(true);
-          setSelectedIds(new Set([actionSheetFor.id]));
+        activeEmojis={menuFor ? reactionsFor(menuFor.message.id).filter((r) => r.mine).map((r) => r.emoji) : []}
+        onReact={(emoji) => {
+          if (!menuFor) return;
+          const already = reactionsFor(menuFor.message.id).some((r) => r.emoji === emoji && r.mine);
+          toggleReaction(menuFor.message, emoji, !already);
         }}
-        onDeleteForMe={() => actionSheetFor && hideMessage.mutate(actionSheetFor.id)}
-        onDeleteForAll={() => actionSheetFor && confirmDeleteForAll(actionSheetFor)}
+        onOpenPicker={() => setEmojiPickerFor(menuFor?.message ?? null)}
+        actions={menuActions}
+        onClose={() => setMenuFor(null)}
       />
 
       <EmojiPickerModal
@@ -452,9 +515,10 @@ export function ChatConversationScreen({ route, navigation }: Props) {
       <LocationShareSheet visible={locationOpen} onClose={() => setLocationOpen(false)} sendBody={sendBody} />
 
       <ForwardMessageSheet
-        visible={Boolean(forwardFor)}
-        onClose={() => setForwardFor(null)}
-        onForward={onForwardTo}
+        visible={selectionActions.forwardOpen}
+        onClose={selectionActions.closeForward}
+        onForward={selectionActions.confirmForward}
+        preview={selectionActions.forwardPreview}
       />
     </ChatKeyboardAvoider>
   );

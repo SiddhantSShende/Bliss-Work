@@ -7,6 +7,8 @@ interface LinkedTextProps {
   text: string;
   style?: StyleProp<TextStyle>;
   linkStyle?: StyleProp<TextStyle>;
+  /** A link is its own touch target, so a long press on it would never reach the message; forward it. */
+  onLongPress?: () => void;
 }
 
 /**
@@ -16,7 +18,7 @@ interface LinkedTextProps {
  * the normal external-link behaviour. Plain text without URLs renders exactly
  * as before.
  */
-export function LinkedText({ text, style, linkStyle }: LinkedTextProps) {
+export function LinkedText({ text, style, linkStyle, onLongPress }: LinkedTextProps) {
   const { openCallLink } = useCalls();
   const segments = useMemo(() => linkify(text), [text]);
 
@@ -29,7 +31,7 @@ export function LinkedText({ text, style, linkStyle }: LinkedTextProps) {
     <Text style={style}>
       {segments.map((s, i) =>
         s.url ? (
-          <Text key={i} style={linkStyle} onPress={() => open(s.url!)} accessibilityRole="link">
+          <Text key={i} style={linkStyle} onPress={() => open(s.url!)} onLongPress={onLongPress} accessibilityRole="link">
             {s.text}
           </Text>
         ) : (

@@ -12,12 +12,12 @@ afterEach(() => attachmentViewer.close());
 describe('openAttachment', () => {
   it('an image with a resolved url opens the lightbox', () => {
     openAttachment(image('a'), 'https://signed/a.jpg');
-    expect(attachmentViewer.get()).toEqual({ kind: 'image', images: [{ uri: 'https://signed/a.jpg', name: 'a.jpg' }], index: 0 });
+    expect(attachmentViewer.get()).toEqual({ kind: 'image', images: [{ uri: 'https://signed/a.jpg', name: 'a.jpg', id: 'a', mime: 'image/jpeg', sizeBytes: 1024 }], index: 0 });
   });
 
   it('a plain-text file with a resolved url opens the in-app doc preview, never Linking.openURL', () => {
     openAttachment(text, 'https://signed/notes.txt');
-    expect(attachmentViewer.get()).toEqual({ kind: 'doc', url: 'https://signed/notes.txt', name: 'notes.txt', mime: 'text/plain' });
+    expect(attachmentViewer.get()).toEqual({ kind: 'doc', url: 'https://signed/notes.txt', name: 'notes.txt', mime: 'text/plain', id: 't1', sizeBytes: 128 });
   });
 
   // Not "doc": Android's bare WebView has no PDF renderer of its own — it
@@ -26,12 +26,12 @@ describe('openAttachment', () => {
   // a blank in-app screen. (Unlike web's iframe-based preview, unaffected.)
   it('a PDF with a resolved url opens the details sheet, not the WebView doc preview', () => {
     openAttachment(pdf, 'https://signed/report.pdf');
-    expect(attachmentViewer.get()).toEqual({ kind: 'details', name: 'report.pdf', sizeBytes: 2048, mime: 'application/pdf', url: 'https://signed/report.pdf' });
+    expect(attachmentViewer.get()).toEqual({ kind: 'details', name: 'report.pdf', sizeBytes: 2048, mime: 'application/pdf', url: 'https://signed/report.pdf', id: 'p1' });
   });
 
   it('an unsupported file type opens the details sheet with an explicit external-open action, not an automatic open', () => {
     openAttachment(zip, 'https://signed/archive.zip');
-    expect(attachmentViewer.get()).toEqual({ kind: 'details', name: 'archive.zip', sizeBytes: 4096, mime: 'application/zip', url: 'https://signed/archive.zip' });
+    expect(attachmentViewer.get()).toEqual({ kind: 'details', name: 'archive.zip', sizeBytes: 4096, mime: 'application/zip', url: 'https://signed/archive.zip', id: 'z1' });
   });
 
   it('a missing url (still resolving / not available) opens the details sheet instead of doing nothing', () => {
@@ -48,9 +48,9 @@ describe('openImageGroup', () => {
     expect(attachmentViewer.get()).toEqual({
       kind: 'image',
       images: [
-        { uri: 'https://s/a.jpg', name: 'a.jpg' },
-        { uri: 'https://s/b.jpg', name: 'b.jpg' },
-        { uri: 'https://s/c.jpg', name: 'c.jpg' },
+        { uri: 'https://s/a.jpg', name: 'a.jpg', id: 'a', mime: 'image/jpeg', sizeBytes: 1024 },
+        { uri: 'https://s/b.jpg', name: 'b.jpg', id: 'b', mime: 'image/jpeg', sizeBytes: 1024 },
+        { uri: 'https://s/c.jpg', name: 'c.jpg', id: 'c', mime: 'image/jpeg', sizeBytes: 1024 },
       ],
       index: 1,
     });
@@ -63,8 +63,8 @@ describe('openImageGroup', () => {
     expect(attachmentViewer.get()).toEqual({
       kind: 'image',
       images: [
-        { uri: 'https://s/a.jpg', name: 'a.jpg' },
-        { uri: 'https://s/c.jpg', name: 'c.jpg' },
+        { uri: 'https://s/a.jpg', name: 'a.jpg', id: 'a', mime: 'image/jpeg', sizeBytes: 1024 },
+        { uri: 'https://s/c.jpg', name: 'c.jpg', id: 'c', mime: 'image/jpeg', sizeBytes: 1024 },
       ],
       index: 1,
     });

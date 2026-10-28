@@ -140,6 +140,7 @@ export function WsEventBridge() {
           handleMessageEvent(e, ctx);
           break;
         case EventType.ChannelMemberJoined:
+        case EventType.ChannelRenamed:
         case EventType.ChannelMemberRemoved:
         case EventType.ChannelBlocked:
         case EventType.ChannelRoleChanged:
@@ -512,6 +513,12 @@ function handleChannelEvent(e: ServerEvent, ctx: EventHandlerContext) {
       }
       invalidate(qk.channels);
       invalidate(qk.unreadCounts);
+      invalidate(qk.openChannels);
+      break;
+    }
+    case EventType.ChannelRenamed: {
+      // A rename writes no message any more, so the name arrives only through this event.
+      invalidate(qk.channels);
       invalidate(qk.openChannels);
       break;
     }

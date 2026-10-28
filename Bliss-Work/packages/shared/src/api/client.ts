@@ -36,6 +36,9 @@ import {
   type ChannelRole,
   ChannelMessageDTO,
   ChannelReadReceiptDTO,
+  ChannelSeenByDTO,
+  ChannelSeenCountDTO,
+  StarHistoryPageDTO,
     CustomThemeDTO,
   ConversationDTO,
   ReactionDTO,
@@ -445,11 +448,28 @@ export class ApiClient {
   }
 
   // ── devices ──────────────────────────────────────────────────────────────────
-  /** Register a push token (e.g. ExpoPushToken) for the current user session. */
-  registerDevice(deviceToken: string, platform: string = 'android') {
-    return this.req(this.cfg.telemetryBase, "/api/v1/telemetry/devices", {
-      method: "POST",
-      body: JSON.stringify({ deviceToken, platform }),
+  /**
+   * Register this install's FCM token so notification-svc can push to it while the app is
+   * closed. An upsert keyed by (user, deviceId): safe to call on every launch and on every
+   * token refresh — a rotated token replaces the old one rather than accumulating. The user
+   * and org come from the access token, never from this body.
+   */
+  registerDevice(input: { deviceId: string; token: string; platform?: string; appVersion?: string }) {
+    // `pushEnabled`: whether the server can actually send an FCM push (a stored token alone does not
+    // mean one will arrive). Absent from a server that predates the flag (204, no body).
+    return this.req(
+      this.cfg.notificationBase,
+      "/api/v1/devices",
+      { method: "POST", body: JSON.stringify({ platform: "android", ...input }) },
+      z.object({ pushEnabled: z.boolean().optional() }).optional(),
+    );
+  }
+
+  /** Stop pushing to this install (sign-out). Idempotent; only ever removes the caller's own device. */
+  unregisterDevice(input: { deviceId?: string; token?: string }) {
+    return this.req<void>(this.cfg.notificationBase, "/api/v1/devices", {
+      method: "DELETE",
+      body: JSON.stringify(input),
     });
   }
 
@@ -1609,6 +1629,63 @@ export class ApiClient {
       { method: on ? "PUT" : "DELETE" },
     );
   }
+  /**
+   * Star or unstar a message — a PERSONAL bookmark: only the caller sees it, and
+   * no one else in the conversation is told. `kind` picks which table the id is
+   * resolved against ("dm" → a direct message, "channel" → a channel message);
+   * the server checks the caller belongs to that conversation/channel.
+   * Idempotent in both directions (PUT = star, DELETE = unstar).
+   */
+  setMessageStar(kind: "dm" | "channel", messageId: string, on: boolean) {
+    const base = kind === "channel" ? "channel-messages" : "messages";
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/${base}/${messageId}/star`, {
+      method: on ? "PUT" : "DELETE",
+    });
+  }
+  /** Ids of the messages the caller has starred in one conversation (DM). */
+  conversationStarredIds(conversationId: string) {
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/conversations/${conversationId}/stars`,
+      {},
+      z.array(z.string()),
+    );
+  }
+  /** Ids of the messages the caller has starred in one channel. */
+  channelStarredIds(channelId: string) {
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/channels/${channelId}/stars`,
+      {},
+      z.array(z.string()),
+    );
+  }
+  /**
+   * The caller's Star History across every DM and channel they are in, newest star first, one page at a
+   * time. Pass the previous page's `nextCursor` to continue; pages never skip or repeat an entry even if
+   * stars change between requests. The user is the authenticated caller — there is nothing to name.
+   */
+  starredMessages(opts: { limit?: number; cursor?: string } = {}) {
+    const qs = new URLSearchParams();
+    if (opts.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts.cursor) qs.set("cursor", opts.cursor);
+    const q = qs.toString();
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/stars${q ? `?${q}` : ""}`,
+      {},
+      StarHistoryPageDTO,
+    );
+  }
+  /** The caller's starred messages in a channel (full messages, newest star first). */
+  channelStarredMessages(channelId: string) {
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/channels/${channelId}/starred`,
+      {},
+      z.array(ChannelMessageDTO),
+    );
+  }
   /** Add or remove one emoji reaction on a channel message. Returns its tally. */
   setChannelReaction(messageId: string, emoji: string, on: boolean) {
     return this.req(
@@ -2198,6 +2275,42 @@ export class ApiClient {
       `/api/v1/channels/${channelId}/receipts?${qs.toString()}`,
       {},
       z.array(ChannelReadReceiptDTO),
+    );
+  }
+  /**
+   * Seen-by counts for the caller's own messages, one small row each — the badge read. Unlike
+   * `channelReadReceipts` (a row per reader, so up to members x messages rows) the answer's size
+   * does not grow with the channel. Ids that are not the caller's own messages are absent from it.
+   * Same newest-first id cap as `channelReadReceipts`.
+   */
+  channelSeenCounts(channelId: string, messageIds: string[]) {
+    const qs = new URLSearchParams({
+      messageIds: messageIds.slice(-CHANNEL_RECEIPT_IDS_MAX).join(","),
+    });
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/channels/${channelId}/receipts/summary?${qs.toString()}`,
+      {},
+      z.array(ChannelSeenCountDTO),
+    );
+  }
+  /**
+   * One page of the Seen or the Not Seen Yet list for one of the caller's own messages. Only the
+   * message's sender may ask (403 otherwise); page with `offset` while `hasMore` is true.
+   */
+  channelMessageSeenBy(
+    channelId: string,
+    messageId: string,
+    opts: { status: "seen" | "unseen"; limit?: number; offset?: number },
+  ) {
+    const qs = new URLSearchParams({ status: opts.status });
+    if (opts.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts.offset) qs.set("offset", String(opts.offset));
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/channels/${channelId}/messages/${messageId}/seen-by?${qs.toString()}`,
+      {},
+      ChannelSeenByDTO,
     );
   }
   sendChannelMessage(

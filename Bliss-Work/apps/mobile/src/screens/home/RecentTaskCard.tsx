@@ -1,29 +1,16 @@
 import { memo, useMemo } from 'react';
 import { CheckSquare, ChevronRight } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { AssigneeStatus, StickyTaskDTO } from '@taskboard/shared';
+import type { StickyTaskDTO } from '@taskboard/shared';
 import { GlassSurface } from '../../components/glass/GlassSurface';
 import { withAlpha } from '../../lib/color';
-import { STATUS_LABEL } from '../../lib/taskStatus';
+import { STATUS_LABEL, statusTone } from '../../lib/taskStatus';
 import { timeAgo } from '../../lib/timeAgo';
 import { radius, spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
 
 /** Fixed so every card is the same height whatever the title length (a title takes up to two lines). */
 export const RECENT_TASK_CARD_HEIGHT = 92;
-
-function toneFor(status: AssigneeStatus, colors: ThemeColors): string {
-  switch (status) {
-    case 'SENT':
-      return colors.warning;
-    case 'ACKNOWLEDGED':
-      return colors.accent;
-    case 'COMPLETED':
-      return colors.success;
-    default:
-      return colors.muted;
-  }
-}
 
 interface Props {
   task: StickyTaskDTO;
@@ -40,7 +27,7 @@ interface Props {
 export const RecentTaskCard = memo(function RecentTaskCard({ task, onPress }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const tone = toneFor(task.myStatus, colors);
+  const tone = statusTone(task.myStatus, colors);
   const sender = task.senderDisplayName || task.senderUsername;
   const status = STATUS_LABEL[task.myStatus];
 

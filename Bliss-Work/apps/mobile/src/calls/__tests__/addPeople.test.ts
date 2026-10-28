@@ -2,6 +2,7 @@ import {
   addPeopleSequentially,
   alreadyInCallIds,
   backAction,
+  backMinimizes,
   describeAddFailure,
   pendingInvitees,
   summarizeOutcome,
@@ -91,5 +92,25 @@ describe('backAction', () => {
   it('leaves a ring alone', () => {
     expect(backAction('incoming', 'idle')).toBe('ignore');
     expect(backAction('idle', 'ringing')).toBe('ignore');
+  });
+});
+
+describe('backMinimizes', () => {
+  it('minimizes a live 1:1 call or meeting instead of asking to hang up', () => {
+    expect(backMinimizes('connected', 'idle')).toBe(true);
+    expect(backMinimizes('reconnecting', 'idle')).toBe(true);
+    expect(backMinimizes('idle', 'connected')).toBe(true);
+    expect(backMinimizes('idle', 'reconnecting')).toBe(true);
+  });
+
+  it('does not minimize anything that is not a live call', () => {
+    for (const d of ['incoming', 'outgoing', 'connecting', 'ended', 'rejected', 'failed']) expect(backMinimizes(d, 'idle')).toBe(false);
+    for (const r of ['ringing', 'joining', 'waiting', 'ended', 'failed']) expect(backMinimizes('idle', r)).toBe(false);
+    expect(backMinimizes('idle', 'idle')).toBe(false);
+  });
+
+  it('a call that is still ringing or connecting keeps the existing Back behaviour', () => {
+    expect(backAction('incoming', 'idle')).toBe('ignore');
+    expect(backAction('outgoing', 'idle')).toBe('confirm-leave');
   });
 });

@@ -2,4 +2,5 @@
   <color name="splashscreen_background">#FFFFFF</color>
   <color name="colorPrimary">#023c69</color>
   <color name="ic_launcher_background">#FFFFFF</color>
+  <color name="quick_action_scrim">#73000000</color>
 </resources>

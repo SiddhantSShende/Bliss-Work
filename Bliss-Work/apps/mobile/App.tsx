@@ -2,7 +2,8 @@
  * @format
  */
 
-import { StatusBar } from 'react-native';
+import { useEffect } from 'react';
+import { Appearance, Platform, StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProviders } from './src/context/AppProviders';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
@@ -23,6 +24,13 @@ import { useAppTheme } from './src/theme/ThemeProvider';
  */
 function AppContent() {
   const { isDark } = useAppTheme();
+  // iOS system UI (alerts, share/document/photo pickers, keyboard, context menus) follows the
+  // window's interface style, which Info.plist pins to Light. Override it with the app's own
+  // Light/Dark choice so a dark theme never opens a white system sheet. Android is left alone:
+  // there this would flip the activity's night mode and restart it.
+  useEffect(() => {
+    if (Platform.OS === 'ios') Appearance.setColorScheme(isDark ? 'dark' : 'light');
+  }, [isDark]);
   return (
     <>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />

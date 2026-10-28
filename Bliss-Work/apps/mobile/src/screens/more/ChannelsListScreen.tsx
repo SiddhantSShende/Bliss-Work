@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Plus } from 'lucide-react-native';
+import { ArrowLeft } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -25,9 +25,6 @@ export function ChannelsListScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Channels</Text>
-        <Pressable onPress={() => navigation.navigate('CreateChannel', undefined)} style={styles.addButton} hitSlop={8} accessibilityLabel="Create channel">
-          <Plus size={20} color={colors.accentFg} />
-        </Pressable>
       </View>
       <View style={styles.searchWrap}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search channels..." />
@@ -40,9 +37,8 @@ export function ChannelsListScreen({ navigation }: Props) {
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     flex: { flex: 1, backgroundColor: colors.bg },
-    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+    header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
     headerTitle: { fontSize: 16, fontWeight: '700', color: colors.fg },
-    addButton: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     searchWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   });
 }

@@ -9,7 +9,10 @@ What changes, per reopened assignment: status -> SENT, `status_version` + 1 (the
 counter only ever goes up, so sticky-svc's version guard keeps working), `assigned_at`
 -> now (it is a fresh allocation: it sorts to the top of the assignee's inbox), and
 the per-lifecycle stamps `acknowledged_at` / `completed_at` are cleared so the row
-describes the commitment that is open now. The earlier completion is not lost: its
+describes the commitment that is open now. `reassign_count` / `reassigned_at` record
+that this assignment was reopened (migration 014), which is how the assignee's client
+knows to ask for a fresh acknowledgement: the one given before the reopening was
+cleared with the stamps, so an acknowledgement always belongs to the current count. The earlier completion is not lost: its
 `task.completed` event stays in the event log and the telemetry activity record, and
 the allocator's review (`review_enc`, `review_rating`, `reviewed_at`) is left alone.
 
@@ -83,7 +86,8 @@ async def reassign_task(task_id: str, principal: Principal = PrincipalDep) -> di
                 text(
                     "UPDATE task_assignees "
                     "SET status = 'SENT', status_version = status_version + 1, "
-                    "    assigned_at = now(), acknowledged_at = NULL, completed_at = NULL "
+                    "    assigned_at = now(), acknowledged_at = NULL, completed_at = NULL, "
+                    "    reassign_count = reassign_count + 1, reassigned_at = now() "
                     "WHERE org_id = :org AND task_id = :tid AND status = 'COMPLETED' "
                     "RETURNING assignee_id, status_version"
                 ),

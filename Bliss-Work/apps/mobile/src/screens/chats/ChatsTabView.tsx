@@ -22,10 +22,12 @@ import { errorText } from '@taskboard/app/lib/errorText';
 import { useRuntime } from '@taskboard/app/lib/runtime';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../hooks/queryKeys';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 export function ChatsTabView({ navigation, query = '' }: { navigation: any; query?: string }) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const { data: conversations = [], isLoading, isError, error, isRefetching, refetch } = useConversations();
   const [menuFor, setMenuFor] = useState<ConversationDTO | null>(null);
   const me = useSession((s) => s.user);
@@ -83,7 +85,7 @@ export function ChatsTabView({ navigation, query = '' }: { navigation: any; quer
           void refetch();
         }}
         onScrollBeginDrag={closeOpenSwipeRows}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={padForBar(styles.list, barInset)}
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) =>
           section.title ? (

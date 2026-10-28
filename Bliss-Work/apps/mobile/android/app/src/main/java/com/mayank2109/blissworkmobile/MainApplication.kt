@@ -29,6 +29,8 @@ class MainApplication : Application(), ReactApplication {
           add(ScreenSecurityPackage())
           add(IncomingCallPackage())
           add(QuickActionTaskPackage())
+          add(ChatNotificationPackage())
+          add(AttachmentDownloadPackage())
         }
     )
   }
@@ -47,6 +49,8 @@ class MainApplication : Application(), ReactApplication {
     } catch (e: IllegalArgumentException) {
       ReleaseLevel.STABLE
     }
+    // The chat channel must exist before the first message can be posted (even by a closed app).
+    ChatNotifications.ensureChannel(this)
     loadReactNative(this)
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
   }

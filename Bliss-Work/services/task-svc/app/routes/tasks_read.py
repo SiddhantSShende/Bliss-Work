@@ -58,6 +58,7 @@ async def _sticky_list(
                     "       ta.status, ta.status_version, ta.assigned_at, ta.acknowledged_at, "
                     "       ta.completed_at, ta.ignored_at, ta.left_at, ta.reviewed_at, "
                     "       ta.review_enc, ta.review_rating, ta.missed_at, t.deadline_at, "
+                    "       ta.reassign_count, ta.reassigned_at, "
                     "       COALESCE(up.username, '') AS sender_username, "
                     "       COALESCE(up.display_name, '') AS sender_display_name, "
                     "       COALESCE((SELECT json_agg(json_build_object("
@@ -125,6 +126,8 @@ async def _sticky_list(
                 reviewRating=r.review_rating,
                 deadlineAt=iso(r.deadline_at),
                 missedAt=iso(r.missed_at),
+                reassignCount=r.reassign_count,
+                reassignedAt=iso(r.reassigned_at),
                 participants=r.participants or [],
             )
         )
@@ -171,6 +174,7 @@ async def task_detail(
                     "       ta.status, ta.status_version, ta.assigned_at, ta.acknowledged_at, "
                     "       ta.completed_at, ta.ignored_at, ta.left_at, ta.reviewed_at, "
                     "       ta.review_enc, ta.review_rating, ta.missed_at, t.deadline_at, "
+                    "       ta.reassign_count, ta.reassigned_at, "
                     "       COALESCE(up.username, '') AS sender_username, "
                     "       COALESCE(up.display_name, '') AS sender_display_name, "
                     "       COALESCE((SELECT json_agg(json_build_object("
@@ -217,6 +221,8 @@ async def task_detail(
             reviewRating=row.review_rating,
             deadlineAt=iso(row.deadline_at),
             missedAt=iso(row.missed_at),
+            reassignCount=row.reassign_count,
+            reassignedAt=iso(row.reassigned_at),
             participants=row.participants or [],
         )
 

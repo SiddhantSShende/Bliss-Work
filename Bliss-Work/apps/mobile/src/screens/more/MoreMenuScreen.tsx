@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Building2, Hash, Mail, Plus, Settings as SettingsIcon, User, Users } from 'lucide-react-native';
+import { Building2, Hash, Mail, Settings as SettingsIcon, Star, User, Users } from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -14,6 +14,7 @@ import { spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import type { MoreStackParamList } from '../../navigation/types';
 import { OrgSwitcherCard } from './OrgSwitcherCard';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'MoreMenu'>;
 
@@ -31,6 +32,7 @@ export function MoreMenuScreen({ navigation }: Props) {
   const user = useSession((s) => s.user);
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const { data: mailPage } = useMailInbox();
   const { data: channels } = useChannels();
 
@@ -46,7 +48,7 @@ export function MoreMenuScreen({ navigation }: Props) {
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={padForBar(styles.content, barInset)}>
         <Text style={styles.sectionLabel}>Workspace</Text>
         <OrgSwitcherCard />
 
@@ -70,19 +72,18 @@ export function MoreMenuScreen({ navigation }: Props) {
               </View>
             }
             title="Channels"
-            trailing={
-              <View style={styles.channelsTrailing}>
-                {channelsUnread ? <Badge count={channelsUnread} /> : null}
-                <Pressable
-                  onPress={() => navigation.navigate('CreateChannel', undefined)}
-                  hitSlop={8}
-                  style={styles.createChannelButton}
-                >
-                  <Plus size={16} color={colors.accentFg} />
-                </Pressable>
+            trailing={channelsUnread ? <Badge count={channelsUnread} /> : undefined}
+            onPress={() => navigation.navigate('Channels')}
+          />
+          <View style={styles.divider} />
+          <ListRow
+            leading={
+              <View style={styles.iconWrap}>
+                <Star size={18} color={colors.accent} />
               </View>
             }
-            onPress={() => navigation.navigate('Channels')}
+            title="Starred messages"
+            onPress={() => navigation.navigate('StarHistory')}
           />
           <View style={styles.divider} />
           <ListRow
@@ -159,19 +160,6 @@ function createStyles(colors: ThemeColors) {
       height: 36,
       borderRadius: 10,
       backgroundColor: colors.accentSoft,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    channelsTrailing: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-    },
-    createChannelButton: {
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: colors.accent,
       alignItems: 'center',
       justifyContent: 'center',
     },

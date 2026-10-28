@@ -15,6 +15,13 @@ type Config struct {
 	JWTIssuer    string
 	WebOrigin    string
 	LogLevel     string
+
+	// FCMServiceAccount is the Firebase service-account key (raw JSON or base64
+	// JSON) used to send mobile push. Optional: unset disables push and leaves the
+	// rest of the service untouched. FCMServiceAccountFile is the same key read
+	// from a mounted file, for deployments that prefer a secret mount to an env var.
+	FCMServiceAccount     string
+	FCMServiceAccountFile string
 }
 
 // Load reads configuration from environment variables, applying sensible
@@ -29,6 +36,9 @@ func Load() (*Config, error) {
 		JWTIssuer:   getEnv("JWT_ISSUER", "task-board"),
 		WebOrigin:   getEnv("WEB_ORIGIN", "http://localhost:5173"),
 		LogLevel:    getEnv("LOG_LEVEL", "info"),
+
+		FCMServiceAccount:     os.Getenv("FCM_SERVICE_ACCOUNT_JSON"),
+		FCMServiceAccountFile: os.Getenv("FCM_SERVICE_ACCOUNT_FILE"),
 	}
 
 	brokers := getEnv("KAFKA_BROKERS", "kafka:9092")

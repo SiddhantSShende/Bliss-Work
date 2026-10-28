@@ -1,16 +1,23 @@
 import { useMemo } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Check, CheckCheck, Clock, ExternalLink, FileText, MapPin, Play } from 'lucide-react-native';
+import { Check, CheckCheck, Clock, ExternalLink, FileText, MapPin, Play, Star } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { MessageDTO } from '@taskboard/shared';
 import { parseChatEnvelope, prettySize, readablePrefix, type MediaItem } from '@taskboard/app/chatEnvelope';
 import { formatCoords } from '@taskboard/app/lib/mapsLink';
 import { mapsLink } from '../lib/mapsLink';
 import { mediaCaption } from '../lib/attachmentCaption';
+import { emojiOnlyStyle } from '../lib/emojiMessage';
 import { openAttachment, openImageGroup } from '../attachments/openAttachment';
+import type { ReceiptView } from '../lib/channelSeen';
+import { DownloadButton } from './DownloadButton';
 import { LinkedText } from './LinkedText';
 import { radius, spacing, type ThemeColors } from '../constants/theme';
 import { useThemeColors } from '../theme/ThemeProvider';
+
+/** How long a press must last to count as a long press (the reactions / message menu). One value for the row,
+ *  the image tiles, the file rows and the links, so every part of a bubble behaves the same. */
+export const LONG_PRESS_MS = 300;
 
 /** The subset of MessageDTO/ChannelMessageDTO this bubble actually renders —
  *  shared by DMs and channels, which is why this isn't just `MessageDTO`:
@@ -44,6 +51,22 @@ interface MessageBubbleProps {
   isResolved?: boolean;
   /** Sender's name, shown above others' messages in a channel (DMs omit it). */
   senderName?: string;
+  /** The signed-in user starred this message (a personal bookmark) — shows a small star by the time. */
+  starred?: boolean;
+  /**
+   * CHANNEL messages only: what the indicator on one of the signed-in user's own messages shows (a clock while
+   * sending, a tick once sent, two ticks and "Seen by N" once members' recorded read positions have reached it).
+   * When omitted — every DM — the DM tick from `message.status` is drawn exactly as before.
+   */
+  receipt?: ReceiptView;
+  /** Tapping the channel indicator opens the Seen / Not Seen Yet list for this message. */
+  onOpenSeenBy?: () => void;
+  /**
+   * Long press anywhere on the bubble. A Pressable that handles `onPress` becomes the touch responder and the
+   * long press never reaches a parent Pressable — which is why holding an image, a file or a link did not open
+   * the reactions while holding plain text did. So the handler is handed to every touchable inside the bubble.
+   */
+  onLongPress?: () => void;
 }
 
 /** One chat/channel message bubble: purple gradient for outgoing, light
@@ -54,7 +77,10 @@ interface MessageBubbleProps {
  *  attachments instead of raw text — everything else (plain text, and the
  *  legacy v1 peer-to-peer file offer mobile never implemented a transfer UI
  *  for) falls back to its readable prefix. */
-export function MessageBubble({ message, mine, time, urlFor, isResolved, senderName }: MessageBubbleProps) {
+/** A warm gold that reads on both the accent-gradient (own) and the surface (others') bubble in every theme. */
+const STAR_COLOR = '#F5B301';
+
+export function MessageBubble({ message, mine, time, urlFor, isResolved, senderName, starred, receipt, onOpenSeenBy, onLongPress }: MessageBubbleProps) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const envelope = useMemo(() => parseChatEnvelope(message.body), [message.body]);
@@ -64,6 +90,30 @@ export function MessageBubble({ message, mine, time, urlFor, isResolved, senderN
       <View style={[styles.row, mine && styles.rowMine]}>
         <View style={[styles.bubble, styles.tombstone]}>
           <Text style={styles.tombstoneText}>This message was deleted</Text>
+        </View>
+      </View>
+    );
+  }
+
+  // Emoji-only text (nothing else in it): drawn large on a plain background instead of in a bubble. Only an ordinary
+  // text message qualifies — attachments, locations, system entries and deleted messages keep their own rendering.
+  const emoji = !envelope && (!message.kind || message.kind === 'text') ? emojiOnlyStyle(message.body) : null;
+  if (emoji) {
+    const tints = onPlain(colors);
+    return (
+      <View style={[styles.row, mine && styles.rowMine]}>
+        <View style={[styles.emojiWrap, mine ? styles.emojiMine : styles.emojiTheirs]}>
+          {!mine && senderName ? (
+            <Text style={styles.sender} numberOfLines={1}>
+              {senderName}
+            </Text>
+          ) : null}
+          <Text style={{ fontSize: emoji.fontSize, lineHeight: emoji.lineHeight, color: colors.fg }}>{message.body.trim()}</Text>
+          <View style={styles.emojiMeta}>
+            {starred ? <Star size={11} color={STAR_COLOR} fill={STAR_COLOR} accessibilityLabel="Starred" /> : null}
+            <Text style={styles.timeTheirs}>{time}</Text>
+            {mine ? receipt ? <ChannelReceipt receipt={receipt} onPress={onOpenSeenBy} onLongPress={onLongPress} tints={tints} /> : <ReceiptIcon status={message.status} tints={tints} /> : null}
+          </View>
         </View>
       </View>
     );
@@ -79,11 +129,12 @@ export function MessageBubble({ message, mine, time, urlFor, isResolved, senderN
         accuracy={envelope.accuracy}
         mine={mine}
         colors={colors}
+        onLongPress={onLongPress}
       />
     );
   } else if (envelope?.kind === 'media') {
     content = (
-      <MediaContent items={envelope.items} mine={mine} urlFor={urlFor} isResolved={!!isResolved} colors={colors} />
+      <MediaContent items={envelope.items} mine={mine} urlFor={urlFor} isResolved={!!isResolved} colors={colors} onLongPress={onLongPress} />
     );
   } else {
     const text = envelope?.kind === 'fileOffer' ? readablePrefix(message.body) : message.body;
@@ -92,6 +143,7 @@ export function MessageBubble({ message, mine, time, urlFor, isResolved, senderN
         text={text}
         style={mine ? styles.textMine : styles.textTheirs}
         linkStyle={mine ? styles.linkMine : styles.linkTheirs}
+        onLongPress={onLongPress}
       />
     );
   }
@@ -105,8 +157,9 @@ export function MessageBubble({ message, mine, time, urlFor, isResolved, senderN
       ) : null}
       {content}
       <View style={styles.meta}>
+        {starred ? <Star size={11} color={STAR_COLOR} fill={STAR_COLOR} accessibilityLabel="Starred" /> : null}
         <Text style={mine ? styles.timeMine : styles.timeTheirs}>{time}</Text>
-        {mine ? <ReceiptIcon status={message.status} /> : null}
+        {mine ? receipt ? <ChannelReceipt receipt={receipt} onPress={onOpenSeenBy} onLongPress={onLongPress} /> : <ReceiptIcon status={message.status} /> : null}
       </View>
     </>
   );
@@ -141,6 +194,7 @@ function LocationContent({
   accuracy,
   mine,
   colors,
+  onLongPress,
 }: {
   lat: number;
   lng: number;
@@ -148,10 +202,11 @@ function LocationContent({
   accuracy?: number;
   mine: boolean;
   colors: ThemeColors;
+  onLongPress?: () => void;
 }) {
   const title = label || 'Shared location';
   return (
-    <Pressable onPress={() => void Linking.openURL(mapsLink(lat, lng, label))} style={locationStyles.row}>
+    <Pressable onPress={() => void Linking.openURL(mapsLink(lat, lng, label))} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} style={locationStyles.row}>
       <View style={[locationStyles.iconWrap, { backgroundColor: mine ? 'rgba(255,255,255,0.18)' : colors.accentSoft }]}>
         <MapPin size={18} color={mine ? colors.accentFg : colors.accent} />
       </View>
@@ -180,12 +235,14 @@ function MediaContent({
   urlFor,
   isResolved,
   colors,
+  onLongPress,
 }: {
   items: MediaItem[];
   mine: boolean;
   urlFor?: (id: string | undefined) => string | undefined;
   isResolved: boolean;
   colors: ThemeColors;
+  onLongPress?: () => void;
 }) {
   const visuals = items.filter((i) => i.mime.startsWith('image/') || i.mime.startsWith('video/'));
   const others = items.filter((i) => !visuals.includes(i));
@@ -221,7 +278,7 @@ function MediaContent({
             const isVideo = item.mime.startsWith('video/');
             const url = isVideo && !item.thumbId ? undefined : urlFor?.(item.thumbId) ?? urlFor?.(item.id);
             return (
-              <Pressable key={item.id} onPress={() => openVisual(item)} style={mediaStyles.visualTile}>
+              <Pressable key={item.id} onPress={() => openVisual(item)} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} style={mediaStyles.visualTile}>
                 {url ? (
                   <Image source={{ uri: url }} style={mediaStyles.visualImage} resizeMode="cover" />
                 ) : (
@@ -235,6 +292,7 @@ function MediaContent({
                     )}
                   </View>
                 )}
+                <DownloadButton item={item} url={urlFor?.(item.id)} overlay onLongPress={onLongPress} style={mediaStyles.tileDownload} />
               </Pressable>
             );
           })}
@@ -243,7 +301,7 @@ function MediaContent({
       {others.map((item) => {
         const url = urlFor?.(item.id);
         return (
-          <Pressable key={item.id} onPress={() => openFile(item)} style={mediaStyles.fileRow}>
+          <Pressable key={item.id} onPress={() => openFile(item)} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} style={mediaStyles.fileRow}>
             <View
               style={[mediaStyles.fileIconWrap, { backgroundColor: mine ? 'rgba(255,255,255,0.18)' : colors.accentSoft }]}
             >
@@ -257,6 +315,7 @@ function MediaContent({
                 {isResolved && !url ? 'Not available' : prettySize(item.size)}
               </Text>
             </View>
+            <DownloadButton item={item} url={url} tint={mine ? colors.accentFg : colors.accent} onLongPress={onLongPress} />
           </Pressable>
         );
       })}
@@ -264,11 +323,60 @@ function MediaContent({
   );
 }
 
-function ReceiptIcon({ status }: { status: MessageDTO['status'] }) {
-  if (status === 'SEEN') return <CheckCheck size={14} color="#dbeafe" />;
-  if (status === 'DELIVERED') return <CheckCheck size={14} color="rgba(255,255,255,0.75)" />;
-  if (status === 'SENT') return <Check size={14} color="rgba(255,255,255,0.75)" />;
-  return <Clock size={12} color="rgba(255,255,255,0.6)" />;
+/**
+ * The compact read indicator on one of my channel messages, in the same tick design the DMs use: a clock while
+ * it is sending, one tick when it is on the server, two ticks and "Seen by N" once members have read it. It is a
+ * button (to see who), and hands a long press on to the message's own menu like every other touchable in the bubble.
+ */
+/** Tick / clock colours. On the coloured bubble they are white-ish; on the plain background of an emoji-only
+ *  message white would vanish, so they take the theme's own colours instead. */
+interface ReceiptTints {
+  seen: string;
+  sent: string;
+  sending: string;
+}
+const ON_BUBBLE: ReceiptTints = { seen: '#dbeafe', sent: 'rgba(255,255,255,0.75)', sending: 'rgba(255,255,255,0.6)' };
+const onPlain = (colors: ThemeColors): ReceiptTints => ({ seen: colors.accent, sent: colors.muted, sending: colors.muted });
+
+function ChannelReceipt({ receipt, onPress, onLongPress, tints = ON_BUBBLE }: { receipt: ReceiptView; onPress?: () => void; onLongPress?: () => void; tints?: ReceiptTints }) {
+  const tint = receipt.state === 'seen' ? tints.seen : tints.sent;
+  const body = (
+    <>
+      {receipt.state === 'sending' ? <Clock size={12} color={tints.sending} /> : receipt.state === 'seen' ? <CheckCheck size={14} color={tint} /> : <Check size={14} color={tint} />}
+      {receipt.label ? <Text style={{ fontSize: 11, fontWeight: '600', color: tint }}>{receipt.label}</Text> : null}
+    </>
+  );
+  if (!onPress || receipt.state === 'sending') {
+    return (
+      <View style={receiptStyles.row} accessibilityLabel={receipt.a11y}>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={LONG_PRESS_MS}
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 6 }}
+      style={receiptStyles.row}
+      accessibilityRole="button"
+      accessibilityLabel={receipt.a11y}
+    >
+      {body}
+    </Pressable>
+  );
+}
+
+const receiptStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+});
+
+function ReceiptIcon({ status, tints = ON_BUBBLE }: { status: MessageDTO['status']; tints?: ReceiptTints }) {
+  if (status === 'SEEN') return <CheckCheck size={14} color={tints.seen} />;
+  if (status === 'DELIVERED') return <CheckCheck size={14} color={tints.sent} />;
+  if (status === 'SENT') return <Check size={14} color={tints.sent} />;
+  return <Clock size={12} color={tints.sending} />;
 }
 
 const locationStyles = StyleSheet.create({
@@ -285,6 +393,7 @@ const mediaStyles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   visualTile: { width: 132, height: 132, borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(0,0,0,0.08)' },
   visualImage: { width: '100%', height: '100%' },
+  tileDownload: { position: 'absolute', right: 6, bottom: 6 },
   placeholder: { alignItems: 'center', justifyContent: 'center' },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minWidth: 180 },
   fileIconWrap: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
@@ -318,6 +427,20 @@ function createStyles(colors: ThemeColors) {
       borderWidth: 1,
       borderColor: colors.border,
       borderBottomLeftRadius: 4,
+    },
+    // Emoji-only message: no bubble. The emoji sits on the chat background, aligned by who sent it, with the time
+    // and ticks in a small chip underneath so they stay readable in every theme.
+    emojiWrap: { maxWidth: 320, paddingHorizontal: 4, paddingVertical: 2, gap: 2 },
+    emojiMine: { alignItems: 'flex-end' },
+    emojiTheirs: { alignItems: 'flex-start' },
+    emojiMeta: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 10,
+      backgroundColor: colors.surface2,
     },
     sender: { fontSize: 12, fontWeight: '700', color: colors.accent, marginBottom: 2 },
     linkMine: { color: '#ffffff', textDecorationLine: 'underline', fontWeight: '600' },

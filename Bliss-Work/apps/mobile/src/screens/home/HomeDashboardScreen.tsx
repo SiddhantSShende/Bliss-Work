@@ -2,17 +2,17 @@ import { useCallback, useMemo, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, Pressable, RefreshControl } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
-import { Bell, Mail, Video, MessageCircle, Building2, ChevronDown, ChevronRight, CheckSquare } from 'lucide-react-native';
+import { Mail, Video, MessageCircle, ChevronRight, CheckSquare } from 'lucide-react-native';
 import type { UserDTO } from '@taskboard/shared';
 import { displayNameOf } from '@taskboard/app/lib/userLabel';
 import { useSession } from '@taskboard/app/store/session';
-import { Logo } from '../../components/Logo';
 import { GlassSurface } from '../../components/glass/GlassSurface';
-import { Badge } from '../../components/Badge';
 import { ErrorState, LoadingState } from '../../components/QueryState';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import { useMyOrgs } from '../../hooks/useMyOrgs';
+import { useResetOnTabLeave } from '../../hooks/useResetOnTabLeave';
 import { useConversations } from '../../hooks/useConversations';
+import { useChannels } from '../../hooks/useChannels';
 import { useNotifications } from '../../hooks/useNotifications';
 import { useMailInbox } from '../../hooks/useMailInbox';
 import { useMeetings } from '../../hooks/useMeetings';
@@ -26,20 +26,17 @@ import { EmptyState } from '../../components/EmptyState';
 import { RecentTaskCard, RECENT_TASK_CARD_HEIGHT } from './RecentTaskCard';
 import { sameDay } from '../../lib/meetings';
 import { isOutgoing } from '@taskboard/app/lib/mailView';
-import { recentTasks, RECENT_TASKS_LIMIT } from '../../lib/recentTasks';
+import { recentTasks } from '../../lib/recentTasks';
+import { countText, greeting, overviewDate } from '../../lib/homeFormat';
 import { spacing, type ThemeColors } from '../../constants/theme';
 import type { AppTabParamList } from '../../navigation/types';
 import { NotificationsSheet } from '../chats/NotificationsSheet';
 import { MemberPreviewSheet } from './MemberPreviewSheet';
+import { HomeHeader, OrgCard, OverviewCard, QuickActionsCard, type OverviewRow, type QuickAction } from './HomeSections';
 import { OrgSwitcherSheet } from '../../components/OrgSwitcherSheet';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 const MEMBER_PREVIEW_LIMIT = 8;
-
-function greeting(hour: number): string {
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-}
 
 /**
  * Home: a live snapshot of the signed-in user's workspace. Every figure comes
@@ -51,14 +48,22 @@ export function HomeDashboardScreen({ navigation }: any) {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => StyleSheet.create(createStyles(colors)), [colors]);
+  const barInset = useBarInset();
   const user = useSession((s) => s.user);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [orgSwitcherOpen, setOrgSwitcherOpen] = useState(false);
   const [previewMember, setPreviewMember] = useState<UserDTO | null>(null);
+  // Back on Home after visiting another tab: the plain dashboard, no sheet left open.
+  useResetOnTabLeave(() => {
+    setNotificationsOpen(false);
+    setOrgSwitcherOpen(false);
+    setPreviewMember(null);
+  });
   const { startDirectCall } = useCalls();
 
   const orgs = useMyOrgs();
   const conversations = useConversations();
+  const channels = useChannels();
   const notifications = useNotifications();
   const mail = useMailInbox();
   const { upcoming } = useMeetings();
@@ -83,7 +88,7 @@ export function HomeDashboardScreen({ navigation }: any) {
   // Recent Tasks: the latest tasks assigned to me (the same query the Tasks tab reads), at most 5.
   const latestTasks = useMemo(() => recentTasks(assigned.data), [assigned.data]);
 
-  const queries = [orgs, conversations, notifications, mail, upcoming, assigned];
+  const queries = [orgs, conversations, channels, notifications, mail, upcoming, assigned];
   const refreshing = queries.some((q) => q.isRefetching && !q.isLoading);
   const allFailed = queries.every((q) => q.isError);
   const refresh = useCallback(() => {
@@ -100,7 +105,8 @@ export function HomeDashboardScreen({ navigation }: any) {
     chats: () => tabs()?.navigate('Chats', { screen: 'ChatsList', params: { tab: 'chats' } }),
     tasks: () => tabs()?.navigate('Tasks', { screen: 'TasksList' }),
     task: (taskId: string) => tabs()?.navigate('Tasks', { screen: 'TaskDetail', params: { taskId } }),
-    compose: () => tabs()?.navigate('Chats', { screen: 'MailCompose' }),
+    // `initial: false` keeps the Chats list under a full-screen destination opened from another tab, so Back returns to it.
+    compose: () => tabs()?.navigate('Chats', { screen: 'MailCompose', initial: false }),
     schedule: () => tabs()?.navigate('Meetings', { screen: 'ScheduleMeeting' }),
     newChat: () => tabs()?.navigate('Chats', { screen: 'NewChat' }),
     assign: () => tabs()?.navigate('Tasks', { screen: 'AssignTask' }),
@@ -109,7 +115,7 @@ export function HomeDashboardScreen({ navigation }: any) {
   const { open: openDm } = useOpenDirectMessage((conversationId, peerId) => {
     const peer = members.find((m) => m.id === peerId);
     const peerName = peer ? displayNameOf({ peerDisplayName: peer.displayName, peerUsername: peer.username }) : '';
-    tabs()?.navigate('Chats', { screen: 'ChatConversation', params: { conversationId, peerId, peerName } });
+    tabs()?.navigate('Chats', { screen: 'ChatConversation', initial: false, params: { conversationId, peerId, peerName } });
   });
   const messageMember = (m: UserDTO) => {
     setPreviewMember(null);
@@ -122,68 +128,42 @@ export function HomeDashboardScreen({ navigation }: any) {
 
   const firstName = user?.displayName?.split(' ')[0] ?? '';
 
-  const overview = [
-    { key: 'mail', icon: Mail, value: unreadMails, label: 'Unread Mails', onPress: go.mail },
-    { key: 'meet', icon: Video, value: meetingsToday, label: 'Meetings Today', onPress: go.meetings },
-    { key: 'chat', icon: MessageCircle, value: unreadChats, label: 'Unread Chats', onPress: go.chats },
-    { key: 'task', icon: CheckSquare, value: pendingTasks, label: 'Pending Tasks', onPress: go.tasks },
+  // Counts come straight from the queries above; until one has loaded it reads "–", never a made-up zero.
+  const overviewRows: OverviewRow[] = [
+    { key: 'mail', icon: Mail, title: 'Unread Mails', subtitle: 'New emails in your inbox', count: countText(unreadMails, !!mail.data), spoken: `${unreadMails}`, onPress: go.mail },
+    { key: 'meet', icon: Video, title: 'Meetings Today', subtitle: 'Your scheduled meetings', count: countText(meetingsToday, !!upcoming.data), spoken: `${meetingsToday}`, onPress: go.meetings },
+    { key: 'chat', icon: MessageCircle, title: 'Unread Chats', subtitle: 'Messages across channels', count: countText(unreadChats, !!conversations.data), spoken: `${unreadChats}`, onPress: go.chats },
+    { key: 'task', icon: CheckSquare, title: 'Pending Tasks', subtitle: 'Tasks that need your attention', count: countText(pendingTasks, !!assigned.data), spoken: `${pendingTasks}`, onPress: go.tasks },
   ];
-  const actions = [
+  const actions: QuickAction[] = [
     { key: 'mail', icon: Mail, label: 'Mail', onPress: go.compose },
     { key: 'meeting', icon: Video, label: 'Meeting', onPress: go.schedule },
     { key: 'chat', icon: MessageCircle, label: 'Chat', onPress: go.newChat },
     { key: 'task', icon: CheckSquare, label: 'Task', onPress: go.assign },
   ];
 
-  const overviewRows = [overview.slice(0, 2), overview.slice(2, 4)];
   const tasksLoading = assigned.isLoading;
   const tasksFailed = assigned.isError && !assigned.data;
 
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg }]}
+        contentContainerStyle={padForBar([styles.content, { paddingTop: insets.top + spacing.lg }], barInset)}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
       >
-        <View style={styles.header}>
-          <View style={styles.logoContainer}>
-            <Logo size={28} />
-            <Text style={styles.logoText}>BlissWork</Text>
-          </View>
-          <Pressable style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Notifications" onPress={() => setNotificationsOpen(true)} hitSlop={4}>
-            <Bell color={colors.fg} size={ICON} />
-            {notificationsUnread > 0 ? (
-              <View style={styles.bellBadge}>
-                <Badge count={notificationsUnread} />
-              </View>
-            ) : null}
-          </Pressable>
-        </View>
+        <HomeHeader unread={notificationsUnread} onBell={() => setNotificationsOpen(true)} />
 
         {allFailed ? (
           <ErrorState title="Unable to load your workspace" error={mail.error} onRetry={refresh} />
         ) : (
           <>
-            <GlassSurface style={styles.fullWidth}>
-              <Pressable
-                style={({ pressed }) => [styles.workspaceInner, pressed && styles.workspaceCardPressed]}
-                onPress={() => (canSwitchOrg ? setOrgSwitcherOpen(true) : go.org())}
-                accessibilityRole="button"
-                accessibilityLabel={canSwitchOrg ? 'Switch organization' : 'Workspace'}
-              >
-                <View style={styles.workspaceIcon}>
-                  <Building2 color={colors.icon} size={ICON} />
-                </View>
-                <View style={styles.workspaceInfo}>
-                  <Text style={styles.workspaceName} numberOfLines={1}>{orgName}</Text>
-                  <Text style={styles.workspaceSub} numberOfLines={1}>
-                    {orgs.data ? `${orgs.data.length} ${orgs.data.length === 1 ? 'organization' : 'organizations'}` : 'Loading...'}
-                  </Text>
-                </View>
-                {canSwitchOrg ? <ChevronDown color={colors.muted} size={18} /> : <ChevronRight color={colors.muted} size={18} />}
-              </Pressable>
-            </GlassSurface>
+            <OrgCard
+              name={orgName}
+              subtitle={orgs.data ? `${orgs.data.length} ${orgs.data.length === 1 ? 'organization' : 'organizations'}` : 'Loading...'}
+              canSwitch={canSwitchOrg}
+              onPress={() => (canSwitchOrg ? setOrgSwitcherOpen(true) : go.org())}
+            />
 
             <OrgSwitcherSheet visible={orgSwitcherOpen} onClose={() => setOrgSwitcherOpen(false)} />
 
@@ -195,41 +175,9 @@ export function HomeDashboardScreen({ navigation }: any) {
               <Text style={styles.greetingSub}>Here's what's happening today</Text>
             </View>
 
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Today's Overview</Text>
-              </View>
-              {/* Two equal columns that fill the page width exactly, whatever the phone's width. */}
-              {overviewRows.map((row, r) => (
-                <View key={r} style={styles.gridRow}>
-                  {row.map(({ key, icon: Icon, value, label, onPress }) => (
-                    <GlassSurface key={key} style={styles.gridCell}>
-                      <Pressable style={styles.overviewInner} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label}: ${value}`}>
-                        <Icon color={colors.icon} size={ICON} />
-                        <Text style={styles.overviewNumber}>{String(value).padStart(2, '0')}</Text>
-                        <Text style={styles.overviewLabel} numberOfLines={1}>{label}</Text>
-                      </Pressable>
-                    </GlassSurface>
-                  ))}
-                </View>
-              ))}
-            </View>
+            <OverviewCard date={overviewDate(now)} rows={overviewRows} />
 
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Quick Actions</Text>
-              </View>
-              <View style={styles.gridRow}>
-                {actions.map(({ key, icon: Icon, label, onPress }) => (
-                  <GlassSurface key={key} blur={false} style={styles.gridCell}>
-                    <Pressable style={styles.actionInner} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
-                      <Icon color={colors.icon} size={ICON} />
-                      <Text style={styles.actionText} numberOfLines={1}>{label}</Text>
-                    </Pressable>
-                  </GlassSurface>
-                ))}
-              </View>
-            </View>
+            <QuickActionsCard actions={actions} />
 
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
@@ -312,9 +260,6 @@ export function HomeDashboardScreen({ navigation }: any) {
   );
 }
 
-/** Size of every icon on this screen, and the touch target the bell sits in. */
-const ICON = 22;
-const TOUCH = 44;
 /** One rhythm for the whole page: the gap between sections, and between a section's title and its content. */
 const SECTION_GAP = spacing.xl;
 const ITEM_GAP = spacing.md;
@@ -325,34 +270,13 @@ function createStyles(colors: ThemeColors) {
     // One left/right boundary for everything: the page padding. Every block below is full width inside it.
     content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xl, gap: SECTION_GAP },
     fullWidth: { alignSelf: 'stretch' },
-    header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: TOUCH },
-    logoContainer: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    logoText: { fontSize: 20, fontWeight: '700', color: colors.fg },
-    // The bell sits in a 44dp target; pulled out by the icon's inset so the ICON (not its invisible
-    // target) lines up with the cards' right edge.
-    iconButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', marginRight: -(TOUCH - ICON) / 2 },
-    bellBadge: { position: 'absolute', top: 4, right: 2 },
-    workspaceInner: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.lg },
-    workspaceIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.accentSoft, justifyContent: 'center', alignItems: 'center' },
-    workspaceInfo: { flex: 1, minWidth: 0 },
-    workspaceName: { color: colors.fg, fontSize: 16, fontWeight: '600' },
-    workspaceSub: { marginTop: 2, color: colors.muted, fontSize: 13 },
-    workspaceCardPressed: { opacity: 0.85 },
     greetingSection: { gap: 4 },
-    greetingTitle: { color: colors.fg, fontSize: 24, fontWeight: '700' },
-    greetingSub: { color: colors.muted, fontSize: 14 },
+    greetingTitle: { color: colors.fg, fontSize: 30, fontWeight: '800', letterSpacing: -0.3 },
+    greetingSub: { color: colors.muted, fontSize: 18 },
     section: { gap: ITEM_GAP },
     sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 24 },
     sectionTitle: { color: colors.fg, fontSize: 18, fontWeight: '700' },
     viewAll: { color: colors.accent, fontSize: 14, fontWeight: '600' },
-    // Rows of equal-width cells that exactly fill the page width (flex, not a percentage + gap that leaves a ragged right edge).
-    gridRow: { flexDirection: 'row', gap: ITEM_GAP },
-    gridCell: { flex: 1, minWidth: 0 },
-    overviewInner: { padding: spacing.lg, minHeight: 116 },
-    overviewNumber: { color: colors.fg, fontSize: 24, fontWeight: '700', marginTop: spacing.md },
-    overviewLabel: { color: colors.muted, fontSize: 13, marginTop: 2 },
-    actionInner: { alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingVertical: spacing.lg, paddingHorizontal: spacing.xs },
-    actionText: { color: colors.fg, fontSize: 13, fontWeight: '600' },
     // Same height whether it holds a spinner, an error or the empty message, so the page does not jump when tasks arrive.
     taskPlaceholder: { minHeight: RECENT_TASK_CARD_HEIGHT, justifyContent: 'center' },
     listCard: { padding: spacing.md },

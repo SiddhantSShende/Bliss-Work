@@ -23,6 +23,7 @@ import { useAppTheme } from '../../theme/ThemeProvider';
 import { mix } from '../../meetings/mix';
 import { STATUS_TEXT, isOpen, participantsLabel, shortMeetingId, whenLabel } from '../../meetings/detailFormat';
 import type { MeetingsStackParamList } from '../../navigation/types';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MeetingsStackParamList, 'MeetingDetail'>;
 
@@ -41,6 +42,7 @@ export function MeetingDetailScreen({ route, navigation }: Props) {
   const { callId } = route.params;
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const insets = useSafeAreaInsets();
   const { api, config } = useRuntime();
   const { joinMeeting } = useCalls();
@@ -129,7 +131,7 @@ export function MeetingDetailScreen({ route, navigation }: Props) {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+          contentContainerStyle={{ paddingBottom: (barInset > 0 ? barInset : insets.bottom) + 32 }}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} tintColor={colors.accent} progressViewOffset={insets.top + 40} />}
           showsVerticalScrollIndicator={false}
         >

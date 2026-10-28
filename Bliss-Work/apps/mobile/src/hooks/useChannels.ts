@@ -4,6 +4,7 @@ import { v4 as uuid } from 'uuid';
 import type { ChannelMessageDTO, ChannelRole, ReactionDTO } from '@taskboard/shared';
 import { useRuntime } from '@taskboard/app/lib/runtime';
 import { useSession } from '@taskboard/app/store/session';
+import { isHiddenChannelNotice } from '../lib/channelShared';
 import { qk } from './queryKeys';
 
 /** Group channels the caller belongs to — Home's "Channels" card, and the
@@ -20,9 +21,22 @@ export function useChannels() {
  *  "My Channels"). One page is enough for the mobile browse list; a person
  *  looking for a specific channel narrows with the search field instead of
  *  paging. */
-export function useOpenChannels() {
+/** Page size of the Browse directory (the server clamps to 200 and defaults to 50). */
+export const BROWSE_PAGE = 50;
+
+/**
+ * The Browse tab: open channels in the org the caller has NOT joined, one server page at a time.
+ * The server returns fewer rows than asked for only at the end of the directory, which is how the
+ * next page is known to exist (see ApiClient.openChannels).
+ */
+export function useBrowseChannels() {
   const { api } = useRuntime();
-  return useQuery({ queryKey: qk.openChannels, queryFn: () => api.openChannels({ limit: 100 }) });
+  return useInfiniteQuery({
+    queryKey: qk.openChannelsBrowse,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.openChannels({ limit: BROWSE_PAGE, offset: pageParam }),
+    getNextPageParam: (last, all) => (last.length < BROWSE_PAGE ? undefined : all.reduce((n, page) => n + page.length, 0)),
+  });
 }
 
 export function useChannelMessages(channelId: string | undefined) {
@@ -36,7 +50,7 @@ export function useChannelMessages(channelId: string | undefined) {
       lastPage.length > 0 ? lastPage[0]!.seq : undefined,
     enabled: Boolean(channelId),
   });
-  const messages = query.data ? [...query.data.pages].reverse().flatMap((p) => p) : [];
+  const messages = query.data ? [...query.data.pages].reverse().flatMap((p) => p).filter((m) => !isHiddenChannelNotice(m)) : [];
   return { ...query, messages };
 }
 
@@ -139,7 +153,11 @@ export function useJoinChannel() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (channelId: string) => api.joinChannel(channelId),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.channels });
+      // A channel you just joined leaves the Browse directory.
+      void qc.invalidateQueries({ queryKey: qk.openChannels });
+    },
   });
 }
 

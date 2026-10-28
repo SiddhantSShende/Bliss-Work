@@ -21,8 +21,10 @@ import (
 // still runs and still returns rows.
 func TestChannelReceiptsAuthorizeBeforeTheyRun(t *testing.T) {
 	required := map[string]string{
-		"MarkChannelRead":     "requireChannelMember",
-		"ChannelReadReceipts": "requireChannelMember",
+		"MarkChannelRead":      "requireChannelMember",
+		"ChannelReadReceipts":  "requireChannelMember",
+		"ChannelSeenCounts":    "requireChannelMember",
+		"ChannelMessageSeenBy": "requireChannelMember",
 	}
 
 	const name = "channels_receipts.go"

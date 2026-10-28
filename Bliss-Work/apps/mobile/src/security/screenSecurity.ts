@@ -26,7 +26,13 @@ import { useSyncExternalStore } from 'react';
  *
  * Desktop protects unconditionally and there is no server-side toggle for it
  * (see packages/app/src/features/ScreenshotNotice.tsx), so neither is there one
- * here. iOS exposes no equivalent switch, so everything is a no-op there.
+ * here.
+ *
+ * iOS (ios/BlissWorkMobile/ScreenSecurityModule.m) is DETECTION ONLY: the OS has
+ * no public switch that blocks screenshots/recording of an app's window, so
+ * `setProtected` does nothing there and a screenshot still succeeds. iOS does
+ * post a notification right after one is taken, which drives the same
+ * `onAttempt` report into the open chat/channel.
  */
 export type SecureThread =
   | { kind: 'chat'; conversationId: string; peerId: string }
@@ -38,7 +44,7 @@ interface NativeScreenSecurity {
 }
 
 const native: NativeScreenSecurity | undefined =
-  Platform.OS === 'android' ? (NativeModules.ScreenSecurity as NativeScreenSecurity | undefined) : undefined;
+  Platform.OS === 'android' || Platform.OS === 'ios' ? (NativeModules.ScreenSecurity as NativeScreenSecurity | undefined) : undefined;
 const emitter = native ? new NativeEventEmitter(NativeModules.ScreenSecurity) : undefined;
 
 let active: SecureThread | null = null;
@@ -75,7 +81,7 @@ export const screenSecurity = {
       /* module missing (older binary): nothing to protect with */
     }
   },
-  /** Android 14+ only; earlier versions still block, but cannot report attempts. */
+  /** Android 14+ only (earlier versions still block, but cannot report attempts); always true on iOS, which reports but cannot block. */
   isDetectionSupported: async (): Promise<boolean> => (native ? await native.isDetectionSupported().catch(() => false) : false),
   onAttempt: (cb: () => void): (() => void) => {
     if (!emitter) return () => {};

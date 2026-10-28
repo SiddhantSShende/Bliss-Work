@@ -17,7 +17,8 @@ export type AuthStackParamList = {
 export type ChatsStackParamList = {
   /** `tab` preselects the Chats / Channels / Mail segment (e.g. Home's Unread Mails tile). */
   ChatsList: { tab?: 'chats' | 'channels' | 'mail' } | undefined;
-  ChatConversation: { conversationId: string; peerId: string; peerName: string };
+  /** `focusMessageId` scrolls to (and briefly highlights) one message — e.g. tapped in Star History. */
+  ChatConversation: { conversationId: string; peerId: string; peerName: string; focusMessageId?: string };
   NewChat: undefined;
   MailDetail: { mailId: string };
   /** New mail / reply / forward, or (with `draftId`) resuming a draft. */
@@ -28,7 +29,8 @@ export type ChatsStackParamList = {
    *  instead of building a second near-identical picker. */
   CreateChannel: { addToChannelId?: string; addToChannelName?: string } | undefined;
   ChannelDetail: { channelId: string; channelName: string };
-  ChannelConversation: { channelId: string; channelName: string };
+  /** `focusMessageId` scrolls to (and briefly highlights) one message — e.g. tapped in Channel Info → Starred Messages. */
+  ChannelConversation: { channelId: string; channelName: string; focusMessageId?: string };
   ChannelMembers: { channelId: string; channelName: string };
   ChannelFiles: { channelId: string; channelName: string };
   ChannelSettings: { channelId: string; channelName: string };
@@ -36,8 +38,11 @@ export type ChatsStackParamList = {
 
 export type TasksStackParamList = {
   TasksList: undefined;
-  TaskDetail: { taskId: string };
+  /** `view: 'sent'` opens a task I created but am not assigned to (the creator's view, read from the
+   *  loaded list — there is no per-task endpoint for a creator); without it, the assignee's own view. */
+  TaskDetail: { taskId: string; view?: 'sent' };
   AssignTask: undefined;
+  TasksCalendar: undefined;
 };
 
 export type MeetingsStackParamList = {
@@ -62,6 +67,8 @@ export type MoreStackParamList = {
   Account: undefined;
   /** "My Profile": the actual edit form (name, photo). */
   Profile: undefined;
+  /** Every message the user has starred, across chats and channels. */
+  StarHistory: undefined;
   /** "Privacy & Security": 2FA, active sessions, activity log. */
   Settings: undefined;
   MfaSettings: undefined;
@@ -79,7 +86,8 @@ export type MoreStackParamList = {
   Channels: undefined;
   CreateChannel: { addToChannelId?: string; addToChannelName?: string } | undefined;
   ChannelDetail: { channelId: string; channelName: string };
-  ChannelConversation: { channelId: string; channelName: string };
+  /** `focusMessageId` scrolls to (and briefly highlights) one message — e.g. tapped in Channel Info → Starred Messages. */
+  ChannelConversation: { channelId: string; channelName: string; focusMessageId?: string };
   ChannelMembers: { channelId: string; channelName: string };
   ChannelFiles: { channelId: string; channelName: string };
   ChannelSettings: { channelId: string; channelName: string };

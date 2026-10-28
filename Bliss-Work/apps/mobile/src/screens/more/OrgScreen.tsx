@@ -11,6 +11,7 @@ import { spacing, type ThemeColors } from '../../constants/theme';
 import type { MoreStackParamList } from '../../navigation/types';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import { ErrorState, LoadingState } from '../../components/QueryState';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'Org'>;
 
@@ -21,6 +22,7 @@ type Props = NativeStackScreenProps<MoreStackParamList, 'Org'>;
 export function OrgScreen({ navigation }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const insets = useSafeAreaInsets();
   const { api } = useRuntime();
   const { data: org, isLoading, isError, error, refetch } = useQuery({ queryKey: ['orgLifecycle'], queryFn: () => api.org() });
@@ -40,7 +42,7 @@ export function OrgScreen({ navigation }: Props) {
       ) : isError || !org ? (
         <ErrorState title="Unable to load the organization" error={error} onRetry={() => void refetch()} />
       ) : (
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView contentContainerStyle={padForBar(styles.content, barInset)}>
           <Card style={styles.card}>
             <View style={styles.iconWrap}>
               <Building2 size={22} color={colors.accent} />

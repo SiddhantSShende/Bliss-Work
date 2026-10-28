@@ -23,6 +23,12 @@ jest.mock('react-native', () => ({
 
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
 
+const mockMuted = new Set<string>();
+jest.mock('../../lib/mutedConversations', () => ({
+  whenMutedReady: () => Promise.resolve(),
+  isConversationMuted: (id: string) => mockMuted.has(id),
+}));
+
 import { initCallNotifications, showIncomingCallNotification } from '../notifications';
 
 describe('incoming-call notifications', () => {
@@ -56,5 +62,45 @@ describe('a failed setup is retried, not remembered', () => {
     const mod = require('../notifications') as typeof import('../notifications');
     await expect(mod.initCallNotifications()).rejects.toThrow('boom');
     await expect(mod.initCallNotifications()).resolves.toBeUndefined();
+  });
+});
+
+describe('foreground handler — server push while the app is open', () => {
+  type Behavior = { shouldShowBanner: boolean; shouldShowList: boolean; shouldPlaySound: boolean };
+  let handle: (n: unknown) => Promise<Behavior>;
+  const asPush = (kind: string) => ({ request: { content: { data: { type: 'push', kind } } } });
+
+  beforeAll(async () => {
+    await initCallNotifications();
+    handle = (mockSetHandler.mock.calls.at(-1)![0] as { handleNotification: typeof handle }).handleNotification;
+  });
+  const rn = require('react-native') as { AppState: { currentState: string } };
+  beforeEach(() => {
+    rn.AppState.currentState = 'active';
+  });
+
+  it('a chat/channel message push is NOT shown (the websocket path already announced it — no duplicate)', async () => {
+    for (const kind of ['DM_MESSAGE', 'CHANNEL_MESSAGE']) {
+      expect(await handle(asPush(kind))).toMatchObject({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false });
+    }
+  });
+
+  it('task, meeting and channel-add pushes ARE shown while the app is open (nothing else announces them)', async () => {
+    for (const kind of ['TASK_ASSIGNED', 'TASK_COMPLETED', 'MEETING_INVITATION', 'MEETING_SCHEDULED', 'CHANNEL_ADDED']) {
+      expect(await handle(asPush(kind))).toMatchObject({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true });
+    }
+  });
+
+  it('a channel rename push is shown while the app is open, unless that channel is muted on this device', async () => {
+    const rename = (channelId: string) => ({ request: { content: { data: { type: 'push', kind: 'CHANNEL_RENAMED', channelId } } } });
+    expect(await handle(rename('ch-1'))).toMatchObject({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true });
+    mockMuted.add('ch-2');
+    expect(await handle(rename('ch-2'))).toMatchObject({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false });
+    mockMuted.clear();
+  });
+
+  it('the app\'s own local message/task notifications keep their existing behaviour', async () => {
+    expect(await handle({ request: { content: { data: { type: 'message' } } } })).toMatchObject({ shouldShowBanner: true });
+    expect(await handle({ request: { content: { data: { type: 'task' } } } })).toMatchObject({ shouldShowBanner: true });
   });
 });

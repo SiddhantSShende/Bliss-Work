@@ -52,8 +52,16 @@ export interface CallSnapshot {
   speakerOn: boolean;
   /** What the peer's own controls say (from the call's data channel). */
   peerCamOn: boolean;
-  /** The peer is sharing their screen (web/desktop can; mobile only views it). */
+  /** The peer is sharing their screen. */
   peerSharing: boolean;
+  /**
+   * Video FRAMES are actually arriving from the peer. The peer's `cam` flag says what they intend; this says what
+   * the network is delivering (the native stack reports a remote video track as muted once frames stop). It is what
+   * keeps a camera that went off — or a lost state message — from leaving the last frame on screen as if it were live.
+   */
+  peerVideoFlowing: boolean;
+  /** THIS device is sharing its screen (Android MediaProjection). */
+  sharing: boolean;
   connectedAt?: number;
   /** The persistent call row behind this 1:1 ring. Add member needs it (the
    *  ring's own id is known only to the two ends); the caller mints it a moment
@@ -71,6 +79,13 @@ export type PeerMessage =
   | { t: 'record'; callId: string }
   | { t: 'room'; callId: string };
 
+/** The caller's own camera, opened while the call rings so they can see themselves. Whoever holds it must adopt it into a session or release it. */
+export interface CameraPreview {
+  stream: StreamHandle;
+  /** Stop the camera (nobody adopted it). */
+  release(): void;
+}
+
 export interface SessionOpts {
   callId: string;
   peerId: string;
@@ -82,6 +97,12 @@ export interface SessionOpts {
   onConnectionState: (state: string) => void;
   onPeerMessage: (m: PeerMessage) => void;
   onMetaOpen: () => void;
+  /** The peer's video frames started (true) or stopped (false) arriving. Absent in tests that do not model it. */
+  onRemoteVideoFlow?: (flowing: boolean) => void;
+  /** A camera opened while the call was still ringing; the session adopts it instead of opening the camera again. */
+  preview?: CameraPreview;
+  /** The share ended without us asking (Android's "stop sharing", the capture was killed). */
+  onShareEnded?: () => void;
   onClosed: (reason: string) => void;
 }
 
@@ -99,8 +120,28 @@ export interface SessionLike {
   /** True while the front camera is live (drives the preview's mirroring). */
   readonly frontFacing?: boolean;
   readonly camEpoch?: number;
+  /** Put this device's screen into the video slot. Resolves false if the session ended first;
+   *  rejects if the user refuses the capture prompt. Absent where the platform cannot capture. */
+  startShare?(): Promise<boolean>;
+  /** Stop sharing and give the video slot back to the camera (if it was on). */
+  stopShare?(): Promise<void>;
   send(m: PeerMessage): void;
   close(reason?: string): void;
+}
+
+/** Why the readiness check refused, for the person who tried to add someone (it is about THEM and the call, not the invitee). */
+function readyFailure(status: number | undefined): string {
+  switch (status) {
+    case 403:
+      return "You can't add people to this call";
+    case 404:
+      return 'This call no longer exists';
+    case 409:
+    case 410:
+      return 'This call has already ended';
+    default:
+      return 'Group calls are not available right now';
+  }
 }
 
 export interface CallApiLike {
@@ -109,8 +150,12 @@ export interface CallApiLike {
   endCall(callId: string): Promise<unknown>;
   leaveCall(callId: string): Promise<unknown>;
   sendMessage(recipientId: string, body: string, clientMsgId?: string, kind?: 'call_missed'): Promise<unknown>;
-  /** Prove the SFU room is reachable before anybody is added (web does the same). */
-  callToken(callId: string): Promise<unknown>;
+  /**
+   * Prove the SFU room is reachable and that we may be in it, before anybody is added — WITHOUT taking the
+   * room seat. POST /calls/:id/token in its default JOIN mode would claim this user's one active session in
+   * the call, and the room join that follows the hand-over would then be refused as "already joined".
+   */
+  checkCallReady(callId: string): Promise<unknown>;
   /** POST /calls/:id/participants — the server rings the newcomer. */
   addCallParticipant(callId: string, userId: string): Promise<unknown>;
 }
@@ -130,6 +175,13 @@ export interface CallDeps {
   ensureCamera?: () => Promise<boolean>;
   /** The camera was permitted but would not start. */
   cameraFailed?: () => void;
+  /** Open the camera before the other side answers (a caller of a video call sees themselves while it rings). */
+  openPreview?: () => Promise<CameraPreview | undefined>;
+  /** Screen sharing failed for a reason other than the user saying no. */
+  screenShareFailed?: (reason: string) => void;
+  /** `sharing` flipped — lets the shell lift/restore the app's screenshot protection around a
+   *  live share (the protection would otherwise capture as a black screen). */
+  onScreenShareChanged?: (sharing: boolean) => void;
   cachedName?: (userId: string) => string | undefined;
   resolveName?: (userId: string) => Promise<string | undefined>;
   /** Route audio to the loudspeaker or the earpiece. */
@@ -172,6 +224,8 @@ const IDLE: CallSnapshot = {
   speakerOn: false,
   peerCamOn: false,
   peerSharing: false,
+  peerVideoFlowing: true,
+  sharing: false,
   connectedAt: undefined,
   recordId: undefined,
   reason: undefined,
@@ -214,12 +268,15 @@ export class CallController {
 
   private set(patch: Partial<CallSnapshot> | ((s: CallSnapshot) => Partial<CallSnapshot>)) {
     const p = typeof patch === 'function' ? patch(this.snap) : patch;
+    if (p.sharing !== undefined && p.sharing !== this.snap.sharing) this.d.onScreenShareChanged?.(p.sharing);
     this.snap = { ...this.snap, ...p };
     for (const l of this.listeners) l();
   }
 
   /** Start a fresh call state: nothing from the previous one may survive. */
   private replace(next: CallSnapshot) {
+    // A call can reset straight to IDLE while a share was live: protection must come back.
+    if (next.sharing !== this.snap.sharing) this.d.onScreenShareChanged?.(next.sharing);
     this.snap = next;
     for (const l of this.listeners) l();
   }
@@ -298,6 +355,7 @@ export class CallController {
     // already reported by accept().
     const wasIncoming = this.snap.phase === 'incoming' ? this.incoming : null;
     this.incoming = null;
+    this.releasePreview();
     const record = this.record;
     this.record = undefined;
     if (record) this.closeRecord(record, false);
@@ -324,9 +382,13 @@ export class CallController {
       media,
       iceConfig,
       sendFrame: (f) => this.d.rtc.sendFrame(f),
+      preview: this.takePreview(),
       onRemoteStream: (stream) => {
         // A closed session can still emit; only the live one may touch state.
         if (this.session === sessionRef.current) this.set({ remoteStream: stream });
+      },
+      onRemoteVideoFlow: (flowing) => {
+        if (this.session === sessionRef.current) this.set({ peerVideoFlowing: flowing });
       },
       onConnected: () => {
         if (this.session !== sessionRef.current) return;
@@ -375,6 +437,10 @@ export class CallController {
       },
       onMetaOpen: () => {
         if (this.record) sessionRef.current?.send({ t: 'record', callId: this.record });
+      },
+      onShareEnded: () => {
+        if (this.session !== sessionRef.current || !this.snap.sharing) return;
+        this.set({ sharing: false });
       },
       onClosed: (reason) => {
         if (this.session !== sessionRef.current) return;
@@ -427,12 +493,50 @@ export class CallController {
     this.log('call.invite', { callId, media });
     this.d.rtc.sendFrame({ type: 'call.invite', toUserId: peerId, callId, media });
     void this.backWithRecord(peerId, media, callId);
+    if (media === 'video') this.previewPending = this.startPreview(callId);
     this.clearRing();
     this.ringTimer = setTimeout(() => {
       this.d.rtc.sendFrame({ type: 'call.cancel', toUserId: peerId, callId });
       this.recordMissed(peerId, media);
       this.finish('ended', 'No answer');
     }, this.d.ringMs ?? 30_000);
+  }
+
+  // ── the caller's own camera while it rings ──────────────────────────────
+  private preview: CameraPreview | undefined;
+  private previewPending: Promise<void> | undefined;
+
+  private async startPreview(callId: string): Promise<void> {
+    if (!this.d.openPreview) return;
+    let p: CameraPreview | undefined;
+    try {
+      p = await this.d.openPreview();
+    } catch {
+      return; // the session reports a real camera failure itself when it opens the camera
+    }
+    if (!p) return;
+    // The call may have ended, or a session may already have opened the camera itself, meanwhile. Being answered
+    // while the camera was still opening is fine: the answer waits for this (see call.accept) and adopts it.
+    const waiting = this.snap.phase === 'outgoing' || this.snap.phase === 'connecting';
+    if (this.snap.callId !== callId || !waiting || this.session) {
+      p.release();
+      return;
+    }
+    this.preview = p;
+    this.set({ localStream: p.stream, camOn: true });
+  }
+
+  /** Hands the early camera to a session (which then owns it), or nothing. */
+  private takePreview(): CameraPreview | undefined {
+    const p = this.preview;
+    this.preview = undefined;
+    return p;
+  }
+
+  private releasePreview(): void {
+    const p = this.takePreview();
+    this.previewPending = undefined;
+    p?.release();
   }
 
   /** Persistent call row behind the ring, so the call shows up in Meetings and
@@ -528,9 +632,15 @@ export class CallController {
       return fail(record ? 'The call is not connected yet' : "This call can't have people added yet");
     }
     try {
-      await this.d.api.callToken(record);
-    } catch {
-      return fail('Group calls are not available right now');
+      await this.d.api.checkCallReady(record);
+    } catch (e) {
+      const status = (e as { status?: number } | null)?.status;
+      // A server that does not know the readiness check yet (400 "invalid join mode") cannot tell us anything: go
+      // on, and let adding the people (which the server authorizes itself) and the room join decide. Any other
+      // refusal names its real cause; everything else is "the room is not reachable".
+      if (status !== 400) {
+        return fail(readyFailure(status));
+      }
     }
     const { added, failed } = await addPeopleSequentially(people, (id) => this.d.api.addCallParticipant(record, id), onProgress);
     if (added.length === 0) return { added, failed, movedToRoom: false };
@@ -600,6 +710,39 @@ export class CallController {
       if (turningOn) this.d.cameraFailed?.();
     } finally {
       this.camBusy = false;
+    }
+  }
+
+  /** The platform + this session can capture the screen (Android). */
+  get canShareScreen(): boolean {
+    return typeof this.session?.startShare === 'function';
+  }
+
+  private shareBusy = false;
+
+  /** Start or stop sharing THIS device's screen into the 1:1 call. The peer sees it in the same
+   *  video slot the camera uses (exactly how the desktop does it), flagged by the `sharing` state
+   *  message. The button follows the real outcome, not the tap. */
+  async toggleScreenShare(): Promise<void> {
+    const session = this.session;
+    if (!session?.startShare || !session.stopShare || this.shareBusy || this.snap.phase !== 'connected') return;
+    this.shareBusy = true;
+    try {
+      if (this.snap.sharing) {
+        await session.stopShare();
+        if (this.session === session) this.set({ sharing: false });
+      } else {
+        const on = await session.startShare();
+        if (this.session === session) this.set({ sharing: on });
+      }
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      this.log('screenshare.failed', { error: reason });
+      // The user declining the system prompt is not an error worth an alert.
+      if (!/denied|cancel|declin|NotAllowed|AbortError/i.test(reason)) this.d.screenShareFailed?.(reason);
+      if (this.session === session) this.set({ sharing: false });
+    } finally {
+      this.shareBusy = false;
     }
   }
 
@@ -675,6 +818,8 @@ export class CallController {
         this.set({ phase: 'connecting' });
         this.armConnectTimeout();
         const cfg = await this.iceConfig();
+        // One camera open at a time: let an early preview finish opening so the session can adopt it.
+        await this.previewPending;
         if (this.snap.callId !== f.callId) return;
         const s = this.newSession(f.callId, f.fromUserId, cur.media ?? 'audio', cfg);
         try {

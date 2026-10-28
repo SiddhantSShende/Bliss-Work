@@ -11,6 +11,7 @@ import { spacing, type ThemeColors } from '../../constants/theme';
 import { isPast, sortByStart } from '../../lib/meetings';
 import type { MeetingsStackParamList } from '../../navigation/types';
 import { useThemeColors } from '../../theme/ThemeProvider';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MeetingsStackParamList, 'MeetingsAll'>;
 
@@ -21,6 +22,7 @@ export function MeetingsAllScreen({ route, navigation }: Props) {
   const { kind } = route.params;
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const insets = useSafeAreaInsets();
   const join = useJoinMeeting();
   const { upcoming } = useMeetings();
@@ -61,7 +63,7 @@ export function MeetingsAllScreen({ route, navigation }: Props) {
           <FlatList
             data={data}
             keyExtractor={(c) => c.id}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={padForBar(styles.list, barInset)}
             refreshing={query.isRefetching && !history.isFetchingNextPage}
             onRefresh={() => void query.refetch()}
             ItemSeparatorComponent={Gap}

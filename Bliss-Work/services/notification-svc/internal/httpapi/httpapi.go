@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -22,6 +23,7 @@ import (
 	"github.com/task-board/notification-svc/internal/auth"
 	"github.com/task-board/notification-svc/internal/events"
 	"github.com/task-board/notification-svc/internal/outbox"
+	"github.com/task-board/notification-svc/internal/push"
 )
 
 // HeaderRequestID is the case-insensitive request-id header all services emit.
@@ -39,11 +41,18 @@ type Server struct {
 	verifier  *auth.Verifier
 	log       *slog.Logger
 	webOrigin string
+	devices   *push.Store
+	// pushEnabled: this deployment can actually send FCM messages (a service account is configured).
+	pushEnabled atomic.Bool
 }
+
+// SetPushEnabled records whether this deployment can send FCM pushes. Registration reports it to the
+// app, which must only stand down its own background notifications when a push can really arrive.
+func (s *Server) SetPushEnabled(v bool) { s.pushEnabled.Store(v) }
 
 // New constructs a Server.
 func New(pool *pgxpool.Pool, verifier *auth.Verifier, webOrigin string, log *slog.Logger) *Server {
-	return &Server{pool: pool, verifier: verifier, webOrigin: webOrigin, log: log}
+	return &Server{pool: pool, verifier: verifier, webOrigin: webOrigin, log: log, devices: push.NewStore(pool)}
 }
 
 // Router builds the chi router with all routes.
@@ -74,6 +83,11 @@ func (s *Server) Router() http.Handler {
 		r.Get("/notifications/unread-count", s.handleUnreadCount)
 		r.Post("/notifications/read-all", s.handleReadAll)
 		r.Post("/notifications/{id}/read", s.handleRead)
+		// Mobile push: the phone registers its FCM token here (and removes it on
+		// sign-out). Delivery itself happens in the consumer after a notification
+		// commits — see internal/push.
+		r.Post("/devices", s.handleRegisterDevice)
+		r.Delete("/devices", s.handleUnregisterDevice)
 	})
 
 	return r

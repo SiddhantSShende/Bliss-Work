@@ -7,6 +7,11 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
  * done by the existing call controllers. Absent on iOS and in any build that
  * predates the module, in which case `native` is undefined and callers fall
  * back to the expo-notifications ring.
+ *
+ * iOS (ios/BlissWorkMobile/IncomingCallModule.m) implements ONLY the foreground
+ * ring (`startRingtone`/`stopRingtone`); there is no CallKit/full-screen
+ * counterpart, so every other method below is Android-only and `show` reports
+ * "not handled" on iOS, which keeps the expo-notifications ring for background.
  */
 export type NativeCallAction = 'accept' | 'decline' | 'open';
 export interface NativeCallActionEvent {
@@ -26,8 +31,12 @@ interface NativeIncomingCall {
   stopRingtone(): void;
 }
 
-const native: NativeIncomingCall | undefined =
-  Platform.OS === 'android' ? (NativeModules?.IncomingCall as NativeIncomingCall | undefined) : undefined;
+const nativeModule: NativeIncomingCall | undefined =
+  Platform.OS === 'android' || Platform.OS === 'ios' ? (NativeModules?.IncomingCall as NativeIncomingCall | undefined) : undefined;
+/** Ring-only surface: present on both platforms. */
+const ringer = nativeModule;
+/** The full call-style notification / lock-screen surface: Android only. */
+const native: NativeIncomingCall | undefined = Platform.OS === 'android' ? nativeModule : undefined;
 const emitter = native ? new NativeEventEmitter(NativeModules.IncomingCall) : undefined;
 
 export const hasNativeIncomingCall = !!native;
@@ -49,18 +58,18 @@ export function releaseLockScreen(): void {
 
 /** Foreground ring only: `show()`'s own sound is the notification's — which JS
  *  deliberately never posts while the app is active — so this is the ONLY
- *  ring while BlissWork is in the foreground. No-op (false) on iOS / a build
- *  without the native module; callers then have nothing to fall back to for
- *  the foreground case (see notifications.ts). */
+ *  ring while BlissWork is in the foreground. No-op (false) in a build without
+ *  the native module; callers then have nothing to fall back to for the
+ *  foreground case (see notifications.ts). */
 export function startNativeRingtone(): boolean {
-  if (!native) return false;
-  native.startRingtone();
+  if (!ringer) return false;
+  ringer.startRingtone();
   return true;
 }
 
 /** Always safe to call, ringing or not. */
 export function stopNativeRingtone(): void {
-  native?.stopRingtone();
+  ringer?.stopRingtone();
 }
 
 export function canUseFullScreenIntent(): Promise<boolean> {

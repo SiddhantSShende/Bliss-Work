@@ -21,7 +21,9 @@
       "@taskboard/app/lib/mailView": ["../../packages/app/src/lib/mailView.ts"],
       "@taskboard/app/lib/mailActions": ["../../packages/app/src/lib/mailActions.ts"],
       "@taskboard/app/lib/dateRange": ["../../packages/app/src/lib/dateRange.ts"],
-      "@taskboard/app/lib/relativeTime": ["../../packages/app/src/lib/relativeTime.ts"]
+      "@taskboard/app/lib/relativeTime": ["../../packages/app/src/lib/relativeTime.ts"],
+      "@taskboard/app/lib/taskDates": ["../../packages/app/src/lib/taskDates.ts"],
+      "@taskboard/app/lib/taskDeadline": ["../../packages/app/src/lib/taskDeadline.ts"]
     }
   },
   "include": ["**/*.ts", "**/*.tsx"],

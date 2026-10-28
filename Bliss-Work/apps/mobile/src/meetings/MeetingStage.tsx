@@ -87,7 +87,7 @@ export const Tile = memo(function Tile({ p, width, height, screen, pinned, onTap
       <View style={styles.label}>
         {p.micOn ? <Mic size={12} color="#ffffff" /> : <MicOff size={12} color="#f87171" />}
         <Text style={styles.labelText} numberOfLines={1}>
-          {screen ? `${p.isLocal ? 'Your' : `${p.name}'s`} screen` : p.isLocal ? `${p.name} (You)` : p.name}
+          {screen ? (p.isLocal ? 'Your screen' : `${p.name} is sharing their screen`) : p.isLocal ? `${p.name} (You)` : p.name}
         </Text>
         {p.handRaised && !screen ? (
           <Text style={styles.handEmoji} accessibilityLabel="hand raised">✋</Text>

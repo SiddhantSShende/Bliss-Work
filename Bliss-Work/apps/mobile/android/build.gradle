@@ -9,6 +9,11 @@ buildscript {
     classpath('com.android.tools.build:gradle')
     classpath('com.facebook.react:react-native-gradle-plugin')
     classpath('org.jetbrains.kotlin:kotlin-gradle-plugin')
+    // Firebase Cloud Messaging (push). Only wired in when app/google-services.json
+    // exists, so the project still builds without it (push is then simply off).
+    if (file('app/google-services.json').exists()) {
+      classpath('com.google.gms:google-services:4.4.2')
+    }
   }
 }
 

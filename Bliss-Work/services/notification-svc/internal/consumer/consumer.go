@@ -18,6 +18,7 @@ import (
 
 	"github.com/task-board/notification-svc/internal/events"
 	"github.com/task-board/notification-svc/internal/outbox"
+	"github.com/task-board/notification-svc/internal/push"
 	"github.com/task-board/notification-svc/internal/tracing"
 	"github.com/task-board/shared-kafkaauth"
 )
@@ -39,7 +40,23 @@ type Consumer struct {
 	// uncommitted — see runBatch's doc comment for why that must end this
 	// process rather than let the loop keep going on the same reader.
 	stop func()
+
+	// pusher, when set, is told about every notification this consumer creates —
+	// but only AFTER the batch that wrote them has committed (see runBatch).
+	pusher Pusher
+	// pending collects the current batch's new notifications. runBatch is the
+	// only goroutine that touches it, so it needs no lock.
+	pending []push.Notification
 }
+
+// Pusher delivers committed notifications to the recipients' phones. It must not
+// block: the consumer calls it inline.
+type Pusher interface {
+	Notify([]push.Notification)
+}
+
+// SetPusher enables mobile push. Without it the consumer behaves exactly as before.
+func (c *Consumer) SetPusher(p Pusher) { c.pusher = p }
 
 // New constructs a Consumer subscribed to task.events.v1, auth.events and
 // messaging.events.v1 under group "notification-svc".
@@ -187,6 +204,9 @@ func (c *Consumer) runBatch(ctx context.Context) {
 	if len(batch) == 0 {
 		return
 	}
+	// A previous batch that was abandoned (transient error) leaves its
+	// uncommitted notifications here; they were rolled back, so never push them.
+	c.pending = c.pending[:0]
 
 	tx, err := c.pool.Begin(ctx)
 	if err != nil {
@@ -235,13 +255,22 @@ func (c *Consumer) runBatch(ctx context.Context) {
 		}
 	}
 
+	committed := true
 	if err := tx.Commit(ctx); err != nil {
 		if !errors.Is(err, pgx.ErrTxClosed) {
 			c.log.Error("commit batch tx failed; batch abandoned, restarting for redelivery", "error", err, "batch", len(batch))
 			c.stop()
 			return
 		}
+		committed = false
 	}
+	// Push only what is durably committed. A redelivered event is skipped by the
+	// consumed_events dedup in create(), so it never reaches c.pending twice —
+	// the same guard that stops a duplicate notification stops a duplicate push.
+	if committed && c.pusher != nil && len(c.pending) > 0 {
+		c.pusher.Notify(append([]push.Notification(nil), c.pending...))
+	}
+	c.pending = c.pending[:0]
 
 	// Durable now. Dead-letter the poison, and only then advance offsets — if
 	// the DLQ produce fails the batch redelivers, which is the safe direction.
@@ -342,6 +371,9 @@ func (c *Consumer) handle(ctx context.Context, tx pgx.Tx, value []byte) error {
 	// the raw bytes rather than pretending to be a task event.
 	if ev.Type == events.TypeChannelMemberJoined {
 		return c.channelMemberJoined(ctx, tx, value)
+	}
+	if ev.Type == events.TypeChannelRenamed {
+		return c.channelRenamed(ctx, tx, value)
 	}
 	if ev.Type == events.TypeMessageCreated {
 		return c.messageCreated(ctx, tx, value)
@@ -462,6 +494,54 @@ func channelAddedText(actorDisplayName, channelName string) string {
 	return "You were added to #" + channelName
 }
 
+// channelRenamed turns a rename into a PUSH to every member except the person who did it.
+//
+// Push-only on purpose (see events.KindChannelRenamed): no notification row, no bell entry, no
+// notification.created event. Recipients come from the event's server-resolved roster; dedup is
+// per (event, member), the same guard that stops a redelivered message from notifying twice.
+func (c *Consumer) channelRenamed(ctx context.Context, tx pgx.Tx, value []byte) error {
+	var ev events.ChannelRenamed
+	if err := json.Unmarshal(value, &ev); err != nil {
+		c.log.Warn("unparseable channel.renamed", "error", err)
+		return errMalformed
+	}
+	if ev.ActorID == "" || ev.NewName == "" || ev.OldName == ev.NewName {
+		return nil
+	}
+	channelID := ev.ChannelID
+	text := channelRenamedText(ev.ActorDisplayName, ev.OldName, ev.NewName)
+	for _, memberID := range ev.Members {
+		if memberID == "" || memberID == ev.ActorID {
+			continue
+		}
+		dedupID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(ev.EventID+":"+memberID)).String()
+		if err := c.create(ctx, tx, notification{
+			sourceEventID: ev.EventID,
+			dedupEventID:  dedupID,
+			sourceType:    ev.Type,
+			orgID:         ev.OrgID,
+			recipientID:   memberID,
+			kind:          events.KindChannelRenamed,
+			text:          text,
+			channelID:     &channelID,
+			senderID:      ev.ActorID,
+			senderName:    ev.ActorDisplayName,
+			channelName:   ev.NewName,
+			pushOnly:      true,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func channelRenamedText(actor, oldName, newName string) string {
+	if actor == "" {
+		actor = "A member"
+	}
+	return actor + ` renamed "` + oldName + `" to "` + newName + `"`
+}
+
 func (c *Consumer) messageCreated(ctx context.Context, tx pgx.Tx, value []byte) error {
 	var ev events.MessageCreated
 	if err := json.Unmarshal(value, &ev); err != nil {
@@ -485,6 +565,9 @@ func (c *Consumer) messageCreated(ctx context.Context, tx pgx.Tx, value []byte) 
 		text:           messageText(name, ev.Body),
 		conversationID: &conversationID,
 		messageID:      &messageID,
+		senderID:       ev.SenderID,
+		senderName:     name,
+		preview:        messagePreview(ev.Body),
 	})
 }
 
@@ -505,6 +588,7 @@ func (c *Consumer) channelMessageCreated(ctx context.Context, tx pgx.Tx, value [
 		name = ev.SenderUsername
 	}
 	text := channelMessageText(name, ev.ChannelName, ev.Body)
+	preview := messagePreview(ev.Body)
 	for _, memberID := range ev.Members {
 		if memberID == "" || memberID == ev.SenderID {
 			continue
@@ -521,6 +605,10 @@ func (c *Consumer) channelMessageCreated(ctx context.Context, tx pgx.Tx, value [
 			text:          text,
 			channelID:     &channelID,
 			messageID:     &messageID,
+			senderID:      ev.SenderID,
+			senderName:    name,
+			channelName:   ev.ChannelName,
+			preview:       preview,
 		}); err != nil {
 			return err
 		}
@@ -666,6 +754,17 @@ type notification struct {
 	conversationID *string
 	messageID      *string
 	callID         *string
+
+	// Carried only into the push payload (never stored on the row), so tapping a
+	// push on a cold start can open the right chat/channel without a lookup.
+	senderID    string
+	senderName  string
+	channelName string
+	preview     string
+
+	// pushOnly: claim the dedup id and push, but write no notifications row and publish no
+	// notification.created event (see events.KindChannelRenamed).
+	pushOnly bool
 }
 
 // create writes the notification row and its outbox event onto the caller's
@@ -760,6 +859,12 @@ func (c *Consumer) create(ctx context.Context, tx pgx.Tx, n notification) error 
 	if err != nil {
 		return err
 	}
+	if n.pushOnly {
+		c.queuePush(notifID.String(), n)
+		c.log.Info("push-only notification queued",
+			"type", n.sourceType, "notificationId", notifID.String(), "recipientId", n.recipientID)
+		return nil
+	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO notifications (id, org_id, recipient_id, kind, text, task_id, channel_id, conversation_id, message_id, call_id)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -795,10 +900,33 @@ func (c *Consumer) create(ctx context.Context, tx pgx.Tx, n notification) error 
 		return err
 	}
 
+	c.queuePush(notifID.String(), n)
+
 	// No Commit here — the batch owns it.
 	c.log.Info("notification created",
 		"type", n.sourceType, "notificationId", notifID.String(), "recipientId", n.recipientID)
 	return nil
+}
+
+// queuePush records what the dispatcher sends once this batch commits.
+func (c *Consumer) queuePush(id string, n notification) {
+	if c.pusher == nil {
+		return
+	}
+	p := push.Notification{
+		ID: id, RecipientID: n.recipientID, OrgID: n.orgID, Kind: n.kind, Text: n.text,
+		SenderID: n.senderID, SenderName: n.senderName, ChannelName: n.channelName, Preview: n.preview,
+	}
+	p.TaskID, p.ChannelID = deref(n.taskID), deref(n.channelID)
+	p.ConversationID, p.MessageID, p.CallID = deref(n.conversationID), deref(n.messageID), deref(n.callID)
+	c.pending = append(c.pending, p)
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // purgeOrg deletes every notification belonging to a deleted organization.
@@ -823,6 +951,10 @@ func (c *Consumer) purgeOrg(ctx context.Context, tx pgx.Tx, orgID string) error 
 	outboxTag, err := tx.Exec(ctx,
 		`DELETE FROM outbox WHERE org_id = $1 AND published_at IS NULL`, orgID)
 	if err != nil {
+		return err
+	}
+	// A deleted workspace must also stop pushing to its members' phones.
+	if err := push.PurgeOrg(ctx, tx, orgID); err != nil {
 		return err
 	}
 	c.log.Warn("org purged", "orgId", orgID,

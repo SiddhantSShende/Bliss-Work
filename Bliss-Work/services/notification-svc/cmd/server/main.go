@@ -19,6 +19,7 @@ import (
 	"github.com/task-board/notification-svc/internal/db"
 	"github.com/task-board/notification-svc/internal/httpapi"
 	"github.com/task-board/notification-svc/internal/outbox"
+	"github.com/task-board/notification-svc/internal/push"
 	"github.com/task-board/notification-svc/internal/tracing"
 	"github.com/task-board/shared-kafkaauth"
 )
@@ -95,6 +96,28 @@ func main() {
 	}()
 
 	cons := consumer.New(pool, cfg.KafkaBrokers, logger, stop)
+	pushEnabled := false
+
+	// Mobile push (FCM). Optional: without a service-account key the service runs
+	// exactly as before and phones still get everything over the websocket while
+	// the app is alive. A key that is SET but unusable is a deployment error, so
+	// it fails loudly instead of silently leaving every phone without push.
+	if fcm, err := loadFCM(cfg); err != nil {
+		logger.Error("fcm service account invalid", "error", err)
+		os.Exit(1)
+	} else if fcm != nil {
+		dispatcher := push.NewDispatcher(rootCtx, fcm, push.NewStore(pool), logger)
+		cons.SetPusher(dispatcher)
+		pushEnabled = true
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			dispatcher.Wait()
+		}()
+		logger.Info("mobile push enabled", "fcmProject", fcm.ProjectID())
+	} else {
+		logger.Warn("mobile push disabled: FCM_SERVICE_ACCOUNT_JSON / FCM_SERVICE_ACCOUNT_FILE not set")
+	}
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
@@ -103,6 +126,7 @@ func main() {
 
 	// HTTP server.
 	srv := httpapi.New(pool, verifier, cfg.WebOrigin, logger)
+	srv.SetPushEnabled(pushEnabled)
 	// Wrap the root handler so every request is a server span; otelhttp also
 	// extracts incoming W3C tracecontext. No-op overhead when tracing is disabled.
 	handler := otelhttp.NewHandler(srv.Router(), serviceName)
@@ -165,4 +189,21 @@ func connectWithRetry(ctx context.Context, url string, logger *slog.Logger) *pgx
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// loadFCM builds the FCM sender from the environment, or returns nil when push is
+// not configured.
+func loadFCM(cfg *config.Config) (*push.FCM, error) {
+	raw := []byte(cfg.FCMServiceAccount)
+	if len(raw) == 0 && cfg.FCMServiceAccountFile != "" {
+		b, err := os.ReadFile(cfg.FCMServiceAccountFile)
+		if err != nil {
+			return nil, err
+		}
+		raw = b
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	return push.ParseServiceAccount(raw)
 }

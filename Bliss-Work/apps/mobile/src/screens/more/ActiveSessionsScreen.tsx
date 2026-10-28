@@ -16,6 +16,7 @@ import { timeAgo } from '../../lib/timeAgo';
 import { radius, spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import type { MoreStackParamList } from '../../navigation/types';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'ActiveSessions'>;
 
@@ -32,6 +33,7 @@ export function ActiveSessionsScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const { api } = useRuntime();
   const accessToken = useSession((s) => s.accessToken);
   const qc = useQueryClient();
@@ -106,7 +108,7 @@ export function ActiveSessionsScreen({ navigation }: Props) {
       <FlatList
         data={sessions ?? []}
         keyExtractor={(s) => s.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={padForBar(styles.list, barInset)}
         ListEmptyComponent={
           !isLoading ? <EmptyState icon={MonitorSmartphone} title="No active sessions" subtitle="You'll see every signed-in device here." /> : undefined
         }

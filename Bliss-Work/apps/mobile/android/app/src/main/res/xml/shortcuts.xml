@@ -1,56 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Static launcher shortcuts: long-press the BlissWork icon and Android's own
-  shortcut popup lists these three. Static (not dynamic) so they exist from the
-  first launch after install, before anyone signs in, and need no JS to register.
+  Static launcher shortcut: long-press the BlissWork icon and Android's own shortcut popup lists this ONE entry,
+  "Quick send". Tapping it opens the quick-send card (QuickActionActivity -> src/quick/QuickRoot.tsx) straight onto
+  the Chats / Channel / Task tabs, the message box and the member / channel list - no title, no landing screen.
 
-  Each one fires a VIEW intent at MainActivity for `blisswork://quick/<flow>`,
-  a dedicated entry point (see src/quick/*): it opens a lightweight full-screen
-  Quick Chat / Quick Channel / Quick Task flow instead of the tab UI.
+  Why one entry and not three: the popup that appears on a long-press belongs to the launcher, which draws every
+  declared shortcut as its own text row; an app cannot replace that popup with a custom view. The card (glass,
+  tabs, search) can only be shown AFTER a shortcut is tapped, so the three per-flow rows ("Quick Chat", "Quick
+  Channel message", "New Task") were redundant with the card's own tabs and are gone.
 
-  Rank order = declaration order: Chats, Channels, Tasks. (Launchers draw the
-  first one nearest the icon, so the popup reads Chats / Channels / Tasks.)
-  Each row carries its own glyph (chat bubble, hash, check-circle); the popup
-  header shows the BlissWork app icon automatically.
+  Static (not dynamic) so it exists from the first launch after install, before anyone signs in, and needs no JS
+  to register. It starts QuickActionActivity DIRECTLY (own task, excluded from Recent Apps) with the first tab as
+  an intent extra; MainActivity is never launched, so the normal app UI / navigation stack is never created. The
+  label carries no chat, channel or task data.
 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
   <shortcut
-    android:shortcutId="blisswork_chats"
+    android:shortcutId="blisswork_quick_access"
     android:enabled="true"
-    android:icon="@drawable/ic_shortcut_chats"
-    android:shortcutShortLabel="@string/shortcut_chats_short"
-    android:shortcutLongLabel="@string/shortcut_chats_long"
+    android:icon="@drawable/ic_shortcut_quick"
+    android:shortcutShortLabel="@string/shortcut_quick_short"
+    android:shortcutLongLabel="@string/shortcut_quick_long"
     android:shortcutDisabledMessage="@string/shortcut_disabled">
     <intent
       android:action="android.intent.action.VIEW"
-      android:data="blisswork://quick/chat"
       android:targetPackage="com.mayank2109.blissworkmobile"
-      android:targetClass="com.mayank2109.blissworkmobile.MainActivity" />
-  </shortcut>
-  <shortcut
-    android:shortcutId="blisswork_channels"
-    android:enabled="true"
-    android:icon="@drawable/ic_shortcut_channels"
-    android:shortcutShortLabel="@string/shortcut_channels_short"
-    android:shortcutLongLabel="@string/shortcut_channels_long"
-    android:shortcutDisabledMessage="@string/shortcut_disabled">
-    <intent
-      android:action="android.intent.action.VIEW"
-      android:data="blisswork://quick/channel"
-      android:targetPackage="com.mayank2109.blissworkmobile"
-      android:targetClass="com.mayank2109.blissworkmobile.MainActivity" />
-  </shortcut>
-  <shortcut
-    android:shortcutId="blisswork_tasks"
-    android:enabled="true"
-    android:icon="@drawable/ic_shortcut_tasks"
-    android:shortcutShortLabel="@string/shortcut_tasks_short"
-    android:shortcutLongLabel="@string/shortcut_tasks_long"
-    android:shortcutDisabledMessage="@string/shortcut_disabled">
-    <intent
-      android:action="android.intent.action.VIEW"
-      android:data="blisswork://quick/task"
-      android:targetPackage="com.mayank2109.blissworkmobile"
-      android:targetClass="com.mayank2109.blissworkmobile.MainActivity" />
+      android:targetClass="com.mayank2109.blissworkmobile.QuickActionActivity">
+      <extra android:name="com.mayank2109.blissworkmobile.QUICK_MODE" android:value="chat" />
+    </intent>
   </shortcut>
 </shortcuts>

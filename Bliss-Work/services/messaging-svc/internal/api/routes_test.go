@@ -123,8 +123,13 @@ var cappedRoutes = map[string]string{
 	"DELETE /api/v1/channel-messages/{id}/pin":               "small",
 	"PUT /api/v1/channel-messages/{id}/reactions/{emoji}":    "small",
 	"DELETE /api/v1/channel-messages/{id}/reactions/{emoji}": "small",
-	"POST /api/v1/inbox/items/{kind}/{refId}/ignore":         "small",
-	"POST /api/v1/inbox/items/{kind}/{refId}/read":           "small",
+	// Starring: no body (the id is in the path), inside the same small-body group.
+	"PUT /api/v1/messages/{id}/star":                 "small",
+	"DELETE /api/v1/messages/{id}/star":              "small",
+	"PUT /api/v1/channel-messages/{id}/star":         "small",
+	"DELETE /api/v1/channel-messages/{id}/star":      "small",
+	"POST /api/v1/inbox/items/{kind}/{refId}/ignore": "small",
+	"POST /api/v1/inbox/items/{kind}/{refId}/read":   "small",
 	// Restore — the undo of ignore, for the Deleted Items folder. No body at
 	// all (its arguments are in the path), and it sits in the same idempotency
 	// group as the two above, inside the /api/v1 small-body group.

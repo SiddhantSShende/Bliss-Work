@@ -359,6 +359,11 @@ class StickyTaskDTO(BaseModel):
     # half of the pair a card shows.
     deadlineAt: str | None = None
     missedAt: str | None = None
+    # How many times the allocator has reopened THIS assignment with Reassign (0 = never)
+    # and when last. `acknowledgedAt` is cleared by every reopening, so while `reassignCount`
+    # > 0 and the status is SENT the assignee owes an acknowledgement of the current one.
+    reassignCount: int = 0
+    reassignedAt: str | None = None
     participants: list[dict]
 
 

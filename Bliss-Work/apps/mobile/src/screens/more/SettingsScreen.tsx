@@ -13,6 +13,7 @@ import { familyName } from '../../theme/themes';
 import { Badge } from '../../components/Badge';
 import { ThemePickerModal } from './ThemePickerModal';
 import { NotificationsSheet } from '../chats/NotificationsSheet';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 const SUPPORT_EMAIL = 'siddhant.shende@consultrnr.com';
 
@@ -30,6 +31,7 @@ export function SettingsScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const { family, mode } = useAppTheme();
   const [themeOpen, setThemeOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -46,7 +48,7 @@ export function SettingsScreen({ navigation }: Props) {
         <View style={{ width: 22 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={padForBar(styles.content, barInset)}>
         <Text style={styles.sectionLabel}>Preferences</Text>
         <SettingRow
           colors={colors}

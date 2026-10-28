@@ -124,7 +124,8 @@ func (s *Store) CreateChannel(ctx context.Context, orgID, creatorID, name string
 	}, nil
 }
 
-// RenameChannel changes the channel name for a channel manager.
+// RenameChannel changes the channel name for a channel manager. It writes NO conversation message;
+// it publishes channel.renamed instead (see events.ChannelRenamed).
 func (s *Store) RenameChannel(ctx context.Context, orgID, channelID, callerID string, roles []string, name string) (*ChannelDTO, error) {
 	var out ChannelDTO
 	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
@@ -146,18 +147,25 @@ func (s *Store) RenameChannel(ctx context.Context, orgID, channelID, callerID st
 			if displayName == "" {
 				displayName = username
 			}
-			clientMsgID := uuid.NewMD5(uuid.Nil, fmt.Appendf(nil, "channel-rename:%s:%s:%s", channelID, oldName, name))
-			body := fmt.Sprintf("%s renamed channel from %s to %s", displayName, oldName, name)
-			if _, err := s.appendChannelMessageTx(
-				ctx,
-				tx,
-				orgID,
-				channelID,
-				callerID,
-				body,
-				clientMsgID.String(),
-				channelAppendOpts{kind: MessageKindChannelRenamed},
-			); err != nil {
+			// No conversation message: a rename is metadata, not something anyone said. Members learn
+			// of it from the channel.renamed event (live name refresh + a push), and old
+			// "renamed channel" rows already in a history are left untouched.
+			members, err := channelMemberIDs(ctx, tx, channelID)
+			if err != nil {
+				return err
+			}
+			if err := insertOutbox(ctx, tx, channelID, events.ChannelRenamed{
+				Type:             events.TypeChannelRenamed,
+				EventID:          uuid.Must(uuid.NewV7()).String(),
+				OrgID:            orgID,
+				OccurredAt:       nowISO(),
+				ChannelID:        channelID,
+				OldName:          oldName,
+				NewName:          name,
+				ActorID:          callerID,
+				ActorDisplayName: displayName,
+				Members:          members,
+			}); err != nil {
 				return err
 			}
 		}
@@ -184,6 +192,9 @@ func (s *Store) DeleteChannel(ctx context.Context, orgID, channelID, callerID st
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM message_hides WHERE message_id IN (SELECT id FROM channel_messages WHERE channel_id = $1)`, channelID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM message_stars WHERE message_id IN (SELECT id FROM channel_messages WHERE channel_id = $1)`, channelID); err != nil {
 			return err
 		}
 		// Attachments scoped to this channel (attachments.go: ScopeChannel rows

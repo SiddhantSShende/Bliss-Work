@@ -18,6 +18,7 @@ var orgPurgeTables = []string{
 	// Message-level children.
 	"message_reactions",
 	"message_hides",
+	"message_stars",
 	// Holds a third party's phone number in plaintext (and their name under the
 	// org DEK), so it must be erased outright rather than left to the
 	// crypto-shred that covers encrypted columns.

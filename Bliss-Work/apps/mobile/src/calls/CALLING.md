@@ -87,8 +87,22 @@ Not implemented: an Android foreground service for keeping the microphone live
 when the app is backgrounded mid-call *without* Picture-in-Picture (PiP keeps
 it live; see `../meetings/MEETINGS.md`), iOS screen sharing (needs a ReplayKit
 broadcast extension), Bluetooth headset routing beyond what the OS does by
-default. Screen sharing from Android and viewing a peer's share both work in
-meetings.
+default.
+
+## Screen sharing
+
+- **Room / meeting calls (LiveKit):** Android shares with MediaProjection (own foreground
+  service, in react-native-webrtc). A remote share arrives as its own `ScreenShare`-source
+  track, never confused with the camera; `pickStage` puts it on the stage (`contain`, so the
+  whole screen shows, letterboxed) and keeps the sharer's camera as a thumbnail. A share needs
+  no camera.
+- **1:1 chat calls:** the screen goes into the SAME video slot the camera uses (exactly like
+  the desktop), swapped with `replaceTrack`, and the `sharing` flag on the state message tells
+  the peer. So here camera and screen are alternatives, not simultaneous: the camera returns
+  when the share stops. A peer's share is drawn `contain` (never cropped); `MobileCallSession`
+  owns the swap and `callController.toggleScreenShare` the UI state.
+- The app's screenshot protection is lifted only while a share is live (it would capture black)
+  and restored on stop, hang-up or Android ending the capture.
 
 ## Add member (voice and video, 1:1 and room)
 
@@ -151,3 +165,37 @@ not run since being invited gets no reminder; a cancellation while the app is
 closed still fires the old reminder, and tapping Join then says "unavailable");
 iOS keeps at most 64 pending local notifications (we cap at 48); Android delivers
 on the exact minute only where exact alarms are allowed (`SCHEDULE_EXACT_ALARM`).
+
+## The 1:1 call screen (voice and video)
+
+`DirectCallScreen.tsx` is the whole 1:1 call UI after the ring: a dark, BlissWork-branded surface (it draws its own background, so the overlay no longer blurs the app behind it). It is purely presentational: every button calls the existing `callController` method (`toggleMic`, `toggleCam`, `switchCamera`, `toggleSpeaker`, `toggleScreenShare`, `hangup`, `retry`) and shows the session's real state, so minimizing to the floating window and coming back never creates a second call.
+
+- **Voice:** the person's photo and name centred, the status (`Calling…`, `Connecting…`, `Reconnecting…`) or the running time under it, a "microphone is off" badge on the photo, and a control panel at the bottom. The controls that change the call (muted, camera on, speaker on, sharing) are drawn filled white; **End is a separate, larger, red button**.
+- **Video:** the other person's video fills the screen with a name / time overlay; your own camera is a small tile (`FloatingTile.tsx`) you can drag anywhere clear of the top bar and the panel (`callUi.previewBounds`). **Tap the tile to enlarge your own view** (the other person moves into the tile; tap it to go back). A tap on the picture hides or shows the overlays, and they hide by themselves 4 s after the last touch (a button press or tile touch restarts the count); they always show for a voice layout, a finished call and when a screen reader is on. Flip camera lives in the top bar.
+- **Sideways phones:** one compact row of icon-only controls (still labelled for TalkBack).
+- The rules (status text, which controls exist and in what state, when the layout is video, where the preview may sit) are in `callUi.ts` and unit-tested.
+
+Not offered because the call session does not support them: Bluetooth / audio-route picking (only loudspeaker vs earpiece), and an "active speaker" highlight for 1:1 calls (the snapshot carries no peer audio level or peer mic state).
+
+## Add member to a live 1:1 call
+
+Widening a 1:1 call moves both ends from the peer-to-peer connection into the SFU room (`callController.addPeople`): check the room is reachable, `POST /calls/:id/participants` for each person (the server rings them), tell the peer over the data channel, then each end joins the room.
+
+**The check must be `checkCallReady` (token mode `CHECK`), never a normal room token.** messaging-svc gives each person ONE room seat per call: a JOIN token claims it (`ClaimCallSession`) and a second JOIN is refused with 409. The old probe fetched a real JOIN token, so the adder's own room join a moment later was refused and they landed on "Call connection failed" while the other person moved into the room without them. `CHECK` authorizes and verifies LiveKit is configured but claims nothing. A server that does not know `CHECK` (400) is treated as "unknown" and does not block the add.
+
+## Camera off / on, and why a stopped camera never shows a frozen frame
+
+Turning a camera off keeps the SAME peer connection and the SAME audio: the session sets `track.enabled = false`, swaps the sender's track for `null` (`replaceTrack`, no renegotiation) and sends the peer a `state` message (`cam: false`). Turning it on swaps the track back. Nothing is torn down or re-created.
+
+What the OTHER side shows is decided by two independent signals, both required for a live camera picture:
+
+1. `peerCamOn` — what the peer says (the `state` data-channel message).
+2. `peerVideoFlowing` — whether video FRAMES are really arriving. `MobileCallSession` listens to the remote video track's `mute` / `unmute` events (react-native-webrtc counts frames natively and reports the track muted ~1.5–3 s after they stop, unmuted when they resume — same track, same connection). If the message is lost or late, or the network stalls, the frames stop and the placeholder appears instead of the last frame.
+
+A shared screen is exempt from the frame test (a still screen sends very few frames). The remote renderer stays mounted and is covered by the branded background while the camera is off, so turning it back on does not rebuild the view.
+
+Placeholders: the other person's camera off → their photo and a "Camera off" tag (call duration, controls and audio carry on); your own camera off in a video call → a "Camera off" tile that stays put (it is not removed, so it is clear the camera is off rather than broken). Your preview is mirrored only for the front camera; the other person's video never is.
+
+### Your own camera while the call rings
+
+For a video call the caller's camera is opened as soon as the ring starts (`CallDeps.openPreview` → `openCameraPreview()`), so they see themselves while it rings. The controller owns it until the call is answered; then the session ADOPTS that same stream (only the microphone is added) instead of opening the camera a second time. Any ending before that (cancel, decline, no answer) releases it. If the camera cannot start, the ring is unaffected and the session reports a real failure when it opens the camera. The callee's preview appears as they answer.

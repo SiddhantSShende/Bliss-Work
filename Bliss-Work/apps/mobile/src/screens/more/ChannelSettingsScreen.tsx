@@ -76,7 +76,7 @@ export function ChannelSettingsScreen({ route, navigation }: Props) {
         <View style={{ width: 22 }} />
       </View>
 
-      <View style={styles.content}>
+      <View style={[styles.content, { paddingBottom: spacing.lg + insets.bottom }]}>
         <Text style={styles.sectionLabel}>Channel Info</Text>
         <Card style={styles.card}>
           <TextField label="Name" value={name} onChangeText={setName} editable={canRename} maxLength={80} />

@@ -13,6 +13,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { ListEmpty } from '../../components/QueryState';
 import { radius, spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 const FOLDER_EMPTY: Record<MailFolder, string> = {
   inbox: 'Your inbox is empty',
@@ -38,6 +39,7 @@ interface Props {
 export function MailBox({ navigation, query = '' }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const [folder, setFolder] = useState<MailFolder>('inbox');
   const prefs = useMailPrefs();
 
@@ -165,7 +167,7 @@ export function MailBox({ navigation, query = '' }: Props) {
   );
 
   const listProps = {
-    contentContainerStyle: styles.list,
+    contentContainerStyle: padForBar(styles.list, barInset),
     refreshControl: <RefreshControl refreshing={active.isRefetching && !active.isLoading} onRefresh={() => void active.refetch()} tintColor={colors.accent} />,
     ListEmptyComponent: empty,
     onScrollBeginDrag: closeOpenSwipeRows,
@@ -204,7 +206,7 @@ export function MailBox({ navigation, query = '' }: Props) {
         />
       )}
 
-      <Pressable onPress={() => navigation.navigate('MailCompose')} style={styles.fab} accessibilityRole="button" accessibilityLabel="Compose new mail">
+      <Pressable onPress={() => navigation.navigate('MailCompose')} style={[styles.fab, { bottom: spacing.lg + barInset }]} accessibilityRole="button" accessibilityLabel="Compose new mail">
         <PenSquare size={22} color={colors.accentFg} />
       </Pressable>
     </View>

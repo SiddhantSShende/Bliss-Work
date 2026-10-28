@@ -2,6 +2,7 @@ import type { ClientFrame, ControlFrame } from '@taskboard/shared';
 import {
   CallController,
   type CallDeps,
+  type CameraPreview,
   type CallMedia,
   type PeerMessage,
   type SessionLike,
@@ -49,7 +50,7 @@ function setup(over: Partial<CallDeps> = {}) {
     endCall: jest.fn(async () => undefined),
     leaveCall: jest.fn(async () => undefined),
     sendMessage: jest.fn(async () => undefined),
-    callToken: jest.fn(async () => ({})),
+    checkCallReady: jest.fn(async () => undefined),
     addCallParticipant: jest.fn(async (_c: string, _u: string) => ({})),
   };
   let n = 0;
@@ -90,6 +91,130 @@ function setup(over: Partial<CallDeps> = {}) {
 
 const invite = (media: CallMedia = 'audio'): ControlFrame => ({ type: 'call.invite', fromUserId: PEER, callId: CALL, media, fromName: 'Priya' });
 const phase = (c: CallController) => c.getSnapshot().phase;
+
+describe('the caller\'s own camera while a video call rings', () => {
+  const makePreview = () => {
+    const release = jest.fn();
+    const preview: CameraPreview = { stream: { toURL: () => 'early', getVideoTracks: () => [] } as never, release };
+    return { preview, release };
+  };
+
+  it('opens the camera as the call rings, so the caller sees themselves before it is answered', async () => {
+    const { preview } = makePreview();
+    const openPreview = jest.fn(async () => preview);
+    const { c, flush } = setup({ openPreview });
+    await c.invite(PEER, 'Priya', 'video');
+    await flush();
+    expect(openPreview).toHaveBeenCalledTimes(1);
+    expect(phase(c)).toBe('outgoing');
+    expect(c.getSnapshot().localStream).toBe(preview.stream);
+    expect(c.getSnapshot().camOn).toBe(true);
+  });
+
+  it('hands that same camera to the session when the call is answered — it is not opened or released again', async () => {
+    const { preview, release } = makePreview();
+    const { c, recv, flush, sessions } = setup({ openPreview: async () => preview });
+    await c.invite(PEER, 'Priya', 'video');
+    await flush();
+    recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await flush();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]!.o.preview).toBe(preview);
+    expect(release).not.toHaveBeenCalled();
+    // …and a later hang-up does not release it a second time: the session owns it now.
+    c.hangup();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('waits for a camera that is still opening when the answer arrives, instead of opening it twice', async () => {
+    const { preview } = makePreview();
+    let resolve!: (p: CameraPreview) => void;
+    const openPreview = jest.fn(() => new Promise<CameraPreview>((r) => { resolve = r; }));
+    const { c, recv, flush, sessions } = setup({ openPreview });
+    await c.invite(PEER, 'Priya', 'video');
+    recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await flush();
+    expect(sessions).toHaveLength(0); // still waiting for the camera
+    resolve(preview);
+    await flush();
+    await flush();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]!.o.preview).toBe(preview);
+  });
+
+  it('releases the camera when the call is cancelled, declined or rings out', async () => {
+    for (const end of ['cancel', 'decline', 'timeout'] as const) {
+      const { preview, release } = makePreview();
+      const { c, recv, flush } = setup({ openPreview: async () => preview });
+      await c.invite(PEER, 'Priya', 'video');
+      await flush();
+      if (end === 'cancel') c.hangup();
+      else if (end === 'decline') recv({ type: 'call.decline', fromUserId: PEER, callId: CALL });
+      else await new Promise((r) => setTimeout(r, 60));
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(c.getSnapshot().localStream).toBeUndefined();
+    }
+  });
+
+  it('releases a camera that finishes opening after the call is already over', async () => {
+    const { preview, release } = makePreview();
+    let resolve!: (p: CameraPreview) => void;
+    const { c, flush } = setup({ openPreview: () => new Promise<CameraPreview>((r) => { resolve = r; }) });
+    await c.invite(PEER, 'Priya', 'video');
+    c.hangup();
+    resolve(preview);
+    await flush();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(c.getSnapshot().localStream).toBeUndefined();
+  });
+
+  it('does not open a camera for a voice call, and a failing camera does not break the ring', async () => {
+    const openPreview = jest.fn(async () => makePreview().preview);
+    const voice = setup({ openPreview });
+    await voice.c.invite(PEER, 'Priya', 'audio');
+    await voice.flush();
+    expect(openPreview).not.toHaveBeenCalled();
+
+    const failing = setup({ openPreview: async () => { throw new Error('camera busy'); } });
+    await failing.c.invite(PEER, 'Priya', 'video');
+    await failing.flush();
+    expect(phase(failing.c)).toBe('outgoing');
+    expect(failing.c.getSnapshot().localStream).toBeUndefined();
+  });
+});
+
+describe('whether the peer\'s video frames are really arriving', () => {
+  it('starts as flowing, follows the session, and ignores a session that is gone', async () => {
+    const { c, recv, flush, sessions } = setup();
+    await c.invite(PEER, 'Priya', 'video');
+    recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await flush();
+    sessions[0]!.o.onConnected();
+    expect(c.getSnapshot().peerVideoFlowing).toBe(true);
+    sessions[0]!.o.onRemoteVideoFlow?.(false);
+    expect(c.getSnapshot().peerVideoFlowing).toBe(false);
+    sessions[0]!.o.onRemoteVideoFlow?.(true);
+    expect(c.getSnapshot().peerVideoFlowing).toBe(true);
+    const stale = sessions[0]!.o.onRemoteVideoFlow!;
+    c.hangup();
+    stale(false);
+    expect(c.getSnapshot().peerVideoFlowing).toBe(true); // a closed call does not leak into the next one
+  });
+
+  it('turning the camera off and on again keeps the same session and peer connection', async () => {
+    const { c, recv, flush, sessions } = setup();
+    await c.invite(PEER, 'Priya', 'video');
+    recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await flush();
+    sessions[0]!.o.onConnected();
+    await c.toggleCam();
+    await c.toggleCam();
+    expect(c.getSnapshot().camOn).toBe(true);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]!.closed).toBeUndefined();
+    expect(phase(c)).toBe('connected');
+  });
+});
 
 describe('outgoing call', () => {
   it('rings, connects after accept, and hangs up with call.end', async () => {
@@ -516,7 +641,7 @@ describe('Add member to a live 1:1 call (web useCall.addPeople)', () => {
     const onEnterRoom = jest.fn();
     const { c, api, sessions } = await connectedCall({ onEnterRoom });
     const order: string[] = [];
-    api.callToken.mockImplementation(async () => { order.push('token'); return {}; });
+    api.checkCallReady.mockImplementation(async () => { order.push('token'); });
     api.addCallParticipant.mockImplementation(async (_: string, id: string) => { order.push(`add:${id}`); return {}; });
     const s = sessions[0]!;
     const send = s.send.bind(s);
@@ -536,7 +661,7 @@ describe('Add member to a live 1:1 call (web useCall.addPeople)', () => {
   it('adds nobody when the room is unreachable, and stays on the P2P call', async () => {
     const onEnterRoom = jest.fn();
     const { c, api } = await connectedCall({ onEnterRoom });
-    api.callToken.mockRejectedValue(new Error('no sfu'));
+    api.checkCallReady.mockRejectedValue(Object.assign(new Error('no sfu'), { status: 503 }));
     const out = await c.addPeople(PEOPLE);
     expect(api.addCallParticipant).not.toHaveBeenCalled();
     expect(out.added).toEqual([]);
@@ -545,6 +670,56 @@ describe('Add member to a live 1:1 call (web useCall.addPeople)', () => {
     expect(out.movedToRoom).toBe(false);
     expect(onEnterRoom).not.toHaveBeenCalled();
     expect(phase(c)).toBe('connected');
+  });
+
+  // messaging-svc allows ONE active session per user per call: ClaimCallSession admits a JOIN token only while the
+  // seat is free, and refuses the second with 409 (ErrCallSessionActive). The readiness check (mode CHECK) never claims.
+  const sessionRule = () => {
+    let claimed = false;
+    return {
+      checkCallReady: jest.fn(async (_c: string) => undefined),
+      callToken: jest.fn(async (_c: string) => {
+        if (claimed) throw Object.assign(new Error('already joined'), { status: 409 });
+        claimed = true;
+        return { state: 'JOINED' };
+      }),
+    };
+  };
+
+  it('does not take the room seat while checking, so the room join after the hand-over is accepted', async () => {
+    const server = sessionRule();
+    let joined: Promise<unknown> | undefined;
+    const onEnterRoom = jest.fn((record: string) => {
+      joined = server.callToken(record); // what roomController does when this device enters the room
+    });
+    const { c, api } = await connectedCall({ onEnterRoom });
+    api.checkCallReady.mockImplementation(() => server.checkCallReady('row-1'));
+    const out = await c.addPeople(PEOPLE);
+    expect(out.movedToRoom).toBe(true);
+    expect(server.checkCallReady).toHaveBeenCalledWith('row-1');
+    await expect(joined).resolves.toEqual({ state: 'JOINED' });
+    expect(server.callToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('a server that does not know the readiness check yet (400) does not block adding people', async () => {
+    const onEnterRoom = jest.fn();
+    const { c, api } = await connectedCall({ onEnterRoom });
+    api.checkCallReady.mockRejectedValue(Object.assign(new Error('invalid join mode'), { status: 400 }));
+    const out = await c.addPeople(PEOPLE);
+    expect(out.added).toEqual(PEOPLE);
+    expect(out.movedToRoom).toBe(true);
+  });
+
+  it('says why when the adder may not use the call room, and adds nobody', async () => {
+    for (const [status, text] of [[403, /can't add people/], [404, /no longer exists/], [410, /already ended/], [503, /not available/]] as const) {
+      const { c, api } = await connectedCall({ onEnterRoom: jest.fn() });
+      api.checkCallReady.mockRejectedValue(Object.assign(new Error('x'), { status }));
+      const out = await c.addPeople(PEOPLE);
+      expect(out.added).toEqual([]);
+      expect(out.failed.map((f) => f.message)).toEqual([expect.stringMatching(text), expect.stringMatching(text)]);
+      expect(api.addCallParticipant).not.toHaveBeenCalled();
+      expect(phase(c)).toBe('connected');
+    }
   });
 
   it('a failed person is reported, the rest are still added and the call widens', async () => {
@@ -579,7 +754,7 @@ describe('Add member to a live 1:1 call (web useCall.addPeople)', () => {
     await c.invite(PEER, 'Priya', 'audio');
     const out = await c.addPeople(PEOPLE);
     expect(out.failed).toHaveLength(2);
-    expect(api.callToken).not.toHaveBeenCalled();
+    expect(api.checkCallReady).not.toHaveBeenCalled();
   });
 
   it('does not enter the room if the peer hung up while people were being added', async () => {
@@ -592,5 +767,156 @@ describe('Add member to a live 1:1 call (web useCall.addPeople)', () => {
     const out = await c.addPeople(PEOPLE);
     expect(out.movedToRoom).toBe(false);
     expect(onEnterRoom).not.toHaveBeenCalled();
+  });
+});
+
+describe('1:1 screen sharing (phone → peer)', () => {
+  class ShareSession extends FakeSession {
+    sharing = false;
+    startCalls = 0;
+    stopCalls = 0;
+    startImpl: () => Promise<boolean> = async () => true;
+    async startShare() {
+      this.startCalls++;
+      const on = await this.startImpl();
+      this.sharing = on;
+      return on;
+    }
+    async stopShare() {
+      this.stopCalls++;
+      this.sharing = false;
+    }
+  }
+
+  async function sharingCall(over: Partial<CallDeps> = {}) {
+    const made: ShareSession[] = [];
+    const changes: boolean[] = [];
+    const failures: string[] = [];
+    const t = setup({
+      createSession: (o) => {
+        const s = new ShareSession(o);
+        made.push(s);
+        return s;
+      },
+      onScreenShareChanged: (v) => changes.push(v),
+      screenShareFailed: (r) => failures.push(r),
+      ...over,
+    });
+    await t.c.invite(PEER, 'Priya', 'video');
+    await t.flush();
+    t.recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await t.flush();
+    made[0]!.o.onConnected();
+    return { ...t, made, changes, failures };
+  }
+
+  it('offers Share only where the session can capture a screen', async () => {
+    const capable = await sharingCall();
+    expect(capable.c.canShareScreen).toBe(true);
+    const plain = setup();
+    await plain.c.invite(PEER, 'Priya', 'audio');
+    await plain.flush();
+    expect(plain.c.canShareScreen).toBe(false);
+  });
+
+  it('start then stop: the snapshot follows, and screenshot protection is lifted only while live', async () => {
+    const { c, made, changes } = await sharingCall();
+    await c.toggleScreenShare();
+    expect(made[0]!.startCalls).toBe(1);
+    expect(c.getSnapshot().sharing).toBe(true);
+    await c.toggleScreenShare();
+    expect(made[0]!.stopCalls).toBe(1);
+    expect(c.getSnapshot().sharing).toBe(false);
+    expect(changes).toEqual([true, false]);
+  });
+
+  it('works again after a stop (repeated start/stop)', async () => {
+    const { c, made } = await sharingCall();
+    for (let i = 0; i < 3; i++) {
+      await c.toggleScreenShare();
+      expect(c.getSnapshot().sharing).toBe(true);
+      await c.toggleScreenShare();
+      expect(c.getSnapshot().sharing).toBe(false);
+    }
+    expect(made[0]!.startCalls).toBe(3);
+  });
+
+  it('the user refusing the system capture prompt is silent and leaves nothing shared', async () => {
+    const { c, made, failures, changes } = await sharingCall();
+    made[0]!.startImpl = async () => {
+      throw new Error('NotAllowedError: Permission denied');
+    };
+    await c.toggleScreenShare();
+    expect(c.getSnapshot().sharing).toBe(false);
+    expect(failures).toEqual([]);
+    expect(changes).toEqual([]);
+  });
+
+  it('a genuine capture failure is reported', async () => {
+    const { c, made, failures } = await sharingCall();
+    made[0]!.startImpl = async () => {
+      throw new Error('MediaProjection service did not start');
+    };
+    await c.toggleScreenShare();
+    expect(c.getSnapshot().sharing).toBe(false);
+    expect(failures).toEqual(['MediaProjection service did not start']);
+  });
+
+  it('a double tap while the system prompt is open starts only one capture', async () => {
+    const { c, made } = await sharingCall();
+    let release!: (v: boolean) => void;
+    made[0]!.startImpl = () => new Promise<boolean>((r) => (release = r));
+    const first = c.toggleScreenShare();
+    const second = c.toggleScreenShare();
+    release(true);
+    await Promise.all([first, second]);
+    expect(made[0]!.startCalls).toBe(1);
+  });
+
+  it('Android ending the capture itself ("Stop sharing") clears the state and restores protection', async () => {
+    const { c, made, changes } = await sharingCall();
+    await c.toggleScreenShare();
+    made[0]!.o.onShareEnded?.();
+    expect(c.getSnapshot().sharing).toBe(false);
+    expect(changes).toEqual([true, false]);
+  });
+
+  it('hanging up mid-share restores screenshot protection (never left lifted)', async () => {
+    const { c, changes } = await sharingCall();
+    await c.toggleScreenShare();
+    c.hangup();
+    expect(c.getSnapshot().sharing).toBe(false);
+    expect(changes[changes.length - 1]).toBe(false);
+  });
+
+  it('ignores the toggle before the call is connected', async () => {
+    const made: ShareSession[] = [];
+    const t = setup({ createSession: (o) => (made[made.length] = new ShareSession(o)) });
+    await t.c.invite(PEER, 'Priya', 'video');
+    await t.flush();
+    // Accepted, so the media session exists — but the peer connection is not up yet.
+    t.recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await t.flush();
+    expect(t.c.getSnapshot().phase).not.toBe('connected');
+    await t.c.toggleScreenShare();
+    expect(made[0]!.startCalls).toBe(0);
+    expect(t.c.getSnapshot().sharing).toBe(false);
+  });
+});
+
+describe('1:1 screen sharing (peer → phone)', () => {
+  it('the peer starting and stopping a screen share is reflected from their state message', async () => {
+    const t = setup();
+    await t.c.invite(PEER, 'Priya', 'video');
+    await t.flush();
+    t.recv({ type: 'call.accept', fromUserId: PEER, callId: CALL });
+    await t.flush();
+    t.sessions[0]!.o.onConnected();
+    t.sessions[0]!.o.onPeerMessage({ t: 'state', mic: true, cam: false, sharing: true });
+    expect(t.c.getSnapshot().peerSharing).toBe(true);
+    // Screen-share only: the camera is off and the share still shows.
+    expect(t.c.getSnapshot().peerCamOn).toBe(false);
+    t.sessions[0]!.o.onPeerMessage({ t: 'state', mic: true, cam: false, sharing: false });
+    expect(t.c.getSnapshot().peerSharing).toBe(false);
   });
 });

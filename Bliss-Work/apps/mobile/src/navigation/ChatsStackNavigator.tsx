@@ -13,13 +13,16 @@ import { ChannelFilesScreen } from '../screens/more/ChannelFilesScreen';
 import { ChannelSettingsScreen } from '../screens/more/ChannelSettingsScreen';
 
 import type { ChatsStackParamList } from './types';
+import { aboveBar, behindBar, useBarInset } from './barInset';
 
 const Stack = createNativeStackNavigator<ChatsStackParamList>();
 
 export function ChatsStackNavigator() {
+  // Screens end above the bar unless they opt in to scrolling behind it (see ./barInset).
+  const inset = useBarInset();
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }}>
-      <Stack.Screen name="ChatsList" component={ChatsListScreen} />
+    <Stack.Navigator screenOptions={{ headerShown: false, animation: 'fade', ...aboveBar(inset) }}>
+      <Stack.Screen name="ChatsList" component={ChatsListScreen} options={behindBar} />
       <Stack.Screen name="ChatConversation" component={ChatConversationScreen} />
       <Stack.Screen name="NewChat" component={NewChatScreen} />
       <Stack.Screen name="MailDetail" component={MailDetailScreen} />

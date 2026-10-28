@@ -35,9 +35,44 @@ describe('showTaskAssignedNotification', () => {
     expect(call.identifier).toBe('task-assigned-t1');
   });
 
-  it('says nothing while BlissWork is in the foreground — the task list refreshes live instead', async () => {
+  it('still posts while BlissWork is in the foreground — the user may be on another screen', async () => {
     appState.currentState = 'active';
     await showTaskAssignedNotification({ taskId: 't1', title: 'x', senderName: 'y' });
+    expect(mockSchedule).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('server push takes over in the background (no double notification)', () => {
+  const { setPushDelivering } = require('../../push/pushState') as typeof import('../../push/pushState');
+  afterEach(() => setPushDelivering(false));
+
+  it('push registered: the local task notification stands down (the tray already has the push)', async () => {
+    setPushDelivering(true);
+    await showTaskAssignedNotification({ taskId: 't1', title: 'x', senderName: 'y' });
     expect(mockSchedule).not.toHaveBeenCalled();
+  });
+
+  it('push registered, foreground: the push banner is the one notification, not a second local one', async () => {
+    appState.currentState = 'active';
+    setPushDelivering(true);
+    await showTaskAssignedNotification({ taskId: 't1', title: 'x', senderName: 'y' });
+    expect(mockSchedule).not.toHaveBeenCalled();
+  });
+
+  it('push NOT delivering: the local notification is still posted', async () => {
+    setPushDelivering(false);
+    await showTaskAssignedNotification({ taskId: 't1', title: 'x', senderName: 'y' });
+    expect(mockSchedule).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('task notification channel', () => {
+  it('uses the HIGH tasks-v2 channel so the notification can pop up as a heads-up', async () => {
+    const mod = jest.requireMock('expo-notifications') as { setNotificationChannelAsync: unknown };
+    expect(mod).toBeDefined();
+    appState.currentState = 'background';
+    await showTaskAssignedNotification({ taskId: 't7', title: 'x', senderName: 'y' });
+    const call = mockSchedule.mock.calls.at(-1)![0] as { trigger: { channelId: string } };
+    expect(call.trigger).toEqual({ channelId: 'tasks-v2' });
   });
 });

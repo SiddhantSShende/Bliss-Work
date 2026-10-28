@@ -1,36 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const STORAGE_KEY = 'muted_conversations_v1';
+import { useCallback, useSyncExternalStore } from 'react';
+import { mutedSnapshot, subscribeMuted, toggleConversationMuted } from '../lib/mutedConversations';
 
 /**
- * Per-device "Mute Notifications" — there is no server-side mute API today
- * (muting is a personal notification preference, not conversation state
- * other participants need to see), so this persists to AsyncStorage the same
- * way web's equivalent (packages/app/src/lib/conversationPrefs.ts) persists
- * to localStorage, and the same way ThemeProvider.tsx persists its own
- * device-local preference on mobile.
+ * Per-device "Mute Notifications" for a chat or channel. The state lives in
+ * lib/mutedConversations (one store, persisted to AsyncStorage) so every screen that shows
+ * the toggle — the header menu and Channel Info — agrees, and so the notification code
+ * reads the same list. See that file for why this is per-device.
  */
 export function useMutedConversations() {
-  const [muted, setMuted] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => setMuted(new Set(raw ? (JSON.parse(raw) as string[]) : [])))
-      .catch(() => setMuted(new Set()));
-  }, []);
-
-  const toggle = useCallback((conversationId: string) => {
-    setMuted((prev) => {
-      const next = new Set(prev);
-      if (next.has(conversationId)) next.delete(conversationId);
-      else next.add(conversationId);
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([...next])).catch(() => {});
-      return next;
-    });
-  }, []);
-
-  const isMuted = useCallback((conversationId: string) => muted.has(conversationId), [muted]);
-
+  const muted = useSyncExternalStore(subscribeMuted, mutedSnapshot, mutedSnapshot);
+  const toggle = useCallback((conversationId: string) => void toggleConversationMuted(conversationId), []);
+  const isMuted = useCallback((conversationId: string) => muted.includes(conversationId), [muted]);
   return { isMuted, toggle };
 }

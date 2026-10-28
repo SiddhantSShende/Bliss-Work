@@ -10,7 +10,7 @@ browser hand-off anywhere in the meeting path.
 - `MeetingRoom.tsx` — the full-screen meeting (mounted by `calls/CallOverlay.tsx` for `joining | waiting | connected | reconnecting`).
 - `MeetingStage.tsx` + `layout.ts` — stage (shared screen > pinned > active speaker), grid, 1/2/many participants, portrait/landscape. `layout.ts` is pure and tested.
 - `MeetingPanel.tsx` — Chat / Participants / Notes tabs over the live stage.
-- `MeetingBar.tsx` (minimized), `MeetingPip.tsx` (system PiP window), `MeetingOverlays.tsx` (menu, leave dialog), `Glass.tsx` (real blur).
+- `FloatingCall.tsx` + `floatingWindow.ts` (minimized, draggable), `MeetingPip.tsx` (system PiP window), `MeetingOverlays.tsx` (menu, leave dialog), `Glass.tsx` (real blur).
 
 ## What each control does
 
@@ -27,7 +27,9 @@ browser hand-off anywhere in the meeting path.
 
 ## Minimize and Picture-in-Picture
 
-- Back, or the chevron, **minimizes** in-app: a slim bar (`MeetingBar`) and the rest of BlissWork is usable while the call continues.
+- Back, or the chevron (the "Minimize call" button on a 1:1 call), **minimizes** a live call in-app: the full screen gives way to `FloatingCall` and the rest of BlissWork is usable while the call continues. It is a different view of the SAME running call; nothing recreates the session, so mic, camera, participants and the elapsed time carry on.
+- `FloatingCall` is a small window you can **drag anywhere**: a pill (name, time, mic) for audio, a small video card when someone is on camera or sharing. A tap returns to the full call; a drag (more than a few px) never taps. `floatingWindow.ts` keeps it below the status bar, inside the side insets and above the bottom tab bar, and it is re-fitted on rotation. It remembers where you left it for the session.
+- It is **in-app only**. A React Native view cannot float over other apps, and BlissWork deliberately does not request "display over other apps".
 - Leaving the app (Home, recents) shrinks the meeting into **Android PiP** (armed while connected: `pip.ts` -> `MeetingPipModule.kt`; API 31+ auto-enter, API 26-30 via `MainActivity.onUserLeaveHint`). A PiP activity keeps its microphone and connection. `meetingUi.ts` mirrors minimized/PiP state; returning restores the full meeting.
 - Not done: a foreground service for microphone use when PiP is unavailable/disabled (Android 11+ silences a fully backgrounded app's mic); iOS PiP.
 

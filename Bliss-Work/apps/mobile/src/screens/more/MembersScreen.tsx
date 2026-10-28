@@ -21,6 +21,7 @@ import { spacing, type ThemeColors } from '../../constants/theme';
 import type { AppTabParamList, MoreStackParamList } from '../../navigation/types';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import { Pill, roleLabel, statusLabel, statusTone } from './member/memberUi';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'Members'>;
 type Filter = 'all' | 'active' | 'admins' | 'suspended' | 'removed';
@@ -97,7 +98,10 @@ function useMessageAction(navigation: Props['navigation'], peers: { id: string; 
 function DirectoryList({ query, navigation }: ListProps) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { filtered, isLoading } = useDirectory(query);
+  const barInset = useBarInset();
+  // The Members list is the whole workspace, you included: unlike the New Chat picker (you do not message
+  // yourself) it asks for the signed-in user's own directory entry, listed first and never twice.
+  const { filtered, isLoading, isError, error, refetch, meId } = useDirectory(query, { includeMe: true });
   const online = usePresence(filtered.map((u) => u.id));
   const { open } = useMessageAction(navigation, filtered);
 
@@ -105,22 +109,56 @@ function DirectoryList({ query, navigation }: ListProps) {
     <FlatList
       data={filtered}
       keyExtractor={(u) => u.id}
-      contentContainerStyle={styles.list}
-      ListEmptyComponent={!isLoading ? <EmptyState icon={Users} title="No members found" /> : undefined}
-      renderItem={({ item }) => (
-        <View style={styles.row}>
-          <Avatar name={item.displayName} src={item.avatarUrl} online={online.has(item.id)} />
-          <View style={styles.rowText}>
-            <Text style={styles.name} numberOfLines={1}>
-              {displayNameOf({ peerDisplayName: item.displayName, peerUsername: item.username })}
-            </Text>
-            <Text style={styles.role}>{item.roles.includes('org_admin') ? 'Admin' : 'Member'}</Text>
+      contentContainerStyle={padForBar(styles.list, barInset)}
+      ListEmptyComponent={
+        <ListEmpty
+          isLoading={isLoading}
+          isError={isError}
+          error={error}
+          onRetry={() => void refetch()}
+          errorTitle="Couldn't load members"
+          loadingLabel="Loading members..."
+          empty={<EmptyState icon={Users} title="No members found" />}
+        />
+      }
+      renderItem={({ item }) => {
+        const isSelf = item.id === meId;
+        const name = displayNameOf({ peerDisplayName: item.displayName, peerUsername: item.username });
+        const content = (
+          <>
+            <Avatar name={item.displayName || item.username} src={item.avatarUrl} online={online.has(item.id)} />
+            <View style={styles.rowText}>
+              <Text style={styles.name} numberOfLines={1}>
+                {isSelf ? `${name} (You)` : name}
+              </Text>
+              <Text style={styles.role}>{item.roles.includes('org_admin') ? 'Admin' : 'Member'}</Text>
+            </View>
+          </>
+        );
+        // Your own row opens My Profile (the one screen that shows and edits your details); the screen a member
+        // detail would be is admin-only on the server. There is nobody to message when it is you.
+        if (isSelf) {
+          return (
+            <Pressable
+              onPress={() => navigation.navigate('Profile')}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Open my profile"
+            >
+              {content}
+              <ChevronRight size={18} color={colors.muted} />
+            </Pressable>
+          );
+        }
+        return (
+          <View style={styles.row}>
+            {content}
+            <Pressable onPress={() => void open(item.id)} hitSlop={8} style={styles.messageButton} accessibilityRole="button" accessibilityLabel={`Message ${name}`}>
+              <MessageCircle size={18} color={colors.accent} />
+            </Pressable>
           </View>
-          <Pressable onPress={() => void open(item.id)} hitSlop={8} style={styles.messageButton}>
-            <MessageCircle size={18} color={colors.accent} />
-          </Pressable>
-        </View>
-      )}
+        );
+      }}
     />
   );
 }
@@ -128,6 +166,7 @@ function DirectoryList({ query, navigation }: ListProps) {
 function AdminMemberList({ query, navigation }: ListProps) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const meId = useSession((s) => s.user?.id);
   const [filter, setFilter] = useState<Filter>('all');
   const { members, activityById } = useMemberRoster(true);
@@ -155,7 +194,7 @@ function AdminMemberList({ query, navigation }: ListProps) {
       <FlatList
         data={rows}
         keyExtractor={(m) => m.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={padForBar(styles.list, barInset)}
         ListEmptyComponent={
           <ListEmpty
             isLoading={members.isLoading}

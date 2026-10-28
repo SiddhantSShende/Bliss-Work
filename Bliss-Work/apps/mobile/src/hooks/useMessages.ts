@@ -4,6 +4,7 @@ import type { MessageDTO } from '@taskboard/shared';
 import { useRuntime } from '@taskboard/app/lib/runtime';
 import { errorText } from '@taskboard/app/lib/errorText';
 import { qk } from './queryKeys';
+import { forwardMessageFor, summarizeForward, type ForwardRecipient } from '../lib/forwardRecipients';
 
 /**
  * One conversation's messages, paginated backwards via `beforeSeq` per
@@ -46,30 +47,28 @@ export function useHideMessage(conversationId: string) {
   });
 }
 
-/** Forward one message to another DM — the single-recipient case of
- *  `forwardMessages` (packages/shared/src/api/client.ts); the mobile picker
- *  only offers people, not channels, to keep the target picker to the same
- *  shape as NewChatScreen's. */
+/**
+ * Forward one message to the picked members and channels — `api.forwardMessages`, the batch form of the
+ * server's forward. The server (not this client) copies the message into each destination and re-scopes any
+ * attachment so the recipient may open it, checks the caller may post there, and de-duplicates on the batch id;
+ * each destination succeeds or fails on its own, so the answer is read per destination.
+ *
+ * Nothing about the original message changes. Resolves with how it went; the alert says who, if anyone, did
+ * not get it.
+ */
 export function useForwardMessage() {
   const { api } = useRuntime();
   return useMutation({
-    mutationFn: async ({ messageId, targetUserIds }: { messageId: string; targetUserIds: string[] }) => {
+    mutationFn: async ({ messageId, recipients }: { messageId: string; recipients: ForwardRecipient[] }) => {
       const res = await api.forwardMessages({
         messageIds: [messageId],
-        targets: targetUserIds.map((id) => ({ kind: 'user' as const, id })),
+        targets: recipients.map((r) => ({ kind: r.kind, id: r.id })),
       });
-      const failed = res.results.filter((r) => !r.ok).map((r) => r.targetId);
-      return { total: targetUserIds.length, failedIds: failed };
+      return { recipients, outcome: summarizeForward(recipients, res.results) };
     },
-    onSuccess: ({ total, failedIds }) => {
-      // A destination can fail on its own (e.g. blocked) without failing the batch.
-      if (failedIds.length === 0) {
-        Alert.alert(total === 1 ? 'Message forwarded' : `Message forwarded to ${total} people`);
-      } else if (failedIds.length === total) {
-        Alert.alert("Couldn't forward message", "It wasn't delivered to anyone. Please try again.");
-      } else {
-        Alert.alert('Forwarded with errors', `Delivered to ${total - failedIds.length} of ${total} people; ${failedIds.length} couldn't be reached.`);
-      }
+    onSuccess: ({ recipients, outcome }) => {
+      const { title, body } = forwardMessageFor(outcome, recipients.length);
+      Alert.alert(title, body);
     },
     onError: (e) => {
       Alert.alert("Couldn't forward message", errorText(e));

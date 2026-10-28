@@ -63,6 +63,11 @@ export function handleEvent(e: ServerEvent, qc: QueryClient) {
       invalidate(qk.channels);
       invalidate(qk.openChannels);
       break;
+    // A rename writes no message: the channel list (and every header fed by it) just refetches the name.
+    case EventType.ChannelRenamed:
+      invalidate(qk.channels);
+      invalidate(qk.openChannels);
+      break;
     case EventType.ChannelMemberRemoved:
     case EventType.ChannelBlocked:
     case EventType.ChannelRoleChanged:
@@ -75,7 +80,10 @@ export function handleEvent(e: ServerEvent, qc: QueryClient) {
       invalidate(qk.notifications);
       break;
     case EventType.TaskAssigned:
+      // A (re)assignment: the list, and — so an open or cached Task Details shows the new status and its
+      // Acknowledge / Ignore buttons instead of the state it loaded — that task's own detail.
       invalidate(qk.tasksAssigned);
+      invalidate(qk.taskDetail(e.taskId));
       break;
     case EventType.TaskAcknowledged:
     case EventType.TaskCompleted:
@@ -85,6 +93,7 @@ export function handleEvent(e: ServerEvent, qc: QueryClient) {
     case EventType.TaskReviewed:
       invalidate(qk.tasksAssigned);
       invalidate(qk.tasksSent);
+      invalidate(qk.taskDetail(e.taskId));
       break;
     case EventType.CallScheduled:
     case EventType.CallStarted:

@@ -32,6 +32,7 @@ const (
 	TypeChannelMessageReaction = "channel.message.reaction"
 	TypeChannelMessagePinned   = "channel.message.pinned"
 	TypeChannelMemberJoined    = "channel.member.joined"
+	TypeChannelRenamed         = "channel.renamed"
 	TypeChannelMemberRemoved   = "channel.member.removed"
 	TypeChannelRoleChanged     = "channel.member.role_changed"
 	TypeChannelBlocked         = "channel.blocked"
@@ -410,6 +411,27 @@ type ChannelMemberJoined struct {
 	// treat as "unknown actor", NOT as a self-join.
 	ActorID          string `json:"actorId,omitempty"`
 	ActorDisplayName string `json:"actorDisplayName,omitempty"`
+}
+
+// ChannelRenamed is emitted when a channel manager changes a channel's name. It REPLACES the
+// "X renamed channel from A to B" message RenameChannel used to append: a rename is metadata, not
+// conversation, so it never enters the message list. Two consumers:
+//   - ws-gateway routes it to Members (every open session, the actor's other devices included) so
+//     channel lists and headers show the new name without a refetch;
+//   - notification-svc sends a push to every member except ActorID.
+//
+// Members is the roster at the moment of the rename, resolved server-side.
+type ChannelRenamed struct {
+	Type             string   `json:"type"`
+	EventID          string   `json:"eventId"`
+	OrgID            string   `json:"orgId"`
+	OccurredAt       string   `json:"occurredAt"`
+	ChannelID        string   `json:"channelId"`
+	OldName          string   `json:"oldName"`
+	NewName          string   `json:"newName"`
+	ActorID          string   `json:"actorId"`
+	ActorDisplayName string   `json:"actorDisplayName,omitempty"`
+	Members          []string `json:"members"`
 }
 
 // UserCreated is consumed from auth.events to maintain the user_projection.

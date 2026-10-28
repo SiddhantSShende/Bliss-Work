@@ -35,6 +35,7 @@ class MainActivity : ReactActivity() {
     super.onCreate(null)
     // Launched by an incoming-call notification's full-screen intent / Answer button.
     IncomingCallModule.onActivityIntent(this, intent)
+    ChatNotificationModule.onActivityIntent(this, intent)
   }
 
   /** The app was already running when a call notification launched it (singleTask). */
@@ -42,6 +43,7 @@ class MainActivity : ReactActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     IncomingCallModule.onActivityIntent(this, intent)
+    ChatNotificationModule.onActivityIntent(this, intent)
   }
 
   /**

@@ -12,6 +12,7 @@ import { qk } from '../../hooks/queryKeys';
 import { radius, spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import type { MoreStackParamList } from '../../navigation/types';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'MyActivity'>;
 type Filter = 'all' | 'engagement' | 'navigation' | 'auth' | 'security';
@@ -44,6 +45,7 @@ export function MyActivityScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const { api } = useRuntime();
   const [filter, setFilter] = useState<Filter>('all');
 
@@ -88,7 +90,7 @@ export function MyActivityScreen({ navigation }: Props) {
       <FlatList
         data={rows}
         keyExtractor={(r) => r.key}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={padForBar(styles.list, barInset)}
         ListEmptyComponent={
           !isLoading ? <EmptyState icon={Activity} title="No activity recorded yet" subtitle="Activity appears here as you use BlissWork." /> : undefined
         }

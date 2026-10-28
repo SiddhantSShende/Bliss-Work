@@ -3,12 +3,18 @@ import { registerGlobals } from '@livekit/react-native';
 import { registerRootComponent } from 'expo';
 import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
-import { NativeModules } from 'react-native';
+import { AppRegistry, NativeModules } from 'react-native';
 import App from './App';
+import { QuickRoot } from './src/quick/QuickRoot';
+import { installNotificationHandler } from './src/calls/notifications';
+import { chatNotificationActionTask } from './src/chatnotif/chatActionTask';
 
 // Installs RTCPeerConnection / mediaDevices / MediaStream (react-native-webrtc)
 // and the LiveKit polyfills. Must run before any call code executes.
 registerGlobals();
+
+// Foreground notification policy (banner + sound) must be in place before any notification arrives.
+installNotificationHandler();
 
 const BACKGROUND_NOTIFICATION_TASK = 'BACKGROUND-NOTIFICATION-TASK';
 
@@ -38,6 +44,14 @@ TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, ({ data, error, executionIn
 });
 
 Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
+
+// Reply / Mark as read buttons on a chat notification (android/.../ChatActionService.kt). Registered at
+// module load so it also exists when the OS had closed the app and the service boots the bundle.
+AppRegistry.registerHeadlessTask('ChatNotificationAction', () => chatNotificationActionTask);
  
 // Expo ka entry point
 registerRootComponent(App);
+
+// Android launcher quick actions (long-press the app icon): rendered by QuickActionActivity only —
+// a small root with no navigation stack, separate from "main" above. See src/quick/QuickRoot.tsx.
+AppRegistry.registerComponent('quick', () => QuickRoot);

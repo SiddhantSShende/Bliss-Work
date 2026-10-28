@@ -6,7 +6,7 @@ import {
   type MediaStreamTrack,
   type RTCRtpTransceiver,
 } from '@livekit/react-native-webrtc';
-import type { PeerMessage, SessionLike, SessionOpts, StreamHandle } from './callController';
+import type { CameraPreview, PeerMessage, SessionLike, SessionOpts, StreamHandle } from './callController';
 
 /**
  * One 1:1 WebRTC media session on the native WebRTC stack.
@@ -22,7 +22,11 @@ import type { PeerMessage, SessionLike, SessionOpts, StreamHandle } from './call
  * transceiver is added up front even on a voice call. That is what lets the
  * camera be switched on mid-call with replaceTrack() and no renegotiation.
  *
- * Mobile has no screen sharing, so that half of the web session is omitted.
+ * Screen sharing mirrors web: the screen is captured with MediaProjection
+ * (react-native-webrtc's getDisplayMedia, which runs its own mediaProjection
+ * foreground service) and swapped into that same video slot with replaceTrack().
+ * A live share therefore OWNS the slot — the camera takes it back when the share
+ * stops — and the peer is told through the `sharing` flag on the state message.
  */
 type RTCDataChannel = ReturnType<RTCPeerConnection['createDataChannel']>;
 
@@ -31,6 +35,8 @@ export class MobileCallSession implements SessionLike {
   private local?: MediaStream;
   private videoTx?: RTCRtpTransceiver;
   private camWanted: boolean;
+  /** The live screen capture, while sharing. Owns the video sender until stopShare(). */
+  private screen?: MediaStream;
   private facing: 'user' | 'environment' = 'user';
   private appSub?: { remove(): void };
   private meta?: RTCDataChannel;
@@ -64,7 +70,10 @@ export class MobileCallSession implements SessionLike {
     });
     this.pc.addEventListener('track', (e) => {
       const tracks = e.streams[0]?.getTracks() ?? (e.track ? [e.track] : []);
-      for (const t of tracks) if (!this.remote.getTracks().includes(t)) this.remote.addTrack(t);
+      for (const t of tracks) {
+        if (!this.remote.getTracks().includes(t)) this.remote.addTrack(t);
+        this.watchRemoteVideo(t);
+      }
       o.onRemoteStream(this.remote as unknown as StreamHandle);
     });
     this.pc.addEventListener('connectionstatechange', () => {
@@ -73,6 +82,25 @@ export class MobileCallSession implements SessionLike {
       if (state === 'connected') o.onConnected();
       else if (state === 'failed') this.close('connection failed');
     });
+  }
+
+  /** Remote video tracks already being watched, so a repeated `track` event never adds a second listener. */
+  private readonly watched = new WeakSet<object>();
+
+  /**
+   * Report whether the peer's video FRAMES are really arriving. The native stack marks a remote video track muted
+   * when frames stop (their camera went off, the sender dropped the track, the network stalled) and unmuted when they
+   * resume — on the very same track and the same peer connection, so nothing is torn down or renegotiated. The UI
+   * uses this to swap a stalled picture for a placeholder instead of leaving the last frame up as if it were live.
+   */
+  private watchRemoteVideo(t: MediaStreamTrack): void {
+    if (t.kind !== 'video' || this.watched.has(t)) return;
+    this.watched.add(t);
+    const flow = (flowing: boolean) => () => {
+      if (!this.closed) this.o.onRemoteVideoFlow?.(flowing);
+    };
+    t.addEventListener('mute', flow(false));
+    t.addEventListener('unmute', flow(true));
   }
 
   get localStream(): StreamHandle | undefined {
@@ -84,6 +112,29 @@ export class MobileCallSession implements SessionLike {
 
   private async acquire(): Promise<void> {
     if (this.local) return;
+    // A camera opened while the call rang is adopted as is (opening it twice would fight over the device);
+    // only the microphone is added to it.
+    if (this.o.preview && this.o.media === 'video') {
+      const early = this.o.preview.stream as unknown as MediaStream;
+      let mic: MediaStream;
+      try {
+        mic = await mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (e) {
+        early.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+        throw e;
+      }
+      if (this.closed) {
+        mic.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+        early.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+        return;
+      }
+      for (const t of mic.getAudioTracks()) early.addTrack(t);
+      this.local = early;
+      for (const track of early.getAudioTracks()) this.pc.addTrack(track, early);
+      const cam = early.getVideoTracks()[0] ?? null;
+      this.videoTx = this.pc.addTransceiver(cam ?? 'video', { direction: 'sendrecv', streams: [early] });
+      return;
+    }
     const stream = await mediaDevices.getUserMedia({
       // Echo cancellation, noise suppression and AGC are on by default in the
       // native WebRTC audio module (this stack's constraint type has no keys
@@ -134,7 +185,7 @@ export class MobileCallSession implements SessionLike {
       t: 'state',
       mic: this.local?.getAudioTracks()[0]?.enabled ?? false,
       cam: this.camWanted,
-      sharing: false,
+      sharing: !!this.screen,
     });
   }
 
@@ -245,7 +296,8 @@ export class MobileCallSession implements SessionLike {
       }
       if (track) track.enabled = want;
       this.camWanted = want;
-      await this.videoTx?.sender.replaceTrack(want ? (track ?? null) : null);
+      // A live share owns the sender; the camera takes its place again when the share stops.
+      if (!this.screen) await this.videoTx?.sender.replaceTrack(want ? (track ?? null) : null);
       this.announce();
       return want;
     });
@@ -285,7 +337,53 @@ export class MobileCallSession implements SessionLike {
       this.local.addTrack(fresh);
       this.facing = facing;
       this._camEpoch++;
-      await this.videoTx?.sender.replaceTrack(fresh);
+      if (!this.screen) await this.videoTx?.sender.replaceTrack(fresh);
+    });
+  }
+
+  /** Capture this device's screen and send it in the video slot. Android shows the system
+   *  "start recording" prompt; refusing it rejects (the controller treats that as a plain "no").
+   *  Resolves false if the call ended while the prompt was open. */
+  async startShare(): Promise<boolean> {
+    const result = await this.enqueue(async () => {
+      if (!this.videoTx) throw new Error('call has no video slot');
+      const stream = await mediaDevices.getDisplayMedia();
+      // The call can end while the system prompt is open; a capture landing afterwards has
+      // nothing left to stop it.
+      if (this.closed) {
+        stream.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+        return false;
+      }
+      const track = stream.getVideoTracks()[0];
+      if (!track) {
+        stream.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+        throw new Error('no screen track');
+      }
+      this.screen?.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+      this.screen = stream;
+      // Android's own "stop sharing" ends the track without us. Without this the app would keep
+      // claiming to share a screen that stopped, and never put the camera back.
+      track.addEventListener('ended', () => {
+        if (this.screen !== stream) return;
+        void this.stopShare().then(() => this.o.onShareEnded?.());
+      });
+      await this.videoTx.sender.replaceTrack(track);
+      this.announce();
+      return true;
+    });
+    return result ?? false;
+  }
+
+  /** Stop sharing and give the video slot back to the camera, if the user had it on. Safe to
+   *  call when nothing is being shared. */
+  async stopShare(): Promise<void> {
+    await this.enqueue(async () => {
+      if (!this.screen) return;
+      this.screen.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+      this.screen = undefined;
+      const cam = this.local?.getVideoTracks()[0] ?? null;
+      await this.videoTx?.sender.replaceTrack(this.camWanted ? cam : null);
+      this.announce();
     });
   }
 
@@ -314,7 +412,7 @@ export class MobileCallSession implements SessionLike {
       }
       this.local.removeTrack(old);
       this.local.addTrack(fresh);
-      await this.videoTx?.sender.replaceTrack(fresh);
+      if (!this.screen) await this.videoTx?.sender.replaceTrack(fresh);
     }).catch(() => {});
   }
 
@@ -324,6 +422,8 @@ export class MobileCallSession implements SessionLike {
     this.appSub?.remove();
     this.appSub = undefined;
     this.local?.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+    this.screen?.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+    this.screen = undefined;
     this.remote.getTracks().forEach((t: MediaStreamTrack) => t.stop());
     try {
       this.pc.close();
@@ -332,4 +432,16 @@ export class MobileCallSession implements SessionLike {
     }
     this.o.onClosed(reason);
   }
+}
+
+/**
+ * Open the front camera on its own (no microphone), for the caller's self-view while a video call rings. The session
+ * adopts the returned stream when the call is answered; if the call ends first the caller releases it.
+ */
+export async function openCameraPreview(): Promise<CameraPreview> {
+  const stream = await mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user' } });
+  return {
+    stream: stream as unknown as StreamHandle,
+    release: () => stream.getTracks().forEach((t: MediaStreamTrack) => t.stop()),
+  };
 }

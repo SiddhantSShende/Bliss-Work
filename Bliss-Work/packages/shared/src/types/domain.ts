@@ -831,6 +831,12 @@ export const StickyTaskDTO = z.object({
   deadlineAt: z.string().nullable().optional(),
   /** When the deadline passed unmet (status MISSED). */
   missedAt: z.string().nullable().optional(),
+  /** How many times the allocator has reopened THIS assignment with Reassign; 0/absent = never (an older
+   *  server omits it). Reassign clears `acknowledgedAt`, so while this is > 0 and `myStatus` is SENT the
+   *  assignee owes an acknowledgement of the current reassignment. */
+  reassignCount: z.number().int().nonnegative().optional(),
+  /** When the latest reassignment happened. */
+  reassignedAt: z.string().nullable().optional(),
   participants: z.array(TaskParticipantDTO).default([]),
 });
 export type StickyTaskDTO = z.infer<typeof StickyTaskDTO>;
@@ -1102,6 +1108,74 @@ export const ChannelReadReceiptDTO = z.object({
   readAt: z.string(),
 });
 export type ChannelReadReceiptDTO = z.infer<typeof ChannelReadReceiptDTO>;
+
+/**
+ * The "Seen by N" badge for one of the caller's OWN channel messages: how many
+ * eligible members have read it, and how many are eligible (every current, active
+ * member except the sender). `GET /channels/{id}/receipts/summary`.
+ */
+export const ChannelSeenCountDTO = z.object({
+  messageId: z.string().uuid(),
+  seenCount: z.number().int().nonnegative(),
+  eligibleCount: z.number().int().nonnegative(),
+});
+export type ChannelSeenCountDTO = z.infer<typeof ChannelSeenCountDTO>;
+
+/** One row of the Seen / Not Seen Yet list. `readAt` is when that member's read cursor last moved —
+ *  an upper bound on when they saw the message, never an exact time — and is absent for Not Seen. */
+export const ChannelSeenMemberDTO = z.object({
+  userId: z.string().uuid(),
+  name: z.string(),
+  readAt: z.string().optional(),
+});
+export type ChannelSeenMemberDTO = z.infer<typeof ChannelSeenMemberDTO>;
+
+/** One page of one list (`status`) for one message, with the totals both lists add up to.
+ *  `GET /channels/{id}/messages/{messageId}/seen-by?status=seen|unseen&limit=&offset=`. */
+export const ChannelSeenByDTO = z.object({
+  messageId: z.string().uuid(),
+  status: z.enum(["seen", "unseen"]),
+  seenCount: z.number().int().nonnegative(),
+  eligibleCount: z.number().int().nonnegative(),
+  members: z.array(ChannelSeenMemberDTO),
+  hasMore: z.boolean(),
+});
+export type ChannelSeenByDTO = z.infer<typeof ChannelSeenByDTO>;
+
+/**
+ * One entry of the caller's Star History (`GET /api/v1/stars`): a message they starred in a DM or
+ * a channel, as it is now, with who sent it, where it lives and when THEY starred it. A star is a
+ * personal bookmark, so the list is the caller's alone. `kind` says which of the two id sets applies:
+ * a DM entry has `conversationId` + `peerId`, a channel entry has `channelId`. `scopeName` is the
+ * channel's name or the other person's name. Attachments travel inside `body` exactly as they do in
+ * the conversation itself (the chat envelope), so the same preview and download code applies.
+ */
+export const StarredMessageDTO = z.object({
+  messageId: z.string().uuid(),
+  kind: z.enum(["dm", "channel"]),
+  starredAt: z.string(),
+  conversationId: z.string().optional(),
+  peerId: z.string().optional(),
+  channelId: z.string().optional(),
+  scopeName: z.string().default(""),
+  seq: z.number().int(),
+  senderId: z.string(),
+  senderUsername: z.string().default(""),
+  senderDisplayName: z.string().default(""),
+  body: z.string().default(""),
+  messageKind: z.string().optional(),
+  createdAt: z.string(),
+  replyToId: z.string().optional(),
+  isForward: z.boolean().optional(),
+});
+export type StarredMessageDTO = z.infer<typeof StarredMessageDTO>;
+
+/** One page of Star History; `nextCursor` (absent at the end) is passed back verbatim for the next. */
+export const StarHistoryPageDTO = z.object({
+  items: z.array(StarredMessageDTO),
+  nextCursor: z.string().optional(),
+});
+export type StarHistoryPageDTO = z.infer<typeof StarHistoryPageDTO>;
 
 /**
  * Where an attachment lives, and therefore who may read it.

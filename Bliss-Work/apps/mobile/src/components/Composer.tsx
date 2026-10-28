@@ -14,6 +14,8 @@ interface ComposerProps {
   onChangeText: (text: string) => void;
   onSend: () => void;
   sending?: boolean;
+  /** Files are waiting to go with the next message: Send is available even with no text. */
+  hasAttachments?: boolean;
   attachAvailable: boolean;
   /** Documents (any file type). */
   onAttach?: () => void;
@@ -34,6 +36,7 @@ export function Composer({
   onChangeText,
   onSend,
   sending,
+  hasAttachments,
   attachAvailable,
   onAttach,
   onAttachMedia,
@@ -51,7 +54,7 @@ export function Composer({
   const [menuOpen, setMenuOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [keyboardUp, setKeyboardUp] = useState(false);
-  const canSend = value.trim().length > 0 && !sending;
+  const canSend = (value.trim().length > 0 || !!hasAttachments) && !sending;
   const hasMenu = (attachAvailable && (!!onAttach || !!onAttachMedia)) || !!onShareLocation;
 
   useEffect(() => {
@@ -99,8 +102,8 @@ export function Composer({
           }}
           onBlur={() => setInputFocused(false)}
         />
-        <Pressable onPress={onSend} disabled={!canSend} style={[styles.sendButton, !canSend && styles.sendButtonDisabled]} accessibilityRole="button" accessibilityLabel="Send">
-          <SendHorizontal size={18} color={colors.accentFg} />
+        <Pressable onPress={onSend} disabled={!canSend} style={[styles.sendButton, !canSend && styles.sendButtonDisabled]} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !canSend, busy: !!sending }}>
+          {sending ? <ActivityIndicator size="small" color={colors.accentFg} /> : <SendHorizontal size={18} color={colors.accentFg} />}
         </Pressable>
       </View>
       {showEmoji ? (

@@ -30,6 +30,7 @@ const (
 	TypeNotificationRead      = "notification.read"
 	TypeOrgDeleted            = "org.deleted"
 	TypeChannelMemberJoined   = "channel.member.joined"
+	TypeChannelRenamed        = "channel.renamed"
 	TypeMessageCreated        = "message.created"
 	TypeChannelMessageCreated = "channel.message.created"
 	TypeCallScheduled         = "call.scheduled"
@@ -47,6 +48,10 @@ const (
 	KindTaskWithdrawn    = "TASK_WITHDRAWN"
 	KindChannelAdded     = "CHANNEL_ADDED"
 	KindChannelCreated   = "CHANNEL_CREATED"
+	// KindChannelRenamed exists only on the PUSH path. It is deliberately never stored or sent to
+	// clients as a notification row: the client's notification kind is a closed enum, so persisting a
+	// kind older app builds do not know would break their notification list.
+	KindChannelRenamed   = "CHANNEL_RENAMED"
 	KindDMMessage        = "DM_MESSAGE"
 	KindChannelMessage   = "CHANNEL_MESSAGE"
 	KindMeetingScheduled = "MEETING_SCHEDULED"
@@ -88,6 +93,19 @@ type ChannelMemberJoined struct {
 	UserID           string `json:"userId"`
 	ActorID          string `json:"actorId"`
 	ActorDisplayName string `json:"actorDisplayName"`
+}
+
+// ChannelRenamed is consumed off messaging.events.v1 (published by RenameChannel).
+type ChannelRenamed struct {
+	Type             string   `json:"type"`
+	EventID          string   `json:"eventId"`
+	OrgID            string   `json:"orgId"`
+	ChannelID        string   `json:"channelId"`
+	OldName          string   `json:"oldName"`
+	NewName          string   `json:"newName"`
+	ActorID          string   `json:"actorId"`
+	ActorDisplayName string   `json:"actorDisplayName"`
+	Members          []string `json:"members"`
 }
 
 type MessageCreated struct {

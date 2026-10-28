@@ -35,6 +35,7 @@ export const EventType = {
   ChannelMessageReaction: "channel.message.reaction",
   ChannelMessagePinned: "channel.message.pinned",
   ChannelMemberJoined: "channel.member.joined",
+  ChannelRenamed: "channel.renamed",
   ChannelMemberRemoved: "channel.member.removed",
   ChannelRoleChanged: "channel.member.role_changed",
   ChannelBlocked: "channel.blocked",
@@ -460,6 +461,22 @@ export const ChannelMemberJoined = z.object({
   /** The joiner's handle. Present for parity with the server event; the client
    *  has no use for it (and it is the email local-part — see lib/userLabel). */
   username: z.string().optional(),
+});
+
+/**
+ * A channel manager changed the channel's name. Replaces the old "X renamed channel from A to B"
+ * message: a rename is metadata, so clients just swap the name (and the server sends a push).
+ * Routed to the whole roster (ws-gateway/internal/contract/contract.go).
+ */
+export const ChannelRenamed = z.object({
+  type: z.literal(EventType.ChannelRenamed),
+  ...envelope,
+  channelId: z.string().uuid(),
+  oldName: z.string(),
+  newName: z.string(),
+  actorId: z.string().uuid(),
+  actorDisplayName: z.string().optional(),
+  members: z.array(z.string().uuid()).optional(),
 });
 
 export const ChannelMemberRemoved = z.object({
@@ -971,6 +988,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   ChannelMessageReaction,
   ChannelMessagePinned,
   ChannelMemberJoined,
+  ChannelRenamed,
   ChannelMemberRemoved,
   ChannelRoleChanged,
   ChannelBlocked,
@@ -1010,6 +1028,7 @@ export type ChannelMessageDeleted = z.infer<typeof ChannelMessageDeleted>;
 export type ChannelMessageReaction = z.infer<typeof ChannelMessageReaction>;
 export type ChannelMessagePinned = z.infer<typeof ChannelMessagePinned>;
 export type ChannelMemberJoined = z.infer<typeof ChannelMemberJoined>;
+export type ChannelRenamed = z.infer<typeof ChannelRenamed>;
 export type ChannelMemberRemoved = z.infer<typeof ChannelMemberRemoved>;
 export type ChannelRoleChanged = z.infer<typeof ChannelRoleChanged>;
 export type ChannelBlocked = z.infer<typeof ChannelBlocked>;

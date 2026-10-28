@@ -1,6 +1,7 @@
-import { buildFilePart, buildUploadUrl, uploadAttachmentNative, UploadError } from '../uploadAttachment';
+import { buildFilePart, buildUploadUrl, isUploadCancelled, uploadAttachmentNative, UploadError } from '../uploadAttachment';
 
-type Reply = { status: number; body: string } | 'error';
+/** `progress` is replayed as upload progress events before the answer; 'hang' never answers (until aborted). */
+type Reply = { status: number; body: string; progress?: [number, number][] } | 'error' | 'hang';
 
 /** Minimal XHR double that records what the request looked like on the wire. */
 function installFakes(replies: Reply[]) {
@@ -18,7 +19,7 @@ function installFakes(replies: Reply[]) {
     timeout = 0;
     headers: Record<string, string> = {};
     url = '';
-    upload: { onprogress?: unknown } = {};
+    upload: { onprogress?: (e: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
     onload?: () => void;
     onerror?: () => void;
     ontimeout?: () => void;
@@ -35,8 +36,10 @@ function installFakes(replies: Reply[]) {
     send(form: FakeForm) {
       sent.push({ url: this.url, headers: this.headers, form });
       const r = replies.shift()!;
+      if (r === 'hang') return;
       queueMicrotask(() => {
         if (r === 'error') return this.onerror?.();
+        for (const [loaded, total] of r.progress ?? []) this.upload.onprogress?.({ lengthComputable: true, loaded, total });
         this.status = r.status;
         this.responseText = r.body;
         this.onload?.();
@@ -110,3 +113,59 @@ describe('uploadAttachmentNative', () => {
     await expect(uploadAttachmentNative({ ...base, getToken: () => 't' })).rejects.toMatchObject({ status: 502 });
   });
 });
+
+describe('upload progress (the 200% bug)', () => {
+  it('never reports more than 99% while uploading, even when React Native counts more bytes than its own total', async () => {
+    // RN's total came from InputStream.available(): 4 MB for a 10 MB file, then loaded overruns it.
+    installFakes([{ status: 201, body: OK, progress: [[1_000_000, 4_000_000], [4_000_000, 4_000_000], [8_000_000, 4_000_000], [10_000_000, 4_000_000]] }]);
+    const ratios: number[] = [];
+    await uploadAttachmentNative({ ...base, file: { ...base.file, size: 10_000_000 }, getToken: () => 't', onRatio: (r) => ratios.push(r) });
+    expect(ratios.length).toBeGreaterThan(0);
+    for (const r of ratios) {
+      expect(r).toBeGreaterThanOrEqual(0);
+      expect(r).toBeLessThan(1);
+    }
+    // monotonic within the attempt
+    expect([...ratios].sort((a, b) => a - b)).toEqual(ratios);
+  });
+
+  it('still hands the raw numbers to onProgress for anyone who wants them', async () => {
+    installFakes([{ status: 201, body: OK, progress: [[2, 1]] }]);
+    const raw: [number, number][] = [];
+    await uploadAttachmentNative({ ...base, getToken: () => 't', onProgress: (l, t) => raw.push([l, t]) });
+    expect(raw).toEqual([[2, 1]]);
+  });
+
+  it('starts again from 0 for the retry after a token refresh instead of adding to the first attempt', async () => {
+    installFakes([
+      { status: 401, body: '{}', progress: [[800, 1000]] },
+      { status: 201, body: OK, progress: [[100, 1000], [1000, 1000]] },
+    ]);
+    const ratios: number[] = [];
+    await uploadAttachmentNative({ ...base, getToken: () => 'old', refreshToken: async () => 'new', onRatio: (r) => ratios.push(r) });
+    expect(ratios).toEqual([0.8, 0, 0.1, 0.99]);
+  });
+});
+
+describe('cancelling an upload', () => {
+  it('aborting rejects as a CANCELLED upload — not a failure', async () => {
+    installFakes(['hang']);
+    const ac = new AbortController();
+    const p = uploadAttachmentNative({ ...base, getToken: () => 't', signal: ac.signal });
+    ac.abort();
+    const err = await p.catch((e) => e);
+    expect(err).toBeInstanceOf(UploadError);
+    expect(isUploadCancelled(err)).toBe(true);
+    expect(isUploadCancelled(new UploadError(0, 'network error during upload'))).toBe(false);
+  });
+
+  it('an already-aborted signal never sends anything and rejects as cancelled', async () => {
+    const sent = installFakes([{ status: 201, body: OK }]);
+    const ac = new AbortController();
+    ac.abort();
+    const err = await uploadAttachmentNative({ ...base, getToken: () => 't', signal: ac.signal }).catch((e) => e);
+    expect(isUploadCancelled(err)).toBe(true);
+    expect(sent).toHaveLength(0);
+  });
+});
+

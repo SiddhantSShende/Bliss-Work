@@ -1,4 +1,4 @@
-import { attachmentViewer } from './attachmentViewer';
+import { attachmentViewer, type ViewerImage } from './attachmentViewer';
 
 /**
  * `chatEnvelope.ts`'s own `canPreviewDocInApp` also says yes to
@@ -19,6 +19,8 @@ function canPreviewDocInApp(mime: string): boolean {
 }
 
 export interface OpenableAttachment {
+  /** The chat/channel attachment id, when there is one (enables Download in the viewer). */
+  id?: string;
   name: string;
   size: number;
   mime: string;
@@ -42,15 +44,17 @@ export interface OpenableAttachment {
  */
 export function openAttachment(item: OpenableAttachment, url: string | undefined): void {
   if (item.mime.startsWith('image/') && url) {
-    attachmentViewer.open({ kind: 'image', images: [{ uri: url, name: item.name }], index: 0 });
+    attachmentViewer.open({ kind: 'image', images: [viewerImage(item, url)], index: 0 });
     return;
   }
   if (url && canPreviewDocInApp(item.mime)) {
-    attachmentViewer.open({ kind: 'doc', url, name: item.name, mime: item.mime });
+    attachmentViewer.open({ kind: 'doc', url, name: item.name, mime: item.mime, id: item.id, sizeBytes: item.size });
     return;
   }
-  attachmentViewer.open({ kind: 'details', name: item.name, sizeBytes: item.size, mime: item.mime, url });
+  attachmentViewer.open({ kind: 'details', name: item.name, sizeBytes: item.size, mime: item.mime, url, id: item.id });
 }
+
+const viewerImage = (item: OpenableAttachment, uri: string): ViewerImage => ({ uri, name: item.name, id: item.id, mime: item.mime, sizeBytes: item.size });
 
 /**
  * The message bubble's image/video grid: tapping one image opens ALL the
@@ -73,10 +77,34 @@ export function openImageGroup<T extends OpenableAttachment>(
   if (index >= 0) {
     attachmentViewer.open({
       kind: 'image',
-      images: images.map((x) => ({ uri: x.uri, name: x.item.name })),
+      images: images.map((x) => viewerImage(x.item, x.uri)),
       index,
     });
     return;
   }
   openAttachment(tapped, urlOf(tapped));
+}
+
+/** The slice of a pending (picked, unsent) file the preview needs. */
+export interface PreviewablePending {
+  key: string;
+  name: string;
+  size?: number;
+  mime: string;
+  previewUri?: string;
+}
+
+/**
+ * Preview the pictures picked for the next message, starting on the one tapped. The viewer opens on the local
+ * files (nothing is uploaded or sent by looking at them) and offers Remove, which only takes a picture out of
+ * the unsent selection. Returns false when there is nothing to show (not a picture, or no local preview).
+ */
+export function openPendingPreview(pending: readonly PreviewablePending[], tappedKey: string, onRemove: (pendingKey: string) => void): boolean {
+  const images = pending
+    .filter((p): p is PreviewablePending & { previewUri: string } => p.mime.startsWith('image/') && !!p.previewUri)
+    .map((p): ViewerImage => ({ uri: p.previewUri, name: p.name, mime: p.mime, sizeBytes: p.size, pendingKey: p.key }));
+  const index = images.findIndex((i) => i.pendingKey === tappedKey);
+  if (index < 0) return false;
+  attachmentViewer.open({ kind: 'image', images, index, pending: { onRemove } });
+  return true;
 }

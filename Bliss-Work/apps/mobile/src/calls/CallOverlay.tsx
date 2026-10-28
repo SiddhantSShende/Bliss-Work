@@ -13,6 +13,8 @@ import {
   Volume2,
   VolumeX,
   X,
+  ScreenShare,
+  ScreenShareOff,
   type LucideIcon,
 } from 'lucide-react-native';
 import {
@@ -44,7 +46,8 @@ import { useCalls, useDirectCall, useRoomCall } from './CallProvider';
 import { SlideToAnswer } from './SlideToAnswer';
 import { useCallerProfile } from './useCallerProfile';
 import { MeetingRoom } from '../meetings/MeetingRoom';
-import { MeetingBar } from '../meetings/MeetingBar';
+import { FloatingCall } from '../meetings/FloatingCall';
+import { DirectCallScreen } from './DirectCallScreen';
 import { CallPip, MeetingPip } from '../meetings/MeetingPip';
 import { meetingUi, useMeetingUi } from '../meetings/meetingUi';
 import { usePip } from '../meetings/usePip';
@@ -53,6 +56,7 @@ import type { RoomParticipantView, RoomSnapshot } from './roomController';
 import {
   alreadyInCallIds,
   backAction,
+  backMinimizes,
   pendingInvitees,
   summarizeOutcome,
   type AddProgress,
@@ -115,9 +119,9 @@ export function CallOverlay() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       const dp = dc.getSnapshot().phase;
       const rp = rc.getSnapshot().phase;
-      // A live meeting: Back minimizes it (like every meeting app) instead of
-      // hanging up. Leaving is an explicit choice (End -> Leave).
-      if (dp === 'idle' && (rp === 'connected' || rp === 'reconnecting')) {
+      // A live meeting or 1:1 call: Back minimizes it (like every call app) instead of
+      // hanging up. Leaving is an explicit choice (End / Leave).
+      if (backMinimizes(dp, rp)) {
         meetingUi.minimize();
         return true;
       }
@@ -192,6 +196,8 @@ function CallLayer() {
   usePip(callLive && !room.sharing);
   const { minimized, inPip } = useMeetingUi();
   // The meeting screen is an opaque stage; blurring the app under it is wasted work.
+  // A 1:1 call (other than the ring) draws its own dark, opaque screen (DirectCallScreen): no blur to set up behind it.
+  const darkCall = showDirect && direct.phase !== 'incoming';
   const meetingScreen = showRoom && (room.phase === 'joining' || room.phase === 'waiting' || room.phase === 'connected' || room.phase === 'reconnecting');
 
   // Fade the whole layer (blur + wash + UI together) with the native driver, so
@@ -277,11 +283,11 @@ function CallLayer() {
     );
   }
 
-  // Minimized: only the slim return bar; the app underneath stays usable.
+  // Minimized: a small draggable window; the app underneath stays usable.
   if (minimized && callLive) {
     return (
       <Animated.View style={[styles.layer, { opacity: fade }]} pointerEvents="box-none">
-        <MeetingBar />
+        <FloatingCall />
       </Animated.View>
     );
   }
@@ -289,7 +295,7 @@ function CallLayer() {
   return (
     <Animated.View style={[styles.layer, { opacity: fade }]} pointerEvents={active ? 'auto' : 'none'}>
       {/* 1. Full-screen blur of the app behind the call. */}
-      {hasRealBlur && !meetingScreen ? (
+      {hasRealBlur && !meetingScreen && !darkCall ? (
         <BlurView
           intensity={BLUR_INTENSITY}
           tint={isDark ? 'dark' : 'light'}
@@ -299,7 +305,7 @@ function CallLayer() {
         />
       ) : null}
       {/* 2. Theme-tinted translucent wash: keeps light light and dark dark. */}
-      {!meetingScreen ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: wash }]} /> : null}
+      {!meetingScreen && !darkCall ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: wash }]} /> : null}
       {/* 3. Call UI, sharp, above both. */}
       {showDirect ? <DirectCallView s={direct} add={addProps} /> : meetingScreen ? <MeetingRoom s={room} add={addProps} /> : showRoom ? <RoomCallView s={room} add={addProps} /> : null}
 
@@ -599,11 +605,9 @@ function RingView({
 
 function DirectCallView({ s, add }: { s: CallSnapshot; add: AddProps }) {
   const { direct } = useCalls();
-  const colors = useThemeColors();
-  const insets = useSafeAreaInsets();
-  const styles2 = useMemo(() => createStyles(colors), [colors]);
   const elapsed = useElapsed(s.phase === 'connected' || s.phase === 'reconnecting' ? s.connectedAt : undefined);
   const name = s.peerName ?? 'Contact';
+  const peer = useCallerProfile(s.peerId, name);
 
   if (s.phase === 'incoming') {
     return (
@@ -617,99 +621,46 @@ function DirectCallView({ s, add }: { s: CallSnapshot; add: AddProps }) {
     );
   }
 
-  const dead = s.phase === 'ended' || s.phase === 'rejected' || s.phase === 'failed';
-  const status =
-    s.phase === 'outgoing'
-      ? 'Calling…'
-      : s.phase === 'connecting'
-        ? 'Connecting…'
-        : s.phase === 'reconnecting'
-          ? 'Reconnecting…'
-          : s.phase === 'connected'
-            ? elapsed
-            : s.phase === 'rejected'
-              ? 'Call declined'
-              : s.phase === 'failed'
-                ? (s.reason ?? 'Call connection failed')
-                : (s.reason ?? 'Call ended');
-
-  const remoteVisible = (s.peerCamOn || s.peerSharing) && !!s.remoteStream && (s.phase === 'connected' || s.phase === 'reconnecting');
-  const camOn = s.camOn && !!s.localStream;
   const showAdd = s.phase === 'connected';
   const addReady = !!s.recordId && !add.progress;
 
   return (
-    <View style={styles.fill}>
-      {remoteVisible ? (
-        <RTCView streamURL={s.remoteStream!.toURL()} style={StyleSheet.absoluteFill} objectFit="cover" />
-      ) : null}
-      {remoteVisible ? <View style={styles2.scrim} pointerEvents="none" /> : null}
+    <DirectCallScreen
+      s={s}
+      peer={{ name: peer.name, avatarUrl: peer.avatarUrl }}
+      elapsed={elapsed}
+      canShareScreen={direct.canShareScreen}
+      actions={{
+        toggleMic: () => direct.toggleMic(),
+        toggleCam: () => void direct.toggleCam(),
+        switchCamera: () => void direct.switchCamera(),
+        toggleSpeaker: () => direct.toggleSpeaker(),
+        toggleScreenShare: () => void direct.toggleScreenShare(),
+        hangup: () => direct.hangup(),
+        retry: () => void direct.retry(),
+        minimize: () => meetingUi.minimize(),
+      }}
+      addButton={showAdd ? <AddMemberIconButton onPress={() => (s.recordId ? add.open() : void 0)} disabled={!addReady} busy={!!add.progress} /> : null}
+      notice={<AddNotice notice={add.notice} progress={add.progress} onDismiss={add.dismissNotice} onVideo />}
+      hint={showAdd && !s.recordId ? 'Getting the call ready…' : undefined}
+    />
+  );
+}
 
-      <View style={[styles.fill, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}>
-        <View style={styles.top}>
-          <Brand />
-        </View>
-
-        {!remoteVisible ? (
-          <View style={styles.center}>
-            <Avatar name={name} size={112} />
-            <Text style={[styles.name, { color: colors.fg }]} numberOfLines={2}>
-              {name}
-            </Text>
-            <Text style={[styles.sub, { color: s.phase === 'failed' ? colors.danger : colors.muted }]}>{status}</Text>
-            {showAdd ? (
-              <View style={{ marginTop: spacing.md }}>
-                <AddMemberButton
-                  onPress={() => (s.recordId ? add.open() : void 0)}
-                  disabled={!addReady}
-                  busy={!!add.progress}
-                />
-                {!s.recordId ? <Text style={[styles.hint, { color: colors.muted }]}>Getting the call ready…</Text> : null}
-              </View>
-            ) : null}
-            <AddNotice notice={add.notice} progress={add.progress} onDismiss={add.dismissNotice} />
-          </View>
-        ) : (
-          <>
-            <View style={styles2.overVideoHeader}>
-              <Text style={styles2.overName} numberOfLines={1}>
-                {name}
-              </Text>
-              <Text style={styles2.overStatus}>{status}</Text>
-              {showAdd ? (
-                <View style={{ marginTop: spacing.sm }}>
-                  <AddMemberButton onPress={() => (s.recordId ? add.open() : void 0)} disabled={!addReady} busy={!!add.progress} onVideo />
-                </View>
-              ) : null}
-            </View>
-            <AddNotice notice={add.notice} progress={add.progress} onDismiss={add.dismissNotice} onVideo />
-          </>
-        )}
-
-        {camOn ? (
-          <View style={[styles2.pip, { top: insets.top + 56 }]}>
-            <RTCView key={s.camEpoch} streamURL={s.localStream!.toURL()} style={styles.fill} objectFit="cover" mirror={s.camMirror} zOrder={1} />
-          </View>
-        ) : null}
-
-        {dead ? (
-          <View style={styles2.deadActions}>
-            {s.phase === 'failed' ? (
-              <Ctrl icon={RefreshCw} label="Retry" onPress={() => void direct.retry()} size={64} />
-            ) : null}
-            <Ctrl icon={PhoneOff} label={s.phase === 'failed' ? 'End call' : 'Close'} onPress={() => direct.hangup()} tone="danger" size={64} />
-          </View>
-        ) : (
-          <View style={styles2.controls}>
-            <Ctrl icon={s.micOn ? Mic : MicOff} label={s.micOn ? 'Mute' : 'Unmute'} off={!s.micOn} onPress={() => direct.toggleMic()} onVideo={remoteVisible} />
-            <Ctrl icon={s.camOn ? VideoIcon : VideoOff} label={s.camOn ? 'Camera' : 'Camera off'} off={!s.camOn} onPress={() => void direct.toggleCam()} onVideo={remoteVisible} />
-            {s.camOn ? <Ctrl icon={SwitchCamera} label="Flip" onPress={() => void direct.switchCamera()} onVideo={remoteVisible} /> : null}
-            <Ctrl icon={s.speakerOn ? Volume2 : VolumeX} label="Speaker" off={!s.speakerOn} onPress={() => direct.toggleSpeaker()} onVideo={remoteVisible} />
-            <Ctrl icon={PhoneOff} label="End" tone="danger" onPress={() => direct.hangup()} onVideo={remoteVisible} />
-          </View>
-        )}
-      </View>
-    </View>
+/** "Add member" as a round icon button for the call's top bar (the labelled pill is used on the meeting screens). */
+function AddMemberIconButton({ onPress, disabled, busy }: { onPress: () => void; disabled?: boolean; busy?: boolean }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={busy}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel="Add member"
+      accessibilityState={{ disabled: !!disabled || !!busy }}
+      style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)', opacity: disabled ? 0.5 : 1 }}
+    >
+      {busy ? <ActivityIndicator size="small" color="#ffffff" /> : <UserPlus size={20} color="#ffffff" />}
+    </Pressable>
   );
 }
 
@@ -921,6 +872,19 @@ function createStyles(colors: ThemeColors) {
     overVideoHeader: { alignItems: 'center', gap: 2, paddingHorizontal: spacing.xl },
     overName: { color: '#ffffff', fontSize: 20, fontWeight: '800' },
     overStatus: { color: 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '500' },
+    shareBanner: {
+      position: 'absolute',
+      top: -44,
+      alignSelf: 'center',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      borderRadius: 999,
+      backgroundColor: 'rgba(220,38,38,0.92)',
+    },
+    shareBannerText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
     pip: {
       position: 'absolute',
       right: spacing.lg,

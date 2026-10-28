@@ -32,10 +32,18 @@ export const qk = {
   callsRange: (fromISO: string, toISO: string) => ['callsRange', fromISO, toISO] as const,
   channels: ['channels'] as const,
   openChannels: ['openChannels'] as const,
+  /** The Browse tab's paged directory. Under the `openChannels` prefix, so invalidating that refreshes this too. */
+  openChannelsBrowse: ['openChannels', 'browse'] as const,
   channelMessages: (channelId: string) => ['channelMessages', channelId] as const,
   /** Channel twin of `qk.reactions` — same prefix-invalidation contract. */
   channelReactions: (channelId: string) => ['channelReactions', channelId] as const,
   channelRoster: (channelId: string) => ['channelRoster', channelId] as const,
+  /** Ids the caller has starred in one DM / channel — what marks a bubble and flips Star ↔ Unstar. */
+  starredIds: (kind: 'chat' | 'channel', scopeId: string) => ['starredIds', kind, scopeId] as const,
+  /** The caller's starred messages in a channel (Channel Info → Starred Messages). */
+  channelStarred: (channelId: string) => ['channelStarred', channelId] as const,
+  /** The caller's Star History across every DM and channel (an infinite query). */
+  starHistory: ['starHistory'] as const,
   mailInbox: ['mailInbox'] as const,
   mailDetail: (mailId: string) => ['mailDetail', mailId] as const,
   presence: ['presence'] as const,

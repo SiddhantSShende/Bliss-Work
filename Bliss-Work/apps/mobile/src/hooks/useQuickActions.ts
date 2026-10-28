@@ -6,17 +6,18 @@ import { navigateToQuickAction, type QuickActionTarget } from '../navigation/nav
 
 /**
  * Receives the iOS home-screen quick actions (Info.plist
- * `UIApplicationShortcutItems`) and routes them into the same Quick Chat /
- * Quick Channel / Quick Task flows the Android launcher shortcuts open.
+ * `UIApplicationShortcutItems`) and routes them into the Quick Chat /
+ * Quick Channel / Quick Task flows (src/quick). On Android the launcher shortcuts do NOT come through
+ * here: they start QuickActionActivity directly (its own task, never MainActivity — see
+ * QuickRoot.tsx).
  *
  * Mounted at the app ROOT (RootNavigator), not inside the tabs: on a cold start
  * the tabs are never rendered when a quick flow is showing, so a hook living
  * there would never see the launching action.
  *
  * Android does not use this at all: its shortcuts are static (res/xml/
- * shortcuts.xml) `blisswork://quick/<flow>` VIEW intents, picked up by the
- * Linking listener in RootNavigator. (Registering Android ones dynamically here
- * as well would list every shortcut twice.)
+ * shortcuts.xml). (Registering Android ones dynamically here as well would
+ * list every shortcut twice.)
  */
 function handle(id: string, cold: boolean) {
   const mode = quickModeFromActionId(id);

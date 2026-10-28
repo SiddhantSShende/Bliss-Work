@@ -27,6 +27,8 @@ interface SwipeToDeleteProps {
   children: React.ReactNode;
   onDelete: () => void | Promise<void>;
   deleteActionComponent: React.ReactNode;
+  /** Accessibility label of the revealed action (default "Delete"). */
+  actionLabel?: string;
 }
 
 /**
@@ -36,7 +38,7 @@ interface SwipeToDeleteProps {
  * Resting state is closed (0) or open (-SWIPE_OPEN_WIDTH); `swipeSettle` decides
  * which, or whether the pull is a delete.
  */
-export function SwipeToDelete({ swipeId, children, onDelete, deleteActionComponent }: SwipeToDeleteProps) {
+export function SwipeToDelete({ swipeId, children, onDelete, deleteActionComponent, actionLabel = 'Delete' }: SwipeToDeleteProps) {
   const colors = useThemeColors();
   const { width } = useWindowDimensions();
   const widthRef = useRef(width);
@@ -129,7 +131,7 @@ export function SwipeToDelete({ swipeId, children, onDelete, deleteActionCompone
         <View style={styles.stripIcon}>{deleteActionComponent}</View>
       </Animated.View>
       {/* Stationary touch target over the revealed area (the row covers it until pulled aside). */}
-      <Pressable style={styles.hit} onPress={runDelete} accessibilityRole="button" accessibilityLabel="Delete" />
+      <Pressable style={styles.hit} onPress={runDelete} accessibilityRole="button" accessibilityLabel={actionLabel} />
       <Animated.View style={{ transform: [{ translateX }] }} {...panResponder.panHandlers}>
         {children}
       </Animated.View>

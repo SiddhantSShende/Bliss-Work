@@ -101,6 +101,14 @@ func TestServerAuthoredChannelMessagesCannotBeDeleted(t *testing.T) {
 		t.Fatalf("RenameChannel: %v", err)
 	}
 
+	// A rename writes no message at all any more; a pre-existing one stays in history as it was.
+	for _, m := range channelSystemMessages(t, s, orgID, ch.ID) {
+		if m.kind == MessageKindChannelRenamed {
+			t.Fatalf("RenameChannel appended a visible rename message: %q", m.body)
+		}
+	}
+	appendKind(t, s, orgID, ch.ID, owner, "Jordan Doe renamed channel from notice room to notice room 2", MessageKindChannelRenamed)
+
 	// The notices a user could previously delete just by being their sender.
 	type notice struct {
 		name   string

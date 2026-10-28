@@ -1,4 +1,5 @@
 import { wireFileName } from './attachmentFiles';
+import { createProgressTracker, type ProgressTracker } from './uploadProgress';
 
 /**
  * React Native multipart upload for chat attachments.
@@ -27,6 +28,11 @@ import { wireFileName } from './attachmentFiles';
 /** `mail` scopes the file to a mail DRAFT id (see useMailAttachments). */
 export type UploadScope = 'conversation' | 'channel' | 'thread' | 'mail';
 
+/** `UploadError.code` of an upload the caller aborted: not a failure, so never shown as one. */
+export const UPLOAD_CANCELLED = 'cancelled';
+
+export const isUploadCancelled = (err: unknown): boolean => err instanceof UploadError && err.code === UPLOAD_CANCELLED;
+
 export class UploadError extends Error {
   constructor(
     public readonly status: number,
@@ -50,14 +56,21 @@ export interface UploadParams {
   baseUrl: string;
   scope: UploadScope;
   scopeId: string;
-  file: { uri: string; name: string; mime: string };
+  /** `size` is the picker's byte count when it reported one: the denominator React Native's own total cannot be trusted to be (see uploadProgress.ts). */
+  file: { uri: string; name: string; mime: string; size?: number };
   width?: number;
   height?: number;
   durationMs?: number;
   getToken: () => string | null | undefined;
   /** Refresh the session; resolves the new access token or null. */
   refreshToken?: () => Promise<string | null>;
+  /** Raw numbers exactly as React Native reports them — may exceed `total`; prefer `onRatio`. */
   onProgress?: (loaded: number, total: number) => void;
+  /**
+   * Sanitised progress, 0..0.99, never decreasing within an attempt and restarting from 0 on a new one.
+   * It never reports 1: completion is the promise resolving.
+   */
+  onRatio?: (ratio: number) => void;
   signal?: AbortSignal;
   /** Milliseconds; a hung radio must not spin forever. */
   timeoutMs?: number;
@@ -90,7 +103,7 @@ function parseAttachment(body: unknown): UploadedAttachment | null {
   };
 }
 
-function sendOnce(p: UploadParams, token: string | null | undefined): Promise<{ status: number; body: unknown; text: string }> {
+function sendOnce(p: UploadParams, token: string | null | undefined, tracker: ProgressTracker): Promise<{ status: number; body: unknown; text: string }> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     // React Native's `{ uri, name, type }` file descriptor (see header). The
@@ -105,10 +118,11 @@ function sendOnce(p: UploadParams, token: string | null | undefined): Promise<{ 
     // No content-type: the native layer writes multipart/form-data with the
     // boundary it generates.
 
-    if (p.onProgress) {
-      const onProgress = p.onProgress;
+    if (p.onProgress || p.onRatio) {
       xhr.upload.onprogress = (e: ProgressEvent) => {
-        if (e.lengthComputable) onProgress(e.loaded, e.total);
+        p.onProgress?.(e.loaded, e.total);
+        // `lengthComputable` is not required: with a known file size the ratio is still measurable.
+        if (p.onRatio) p.onRatio(tracker.update(e.loaded, e.lengthComputable ? e.total : 0));
       };
     }
     xhr.onload = () => {
@@ -122,11 +136,11 @@ function sendOnce(p: UploadParams, token: string | null | undefined): Promise<{ 
     };
     xhr.onerror = () => reject(new UploadError(0, 'network error during upload'));
     xhr.ontimeout = () => reject(new UploadError(408, 'upload timed out'));
-    xhr.onabort = () => reject(new UploadError(0, 'upload cancelled'));
+    xhr.onabort = () => reject(new UploadError(0, 'upload cancelled', UPLOAD_CANCELLED));
 
     if (p.signal) {
       if (p.signal.aborted) {
-        xhr.abort();
+        reject(new UploadError(0, 'upload cancelled', UPLOAD_CANCELLED));
         return;
       }
       p.signal.addEventListener('abort', () => xhr.abort(), { once: true });
@@ -138,13 +152,19 @@ function sendOnce(p: UploadParams, token: string | null | undefined): Promise<{ 
 /** Uploads one file; throws UploadError (status 0 = transport failure). */
 export async function uploadAttachmentNative(p: UploadParams): Promise<UploadedAttachment> {
   const token = p.getToken();
-  let res = await sendOnce(p, token);
+  const tracker = createProgressTracker(p.file.size);
+  let res = await sendOnce(p, token, tracker);
 
   // Same single silent refresh-and-retry as ApiClient: an access token that
   // expired while the user was choosing the file must not lose the upload.
   if (res.status === 401 && token && p.refreshToken) {
     const fresh = await p.refreshToken().catch(() => null);
-    if (fresh) res = await sendOnce(p, p.getToken() ?? fresh);
+    if (fresh) {
+      // A second attempt re-sends the whole file: its progress starts again, it does not add to the first.
+      tracker.restart();
+      p.onRatio?.(0);
+      res = await sendOnce(p, p.getToken() ?? fresh, tracker);
+    }
   }
 
   if (res.status < 200 || res.status >= 300) {

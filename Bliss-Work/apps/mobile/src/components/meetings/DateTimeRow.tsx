@@ -91,7 +91,7 @@ export function DateTimeRow({ label, value, onChange, error, minDate }: Props) {
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
-function CalendarSheet({
+export function CalendarSheet({
   visible,
   value,
   title,

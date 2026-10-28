@@ -57,8 +57,15 @@ export function initCallNotifications(): Promise<void> {
   return initPromise;
 }
 
-async function setup(): Promise<void> {
+let handlerInstalled = false;
 
+/** The foreground policy for every notification (local or server push). Idempotent, and called at
+ *  process start from index.js: the handler must exist before the first notification can arrive —
+ *  with none installed the app shows nothing while it is open, and a cold start from a push would
+ *  race the sign-in-gated init below. */
+export function installNotificationHandler(): void {
+  if (handlerInstalled) return;
+  handlerInstalled = true;
   // While the app is open the in-app ring screen IS the notification; showing
   // a banner too would be the duplicate the user is asking not to have.
   Notifications.setNotificationHandler({
@@ -74,6 +81,31 @@ async function setup(): Promise<void> {
       // may be on another screen). showMessageNotification has already skipped the thread the
       // user is actually reading; everything else in the foreground is shown by the app itself.
       const type = (data as { type?: string } | undefined)?.type;
+      // A server push (type 'push', see push/pushNavigation.ts) that reaches the app while it is open.
+      // Chat/channel messages are already announced by the websocket path (which also knows whether
+      // the user is reading that very thread), so showing the push too would be the duplicate. Every
+      // other kind — a task assigned or updated, a meeting invitation, a channel add — has no local
+      // twin while the app is open, so the push is the one notification the user gets.
+      if (type === 'push') {
+        const kind = (data as { kind?: string } | undefined)?.kind;
+        const announcedLocally = kind === 'DM_MESSAGE' || kind === 'CHANNEL_MESSAGE';
+        // A channel the user muted on this device stays quiet for its rename notice too. (Mute is kept
+        // per device, so the server cannot apply it: a rename push that arrives while the app is closed
+        // is still drawn by Android itself.)
+        let muted = false;
+        if (kind === 'CHANNEL_RENAMED') {
+          const channelId = (data as { channelId?: string } | undefined)?.channelId;
+          if (channelId) {
+            // Loaded on demand: the mute store pulls AsyncStorage in, which the rest of this module
+            // (and its native-only tests) never needs.
+            const store = require('../lib/mutedConversations') as typeof import('../lib/mutedConversations');
+            await store.whenMutedReady();
+            muted = store.isConversationMuted(channelId);
+          }
+        }
+        const show = !announcedLocally && !muted;
+        return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+      }
       if (type === 'message' || type === 'task') {
         return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false };
       }
@@ -86,6 +118,10 @@ async function setup(): Promise<void> {
       };
     },
   });
+}
+
+async function setup(): Promise<void> {
+  installNotificationHandler();
 
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CALL_CHANNEL, {

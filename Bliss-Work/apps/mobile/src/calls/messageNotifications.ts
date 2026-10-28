@@ -2,6 +2,9 @@ import { AppState, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { listPreview } from '@taskboard/app/chatEnvelope';
 import { isNewResponse } from './responseDedupe';
+import { isPushDelivering } from '../push/pushState';
+import { isConversationMuted, whenMutedReady } from '../lib/mutedConversations';
+import { nativeCancelChatNotification, nativePostChatNotification, onNativeChatTap } from '../chatnotif/chatNotificationNative';
 
 /**
  * "New message" notifications — local, scheduled the instant the message
@@ -16,9 +19,14 @@ import { isNewResponse } from './responseDedupe';
  *
  * What it cannot cover on its own: a message that arrives after the OS has
  * killed/frozen the app. Nothing is running to receive the WebSocket frame;
- * that needs a server-sent push (FCM on Android, APNs on iOS), and the
- * backend has no push-registration endpoint today — see CALLING.md, which
- * documents the identical limit for calls.
+ * that needs a server-sent push (FCM on Android, APNs on iOS) — see push/ and
+ * CALLING.md, which documents the identical limit for calls.
+ *
+ * HOW it is drawn: on Android by the native ChatNotification module (chatnotif/,
+ * android/.../ChatNotifications.kt) — a MessagingStyle notification on the
+ * high-importance `chat-messages-v2` channel, sender name + message preview,
+ * inline Reply and Mark as read. iOS (and an Android build without that module)
+ * keeps the expo-notifications path below.
  */
 
 const MESSAGE_CHANNEL = 'messages';
@@ -39,6 +47,20 @@ let focused: ThreadRef | null = null;
 
 export function setThreadFocused(ref: ThreadRef): void {
   focused = ref;
+  // The user is reading it now: whatever the tray still holds for it is stale.
+  nativeCancelChatNotification(ref.kind, ref.id);
+  watchForeground();
+}
+
+let watching = false;
+
+/** Coming back to the app while a conversation is open on screen also means "read". */
+function watchForeground(): void {
+  if (watching || typeof AppState.addEventListener !== 'function') return;
+  watching = true;
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active' && focused) nativeCancelChatNotification(focused.kind, focused.id);
+  });
 }
 
 export function clearThreadFocused(ref: ThreadRef): void {
@@ -87,6 +109,10 @@ export interface IncomingMessage {
   body: string;
   /** Channel messages only: shown as "#name" above the sender line. */
   channelName?: string;
+  /** The message's own id and seq — de-duplication and "Mark as read". Optional: older callers omit them. */
+  messageId?: string;
+  seq?: number;
+  senderId?: string;
   /** What tapping the notification navigates to — the real ids the existing
    *  ChatConversation/ChannelConversation screens require. */
   nav:
@@ -98,10 +124,42 @@ export interface IncomingMessage {
  *  exact thread right now (foreground + that screen focused). */
 export async function showMessageNotification(m: IncomingMessage): Promise<void> {
   if (isAlreadyViewing(m.ref)) return;
+  // "Mute notifications" on this chat/channel (header menu or Channel Info): no alert at all.
+  await whenMutedReady();
+  if (isConversationMuted(m.ref.id)) return;
+  // Backgrounded with the socket still alive AND server push registered: the system tray already
+  // shows the push for this same message. Drawing our own as well is the duplicate.
+  if (AppState.currentState !== 'active' && isPushDelivering()) return;
   await initMessageNotifications();
   // Always incoming (the caller never notifies for the viewer's own message),
   // so isOwn is always false here.
   const preview = listPreview(m.body, false);
+  // Android: the native MessagingStyle notification (null = this build has no native module).
+  const posted = await nativePostChatNotification(
+    m.nav.kind === 'chat'
+      ? {
+          kind: 'chat',
+          threadId: m.nav.conversationId,
+          messageId: m.messageId,
+          seq: m.seq,
+          senderId: m.senderId ?? m.nav.peerId,
+          senderName: m.senderName,
+          text: preview,
+          peerId: m.nav.peerId,
+          peerName: m.nav.peerName,
+        }
+      : {
+          kind: 'channel',
+          threadId: m.nav.channelId,
+          messageId: m.messageId,
+          seq: m.seq,
+          senderId: m.senderId,
+          senderName: m.senderName,
+          text: preview,
+          channelName: m.nav.channelName,
+        },
+  );
+  if (posted !== null) return;
   await Notifications.scheduleNotificationAsync({
     content: {
       title: 'BlissWork',
@@ -118,6 +176,13 @@ export async function showMessageNotification(m: IncomingMessage): Promise<void>
 /** Taps on a message notification, including one that launched the app from
  *  a killed state. */
 export function onMessageNotificationResponse(cb: (nav: IncomingMessage['nav']) => void): () => void {
+  const stopNative = onNativeChatTap((t) =>
+    cb(
+      t.kind === 'chat'
+        ? { kind: 'chat', conversationId: t.threadId, peerId: t.peerId, peerName: t.peerName || 'Chat' }
+        : { kind: 'channel', channelId: t.threadId, channelName: t.channelName || 'Channel' },
+    ),
+  );
   const parse = (r: Notifications.NotificationResponse | null | undefined) => {
     const data = r?.notification.request.content.data as { type?: string; nav?: IncomingMessage['nav'] } | undefined;
     return r && data?.type === 'message' && data.nav && isNewResponse(r) ? data.nav : null;
@@ -130,5 +195,8 @@ export function onMessageNotificationResponse(cb: (nav: IncomingMessage['nav']) 
     const nav = parse(resp);
     if (nav) cb(nav);
   });
-  return () => sub.remove();
+  return () => {
+    stopNative();
+    sub.remove();
+  };
 }

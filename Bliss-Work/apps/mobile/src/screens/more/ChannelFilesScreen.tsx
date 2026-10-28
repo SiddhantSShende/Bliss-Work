@@ -89,7 +89,7 @@ export function ChannelFilesScreen({ route, navigation }: Props) {
         <FlatList
           data={files}
           keyExtractor={(f) => f.item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: spacing['2xl'] + insets.bottom }]}
           onEndReached={() => hasNextPage && !isFetchingNextPage && void fetchNextPage()}
           onEndReachedThreshold={0.4}
           ListFooterComponent={isFetchingNextPage ? <ActivityIndicator color={colors.accent} /> : undefined}

@@ -46,6 +46,10 @@ describe('handleEvent: channel membership and moderation', () => {
     expect(staleAfter(EventType.ChannelMemberJoined)).toEqual(['channels', 'openChannels']);
   });
 
+  it('a rename refreshes the channel lists (the name is the only thing that changed — no message arrives)', () => {
+    expect(staleAfter(EventType.ChannelRenamed)).toEqual(['channels', 'openChannels']);
+  });
+
   it.each([EventType.ChannelMemberRemoved, EventType.ChannelBlocked])(
     'refreshes that channel roster and the lists when %s',
     (type) => {
@@ -84,4 +88,37 @@ describe('handleEvent: what already worked still does', () => {
   it('refreshes messages and the list for a new channel message', () => {
     expect(staleAfter(EventType.ChannelMessageCreated)).toEqual(['channels', 'messages']);
   });
+});
+
+describe('handleEvent: task assignment and responses', () => {
+  const TASK = '44444444-4444-4444-8444-444444444444';
+  const OTHER_TASK = '55555555-5555-4555-8555-555555555555';
+  const taskEvent = (type: string) => ({ type, taskId: TASK }) as unknown as ServerEvent;
+
+  function stale(type: string): string[] {
+    const qc = new QueryClient();
+    const keys: Record<string, readonly unknown[]> = {
+      assigned: qk.tasksAssigned,
+      sent: qk.tasksSent,
+      detail: qk.taskDetail(TASK),
+      otherDetail: qk.taskDetail(OTHER_TASK),
+    };
+    for (const key of Object.values(keys)) qc.setQueryData(key, []);
+    handleEvent(taskEvent(type), qc);
+    return Object.entries(keys)
+      .filter(([, key]) => qc.getQueryState(key)?.isInvalidated)
+      .map(([name]) => name)
+      .sort();
+  }
+
+  it('an assignment or REassignment refreshes my task list and THAT task\'s details (so Acknowledge / Ignore show up on an open screen)', () => {
+    expect(stale(EventType.TaskAssigned)).toEqual(['assigned', 'detail']);
+  });
+
+  it.each([EventType.TaskAcknowledged, EventType.TaskIgnored, EventType.TaskCompleted, EventType.TaskLeft, EventType.TaskMissed, EventType.TaskReviewed])(
+    '%s refreshes both lists and that task\'s details, never another task',
+    (type) => {
+      expect(stale(type)).toEqual(['assigned', 'detail', 'sent']);
+    },
+  );
 });

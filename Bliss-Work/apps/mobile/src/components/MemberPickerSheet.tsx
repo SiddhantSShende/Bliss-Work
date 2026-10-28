@@ -3,6 +3,7 @@ import { Users, X } from 'lucide-react-native';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { UserDTO } from '@taskboard/shared';
 import { useDirectory } from '../hooks/useDirectory';
+import { labelFor } from '../lib/you';
 import { usePresence } from '../hooks/usePresence';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
@@ -27,6 +28,8 @@ export interface MemberPickerSheetProps {
   onConfirm: (users: UserDTO[]) => void | Promise<unknown>;
   /** Only one member may be chosen (selecting another replaces the choice). */
   single?: boolean;
+  /** List the signed-in user too (as "You", with their real id) — for task assignment, where assigning to yourself is allowed. */
+  includeMe?: boolean;
 }
 
 /**
@@ -45,6 +48,7 @@ export function MemberPickerSheet({
   alreadyLabel = 'Already added',
   onConfirm,
   single,
+  includeMe,
 }: MemberPickerSheetProps) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -52,7 +56,7 @@ export function MemberPickerSheet({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<UserDTO[]>([]);
   const [busy, setBusy] = useState(false);
-  const { all, filtered, isLoading, isError, error, refetch } = useDirectory(query);
+  const { all, filtered, isLoading, isError, error, refetch, meId } = useDirectory(query, { includeMe });
   const online = usePresence(filtered.map((u) => u.id));
 
   const already = useMemo(() => new Set(alreadyIds), [alreadyIds]);
@@ -95,9 +99,9 @@ export function MemberPickerSheet({
         {selected.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
             {selected.map((u) => (
-              <Pressable key={u.id} onPress={() => toggle(u)} style={styles.chip} accessibilityLabel={`Remove ${u.displayName}`}>
+              <Pressable key={u.id} onPress={() => toggle(u)} style={styles.chip} accessibilityLabel={`Remove ${labelFor(u.id, u.displayName, meId)}`}>
                 <Text style={styles.chipText} numberOfLines={1}>
-                  {u.displayName}
+                  {labelFor(u.id, u.displayName, meId)}
                 </Text>
                 <X size={13} color={colors.accent} />
               </Pressable>
@@ -129,10 +133,10 @@ export function MemberPickerSheet({
                   <Avatar name={item.displayName} src={item.avatarUrl} size={38} online={online.has(item.id)} />
                   <View style={styles.rowText}>
                     <Text style={styles.name} numberOfLines={1}>
-                      {item.displayName}
+                      {labelFor(item.id, item.displayName, meId)}
                     </Text>
                     <Text style={styles.sub} numberOfLines={1}>
-                      {isIn ? alreadyLabel : `${item.roles.includes('org_admin') ? 'Admin' : 'Member'} · ${online.has(item.id) ? 'Online' : 'Offline'}`}
+                      {isIn ? alreadyLabel : item.id === meId ? 'Yourself' : `${item.roles.includes('org_admin') ? 'Admin' : 'Member'} · ${online.has(item.id) ? 'Online' : 'Offline'}`}
                     </Text>
                   </View>
                   <Checkbox checked={isSelected(item.id) || isIn} onPress={() => toggle(item)} />

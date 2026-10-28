@@ -40,6 +40,54 @@ describe('pickStage', () => {
     expect(p.others.map((x) => x.identity)).toEqual(['b', 'a', 'me']);
   });
 
+  describe('a remote participant sharing their screen (laptop → phone)', () => {
+    const cam = { camOn: true, videoRef: { cam: true } };
+    const screen = { sharing: true, screenRef: { screen: true } };
+
+    it('camera + screen: the SCREEN is the large stage, and the camera stays reachable as a thumbnail', () => {
+      const laptop = P('laptop', { ...cam, ...screen });
+      const p = pickStage([P('me'), laptop]);
+      expect(p.mode).toBe('share');
+      expect(p.stageIsScreen).toBe(true);
+      expect(p.stage).toBe(laptop);
+      // The tile draws the screen track when stageIsScreen, never the camera one.
+      expect(p.stage?.screenRef).toEqual({ screen: true });
+      expect(p.others[0]).toBe(laptop);
+      expect(p.others[0]?.videoRef).toEqual({ cam: true });
+    });
+
+    it('screen only (camera off): still staged — a share needs no camera', () => {
+      const laptop = P('laptop', { camOn: false, ...screen });
+      const p = pickStage([P('me'), laptop]);
+      expect(p.stageIsScreen).toBe(true);
+      expect(p.stage).toBe(laptop);
+    });
+
+    it('a share that has not delivered a track yet is NOT staged (no black stage / endless loading)', () => {
+      const p = pickStage([P('me'), P('laptop', { sharing: true, screenRef: undefined })]);
+      expect(p.stageIsScreen).toBe(false);
+      expect(p.mode).toBe('pair');
+    });
+
+    it('when the share stops the call returns to the normal layout, and a second share is staged again', () => {
+      const during = pickStage([P('me'), P('laptop', { ...cam, ...screen })]);
+      expect(during.stageIsScreen).toBe(true);
+      const after = pickStage([P('me'), P('laptop', { ...cam, sharing: false, screenRef: undefined })]);
+      expect(after.stageIsScreen).toBe(false);
+      expect(after.mode).toBe('pair');
+      const again = pickStage([P('me'), P('laptop', { ...cam, ...screen })]);
+      expect(again.stageIsScreen).toBe(true);
+    });
+
+    it('with several remote sharers the first one is staged; the others remain thumbnails', () => {
+      const a = P('a', screen);
+      const b = P('b', screen);
+      const p = pickStage([P('me'), a, b]);
+      expect(p.stage).toBe(a);
+      expect(p.others).toContain(b);
+    });
+  });
+
   it('our own shared screen is never put on our own stage', () => {
     const p = pickStage([P('me', { sharing: true, screenRef: {} }), P('a'), P('b')]);
     expect(p.mode).toBe('speaker');

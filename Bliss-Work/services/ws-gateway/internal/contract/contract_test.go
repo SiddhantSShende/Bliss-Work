@@ -105,3 +105,13 @@ func TestRecipientsOf_TaskMissed(t *testing.T) {
 		t.Fatalf("RecipientsOf() = %v, want [\"user-sender\" \"user-assignee\"]", got)
 	}
 }
+
+// channel.renamed goes to the whole server-resolved roster (so every open client swaps the name)
+// and to nobody outside it, even if the actor id is not in the roster field.
+func TestRecipientsOf_ChannelRenamedGoesToTheRosterOnly(t *testing.T) {
+	ev := &Event{Type: "channel.renamed", EventID: "evt-r", ChannelID: "ch", Members: []string{"a", "b", "a", ""}, SenderID: "outsider", UserID: "outsider2"}
+	got := ev.RecipientsOf()
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("RecipientsOf = %v, want [a b]", got)
+	}
+}

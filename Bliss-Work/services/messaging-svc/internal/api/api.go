@@ -319,6 +319,13 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			// idempotent at the HTTP layer and not only in SQL.
 			r.Put("/messages/{id}/reactions/{emoji}", s.setReaction)
 			r.Delete("/messages/{id}/reactions/{emoji}", s.setReaction)
+			// Stars: a personal bookmark (0034). Same verb pair as reactions; the
+			// ids a caller has starred in a DM, and the channel twins below.
+			r.Put("/messages/{id}/star", s.setMessageStar)
+			r.Delete("/messages/{id}/star", s.setMessageStar)
+			r.Get("/conversations/{id}/stars", s.listConversationStars)
+			// Star History: everything the caller has starred, across DMs and channels, paged.
+			r.Get("/stars", s.listStarredMessages)
 			r.Post("/users/{id}/block", s.block)
 			r.Delete("/users/{id}/block", s.unblock)
 
@@ -463,6 +470,12 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			// POST /conversations/{id}/read and the `status` on each message.
 			r.Post("/channels/{id}/read", s.markChannelRead)
 			r.Get("/channels/{id}/receipts", s.listChannelReadReceipts)
+			// Sender-only reads over the same cursor: a per-message count for the
+			// "Seen by N" badge, and the paged Seen / Not Seen Yet lists behind it.
+			// `/receipts/summary` is a literal path under `/receipts`, not a
+			// parameter, so it cannot be mistaken for a message id.
+			r.Get("/channels/{id}/receipts/summary", s.listChannelSeenCounts)
+			r.Get("/channels/{id}/messages/{messageId}/seen-by", s.listChannelMessageSeenBy)
 			// Moderation. `/members/roster` is registered BEFORE the
 			// `/members/{userId}` routes so chi does not treat the literal
 			// "roster" as a user id.
@@ -483,6 +496,10 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			r.Post("/channels/{id}/messages/delete", s.deleteChannelMessages)
 			r.Put("/channel-messages/{id}/reactions/{emoji}", s.setChannelReaction)
 			r.Delete("/channel-messages/{id}/reactions/{emoji}", s.setChannelReaction)
+			r.Put("/channel-messages/{id}/star", s.setChannelMessageStar)
+			r.Delete("/channel-messages/{id}/star", s.setChannelMessageStar)
+			r.Get("/channels/{id}/stars", s.listChannelStars)
+			r.Get("/channels/{id}/starred", s.listChannelStarred)
 			r.Put("/channel-messages/{id}/pin", s.pinChannelMessage)
 			r.Delete("/channel-messages/{id}/pin", s.pinChannelMessage)
 

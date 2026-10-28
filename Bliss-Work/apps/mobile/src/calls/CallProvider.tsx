@@ -8,7 +8,7 @@ import { useSession } from '@taskboard/app/store/session';
 import { qk } from '../hooks/queryKeys';
 import { CallController, type CallMedia, type CallSnapshot } from './callController';
 import { RoomController, type RoomSnapshot } from './roomController';
-import { MobileCallSession } from './MobileCallSession';
+import { MobileCallSession, openCameraPreview } from './MobileCallSession';
 import { LiveKitRoomAdapter } from './LiveKitRoomAdapter';
 import { applySpeaker, startCallAudio, stopCallAudio } from './audio';
 import { parseCallLink } from './callLinks';
@@ -115,10 +115,15 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       api,
       selfId: () => meRef.current?.id,
       createSession: (o) => new MobileCallSession(o),
+      openPreview: openCameraPreview,
       newId: () => crypto.randomUUID(),
       ensurePermissions: ensureCallPermissions,
       ensureCamera: ensureCameraPermission,
       cameraFailed: alertCameraUnavailable,
+      screenShareFailed: alertScreenShareFailed,
+      // Same as the room controller below: the app's screenshot protection would capture as a
+      // black screen, so it is lifted only for the live duration of a real share.
+      onScreenShareChanged: (sharing) => screenSecurity.setProtected(!sharing),
       cachedName,
       resolveName: async (userId) => {
         if (cachedName(userId)) return cachedName(userId);

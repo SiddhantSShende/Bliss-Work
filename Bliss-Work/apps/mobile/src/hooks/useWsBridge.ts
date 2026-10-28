@@ -7,6 +7,7 @@ import { onMessageNotificationResponse, showMessageNotification, type IncomingMe
 import { onMailNotificationResponse, showMailNotification } from '../calls/mailNotifications';
 import { onTaskNotificationResponse, showTaskAssignedNotification } from '../calls/taskNotifications';
 import { navigationRef } from '../navigation/navigationRef';
+import { navigateToPushTarget, onPushNotificationResponse, whenNavigationReady } from '../push/pushNavigation';
 import { qk } from './queryKeys';
 import { handleEvent } from './wsBridgeEvents';
 
@@ -59,13 +60,24 @@ export function useWsBridge(): void {
   // dedupe-by-key shape as CallProvider's own notification-response handler.
   useEffect(() => {
     return onMessageNotificationResponse((nav) => {
-      if (!navigationRef.isReady()) return;
-      if (nav.kind === 'chat') {
-        navigationRef.navigate('Chats', { screen: 'ChatConversation', params: { conversationId: nav.conversationId, peerId: nav.peerId, peerName: nav.peerName } });
-      } else {
-        navigationRef.navigate('Chats', { screen: 'ChannelConversation', params: { channelId: nav.channelId, channelName: nav.channelName } });
-      }
+      // A tap that cold-starts the app arrives before the navigator has mounted: wait for it
+      // (bounded) instead of dropping the tap.
+      whenNavigationReady(() => {
+        if (nav.kind === 'chat') {
+          navigationRef.navigate('Chats', { screen: 'ChatConversation', params: { conversationId: nav.conversationId, peerId: nav.peerId, peerName: nav.peerName } });
+        } else {
+          navigationRef.navigate('Chats', { screen: 'ChannelConversation', params: { channelId: nav.channelId, channelName: nav.channelName } });
+        }
+      });
     });
+  }, []);
+
+  // Tapping a SERVER push (the app was backgrounded or fully closed when it arrived) opens the
+  // chat / channel / task / meeting it is about. Unlike the handlers around it, this waits for
+  // navigation to be ready: a cold start from a tap delivers the response before the navigator
+  // exists, and dropping it is what left "closed app -> tap -> app opens to Home" behind.
+  useEffect(() => {
+    return onPushNotificationResponse((target) => whenNavigationReady(() => navigateToPushTarget(target)));
   }, []);
 
   // A tapped mail notification opens that mail inside the app.
@@ -95,10 +107,10 @@ function handleLocalEvent(e: ServerEvent, qc: QueryClient, meId: string | undefi
   switch (e.type) {
     case EventType.MessageCreated:
       // Not our own message (echoed back to our own other device/session).
-      if (e.senderId !== meId) void notifyNewChatMessage(e.conversationId, e.senderId, e.body, qc);
+      if (e.senderId !== meId) void notifyNewChatMessage(e.conversationId, e.senderId, e.body, e.messageId, e.seq, qc, api);
       break;
     case EventType.ChannelMessageCreated:
-      if (e.senderId !== meId) void notifyNewChannelMessage(e.channelId, e.senderDisplayName ?? e.senderUsername, e.body, qc);
+      if (e.senderId !== meId) void notifyNewChannelMessage(e.channelId, e.senderDisplayName ?? e.senderUsername, e.senderId, e.body, e.messageId, e.seq, qc, api);
       break;
     case EventType.TaskAssigned:
       if (e.senderId !== meId) void notifyTaskAssigned(e.taskId, e.title, e.senderId, e.senderUsername, qc);
@@ -130,28 +142,39 @@ function handleLocalEvent(e: ServerEvent, qc: QueryClient, meId: string | undefi
   }
 }
 
-/** Real sender name + real peer id, from the conversations list already in
- *  cache (it is what the Chats list itself renders from) — never hardcoded,
- *  and no extra request: MessageCreated does not carry the sender's display
- *  name, but the conversation row does. Silently skipped if that row hasn't
- *  synced yet (a first-ever message from a brand-new conversation, still
- *  racing the invalidate above) — same "best effort" the meeting reminders
- *  already accept for a stale local cache. */
-function notifyNewChatMessage(conversationId: string, senderId: string, body: string, qc: QueryClient): Promise<void> | void {
-  const convo = qc.getQueryData<ConversationDTO[]>(qk.conversations)?.find((c) => c.id === conversationId);
+/** Cached list first (no request); on a miss — a brand-new conversation/channel the list has not
+ *  synced yet, which is exactly the first message someone would most want to hear about — one
+ *  fetch of the same list the Chats tab renders, which also warms that cache. A failed fetch
+ *  skips the notification, as before. */
+async function cachedOrFetched<T extends { id: string }>(qc: QueryClient, key: readonly unknown[], id: string, fetch: () => Promise<T[]>): Promise<T | undefined> {
+  const hit = qc.getQueryData<T[]>(key)?.find((x) => x.id === id);
+  if (hit) return hit;
+  try {
+    const list = await qc.fetchQuery({ queryKey: key, queryFn: fetch, staleTime: 0 });
+    return list.find((x) => x.id === id);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Real sender name + real peer id, from the conversations list (what the Chats list itself
+ *  renders from) — never hardcoded. MessageCreated does not carry the sender's display name,
+ *  but the conversation row does. */
+async function notifyNewChatMessage(conversationId: string, senderId: string, body: string, messageId: string, seq: number, qc: QueryClient, api: ReturnType<typeof useRuntime>['api']): Promise<void> {
+  const convo = await cachedOrFetched(qc, qk.conversations, conversationId, () => api.conversations());
   if (!convo) return;
   const peerName = convo.peerDisplayName ?? convo.peerUsername;
   const nav: IncomingMessage['nav'] = { kind: 'chat', conversationId, peerId: senderId, peerName };
-  return showMessageNotification({ ref: { kind: 'chat', id: conversationId }, senderName: peerName, body, nav });
+  return showMessageNotification({ ref: { kind: 'chat', id: conversationId }, senderName: peerName, senderId, body, messageId, seq, nav });
 }
 
 /** ChannelMessageCreated already carries the sender's name; only the channel's
- *  own name needs resolving, from the channels list already in cache. */
-function notifyNewChannelMessage(channelId: string, senderName: string, body: string, qc: QueryClient): Promise<void> | void {
-  const channel = qc.getQueryData<ChannelDTO[]>(qk.channels)?.find((c) => c.id === channelId);
+ *  own name needs resolving, from the channels list. */
+async function notifyNewChannelMessage(channelId: string, senderName: string, senderId: string, body: string, messageId: string, seq: number, qc: QueryClient, api: ReturnType<typeof useRuntime>['api']): Promise<void> {
+  const channel = await cachedOrFetched(qc, qk.channels, channelId, () => api.channels());
   if (!channel) return;
   const nav: IncomingMessage['nav'] = { kind: 'channel', channelId, channelName: channel.name };
-  return showMessageNotification({ ref: { kind: 'channel', id: channelId }, senderName, body, channelName: channel.name, nav });
+  return showMessageNotification({ ref: { kind: 'channel', id: channelId }, senderName, senderId, body, messageId, seq, channelName: channel.name, nav });
 }
 
 /** TaskAssigned only carries the assigner's username (the email local-part —

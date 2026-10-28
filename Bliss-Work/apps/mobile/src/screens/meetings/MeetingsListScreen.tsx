@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { CallDTO } from '@taskboard/shared';
 import { useJoinMeeting, useMeetings, useMeetingsInRange } from '../../hooks/useMeetings';
+import { useResetOnTabLeave } from '../../hooks/useResetOnTabLeave';
 import { GlassBackdrop, GlassCard, MeetingGlass } from '../../components/meetings/MeetingsGlass';
 import { MeetingCard } from '../../components/meetings/MeetingCard';
 import { MeetingsCalendar } from '../../components/meetings/MeetingsCalendar';
@@ -34,6 +35,7 @@ import {
 } from '../../lib/meetings';
 import type { MeetingsStackParamList } from '../../navigation/types';
 import { useThemeColors } from '../../theme/ThemeProvider';
+import { padForBar, useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MeetingsStackParamList, 'MeetingsList'>;
 
@@ -57,6 +59,7 @@ function occursOn(c: CallDTO, day: Date): boolean {
 export function MeetingsListScreen({ navigation }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const barInset = useBarInset();
   const insets = useSafeAreaInsets();
   const join = useJoinMeeting();
 
@@ -64,6 +67,13 @@ export function MeetingsListScreen({ navigation }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  // Back on the Meetings tab after visiting another one: default view — today selected, calendar collapsed, no search.
+  useResetOnTabLeave(() => {
+    setSelected(startOfDay(new Date()));
+    setExpanded(false);
+    setSearching(false);
+    setQuery('');
+  });
   const searchRef = useRef<TextInput>(null);
 
   const gridStart = monthGridStart(selected);
@@ -186,7 +196,7 @@ export function MeetingsListScreen({ navigation }: Props) {
 
         {searching ? (
           <ScrollView
-            contentContainerStyle={styles.content}
+            contentContainerStyle={padForBar(styles.content, barInset)}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
           >
@@ -209,7 +219,7 @@ export function MeetingsListScreen({ navigation }: Props) {
           </ScrollView>
         ) : (
           <ScrollView
-            contentContainerStyle={styles.content}
+            contentContainerStyle={padForBar(styles.content, barInset)}
             showsVerticalScrollIndicator={false}
             refreshControl={
               <RefreshControl

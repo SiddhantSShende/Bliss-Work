@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Menu, Plus, Search, X } from 'lucide-react-native';
+import { Bell, Plus, Search, X } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNotifications } from '../../hooks/useNotifications';
+import { useResetOnTabLeave } from '../../hooks/useResetOnTabLeave';
 import { Logo } from '../../components/Logo';
 import { Badge } from '../../components/Badge';
 import { SearchInput } from '../../components/SearchInput';
 import { radius, spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
-import type { AppTabParamList, ChatsStackParamList } from '../../navigation/types';
+import type { ChatsStackParamList } from '../../navigation/types';
 import { NotificationsSheet } from './NotificationsSheet';
 
 // The inner views
@@ -32,11 +32,22 @@ export function ChatsListScreen({ navigation, route }: Props) {
   );
   const rawTab = route.params?.tab as string | undefined;
   const requestedTab = rawTab === 'chats' || rawTab === 'channels' || rawTab === 'mail' ? rawTab : undefined;
+  // `tab` is a one-shot request (Home's tiles, notification / deep links): apply it, then consume it, so the next
+  // request for the same segment is a change again — and a stale one can never override the default on a later visit.
   useEffect(() => {
-    if (requestedTab) setActiveTab(requestedTab);
-  }, [requestedTab]);
+    if (!requestedTab) return;
+    setActiveTab(requestedTab);
+    navigation.setParams({ tab: undefined });
+  }, [requestedTab, navigation]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  // Back on the Chats tab after visiting another one: default state — the "Chats" segment, no search, no open sheet.
+  useResetOnTabLeave(() => {
+    setActiveTab('chats');
+    setSearchOpen(false);
+    setQuery('');
+    setNotificationsOpen(false);
+  });
   const toggleSearch = () => {
     if (searchOpen) setQuery('');
     setSearchOpen((v) => !v);
@@ -48,12 +59,6 @@ export function ChatsListScreen({ navigation, route }: Props) {
     <View style={[styles.flex, { paddingTop: insets.top }]}>
       <View style={styles.header}>
         <View style={styles.brand}>
-          <Pressable
-            onPress={() => navigation.getParent<BottomTabNavigationProp<AppTabParamList>>()?.navigate('More', { screen: 'MoreMenu' })}
-            hitSlop={8}
-          >
-            <Menu size={22} color={colors.fg} />
-          </Pressable>
           <Logo size={22} />
           <Text style={styles.headerTitle}>Chats</Text>
         </View>

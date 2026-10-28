@@ -17,10 +17,33 @@ import { useSyncExternalStore } from 'react';
  *    naming the file, its size and type, with an explicit "Open externally"
  *    action. Never a silent, automatic browser open.
  */
+/**
+ * `id` is the attachment id when the file is a chat/channel attachment: it is what lets the viewer offer
+ * Download (the same id-keyed download the bubble uses, so progress is shared). Mail attachments and anything
+ * else without one simply have no Download button here.
+ */
+export type ViewerImage = {
+  uri: string;
+  name: string;
+  id?: string;
+  mime?: string;
+  sizeBytes?: number;
+  /** Set only for a picture picked but NOT yet sent (the composer's tray): its key in the pending list. */
+  pendingKey?: string;
+};
+
+/**
+ * Extra behaviour for previewing pictures that are still only a selection. The viewer then offers Remove — which
+ * takes the picture out of the unsent message and nothing else (a sent picture never gets this action).
+ */
+export interface PendingPreview {
+  onRemove: (pendingKey: string) => void;
+}
+
 export type AttachmentViewerState =
-  | { kind: 'image'; images: { uri: string; name: string }[]; index: number }
-  | { kind: 'doc'; url: string; name: string; mime: string }
-  | { kind: 'details'; name: string; sizeBytes: number; mime: string; url: string | undefined }
+  | { kind: 'image'; images: ViewerImage[]; index: number; pending?: PendingPreview }
+  | { kind: 'doc'; url: string; name: string; mime: string; id?: string; sizeBytes?: number }
+  | { kind: 'details'; name: string; sizeBytes: number; mime: string; url: string | undefined; id?: string }
   | null;
 
 let state: AttachmentViewerState = null;
@@ -49,4 +72,9 @@ export const attachmentViewer = {
 
 export function useAttachmentViewer(): AttachmentViewerState {
   return useSyncExternalStore(attachmentViewer.subscribe, attachmentViewer.get);
+}
+
+/** The pictures left after one unsent picture is removed from the preview. */
+export function removeFromViewer(images: readonly ViewerImage[], pendingKey: string): ViewerImage[] {
+  return images.filter((i) => i.pendingKey !== pendingKey);
 }

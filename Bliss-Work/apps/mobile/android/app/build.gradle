@@ -1,6 +1,16 @@
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
+// Reads google-services.json (the PUBLIC client config: project id, app id, sender
+// id) so FirebaseApp initialises and FCM can issue this install a registration
+// token. Skipped, not failed, when the file is absent.
+if (file('google-services.json').exists()) {
+    apply plugin: "com.google.gms.google-services"
+} else {
+    // Loud on purpose: without it the APK has no Firebase, gets no FCM token, and the phone can
+    // only show notifications while the app's own process is alive (never when it is closed).
+    logger.warn("WARNING: android/app/google-services.json is missing - this build CANNOT receive push notifications while the app is closed. Download it from Firebase console > Project settings > Your apps (com.mayank2109.blissworkmobile).")
+}
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 

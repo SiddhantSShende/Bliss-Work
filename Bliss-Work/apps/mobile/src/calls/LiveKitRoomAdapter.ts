@@ -172,6 +172,11 @@ export class LiveKitRoomAdapter implements RoomLike {
     const events = [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
+      // A remote screen share appears/disappears as a PUBLICATION first and a subscribed track
+      // second. Without the publish/unpublish pair, a share that stopped could keep reading as
+      // "sharing" until some unrelated event happened to re-render the room.
+      RoomEvent.TrackPublished,
+      RoomEvent.TrackUnpublished,
       RoomEvent.TrackSubscribed,
       RoomEvent.TrackUnsubscribed,
       RoomEvent.TrackMuted,

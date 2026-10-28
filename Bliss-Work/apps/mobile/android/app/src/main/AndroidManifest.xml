@@ -37,12 +37,25 @@
       <data android:scheme="https"/>
     </intent>
   </queries>
-  <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+  <!-- The application label is what Android prints as the app name in every notification header and in
+       Settings > Notifications, so it is "BlissWork". The launcher keeps its own label: MainActivity and
+       QuickActionActivity carry android:label="@string/app_name". -->
+  <application android:name=".MainApplication" android:label="@string/notification_app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+    <!-- Pushes the system draws itself (app backgrounded or killed) have no app code to pick a
+         channel or icon, so name the fallbacks here. The server names a specific channel per push
+         (messages / tasks / meetings / general); these only apply if that id is missing. -->
+    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="general-v2"/>
+    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_push"/>
+    <!-- Notifications the app posts itself (messages, tasks, reminders): without these expo-notifications
+         falls back to the launcher icon, which Android draws as a solid white square in the status bar. -->
+    <meta-data android:name="expo.modules.notifications.default_notification_icon" android:resource="@drawable/ic_stat_push"/>
+    <meta-data android:name="expo.modules.notifications.default_notification_color" android:resource="@color/colorPrimary"/>
+    <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/colorPrimary"/>
     <meta-data android:name="expo.modules.updates.ENABLED" android:value="false"/>
     <meta-data android:name="expo.modules.updates.ENABLE_BSDIFF_PATCH_SUPPORT" android:value="true"/>
     <meta-data android:name="expo.modules.updates.EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="ALWAYS"/>
     <meta-data android:name="expo.modules.updates.EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/>
-    <activity android:name=".MainActivity" android:supportsPictureInPicture="true" android:resizeableActivity="true" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize|assetsPaths" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.App.SplashScreen" android:exported="true">
+    <activity android:name=".MainActivity" android:label="@string/app_name" android:supportsPictureInPicture="true" android:resizeableActivity="true" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize|assetsPaths" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.App.SplashScreen" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -55,7 +68,17 @@
         <data android:scheme="blisswork"/>
       </intent-filter>
     </activity>
+    <!-- Launcher quick actions (res/xml/shortcuts.xml). Own task, never in Recent Apps, never
+         MainActivity: see QuickActionActivity. Exported only so the launcher can start it; it takes
+         no data from the caller beyond a whitelisted mode and needs the signed-in session for
+         everything it does. -->
+    <activity android:name=".QuickActionActivity" android:exported="true" android:theme="@style/Theme.App.QuickAction" android:launchMode="standard" android:taskAffinity="com.mayank2109.blissworkmobile.quickaction" android:excludeFromRecents="true" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize|assetsPaths" android:windowSoftInputMode="adjustResize" android:label="@string/app_name"/>
     <!-- Decline on the incoming-call notification (no UI). Not exported: only our own PendingIntent reaches it. -->
     <receiver android:name=".IncomingCallReceiver" android:exported="false"/>
+    <!-- Reply / Mark as read buttons on chat notifications (ChatNotifications.kt). Not exported: only our own
+         PendingIntents reach it. It never opens the app; it hands the work to ChatActionService. -->
+    <receiver android:name=".ChatNotificationReceiver" android:exported="false"/>
+    <!-- Runs the JS task that sends a notification reply / marks a chat read with the app's own session. -->
+    <service android:name=".ChatActionService" android:exported="false"/>
   </application>
 </manifest>

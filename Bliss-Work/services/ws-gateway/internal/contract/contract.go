@@ -60,6 +60,11 @@ func (e *Event) RecipientsOf() []string {
 		return dedupe(e.Members)
 	case "channel.message.created":
 		return dedupe(e.Members)
+	case "channel.renamed":
+		// The whole roster, the renamer's other devices included: every open client swaps the
+		// channel's name in its list and header. One event per rename (not per member), so the
+		// fan-out is one push per member, the same cost as a message to that channel.
+		return dedupe(e.Members)
 	case "channel.message.deleted", "channel.message.reaction",
 		"channel.message.pinned":
 		// The whole channel, for the same reason message.deleted goes to both

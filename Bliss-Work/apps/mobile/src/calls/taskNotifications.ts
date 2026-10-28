@@ -1,5 +1,6 @@
 import { isNewResponse } from './responseDedupe';
-import { AppState, Platform } from 'react-native';
+import { isPushDelivering } from '../push/pushState';
+import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
 /**
@@ -10,7 +11,9 @@ import * as Notifications from 'expo-notifications';
  * why (no push-registration endpoint on the backend, see CALLING.md).
  */
 
-const TASK_CHANNEL = 'tasks';
+// `-v2`: the first release created `tasks` at DEFAULT importance (no heads-up popup) and Android
+// never changes an existing channel's importance — see push/pushChannels.ts.
+const TASK_CHANNEL = 'tasks-v2';
 const TASK_CATEGORY = 'task_assigned';
 
 let initPromise: Promise<void> | null = null;
@@ -30,8 +33,9 @@ async function setup(): Promise<void> {
     await Notifications.setNotificationChannelAsync(TASK_CHANNEL, {
       name: 'Tasks',
       description: 'Tasks assigned to you in BlissWork',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: Notifications.AndroidImportance.HIGH,
       sound: 'default',
+      vibrationPattern: [0, 250],
     });
   }
   await Notifications.setNotificationCategoryAsync(TASK_CATEGORY, []);
@@ -45,11 +49,13 @@ export interface AssignedTask {
   senderName: string;
 }
 
-/** Skipped while BlissWork is in the foreground — same "the app itself is
- *  already showing this" reasoning showMissedCallNotification uses; the
- *  assigned-tasks list refreshes live from the same WS event regardless. */
+/** Shown in the foreground too (the foreground handler in calls/notifications.ts lets `task`
+ *  through as a banner): the user may be on another screen, and the list refreshing live is
+ *  not a notice. Server push is the exception — when it is delivering, the push is the one
+ *  notification (the tray in the background, the foreground handler's banner in the foreground),
+ *  so the local twin stands down in both states rather than doubling it. */
 export async function showTaskAssignedNotification(t: AssignedTask): Promise<void> {
-  if (AppState.currentState === 'active') return;
+  if (isPushDelivering()) return;
   await initTaskNotifications();
   await Notifications.scheduleNotificationAsync({
     // A real task can only ever be assigned once per id at a given moment —
