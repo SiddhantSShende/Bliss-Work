@@ -20,7 +20,6 @@ from .db import dispose_engine, get_engine, init_engine, run_migrations
 from .errors import register_exception_handlers
 from .logging_setup import configure_logging, log
 from .middleware import (
-    MAIL_SEND_MAX_BODY_BYTES,
     BodySizeLimitMiddleware,
     PrincipalMiddleware,
     RequestIDMiddleware,
@@ -53,7 +52,7 @@ async def lifespan(app: FastAPI):
     # Refresh OAuth access tokens (Gmail/Microsoft) before they expire.
     await refresh_worker.start()
     # The one thing this service consumes: org.deleted. It holds OAuth refresh
-    # tokens against Gmail/Outlook/Teams/Slack, so a deleted workspace has to
+    # tokens against Gmail/Teams/Slack, so a deleted workspace has to
     # reach them. See app/org_consumer.py.
     await org_consumer.start()
     log.info("integrations_svc_started", port=settings.port)
@@ -94,7 +93,7 @@ app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(PrincipalMiddleware)
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(BodySizeLimitMiddleware, path_overrides={"/internal/mail/send": MAIL_SEND_MAX_BODY_BYTES})
+app.add_middleware(BodySizeLimitMiddleware)
 # CORS allowlist: web origin (exact) + Electron desktop origins in every env;
 # loopback only outside production. Mirrors task-svc. NOTE: the public webhook /
 # OAuth-callback routes (added with the provider layer) are server-to-server and

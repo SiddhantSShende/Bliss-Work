@@ -1,4 +1,4 @@
-import type { ServerEvent, ClientFrame, ControlFrame, PinResult, WsEventMeta } from "@taskboard/shared";
+import type { ServerEvent, ClientFrame, ControlFrame, PinResult, WsEventMeta, WsStatus } from "@taskboard/shared";
 
 /**
  * Platform abstraction — the one seam between the web shell and the Electron
@@ -35,6 +35,8 @@ export interface EventSource {
    * absent is read as "not replayed", i.e. the old behaviour.
    */
   subscribe: (cb: (e: ServerEvent, meta?: WsEventMeta) => void) => () => void;
+  /** Subscribe to the host socket's lifecycle so reconnects can resync caches. */
+  onStatus?: (cb: (status: WsStatus) => void) => () => void;
 }
 
 /**
@@ -103,6 +105,35 @@ export interface PlatformConfig {
    */
   kind: "web" | "electron" | "mobile";
   /**
+   * Electron main window only: the OS title bar is hidden and TopNavbar is the
+   * window's single header, with the native window controls drawn over it
+   * (titleBarOverlay — see apps/desktop/src/main/windows.ts). Absent on web,
+   * mobile, and the meeting window, which keep an ordinary header.
+   */
+  windowControls?: {
+    /** Edge the native min/max/close controls are drawn on, over the top bar. */
+    side: "left" | "right";
+    /** Report the top bar's resolved colours so the native controls match the theme. */
+    setTheme: (theme: { color: string; symbolColor: string }) => void;
+  };
+  /**
+   * The host measures idle and active time itself, from the OS, and reports it
+   * through the telemetry queue — so TelemetryBridge must NOT accrue its own.
+   * Its in-window view can only see input landing in its own window, which reads
+   * someone working in another application as idle; counting both would credit
+   * the same minutes twice. Absent everywhere the host has no such tracker
+   * (web, mobile, desktop platforms without one), where the bridge's own
+   * accounting is all there is and keeps running.
+   */
+  osActivityTracking?: boolean;
+  /**
+   * Collect the finished activity spans the host's tracker has produced since
+   * the last call (see lib/activitySpans.ts for the shape and what is done with
+   * them). Present exactly when `osActivityTracking` is. Resolves to `unknown`
+   * because it crosses an IPC boundary and the caller validates it.
+   */
+  drainActivitySpans?: () => Promise<unknown>;
+  /**
    * The public web app origin — what a meeting-join link (or anything else
    * meant to leave the app and be opened by anybody, with or without
    * BlissWork installed) must be built from.
@@ -121,6 +152,12 @@ export interface PlatformConfig {
   messagingBase: string;
   telemetryBase: string;
   /**
+   * integrations-svc — connected-account OAuth (Settings > Microsoft 365).
+   * OPTIONAL, same reasoning as stickyBase below — mobile has no equivalent
+   * Settings surface yet and omits this entirely.
+   */
+  integrationsBase?: string;
+  /**
    * sticky-svc — the durable record of which task notes belong on this user's
    * desktop.
    *
@@ -137,6 +174,13 @@ export interface PlatformConfig {
    * configuration instead of by deploy.
    */
   graphBase?: string;
+  /**
+   * billing-svc — org credit balance/ledger/catalog and operator-only pricing.
+   * OPTIONAL, same reasoning as stickyBase above: a build that omits this
+   * simply has no Credits & Billing settings surface (and no operator pricing
+   * surface), rather than erroring.
+   */
+  billingBase?: string;
   wsUrl: string;
   /** "browser" for web, "hash" for the Electron file:// renderer. */
   router: "browser" | "hash";
@@ -160,8 +204,31 @@ export interface PlatformConfig {
    * Absent on web, where IncomingMeetingNotice renders its own in-page
    * popup instead — a browser tab has no equivalent of an always-on-top
    * window, so there is nothing for this to do there.
+   *
+   * `adhoc` is true for an ad-hoc call (a 1:1 that is growing into, or already
+   * is, a conference) — not a Meeting. `title` already carries the right
+   * wording either way (IncomingMeetingNotice computes it); this is what lets
+   * the popup's own OS-level window title say "call" rather than "meeting"
+   * too, since that is a separate string the body text does not cover.
+   *
+   * `media`, given only when `adhoc` is true, is the call's own actual type
+   * (audio/video, fixed by whoever placed it) — the popup's single Accept
+   * action joins with THAT, never a choice re-offered to the recipient.
+   *
+   * `ringing` is true once a real call.ring has fired for this invite — an
+   * ad-hoc call always has one; a MEETING/CHANNEL invite starts without one
+   * (a plain FYI) and is upgraded in place the moment its own ring arrives.
+   * It is what lets the popup offer a real Decline for a MEETING/CHANNEL
+   * invite too, not just ad-hoc — see renderer/meeting-invite.tsx.
    */
-  showMeetingInvitePopup?: (callId: string, title: string, organizer: string) => void;
+  showMeetingInvitePopup?: (
+    callId: string,
+    title: string,
+    organizer: string,
+    adhoc?: boolean,
+    media?: "video" | "voice",
+    ringing?: boolean,
+  ) => void;
   /**
    * Present only in Electron: the invite popup's Video Call / Voice Call
    * button was clicked (in the SEPARATE popup window, not this one) — join
@@ -170,6 +237,30 @@ export interface PlatformConfig {
    * in-page and calls requestMeetingJoin directly, no IPC round trip needed.
    */
   onMeetingInviteAction?: (cb: (callId: string, media: "video" | "voice") => void) => () => void;
+  /**
+   * Present only in Electron: the invite popup's Decline button was clicked
+   * — for an ad-hoc ring, or a MEETING/CHANNEL invite once `ringing` (see
+   * showMeetingInvitePopup above). The popup window has no api/React Query
+   * of its own, so this is what lets IncomingMeetingNotice make the actual
+   * declineCall() POST on its behalf, same reasoning as onMeetingInviteAction
+   * above. Absent on web, where the in-page card's own Decline button calls
+   * declineCall() directly.
+   */
+  onMeetingInviteDeclined?: (cb: (callId: string) => void) => () => void;
+  /**
+   * Present only in Electron: the user clicked an OS notification popup. The shell
+   * handles it exactly like a click on the bell row or the in-app toast (see
+   * NotificationClickBridge): mark `notificationId` read and, if `path` is set,
+   * open it. `path` is untrusted — it came over IPC — and is re-checked first.
+   */
+  onNotificationClick?: (cb: (click: { notificationId: string; path: string | null }) => void) => () => void;
+  /**
+   * Present only in Electron: the sticky overlay's Chat button was clicked
+   * for `taskId`. The overlay window has no router of its own, so main
+   * forwards this to the (focused) main window — see TaskChatOpenBridge,
+   * which resolves the actual DM/channel target via useOpenTaskDiscussion.
+   */
+  onTaskChatOpen?: (cb: (open: { taskId: string }) => void) => () => void;
   /**
    * Present only in Electron: close the always-on-top popup window raised by
    * showMeetingInvitePopup for `callId`, without any user action — the call
@@ -245,12 +336,35 @@ export interface PlatformConfig {
     getDesktopEnabled: () => Promise<boolean>;
     setDesktopEnabled: (enabled: boolean) => Promise<void>;
   };
+  /** Present only in Electron: the "Protect BlissWork from screenshots and
+   *  screen sharing" preference (default on). Backed by
+   *  apps/desktop/src/main/screenshot-protection-prefs.ts, which main reads
+   *  before applying `setContentProtection` to each window — see
+   *  apps/desktop/src/main/screenshot-guard.ts. Absent on web/mobile, where
+   *  there is no OS window to exclude from capture. Does not affect the
+   *  screenshot-attempt notification, which stays on regardless of this
+   *  setting. */
+  screenshotProtection?: {
+    getEnabled: () => Promise<boolean>;
+    setEnabled: (enabled: boolean) => Promise<void>;
+  };
+  /** Present only in Electron: mirrors the effective UI language to the main
+   *  process, which owns the application menu, the tray and OS notifications and
+   *  has no access to this renderer's localStorage (same reason as
+   *  `notificationPrefs`). Called whenever the active language is applied —
+   *  see i18n/LanguageProvider.tsx. Absent on web. */
+  localePrefs?: {
+    setLocale: (locale: string) => Promise<void>;
+  };
   /** Present only in Electron: open (or focus, if already open) a meeting in
    *  its own OS window instead of rendering it as an overlay in this one —
    *  see lib/MeetingSession.tsx's `enter()`, which calls this when present
    *  and never touches its own local overlay state on Electron. Absent on
-   *  web, where `enter()` keeps rendering the room in-page as it always has. */
-  openMeetingWindow?: (callId: string) => void;
+   *  web, where `enter()` keeps rendering the room in-page as it always has.
+   *  `media` is the caller's explicit Voice/Video choice, when it made one —
+   *  omitted, the call row's own media type decides. Ignored if the call's
+   *  window is already open (that window is just focused). */
+  openMeetingWindow?: (callId: string, media?: "video" | "voice") => void;
   /** Present only on the SECONDARY Electron meeting window `openMeetingWindow`
    *  creates: its credential-bearing IPC channels (auth:refresh-token, etc.)
    *  are gated to the main window only (see fromMainWindow in

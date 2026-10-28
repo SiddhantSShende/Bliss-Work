@@ -41,6 +41,7 @@ import (
 
 	"github.com/task-board/shared-kafkaauth"
 	"github.com/task-board/ws-gateway/internal/config"
+	"github.com/task-board/ws-gateway/internal/durable"
 	"github.com/task-board/ws-gateway/internal/push"
 	"github.com/task-board/ws-gateway/internal/router"
 	"github.com/task-board/ws-gateway/internal/safego"
@@ -104,8 +105,32 @@ func main() {
 		os.Exit(1)
 	}
 
-	r := router.New(st, push.NewClient(cfg.WSGatewayInternalToken), log)
+	pushClient, err := push.NewClientFromConfig(cfg.WSGatewayInternalToken, push.CallerDeliverySvc, cfg.PushSigningKey)
+	if err != nil {
+		log.Error("push signing key misconfigured", "err", err)
+		os.Exit(1)
+	}
+	if cfg.PushSigningKey == "" {
+		if !cfg.PushAllowLegacy {
+			// Every push would be rejected by a gateway that is configured
+			// securely, so running would only look healthy while delivering nothing.
+			log.Error("WS_GATEWAY_PUSH_SIGNING_KEY is required — gateways reject unsigned pushes")
+			os.Exit(1)
+		}
+		log.Warn("push: WS_GATEWAY_PUSH_SIGNING_KEY not set; using deprecated shared-token+header-only internal caller identity")
+	}
+	// Pushes are best-effort once the outbox write has landed, so they are sent from
+	// bounded per-node queues: a slow gateway pod cannot hold up the consumer.
+	r := router.New(st, pushClient, log).WithAsyncPush(rootCtx)
 	consumer := router.NewConsumer(cfg.KafkaBrokers, r, log)
+	if err := durable.AnnounceParking(log, cfg.KafkaBrokers, cfg.ParkTopic, cfg.ParkAfter); err != nil {
+		os.Exit(1)
+	}
+	if cfg.ParkTopic != "" {
+		parker := durable.NewKafkaParker(cfg.KafkaBrokers, cfg.ParkTopic)
+		defer func() { _ = parker.Close() }()
+		consumer.WithParker(parker, durable.ParkPolicy{RejectedAttempts: router.DefaultParkPolicy.RejectedAttempts, After: cfg.ParkAfter})
+	}
 	safego.Go(log, "delivery-svc.consumer", func() { consumer.Run(rootCtx) })
 
 	// Metrics and health only. This service holds no sockets and serves no

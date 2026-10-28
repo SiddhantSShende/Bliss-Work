@@ -32,11 +32,20 @@ async def _seed_connection(db_app) -> None:
                     (id, org_id, owner_user_id, created_by, scope_kind, provider,
                      status, display_label, access_token_enc)
                 VALUES
-                    (gen_random_uuid(), :o, :u, :u, 'user', 'outlook',
-                     'connected', 'work outlook', :a)
+                    (gen_random_uuid(), :o, :u, :u, 'user', 'teams',
+                     'connected', 'work teams', :a)
                 """
             ),
             {"o": ORG, "u": USER, "a": access_enc},
+        )
+        await db.execute(
+            text(
+                """
+                INSERT INTO message_send_attempts (message_id, org_id, status)
+                VALUES (gen_random_uuid(), :o, 'sending')
+                """
+            ),
+            {"o": ORG},
         )
         await db.commit()
 
@@ -58,6 +67,13 @@ async def test_purge_org_does_not_raise_and_removes_the_connection(db_app):
             )
         ).one()
         assert remaining.n == 0
+        message_attempts = (
+            await db.execute(
+                text("SELECT count(*) AS n FROM message_send_attempts WHERE org_id = :o"),
+                {"o": ORG},
+            )
+        ).one()
+        assert message_attempts.n == 0
 
 
 async def test_purge_org_is_idempotent_on_an_org_with_nothing_to_delete(db_app):

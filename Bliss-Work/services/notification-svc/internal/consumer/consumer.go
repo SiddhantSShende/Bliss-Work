@@ -12,14 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
-	"go.opentelemetry.io/otel"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/task-board/notification-svc/internal/events"
+	"github.com/task-board/notification-svc/internal/orgadmins"
 	"github.com/task-board/notification-svc/internal/outbox"
 	"github.com/task-board/notification-svc/internal/push"
-	"github.com/task-board/notification-svc/internal/tracing"
 	"github.com/task-board/shared-kafkaauth"
 )
 
@@ -40,6 +37,13 @@ type Consumer struct {
 	// uncommitted — see runBatch's doc comment for why that must end this
 	// process rather than let the loop keep going on the same reader.
 	stop func()
+	// orgAdmins resolves an org's current active org_admin ids from auth-svc,
+	// for billing.go's admin-routed notifications (membership.low_balance,
+	// and membership.grace_started/suspended fanning out to admins as well as
+	// the affected member). nil (e.g. in tests that don't exercise this path,
+	// or AUTH_INTERNAL_TOKEN unset) is treated as "no admins" rather than a
+	// crash — see lookupAdmins in billing.go.
+	orgAdmins orgadmins.Lookup
 
 	// pusher, when set, is told about every notification this consumer creates —
 	// but only AFTER the batch that wrote them has committed (see runBatch).
@@ -66,19 +70,21 @@ func (c *Consumer) SetPusher(p Pusher) { c.pusher = p }
 //     previews, so an erased workspace has to take them with it.
 //   - messaging.events.v1 → channel.member.joined and message-created events.
 //     messaging-svc is the source of these notification-worthy events.
+//   - billing.events.v1 → membership.grace_started / membership.suspended /
+//     membership.low_balance from billing-svc. See billing.go.
 //
 // GroupTopics rather than one reader each — a single consumer group covering
-// all three keeps offset management and rebalancing in one place.
+// all topics keeps offset management and rebalancing in one place.
 //
 // stop is called if a batch is ever abandoned uncommitted (see runBatch) —
 // pass the same signal.NotifyContext stop func main.go uses for its rootCtx,
 // so this triggers the identical graceful-shutdown-then-restart path as any
 // other fatal condition in the process.
-func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func()) *Consumer {
+func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func(), authInternalBase, authInternalToken string) *Consumer {
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers:        brokers,
 		GroupID:        "notification-svc",
-		GroupTopics:    []string{events.TopicTask, events.TopicAuth, events.TopicMessaging},
+		GroupTopics:    []string{events.TopicTask, events.TopicAuth, events.TopicMessaging, events.TopicBilling},
 		MinBytes:       1,
 		MaxBytes:       10e6,
 		CommitInterval: 0, // commit synchronously after successful handling
@@ -108,7 +114,14 @@ func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func()) *C
 		RequiredAcks: kafka.RequireAll,
 		BatchTimeout: 50 * time.Millisecond,
 	}
-	return &Consumer{pool: pool, reader: r, dlq: dlq, log: log, stop: stop}
+	// nil when AUTH_INTERNAL_TOKEN is unset — the same optional posture as
+	// auth-svc's own billing_client.py (if the peer isn't configured, the
+	// call becomes a no-op rather than a hard dependency at startup).
+	var admins orgadmins.Lookup
+	if authInternalToken != "" {
+		admins = orgadmins.New(authInternalBase, authInternalToken)
+	}
+	return &Consumer{pool: pool, reader: r, dlq: dlq, log: log, stop: stop, orgAdmins: admins}
 }
 
 // Run consumes until ctx is cancelled. The loop body is wrapped so a panic in
@@ -208,69 +221,14 @@ func (c *Consumer) runBatch(ctx context.Context) {
 	// uncommitted notifications here; they were rolled back, so never push them.
 	c.pending = c.pending[:0]
 
-	tx, err := c.pool.Begin(ctx)
+	// One transaction for the whole batch; see projectBatch (poison.go) for how
+	// a message the database permanently rejects is isolated and dead-lettered
+	// instead of being mistaken for a transient failure.
+	poison, err := c.projectBatch(ctx, batch)
 	if err != nil {
-		c.log.Error("begin batch tx failed; batch abandoned, restarting for redelivery", "error", err, "batch", len(batch))
 		c.stop()
 		return
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// Poison messages are collected rather than dead-lettered inline: producing
-	// to the DLQ before the transaction commits would announce a decision the
-	// database might still roll back.
-	var poison []kafka.Message
-
-	for _, m := range batch {
-		// CONSUMER span as a child of the producer's injected trace context.
-		// With tracing disabled the extracted context is empty and the span is
-		// a no-op. Per message, not per batch — a batch is an implementation
-		// detail of this consumer and spans belong to the events.
-		hdrs := m.Headers
-		msgCtx := otel.GetTextMapPropagator().Extract(ctx, tracing.NewKafkaHeaderCarrier(&hdrs))
-		msgCtx, span := otel.Tracer("kafka").Start(msgCtx, m.Topic+" process",
-			trace.WithSpanKind(trace.SpanKindConsumer),
-			trace.WithAttributes(
-				semconv.MessagingSystemKafka,
-				semconv.MessagingDestinationName(m.Topic),
-				semconv.MessagingOperationName("process"),
-			),
-		)
-		err := c.handle(msgCtx, tx, m.Value)
-		span.End()
-
-		switch {
-		case err == nil:
-			// Projected onto the batch tx; committed with everything else.
-		case errors.Is(err, errMalformed):
-			poison = append(poison, m)
-		default:
-			// Transient (e.g. the DB went away). Abandon the batch and
-			// restart (see runBatch's doc comment) so it genuinely
-			// redelivers; the dedup makes reprocessing a no-op.
-			c.log.Error("handle message failed; batch abandoned, restarting for redelivery",
-				"error", err, "batch", len(batch))
-			c.stop()
-			return
-		}
-	}
-
-	committed := true
-	if err := tx.Commit(ctx); err != nil {
-		if !errors.Is(err, pgx.ErrTxClosed) {
-			c.log.Error("commit batch tx failed; batch abandoned, restarting for redelivery", "error", err, "batch", len(batch))
-			c.stop()
-			return
-		}
-		committed = false
-	}
-	// Push only what is durably committed. A redelivered event is skipped by the
-	// consumed_events dedup in create(), so it never reaches c.pending twice —
-	// the same guard that stops a duplicate notification stops a duplicate push.
-	if committed && c.pusher != nil && len(c.pending) > 0 {
-		c.pusher.Notify(append([]push.Notification(nil), c.pending...))
-	}
-	c.pending = c.pending[:0]
 
 	// Durable now. Dead-letter the poison, and only then advance offsets — if
 	// the DLQ produce fails the batch redelivers, which is the safe direction.
@@ -381,7 +339,25 @@ func (c *Consumer) handle(ctx context.Context, tx pgx.Tx, value []byte) error {
 	if ev.Type == events.TypeChannelMessageCreated {
 		return c.channelMessageCreated(ctx, tx, value)
 	}
-	if ev.Type == events.TypeCallScheduled || ev.Type == events.TypeCallRing || ev.Type == events.TypeCallParticipantAdded {
+	// billing-svc's events (billing.events.v1) carry no `type` field at all —
+	// they discriminate on `kind` instead (see events.BillingEvent's doc
+	// comment) — so an empty Type here is this consumer's only signal to try
+	// that shape instead of falling through to the task-event switch below,
+	// where it would just hit the `default: ignore` case anyway.
+	if ev.Type == "" {
+		return c.billingEvent(ctx, tx, value)
+	}
+
+	// The call events that tell a PERSON something about a meeting: scheduled (or
+	// edited), invited, starting, cancelled. call.participant_added is addressed to
+	// the whole room as a "refresh who is here" signal and always accompanies a
+	// call.ring for the newcomer: persisting it too gave the newcomer two identical
+	// invitations and told everyone already in the call they were invited to it.
+	// The other call events (ended, waiting, left, screen shares) are signals for
+	// live clients, not news.
+	switch ev.Type {
+	case events.TypeCallScheduled, events.TypeCallRing, events.TypeCallStarted, events.TypeCallEnded,
+		events.TypeCallMissed:
 		return c.callNotification(ctx, tx, value)
 	}
 
@@ -616,6 +592,12 @@ func (c *Consumer) channelMessageCreated(ctx context.Context, tx pgx.Tx, value [
 	return nil
 }
 
+// channelCreated notifies every member a channel was created with, other than
+// its creator, once. The event is the "<creator> created channel <name>" system
+// message's, which messaging-svc appends in the same transaction as the members
+// themselves, so it lists exactly the people seeded at creation. Creation emits
+// no channel.member.joined, so nobody is told twice; the people added LATER are
+// told by channelMemberJoined. A redelivered event dedups per (event, member).
 func (c *Consumer) channelCreated(ctx context.Context, tx pgx.Tx, ev events.ChannelMessageCreated) error {
 	if ev.SenderID == "" {
 		return nil
@@ -647,14 +629,17 @@ func (c *Consumer) channelCreated(ctx context.Context, tx pgx.Tx, ev events.Chan
 	return nil
 }
 
+// channelCreatedText is what a member reads in the bell for a channel that was
+// created with them in it. It says they were ADDED to a NEW channel, which is the
+// news; "X created the channel" alone would not tell them it concerns them.
 func channelCreatedText(actor, channel string) string {
 	if actor == "" {
 		actor = "Someone"
 	}
 	if channel == "" {
-		return actor + " created a channel"
+		return actor + " added you to a new channel"
 	}
-	return actor + " created the channel " + channel
+	return actor + " added you to the new channel " + channel
 }
 
 func (c *Consumer) callNotification(ctx context.Context, tx pgx.Tx, value []byte) error {
@@ -663,15 +648,18 @@ func (c *Consumer) callNotification(ctx context.Context, tx pgx.Tx, value []byte
 		c.log.Warn("unparseable call notification event", "error", err)
 		return errMalformed
 	}
+	kind, text, linksCall := callNotice(ev)
+	if kind == "" {
+		return nil // e.g. a call that ended normally: nothing to tell anyone
+	}
 	if ev.CallID == "" || ev.Kind == "" {
 		return errMalformed
 	}
-	kind := events.KindMeetingInvite
-	if ev.Type == events.TypeCallScheduled {
-		kind = events.KindMeetingScheduled
+	var callID *string
+	if linksCall {
+		id := ev.CallID
+		callID = &id
 	}
-	callID := ev.CallID
-	text := callNotificationText(ev.Title, ev.ScheduledAt)
 	for _, recipientID := range ev.Members {
 		if recipientID == "" || recipientID == ev.ActorID {
 			continue
@@ -685,12 +673,102 @@ func (c *Consumer) callNotification(ctx context.Context, tx pgx.Tx, value []byte
 			recipientID:   recipientID,
 			kind:          kind,
 			text:          text,
-			callID:        &callID,
+			callID:        callID,
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// callNotice is what a call event says to a person, or "" when it says nothing.
+//
+// linksCall is false for a cancellation: the cancelled meeting's rows are deleted,
+// so a link to its id would open nothing — the notification leads to the meetings
+// list instead.
+func callNotice(ev events.CallLifecycle) (kind, text string, linksCall bool) {
+	switch ev.Type {
+	case events.TypeCallScheduled:
+		if ev.Change == events.CallChangeUpdated {
+			return events.KindMeetingUpdated, callEventText("Meeting updated", ev.Title, ev.ScheduledAt), true
+		}
+		return events.KindMeetingScheduled, callNotificationText(ev.Title, ev.ScheduledAt), true
+	case events.TypeCallRing:
+		// A DIRECT call with no schedule is an ad-hoc call somebody was added to,
+		// whatever it was called on the way: a call, not a meeting invitation.
+		if ev.Kind == callKindDirect && ev.ScheduledAt == "" {
+			return events.KindCallAdded, adhocRingText(ev.ActorName, ev.ParticipantCount), true
+		}
+		return events.KindMeetingInvite, callNotificationText(ev.Title, ev.ScheduledAt), true
+	case events.TypeCallStarted:
+		// Only a call that is actually under way. A started event for anything else
+		// is a stale or reordered signal, not "your meeting is starting".
+		if ev.Status != events.CallStatusLive {
+			return "", "", false
+		}
+		return events.KindMeetingStarted, callEventText("Meeting started", ev.Title, ""), true
+	case events.TypeCallEnded:
+		// CANCELLED is a meeting withdrawn before it happened. An ordinary end (a
+		// meeting that took place) is not something to notify about.
+		if ev.Status != events.CallStatusCancelled {
+			return "", "", false
+		}
+		return events.KindMeetingCancelled, callEventText("Meeting cancelled", ev.Title, ev.ScheduledAt), false
+	case events.TypeCallMissed:
+		// The call that was missed is already over by the time this fires (the
+		// ring-expiry sweep only emits it once an invitation has actually
+		// expired), so there is nothing a link into it would open — same
+		// reasoning as a cancellation, above.
+		return events.KindCallMissed, missedCallText(ev.ActorName), false
+	}
+	return "", "", false
+}
+
+// missedCallText is what the one person who missed a ring reads in the bell.
+// ev.ActorName here is the INVITER (see TypeCallMissed's doc comment in
+// messaging-svc's events package) — the person whose call this was.
+func missedCallText(inviter string) string {
+	if inviter == "" {
+		return "You missed a call"
+	}
+	return "You missed a call from " + inviter
+}
+
+// callEventText is "<what happened>: <title>[ · <when>]", with the same "Meeting"
+// fallback title callNotificationText uses.
+func callEventText(what, title, scheduledAt string) string {
+	if title == "" {
+		title = "Meeting"
+	}
+	if scheduledAt != "" {
+		return what + ": " + title + " · " + scheduledAt
+	}
+	return what + ": " + title
+}
+
+// callKindDirect is messaging-svc's kind for a call between people with no
+// meeting around it (store.CallDirect).
+const callKindDirect = "DIRECT"
+
+// adhocRingText is what an ad-hoc ring says. Exactly two seats is a 1:1 — the
+// caller and you — and reads as a call; anything else is a conference somebody
+// added you to. A count of 0 is a ring from before the producer said, which can
+// not be told apart, so it keeps the wording it always had.
+func adhocRingText(actor string, participants int) string {
+	if participants != 2 {
+		return conferenceAddedText(actor)
+	}
+	if actor == "" {
+		return "You have an incoming call"
+	}
+	return actor + " is calling you"
+}
+
+func conferenceAddedText(actor string) string {
+	if actor == "" {
+		return "You were added to a conference call"
+	}
+	return actor + " added you to a conference call"
 }
 
 func callNotificationText(title, scheduledAt string) string {
@@ -723,6 +801,9 @@ func channelMessageText(sender, channel, body string) string {
 }
 
 func messagePreview(body string) string {
+	// Before truncating, so the 140 runes are real content. messaging-svc
+	// accepts a NUL in a body; Postgres text and jsonb cannot hold one.
+	body = sanitizeText(body)
 	if index := strings.IndexByte(body, 0x1f); index >= 0 {
 		body = body[:index]
 	}
@@ -774,6 +855,12 @@ type notification struct {
 // runBatch), which is what keeps the round trips proportional to batches rather
 // than to messages.
 func (c *Consumer) create(ctx context.Context, tx pgx.Tx, n notification) error {
+	// The single choke point every notification passes through: n.text is built
+	// from producer-controlled strings (names, titles, bodies) and is written to
+	// a text column and to the jsonb outbox payload, neither of which can hold a
+	// NUL. See sanitizeText.
+	n.text = sanitizeText(n.text)
+
 	eventID, err := uuid.Parse(n.sourceEventID)
 	if err != nil {
 		// Malformed like any other bad payload — route through the same

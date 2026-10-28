@@ -1,0 +1,165 @@
+# Isolated billing-svc staging stack — Razorpay test-mode verification ONLY.
+#
+# This file is SEPARATE from docker-compose.yml / docker-compose.prod.yml on
+# purpose: it must never be mixed into the main dev stack or production
+# routing. It brings up exactly two containers — a DEDICATED Postgres
+# database for billing-svc (not the shared dev `postgres` service, not any
+# production database) and billing-svc itself — on their own Docker network,
+# with no shared volumes, no shared network, and no dependency on any other
+# service in this repo.
+#
+# Kafka is intentionally NOT included. billing-svc's outbox poller
+# (app/outbox_poller.py) uses a LAZY Kafka producer (services/shared/
+# kafka_lazy_producer) — it only attempts to connect when there's an actual
+# outbox row to publish, so the service still starts and serves HTTP/webhook
+# traffic without a broker. Known limitation: any `billing.events.v1` outbox
+# row produced during staging verification will retry-and-eventually-
+# quarantine (services/shared/outbox_dlq) rather than publish. That's fine
+# for verifying the Razorpay purchase/webhook/reconciliation flow, which
+# never depends on that topic being consumed.
+#
+# ── Required environment variables (set them in a sibling `.env.billing-
+# staging` file — see services/billing-svc/.env.staging.example for the
+# full, placeholder-only template — or export them in your shell before
+# running `docker compose`) ──────────────────────────────────────────────────
+#
+#   BILLING_STAGING_POSTGRES_PASSWORD   REQUIRED. No default — Postgres
+#                                        refuses to start without one. Pick a
+#                                        throwaway value; this database holds
+#                                        no real data.
+#   BILLING_STAGING_POSTGRES_USER       Optional, defaults to billing_staging.
+#   BILLING_STAGING_PORT                Optional, defaults to 18010 (host
+#                                        port billing-svc's API is published
+#                                        on, loopback-only).
+#   RAZORPAY_ENABLED                    Optional, defaults to "false". The
+#                                        gateway stays OFF until an operator
+#                                        deliberately sets this to "true" --
+#                                        see app/config.py's
+#                                        razorpay_config_errors/razorpay_ready,
+#                                        which also fail /readyz closed if
+#                                        this is true but the three values
+#                                        below are incomplete.
+#   RAZORPAY_KEY_ID                     Razorpay TEST-MODE key id. Never a
+#                                        live credential. Leave unset to keep
+#                                        the gateway disabled.
+#   RAZORPAY_KEY_SECRET                 Razorpay TEST-MODE key secret.
+#   RAZORPAY_WEBHOOK_SECRET              Dedicated TEST-MODE webhook secret
+#                                        (distinct from the key secret).
+#
+# None of the above have real values anywhere in this repository. This file
+# only ever references them via ${VAR} substitution, which Docker Compose
+# resolves from your shell environment or an --env-file you pass explicitly
+# -- never baked into an image layer, never committed.
+#
+# ── Safe startup procedure ───────────────────────────────────────────────────
+#
+#   cp services/billing-svc/.env.staging.example .env.billing-staging
+#   # edit .env.billing-staging: set BILLING_STAGING_POSTGRES_PASSWORD to a
+#   # throwaway value. Leave every RAZORPAY_* var unset/blank until you have
+#   # real Razorpay TEST-MODE credentials and have decided to enable it.
+#
+#   # Validate the resolved config WITHOUT starting anything (secrets appear
+#   # here in plaintext since this renders what the containers would
+#   # receive -- run it only on a machine/terminal you trust, and don't paste
+#   # the output anywhere):
+#   docker compose -f docker-compose.billing-staging.yml --env-file .env.billing-staging config
+#
+#   # Build the image (no secrets are needed to build -- credentials are
+#   # injected at container runtime via `environment:` below, never as a
+#   # build arg, and never copied into the image):
+#   docker compose -f docker-compose.billing-staging.yml --env-file .env.billing-staging build
+#
+#   # Before bringing anything up, confirm `config` above shows the raw
+#   # BILLING_STAGING_POSTGRES_USER/PASSWORD env vars (not a pre-built
+#   # BILLING_DATABASE_URL -- that is assembled at container start, with the
+#   # password percent-encoded, by the `command:` override below) and that
+#   # billing-staging-postgres (this file's own dedicated container) is the
+#   # only host referenced anywhere -- it is hardcoded, so this is
+#   # structurally guaranteed as long as this file is used unmodified. The
+#   # Postgres container's actual password comes from the same
+#   # BILLING_STAGING_POSTGRES_PASSWORD var, so the two are always identical;
+#   # only the copy used in the connection URL is percent-encoded.
+#
+#   docker compose -f docker-compose.billing-staging.yml --env-file .env.billing-staging up -d
+#   curl -s http://127.0.0.1:${BILLING_STAGING_PORT:-18010}/readyz
+#
+#   # Tear down (DELETES the staging database volume -- it holds nothing but
+#   # disposable test-mode purchase rows):
+#   docker compose -f docker-compose.billing-staging.yml --env-file .env.billing-staging down -v
+
+services:
+  billing-staging-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${BILLING_STAGING_POSTGRES_USER:-billing_staging}
+      POSTGRES_PASSWORD: ${BILLING_STAGING_POSTGRES_PASSWORD}
+      POSTGRES_DB: billing_staging
+    # No host port mapping -- only billing-svc-staging, on the dedicated
+    # network below, can reach this database.
+    volumes:
+      - billing_staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${BILLING_STAGING_POSTGRES_USER:-billing_staging}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [billing-staging]
+
+  billing-svc-staging:
+    build:
+      # Repository root, not services/billing-svc: the Dockerfile needs the
+      # sibling services/shared/* packages as local path dependencies.
+      context: .
+      dockerfile: services/billing-svc/Dockerfile
+    environment:
+      TB_ENV: staging
+      # Raw (unencoded) credentials -- Compose does plain ${VAR} string
+      # substitution with NO URL-encoding, so building BILLING_DATABASE_URL
+      # here directly (as the old version of this file did) corrupts the
+      # connection string if the password contains reserved URL characters
+      # (@ : / # % etc). These two are passed through raw instead, and
+      # `command:` below builds the connection URL at container start time,
+      # using the image's own Python interpreter to percent-encode each part
+      # -- the password's actual value is never printed or logged.
+      BILLING_STAGING_POSTGRES_USER: ${BILLING_STAGING_POSTGRES_USER:-billing_staging}
+      BILLING_STAGING_POSTGRES_PASSWORD: ${BILLING_STAGING_POSTGRES_PASSWORD}
+      WEB_ORIGIN: http://localhost:5173
+      LOG_LEVEL: info
+      # Razorpay stays disabled unless an operator deliberately opts in.
+      RAZORPAY_ENABLED: ${RAZORPAY_ENABLED:-false}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    ports:
+      # Loopback-only, so this is reachable from the host for manual
+      # verification/Checkout testing but never from the network at large.
+      - "127.0.0.1:${BILLING_STAGING_PORT:-18010}:8010"
+    depends_on:
+      billing-staging-postgres: { condition: service_healthy }
+    # Overrides the Dockerfile's CMD: builds BILLING_DATABASE_URL from the
+    # raw env vars above with percent-encoded user/password (Python's own
+    # urllib.parse.quote -- the same library the app itself would use),
+    # hardcoded to THIS file's dedicated Postgres container, never a
+    # shared/production host. `$$` escapes a literal `$` from Compose's own
+    # ${VAR} substitution so it reaches the shell unchanged.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        export BILLING_DATABASE_URL="postgresql://$$(python3 -c 'import os,urllib.parse as u;print(u.quote(os.environ["BILLING_STAGING_POSTGRES_USER"],safe=""))'):$$(python3 -c 'import os,urllib.parse as u;print(u.quote(os.environ["BILLING_STAGING_POSTGRES_PASSWORD"],safe=""))')@billing-staging-postgres:5432/billing_staging"
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8010 --proxy-headers --forwarded-allow-ips "$$FORWARDED_ALLOW_IPS"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8010/readyz').status==200 else 1)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [billing-staging]
+
+networks:
+  billing-staging:
+    name: billing-staging
+
+volumes:
+  billing_staging_pgdata:
+    name: billing_staging_pgdata

@@ -201,3 +201,32 @@ def test_decrypt_batch_cached_rejects_a_ciphertext_replayed_into_another_org():
     blob = _AESGCM_blob(dek, ORG_A, 1, "hello")
     with pytest.raises(crypto.CryptoError):
         c.decrypt_batch_cached(ORG_B, [blob])
+
+
+# ── purge_org: cache invalidation on crypto-shred ───────────────────────────
+
+
+def test_purge_org_drops_current_and_all_versioned_cache_entries():
+    """Phase 6 finding: org deletion deleted org_keys but never invalidated
+    the in-process cache, so a purged org's plaintext DEK stayed decryptable
+    from this process's memory until data_dek_cache_ttl_seconds expired."""
+    import time
+
+    c = _cryptor()
+    dek_v1, dek_v2 = os.urandom(32), os.urandom(32)
+    _seed_cache(c, ORG_A, 1, dek_v1)
+    _seed_cache(c, ORG_A, 2, dek_v2)
+    _seed_cache(c, ORG_B, 1, os.urandom(32))
+    c._current[ORG_A] = (dek_v2, 2, time.monotonic() + 300)
+
+    c.purge_org(ORG_A)
+
+    assert ORG_A not in c._current
+    assert (ORG_A, 1) not in c._dek_cache
+    assert (ORG_A, 2) not in c._dek_cache
+    assert (ORG_B, 1) in c._dek_cache  # untouched: a different org's purge
+
+
+def test_purge_org_is_a_noop_for_an_org_with_no_cache_entries():
+    c = _cryptor()
+    c.purge_org(ORG_A)  # must not raise

@@ -88,12 +88,41 @@ Six recording rules (`ws:fanout_discarded:ratio`, `ws:fanout_discarded:ratio_by_
 | `WSGatewayOutboxWriteErrors` | replay-outbox writes to Redis are failing (usually `RedisMemoryCritical`) | critical |
 | `WSGatewayRedisSlow` | ws-gateway's Redis p99 > 50ms for a given purpose, for 10m | warning |
 | `WSGatewayTurnUnavailable` | ICE credentials are being issued STUN-only (no `TURN_SECRET`/`TURN_URLS`) for 15m — silent otherwise, ~10-20% of calls fail behind symmetric NAT with no error rate moving | critical |
+| `WSGatewayPersistBacklog` | fan-out events were pushed live but their replay-outbox write is still owed, for 2m (Kafka offsets held; Redis slow/down) | warning |
+| `WSGatewayPersistStuck` | the oldest such event is over 5m old — offsets are not advancing | critical |
+| `WSGatewayConsumeLagAgeHigh` | p95 age of events at consumption (now − Kafka timestamp) > 5s for 10m | warning |
+| `WSGatewayDeliveryLatencyHigh` | p95 occurredAt → local socket push > 1s for 10m | warning |
+| `WSGatewayDeliveryAcksFailing` | delivery-ack batches to messaging-svc are being dropped for 10m | warning |
+| `WSGatewayReplayHydrateFailing` | replay hydration is failing, so reconnecting clients are refused replay, for 10m | warning |
+| `WSGatewayStageTimeouts` | timeouts in a delivery stage (fanout_persist/commit, ack_post, hydrate) for 15m | warning |
+| `WSGatewayInternalPushRejected` | `/internal/push` is rejecting requests (bad credential, unsigned, replayed, wrong role/type) for 5m | warning |
+| `MessageDeliveryAckSlow` | p95 message-creation → recipient delivery-ack > 10s for 15m (first end-to-end measure) | warning |
+| `MessagingConsumerFallingBehind` | a messaging consumer applies events > 60s after production (p95) for 10m | warning |
+| `WSGatewayClientFramesRejected` | the gateway is refusing client frames (malformed/oversize/over-rate/duplicate/hello-budget) at > 1/s for 10m | warning |
+| `WSGatewayFramesShedBehindSlowDependency` | per-connection frame queues are full because hello/renew/signalling dependencies are slow, for 5m | warning |
+| `WSGatewayHelloSlow` | p95 hello (reconnect catch-up) > 5s for 10m | warning |
+| `WSGatewayPushShed` | routed mode: pushes to a slow gateway pod are being shed (recovered from replay) for 10m | warning |
+| `WSGatewayClientsNotRenewingTokens` | over half of token-renewal requests end in an expiry close, for 20m — evaluated only while renewal is enabled (`ws_token_renew_lead_seconds` > 0) | warning |
+| `WSGatewayParkingDisabled` | `WS_FANOUT_PARK_TOPIC` is empty on a fan-out consumer for 10m — an unwritable recipient can hold its offset indefinitely again | warning |
+| `WSGatewayReplayFailing` | more than 5% of reconnect catch-ups end in `unavailable` (Redis read or hydration), for 10m | warning |
+| `WSGatewayRecipientsParked` | replay-outbox writes were parked for redrive in the last 24h (stays firing for the outbox's useful life) — operator action: fix the cause, run `outbox-redrive` | warning |
+| `WSGatewayParkFailing` | parking itself is failing for 5m (topic missing / Kafka producer down); an unwritable recipient holds the offset again | critical |
+| `WSGatewayConsumerPaused` | a fan-out consumer stopped fetching (too many records uncommittable) for 5m — back-pressure, not idleness | critical |
+| `WSRoutedConsumerStuck` | delivery-svc has retried one record for over 5m; the serial consumer is blocked behind it | critical |
+| `WSRoutedLivePushAbandoned` | delivery-svc abandoned live pushes because the routing lookup kept failing (events are in the outbox) | warning |
 
 ### `eventpipeline.yml` — the outbox, and post-fix rate-limit sanity
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `OutboxDeadLettered` | any outbox row was quarantined as unpublishable in the last 15m (an event a user triggered will never be delivered — the write succeeded and the API returned 201) | critical |
+| `OutboxOldestEventStale` | the oldest *eligible* (not backed-off) unpublished outbox row is older than 30s, for 2m | warning |
+| `OutboxOldestEventStaleCritical` | …older than 300s, for 5m — the outbox is not draining (deferred rows from a broker-rejected topic do not count) | critical |
+| `OutboxRowsRejectedByBroker` | rows deferred because Kafka rejects their topic/record, for 15m | warning |
+| `OutboxListenerDown` | the outbox LISTEN/NOTIFY listener is down for 10m (polling still delivers, with the tick latency) | warning |
+| `ConsumerStuckOnOneEvent` | a messaging consumer has been retrying one event for over 300s, for 5m | warning |
+| `ConsumerDeadLettersPending` | unresolved rows in `consumer_dead_letters` for 1h — run `redrive-dead-letters` after fixing the cause | warning |
+| `ConsumerQuarantineSpike` | more than 5 events parked in 15m | critical |
 | `OutboxDeadLetterBacklog` | quarantined rows have sat undelivered for > 10m | warning |
 | `OutboxNotDraining` | the outbox has published nothing for 15m while writes are still arriving (broker unreachable, or topic missing) | critical |
 | `AuthRateLimitingSaturated` | over half of auth-svc requests are being 429'd for 10m (real attack, or `TRUSTED_PROXY_HOPS` misconfigured back into one shared global bucket) | warning |
@@ -129,7 +158,14 @@ receiver pointed at an in-network sink so the send always succeeds locally
 without external credentials. It also defines an inhibit rule so a firing
 `critical` suppresses the sibling `warning` for the same `alertname`/`job`.
 
-**Production receivers** are stubbed (commented) in `alertmanager.yml`:
+**Production** does NOT use `alertmanager.yml`. `docker-compose.prod.yml` mounts
+`alertmanager.prod.yml`, which delivers every alert to one webhook whose URL is
+read from a secret file (`url_file`). Set `ALERTMANAGER_WEBHOOK_URL_FILE` in
+`.env.prod` to the host path of that file (see `.env.prod.example`); compose
+refuses to run without it. `scripts/check-alertmanager-prod.mjs` guards this.
+
+Further provider receivers (add to `alertmanager.prod.yml`; stubbed in
+`alertmanager.yml`):
 
 - **Slack** — `slack_configs` with an incoming-webhook `api_url` (inject via a
   secret/file, not inline), one channel per `category`/`severity` route.

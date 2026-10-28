@@ -21,7 +21,7 @@ import { MfaPolicySection } from "../features/MfaPolicySection";
 
 export function Org() {
   const { t } = useTranslation("org");
-  const { api } = useRuntime();
+  const { api, config } = useRuntime();
   const nav = useNavigate();
   const goBack = useGoBack();
   const user = useSession((s) => s.user);
@@ -80,7 +80,7 @@ export function Org() {
                   const active = o.orgId === user?.orgId;
                   return (
                     <div key={o.orgId} className="glass flex items-center gap-3 rounded-2xl p-4">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
                         <Building2 size={18} />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -134,9 +134,12 @@ export function Org() {
               <Button variant="subtle" size="sm" onClick={() => nav("/app/members")}>
                 <Users size={15} /> {t("org:orgPage.membersButton")}
               </Button>
-              <Button variant="subtle" size="sm" onClick={() => nav("/app/invite")}>
-                <UserPlus size={15} /> {t("org:orgPage.invitePeopleButton")}
-              </Button>
+              {/* Inviting is not offered in the desktop app. */}
+              {config.kind !== "electron" && (
+                <Button variant="subtle" size="sm" onClick={() => nav("/app/invite")}>
+                  <UserPlus size={15} /> {t("org:orgPage.invitePeopleButton")}
+                </Button>
+              )}
             </div>
           </section>
 

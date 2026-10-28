@@ -104,6 +104,21 @@ echo "  topic ready: routing.events.v1 (compacted, partitions=${PARTITIONS}, rf=
 # consumers' dead-letter producers fail and a poison message redelivers forever.
 create "notification.events.v1.dlq"
 create "email-worker-dlq"
+# ws-gateway: replay-outbox writes that could not be made (a recipient whose Redis
+# key is refused, or a shard that stayed down) and were parked so the consumer's
+# offset could move. Written by the gateway (WS_FANOUT_PARK_TOPIC) and replayed by
+# `outbox-redrive`. If this topic is missing the gateway cannot park, and a write
+# that can never succeed holds its offset instead — visible as
+# ws_fanout_park_failures_total. Retention is bounded by the replay outbox itself:
+# anything older than its 24h TTL is not worth redriving (outbox-redrive skips it).
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server "${BROKER}" \
+  --create --if-not-exists \
+  --topic "ws.fanout.parked.v1" \
+  --partitions 3 \
+  --replication-factor "${RF}" \
+  --config "min.insync.replicas=${MIN_ISR}" \
+  --config "retention.ms=$((7 * 24 * 3600 * 1000))"
+echo "  topic ready: ws.fanout.parked.v1 (partitions=3, rf=${RF}, retention=7d)"
 # Cross-region bridge dead letters — events that could not cross the region
 # boundary (unpublishable, or refused by the loop guard). Created unconditionally
 # because auto.create.topics.enable is false and a bridge whose DLQ does not

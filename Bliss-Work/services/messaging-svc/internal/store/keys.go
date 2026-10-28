@@ -62,5 +62,21 @@ func (s *Store) RotateOrgDEK(ctx context.Context, orgID string) (oldVersion, new
 		oldVersion, newVersion, rerr = s.crypto.RotateDEK(ctx, tx, orgID)
 		return rerr
 	})
+	if err == nil {
+		// Only now is the rotation durable: withOrg has committed. RotateDEK
+		// itself never touches the cache (see its doc comment) precisely so
+		// that an earlier failure here — withOrg returning a non-nil err —
+		// leaves the cache untouched rather than pointing at a key_version
+		// that was rolled back.
+		s.crypto.InvalidateCurrentDEK(orgID)
+	}
 	return oldVersion, newVersion, err
+}
+
+// PurgeOrgDEKs drops every cached plaintext DEK this process holds for
+// orgID. Call it after PurgeOrg has durably deleted the org's org_keys rows,
+// so a crypto-shredded org's keys stop being usable from process memory
+// immediately rather than lingering until DEKCacheTTLSecond expires.
+func (s *Store) PurgeOrgDEKs(orgID string) {
+	s.crypto.PurgeOrgDEKs(orgID)
 }

@@ -10,9 +10,44 @@ export const qk = {
   sent: ["tasks", "sent"] as const,
   sticky: ["tasks", "sticky"] as const,
   assigned: ["tasks", "assigned"] as const,
+  projects: ["projects"] as const,
+  projectByName: (name: string) => ["projects", "byName", name] as const,
+  project: (projectId: string) => ["projects", projectId] as const,
   /** Inputs for the "Available" bucket (open-task counts + admin-hidden set).
    *  POLLED, not pushed — see the note in useAvailability. */
   availability: ["tasks", "availability"] as const,
+  /** Every visible task's chat target + unread count, bulk-fetched — the
+   *  "Chat"/"Comments N" badge on sticky widgets and task rows. A ROOT key
+   *  (not parameterized per task) since the client always fetches the whole
+   *  visible task list's discussions in one call. */
+  taskDiscussions: ["tasks", "discussions"] as const,
+  /** Top-level comments thread for one task (CommentsPanel) — separate from
+   *  taskDiscussions above, which is Chat. TanStack keeps every loaded "Load
+   *  more" page under this one key (useInfiniteQuery). */
+  taskComments: (taskId: string) => ["tasks", "comments", taskId] as const,
+  /** Replies to one top-level comment. Its own key per (taskId, commentId)
+   *  so expanding one comment's replies never disturbs another's. */
+  taskCommentReplies: (taskId: string, commentId: string) =>
+    ["tasks", "comments", taskId, "replies", commentId] as const,
+  /** Snapshot analytics (see TaskAnalyticsDTO) for one task or one channel's
+   *  tasks. Parameterized per id — no invalidation path pushes these; they are
+   *  refetched on normal TanStack staleness/refocus like any other snapshot. */
+  taskAnalytics: (taskId: string) => ["tasks", "analytics", taskId] as const,
+  channelAnalytics: (channelId: string) => ["tasks", "channelAnalytics", channelId] as const,
+  /** Workspace-wide overview dashboard. `projectId` defaults to "all" so the
+   *  unfiltered view has a stable, cacheable key of its own. */
+  workspaceAnalyticsOverview: (from: string, to: string, projectId?: string) =>
+    ["tasks", "workspaceOverview", from, to, projectId ?? "all"] as const,
+  /** Paginated (see useInfiniteQuery in ProjectAnalyticsPanel) — one key per
+   *  project, not per page; TanStack keeps every fetched page under it. */
+  projectAnalytics: (projectId: string) => ["tasks", "projectAnalytics", projectId] as const,
+  /** Whole-project completion check for the "Complete Project" button — the
+   *  same completion aggregate ProjectAnalyticsPanel's dashboard renders, but
+   *  fetched by a plain useQuery under its OWN key: that panel reads the
+   *  identical endpoint through useInfiniteQuery on `projectAnalytics` above,
+   *  and TanStack does not support a plain and an infinite query sharing one
+   *  cache entry's shape. */
+  projectCompletion: (projectId: string) => ["tasks", "projectCompletion", projectId] as const,
   /** Calls the caller is expected at, including cross-org meetings. */
   calls: ["calls"] as const,
   call: (id: string) => ["calls", id] as const,
@@ -78,6 +113,7 @@ export const qk = {
   // refresh-token families: GET /auth/sessions and its admin twin.
   activeSessions: ["auth", "sessions"] as const,
   memberActiveSessions: (userId: string) => ["auth", "sessions", userId] as const,
+  integrations: ["integrations"] as const,
   invites: ["invites"] as const,
   presence: ["presence"] as const,
   /** Who is in a live call right now — the "Busy" half of a person's status.
@@ -149,4 +185,11 @@ export const qk = {
   /** The user's pin / explicit-unpin choice per task, from sticky-svc — the
    *  shared state Web and Desktop both follow (see lib/stickyPinState). */
   stickyPinStates: ["stickyPinStates"] as const,
+  /** billing-svc: org-scoped balance/ledger, plus the global catalog/pricing
+   *  that both the org billing view and the operator pricing page read. */
+  billingBalance: ["billing", "balance"] as const,
+  billingLedger: ["billing", "ledger"] as const,
+  billingPackages: ["billing", "packages"] as const,
+  billingPricing: ["billing", "pricing"] as const,
+  billingPurchase: (purchaseId: string) => ["billing", "purchase", purchaseId] as const,
 };

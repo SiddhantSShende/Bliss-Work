@@ -17,6 +17,9 @@
     "./lib/mapsLink": "./src/lib/mapsLink.ts",
     "./lib/useAttachmentLinks": "./src/lib/useAttachmentLinks.ts",
     "./store/session": "./src/store/session.ts",
+    "./i18n/core": "./src/i18n/core.ts",
+    "./i18n/locales": "./src/i18n/locales.ts",
+    "./i18n/windowLocale": "./src/i18n/windowLocale.ts",
     "./features/member/activityLabels": "./src/features/member/activityLabels.ts"
   },
   "scripts": {
@@ -35,7 +38,7 @@
     "lucide-react": "^0.468.0",
     "qrcode": "^1.5.4",
     "react-i18next": "^15.4.0",
-    "react-router-dom": "^7.18.1",
+    "react-router-dom": "^7.18.4",
     "sonner": "^1.7.1",
     "zod": "^3.24.1",
     "zustand": "^5.0.2"
@@ -54,6 +57,6 @@
     "@types/react-dom": "^19.0.2",
     "jsdom": "^29.1.1",
     "typescript": "^5.7.2",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }

@@ -45,13 +45,33 @@ const api = {
   /** Collapse the container to a pill / expand it back; main resizes the window. */
   setCollapsed: (collapsed: boolean) => ipcRenderer.send("sticky:collapse", { collapsed }),
 
-  /** The window is opaque, not transparent (see windows.ts), so its native
-   *  background has to be told what colour to be — it can't just inherit
-   *  whatever CSS variable the theme resolves to. Sent as a resolved `#rrggbb`
-   *  hex string (read off the DOM and converted, never a raw theme token —
-   *  see sticky.tsx's toHex) whenever the active theme changes, so the
-   *  rounded-corner cutouts around the card stay matched instead of showing a
-   *  stale colour. */
+  /** True where main cannot let the OS move/resize the note (Linux — see
+   *  main/sticky-resize.ts), so the renderer draws the resize handles and starts
+   *  body drags itself. */
+  manualResize: process.platform === "linux",
+
+  /** False only on Linux: the native window there stays opaque (see
+   *  main/windows.ts's `transparent` option) because a non-compositing window
+   *  manager paints a transparent frameless window as a solid block instead.
+   *  Everywhere else the window is genuinely see-through, so the renderer's
+   *  water-glass board shows the real desktop behind it; on Linux it still
+   *  applies the same glass CSS, but over the opaque fallback colour sent via
+   *  setBackgroundColor instead of the actual desktop. */
+  nativeTransparency: process.platform !== "linux",
+
+  /** A resize handle or the note body ("move") was pressed / released; main
+   *  follows the cursor in between. */
+  dragStart: (drag: string) => ipcRenderer.send("sticky:drag-start", { drag }),
+  dragEnd: () => ipcRenderer.send("sticky:drag-end"),
+
+  /** Linux only (see `nativeTransparency` above): the window there is opaque,
+   *  not transparent, so its native background has to be told what colour to
+   *  be — it can't just inherit whatever CSS variable the theme resolves to.
+   *  Sent as a resolved `#rrggbb` hex string (read off the DOM and converted,
+   *  never a raw theme token — see sticky.tsx's toHex) whenever the active
+   *  theme changes, so the rounded-corner cutouts around the card stay
+   *  matched instead of showing a stale colour. Never called where the
+   *  window is natively transparent. */
   setBackgroundColor: (color: string) => ipcRenderer.send("sticky:bg", { color }),
 
   /** Unpin the given task from the desktop popup. Distinct from
@@ -59,6 +79,27 @@ const api = {
    *  about the note, and the task keeps its status. Persisted: the task is not
    *  auto-pinned again, across server pushes and restarts. */
   unpin: (taskId: string) => ipcRenderer.send("sticky:unpin", taskId),
+
+  /** Open this task's chat discussion. The sticky window has no router of its
+   *  own, so this asks main to focus/show the main window and tell IT to open
+   *  the discussion — see main/task-chat-open.ts. */
+  openChat: (taskId: string) => ipcRenderer.send("sticky:open-chat", taskId),
+
+  /** Task comments, relayed through ws-process — the one process that already
+   *  holds an authenticated ApiClient (see main/index.ts's requestComments and
+   *  ws-process.ts's "comments" case). This window has neither a RuntimeProvider
+   *  nor its own API client, so every call round-trips through main instead of
+   *  hitting task-svc directly. Each returns the same TaskCommentPage/
+   *  TaskCommentDTO shape the main window's ApiClient methods do. */
+  comments: {
+    list: (taskId: string, cursor: string | null, limit: number) =>
+      ipcRenderer.invoke("sticky:comments-list", taskId, cursor, limit),
+    post: (taskId: string, body: string) => ipcRenderer.invoke("sticky:comments-post", taskId, body),
+    replies: (taskId: string, commentId: string, cursor: string | null, limit: number) =>
+      ipcRenderer.invoke("sticky:comments-replies", taskId, commentId, cursor, limit),
+    postReply: (taskId: string, commentId: string, body: string) =>
+      ipcRenderer.invoke("sticky:comments-reply-post", taskId, commentId, body),
+  },
 };
 
 contextBridge.exposeInMainWorld("sticky", api);

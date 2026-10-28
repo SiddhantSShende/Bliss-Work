@@ -232,6 +232,56 @@ func (s *Store) EndCallFromSFU(ctx context.Context, callID string) (*CallDTO, er
 	return out, nil
 }
 
+// ── What "over" means, in one place ──────────────────────────────────────────
+//
+// A call is over when its status says so (ENDED, CANCELLED) OR when it is still
+// SCHEDULED/LIVE but its own record says it finished: `ended_at` is set, or it
+// has run past `ends_at`. The clock half is the sweeper's rule
+// (ExpireOverdueCalls), and the sweeper only runs every callSweepInterval
+// on replicas that may be down, deploying, or behind — so for as long as it has
+// not got round to a row, that row is over in fact and LIVE in the table.
+//
+// Every READ therefore asks the same question the sweeper does, through the two
+// helpers below, rather than trusting the status column alone. The sweeper stays
+// the only WRITER: it alone moves the row, closes the roster, revokes the links
+// and tells the room. Reads just refuse to report a call as open that the clock
+// has already closed — which is what keeps a lapsed call out of "Live" and out
+// of the token endpoint for the seconds (or, with a sweeper outage, hours)
+// before the row catches up. A repeating meeting is untouched: each occurrence
+// is its own row with its own ends_at, so only the past one lapses.
+
+// lapsedSQL is the predicate "open in the table, but finished": an ended_at
+// that was recorded without the status following (nothing in this service
+// writes that, which is why it is checked rather than assumed), or a scheduled
+// end that has passed. alias is the calls table's alias in the surrounding
+// query ("" for none).
+func lapsedSQL(alias string) string {
+	if alias != "" {
+		alias += "."
+	}
+	return `(` + alias + `status IN ('SCHEDULED', 'LIVE') AND (` + alias + `ended_at IS NOT NULL OR (` +
+		alias + `ends_at IS NOT NULL AND ` + alias + `ends_at <= now())))`
+}
+
+// effectiveStatusSQL and effectiveEndedAtSQL are the status and ended_at a
+// reader should be told: the stored values, except for a lapsed call, which is
+// ENDED as of its recorded end (or, failing that, its scheduled one).
+func effectiveStatusSQL(alias string) string {
+	col := "status"
+	if alias != "" {
+		col = alias + ".status"
+	}
+	return `(CASE WHEN ` + lapsedSQL(alias) + ` THEN 'ENDED' ELSE ` + col + ` END)`
+}
+
+func effectiveEndedAtSQL(alias string) string {
+	p := ""
+	if alias != "" {
+		p = alias + "."
+	}
+	return `(CASE WHEN ` + lapsedSQL(alias) + ` THEN COALESCE(` + p + `ended_at, ` + p + `ends_at) ELSE ` + p + `ended_at END)`
+}
+
 // OverdueSweepLimit bounds one pass of the sweeper.
 //
 // Small on purpose. The sweep runs on a short interval, and every call it ends
@@ -328,6 +378,9 @@ const HostGracePeriod = 10 * time.Second
 // existing: rejoining sets `left_at` back to NULL (MarkJoined), so the NOT
 // EXISTS below stops matching and the call is never considered again.
 //
+// A 1:1 ends the same way when its GUEST is the one who vanished: with two
+// people in it, either leaving leaves the other in a call with nobody in it.
+//
 // Requires that a host actually JOINED at some point. A live call whose host
 // has not turned up — one an org admin opened for them — is not hostless, it is
 // waiting, and taking it down would be the opposite of what anyone wants.
@@ -349,17 +402,104 @@ func (s *Store) ExpireHostlessCalls(
 		ids, err := callIDsTx(ctx, tx, `
 			SELECT c.id FROM calls c
 			WHERE c.status = 'LIVE'
-			  AND EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.role = 'HOST'
-			        AND p.joined_at IS NOT NULL)
-			  AND NOT EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.role = 'HOST'
-			        AND (p.left_at IS NULL OR p.left_at > now() - $1::interval))
+			  AND ((
+			      EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role = 'HOST'
+			          AND p.joined_at IS NOT NULL)
+			      AND NOT EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role = 'HOST'
+			          AND (p.left_at IS NULL OR p.left_at > now() - $1::interval))
+			      -- A conference outlives its host: it is only hostless while nobody
+			      -- else is in it. (A 1:1 keeps the old rule.)
+			      AND NOT (`+adhocConferenceSQL("c")+` AND EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role <> 'HOST'
+			          AND p.joined_at IS NOT NULL AND p.left_at IS NULL))
+			  ) OR (
+			      -- The 1:1's other half: the GUEST dropped without saying so. A 1:1
+			      -- is over when either side is, and a guest who comes back inside
+			      -- the grace period clears this the same way a host does.
+			      `+adhocDirectSQL("c")+` AND NOT `+adhocConferenceSQL("c")+`
+			      AND EXISTS (
+			        SELECT 1 FROM call_participants p
+			        WHERE p.call_id = c.id AND p.role <> 'HOST'
+			          AND p.joined_at IS NOT NULL
+			          AND p.left_at <= now() - $1::interval)
+			  ))
 			ORDER BY c.id
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED`, grace, limit)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			c, err := endCallTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if c != nil {
+				ended = append(ended, c)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ended, nil
+}
+
+// AbandonedCallAfter is how long a LIVE call with no scheduled end may sit with
+// nobody connected before the sweeper closes it.
+//
+// This is the one case the clock cannot close: a call that named no end time
+// ("No end time", or a "meet now" nobody joined) has no ends_at for
+// ExpireOverdueCalls to reach, and ExpireHostlessCalls requires that a host
+// actually joined. A scheduled call the sweeper opens at its start time that
+// nobody ever turns up to has no SFU room either, so there is no room_finished
+// webhook to end it — it stayed LIVE, in everyone's Live list, indefinitely.
+//
+// Deliberately long. Ending a meeting under someone who is merely late is the
+// worse mistake; twelve hours of nobody being connected is not "late".
+const AbandonedCallAfter = 12 * time.Hour
+
+// ExpireAbandonedCalls ends LIVE calls that have no scheduled end, have nobody
+// connected, and have had no activity (start, join or leave) for longer than
+// the given period — and, regardless of age, any open call whose own record
+// already says it ended (ended_at set; reads already report it as over, see
+// lapsedSQL, and this makes the row agree). Returns the calls this pass ended.
+//
+// Concurrency-safe on the same terms as ExpireOverdueCalls: SKIP LOCKED to
+// claim and endCallTx's status guard so exactly one sweeper reports each call.
+func (s *Store) ExpireAbandonedCalls(
+	ctx context.Context, idle time.Duration, limit int,
+) ([]*CallDTO, error) {
+	if limit <= 0 {
+		limit = OverdueSweepLimit
+	}
+	if idle <= 0 {
+		idle = AbandonedCallAfter
+	}
+	var ended []*CallDTO
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		ids, err := callIDsTx(ctx, tx, `
+			SELECT c.id FROM calls c
+			WHERE c.status IN ('SCHEDULED', 'LIVE')
+			  AND (c.ended_at IS NOT NULL OR (
+			      c.status = 'LIVE'
+			      AND c.ends_at IS NULL
+			      AND NOT EXISTS (
+			          SELECT 1 FROM call_participants p
+			          WHERE p.call_id = c.id AND p.joined_at IS NOT NULL AND p.left_at IS NULL)
+			      AND GREATEST(c.started_at, c.scheduled_at, c.created_at,
+			          (SELECT max(GREATEST(p.joined_at, p.left_at))
+			             FROM call_participants p WHERE p.call_id = c.id))
+			          < now() - $1::interval))
+			ORDER BY c.id
+			LIMIT $2
+			FOR UPDATE OF c SKIP LOCKED`, idle, limit)
 		if err != nil {
 			return err
 		}
@@ -399,11 +539,19 @@ const DueSweepLimit = 50
 // ExpireOverdueCalls: FOR UPDATE SKIP LOCKED claims each row exclusively, and
 // the UPDATE's own `status = 'SCHEDULED'` guard means only the sweeper that
 // actually claimed a row reports having started it.
-func (s *Store) ActivateDueCalls(ctx context.Context, limit int) ([]*CallDTO, error) {
+// ActivatedCall is one call ActivateDueCalls started, along with the
+// invitees it rang — see activateCallRowTx's own doc comment on why the
+// HOST is never among them.
+type ActivatedCall struct {
+	Call *CallDTO
+	Rung []string
+}
+
+func (s *Store) ActivateDueCalls(ctx context.Context, limit int) ([]ActivatedCall, error) {
 	if limit <= 0 {
 		limit = DueSweepLimit
 	}
-	var started []*CallDTO
+	var started []ActivatedCall
 	err := s.withBypass(ctx, func(tx pgx.Tx) error {
 		ids, err := callIDsTx(ctx, tx, `
 			SELECT id FROM calls
@@ -417,12 +565,12 @@ func (s *Store) ActivateDueCalls(ctx context.Context, limit int) ([]*CallDTO, er
 			return err
 		}
 		for _, id := range ids {
-			c, err := activateCallTx(ctx, tx, id)
+			c, rung, err := activateCallTx(ctx, tx, id)
 			if err != nil {
 				return err
 			}
 			if c != nil {
-				started = append(started, c)
+				started = append(started, ActivatedCall{Call: c, Rung: rung})
 			}
 		}
 		return nil
@@ -442,15 +590,173 @@ func (s *Store) ActivateDueCalls(ctx context.Context, limit int) ([]*CallDTO, er
 // canStartCallTx check here because there is no caller to authorise: this
 // only ever runs from ActivateDueCalls, over a row the sweep itself already
 // claimed with FOR UPDATE SKIP LOCKED.
-func activateCallTx(ctx context.Context, tx pgx.Tx, callID string) (*CallDTO, error) {
-	started, _, err := activateCallRowTx(ctx, tx, callID, nil)
+func activateCallTx(ctx context.Context, tx pgx.Tx, callID string) (*CallDTO, []string, error) {
+	started, _, rung, err := activateCallRowTx(ctx, tx, callID, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !started {
+		return nil, nil, nil
+	}
+	c, err := getCallTx(ctx, tx, callID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, rung, nil
+}
+
+// RingExpirySweepLimit bounds one pass of the ring-expiry sweep — same
+// reasoning as OverdueSweepLimit.
+const RingExpirySweepLimit = 50
+
+// ExpiredRing is one ring the sweep resolved as unanswered — see
+// ExpireRingingInvitations.
+type ExpiredRing struct {
+	CallID string
+	// InviterID is who issued THIS ring (call_participants.invited_by) — the
+	// one person told "they did not answer", never the whole roster: see
+	// events.TypeCallNoAnswer's doc comment.
+	InviterID string
+	// InviteeID is who was rung and did not answer.
+	InviteeID string
+	// Ended is the call as it is AFTER ending, set only when this was the
+	// call's only ring and nobody else had ever answered it — see this
+	// function's own doc comment. Nil when the call keeps going for whoever
+	// else is already in it.
+	Ended *CallDTO
+}
+
+// ExpireRingingInvitations resolves every ring whose deadline has passed
+// without an answer.
+//
+// Each expired ring is judged on its own, by what the REST of the roster has
+// done, not by who issued it:
+//
+//   - If no PARTICIPANT other than the one who just timed out has EVER
+//     joined this call, there is nobody in it to leave the caller talking
+//     to, so the call ends — a 1:1 nobody answered, or the last unanswered
+//     seat of a multi-select "Call" where none of them picked up. The HOST's
+//     own seat does not count here: in the unified call room the caller
+//     always joins immediately, and their doing so must never, by itself,
+//     be mistaken for the invitee having answered.
+//   - If some OTHER participant has already joined — this invitation was an
+//     ADDITION to a call already under way (AddParticipant, see store/
+//     calls_adhoc.go's doc comment) — only IT expires. The call is left
+//     exactly as it was, for the same reason ExpireEmptyConferences does not
+//     end a conference off one departure: everyone else's presence is
+//     unaffected by one invitation nobody answered.
+//
+// When a ring's expiry DOES end the call, every other still-pending
+// invitation on it is cleared (ring_expires_at, with no missed_at — they did
+// not miss a call that was still going, it simply stopped being answerable)
+// rather than left to be claimed, fruitlessly, by every sweep tick from now
+// until ExpireAbandonedCalls would eventually have reached them anyway.
+//
+// Concurrency-safe on the same terms as the sweeps above: FOR UPDATE SKIP
+// LOCKED claims each row, and the resolving UPDATE's own guard (joined_at,
+// left_at, declined_at and missed_at all still NULL) means a join or decline
+// that lands first — even one blocked behind this very lock until it
+// releases — wins outright. See ClaimCallSession's and MarkJoined's own
+// missed_at guard for the other half of that race: an answer that arrives
+// after this sweep already claimed the row finds missed_at already set and
+// is refused, which is what makes a late join rejected safely rather than
+// racing to decide which mistake survives.
+func (s *Store) ExpireRingingInvitations(ctx context.Context, limit int) ([]ExpiredRing, error) {
+	if limit <= 0 {
+		limit = RingExpirySweepLimit
+	}
+	var out []ExpiredRing
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT cp.call_id, cp.user_id, cp.invited_by, c.kind
+			FROM call_participants cp
+			JOIN calls c ON c.id = cp.call_id
+			WHERE c.status = 'LIVE'
+			  AND cp.ring_expires_at IS NOT NULL
+			  AND cp.ring_expires_at <= now()
+			  AND cp.joined_at IS NULL
+			  AND cp.left_at IS NULL
+			  AND cp.declined_at IS NULL
+			ORDER BY cp.call_id, cp.user_id
+			LIMIT $1
+			FOR UPDATE OF cp SKIP LOCKED`, limit)
+		if err != nil {
+			return err
+		}
+		type ringClaim struct{ callID, userID, invitedBy, kind string }
+		var claims []ringClaim
+		for rows.Next() {
+			var c ringClaim
+			if serr := rows.Scan(&c.callID, &c.userID, &c.invitedBy, &c.kind); serr != nil {
+				rows.Close()
+				return serr
+			}
+			claims = append(claims, c)
+		}
+		if rerr := rows.Err(); rerr != nil {
+			return rerr
+		}
+		rows.Close()
+
+		for _, c := range claims {
+			ct, err := tx.Exec(ctx, `
+				UPDATE call_participants
+				SET missed_at = now(), ring_expires_at = NULL
+				WHERE call_id = $1 AND user_id = $2
+				  AND joined_at IS NULL AND left_at IS NULL
+				  AND declined_at IS NULL AND missed_at IS NULL`,
+				c.callID, c.userID)
+			if err != nil {
+				return err
+			}
+			if ct.RowsAffected() == 0 {
+				continue // answered, declined, or already resolved since the claim above
+			}
+			exp := ExpiredRing{CallID: c.callID, InviterID: c.invitedBy, InviteeID: c.userID}
+			// A MEETING or CHANNEL call's own roster can hold any number of
+			// invitees independently ringing; one of them not answering must
+			// never end it out from under everyone else — it is simply a
+			// missed invitation. Only a DIRECT call (a 1:1, or an ad-hoc
+			// conference, both "kind=DIRECT") can end from this: there, the
+			// ring IS the call, and nobody else having joined means nobody
+			// is left to be talking to.
+			if c.kind == CallDirect {
+				var othersJoined bool
+				if err := tx.QueryRow(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM call_participants
+						WHERE call_id = $1 AND user_id <> $2
+						  AND role <> 'HOST' AND joined_at IS NOT NULL)`,
+					c.callID, c.userID).Scan(&othersJoined); err != nil {
+					return err
+				}
+				if !othersJoined {
+					ended, err := endCallTx(ctx, tx, c.callID)
+					if err != nil {
+						return err
+					}
+					exp.Ended = ended
+					if ended != nil {
+						if _, err := tx.Exec(ctx, `
+							UPDATE call_participants
+							SET ring_expires_at = NULL
+							WHERE call_id = $1 AND user_id <> $2
+							  AND joined_at IS NULL AND left_at IS NULL
+							  AND declined_at IS NULL AND missed_at IS NULL`,
+							c.callID, c.userID); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			out = append(out, exp)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !started {
-		return nil, nil
-	}
-	return getCallTx(ctx, tx, callID)
+	return out, nil
 }
 
 // EndsAtFor computes a call's scheduled end from its start and a duration.

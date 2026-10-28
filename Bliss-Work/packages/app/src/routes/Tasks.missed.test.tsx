@@ -42,6 +42,7 @@ vi.mock("../lib/runtime", () => ({
     ws: {
       connect: () => Promise.resolve(),
       close: () => {},
+      onStatus: () => () => {},
       on: (cb: (e: unknown, meta?: WsEventMeta) => void) => {
         h.emit = cb;
         return () => {};
@@ -55,6 +56,9 @@ vi.mock("sonner", () => ({
     success: (m: string) => h.toasts.push(m),
   }),
 }));
+// useOpenTaskDiscussion (the task card's Chat button) reads useSelectedChat;
+// this suite exercises neither Chat nor DM navigation, so a plain stub is enough.
+vi.mock("../lib/selectedChat", () => ({ useSelectedChat: () => ({ openChat: vi.fn() }) }));
 
 import { WsEventBridge } from "../lib/queryBridge";
 import { Tasks } from "./Tasks";
@@ -100,7 +104,7 @@ function mount(view = "allocated") {
 
 /** The sidebar row for a category: its link, whose text is "<label><count>". */
 const category = (name: string) => within(screen.getByRole("navigation", { name: "categories" })).getByRole("link", { name: new RegExp(`^${name}`) });
-const card = (title: string) => screen.getByText(title).closest(".app-drag") as HTMLElement;
+const card = (title: string) => screen.getByText(title).closest("[data-task-card]") as HTMLElement;
 
 function missedEvent(taskId: string, over: Record<string, unknown> = {}) {
   return {
@@ -168,7 +172,7 @@ describe("the Missed category", () => {
     await user.click(category("Missed"));
 
     const missed = await screen.findByText("File the expenses");
-    const el = missed.closest(".app-drag") as HTMLElement;
+    const el = missed.closest("[data-task-card]") as HTMLElement;
     // (the Allocated cards play an exit animation, so they leave a beat later)
     await waitFor(() => expect(screen.queryByText("Write the report")).not.toBeInTheDocument());
     expect(within(el).getByText("missed")).toBeInTheDocument(); // the status badge
@@ -181,6 +185,23 @@ describe("the Missed category", () => {
     expect(stamps).toEqual(["2026-09-19T10:00:00.000Z", "2026-09-18T16:00:00.000Z", "2026-09-18T16:00:02.000Z"]);
     // Nothing left to act on.
     expect(within(el).queryByRole("button", { name: /Acknowledge|Ignore|Complete|Leave/ })).not.toBeInTheDocument();
+  });
+
+  it("hides the Participants roster on a missed card, even when the task has participants", async () => {
+    server = server.map((t) =>
+      t.taskId === C
+        ? { ...t, participants: [{ userId: A, username: "alice", status: "ACKNOWLEDGED" as AssigneeStatus }] }
+        : t,
+    );
+    const user = userEvent.setup();
+    mount();
+    await screen.findByText("Write the report");
+    await user.click(category("Missed"));
+
+    const missed = await screen.findByText("File the expenses");
+    const el = missed.closest("[data-task-card]") as HTMLElement;
+    expect(within(el).queryByText("Participants")).not.toBeInTheDocument();
+    expect(within(el).queryByText("alice")).not.toBeInTheDocument();
   });
 
   it("explains an empty Missed bucket", async () => {

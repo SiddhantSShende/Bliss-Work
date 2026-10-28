@@ -1,0 +1,135 @@
+{
+  "org": {
+    "header": {
+      "title": "Guthaben & Abrechnung",
+      "subtitle": "Guthaben, monatliche Kosten und Transaktionsverlauf Ihrer Organisation."
+    },
+    "adminsOnly": {
+      "title": "Nur für Admins",
+      "hint": "Nur Organisationsadmins können die Abrechnung einsehen."
+    },
+    "unavailable": {
+      "title": "Abrechnung nicht verfügbar",
+      "hint": "Die Abrechnung ist für diese Bereitstellung nicht konfiguriert."
+    },
+    "freemium": {
+      "title": "Freemium-Modell",
+      "hint": "BlissWork verwendet derzeit ein Freemium-Modell. Abrechnung und kostenpflichtige Tarife sind in dieser Version nicht verfügbar."
+    },
+    "states": {
+      "loading": "Abrechnungsdaten werden geladen…",
+      "error": "Abrechnungsdaten konnten nicht geladen werden."
+    },
+    "balance": {
+      "label": "Aktuelles Guthaben",
+      "credits_one": "{{count}} Guthabenpunkt",
+      "credits_other": "{{count}} Guthabenpunkte"
+    },
+    "insufficientBanner": {
+      "title": "Niedriges Guthaben",
+      "description": "Ihre Organisation hat kein Guthaben mehr. Fügen Sie Guthaben hinzu, um eine Sperrung zu vermeiden."
+    },
+    "monthlyCost": {
+      "title": "Monatliche Kosten pro Mitglied",
+      "admin": "Admin",
+      "member": "Mitglied",
+      "creditsPerMonth_one": "{{count}} Guthabenpunkt/Monat",
+      "creditsPerMonth_other": "{{count}} Guthabenpunkte/Monat"
+    },
+    "packages": {
+      "title": "Guthabenpakete",
+      "empty": "Noch keine Pakete verfügbar.",
+      "creditsLabel_one": "{{count}} Guthabenpunkt",
+      "creditsLabel_other": "{{count}} Guthabenpunkte"
+    },
+    "ledger": {
+      "title": "Transaktionsverlauf",
+      "empty": "Noch keine Transaktionen.",
+      "reasons": {
+        "monthly_grant": "Monatliche Guthabengutschrift",
+        "renewal_debit": "Monatliche Verlängerungsgebühr",
+        "manual_adjustment": "Manuelle Anpassung",
+        "credit_purchase": "Credit purchase"
+      }
+    },
+    "purchase": {
+      "title": "Buy credits",
+      "creditsLabel": "Credits",
+      "minHint": "Your organization's first purchase must be at least {{count}} credits.",
+      "getQuote": "Get quote",
+      "quoteLoading": "Calculating…",
+      "quoteError": "Couldn't calculate a quote — please try again.",
+      "quote": {
+        "usdValue": "USD value",
+        "inrValue": "INR (incl. any applicable uplift)",
+        "gst": "GST (18%)",
+        "total": "Total payable",
+        "displayEquivalent": "≈ {{amount}} {{currency}} (reference only — you're charged in INR)",
+        "gatewayNote": "Razorpay's checkout page will show any additional gateway/network charges before you pay.",
+        "tocNote": "By continuing you agree to our Terms & Conditions, which disclose the uplift applied to INR pricing."
+      },
+      "buyNow": "Buy now",
+      "gatewayDisabled": "Online payments aren't enabled for this deployment yet. Contact support to complete a purchase.",
+      "initiateFailed": "Couldn't start the purchase — please try again.",
+      "status": {
+        "pending": "Payment pending — complete checkout to add credits.",
+        "completed": "Purchase complete — credits added to your balance.",
+        "failed": "Payment failed. No credits were charged.",
+        "expired": "Checkout expired. No credits were charged.",
+        "refunded": "Purchase refunded."
+      },
+      "refreshBalance": "Refresh balance",
+      "checkoutName": "Credits",
+      "checkoutLoadFailed": "Couldn't load the checkout page — please try again.",
+      "checkoutDismissed": "Checkout was closed before completing payment.",
+      "retry": "Retry payment",
+      "retryNotYetAvailable": "Retry isn't available yet — please wait a moment and try again."
+    }
+  },
+  "operator": {
+    "header": {
+      "title": "Plattformpreise",
+      "subtitle": "Globale Preise und der Guthabenpaket-Katalog, nur für Plattformbetreiber."
+    },
+    "forbiddenBanner": {
+      "title": "Plattformbetreiber-Zugriff erforderlich",
+      "description": "Ihr Konto ist kein Plattformbetreiber; Änderungen hier werden vom Server abgelehnt."
+    },
+    "states": {
+      "loading": "Preise werden geladen…",
+      "error": "Preise konnten nicht geladen werden."
+    },
+    "pricing": {
+      "title": "Globale Preise",
+      "keys": {
+        "admin_monthly_credits": "Monatliche Guthabenpunkte (Admin)",
+        "member_monthly_credits": "Monatliche Guthabenpunkte (Mitglied)",
+        "admin_reference_price_cents": "Listenpreis Admin (Cent)",
+        "member_reference_price_cents": "Listenpreis Mitglied (Cent)",
+        "admin_current_price_cents": "Aktueller Preis Admin (Cent)",
+        "member_current_price_cents": "Aktueller Preis Mitglied (Cent)"
+      },
+      "save": "Speichern",
+      "saved": "Preise aktualisiert.",
+      "saveFailedForbidden": "Nur ein Plattformbetreiber kann Preise ändern.",
+      "saveFailed": "Diese Preisänderung konnte nicht gespeichert werden."
+    },
+    "packages": {
+      "title": "Guthabenpakete",
+      "empty": "Noch keine Pakete.",
+      "name": "Name",
+      "credits": "Guthabenpunkte",
+      "price": "Preis (Cent)",
+      "active": "Aktiv",
+      "inactive": "Inaktiv",
+      "create": "Paket hinzufügen",
+      "createFailed": "Das Paket konnte nicht erstellt werden.",
+      "createFailedForbidden": "Nur ein Plattformbetreiber kann Pakete erstellen.",
+      "updateFailed": "Das Paket konnte nicht aktualisiert werden.",
+      "updateFailedForbidden": "Nur ein Plattformbetreiber kann Pakete bearbeiten.",
+      "deactivate": "Deaktivieren",
+      "activate": "Aktivieren",
+      "save": "Speichern"
+    }
+  }
+}

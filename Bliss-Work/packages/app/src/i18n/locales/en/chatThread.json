@@ -15,6 +15,18 @@
     },
     "pinned": "Pinned",
     "forwarded": "Forwarded",
+    "task": "Task: {{title}}",
+    "taskUnavailable": "Task unavailable",
+    "taskDeadline": "Due {{when}}",
+    "taskAssignees": "Assignees: {{names}}",
+    "taskStatus": {
+      "SENT": "Sent (awaiting)",
+      "ACKNOWLEDGED": "Acknowledged",
+      "COMPLETED": "Completed",
+      "IGNORED": "Ignored",
+      "LEFT": "Left",
+      "MISSED": "Missed"
+    },
     "tombstone": "This message was deleted",
     "deletedMessage": "Deleted message",
     "originalMessage": "Original message",
@@ -54,7 +66,8 @@
       "updateBlock": {
         "title": "Couldn't update block",
         "description": "Please try again."
-      }
+      },
+      "startCall": "Couldn't start the call"
     },
     "bulkDelete": {
       "deletedToast_one": "Deleted {{count}} message",
@@ -78,6 +91,13 @@
       "title": "Conversation not found",
       "hint": "Pick another from the sidebar."
     },
+    "selfChat": {
+      "title": "Notes to Self",
+      "subtitle": "Your personal space",
+      "composerPlaceholder": "Write a note to yourself…",
+      "taskCreatedBody": "Created a task from this note",
+      "linkTaskFailed": "Task created, but couldn't link it back here"
+    },
     "startCall": {
       "blockedNotice": {
         "title": "Can't start call",
@@ -88,7 +108,9 @@
       "onAnotherCall": {
         "title": "{{name}} is on another call",
         "description": "Ringing them anyway — they may not pick up."
-      }
+      },
+      "alreadyInCall": "You're already in a call",
+      "failed": "Couldn't start the call"
     },
     "exportedToast_one": "Exported {{count}} message",
     "exportedToast_other": "Exported {{count}} messages",
@@ -255,6 +277,7 @@
     },
     "menu": {
       "reply": "Reply",
+      "createTask": "Create task from this",
       "download": "Download",
       "downloadNamed": "Download {{name}}",
       "forwardTo": "Forward to chat or channel…",

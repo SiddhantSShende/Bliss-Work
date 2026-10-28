@@ -56,10 +56,19 @@ var cappedRoutes = map[string]string{
 	// /internal/* — service-to-service, small JSON.
 	"POST /internal/messages/delivered": "small",
 	"POST /internal/messages/hydrate":   "small",
+	// task-svc resolves/creates channels and fans members in here. Same
+	// internal-only group, small JSON bodies.
+	"POST /internal/channels":              "small",
+	"POST /internal/channels/{id}/members": "small",
 	// Inbound mail. Already-parsed JSON, not raw MIME, and the store truncates
 	// the subject and body to their rune limits — so a large message is
 	// rejected by the cap long before anything is stored.
 	"POST /internal/mail/inbound": "small",
+	// Loop-prevention bookkeeping + the inbound half of read/delete sync — all
+	// tiny JSON bodies, same /internal/* small-body group.
+	"PATCH /internal/mail/{mailId}/external-ref":  "small",
+	"POST /internal/mail/{mailId}/hide-for-owner": "small",
+	"POST /internal/mail/{mailId}/read-for-owner": "small",
 	// DEK rotation. No body at all — the org id is in the path — but it is a
 	// POST, so it inherits the same small-body group and is listed here for
 	// the walk to find.
@@ -72,9 +81,15 @@ var cappedRoutes = map[string]string{
 	"POST /api/v1/conversations/{id}/ignore": "small",
 	"POST /api/v1/conversations/{id}/clear":  "small",
 	"POST /api/v1/conversations/{id}/read":   "small",
+	// Notes to Self. Same /api/v1 small-body group as the routes above.
+	"POST /api/v1/conversations/self":            "small",
+	"POST /api/v1/conversations/self/share-task": "small",
 	// Bulk "delete for everyone" — a batch of message ids, scoped to the
 	// conversation. Same /api/v1 small-body group, so the cap is inherited.
 	"POST /api/v1/conversations/{id}/messages/delete": "small",
+	// Task-linked chat ("Chat" on a task card). Same /api/v1 small-body group.
+	"POST /api/v1/tasks/{taskId}/discussion":          "small",
+	"POST /api/v1/tasks/{taskId}/discussion/messages": "small",
 	"POST /api/v1/users/{id}/block":                   "small",
 	"DELETE /api/v1/users/{id}/block":                 "small",
 	"POST /api/v1/attachments/{id}/commit":            "small",
@@ -179,6 +194,7 @@ var cappedRoutes = map[string]string{
 	// but they are POSTs, so they inherit the same small-body group and are
 	// listed here for the walk to find. Verified at api.go: both sit inside the
 	// /api/v1 group that applies mw.MaxBytes(smallBody).
+	"POST /api/v1/calls/{id}/decline":         "small",
 	"POST /api/v1/calls/{id}/recording/start": "small",
 	"POST /api/v1/calls/{id}/recording/stop":  "small",
 	// A meeting's transcript. One chat line or one note per request, both

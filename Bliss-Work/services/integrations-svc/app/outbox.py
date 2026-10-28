@@ -4,25 +4,14 @@ import asyncio
 import json
 
 from aiokafka import AIOKafkaProducer
-from opentelemetry import trace
-from opentelemetry.trace import SpanKind
-from sqlalchemy import text
 from kafka_lazy_producer import LazyKafkaProducer
 from kafka_security import kafka_security_kwargs
 
 from .config import settings
 from .db import session, set_bypass_rls
 from .logging_setup import log
-from .outbox_dlq import (
-    MAX_PUBLISH_ATTEMPTS,
-    MAX_PUBLISH_BYTES,
-    payload_bytes,
-    quarantine_oversize,
-    record_publish_failure,
-)
-from tracing import inject_headers
-
-_tracer = trace.get_tracer(__name__)
+from .outbox_dlq import MAX_PUBLISH_ATTEMPTS, record_publish_failure
+from .outbox_drain import _DRAIN_LOCK_KEY, drain_once  # noqa: F401 — re-export of lock key
 
 _POLL_INTERVAL = 0.5  # seconds
 _BACKOFF_CAP = 30.0  # seconds — max wait between retries after a publish failure
@@ -63,9 +52,9 @@ class OutboxPoller:
 
     async def _ensure_producer(self) -> AIOKafkaProducer:
         """Connect on first use. Failures propagate to _run's backoff."""
-        producer = await self._lazy_producer.ensure()
-        log.info("outbox_producer_connected")
-        return producer
+        return await self._lazy_producer.ensure(
+            on_connected=lambda: log.info("outbox_producer_connected")
+        )
 
     async def stop(self) -> None:
         self._stop.set()
@@ -116,102 +105,12 @@ class OutboxPoller:
                 backoff = min(backoff * 2, _BACKOFF_CAP)
 
     async def _drain_once(self) -> int:
-        producer = await self._ensure_producer()
-        async with session() as db:
-            # Cross-org background worker. The outbox table itself carries no
-            # org_id (not RLS-protected), but we bypass RLS for this trusted
-            # transaction so the poller drains every org's events and stays
-            # correct if it ever has to touch an org-scoped table. Set FIRST.
-            await set_bypass_rls(db)
-            rows = (
-                await db.execute(
-                    text(
-                        # FOR UPDATE SKIP LOCKED so a second replica claims a
-                        # different batch rather than racing this one. See the
-                        # note in task-svc/app/outbox.py — same poller, same
-                        # reasoning, same 100-row batch bound.
-                        "SELECT id, topic, kafka_key, payload FROM outbox "
-                        "WHERE published_at IS NULL AND dead_lettered_at IS NULL "
-                        "ORDER BY created_at LIMIT 100 "
-                        "FOR UPDATE SKIP LOCKED"
-                    )
-                )
-            ).all()
-
-            if not rows:
-                return 0
-
-            # Split before producing. An oversized row is knowable from its
-            # length, so there is no reason to discover it from a failed round
-            # trip — and a producer that refuses one message refuses the request
-            # it travelled in, so an unfiltered row blocks healthy rows too.
-            oversize = [r for r in rows if payload_bytes(r.payload) > MAX_PUBLISH_BYTES]
-            if oversize:
-                # A SEPARATE session, deliberately: committing THIS one only
-                # ends its own transaction. Committing on `db` here would end
-                # the transaction holding the FOR UPDATE SKIP LOCKED lock on
-                # the REST of this batch too — not just the oversized rows —
-                # while they are still queued to be produced below, letting a
-                # second replica claim and double-publish them.
-                async with session() as db2:
-                    await set_bypass_rls(db2)
-                    await quarantine_oversize(db2, [str(r.id) for r in oversize])
-                    await db2.commit()
-                # ERROR, not warning: these are events a user's action produced
-                # that no consumer will ever see, and nothing else reports it.
-                log.error(
-                    "outbox_dead_lettered_oversize",
-                    count=len(oversize),
-                    limit_bytes=MAX_PUBLISH_BYTES,
-                    detail="events accepted but never published",
-                )
-            oversize_ids = {r.id for r in oversize}
-            rows = [r for r in rows if r.id not in oversize_ids]
-
-            published_ids: list[str] = []
-            send_failed: BaseException | None = None
-            failed_ids: list[str] = []
-            for row in rows:
-                payload = row.payload
-                if isinstance(payload, str):
-                    payload = json.loads(payload)
-                try:
-                    # PRODUCER span: inject the current trace context as W3C
-                    # traceparent Kafka headers so the consumer continues the
-                    # trace. No-op (global no-op tracer) when tracing is off.
-                    with _tracer.start_as_current_span(
-                        f"{row.topic} send", kind=SpanKind.PRODUCER
-                    ):
-                        await producer.send_and_wait(
-                            row.topic,
-                            value=payload,
-                            key=row.kafka_key,
-                            headers=inject_headers(),
-                        )
-                except Exception as exc:  # noqa: BLE001 — classified below
-                    # Do NOT mark this row published — leave published_at NULL so
-                    # it's retried on the next drain. Stop draining the rest of
-                    # the batch in order to preserve per-key ordering.
-                    log.exception("outbox_publish_failed", outbox_id=str(row.id))
-                    send_failed = exc
-                    # Only the row the broker refused is charged an attempt. The rows behind
-                    # it were never offered, and charging them made one poison row
-                    # dead-letter its whole batch together.
-                    failed_ids = [str(row.id)]
-                    break
-                # Only record as published AFTER a successful send_and_wait.
-                published_ids.append(str(row.id))
-
-            if published_ids:
-                await db.execute(
-                    text("UPDATE outbox SET published_at = now() WHERE id = ANY(:ids)"),
-                    {"ids": published_ids},
-                )
-                await db.commit()
-                log.info("outbox_published", count=len(published_ids))
+        # Delegates the advisory lock, batch select, Kafka send and quarantine
+        # logic for one drain cycle to outbox_drain.drain_once.
+        published_count, failed_ids, send_failed = await drain_once(self._ensure_producer)
 
         if send_failed is None:
-            return len(published_ids)
+            return published_count
 
         # A SEPARATE session, deliberately. The attempt counter has to COMMIT
         # even though the failed rows stay unpublished; writing it on the block
@@ -221,7 +120,7 @@ class OutboxPoller:
         # replaces. See app/outbox_dlq.py.
         async with session() as db:
             await set_bypass_rls(db)
-            quarantined = await record_publish_failure(db, failed_ids, send_failed)
+            quarantined = await record_publish_failure(db, failed_ids, send_failed, service="integrations-svc")
             await db.commit()
         if quarantined:
             log.error(

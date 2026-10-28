@@ -4,9 +4,10 @@ import type { UserDTO } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { useSession } from "../store/session";
 import { CallSession, type CallMedia } from "./callManager";
-import { isGetUserMediaDenied } from "./useCallRoom";
+import { isGetUserMediaDenied } from "./callMediaErrors";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import { addCallParticipants } from "./addCallParticipants";
 import { createRingtone, primeRingtoneAudio } from "./ringtone";
 import {
   notifyIncomingCall,
@@ -352,8 +353,29 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         recordMissedCall(peerId, media);
         teardown("ended", t("endedReasons.noAnswer"));
       }, RING_TIMEOUT_MS);
+
+      // Acquire the camera/mic now, rather than waiting for call.accept, so
+      // the caller sees their own preview the moment the call UI opens —
+      // not just once the callee picks up. Never awaited by invite() itself:
+      // the ring must go out immediately regardless of how long the
+      // permission prompt or ICE fetch takes.
+      void (async () => {
+        const cfg = await iceConfig();
+        // Cancelled, declined, or superseded by a new call while we were
+        // fetching ICE creds — teardown() already ran and reset callId.
+        if (stateRef.current.callId !== callId) return;
+        const s = newSession(callId, peerId, media, cfg);
+        try {
+          await s.prepareCaller();
+        } catch {
+          teardown("ended", t("endedReasons.mediaBlocked"));
+          return;
+        }
+        if (stateRef.current.callId !== callId || sessionRef.current !== s) return;
+        setState((st) => ({ ...st, localStream: s.localStream }));
+      })();
     },
-    [me, rtc, teardown, recordMissedCall, backWithRecord, t],
+    [me, rtc, teardown, recordMissedCall, backWithRecord, iceConfig, newSession, t],
   );
 
   const accept = useCallback(() => {
@@ -467,14 +489,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       // nobody, rather than to add someone into a room the other two can never
       // move to.
       await api.checkCallReady(record);
-      for (const id of userIds) await api.addCallParticipant(record, id);
+      const { added, failed } = await addCallParticipants((id) => api.addCallParticipant(record, id), userIds);
+      // Nobody added: the call is still the call it was, and the caller is told why.
+      if (added.length === 0 && failed.length > 0) throw failed[0]!.error;
+      if (failed.length > 0) toast.warning(t("callRoom:notify.addedSome", { added: added.length, total: userIds.length }));
       // Take the peer across, then move ourselves. Whoever was added is rung by
       // the server and joins the same room from their side.
       s.send({ t: "room", callId: record });
       enterRoom(record);
       void qc.invalidateQueries({ queryKey: qk.calls });
     },
-    [api, enterRoom, qc],
+    [api, enterRoom, qc, t],
   );
 
   // Inbound call + media signaling. Stable subscription (reads live state via
@@ -524,7 +549,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             // (see accept()'s identical guard in this same file for the
             // callee side of this race).
             if (stateRef.current.callId !== f.callId) return;
-            const s = newSession(f.callId, f.fromUserId, cur.media ?? "audio", cfg);
+            // invite() already created this session and started acquiring
+            // media the moment the ring went out — reuse it so startCaller()
+            // just reads the already-acquired stream instead of re-prompting.
+            // Fall back to building one here if that never happened (media
+            // acquisition failed earlier, or is still mid-flight and will
+            // lose this race — acquire() is idempotent either way).
+            const s = sessionRef.current ?? newSession(f.callId, f.fromUserId, cur.media ?? "audio", cfg);
             try {
               await s.startCaller();
             } catch {

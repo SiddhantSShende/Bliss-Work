@@ -8,7 +8,7 @@ import { AddParticipantsPicker, type ParticipantTargets } from "./AddParticipant
 
 /** Only an open assignment can be extended or withdrawn; COMPLETED, LEFT and
  *  IGNORED are history. The server enforces the same rule (participants.py). */
-const isActive = (participant: TaskParticipantDTO) => participant.status === "SENT" || participant.status === "ACKNOWLEDGED";
+export const isActive = (participant: TaskParticipantDTO) => participant.status === "SENT" || participant.status === "ACKNOWLEDGED";
 
 export function TaskParticipants({
   participants,
@@ -20,6 +20,7 @@ export function TaskParticipants({
   selfWithdrawDisabled = false,
   addPlacement = "participants",
   layout = "chips",
+  className = "mt-3 border-t border-border/50 pt-3",
 }: {
   participants: TaskParticipantDTO[];
   currentUserId: string;
@@ -40,6 +41,9 @@ export function TaskParticipants({
    *  Withdraw button and an "Add member" button underneath, for the
    *  allocator's My Tasks card, where the controls have to be discoverable. */
   layout?: "chips" | "list";
+  /** Outer spacing and divider. The default is the stacked card's "rule above, room
+   *  around"; a card that lays this block out beside its main column passes its own. */
+  className?: string;
 }) {
   const { t } = useTranslation("tasks");
   const [busy, setBusy] = useState(false);
@@ -70,7 +74,7 @@ export function TaskParticipants({
   };
 
   return (
-    <div className="mt-3 min-w-0 border-t border-border/50 pt-3">
+    <div className={`min-w-0 ${className}`}>
       <div className="flex min-w-0 items-center gap-2">
         {/* min-w-0 + truncate rather than shrink-0: at the narrowest a card gets (a 320px window at 200% zoom) a rigid label was wider than the card's own inner width. */}
         <span className="min-w-0 truncate text-xs font-semibold uppercase tracking-wide text-muted">{t("participants.label")}</span>
@@ -79,7 +83,12 @@ export function TaskParticipants({
       {layout === "list" ? (
         <ul className="mt-2 flex min-w-0 flex-col divide-y divide-border/50">
           {participants.map((participant) => {
-            const name = participant.username || participant.userId;
+            // `username` is the email local-part (or a free-typed invite
+            // handle), not a name to show — this also renders in the desktop
+            // sticky window, which has no directory query (see StickyWidget's
+            // senderDisplayName comment), so the real name has to come off
+            // the DTO rather than a lookup here.
+            const name = participant.displayName || participant.username || participant.userId;
             const withdrawLabel = t("participants.withdrawUser", { name });
             return (
               <li key={participant.userId} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5 first:pt-0 last:pb-0">
@@ -130,13 +139,13 @@ export function TaskParticipants({
         <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
           {participants.map((participant) => (
             <span key={participant.userId} className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-2 px-2 py-1 text-xs text-fg">
-              <span className="max-w-40 truncate">{participant.username || participant.userId}</span>
+              <span className="max-w-40 truncate">{participant.displayName || participant.username || participant.userId}</span>
               <Badge tone={participantTone(participant.status)}>{participant.status.toLowerCase()}</Badge>
               {removable(participant) && (
                 <IconButton
                   className="h-5 w-5"
                   title={t("participants.withdraw")}
-                  aria-label={t("participants.withdrawUser", { name: participant.username })}
+                  aria-label={t("participants.withdrawUser", { name: participant.displayName || participant.username })}
                   disabled={busy}
                   onClick={() => void run(() => onWithdraw!(participant.userId))}
                 >
@@ -164,11 +173,14 @@ export function TaskParticipantAdd({
   participants,
   onAdd,
   prominent = false,
+  fullWidth = false,
 }: {
   participants: TaskParticipantDTO[];
   onAdd: (targets: ParticipantTargets) => Promise<void>;
   /** A full-size secondary "Add member" button instead of the compact ghost "Add". */
   prominent?: boolean;
+  /** Stretch the (prominent) button across its container, e.g. under a row of action buttons. */
+  fullWidth?: boolean;
 }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
@@ -193,7 +205,7 @@ export function TaskParticipantAdd({
       <Button
         variant={prominent ? "secondary" : "ghost"}
         size="sm"
-        className={prominent ? "max-w-full whitespace-normal text-center" : "h-7 shrink-0 px-2 text-xs"}
+        className={prominent ? `max-w-full whitespace-normal text-center ${fullWidth ? "w-full" : ""}` : "h-7 shrink-0 px-2 text-xs"}
         onClick={() => setOpen(true)}
       >
         <Plus size={prominent ? 14 : 13} /> {t(prominent ? "participants.addMember" : "participants.add")}

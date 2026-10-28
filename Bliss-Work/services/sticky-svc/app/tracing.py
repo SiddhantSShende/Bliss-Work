@@ -1,7 +1,7 @@
-"""OpenTelemetry distributed tracing for task-svc.
+"""OpenTelemetry distributed tracing for sticky-svc.
 
 ``setup_tracing`` below is service-specific (it wires FastAPI/SQLAlchemy/httpx/
-asyncpg instrumentation against task-svc's own ``db.py`` engine and
+asyncpg instrumentation against sticky-svc's own ``db.py`` engine and
 ``logging_setup`` logger), so it stays here. ``inject_headers``,
 ``extract_context`` and ``shutdown_tracing`` have no such coupling and are
 byte-identical across every service that uses them — see the shared

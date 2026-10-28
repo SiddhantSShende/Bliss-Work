@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import uuid6
 from fastapi import HTTPException, status
+from pydantic import ValidationError
 from slugify import slugify as _slugify
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -31,7 +32,7 @@ async def set_org_guc(conn: AsyncConnection, org_id: str) -> None:
     ROLLBACK and never leaks across pooled connections.
     """
     await conn.execute(
-        text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
+    text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
     )
 
 
@@ -113,8 +114,8 @@ async def user_dto(
         await conn.execute(
             text(
                 "SELECT u.id, u.org_id, u.username, u.display_name_enc, u.email_enc, "
-                "       u.avatar_enc, u.email_verified, u.mfa_enrolled, u.theme_prefs, o.plan, "
-                "       o.name AS org_name, o.require_mfa_for_admins, o.mfa_grace_period_ends_at "
+                "       u.avatar_enc, u.email_verified, u.mfa_enrolled, u.theme_prefs, u.status, "
+                "       o.plan, o.name AS org_name, o.require_mfa_for_admins, o.mfa_grace_period_ends_at "
                 "FROM users u JOIN orgs o ON o.id = u.org_id WHERE u.id = :id"
             ),
             {"id": user_id},
@@ -136,11 +137,13 @@ async def user_dto(
     )
     theme_prefs = _theme_prefs_from_row(theme_document) if with_theme_prefs else None
     custom_colors = theme_prefs.customColors if theme_prefs else None
-    custom_theme_revision = (
-        theme_document.get("customThemeRevision")
-        if with_theme_prefs and isinstance(theme_document, dict)
-        else None
-    )
+    raw_revision = theme_document.get("customThemeRevision") if isinstance(theme_document, dict) else None
+    if type(raw_revision) is int and raw_revision >= 0:
+        custom_theme_revision = min(raw_revision, 2_147_483_647)
+    elif isinstance(raw_revision, str) and raw_revision.isdigit():
+        custom_theme_revision = min(int(raw_revision), 2_147_483_647)
+    else:
+        custom_theme_revision = None
     return UserDTO(
         id=str(row.id),
         orgId=org_id,
@@ -150,6 +153,7 @@ async def user_dto(
         email=email or "",
         roles=roles,  # type: ignore[arg-type]
         emailVerified=bool(row.email_verified),
+        status=row.status or "active",
         plan=row.plan or "free",
         avatarUrl=avatar_url or None,
         mfaEnrolled=bool(row.mfa_enrolled),
@@ -168,7 +172,40 @@ def _theme_prefs_from_row(raw: object) -> ThemePrefs | None:
     a codec is registered, so accept either form."""
     if raw is None:
         return None
-    return ThemePrefs.model_validate(json.loads(raw) if isinstance(raw, str) else raw)
+    value = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(value, dict):
+        return None
+    try:
+        return ThemePrefs.model_validate(value)
+    except ValidationError:
+        try:
+            theme = ThemePrefs(theme=value.get("theme"), customActive=False).theme
+        except ValidationError:
+            theme = "bluePurple"
+        colors = value.get("customColors")
+        try:
+            ThemePrefs(theme=theme, customColors=colors, customActive=False)
+        except ValidationError:
+            colors = None
+        return ThemePrefs(
+            theme=theme,
+            customColors=colors,
+            customActive=value.get("customActive") is True and colors is not None,
+        )
+
+
+# How many rows a directory SEARCH decrypts per round trip while looking for matches.
+_DIRECTORY_SCAN_BATCH = 500
+
+
+def _directory_matches(user: UserDTO, needle: str) -> bool:
+    """Case-insensitive substring over display name, username and email — the same
+    three fields, in the same way, as the client's `matchUser`."""
+    return (
+        needle in user.displayName.lower()
+        or needle in user.username.lower()
+        or needle in user.email.lower()
+    )
 
 
 async def user_dtos_for_org(
@@ -178,6 +215,7 @@ async def user_dtos_for_org(
     include_inactive: bool = False,
     limit: int,
     offset: int = 0,
+    query: str = "",
 ) -> list[UserDTO]:
     """The org's members, in TWO queries regardless of how many there are.
 
@@ -192,19 +230,56 @@ async def user_dtos_for_org(
     `= ANY(...)`. Decryption stays per-row because it must — each value is
     separately AES-GCM sealed — but the org's key is cached after the first use,
     so it is CPU and not another round trip.
+
+    ── `query` ──────────────────────────────────────────────────────────────────
+    Display name and email are encrypted at rest, so there is nothing for SQL to
+    match them against. A search therefore walks the org in username order, a
+    batch at a time, decrypts each batch and keeps what matches — stopping as soon
+    as `offset + limit` matches are in hand. `offset` then counts MATCHES, so a
+    client pages a search exactly as it pages the whole directory. The work is
+    bounded by how far into the org the matches are, never by the page size, and
+    the CLIENT never receives more than `limit` rows. Absent `query`, the plain
+    single-page read below, unchanged.
     """
+    needle = query.strip().lower()
+    if not needle:
+        return await _directory_page(conn, org_id, include_inactive, limit, offset)
+
+    matched: list[UserDTO] = []
+    to_skip = offset
+    scanned = 0
+    while len(matched) < limit:
+        batch = await _directory_page(conn, org_id, include_inactive, _DIRECTORY_SCAN_BATCH, scanned)
+        for user in batch:
+            if not _directory_matches(user, needle):
+                continue
+            if to_skip > 0:
+                to_skip -= 1
+            else:
+                matched.append(user)
+                if len(matched) == limit:
+                    break
+        if len(batch) < _DIRECTORY_SCAN_BATCH:
+            break
+        scanned += _DIRECTORY_SCAN_BATCH
+    return matched
+
+
+async def _directory_page(
+    conn: AsyncConnection, org_id: str, include_inactive: bool, limit: int, offset: int
+) -> list[UserDTO]:
     rows = (
         await conn.execute(
             text(
                 """
                 SELECT u.id, u.org_id, u.username, u.display_name_enc,
-                       u.email_enc, u.avatar_enc, u.email_verified, u.mfa_enrolled,
+                       u.email_enc, u.avatar_enc, u.email_verified, u.mfa_enrolled, u.status,
                        o.plan, o.name AS org_name, o.require_mfa_for_admins, o.mfa_grace_period_ends_at
                 FROM users u
                 JOIN orgs o ON o.id = u.org_id
                 WHERE u.org_id = :org
                   AND (CAST(:all AS boolean) OR u.status = 'active')
-                ORDER BY u.username
+                ORDER BY u.username, u.id
                 LIMIT :lim OFFSET :off
                 """
             ),
@@ -217,7 +292,7 @@ async def user_dtos_for_org(
 # Columns every caller of `_user_dtos_from_rows` must select, kept in one place
 # so a new lookup cannot silently omit one and get a KeyError at decrypt time.
 _USER_DTO_COLUMNS = """u.id, u.org_id, u.username, u.display_name_enc,
-                       u.email_enc, u.avatar_enc, u.email_verified, u.mfa_enrolled,
+                       u.email_enc, u.avatar_enc, u.email_verified, u.mfa_enrolled, u.status,
                        o.plan, o.name AS org_name, o.require_mfa_for_admins, o.mfa_grace_period_ends_at"""
 
 
@@ -281,6 +356,7 @@ async def _user_dtos_from_rows(conn: AsyncConnection, rows) -> list[UserDTO]:
                 email=(await c.decrypt(conn, row_org, r.email_enc)) or "",
                 roles=roles_by_user.get(str(r.id), []),  # type: ignore[arg-type]
                 emailVerified=bool(r.email_verified),
+                status=r.status or "active",
                 plan=r.plan or "free",
                 avatarUrl=(await c.decrypt(conn, row_org, r.avatar_enc)) or None,
                 mfaEnrolled=bool(r.mfa_enrolled),
@@ -349,44 +425,132 @@ async def update_display_name(
     )
 
 
-async def update_theme_prefs(conn: AsyncConnection, user_id: str, prefs: ThemePrefs) -> None:
-    """Sets the caller's synced UI theme. Deliberately NOT audited (unlike a
-    display-name or avatar change): it is a colour preference that changes with
-    a single click, and each row in the hash-chained audit_log is permanent."""
-    await conn.execute(
+async def update_theme_prefs(
+    conn: AsyncConnection,
+    user_id: str,
+    prefs: ThemePrefs,
+    *,
+    expected_revision: int | None = None,
+) -> bool:
+    """Sets the caller's account-wide theme choice (preset, light/dark, and
+    whether Custom is active) and bumps the same revision counter
+    `update_custom_theme` uses — any write to this document, from any device,
+    advances one shared number, which is what lets a client tell a fresh
+    account-wide change apart from its own stale in-flight read. Deliberately
+    NOT audited (unlike a display-name or avatar change): it is a UI
+    preference that changes with a single click, and each row in the
+    hash-chained audit_log is permanent."""
+    result = await conn.execute(
         text(
             """
             UPDATE users
-            SET theme_prefs = CAST(:tp AS jsonb) || jsonb_build_object(
-                'customThemeRevision', theme_prefs->'customThemeRevision'
+            SET theme_prefs = COALESCE(theme_prefs, '{}'::jsonb) || CAST(:tp AS jsonb) || jsonb_build_object(
+                'customThemeRevision', CASE
+                    WHEN COALESCE(theme_prefs->>'customThemeRevision', '') ~ '^[0-9]{1,10}$'
+                    THEN LEAST((theme_prefs->>'customThemeRevision')::numeric + 1, 2147483647)::int
+                    ELSE 1
+                END
             )
             WHERE id = :id
+              AND CASE
+                  WHEN COALESCE(theme_prefs->>'customThemeRevision', '') ~ '^[0-9]{1,10}$'
+                  THEN LEAST((theme_prefs->>'customThemeRevision')::numeric, 2147483647)::int
+                  ELSE 0
+                END = COALESCE(:expected_revision, 0)
+              AND (
+                  (CAST(:tp AS jsonb) ? 'theme'
+                   AND COALESCE(theme_prefs->'theme', 'null'::jsonb) IS DISTINCT FROM CAST(:tp AS jsonb)->'theme')
+                  OR (CAST(:tp AS jsonb) ? 'customColors'
+                      AND COALESCE(theme_prefs->'customColors', 'null'::jsonb) IS DISTINCT FROM CAST(:tp AS jsonb)->'customColors')
+                  OR (CAST(:tp AS jsonb) ? 'customActive'
+                      AND COALESCE(theme_prefs->'customActive', 'false'::jsonb) IS DISTINCT FROM CAST(:tp AS jsonb)->'customActive')
+              )
             """
         ),
-        {"tp": prefs.model_dump_json(), "id": user_id},
+        {
+            "tp": prefs.model_dump_json(exclude_unset=True),
+            "id": user_id,
+            "expected_revision": expected_revision,
+        },
     )
+    if getattr(result, "rowcount", 0):
+        return True
+
+    current = await conn.execute(
+        text("""
+            SELECT CASE
+                WHEN COALESCE(theme_prefs->>'customThemeRevision', '') ~ '^[0-9]{1,10}$'
+                THEN LEAST((theme_prefs->>'customThemeRevision')::numeric, 2147483647)::int
+                ELSE 0
+            END FROM users WHERE id = :id
+            """),
+        {"id": user_id},
+    )
+    current_revision = current.scalar_one_or_none()
+    if current_revision != (expected_revision or 0):
+        raise ThemePrefsRevisionConflict
+    return False
+
+
+class ThemePrefsRevisionConflict(Exception):
+    """The account theme document changed after the caller last read it."""
 
 
 async def update_custom_theme(
-    conn: AsyncConnection, user_id: str, colors: list[str] | None
-) -> None:
-    """Merge the shared custom palette without changing legacy/device selection fields."""
-    await conn.execute(
+    conn: AsyncConnection,
+    user_id: str,
+    colors: list[str] | None,
+    *,
+    expected_revision: int | None = None,
+) -> bool:
+    """Merge the shared custom palette without changing legacy/device selection fields.
+
+    No `"key":value` JSON literal in the SQL: text() reads every `:word` in it as a
+    bind parameter (`:null`, `:false`), which made this statement fail on every call."""
+    result = await conn.execute(
         text(
             """
             UPDATE users
             SET theme_prefs = COALESCE(
                 theme_prefs,
-                '{"theme":"bluePurple","customColors":null,"customActive":false}'::jsonb
+                jsonb_build_object('theme', 'bluePurple', 'customColors', NULL, 'customActive', false)
             ) || jsonb_build_object(
                 'customColors', CAST(:colors AS jsonb),
-                'customThemeRevision', COALESCE((theme_prefs->>'customThemeRevision')::int, 0) + 1
+                'customThemeRevision', CASE
+                    WHEN COALESCE(theme_prefs->>'customThemeRevision', '') ~ '^[0-9]{1,10}$'
+                    THEN LEAST((theme_prefs->>'customThemeRevision')::numeric + 1, 2147483647)::int
+                    ELSE 1
+                END
             )
             WHERE id = :id
+                AND (:expected_revision IS NULL OR
+                       CASE
+                           WHEN COALESCE(theme_prefs->>'customThemeRevision', '') ~ '^[0-9]{1,10}$'
+                           THEN LEAST((theme_prefs->>'customThemeRevision')::numeric, 2147483647)::int
+                           ELSE 0
+                       END = :expected_revision)
+              AND COALESCE(theme_prefs->'customColors', 'null'::jsonb)
+                  IS DISTINCT FROM CAST(:colors AS jsonb)
             """
         ),
-        {"colors": json.dumps(colors), "id": user_id},
+        {"colors": json.dumps(colors), "id": user_id, "expected_revision": expected_revision},
     )
+    if getattr(result, "rowcount", 0):
+        return True
+    if expected_revision is not None:
+        current = await conn.execute(
+            text("""
+                SELECT CASE
+                    WHEN COALESCE(theme_prefs->>'customThemeRevision', '') ~ '^[0-9]{1,10}$'
+                    THEN LEAST((theme_prefs->>'customThemeRevision')::numeric, 2147483647)::int
+                    ELSE 0
+                END FROM users WHERE id = :id
+                """),
+            {"id": user_id},
+        )
+        if current.scalar_one_or_none() != expected_revision:
+            raise ThemePrefsRevisionConflict
+    return False
 
 
 async def update_avatar(
@@ -460,11 +624,11 @@ async def presence_memberships(conn: AsyncConnection, user_id: str) -> list[dict
     falls back to single-org presence. Presence is not worth failing a login for.
     """
     try:
-        prev = (
-            await conn.execute(text("SELECT current_setting('app.bypass_rls', true)"))
-        ).scalar()
-        await conn.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
-        try:
+        async with conn.begin_nested():
+            prev = (
+                await conn.execute(text("SELECT current_setting('app.bypass_rls', true)"))
+            ).scalar()
+            await conn.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
             iid = await identity_id_for_user(conn, user_id)
             if iid is None:
                 return []
@@ -478,7 +642,6 @@ async def presence_memberships(conn: AsyncConnection, user_id: str) -> list[dict
                     {"iid": iid},
                 )
             ).all()
-        finally:
             # Empty string, not 'off': current_setting(..., true) answers '' for
             # an unset GUC, and writing that back leaves it unset rather than
             # explicitly disabled — which is the state we found it in.
@@ -502,6 +665,11 @@ async def build_session(
     dto = await user_dto(conn, user_id)
     if dto is None:
         raise RuntimeError("user not found while building session")
+    if await org_pending_deletion(conn, user_id):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "organization is pending deletion",
+        )
     # Minted before the token so it can ride in the access token's `sid` claim
     # (mint_access_token) — ws-gateway needs it there to associate a live
     # WebSocket with the session that opened it. See that function's docstring.
@@ -653,6 +821,18 @@ async def rotate_refresh_token(
         raise RefreshError(
             "deactivated",
             "membership is no longer active",
+            user_id=user_id,
+            family_id=family_id,
+        )
+
+    if await org_pending_deletion(conn, user_id):
+        await conn.execute(
+            text("UPDATE refresh_tokens SET revoked = true WHERE family_id = :fam"),
+            {"fam": family_id},
+        )
+        raise RefreshError(
+            "deactivated",
+            "organization is pending deletion",
             user_id=user_id,
             family_id=family_id,
         )
@@ -1036,9 +1216,8 @@ async def resolve_or_create_identity(
     email_verified` is set True unconditionally regardless of the identity's
     own state.
 
-    Raises `already_registered_error` — a caller-specific 409 or 401, since
-    the two callers word this differently — when an existing identity's
-    password does not match.
+    Raises `already_registered_error` when an existing identity's password
+    does not match.
     """
     existing_ident = (
         await conn.execute(
@@ -1107,6 +1286,26 @@ async def resolve_or_create_identity(
         raise already_registered_error
 
     return str(existing_ident.id), existing_ident.password_hash, False, bool(existing_ident.email_verified)
+
+
+async def org_pending_deletion(conn: AsyncConnection, user_id: str) -> bool:
+    """Fail closed when a membership's organization is being deleted."""
+    row = (
+        await conn.execute(
+            text(
+                """
+                SELECT o.delete_requested_at, o.purge_after, o.deleted_at
+                FROM users u JOIN orgs o ON o.id = u.org_id
+                WHERE u.id = :uid
+                """
+            ),
+            {"uid": user_id},
+        )
+    ).first()
+    return row is None or any(
+        value is not None
+        for value in (row.delete_requested_at, row.purge_after, row.deleted_at)
+    )
 
 
 async def reset_identity_lockout(conn: AsyncConnection, identity_id: str) -> None:

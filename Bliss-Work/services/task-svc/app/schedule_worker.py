@@ -4,7 +4,7 @@ import asyncio
 import calendar
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import uuid6
@@ -14,7 +14,13 @@ from sqlalchemy import text
 from .db import set_bypass_rls, session
 from .logging_setup import log
 from .deadlines import resolve_deadline, rule_from_row
-from .routes.tasks_write import _insert_task_assignees, _insert_task_channels, _resolve_channel_members
+from .routes.tasks_write import (
+    ChannelOrigin,
+    _insert_task_assignees,
+    _insert_task_channels,
+    _resolve_channel_members,
+)
+from .projects import sync_assignees_to_project_channel
 from .routes.helpers import resolve_username
 from crypto import cryptor
 
@@ -31,6 +37,7 @@ BATCH_SIZE = 50
 # In memory on purpose: a restart or another replica retries sooner, which is
 # harmless.
 PARK_SECONDS = 60.0
+RECURRENCE_GRACE = timedelta(hours=1)
 _parked_until: dict[str, float] = {}
 _PARKED = object()  # _claim_due_schedule's "this one was parked; carry on" result
 
@@ -141,7 +148,49 @@ def first_occurrence(
     return start_at
 
 
-async def _resolve_targets(row: Any) -> tuple[list[str], list[str]]:
+def _latest_due_occurrence(
+    current: datetime,
+    *,
+    now: datetime,
+    start_at: datetime,
+    frequency: str,
+    interval: int,
+    weekdays: list[int],
+    monthly_rule: str | None,
+    monthly_day: int | None,
+    monthly_ordinal: int | None,
+    monthly_weekday: int | None,
+) -> tuple[datetime, datetime | None]:
+    """Return the latest due occurrence and its successor, skipping backlog."""
+    latest = current
+    following = next_occurrence(
+        latest,
+        start_at=start_at,
+        frequency=frequency,
+        interval=interval,
+        weekdays=weekdays,
+        monthly_rule=monthly_rule,
+        monthly_day=monthly_day,
+        monthly_ordinal=monthly_ordinal,
+        monthly_weekday=monthly_weekday,
+    )
+    while following is not None and following <= now:
+        latest = following
+        following = next_occurrence(
+            latest,
+            start_at=start_at,
+            frequency=frequency,
+            interval=interval,
+            weekdays=weekdays,
+            monthly_rule=monthly_rule,
+            monthly_day=monthly_day,
+            monthly_ordinal=monthly_ordinal,
+            monthly_weekday=monthly_weekday,
+        )
+    return latest, following
+
+
+async def _resolve_targets(row: Any) -> tuple[list[str], list[str], ChannelOrigin]:
     """Who this occurrence goes to, and which of its channels still exist.
 
     The named people plus the CURRENT members of every channel that can still be
@@ -154,16 +203,26 @@ async def _resolve_targets(row: Any) -> tuple[list[str], list[str]]:
     retried whole instead.
 
     A schedule written before 012 has only the legacy single channel_id.
+
+    Also returns a channel-origin map (see tasks_write.ChannelOrigin), same
+    named-intent-wins / first-channel-wins rules as _resolve_recipients, so the
+    materialized occurrence's task.assigned events can carry the same
+    channel attribution a freshly-created task's would.
     """
     org_id, sender_id = str(row.org_id), str(row.sender_id)
     declared = [str(value) for value in (row.channel_ids or [])] or (
         [str(row.channel_id)] if row.channel_id is not None else []
     )
     recipients = [str(value) for value in (row.assignee_ids or [])]
+    # row.assignee_ids elements come back from asyncpg as its own UUID type
+    # (not str) for a native uuid[] column — str() them first, same as
+    # `recipients` above, before handing them to uuid.UUID().
+    named_canonical = {str(uuid.UUID(r)) for r in recipients}
     live: list[str] = []
+    channel_origin: ChannelOrigin = {}
     for channel_id in declared:
         try:
-            members = await _resolve_channel_members(channel_id, org_id, sender_id)
+            members, channel_name = await _resolve_channel_members(channel_id, org_id, sender_id)
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
@@ -174,10 +233,15 @@ async def _resolve_targets(row: Any) -> tuple[list[str], list[str]]:
             )
             continue
         live.append(channel_id)
+        for member_id in members:
+            canonical = str(uuid.UUID(member_id))
+            if canonical not in named_canonical and canonical not in channel_origin:
+                channel_origin[canonical] = (channel_id, channel_name)
         recipients.extend(members)
     # Canonical UUIDs: the two sources spell them differently, and task_assignees
     # is keyed (task_id, assignee_id) — see tasks_write._resolve_recipients.
-    return list(dict.fromkeys(str(uuid.UUID(r)) for r in recipients)), live
+    deduped = list(dict.fromkeys(str(uuid.UUID(r)) for r in recipients))
+    return deduped, live, channel_origin
 
 
 async def _claim_due_schedule() -> object | None:
@@ -186,15 +250,19 @@ async def _claim_due_schedule() -> object | None:
         row = (
             await db.execute(
                 text(
-                    "SELECT id, org_id, sender_id, title_enc, description_enc, channel_id, channel_ids, assignee_ids, "
-                    "kind, scheduled_for, start_at, frequency, frequency_interval, weekdays, monthly_rule, "
-                    "monthly_day, monthly_ordinal, monthly_weekday, end_condition, end_at, occurrence_limit, "
-                    "occurrence_count, next_run_at, "
-                    "deadline_at, deadline_kind, deadline_amount, deadline_unit, deadline_time, deadline_tz "
-                    "FROM task_schedules "
-                    "WHERE status = 'ACTIVE' AND next_run_at <= now() "
-                    "AND id <> ALL(CAST(:parked AS uuid[])) "
-                    "ORDER BY next_run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
+                    "SELECT s.id, s.org_id, s.sender_id, s.title_enc, s.description_enc, "
+                    "s.channel_id, s.channel_ids, s.assignee_ids, s.project_id, "
+                    "p.channel_id AS project_channel_id, s.kind, s.scheduled_for, s.start_at, "
+                    "s.frequency, s.frequency_interval, s.weekdays, s.monthly_rule, "
+                    "s.monthly_day, s.monthly_ordinal, s.monthly_weekday, s.end_condition, "
+                    "s.end_at, s.occurrence_limit, s.occurrence_count, s.next_run_at, "
+                    "s.deadline_at, s.deadline_kind, s.deadline_amount, s.deadline_unit, "
+                    "s.deadline_time, s.deadline_tz "
+                    "FROM task_schedules s "
+                    "LEFT JOIN projects p ON p.id = s.project_id AND p.org_id = s.org_id "
+                    "WHERE s.status = 'ACTIVE' AND s.next_run_at <= now() "
+                    "AND s.id <> ALL(CAST(:parked AS uuid[])) "
+                    "ORDER BY s.next_run_at, s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED"
                 ),
                 {"parked": _parked_ids()},
             )
@@ -217,20 +285,8 @@ async def _materialize(db: Any, row: Any) -> object | None:
     """Turn one claimed, due schedule into a task occurrence (the transaction is
     the caller's). Returns the schedule id once materialized, None when the run
     only moved a recurring schedule to its real first occurrence, or _PARKED."""
-    # Resolved FIRST and outside any write, so a failure leaves nothing behind.
-    assignee_ids, channel_ids = await _resolve_targets(row)
-    if not assignee_ids:
-        # Nobody left to assign (every channel unresolvable or empty, and no named
-        # people). The schedule is left exactly as it was — ACTIVE, listed, and
-        # cancellable by its sender — and retried after PARK_SECONDS in case a
-        # channel or its members come back. It is just no longer allowed to hold
-        # up the queue while it waits.
-        await db.rollback()
-        log.warning("task_schedule_unassignable", schedule_id=str(row.id))
-        _park(row.id)
-        return _PARKED
-
     run_at = row.next_run_at
+    next_run: datetime | None = None
     if row.kind == "RECURRING" and row.occurrence_count == 0:
         run_at = first_occurrence(
             row.start_at,
@@ -249,6 +305,63 @@ async def _materialize(db: Any, row: Any) -> object | None:
             await db.commit()
             return None
 
+    if row.kind == "RECURRING":
+        now = datetime.now(timezone.utc)
+        run_at, next_run = _latest_due_occurrence(
+            run_at,
+            now=now,
+            start_at=row.start_at,
+            frequency=row.frequency,
+            interval=int(row.frequency_interval),
+            weekdays=[int(day) for day in (row.weekdays or [])],
+            monthly_rule=row.monthly_rule,
+            monthly_day=row.monthly_day,
+            monthly_ordinal=row.monthly_ordinal,
+            monthly_weekday=row.monthly_weekday,
+        )
+        if run_at < now - RECURRENCE_GRACE:
+            should_end = (
+                next_run is None
+                or row.end_condition == "ON_DATE" and next_run > row.end_at
+            )
+            await db.execute(
+                text(
+                    "UPDATE task_schedules SET next_run_at = :next_run, "
+                    "status = CASE WHEN :ended THEN 'COMPLETED' ELSE 'ACTIVE' END, "
+                    "updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "next_run": next_run or row.next_run_at,
+                    "ended": should_end,
+                    "id": row.id,
+                },
+            )
+            await db.commit()
+            log.info(
+                "task_schedule_missed_occurrences_skipped",
+                schedule_id=str(row.id),
+                next_run_at=next_run,
+            )
+            return None
+
+    # Resolve targets only for an occurrence that will actually be created.
+    assignee_ids, channel_ids, channel_origin = await _resolve_targets(row)
+    if not assignee_ids:
+        # Nobody left to assign (every channel unresolvable or empty, and no named
+        # people). The schedule is left exactly as it was — ACTIVE, listed, and
+        # cancellable by its sender — and retried after PARK_SECONDS in case a
+        # channel or its members come back. It is just no longer allowed to hold
+        # up the queue while it waits.
+        await db.rollback()
+        log.warning("task_schedule_unassignable", schedule_id=str(row.id))
+        _park(row.id)
+        return _PARKED
+    project_channel_id = None
+    if row.project_id is not None:
+        if row.project_channel_id is None:
+            raise RuntimeError(f"project {row.project_id} has no channel")
+        project_channel_id = str(row.project_channel_id)
+
     # The concrete deadline of THIS occurrence, resolved against the moment it was
     # due (`run_at`), not the moment a busy or restarted worker got to it. A
     # one-off schedule carries it as an absolute instant; a series as a rule.
@@ -263,8 +376,9 @@ async def _materialize(db: Any, row: Any) -> object | None:
     await db.execute(
         text(
             "INSERT INTO tasks (id, org_id, sender_id, title_enc, description_enc, channel_id, schedule_id, "
-            "occurrence_number, deadline_at) "
-            "VALUES (:id, :org, :sender, :title, :description, :channel, :schedule, :occurrence, :deadline)"
+            "occurrence_number, deadline_at, project_id) "
+            "VALUES (:id, :org, :sender, :title, :description, :channel, :schedule, :occurrence, :deadline, "
+            ":project)"
         ),
         {
             "deadline": deadline_at,
@@ -274,9 +388,12 @@ async def _materialize(db: Any, row: Any) -> object | None:
             "title": row.title_enc,
             "description": row.description_enc,
             # Legacy single-channel column (see 012): the first channel.
+            # Only assignment channels go into task_channels / this legacy
+            # mirror. The project channel is linked through project_id.
             "channel": channel_ids[0] if channel_ids else None,
             "schedule": row.id,
             "occurrence": occurrence_number,
+            "project": row.project_id,
         },
     )
     await _insert_task_channels(db, org_id=str(row.org_id), task_id=task_id, channel_ids=channel_ids)
@@ -289,7 +406,17 @@ async def _materialize(db: Any, row: Any) -> object | None:
         sender_username=sender_username,
         title=title,
         description=description,
+        channel_origin=channel_origin,
     )
+
+    # Keep the schedule due until project-channel membership is confirmed.
+    # If messaging-svc is unavailable, the caller rolls back this occurrence
+    # and parks the schedule for retry; a successful sync is idempotent if the
+    # database commit subsequently needs to be retried.
+    if project_channel_id is not None:
+        await sync_assignees_to_project_channel(
+            str(row.org_id), project_channel_id, str(row.sender_id), assignee_ids
+        )
 
     if row.kind == "SCHEDULED":
         await db.execute(
@@ -297,17 +424,18 @@ async def _materialize(db: Any, row: Any) -> object | None:
             {"count": occurrence_number, "id": row.id},
         )
     else:
-        next_run = next_occurrence(
-            run_at,
-            start_at=row.start_at,
-            frequency=row.frequency,
-            interval=int(row.frequency_interval),
-            weekdays=[int(day) for day in (row.weekdays or [])],
-            monthly_rule=row.monthly_rule,
-            monthly_day=row.monthly_day,
-            monthly_ordinal=row.monthly_ordinal,
-            monthly_weekday=row.monthly_weekday,
-        )
+        if next_run is None:
+            next_run = next_occurrence(
+                run_at,
+                start_at=row.start_at,
+                frequency=row.frequency,
+                interval=int(row.frequency_interval),
+                weekdays=[int(day) for day in (row.weekdays or [])],
+                monthly_rule=row.monthly_rule,
+                monthly_day=row.monthly_day,
+                monthly_ordinal=row.monthly_ordinal,
+                monthly_weekday=row.monthly_weekday,
+            )
         should_end = (
             next_run is None
             or row.end_condition == "AFTER_OCCURRENCES" and occurrence_number >= int(row.occurrence_limit)

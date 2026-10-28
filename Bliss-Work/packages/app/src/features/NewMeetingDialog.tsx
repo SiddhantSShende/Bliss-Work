@@ -1,26 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Calendar, Video } from "lucide-react";
+import { useTheme } from "@taskboard/ui";
 import { ApiError, type CallDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { useToggleSet } from "../lib/useToggleSet";
-import { usePeopleCandidates } from "../lib/usePeopleCandidates";
 import {
   browserTimeZone,
+  describeRecurrenceForm,
   emptyRecurrence,
   toRecurrenceInput,
   validateRecurrence,
   type RecurrenceForm,
 } from "../lib/meetingRecurrence";
-import { MeetingAudienceFields } from "./MeetingAudienceFields";
+import { MeetingAddSection } from "./MeetingAddSection";
 import { MeetingDialogShell } from "./MeetingDialogShell";
 import { MeetingPreview } from "./MeetingPreview";
 import { MeetingRepeatField } from "./MeetingRepeatField";
 import { MeetingScheduledDialog } from "./MeetingScheduledDialog";
+import { MEETING_TONES } from "./meetingTone";
+import type { PickerTone } from "./pickerTone";
 import { TimePicker } from "./TimePicker";
 
 /** How long the meeting runs when scheduled, in minutes — matches the
@@ -75,6 +78,8 @@ interface FormErrors {
   title?: string;
   start?: string;
   end?: string;
+  /** Nobody and no channel added. */
+  audience?: string;
 }
 
 /** Pure so it can run on every render — the Cancel/submit row never has to
@@ -87,9 +92,12 @@ function validate(
   endAt: Date | null,
   /** The Start Time is still the value the form opened with, i.e. "now". */
   startsNow: boolean,
+  /** How many people plus channels have been added. */
+  audienceSize: number,
 ): FormErrors {
   const errors: FormErrors = {};
   if (!title.trim()) errors.title = t("newMeeting.errors.titleRequired");
+  if (audienceSize === 0) errors.audience = t("newMeeting.errors.audienceRequired");
 
   if (!startAt) errors.start = t("newMeeting.errors.startRequired");
   // The default Start Time is the minute the popup OPENED at, so it drifts into
@@ -113,7 +121,10 @@ function validate(
  * dark-mode-adaptive surface: everything here is intentionally hardcoded
  * white/gray/dark-text — `bg-white`, `border-gray-200`, `text-gray-900` —
  * NOT `bg-surface`/`text-fg`, which would flip to a dark card in dark mode.
- * The one place that still follows the user's chosen theme is the accent —
+ * In dark mode the same card is painted with the app's surface tokens instead (the
+ * "theme" tone, meetingTone.ts — what the New Task modal uses), so it is not a white
+ * slab on a dark app; light mode keeps the white above, class for class.
+ * The one place that still follows the user's chosen theme in light is the accent —
  * the submit button, the field icons, and focus rings all use the existing
  * `accent`/`accent-fg` tokens (ScheduleCallDialog.tsx's chosen accent
  * variety), so switching theme in Settings still recolors this popup's one
@@ -143,13 +154,18 @@ function validate(
  * Now" meeting no longer jumps straight into the room; the confirmation is
  * always in between, with Start Meeting Now as its own explicit action.
  *
- * ── Members, channels, repeat ────────────────────────────────────────────────
- * Members and channels say who is invited (the channels' members are all
- * invited); Repeat makes this the first of a series. All three ride the same
- * request. A REPEATING meeting is always scheduled, never "start now": there is
- * nothing to repeat from otherwise, so choosing Repeat also turns off the
- * "an untouched start time means now" allowance and holds the start to the same
- * not-in-the-past rule a chosen time gets.
+ * ── Add (people + channels), repeat ──────────────────────────────────────────
+ * Add says who is invited — people, and channels (every member of a channel is
+ * invited) — and is required: a meeting needs at least one of the two. Both lists are
+ * paged from the server (MeetingAddSection), never loaded whole. Repeat makes this the
+ * first of a series. All of it rides the same request. A REPEATING meeting is always
+ * scheduled, never "start now": there is nothing to repeat from otherwise, so choosing
+ * Repeat also turns off the "an untouched start time means now" allowance and holds
+ * the start to the same not-in-the-past rule a chosen time gets.
+ *
+ * ── End follows Start, until it is set by hand ───────────────────────────────
+ * End opens at Start + 1 hour and keeps that distance while Start moves. The first time
+ * the user sets End themselves it stops following, and their End stands.
  */
 export function NewMeetingDialog({
   onClose,
@@ -166,6 +182,9 @@ export function NewMeetingDialog({
   const { t } = useTranslation("meetings");
   const { api } = useRuntime();
   const qc = useQueryClient();
+  const { isDark } = useTheme();
+  const tone: PickerTone = isDark ? "theme" : "light";
+  const c = MEETING_TONES[tone];
 
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState(() => localDate(new Date()));
@@ -187,6 +206,9 @@ export function NewMeetingDialog({
   const [attempted, setAttempted] = useState(false);
   /** Whether the user has changed the Start Time from its "right now" default. */
   const [startEdited, setStartEdited] = useState(false);
+  /** Whether the user has set the End Time themselves. Until then End simply
+   *  follows Start (+1 hour); once they have, moving Start leaves their End alone. */
+  const [endEdited, setEndEdited] = useState(false);
   /** Set once `create` succeeds — swaps the form for MeetingScheduledDialog.
    *  See the component doc comment's "Confirmation, not an immediate
    *  redirect". */
@@ -199,33 +221,38 @@ export function NewMeetingDialog({
     return () => window.clearInterval(id);
   }, []);
 
-  // Names for the Meeting Preview (and, after success, the confirmation's
-  // recap of the same thing) — same directory/channel queries
-  // MeetingAudienceFields itself uses, cached under the same keys.
-  const { all: people } = usePeopleCandidates("");
-  const { data: channelList } = useQuery({ queryKey: qk.channels, queryFn: () => api.channels() });
-  const inviteeNames = useMemo(() => {
-    const byId = new Map(people.map((u) => [u.id, u]));
-    return [...invitees.selected].map(
-      (id) => byId.get(id)?.displayName || byId.get(id)?.username || t("newMeeting.unknownMember"),
-    );
-  }, [invitees.selected, people, t]);
-  const channelNames = useMemo(() => {
-    const byId = new Map((channelList ?? []).map((c) => [c.id, c]));
-    return [...channels.selected].map((id) => byId.get(id)?.name || t("newMeeting.unknownChannel"));
-  }, [channels.selected, channelList, t]);
+  // Names for the Meeting Preview (and, after success, the confirmation's recap of
+  // the same thing). The Add section only ever holds a page of the organisation at a
+  // time, so a pick's name is recorded here the moment it is made: the preview and
+  // the confirmation keep naming people and channels that have since scrolled out of
+  // (or been searched out of) the loaded pages.
+  const pickedPeople = useRef(new Map<string, string>());
+  const pickedChannels = useRef(new Map<string, string>());
+  const togglePerson = (id: string, name: string) => {
+    pickedPeople.current.set(id, name);
+    invitees.toggle(id);
+  };
+  const toggleChannel = (id: string, name: string) => {
+    pickedChannels.current.set(id, name);
+    channels.toggle(id);
+  };
+  const inviteeNames = useMemo(
+    () => [...invitees.selected].map((id) => pickedPeople.current.get(id) || t("newMeeting.unknownMember")),
+    [invitees.selected, t],
+  );
+  const channelNames = useMemo(
+    () => [...channels.selected].map((id) => pickedChannels.current.get(id) || t("newMeeting.unknownChannel")),
+    [channels.selected, t],
+  );
 
-  /** Start changed (either half) -> End resets to Start + the default length,
-   *  discarding whatever End currently held, including a value the user
-   *  customized by hand: once Start moves, a previously-picked End almost
-   *  never means what it used to. Called from the Start field's own
-   *  onDateChange/onTimeChange below rather than an effect watching startAt —
-   *  an effect keyed on startAt would also fire from EndTime's own combine()
-   *  dependency chain re-running for unrelated reasons, and would have no way
-   *  to tell "Start just changed" from "this is just a render". Driving it
-   *  from the two handlers that are the only real sources of a Start change
-   *  needs neither a loop nor that guesswork. */
+  /** Start changed (either half) -> End follows to Start + the default length, unless
+   *  the user has set End themselves, in which case their End stands (and the usual
+   *  "End is before Start" check tells them if the move has left it unusable). Called
+   *  from the Start field's own handlers rather than an effect watching startAt: those
+   *  two are the only real sources of a Start change, so it needs no loop guard and
+   *  cannot mistake a plain re-render for an edit. */
   const resetEndAfterStartChange = (nextStartDate: string, nextStartTime: string) => {
+    if (endEdited) return;
     const nextStart = combine(nextStartDate, nextStartTime);
     if (!nextStart) return;
     const end = plusDefaultDuration(nextStart);
@@ -236,7 +263,8 @@ export function NewMeetingDialog({
   const repeating = recurrence.repeat !== "NONE";
   const startAt = useMemo(() => combine(startDate, startTime), [startDate, startTime]);
   const endAt = useMemo(() => combine(endDate, endTime), [endDate, endTime]);
-  const errors = validate(t, title, startAt, endAt, !startEdited && !repeating);
+  const audienceSize = invitees.selected.size + channels.selected.size;
+  const errors = validate(t, title, startAt, endAt, !startEdited && !repeating, audienceSize);
   const recurrenceErrors = validateRecurrence(t, recurrence, startDate);
   const hasErrors = Object.keys(errors).length > 0 || Object.keys(recurrenceErrors).length > 0;
 
@@ -302,7 +330,7 @@ export function NewMeetingDialog({
     // Decided NOW, not read from the last render: whether a start is "in the
     // past" depends on the clock, and a popup left open with nothing touched has
     // not re-rendered since the time it was validated at.
-    const stale = Object.keys(validate(t, title, startAt, endAt, !startEdited && !repeating)).length > 0;
+    const stale = Object.keys(validate(t, title, startAt, endAt, !startEdited && !repeating, audienceSize)).length > 0;
     if (stale || hasErrors || !startAt || !endAt) {
       setAttempted(true);
       return;
@@ -326,52 +354,60 @@ export function NewMeetingDialog({
     );
   }
 
+  // Pinned bottom-right of the dialog, below both columns.
+  const footer = (
+    <>
+      <button
+        type="button"
+        onClick={onClose}
+        className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${c.cancel}`}
+      >
+        {t("newMeeting.cancel")}
+      </button>
+      <button
+        type="button"
+        onClick={submit}
+        disabled={create.isPending || startInPast}
+        className="flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-brand-from via-brand-mid to-brand-to px-4 py-2 text-sm font-semibold text-accent-fg shadow-sm transition hover:brightness-105 disabled:opacity-60"
+      >
+        <Video size={15} />
+        {scheduled
+          ? create.isPending
+            ? t("newMeeting.scheduling")
+            : t("newMeeting.scheduleMeeting")
+          : create.isPending
+            ? t("newMeeting.starting")
+            : t("newMeeting.startMeeting")}
+      </button>
+    </>
+  );
+
   return (
     <MeetingDialogShell
       title={t("newMeeting.title")}
       closeLabel={t("newMeeting.close")}
       onClose={onClose}
+      footer={footer}
       wide
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
-          >
-            {t("newMeeting.cancel")}
-          </button>
-          <button
-            type="button"
-            onClick={submit}
-            disabled={create.isPending || startInPast}
-            className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-fg transition hover:brightness-105 disabled:opacity-60"
-          >
-            <Video size={15} />
-            {scheduled
-              ? create.isPending
-                ? t("newMeeting.scheduling")
-                : t("newMeeting.scheduleMeeting")
-              : create.isPending
-                ? t("newMeeting.starting")
-                : t("newMeeting.startMeeting")}
-          </button>
-        </>
-      }
+      tone={tone}
     >
-      {/* grid-cols-1: without it the single mobile column is an implicit auto track
-          that grows to fit its widest content, so a long people list or many chips
-          pushed the whole form past the dialog's edge. */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-6">
-        <div className="flex flex-col gap-4">
+      {/* Two columns from md up. Left, what is being scheduled and who is asked:
+          title, start, end, then Add (People / Channels). Right: the live preview, and
+          Repeat beneath it. One column below md, in that same order. grid-cols-1
+          matters: without it the single mobile column is an implicit auto track that
+          grows to fit its widest content, so a long name pushed the whole form past
+          the dialog's edge. The Add lists have a fixed height and scroll inside
+          themselves, so the dialog is the same height with ten people or ten thousand. */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,10fr)] md:items-start md:gap-6">
+        <div className="flex min-w-0 flex-col gap-3">
           <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-gray-700">{t("newMeeting.titleLabel")}</span>
+            <span className={`text-sm font-medium ${c.label}`}>{t("newMeeting.titleLabel")}</span>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t("newMeeting.titlePlaceholder")}
               maxLength={200}
-              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-accent focus:ring-1 focus:ring-accent"
+              className={`w-full rounded-lg border px-3 py-2 text-sm outline-none ${c.control}`}
             />
             {attempted && errors.title && <span className="text-xs text-danger">{errors.title}</span>}
           </label>
@@ -393,40 +429,54 @@ export function NewMeetingDialog({
             error={attempted || startInPast ? errors.start : undefined}
             minDate={today}
             minTime={startDate === today ? localTime(new Date(now)) : undefined}
+            tone={tone}
           />
 
           <DateTimeFields
             label={t("newMeeting.endTimeLabel")}
             date={endDate}
             time={endTime}
-            onDateChange={setEndDate}
-            onTimeChange={setEndTime}
+            onDateChange={(v) => {
+              setEndEdited(true);
+              setEndDate(v);
+            }}
+            onTimeChange={(v) => {
+              setEndEdited(true);
+              setEndTime(v);
+            }}
             error={attempted ? errors.end : undefined}
             minDate={startDate}
             minTime={sameDayAsStart ? startTime : undefined}
+            tone={tone}
           />
 
-          <MeetingRepeatField
-            value={recurrence}
-            onChange={setRecurrence}
-            startDate={startDate}
-            errors={attempted ? recurrenceErrors : undefined}
-          />
-
-          <MeetingAudienceFields
+          <MeetingAddSection
             invitees={invitees.selected}
-            onToggleInvitee={invitees.toggle}
+            onTogglePerson={togglePerson}
             channels={channels.selected}
-            onToggleChannel={channels.toggle}
+            onToggleChannel={toggleChannel}
+            error={attempted ? errors.audience : undefined}
+            tone={tone}
           />
         </div>
-        <div className="md:self-center">
+
+        <div className="flex min-w-0 flex-col gap-4">
           <MeetingPreview
+            layout="card"
             title={title}
             startAt={startAt}
             endAt={endAt}
             inviteeNames={inviteeNames}
             channelNames={channelNames}
+            repeat={describeRecurrenceForm(t, recurrence, startDate)}
+            tone={tone}
+          />
+          <MeetingRepeatField
+            value={recurrence}
+            onChange={setRecurrence}
+            startDate={startDate}
+            errors={attempted ? recurrenceErrors : undefined}
+            tone={tone}
           />
         </div>
       </div>
@@ -443,6 +493,7 @@ function DateTimeFields({
   error,
   minDate,
   minTime,
+  tone,
 }: {
   label: string;
   date: string;
@@ -452,10 +503,13 @@ function DateTimeFields({
   error?: string;
   minDate?: string;
   minTime?: string;
+  tone: PickerTone;
 }) {
+  const { t } = useTranslation("meetings");
+  const c = MEETING_TONES[tone];
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium text-gray-700">{label}</span>
+      <span className={`text-sm font-medium ${c.label}`}>{label}</span>
       <div className="grid grid-cols-2 gap-2">
         <div className="relative">
           <Calendar
@@ -464,14 +518,14 @@ function DateTimeFields({
           />
           <input
             type="date"
-            aria-label={`${label} date`}
+            aria-label={t("newMeeting.time.dateAriaLabel", { label })}
             value={date}
             min={minDate}
             onChange={(e) => onDateChange(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-2 text-sm text-gray-900 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+            className={`w-full rounded-lg border py-2 pl-9 pr-2 text-sm outline-none max-[420px]:pl-8 max-[420px]:pr-1 ${c.control}`}
           />
         </div>
-        <TimePicker label={label} value={time} onChange={onTimeChange} minTime={minTime} />
+        <TimePicker label={label} value={time} onChange={onTimeChange} minTime={minTime} tone={tone} />
       </div>
       {error && <span className="text-xs text-danger">{error}</span>}
     </div>

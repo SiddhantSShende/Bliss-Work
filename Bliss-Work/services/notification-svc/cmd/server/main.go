@@ -95,7 +95,7 @@ func main() {
 		pub.Run(rootCtx)
 	}()
 
-	cons := consumer.New(pool, cfg.KafkaBrokers, logger, stop)
+	cons := consumer.New(pool, cfg.KafkaBrokers, logger, stop, cfg.AuthInternalBase, cfg.AuthInternalToken)
 	pushEnabled := false
 
 	// Mobile push (FCM). Optional: without a service-account key the service runs

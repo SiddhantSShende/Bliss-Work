@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
@@ -65,7 +66,10 @@ export function useDialogBehavior(open: boolean, onClose: () => void) {
           'a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
         ) ?? [],
       ).filter(isVisible);
-    (focusables()[0] ?? panelRef.current)?.focus();
+    // A header close button (data-dialog-close) is first in DOM order but is
+    // never where typing should start, so the first real control wins.
+    const initial = focusables();
+    (initial.find((el) => !el.hasAttribute("data-dialog-close")) ?? initial[0] ?? panelRef.current)?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -107,6 +111,10 @@ export function Modal({
   children,
   title,
   footer,
+  wide = false,
+  showClose = false,
+  elevated = false,
+  headerExtra,
 }: {
   open: boolean;
   onClose: () => void;
@@ -115,14 +123,40 @@ export function Modal({
   /** Pinned under the scrolling body (see FOOTER above). Optional: every
    *  existing caller renders its own buttons inside `children`, unchanged. */
   footer?: React.ReactNode;
+  /** Desktop-form width (~896px) instead of the default narrow dialog. */
+  wide?: boolean;
+  /** An X beside the title (opt-in, like Sheet's). Needs `title`. */
+  showClose?: boolean;
+  /** Opt-in: rendered in the title row, between the title and the close X
+   *  (e.g. CreateTaskDialog's "+ New" project action). Every existing caller
+   *  omits it and the header is unchanged. */
+  headerExtra?: React.ReactNode;
+  /**
+   * Opt-in: render in its own layer and with a lighter scrim. Off for every
+   * existing dialog, which are unchanged.
+   *
+   * The ordinary overlay stays in its caller's tree and uses the shared modal
+   * layer. This opt-in portal is for dialogs that must escape a pane's overflow
+   * or stacking context (for example, Add Channel).
+   *
+   * This portals to <body> (so no ancestor can cap or reorder it) at the modal
+   * layer — above dropdowns and notes, below notifications — so the scrim covers
+   * everything behind the dialog, notes included, and it is always centred in
+   * the viewport. The scrim is `black/30` with a 2px blur: enough to establish
+   * focus without turning the app behind into a smear.
+   */
+  elevated?: boolean;
 }) {
+  const { t } = useTranslation("common");
   const panelRef = useDialogBehavior(open, onClose);
 
-  return (
+  const overlay = (
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+          className={`fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4 ${
+            elevated ? "bg-black/30 backdrop-blur-[2px]" : "bg-black/40 backdrop-blur-sm"
+          }`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -136,7 +170,7 @@ export function Modal({
             tabIndex={-1}
             // max-h + flex column: the header stays put and the body scrolls,
             // so the footer's buttons are always reachable.
-            className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl border border-border bg-surface shadow-card"
+            className={`flex max-h-[calc(100dvh-2rem)] w-full ${wide ? "max-w-4xl" : "max-w-md"} flex-col rounded-2xl border border-border bg-surface shadow-card`}
             initial={{ scale: 0.96, y: 10 }}
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.96, y: 10 }}
@@ -144,11 +178,26 @@ export function Modal({
             onClick={(e) => e.stopPropagation()}
           >
             {title && (
-              <h2 className="shrink-0 px-6 pt-6 text-lg font-semibold tracking-tight text-fg">
-                {title}
-              </h2>
+              <div className={`flex shrink-0 items-start justify-between gap-3 px-6 ${wide ? "pt-5" : "pt-6"}`}>
+                <h2 className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-fg">{title}</h2>
+                {headerExtra}
+                {showClose && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    data-dialog-close
+                    title={t("modal.close")}
+                    aria-label={t("modal.close")}
+                    className="-mr-1 shrink-0 rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
             )}
-            <div className={`min-h-0 flex-1 overflow-y-auto px-6 pb-6 ${title ? "pt-4" : "pt-6"}`}>
+            <div
+              className={`min-h-0 flex-1 overflow-y-auto px-6 ${wide ? "pb-4" : "pb-6"} ${title ? (wide ? "pt-3" : "pt-4") : "pt-6"}`}
+            >
               {children}
             </div>
             {footer && (
@@ -161,6 +210,7 @@ export function Modal({
       )}
     </AnimatePresence>
   );
+  return elevated && typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay;
 }
 
 /** Slide-over sheet, from the right by default. */
@@ -198,7 +248,7 @@ export function Sheet({
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`fixed inset-0 z-50 flex ${fromLeft ? "justify-start" : "justify-end"} bg-black/30 backdrop-blur-sm`}
+          className={`fixed inset-x-0 bottom-0 top-[var(--titlebar-inset,0px)] z-[var(--z-modal)] flex ${fromLeft ? "justify-start" : "justify-end"} bg-black/30 backdrop-blur-sm`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

@@ -1,0 +1,135 @@
+{
+  "org": {
+    "header": {
+      "title": "Credits & Billing",
+      "subtitle": "Your organization's credit balance, monthly costs, and transaction history."
+    },
+    "adminsOnly": {
+      "title": "Admins only",
+      "hint": "Only organization admins can view billing."
+    },
+    "unavailable": {
+      "title": "Billing unavailable",
+      "hint": "Billing isn't configured for this deployment."
+    },
+    "freemium": {
+      "title": "Freemium model",
+      "hint": "BlissWork currently operates on a freemium model. Billing and paid plans are not available in this version."
+    },
+    "states": {
+      "loading": "Loading billing information…",
+      "error": "Couldn't load billing information."
+    },
+    "balance": {
+      "label": "Current balance",
+      "credits_one": "{{count}} credit",
+      "credits_other": "{{count}} credits"
+    },
+    "insufficientBanner": {
+      "title": "Low balance",
+      "description": "Your organization is out of credits. Add credits to avoid a suspension."
+    },
+    "monthlyCost": {
+      "title": "Monthly cost per member",
+      "admin": "Admin",
+      "member": "Member",
+      "creditsPerMonth_one": "{{count}} credit/mo",
+      "creditsPerMonth_other": "{{count}} credits/mo"
+    },
+    "packages": {
+      "title": "Credit packages",
+      "empty": "No packages are available yet.",
+      "creditsLabel_one": "{{count}} credit",
+      "creditsLabel_other": "{{count}} credits"
+    },
+    "ledger": {
+      "title": "Transaction history",
+      "empty": "No transactions yet.",
+      "reasons": {
+        "monthly_grant": "Monthly credit grant",
+        "renewal_debit": "Monthly renewal charge",
+        "manual_adjustment": "Manual adjustment",
+        "credit_purchase": "Credit purchase"
+      }
+    },
+    "purchase": {
+      "title": "Buy credits",
+      "creditsLabel": "Credits",
+      "minHint": "Your organization's first purchase must be at least {{count}} credits.",
+      "getQuote": "Get quote",
+      "quoteLoading": "Calculating…",
+      "quoteError": "Couldn't calculate a quote — please try again.",
+      "quote": {
+        "usdValue": "USD value",
+        "inrValue": "INR (incl. any applicable uplift)",
+        "gst": "GST (18%)",
+        "total": "Total payable",
+        "displayEquivalent": "≈ {{amount}} {{currency}} (reference only — you're charged in INR)",
+        "gatewayNote": "Razorpay's checkout page will show any additional gateway/network charges before you pay.",
+        "tocNote": "By continuing you agree to our Terms & Conditions, which disclose the uplift applied to INR pricing."
+      },
+      "buyNow": "Buy now",
+      "gatewayDisabled": "Online payments aren't enabled for this deployment yet. Contact support to complete a purchase.",
+      "initiateFailed": "Couldn't start the purchase — please try again.",
+      "status": {
+        "pending": "Payment pending — complete checkout to add credits.",
+        "completed": "Purchase complete — credits added to your balance.",
+        "failed": "Payment failed. No credits were charged.",
+        "expired": "Checkout expired. No credits were charged.",
+        "refunded": "Purchase refunded."
+      },
+      "refreshBalance": "Refresh balance",
+      "checkoutName": "Credits",
+      "checkoutLoadFailed": "Couldn't load the checkout page — please try again.",
+      "checkoutDismissed": "Checkout was closed before completing payment.",
+      "retry": "Retry payment",
+      "retryNotYetAvailable": "Retry isn't available yet — please wait a moment and try again."
+    }
+  },
+  "operator": {
+    "header": {
+      "title": "Platform Pricing",
+      "subtitle": "Global pricing and the credit package catalog, for platform operators only."
+    },
+    "forbiddenBanner": {
+      "title": "Platform operator access required",
+      "description": "Your account isn't a platform operator, so changes here will be rejected by the server."
+    },
+    "states": {
+      "loading": "Loading pricing…",
+      "error": "Couldn't load pricing."
+    },
+    "pricing": {
+      "title": "Global pricing",
+      "keys": {
+        "admin_monthly_credits": "Admin monthly credits",
+        "member_monthly_credits": "Member monthly credits",
+        "admin_reference_price_cents": "Admin list price (cents)",
+        "member_reference_price_cents": "Member list price (cents)",
+        "admin_current_price_cents": "Admin current price (cents)",
+        "member_current_price_cents": "Member current price (cents)"
+      },
+      "save": "Save",
+      "saved": "Pricing updated.",
+      "saveFailedForbidden": "Only a platform operator can change pricing.",
+      "saveFailed": "Couldn't save this pricing change."
+    },
+    "packages": {
+      "title": "Credit packages",
+      "empty": "No packages yet.",
+      "name": "Name",
+      "credits": "Credits",
+      "price": "Price (cents)",
+      "active": "Active",
+      "inactive": "Inactive",
+      "create": "Add package",
+      "createFailed": "Couldn't create the package.",
+      "createFailedForbidden": "Only a platform operator can create packages.",
+      "updateFailed": "Couldn't update the package.",
+      "updateFailedForbidden": "Only a platform operator can edit packages.",
+      "deactivate": "Deactivate",
+      "activate": "Activate",
+      "save": "Save"
+    }
+  }
+}

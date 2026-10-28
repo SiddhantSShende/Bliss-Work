@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
@@ -17,6 +18,28 @@ const REQUIRED_ENV = [
   "VITE_TELEMETRY_BASE",
   "VITE_WS_URL",
 ] as const;
+
+/**
+ * Watch the shared workspace packages.
+ *
+ * Vite only watches `root` (apps/web) by default. Everything under
+ * `packages/*` is imported through workspace symlinks and served via `/@fs`,
+ * which works for the initial load but leaves those modules outside the
+ * watcher. An edit or rename there then never invalidates the module graph,
+ * so the dev server keeps serving the pre-edit transform indefinitely — which
+ * is how a renamed route file produced a 404 for a path that no longer exists
+ * in the source. `server.watch` only accepts chokidar options, not extra
+ * paths, so the extra path has to be added to the watcher directly.
+ */
+function watchWorkspacePackages(): Plugin {
+  return {
+    name: "blisswork:watch-workspace-packages",
+    apply: "serve",
+    configureServer(server) {
+      server.watcher.add(fileURLToPath(new URL("../../packages", import.meta.url)));
+    },
+  };
+}
 
 /**
  * Fail the BUILD when a required service URL is missing, not the browser.
@@ -72,10 +95,18 @@ function svc(target: string) {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), requireServiceUrls(mode)],
+  plugins: [react(), tailwindcss(), watchWorkspacePackages(), requireServiceUrls(mode)],
   server: {
     port: 5173,
     strictPort: true,
+    // Bind every interface (IPv4 0.0.0.0 AND IPv6 ::), not just whichever
+    // address Node's "localhost" resolution happens to pick first on this
+    // host. Without this, the dev server was observed binding [::1] (IPv6)
+    // only, so a tool/tunnel/port-forward targeting 127.0.0.1 specifically
+    // (common for VS Code Remote-SSH, which this proxy setup is explicitly
+    // built for — see the comment below) could not reach it at all, even
+    // though the server was genuinely up.
+    host: true,
     /**
      * Dev-only reverse proxy, so the whole app is reachable through ONE port.
      *

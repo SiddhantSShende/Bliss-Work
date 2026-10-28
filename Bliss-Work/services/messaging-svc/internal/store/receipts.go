@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/task-board/messaging-svc/internal/events"
+	"github.com/task-board/messaging-svc/internal/metrics"
 )
 
 // MarkDelivered stamps message_delivery.delivered_at for the (messageId, recipientId)
@@ -85,7 +87,11 @@ func (s *Store) MarkDelivered(ctx context.Context, recipientID string, messageID
 		if err := emitDeliveredEventsTx(ctx, tx, recipientID, deliverable, claimed); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		observeDeliveryAckLatency(deliverable, claimed)
+		return nil
 	})
 }
 
@@ -97,6 +103,7 @@ type deliveryCandidate struct {
 	convID    string
 	senderID  string
 	threadID  *string
+	createdAt time.Time
 }
 
 // fetchDeliveryCandidatesTx batch-reads the messages named by ids. Replaces a
@@ -105,7 +112,7 @@ type deliveryCandidate struct {
 // regardless of the page size.
 func fetchDeliveryCandidatesTx(ctx context.Context, tx pgx.Tx, ids []string) ([]deliveryCandidate, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id, org_id, conversation_id, sender_id, thread_id
+		SELECT id, org_id, conversation_id, sender_id, thread_id, created_at
 		FROM messages WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
@@ -114,7 +121,7 @@ func fetchDeliveryCandidatesTx(ctx context.Context, tx pgx.Tx, ids []string) ([]
 	var out []deliveryCandidate
 	for rows.Next() {
 		var c deliveryCandidate
-		if err := rows.Scan(&c.messageID, &c.orgID, &c.convID, &c.senderID, &c.threadID); err != nil {
+		if err := rows.Scan(&c.messageID, &c.orgID, &c.convID, &c.senderID, &c.threadID, &c.createdAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -359,10 +366,22 @@ func (s *Store) MarkRead(ctx context.Context, orgID, callerID, convID string, up
 			return err
 		}
 
+		// Never trust the requested seq past what exists (see read_ceiling.go).
+		// The clamp comes before the cursor moves AND before the event below
+		// reads upToSeq, so the peer is never told about seqs that do not exist.
+		// prevReadSeq is clamped too, so a cursor an older build pushed to
+		// MaxInt64 does not leave the receipt window below empty forever.
+		ceiling, err := conversationSeqCeiling(ctx, tx, convID)
+		if err != nil {
+			return err
+		}
+		upToSeq := min(upToSeq, ceiling) // new variable: a retry re-clamps from the caller's value
+		prevReadSeq = min(prevReadSeq, ceiling)
+
 		if _, err = tx.Exec(ctx,
-			`UPDATE conversation_members SET last_read_seq = GREATEST(last_read_seq, $3)
+			`UPDATE conversation_members SET last_read_seq = LEAST(GREATEST(last_read_seq, $3), $4)
 			 WHERE conversation_id = $1 AND user_id = $2`,
-			convID, callerID, upToSeq); err != nil {
+			convID, callerID, upToSeq, ceiling); err != nil {
 			return err
 		}
 
@@ -370,12 +389,12 @@ func (s *Store) MarkRead(ctx context.Context, orgID, callerID, convID string, up
 		// member of in this conversation, where the caller's seen frontier moved.
 		if _, err = tx.Exec(ctx, `
 			UPDATE thread_members tm
-			SET last_read_seq = GREATEST(tm.last_read_seq, $3)
+			SET last_read_seq = LEAST(GREATEST(tm.last_read_seq, $3), $4)
 			FROM threads t
 			WHERE tm.thread_id = t.id
 			  AND tm.user_id = $2
 			  AND t.conversation_id = $1`,
-			convID, callerID, upToSeq); err != nil {
+			convID, callerID, upToSeq, ceiling); err != nil {
 			return err
 		}
 
@@ -494,11 +513,21 @@ func (s *Store) MarkReadThread(ctx context.Context, orgID, callerID, threadID st
 			return err
 		}
 
+		// Clamp to what exists, exactly as MarkRead does (see read_ceiling.go).
+		// The unified inbox's THREAD "read" sends math.MaxInt64 meaning "all of
+		// it"; this is what turns that into "everything sent so far".
+		ceiling, err := conversationSeqCeiling(ctx, tx, convID)
+		if err != nil {
+			return err
+		}
+		upToSeq := min(upToSeq, ceiling) // new variable: a retry re-clamps from the caller's value
+		prevReadSeq = min(prevReadSeq, ceiling)
+
 		if _, err = tx.Exec(ctx, `
 			UPDATE thread_members
-			SET last_read_seq = GREATEST(last_read_seq, $3)
+			SET last_read_seq = LEAST(GREATEST(last_read_seq, $3), $4)
 			WHERE thread_id = $1 AND user_id = $2`,
-			threadID, callerID, upToSeq); err != nil {
+			threadID, callerID, upToSeq, ceiling); err != nil {
 			return err
 		}
 
@@ -696,4 +725,21 @@ func (s *Store) ListMessages(
 		return nil, err
 	}
 	return out, nil
+}
+
+// observeDeliveryAckLatency records create → first-acknowledgement latency for
+// the messages this call newly claimed. Done after the commit, so a retried
+// transaction (RetryOnSerializationFailure) is observed once, and only for acks
+// that really landed. A repeat ack claims nothing and adds nothing.
+func observeDeliveryAckLatency(candidates []deliveryCandidate, claimed []string) {
+	isClaimed := make(map[string]struct{}, len(claimed))
+	for _, id := range claimed {
+		isClaimed[id] = struct{}{}
+	}
+	now := time.Now()
+	for _, c := range candidates {
+		if _, ok := isClaimed[c.messageID]; ok {
+			metrics.DeliveryAckLatencySeconds.Observe(now.Sub(c.createdAt).Seconds())
+		}
+	}
 }

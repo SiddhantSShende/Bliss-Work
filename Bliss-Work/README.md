@@ -10,7 +10,7 @@ from one shared React codebase:
   sticky notes that sit behind every app until you show the desktop.
 - **Calls & file transfer** — WebRTC audio/video plus peer-to-peer file
   transfer (streamed to disk on desktop, coturn for NAT traversal).
-- **External integrations** — connect Slack, Gmail, Outlook and Teams
+- **External integrations** — connect Slack, Gmail and Teams
   with **your own** OAuth apps. The Hub surfaces only messages that *tagged you*,
   each with Claim (→ a task assigned to you) and Ignore.
 - **Members & activity** — org admins change roles, suspend and remove members,
@@ -29,13 +29,18 @@ browser web app and an Electron desktop app from one shared codebase.
 | Service | Lang | Port | Responsibility |
 |---|---|---|---|
 | `auth-svc` | Python/FastAPI | 8001 | orgs, users, invites, roles, EdDSA JWT + JWKS, `/directory` |
-| `email-worker` | Python | — | consumes `invite.created` → Mailpit/SES |
+| `email-worker` | Python | — | invite/security mail, offline message/task notices, and outbound mail via the configured provider |
 | `task-svc` | Python/FastAPI | 8002 | tasks + per-assignee state machine, `/tasks/sticky` |
 | `notification-svc` | Go | 8003 | persistent notification inbox |
 | `messaging-svc` | Go | 8004 | conversations, channels, messages, ignore/block, forward-tracking |
 | `integrations-svc` | Python/FastAPI | 8005 | external platform connections, OAuth, webhooks, Hub mentions |
 | `telemetry-svc` | Python/FastAPI | 8006 | member activity record: sessions, activity timeline, rollups, .xlsx export |
 | `graph-gw` | Node/TS | 8007 | **optional** read-composition GraphQL gateway over the REST services — see [`docs/GRAPH-GATEWAY.md`](docs/GRAPH-GATEWAY.md) |
+| `sticky-svc` | Python/FastAPI | 8008 | durable record of which task notes belong on a desktop (reads `task.events.v1`) |
+| `billing-svc` | Python/FastAPI | 8010 | subscriptions and billing, Razorpay webhooks |
+| `sticky-relay` | Go | — | desktop-note delivery watchdog; nudges clients to re-fetch a dropped `task.assigned` frame |
+| `region-bridge` | Go | 8080 | cross-region event replication over NATS JetStream (replaces Kafka MirrorMaker2 for the WAN hop) |
+| `doc-converter` | Python | 9000 | isolated LibreOffice sandbox that converts Office documents (DOC/DOCX/XLS/XLSX/PPT/PPTX) to a preview artifact |
 | `ws-gateway` | Go | 8080 → host **8090** | WebSocket fan-out (consume-all-and-filter), WebRTC signaling, presence |
 
 Clients connect to the WebSocket at `ws://localhost:8090/ws` (the gateway listens on
@@ -128,10 +133,10 @@ and publish with `bash scripts/publish-desktop.sh <dir>`.
 
 ```
 packages/{shared,ui,app}          apps/{web,desktop}
-services/{auth-svc,email-worker,task-svc,notification-svc,messaging-svc,integrations-svc,telemetry-svc,ws-gateway,graph-gw}
+services/{auth-svc,email-worker,task-svc,notification-svc,messaging-svc,integrations-svc,telemetry-svc,ws-gateway,graph-gw,sticky-svc,sticky-relay,billing-svc,region-bridge,doc-converter,shared}
 infra/{postgres,kafka,nginx,caddy}
 scripts/   (seed.ts, gen-keys.ts, wait-for.sh, smoke-web.mjs, security-authz.ts)
 Makefile   (make prod-deploy — production deployment, see `make help`)
 ```
 
-Every source file is kept under 250 lines.
+Source files target 250 lines or fewer, split by single responsibility; a few older files still exceed this and are tracked for cleanup.

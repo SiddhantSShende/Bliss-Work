@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { MessageSquare, Ban, Check, Forward, PhoneMissed, Pin, Camera, Hash, Eye, Download } from "lucide-react";
+import { Link } from "react-router-dom";
+import { MessageSquare, Ban, Check, Forward, ListTodo, PhoneMissed, Pin, Camera, Hash, Eye, Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Avatar } from "@taskboard/ui";
@@ -8,7 +9,11 @@ import { clock, groupMessages } from "../lib/chatFormat";
 import type { ChannelReadReceiptDTO, MessageDTO, ReactionDTO } from "@taskboard/shared";
 import { parseChatEnvelope, readablePrefix, type MediaItem } from "../lib/chatEnvelope";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { AnchoredPopover } from "./AnchoredPopover";
+import { isIdSwapOnly, isNearBottom } from "../lib/threadScroll";
 import { useUserLabels } from "../lib/userLabel";
+import { useTaskCards } from "../lib/useTaskTitles";
+import { formatTaskInstant } from "../lib/taskDates";
 import { waForwardText, waShareLink } from "../lib/waLink";
 import { useWhatsAppMediaForward } from "../lib/useWhatsAppMediaForward";
 import { Composer } from "./Composer";
@@ -37,6 +42,8 @@ export interface ThreadMessage {
     | "channel_renamed"
     | "channel_created"
     | "channel_member_added"
+    | "channel_member_removed"
+    | "channel_member_left"
     | "channel_forward_notice";
   /** Sender-side delivery state. Set only on the caller's own messages. */
   status?: MessageDTO["status"];
@@ -56,6 +63,10 @@ export interface ThreadMessage {
   forwardPlatform?: string;
   /** Pinned for everyone in the channel. Channels only; DMs never set it. */
   pinned?: boolean;
+  /** Set when this message was sent through a task's "Chat" entry point.
+   *  Rendered as a permanent, clickable "Task: {title}" label — the per-message
+   *  replacement for the old top-of-conversation "Discussing task" banner. */
+  taskId?: string;
   /** Who has read this one. CHANNELS only — a DM's equivalent is `status`,
    *  which has a single answer because there is a single reader. */
   channelReceipts?: ChannelReadReceiptDTO[];
@@ -95,7 +106,7 @@ function quoted(m: ThreadMessage, byId: Map<string, ThreadMessage>, t: TFunction
   return (
     <div className="mb-1 border-l-2 border-current/40 pl-2 text-xs opacity-75">
       {src?.senderName && <div className="font-medium">{src.senderName}</div>}
-      <div className="line-clamp-2 break-words">{text}</div>
+      <div className="line-clamp-2 [overflow-wrap:anywhere]">{text}</div>
     </div>
   );
 }
@@ -115,7 +126,9 @@ function quoted(m: ThreadMessage, byId: Map<string, ThreadMessage>, t: TFunction
 function SeenBy({ receipts }: { receipts: ChannelReadReceiptDTO[] }) {
   const { t } = useTranslation("chatThread");
   const [open, setOpen] = useState(false);
-  const wrap = usePopupDismiss<HTMLSpanElement>(open, () => setOpen(false));
+  const panelRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(false);
+  const wrap = usePopupDismiss<HTMLSpanElement>(open, close, [panelRef]);
   if (receipts.length === 0) return null;
   return (
     <span ref={wrap} className="relative inline-flex">
@@ -124,22 +137,23 @@ function SeenBy({ receipts }: { receipts: ChannelReadReceiptDTO[] }) {
         type="button"
         onClick={() => setOpen((value) => !value)}
         className="ml-1 font-medium text-accent hover:underline"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={t("thread.seenBy.ariaLabel", { count: receipts.length })}
       >
         {t("thread.seenBy.count", { count: receipts.length })}
       </button>
       {open && (
-        // Keep the reader list below its trigger so it does not cover the
-        // message text. Anchored to the RIGHT edge, not the left: this only
-        // ever renders on the caller's own messages (see the file doc), which
-        // sit against the right edge of the thread — opening from the left
-        // edge of the trigger pushed the panel further right, off the
-        // visible column, on exactly the messages it appears on.
-        <span
+        <AnchoredPopover
+          anchor={wrap}
+          panelRef={panelRef}
+          align="end"
+          gap={4}
+          maxPanelHeight="12rem"
+          layer="popover"
           role="dialog"
           aria-label={t("thread.seenBy.label")}
-          className="absolute right-0 top-full z-[1000] mt-1 max-h-48 min-w-40 overflow-y-auto rounded-lg border border-border bg-surface p-2 text-xs text-fg shadow-card"
+          className="min-w-40 overflow-y-auto rounded-lg border border-border bg-surface p-2 text-xs text-fg shadow-card"
         >
           <span className="mb-1 block font-semibold">{t("thread.seenBy.label")}</span>
           {receipts.map((receipt) => (
@@ -150,13 +164,18 @@ function SeenBy({ receipts }: { receipts: ChannelReadReceiptDTO[] }) {
               )}
             </span>
           ))}
-        </span>
+        </AnchoredPopover>
       )}
     </span>
   );
 }
 
 /** Presentational chat thread (bubbles + composer). Reused by DMs and channels. */
+/** Older pages fetched while looking for a notification's message, at most. */
+const FOCUS_MAX_PAGES = 20;
+/** How long the landed-on message stays highlighted. */
+const FLASH_MS = 2200;
+
 export function ChatThread({
   threadId,
   messages,
@@ -176,6 +195,7 @@ export function ChatThread({
   onMarkUnread,
   onDeleteForAll,
   canModerate,
+  onCreateTask,
   onTogglePin,
   onReact,
   replyTo,
@@ -194,6 +214,8 @@ export function ChatThread({
   onLoadOlder,
   loadingOlder = false,
   hasOlder = false,
+  focusMessageId = null,
+  onFocusHandled,
   selectionMode = false,
   selectedIds,
   onToggleSelect,
@@ -249,6 +271,13 @@ export function ChatThread({
    * the same question would be the same answer N times.
    */
   canModerate?: boolean;
+  /**
+   * Offers "Create task from this" on the caller's own messages. Notes to
+   * Self only — every existing call site omits it, and the action makes no
+   * sense on a message sent TO someone else. Never fires automatically: the
+   * CreateTaskDialog it opens still requires the user to review and submit.
+   */
+  onCreateTask?: (messageId: string) => void;
   /** Pin/unpin a message for everyone. Absent where pinning does not apply
    *  (DMs) or where the caller may not moderate. */
   onTogglePin?: (messageId: string, pinned: boolean) => void;
@@ -305,6 +334,14 @@ export function ChatThread({
   /** False once the server returns a short page, i.e. we hold the whole history. */
   hasOlder?: boolean;
   /**
+   * A message to scroll to and briefly highlight (a notification's target). If it
+   * is older than what is loaded, older pages are fetched — up to a limit — until
+   * it appears. `onFocusHandled` fires once it has been shown, or once it cannot
+   * be (it is not in the history we can see), so the caller can drop its pointer.
+   */
+  focusMessageId?: string | null;
+  onFocusHandled?: () => void;
+  /**
    * When true, every selectable bubble shows a selection indicator instead of
    * its normal actions, and `selectionToolbar` replaces the composer. Absent
    * or false: current behaviour, unchanged.
@@ -326,6 +363,10 @@ export function ChatThread({
   const listRef = useRef<HTMLDivElement>(null);
   const forwardMedia = useWhatsAppMediaForward();
 
+  // Task-reference cards — one lookup per distinct task, not per message
+  // (see useTaskCards).
+  const taskCards = useTaskCards(useMemo(() => messages.flatMap((m) => (m.taskId ? [m.taskId] : [])), [messages]));
+
   // Index for resolving a reply's quoted message, over the pages currently
   // held. A quote whose target predates the loaded window renders via the
   // message's own replyTo* fields instead.
@@ -334,7 +375,12 @@ export function ChatThread({
   // Sender avatars resolved live rather than trusted from `senderName` (which,
   // like the DM/channel row it comes from, can lag a change) — shared by both
   // callers, so this covers a DM's one peer and a channel's whole roster.
-  const { avatarUrlOf } = useUserLabels(useMemo(() => messages.map((m) => m.senderId), [messages]));
+  const { avatarUrlOf, nameOf } = useUserLabels(
+    useMemo(
+      () => [...messages.map((m) => m.senderId), ...[...taskCards.values()].flatMap((c) => c.participantIds)],
+      [messages, taskCards],
+    ),
+  );
 
   // Scroll management, doing two jobs that fight each other.
   //
@@ -365,8 +411,18 @@ export function ChatThread({
   // fresh one a moment later as two separate renders. Both must land
   // instantly; only scrolls after the thread has visibly settled should
   // animate.
-  const prevRef = useRef<{ threadId?: string; firstId?: string; lastId?: string; height: number }>({ height: 0 });
+  //
+  // An append only pins the reader when they were already at the bottom, or the
+  // message is their own: someone scrolled up to re-read must not be yanked down
+  // by every incoming message. A pending send's `temp:` id being swapped for its
+  // real one changes the last id but moves nothing, so it never scrolls.
+  const prevRef = useRef<{ threadId?: string; firstId?: string; lastId?: string; count: number; height: number }>({
+    count: 0,
+    height: 0,
+  });
   const settledRef = useRef(false);
+  // Kept current by handleScroll; true until the reader scrolls away.
+  const nearBottomRef = useRef(true);
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
@@ -374,22 +430,72 @@ export function ChatThread({
     const lastId = messages[messages.length - 1]?.id;
     const prev = prevRef.current;
     const isNewThread = prev.threadId !== threadId;
-    if (isNewThread) settledRef.current = false;
+    if (isNewThread) {
+      settledRef.current = false;
+      nearBottomRef.current = true;
+    }
     const prepended = !isNewThread && !!prev.firstId && firstId !== prev.firstId && lastId === prev.lastId;
+    const idSwapped = isIdSwapOnly(prev, { firstId, lastId, count: messages.length });
 
     if (prepended) {
       el.scrollTop += el.scrollHeight - prev.height;
-    } else if (isNewThread || lastId !== prev.lastId) {
+    } else if (isNewThread || (lastId !== prev.lastId && !idSwapped)) {
+      const lastIsMine = messages[messages.length - 1]?.senderId === meId;
       // No smooth scroll while a thread is still settling into view — it
       // should already be at the bottom when it appears, not animate there.
-      el.scrollTo({ top: el.scrollHeight, behavior: settledRef.current ? "smooth" : "auto" });
+      if (isNewThread || !settledRef.current || nearBottomRef.current || lastIsMine) {
+        el.scrollTo({ top: el.scrollHeight, behavior: settledRef.current ? "smooth" : "auto" });
+      }
     }
     if (messages.length > 0) settledRef.current = true;
-    prevRef.current = { threadId, firstId, lastId, height: el.scrollHeight };
-  }, [threadId, messages]);
+    prevRef.current = { threadId, firstId, lastId, count: messages.length, height: el.scrollHeight };
+  }, [threadId, messages, meId]);
+
+  // Landing on a notification's message. Runs after the scroll effect above so its
+  // position wins over "pin to the bottom" on the thread's first paint. The target
+  // may be older than the page held, so while it is missing and history remains,
+  // fetch the next older page (the prepend effect keeps the view steady); give up
+  // after FOCUS_MAX_PAGES, or when history runs out, so a hidden or deleted message
+  // cannot make this walk a whole channel.
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const focusedRef = useRef<string | null>(null);
+  const focusPagesRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!focusMessageId) {
+      focusedRef.current = null;
+      focusPagesRef.current = 0;
+      return;
+    }
+    const el = listRef.current;
+    if (!el || focusedRef.current === focusMessageId || messages.length === 0) return;
+    const target = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]")).find(
+      (node) => node.dataset.messageId === focusMessageId,
+    );
+    if (target) {
+      focusedRef.current = focusMessageId;
+      const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      el.scrollTo({ top: Math.max(0, offset - (el.clientHeight - target.clientHeight) / 2), behavior: "auto" });
+      setFlashId(focusMessageId);
+      onFocusHandled?.();
+    } else if (hasOlder && onLoadOlder && focusPagesRef.current < FOCUS_MAX_PAGES) {
+      if (!loadingOlder) {
+        focusPagesRef.current += 1;
+        onLoadOlder();
+      }
+    } else if (!loadingOlder) {
+      focusedRef.current = focusMessageId;
+      onFocusHandled?.();
+    }
+  }, [focusMessageId, messages, hasOlder, loadingOlder, onLoadOlder, onFocusHandled]);
+  useEffect(() => {
+    if (!flashId) return;
+    const timer = setTimeout(() => setFlashId(null), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [flashId]);
 
   const handleScroll = () => {
     const el = listRef.current;
+    if (el) nearBottomRef.current = isNearBottom(el);
     if (!el || !onLoadOlder || !hasOlder || loadingOlder) return;
     if (el.scrollTop < 120) onLoadOlder();
   };
@@ -468,7 +574,13 @@ export function ChatThread({
               );
             }
 
-            if (m.kind === "channel_renamed" || m.kind === "channel_created" || m.kind === "channel_member_added") {
+            if (
+              m.kind === "channel_renamed" ||
+              m.kind === "channel_created" ||
+              m.kind === "channel_member_added" ||
+              m.kind === "channel_member_removed" ||
+              m.kind === "channel_member_left"
+            ) {
               return (
                 <div key={m.id}>
                   {dayChip}
@@ -530,10 +642,12 @@ export function ChatThread({
             const files = fileEnv?.kind === "media" ? fileEnv.items : undefined;
 
             return (
-              <div key={m.id}>
+              <div key={m.id} data-message-id={m.id}>
                 {dayChip}
                 <div
                   className={`flex items-center gap-2 ${
+                    flashId === m.id ? "-mx-1 rounded-xl bg-accent-soft/60 px-1 ring-2 ring-accent/50 transition-shadow" : ""
+                  } ${
                     selectable
                       ? `-mx-1 cursor-pointer rounded-xl px-1 ${picked ? "bg-accent-soft/40" : "hover:bg-surface-2/50"}`
                       : ""
@@ -578,12 +692,12 @@ export function ChatThread({
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.16 }}
-                  className={`flex flex-1 items-end gap-2 ${mine ? "justify-end" : "justify-start"} ${grouped ? "mt-0.5" : "mt-2"}`}
+                  className={`flex min-w-0 flex-1 items-end gap-2 ${mine ? "justify-end" : "justify-start"} ${grouped ? "mt-0.5" : "mt-2"}`}
                 >
                   {!mine && showSenderNames && (
                     <div className="w-7 shrink-0">{!grouped && <Avatar name={m.senderName || "?"} size="sm" />}</div>
                   )}
-                  <div className={`flex ${custom ? "max-w-[85%]" : "max-w-[72%]"} flex-col ${mine ? "items-end" : "items-start"}`}>
+                  <div className={`flex min-w-0 ${custom ? "max-w-[85%]" : "max-w-[72%]"} flex-col ${mine ? "items-end" : "items-start"}`}>
                     {!mine && showSenderNames && !grouped && (
                       <div className="mb-0.5 ml-1 text-xs font-medium text-muted">{m.senderName}</div>
                     )}
@@ -604,6 +718,50 @@ export function ChatThread({
                         <Forward size={11} /> {t("thread.forwarded")}
                       </div>
                     )}
+                    {/* Permanent, clickable task reference — replaces the old
+                        top-of-conversation "Discussing task" banner. Reuses the
+                        exact "Open task" route, so a deleted/inaccessible task
+                        renders the same graceful empty state that link already
+                        has (MailTask.tsx). Unchanged from its original shape
+                        (see ChatThread.taskLabel.test.tsx): falls back to the
+                        bare id when the title can't be resolved — deleted, or
+                        taskDetail 404/403'ing because access was revoked after
+                        a share — rather than hiding the label or blocking the
+                        link. A second, OPTIONAL row (status/deadline/assignees)
+                        renders below it only once taskDetail actually resolved;
+                        "can't resolve it" already means nothing further is
+                        shown, which is the access-revoked case handling itself. */}
+                    {m.taskId && !m.deletedForAll && (() => {
+                      const card = taskCards.get(m.taskId);
+                      const title = card?.title || m.taskId;
+                      return (
+                        <>
+                          <Link
+                            to={`/app/mail/task/${m.taskId}`}
+                            className="mb-0.5 flex items-center gap-1 px-1 text-[11px] font-medium text-accent hover:underline"
+                          >
+                            <ListTodo size={11} /> {t("thread.task", { title })}
+                          </Link>
+                          {card && !card.unavailable && (
+                            <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[10px] text-muted">
+                              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-medium text-fg ring-1 ring-border/60">
+                                {t(`thread.taskStatus.${card.myStatus}`, { defaultValue: card.myStatus })}
+                              </span>
+                              {card.deadlineAt && (
+                                <span>{t("thread.taskDeadline", { when: formatTaskInstant(card.deadlineAt) })}</span>
+                              )}
+                              {card.participantIds.length > 0 && (
+                                <span className="truncate">
+                                  {t("thread.taskAssignees", {
+                                    names: card.participantIds.map((id) => nameOf(id)).join(", "),
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     <div className={`group flex items-center gap-1 ${mine ? "flex-row-reverse" : "flex-row"}`}>
                       {m.deletedForAll ? (
                         // A tombstone, not a gap. The body genuinely is not on
@@ -623,10 +781,10 @@ export function ChatThread({
                       ) : (
                         <div
                           className={(emojiOnly
-                            ? `whitespace-pre-wrap break-words text-4xl leading-none ${m.pending ? "opacity-60" : ""}`
-                            : `whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ${mine
-                              ? "rounded-br-md bg-gradient-to-br from-brand-from to-brand-to text-accent-fg"
-                              : "rounded-bl-md bg-surface text-fg ring-1 ring-border/60"
+                            ? `whitespace-pre-wrap text-4xl leading-none ${m.pending ? "opacity-60" : ""}`
+                            : `whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl px-3.5 py-2 text-sm text-fg shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ring-1 ring-border/60 ${mine
+                              ? "rounded-br-md bg-bubble-sent"
+                              : "rounded-bl-md bg-bubble-received"
                               } ${m.pending ? "opacity-60" : ""}`) + (selecting ? " pointer-events-none select-none" : "")}
                         >
                           {quoted(m, byId, t)}
@@ -674,6 +832,7 @@ export function ChatThread({
                           onMarkUnread={onMarkUnread ? () => onMarkUnread(m.id) : undefined}
                           onDeleteForAll={onDeleteForAll ? () => onDeleteForAll(m.id) : undefined}
                           canDeleteForAll={mine || !!canModerate}
+                          onCreateTask={mine && onCreateTask ? () => onCreateTask(m.id) : undefined}
                           pinned={m.pinned}
                           onTogglePin={
                             onTogglePin ? () => onTogglePin(m.id, !m.pinned) : undefined

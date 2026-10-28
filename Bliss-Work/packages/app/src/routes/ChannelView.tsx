@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hash, Users, ChevronLeft, Lock } from "lucide-react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import type {
 } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
+import { useMessageFocus } from "../lib/useMessageFocus";
 import { qk } from "../lib/queryBridge";
 import { ChatThread } from "../features/ChatThread";
 import { useOlderMessages } from "../lib/useOlderMessages";
@@ -23,6 +24,7 @@ import { ForwardToDialog } from "../features/ForwardToDialog";
 import { RenameChannelDialog } from "../features/RenameChannelDialog";
 import { useChatMedia } from "../features/useChatMedia";
 import { useOptimisticSend } from "../lib/useOptimisticSend";
+import { useMarkReadWhileViewing } from "../lib/useMarkReadWhileViewing";
 import { ScheduleCallDialog } from "../features/ScheduleCallDialog";
 import { CallMenu } from "../features/CallMenu";
 import { ConversationMenu } from "../features/ConversationMenu";
@@ -37,10 +39,21 @@ import { exportChatTranscript } from "../lib/chatExport";
 import { toggleConversationPref, useConversationPrefs } from "../lib/conversationPrefs";
 import { useMeetingSession } from "../lib/MeetingSession";
 import { useActiveThread, type ActiveThread } from "../lib/activeThread";
+import { useMarkTargetNotificationsRead } from "../lib/useMarkTargetNotificationsRead";
+import { isAttachmentActivityKind, showsAttachmentActivity } from "../lib/useAttachmentActivity";
 
 export function ChannelView() {
   const { t } = useTranslation("chatThread");
   const { channelId = "" } = useParams();
+  const focusMessage = useMessageFocus();
+  // The task a "Chat" button opened this channel for (?taskId=…, same pattern
+  // as useMessageFocus's ?m=). Drives the composer's send-routing below (so a
+  // message sent while this is set is permanently tagged via the task
+  // discussion endpoint); dropped by every ordinary channel-switch navigation
+  // (plain pathname, no carried-over search string — see ChannelsList.tsx),
+  // so it never lingers onto an unrelated channel.
+  const [searchParams] = useSearchParams();
+  const focusTaskId = searchParams.get("taskId");
   const { api } = useRuntime();
   const qc = useQueryClient();
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -93,6 +106,7 @@ export function ChannelView() {
 
   const { data: channels = [] } = useQuery({ queryKey: qk.channels, queryFn: () => api.channels() });
   const channel = channels.find((c: ChannelDTO) => c.id === channelId);
+  const showAttachmentActivity = showsAttachmentActivity("channel", channel?.isLocked);
 
   // Tell ScreenshotNotice this channel is the one on screen — same purpose as
   // DMView's registration; see lib/activeThread for why it can't read the URL
@@ -105,6 +119,9 @@ export function ChannelView() {
     setActiveThread(t);
     return () => clearActiveThread(t);
   }, [channelId, setActiveThread, clearActiveThread]);
+
+  // Opening a channel reads its notifications — scoped to this channel on the server.
+  useMarkTargetNotificationsRead(api, "channelId", channelId);
 
   // Newest page only; older pages are prepended into the same flat array so
   // the websocket patches and optimistic sends below are unaffected.
@@ -137,9 +154,10 @@ export function ChannelView() {
    *
    * This is what puts anything in the receipts at all — a channel's "seen"
    * state is a cursor per member, and nothing else moves it. Same shape as
-   * DMView's api.read call, and keyed on the message COUNT for the same
-   * reason: a re-render that changed nothing about what is on screen should
-   * not re-post the same position.
+   * DMView's api.read call, and keyed on the newest message's seq (not the
+   * count) while the tab is visible and focused — see useMarkReadWhileViewing:
+   * a re-render, or an older page prepended, changes nothing about how far the
+   * reader has got and should not re-post the same position.
    *
    * Failures are swallowed deliberately. A read receipt that does not land is
    * worth nothing to the reader and an error toast about it would interrupt
@@ -152,15 +170,12 @@ export function ChannelView() {
    * count until something unrelated refetches it. Same fix, same reason, as
    * DMView's equivalent effect for qk.conversations.
    */
-  useEffect(() => {
-    const maxSeq = messages.reduce((m: number, x: ChannelMessageDTO) => Math.max(m, x.seq), 0);
-    if (maxSeq === 0) return;
+  useMarkReadWhileViewing(channelId, messages, (maxSeq) => {
     api
       .markChannelRead(channelId, maxSeq)
       .then(() => qc.invalidateQueries({ queryKey: qk.channels }))
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages.length, channelId]);
+  });
 
   /**
    * Who has read MY messages. Only mine, because "Seen by" renders on the
@@ -416,10 +431,20 @@ export function ChannelView() {
       senderDisplayName: me.displayName,
       body,
       replyToId,
+      taskId: focusTaskId ?? undefined,
       createdAt: new Date().toISOString(),
     }),
+    // Task-focused (?taskId=, or opened via a task's "Chat" button): route
+    // through the task-discussion endpoint instead of the plain send, so the
+    // message is permanently tagged (ChatThread's "Task: {title}" label)
+    // rather than relying on the now-removed ephemeral banner. `channelId` is
+    // this view's own route param, already membership-checked server-side —
+    // never a client-supplied target — so this can only tag the user's own
+    // sends in the channel they are actually in.
     mutationFn: ({ body, replyToId }) =>
-      api.sendChannelMessage(channelId, body, undefined, undefined, replyToId),
+      focusTaskId
+        ? api.sendTaskDiscussionMessage(focusTaskId, body, undefined, { channelId }, replyToId)
+        : api.sendChannelMessage(channelId, body, undefined, undefined, replyToId),
     // No reconcile: unlike DMView's messages, a ChannelMessageDTO carries no
     // `status` field at all (channels use per-member read receipts instead —
     // see receiptsByMessage below), so the plain id/seq patch is everything
@@ -437,12 +462,16 @@ export function ChannelView() {
    */
   const thread = useMemo(
     () =>
-      messages.map((m) => ({
+      messages
+        // File open/download notices belong to LOCKED channels only; older ones
+        // already stored in an open channel are not drawn either.
+        .filter((m) => showAttachmentActivity || !isAttachmentActivityKind(m.kind))
+        .map((m) => ({
         // senderUsername is the email local-part; the display name is what a
         // reader should see above a channel bubble.
         id: m.id, senderId: m.senderId, senderName: m.senderDisplayName || m.senderUsername,
         body: m.body, at: m.createdAt, kind: m.kind, isForward: m.isForward,
-        forwardPlatform: m.forwardPlatform,
+        forwardPlatform: m.forwardPlatform, taskId: m.taskId ?? undefined,
         pending: m.id.startsWith("temp:"),
         replyToId: m.replyToId,
         deletedForAll: m.deletedForAll,
@@ -450,7 +479,7 @@ export function ChannelView() {
         reactions: reactionsByMessage.get(m.id),
         channelReceipts: receiptsByMessage.get(m.id),
       })),
-    [messages, reactionsByMessage, receiptsByMessage],
+    [messages, showAttachmentActivity, reactionsByMessage, receiptsByMessage],
   );
 
   // The same messages with the reader's own name normalised, for the surfaces
@@ -478,6 +507,8 @@ export function ChannelView() {
     scope: "channel",
     scopeId: channelId,
     meId: me.id,
+    channelLocked: channel?.isLocked,
+    contextName: channel?.name,
     send: (body) => send.mutate({ body, replyToId: takeReply() }),
   });
 
@@ -513,18 +544,8 @@ export function ChannelView() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* relative z-50, actually matching TopNavbar's `glass relative z-50`
-          (it claimed to match at z-30 before, which is still below TopNavbar).
-          backdrop-blur makes this header a STACKING CONTEXT that is painted at
-          its in-flow position, so without a z-index of its own everything
-          inside it — the options menu included — is trapped below whatever it
-          is compared against, no matter what z-index the menu itself asks for.
-          z-30 cleared the message list and a message's own action popover
-          (z-20), but was still capped below TopNavbar (z-50), which is what put
-          the options/call menu behind the top nav bar. z-50 clears TopNavbar
-          too while staying under the lightbox (z-[100]), which should still
-          cover it; Modal/dialog overlays are `fixed inset-0 z-50` siblings
-          outside this header's stacking context, so they are unaffected. */}
+      {/* Keep the header above its scrollable conversation content. Dropdown
+          panels portal to document.body, outside this stacking context. */}
       <header className="relative z-50 flex items-center justify-between border-b border-border/70 bg-surface/60 px-5 py-3 backdrop-blur">
         {/* min-w-0 + truncate: a long channel name must not push the member
             count and options menu off the right edge on a narrow window. */}
@@ -676,6 +697,8 @@ export function ChannelView() {
           scope="channel"
           scopeId={channelId}
           meId={me.id}
+          channelLocked={channel.isLocked}
+          contextName={channel.name}
         />
       )}
       <ChatThread
@@ -685,6 +708,8 @@ export function ChannelView() {
         onLoadOlder={loadOlder}
         loadingOlder={loadingOlder}
         hasOlder={hasOlder}
+        focusMessageId={focusMessage.messageId}
+        onFocusHandled={focusMessage.clear}
         // flushStaged, not send.mutate: Send must emit the attachment tray as
         // well as the text, and must tolerate an empty text (attachments only).
         // Sending drops out of search: a filtered thread would swallow the

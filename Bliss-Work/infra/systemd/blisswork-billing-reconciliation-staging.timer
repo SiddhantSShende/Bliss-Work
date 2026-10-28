@@ -1,0 +1,18 @@
+[Unit]
+Description=BlissWork billing-svc reconciliation, every 10 minutes (STAGING)
+
+[Timer]
+# Every 10 minutes — the upper end of app/jobs/run_reconciliation.py's own
+# recommended 5-10 minute range: frequent enough to catch a lost webhook
+# promptly, infrequent enough not to hammer Razorpay's API for what should be
+# a rare case (a pending purchase stuck past --max-age-minutes, default 15).
+OnCalendar=*:0/10
+RandomizedDelaySec=30
+# If the host was off, run on the next boot rather than skipping — a stuck
+# `pending` purchase is a customer-visible problem with an elapsed clock, not
+# a chore that can wait for the next convenient window.
+Persistent=true
+Unit=blisswork-billing-reconciliation-staging.service
+
+[Install]
+WantedBy=timers.target

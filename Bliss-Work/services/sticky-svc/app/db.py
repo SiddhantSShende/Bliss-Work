@@ -30,6 +30,11 @@ def init_engine() -> AsyncEngine:
             max_overflow=5,
             pool_recycle=1800,  # recycle pooled conns every 30 min (avoid stale)
             connect_args=settings.sqlalchemy_connect_args,
+            # A failing statement raises a DBAPIError whose str() embeds the
+            # bound parameters, which errors/logging then write out (a failed
+            # outbox INSERT would log plaintext payload). SQL text and SQLSTATE
+            # stay. See auth-svc/app/db.py.
+            hide_parameters=True,
         )
         SessionLocal = async_sessionmaker(_engine, expire_on_commit=False, class_=AsyncSession)
     return _engine
@@ -178,8 +183,7 @@ def session() -> AsyncSession:
 async def set_org_context(db: AsyncSession, org_id: str) -> None:
     """Bind `app.org_id` for this transaction so RLS exposes only this org's rows.
 
-    Call this FIRST, before any query (incl. encrypt/decrypt, which read/write
-    the RLS-protected org_keys table in the same session).
+    Call this FIRST, before any query in the same session.
     """
     await db.execute(
         text("SELECT set_config('app.org_id', :o, true)"),

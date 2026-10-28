@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Activity, ShieldCheck } from "lucide-react";
+import { Activity, AlertTriangle, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Badge, EmptyState, Spinner } from "@taskboard/ui";
@@ -8,16 +8,27 @@ import type { TimelineEntry } from "@taskboard/shared";
 import { useRuntime } from "../../lib/runtime";
 import { qk } from "../../lib/queryBridge";
 import { Tabs, type TabSpec } from "../Tabs";
-import { actionLabel, dayHeading, formatDuration, sourceLabel } from "./activityLabels";
+import {
+  actionLabel,
+  dayHeading,
+  fileContextLabel,
+  formatDuration,
+  isFileAction,
+  sourceLabel,
+} from "./activityLabels";
+import { getActivityIcon } from "./activityIcons";
 import { LoadOlderFooter } from "./LoadOlderFooter";
 
-type Filter = "all" | "auth" | "engagement" | "navigation" | "security";
+type Filter = "all" | "auth" | "engagement" | "navigation" | "outside" | "security";
 
 function filters(t: TFunction): TabSpec<Filter>[] {
   return [
     { key: "all", label: t("members:timeline.filters.all") },
     { key: "engagement", label: t("members:timeline.filters.engagement") },
     { key: "navigation", label: t("members:timeline.filters.navigation") },
+    // Not a stored category: the server answers `outside` from the 'app'
+    // category plus the focus/blur/idle actions (telemetry-svc OUTSIDE_ACTIONS).
+    { key: "outside", label: t("members:timeline.filters.outside") },
     { key: "auth", label: t("members:timeline.filters.auth") },
     // Client-enforced controls the person ran into — today, refused screen
     // captures. Self-reported by definition: a screenshot happens in the
@@ -40,7 +51,7 @@ export function MemberTimeline({ userId }: { userId: string }) {
   const { api } = useRuntime();
   const [filter, setFilter] = useState<Filter>("all");
 
-  const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
+  const { data, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: [...qk.activityTimeline(userId), filter],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
@@ -60,6 +71,14 @@ export function MemberTimeline({ userId }: { userId: string }) {
 
       {isLoading ? (
         <div className="flex justify-center p-8"><Spinner /></div>
+      ) : isError ? (
+        // A failed fetch is not "nothing happened": say so, or the Outside
+        // Activity tab reads as an empty record whenever the request fails.
+        <EmptyState
+          icon={<AlertTriangle size={22} />}
+          title={t("members:timeline.error.title")}
+          hint={t("members:timeline.error.hint")}
+        />
       ) : entries.length === 0 ? (
         <EmptyState
           icon={<Activity size={22} />}
@@ -104,16 +123,19 @@ function Row({ entry }: { entry: TimelineEntry }) {
   const duration = formatDuration(entry.durationMs);
   const preview = entry.detail?.preview;
   // The one-line subtitle under the action: the screenshot's context, or the
-  // name of the mail attachment that was downloaded.
+  // name of the mail attachment or chat file that was downloaded/opened.
   const context =
     entry.action === "screenshot.attempted"
       ? entry.detail?.context
-      : entry.action === "mail.attachment.downloaded"
+      : isFileAction(entry.action)
         ? entry.detail?.filename
         : undefined;
+  // For a chat or channel file, a second, quieter line: which chat or channel.
+  const where = fileContextLabel(entry, t);
+  const Icon = getActivityIcon(entry);
 
   return (
-    <li className="flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-surface-2">
+    <li className="group flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-surface-2">
       <time
         className="w-16 shrink-0 pt-0.5 text-xs tabular-nums text-muted"
         dateTime={entry.occurredAt}
@@ -125,8 +147,24 @@ function Row({ entry }: { entry: TimelineEntry }) {
       </time>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span
+            className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2 text-muted"
+            aria-hidden="true"
+          >
+            <Icon size={14} />
+          </span>
           <span className="text-sm text-fg">{actionLabel(entry, t)}</span>
-          {duration && <Badge tone="neutral">{duration}</Badge>}
+          {duration && (
+            // Hidden until hover or keyboard focus — tabIndex makes it reachable
+            // on its own, opacity (not display) keeps its layout space reserved
+            // so revealing it never shifts the row.
+            <span
+              tabIndex={0}
+              className="rounded opacity-0 outline-none transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Badge tone="neutral">{duration}</Badge>
+            </span>
+          )}
           {src.verified && (
             // Server-observed rows are derived from what the services actually
             // did. Marking them is not decoration: everything unmarked is the
@@ -138,6 +176,9 @@ function Row({ entry }: { entry: TimelineEntry }) {
         </div>
         {context && (
           <p className="mt-0.5 truncate text-sm text-muted" title={context}>{context}</p>
+        )}
+        {context && where && (
+          <p className="truncate text-xs text-muted" title={where}>{where}</p>
         )}
         {!context && preview && (
           <p className="mt-0.5 truncate text-sm text-muted" title={preview}>“{preview}”</p>

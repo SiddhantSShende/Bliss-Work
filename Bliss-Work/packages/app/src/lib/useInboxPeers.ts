@@ -1,6 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { InboxPeerDTO } from "@taskboard/shared";
+import {
+  InboxPeerDTO,
+  MAX_GRAPHQL_INBOX_RESPONSE_BYTES,
+  MAX_INBOX_PEERS,
+} from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { qk } from "./queryBridge";
 import { INBOX_KINDS } from "./inboxKinds";
@@ -75,6 +79,11 @@ export function useInboxPeers(opts: { enabled?: boolean } = {}) {
         "InboxOverview",
         { kinds: INBOX_KINDS },
         InboxOverviewData,
+        {
+          maxBytes: MAX_GRAPHQL_INBOX_RESPONSE_BYTES,
+          arrayPath: ["inboxPeers"],
+          maxArrayLength: MAX_INBOX_PEERS,
+        },
       );
       return data.inboxPeers;
     },

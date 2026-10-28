@@ -45,11 +45,14 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { CallDTO } from "@taskboard/shared";
+import { isAdhocCall, type CallDTO } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 
 /** Where the meeting tab goes when the room is minimised out of /call/:id. */
 const APP_HOME = "/app/meetings";
+/** The same, for an ad-hoc call: it is not a meeting, so it is not put in the
+ *  Meetings area either. */
+const ADHOC_HOME = "/app";
 
 /** Remembers "you were in a meeting" across a reload. See useResumableMeeting. */
 const RESUME_KEY = "tb.meeting-resume.v1";
@@ -87,15 +90,44 @@ export function onMeetingJoinRequest(listener: (callId: string, media?: AutoJoin
  * bridge that raises this (lib/queryBridge) has no reason to sit inside the
  * meeting session's own provider tree.
  */
-export function announceIncomingMeeting(callId: string, title: string) {
-  window.dispatchEvent(new CustomEvent(INCOMING_MEETING_EVENT, { detail: { callId, title } }));
+export function announceIncomingMeeting(
+  callId: string,
+  title: string,
+  adhoc?: AdhocIncoming,
+  ringing?: boolean,
+) {
+  window.dispatchEvent(
+    new CustomEvent(INCOMING_MEETING_EVENT, { detail: { callId, title, adhoc, ringing } }),
+  );
 }
 
-export function onIncomingMeetingAnnounced(listener: (callId: string, title: string) => void) {
+/** Present when the announced call is an ad-hoc call, which is worded as a call and
+ *  not as a meeting. `actorName` is who rang or added them, when the server said;
+ *  `participantCount` is the roster's seat count, which is what tells a 1:1 from a
+ *  conference (isConferenceSize) — absent when the source did not know it. */
+export interface AdhocIncoming {
+  actorName?: string;
+  participantCount?: number;
+}
+
+export function onIncomingMeetingAnnounced(
+  listener: (callId: string, title: string, adhoc?: AdhocIncoming, ringing?: boolean) => void,
+) {
   const handle = (event: Event) => {
-    const detail = (event as CustomEvent<{ callId?: unknown; title?: unknown }>).detail;
+    const detail = (event as CustomEvent<{ callId?: unknown; title?: unknown; adhoc?: unknown; ringing?: unknown }>)
+      .detail;
     if (typeof detail?.callId !== "string" || !detail.callId) return;
-    listener(detail.callId, typeof detail.title === "string" ? detail.title : "");
+    const adhoc =
+      detail.adhoc && typeof detail.adhoc === "object"
+        ? {
+            actorName: typeof (detail.adhoc as AdhocIncoming).actorName === "string" ? (detail.adhoc as AdhocIncoming).actorName : undefined,
+            participantCount:
+              typeof (detail.adhoc as AdhocIncoming).participantCount === "number"
+                ? (detail.adhoc as AdhocIncoming).participantCount
+                : undefined,
+          }
+        : undefined;
+    listener(detail.callId, typeof detail.title === "string" ? detail.title : "", adhoc, detail.ringing === true);
   };
   window.addEventListener(INCOMING_MEETING_EVENT, handle);
   return () => window.removeEventListener(INCOMING_MEETING_EVENT, handle);
@@ -122,6 +154,41 @@ export function onIncomingMeetingDismissed(listener: (callId: string) => void) {
   };
   window.addEventListener(DISMISS_INCOMING_MEETING_EVENT, handle);
   return () => window.removeEventListener(DISMISS_INCOMING_MEETING_EVENT, handle);
+}
+
+const CALL_RESOLUTION_EVENT = "taskboard:call-resolution";
+
+/** How a ring the CALLER placed was resolved, server-authoritative — the
+ *  live counterpart of CallMissed's bell notification (that one is for the
+ *  INVITEE; this is for the INVITER). `actorName` is the invitee who
+ *  declined or did not answer, exactly as the call.declined/call.no_answer
+ *  event itself carries it (see events.ts's callFields doc). */
+export interface CallResolution {
+  reason: "declined" | "no_answer";
+  actorName?: string;
+}
+
+/** Tell CallRoom that the ring it is waiting on (an ad-hoc call where the
+ *  caller is still alone in the room) was declined or timed out unanswered —
+ *  raised by the socket bridge (lib/queryBridge) on call.declined/
+ *  call.no_answer, which the server addresses ONLY to the inviter. A plain
+ *  window event, matching announceIncomingMeeting's own shape, for the same
+ *  reason: the bridge that hears these has no reason to sit inside the
+ *  meeting session's provider tree. */
+export function announceCallResolution(callId: string, resolution: CallResolution) {
+  window.dispatchEvent(new CustomEvent(CALL_RESOLUTION_EVENT, { detail: { callId, resolution } }));
+}
+
+export function onCallResolutionAnnounced(listener: (callId: string, resolution: CallResolution) => void) {
+  const handle = (event: Event) => {
+    const detail = (event as CustomEvent<{ callId?: unknown; resolution?: unknown }>).detail;
+    if (typeof detail?.callId !== "string" || !detail.callId) return;
+    const r = detail.resolution as Partial<CallResolution> | undefined;
+    if (r?.reason !== "declined" && r?.reason !== "no_answer") return;
+    listener(detail.callId, { reason: r.reason, actorName: typeof r.actorName === "string" ? r.actorName : undefined });
+  };
+  window.addEventListener(CALL_RESOLUTION_EVENT, handle);
+  return () => window.removeEventListener(CALL_RESOLUTION_EVENT, handle);
 }
 
 export interface MeetingSessionApi {
@@ -190,14 +257,16 @@ export function MeetingSessionProvider({ children }: { children: ReactNode }) {
       // that platform; there is no overlay to show, minimise or resume here
       // because this window never renders the room at all.
       if (config.openMeetingWindow) {
-        config.openMeetingWindow(next.id);
+        config.openMeetingWindow(next.id, media);
         return;
       }
       onExitRef.current = onExit ?? null;
       setCall(next);
       setMinimized(false);
       setAutoJoinMedia(media ?? null);
-      rememberResumableMeeting(next.id);
+      // "You were in a meeting — rejoin?" is a Meetings feature; an ad-hoc call
+      // is not one, and a reload ends it for you like any other call.
+      if (!isAdhocCall(next)) rememberResumableMeeting(next.id);
     },
     [config],
   );
@@ -212,12 +281,17 @@ export function MeetingSessionProvider({ children }: { children: ReactNode }) {
     onExit?.();
   }, []);
 
+  const callRef = useRef<CallDTO | null>(null);
+  callRef.current = call;
+
   const minimize = useCallback(() => {
     setMinimized(true);
     // /call/:id holds nothing but the meeting, so minimising there has to put
     // something behind the floating window. Anywhere else, the app is already
     // underneath and moving the user would be taking the page they were on.
-    if (pathRef.current.startsWith("/call/")) nav(APP_HOME);
+    if (pathRef.current.startsWith("/call/")) {
+      nav(callRef.current && isAdhocCall(callRef.current) ? ADHOC_HOME : APP_HOME);
+    }
   }, [nav]);
 
   const restore = useCallback(() => setMinimized(false), []);

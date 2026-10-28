@@ -11,19 +11,20 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from .. import service
 from ..config import settings
 from crypto import cryptor
+from ..dates import iso_z
 from ..events.outbox import TOPIC_AUTH, build_event, enqueue_event
 from ..logging_config import log
 from ..net import request_context
 from ..routing import directory, placement
-from . import session_events
+from . import mfa_service, session_events
 from ..routing.decision import Route, route_for
 from ..routing.events import KEY_INVITE, invite_key
-from ..schemas import AcceptInviteRequest, CreateInviteRequest, SessionDTO
+from ..schemas import AcceptInviteRequest, CreateInviteRequest, MfaPendingDTO, SessionDTO
 from ..security.auth_dep import Principal
 from ..security.passwords import PASSWORD_POLICY_MESSAGE, password_meets_policy
 
@@ -42,10 +43,6 @@ class InviteAtAnotherSite(Exception):
     def __init__(self, home_site: str) -> None:
         super().__init__(home_site)
         self.home_site = home_site
-
-
-def iso_z(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 async def create_invite_tx(
@@ -171,15 +168,71 @@ async def create_invite_tx(
     return invite_id
 
 
+async def precheck_commitment_for_invite(
+    engine: AsyncEngine, token: str
+) -> tuple[str, str, str] | None:
+    """Best-effort, non-authoritative lookup of (org_id, role, user_id_hint)
+    for a billing-svc commitment check BEFORE `accept_invite_tx` opens its own
+    transaction — see routes/invites.py's accept_invite. Returns None when the
+    invite doesn't resolve locally (wrong token, expired, already accepted, or
+    it belongs to another site's data — all of which accept_invite_tx will
+    re-check authoritatively and report correctly on its own; skipping the
+    billing call here just avoids a wasted one).
+
+    `user_id_hint` reuses a previously-removed user's id when this email was a
+    member before (so the SAME id used for the billing reservation is the id
+    accept_invite_tx actually writes), or a freshly minted one otherwise.
+    Plain reads only — no locks, no writes — so nothing here needs to survive
+    into the real transaction.
+    """
+    token_hash = service.sha256_bytes(token)
+    async with engine.connect() as conn:
+        await service.set_bypass_rls(conn)
+        row = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT i.org_id, i.email, r.name AS role_name
+                    FROM invites i
+                    JOIN roles r ON r.id = i.role_id
+                    WHERE i.token_hash = :hash AND i.status = 'pending' AND i.expires_at > now()
+                    """
+                ),
+                {"hash": token_hash},
+            )
+        ).first()
+        if row is None:
+            return None
+        org_id = str(row.org_id)
+        email_bidx = cryptor().blind_index(str(row.email))
+        existing = (
+            await conn.execute(
+                text(
+                    "SELECT id FROM users WHERE org_id = :org AND email_bidx = :bidx AND status = 'removed'"
+                ),
+                {"org": org_id, "bidx": email_bidx},
+            )
+        ).first()
+    user_id = str(existing.id) if existing is not None else service.new_uuid()
+    return org_id, str(row.role_name), user_id
+
+
 async def accept_invite_tx(
     conn: AsyncConnection,
     body: AcceptInviteRequest,
     request: Request,
-) -> tuple[SessionDTO, str, str]:
+    *,
+    user_id_hint: str | None = None,
+) -> tuple[SessionDTO | MfaPendingDTO, str | None, str]:
     """Accept an invite: create user, emit user.created, build a session.
 
     Returns (session, raw_refresh, user_id). Uses SELECT ... FOR UPDATE so a
     single invite cannot be accepted concurrently.
+
+    When an EXISTING identity (password-only so far) still owes a second factor,
+    no session is built: the first element is the `MfaPendingDTO` /auth/login
+    would have returned and `raw_refresh` is None. The membership and the
+    accepted invite are committed regardless — the password was verified.
     """
     if not password_meets_policy(body.password):
         raise HTTPException(status_code=422, detail=PASSWORD_POLICY_MESSAGE)
@@ -251,7 +304,7 @@ async def accept_invite_tx(
     # existing password; otherwise create a fresh identity. Invited users are
     # email-verified (the invite proves control of the address) regardless of
     # the identity's own state, so that state is not read here.
-    identity_id, ph, _new_identity, _existing_verified = await service.resolve_or_create_identity(
+    identity_id, ph, new_identity, _existing_verified = await service.resolve_or_create_identity(
         conn,
         email_bidx,
         body.password,
@@ -288,46 +341,69 @@ async def accept_invite_tx(
         # authored messages/tasks) points at this id, and the unique index
         # would reject a second row for this (org, email) regardless.
         user_id = str(existing_user.id)
-        await conn.execute(
-            text(
-                """
-                UPDATE users
-                SET identity_id = :iid, email_enc = :email_enc, email_bidx = :email_bidx,
-                    username = :username, password_hash = :ph, display_name_enc = :dn_enc,
-                    email_verified = true, status = 'active', removed_at = NULL
-                WHERE id = :id
-                """
-            ),
-            {
-                "id": user_id,
-                "iid": identity_id,
-                "email_enc": email_enc,
-                "email_bidx": email_bidx,
-                "username": body.username,
-                "ph": ph,
-                "dn_enc": dn_enc,
-            },
-        )
+        try:
+            async with conn.begin_nested():
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE users
+                        SET identity_id = :iid, email_enc = :email_enc, email_bidx = :email_bidx,
+                            username = :username, password_hash = :ph, display_name_enc = :dn_enc,
+                            email_verified = true, status = 'active', removed_at = NULL
+                        WHERE id = :id
+                        """
+                    ),
+                    {
+                        "id": user_id,
+                        "iid": identity_id,
+                        "email_enc": email_enc,
+                        "email_bidx": email_bidx,
+                        "username": body.username,
+                        "ph": ph,
+                        "dn_enc": dn_enc,
+                    },
+                )
+        except IntegrityError as exc:
+            constraint = getattr(exc.orig, "constraint_name", None)
+            if constraint == "users_org_id_username_key":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "username is already in use in this organization",
+                ) from exc
+            raise
     else:
-        user_id = service.new_uuid()
-        await conn.execute(
-            text(
-                """
-                INSERT INTO users (id, org_id, identity_id, email_enc, email_bidx, username, password_hash, display_name_enc, email_verified)
-                VALUES (:id, :org, :iid, :email_enc, :email_bidx, :username, :ph, :dn_enc, true)
-                """
-            ),
-            {
-                "id": user_id,
-                "org": org_id,
-                "iid": identity_id,
-                "email_enc": email_enc,
-                "email_bidx": email_bidx,
-                "username": body.username,
-                "ph": ph,
-                "dn_enc": dn_enc,
-            },
-        )
+        # Reuse the pre-generated id from precheck_commitment_for_invite when
+        # given, so the billing-svc reservation made against it (before this
+        # transaction opened) lines up with the row actually created here.
+        user_id = user_id_hint or service.new_uuid()
+        try:
+            async with conn.begin_nested():
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO users (id, org_id, identity_id, email_enc, email_bidx, username, password_hash, display_name_enc, email_verified)
+                        VALUES (:id, :org, :iid, :email_enc, :email_bidx, :username, :ph, :dn_enc, true)
+                        """
+                    ),
+                    {
+                        "id": user_id,
+                        "org": org_id,
+                        "iid": identity_id,
+                        "email_enc": email_enc,
+                        "email_bidx": email_bidx,
+                        "username": body.username,
+                        "ph": ph,
+                        "dn_enc": dn_enc,
+                    },
+                )
+        except IntegrityError as exc:
+            constraint = getattr(exc.orig, "constraint_name", None)
+            if constraint == "users_org_id_username_key":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "username is already in use in this organization",
+                ) from exc
+            raise
     # Either branch leaves this user with no role row: a fresh insert has
     # never had one, and _apply_status's removal path deletes every role row
     # for a removed user (see its own "clean slate" comment) — so this is
@@ -364,6 +440,28 @@ async def accept_invite_tx(
         email=dto.email,
     )
     await enqueue_event(conn, topic=TOPIC_AUTH, kafka_key=user_id, event=event)
+
+    # An existing identity reached this point on its password alone; if a second
+    # factor is enrolled it is still owed (see mfa_service.pending_for_new_membership).
+    mfa_pending = (
+        None
+        if new_identity
+        else await mfa_service.pending_for_new_membership(
+            conn, identity_id, user_id, org_id, dto.roles
+        )
+    )
+    if mfa_pending is not None:
+        await service.write_audit(
+            conn,
+            org_id=org_id,
+            actor_id=user_id,
+            action="invite.accepted",
+            target=str(invite.id),
+            meta=session_events.context_meta(
+                ip=ip, user_agent=user_agent, request_id=request_id
+            ),
+        )
+        return mfa_pending, None, user_id
 
     # build_session runs BEFORE the audit write (rather than in its usual
     # trailing spot) purely so the family id it mints is available to put in

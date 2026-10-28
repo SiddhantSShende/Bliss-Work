@@ -12,11 +12,13 @@
  * closing and immediately reopening.
  */
 import { useTranslation } from "react-i18next";
+import { useRef } from "react";
 import { Check, Filter } from "lucide-react";
 import type { CallDTO } from "@taskboard/shared";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { AnchoredPopover } from "./AnchoredPopover";
 import {
-  MEETING_KIND_LABEL,
+  meetingKindLabel,
   NO_MEETING_FILTER,
   isFiltering,
   type MeetingFilter,
@@ -36,7 +38,9 @@ export function MeetingFilterMenu({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation("meetings");
-  const wrap = usePopupDismiss<HTMLDivElement>(open, () => onOpenChange(false));
+  const panelRef = useRef<HTMLDivElement>(null);
+  const close = () => onOpenChange(false);
+  const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
   const active = isFiltering(value);
 
   const toggleKind = (kind: CallDTO["kind"]) => {
@@ -55,7 +59,7 @@ export function MeetingFilterMenu({
         aria-expanded={open}
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition-colors ${
           active
-            ? "border-accent/40 bg-accent-soft text-accent"
+            ? "border-accent/40 bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent"
             : "border-border bg-surface text-fg hover:bg-surface-2"
         }`}
       >
@@ -65,10 +69,13 @@ export function MeetingFilterMenu({
       </button>
 
       {open && (
-        <div
+        <AnchoredPopover
+          anchor={wrap}
+          panelRef={panelRef}
+          gap={6}
           role="menu"
           aria-label={t("filterMenu.ariaLabel")}
-          className="absolute right-0 z-40 mt-1.5 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-card"
+          className="w-56 overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-card"
         >
           <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
             {t("filterMenu.typeHeading")}
@@ -76,7 +83,7 @@ export function MeetingFilterMenu({
           {KINDS.map((kind) => (
             <MenuCheck
               key={kind}
-              label={MEETING_KIND_LABEL[kind]}
+              label={meetingKindLabel(kind)}
               // An empty selection means every kind, so every box reads as
               // ticked until one is deliberately chosen.
               checked={value.kinds.length === 0 || value.kinds.includes(kind)}
@@ -98,7 +105,7 @@ export function MeetingFilterMenu({
               {t("filterMenu.clear")}
             </button>
           )}
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   );

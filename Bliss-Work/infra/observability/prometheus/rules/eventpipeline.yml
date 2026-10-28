@@ -47,6 +47,32 @@ groups:
             The usual cause is a payload over the broker's message limit. Once the
             cause is fixed, replay by clearing dead_lettered_at.
 
+      # The same alert for auth-svc, task-svc, billing-svc, integrations-svc and
+      # sticky-svc, which share services/shared/outbox_dlq rather than
+      # messaging-svc's Go implementation above. One counter
+      # (outbox_dead_lettered_total{service=...,reason=...}), summed across the
+      # "oversize"/"poison" reasons per service so one row quarantined either way
+      # still pages — the reason only matters once someone is already looking
+      # (see the SELECT below). billing-svc's own staging stack runs no
+      # Prometheus, so its increments are correct but unalertable until that
+      # changes; see docker-compose.billing-staging.yml's header comment.
+      - alert: PythonServiceOutboxDeadLettered
+        expr: sum by (service) (increase(outbox_dead_lettered_total[15m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} quarantined {{ $value | printf \"%.0f\" }} outbox rows as unpublishable in 15m"
+          description: >-
+            {{ $labels.service }} set aside outbox rows it cannot publish — accepted
+            from a user, never delivered, silent everywhere else since the write
+            already returned success. Inspect that service's own `outbox` table:
+            SELECT id, topic, publish_attempts, publish_error, created_at
+            FROM outbox WHERE dead_lettered_at IS NOT NULL ORDER BY created_at DESC;
+            outbox_dead_lettered_total{service="...",reason="oversize"} means the
+            payload exceeded the broker's message-size limit; reason="poison" means
+            the broker kept rejecting it until MAX_PUBLISH_ATTEMPTS ran out.
+
       # The standing backlog, read from the database at scrape time. Survives a
       # process restart, which the counter above deliberately does not — the two
       # answer different questions ("did this ever happen" vs "is it happening
@@ -88,6 +114,158 @@ groups:
             outbox_publish_failed. Backlog:
             SELECT count(*) FROM outbox WHERE published_at IS NULL
             AND dead_lettered_at IS NULL;
+
+      # ── An event is stuck, whatever the reason ───────────────────────────
+      #
+      # Age of the oldest committed-but-unpublished outbox row that is ELIGIBLE to
+      # publish (not on backoff), read from the database at scrape time. Unlike
+      # OutboxNotDraining (which needs a ten minute rate window plus its `for:`, so
+      # ~25 minutes to fire) this rises the moment ONE event stops moving and is
+      # true for every cause that blocks the queue: broker down, a dead publisher.
+      # A row Kafka rejects individually and is backing off is deliberately NOT
+      # counted: it no longer blocks the rows behind it, and has its own alert
+      # (OutboxRowsRejectedByBroker). With wake-on-commit a healthy queue is empty
+      # or seconds old, so 30 s is already abnormal.
+      # -1 (the query failed) is excluded so a database blip does not page.
+      - alert: OutboxOldestEventStale
+        expr: messaging_outbox_oldest_pending_age_seconds > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Oldest unpublished outbox event is {{ $value | printf \"%.0f\" }}s old"
+          description: >-
+            Eligible committed events are not reaching Kafka (rows on backoff are
+            excluded; see messaging_outbox_deferred for those). Check
+            messaging_outbox_publish_failures_total{kind="batch"} (broker
+            unreachable) and messaging_outbox_listener_up.
+            SELECT id, topic, publish_attempts, publish_error, next_attempt_at
+            FROM outbox WHERE published_at IS NULL AND dead_lettered_at IS NULL
+            ORDER BY created_at LIMIT 20;
+
+      - alert: OutboxOldestEventStaleCritical
+        expr: messaging_outbox_oldest_pending_age_seconds > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox has had an unpublished event for over 5 minutes"
+          description: >-
+            Users' messages, notifications and call rings are not being delivered.
+            See OutboxOldestEventStale for where to look.
+
+      # Rows Kafka rejects one by one are retried with backoff rather than
+      # blocking the queue — which also makes them easy to miss. They are never
+      # dropped, so this is "someone should look", not "data is gone".
+      - alert: OutboxRowsRejectedByBroker
+        expr: messaging_outbox_deferred > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} outbox rows are being rejected by Kafka and are on backoff"
+          description: >-
+            publish_error on the row says why (usually a topic that does not exist).
+            Fix the cause; the rows publish on their next retry (at most ~5 minutes).
+
+      # The wake-up is a hint and polling still runs, so this is a latency
+      # problem, not an outage: events reach Kafka within one poll interval
+      # (500 ms by default) instead of within milliseconds.
+      - alert: OutboxListenerDown
+        expr: messaging_outbox_listener_up == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An outbox publisher has no LISTEN connection; publishing is on the poll timer"
+          description: >-
+            Delivery latency is back to the OUTBOX_POLL_INTERVAL_MS floor. Expected
+            while OUTBOX_LISTEN=false; otherwise check that the database is reached
+            directly (LISTEN does not work through a transaction-mode pooler).
+
+  # ── End-to-end acknowledgement and consumer freshness ────────────────────────
+  - name: delivery-latency
+    rules:
+      # Message creation → the recipient's first delivery acknowledgement, observed
+      # by messaging-svc when it records the delivery. Spans the whole send path
+      # (outbox, Kafka, gateway, socket, client, ack batching, HTTP), which is the
+      # first end-to-end measure the platform has. Only messages whose recipient
+      # was online contribute; an offline recipient's ack arrives on reconnect and
+      # shows up as a tail, which is why this is a p95 with a generous threshold.
+      - alert: MessageDeliveryAckSlow
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (le) (rate(messaging_delivery_ack_latency_seconds_bucket[10m]))) > 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 message-to-delivery-ack latency is above 10s"
+          description: >-
+            Split the path: messaging_outbox_publish_latency_seconds (to Kafka),
+            ws_fanout_delivery_latency_seconds (to the socket), then the client
+            and ws_ack_post_duration_seconds.
+
+      # How stale the data a messaging consumer just applied was.
+      - alert: MessagingConsumerFallingBehind
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (le, consumer) (rate(messaging_consumer_event_age_seconds_bucket[10m]))) > 60
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.consumer }} is applying events more than a minute after they were produced (p95)"
+          description: >-
+            Offset lag alone cannot show this. If messaging_consumer_head_event_age_seconds
+            is also high the consumer is stuck on one event (ConsumerStuckOnOneEvent);
+            otherwise it is simply slower than the topic.
+
+  # ── Kafka consumers that can wedge ─────────────────────────────────────────
+  #
+  # A consumer that retries one event forever holds its partition: offset lag
+  # barely moves (a handful of messages) while the event's AGE climbs for hours.
+  # That is exactly how the task-inbox projector sat on a single event for 21+
+  # hours with no alert, because KafkaConsumerLagHigh needs 10 000 messages.
+  - name: event-consumers
+    rules:
+      - alert: ConsumerStuckOnOneEvent
+        expr: max by (consumer) (messaging_consumer_head_event_age_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer {{ $labels.consumer }} has been working on one event for over 5 minutes"
+          description: >-
+            Infrastructure trouble is retried for as long as it lasts, so this is
+            usually the database. A failure about the event itself is parked after a
+            bounded number of attempts and should not reach here; if it does, look
+            at messaging_consumer_retries_total{class="event"} and the service log.
+
+      # Parked events are NOT applied. This is the standing count, read from the
+      # database, so it survives restarts. Re-drive with /app/redrive-dead-letters
+      # once the cause is fixed (docs/WEBSOCKET_PHASE1_REMEDIATION.md).
+      - alert: ConsumerDeadLettersPending
+        expr: messaging_consumer_dead_letters > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} events parked by {{ $labels.consumer }} await attention"
+          description: >-
+            SELECT id, event_type, reason, error, attempts, quarantined_at
+            FROM consumer_dead_letters WHERE resolved_at IS NULL ORDER BY quarantined_at;
+
+      - alert: ConsumerQuarantineSpike
+        expr: increase(messaging_consumer_quarantined_total[15m]) > 5
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.consumer }} parked {{ $value | printf \"%.0f\" }} events in 15 minutes ({{ $labels.reason }})"
+          description: >-
+            More than a stray poison event: something systematic is making events
+            unappliable. They are preserved in consumer_dead_letters.
 
   # ── Rate limiting, after the identity fix ──────────────────────────────────
   #

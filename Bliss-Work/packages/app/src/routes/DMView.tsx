@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { X, MessageSquare, ChevronLeft, Ban } from "lucide-react";
+import { X, MessageSquare, ChevronLeft, Ban, StickyNote } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Avatar, Button, EmptyState } from "@taskboard/ui";
@@ -29,12 +29,16 @@ import { useWhatsAppForward } from "../lib/useWhatsAppForward";
 import { ForwardToDialog } from "../features/ForwardToDialog";
 import { useChatMedia } from "../features/useChatMedia";
 import { useOptimisticSend } from "../lib/useOptimisticSend";
+import { useMarkReadWhileViewing } from "../lib/useMarkReadWhileViewing";
 import { useChatTyping } from "../lib/useChatTyping";
-import { useCall } from "../lib/useCall";
+import { useMeetingSession } from "../lib/MeetingSession";
 import { useOlderMessages } from "../lib/useOlderMessages";
 import { useUserStatus } from "../lib/usePresence";
 import { useSelectedChat } from "../lib/selectedChat";
 import { useActiveThread, type ActiveThread } from "../lib/activeThread";
+import { useMarkTargetNotificationsRead } from "../lib/useMarkTargetNotificationsRead";
+import { isAttachmentActivityKind } from "../lib/useAttachmentActivity";
+import { CreateTaskDialog } from "../features/CreateTaskDialog";
 
 export function DMView() {
   // From memory, not from the path: the conversation id is deliberately absent
@@ -42,7 +46,7 @@ export function DMView() {
   // is still one conversation's worth of state, it is just told which one by
   // the shell rather than by the router.
   const { t } = useTranslation("chatThread");
-  const { selectedId, closeChat } = useSelectedChat();
+  const { selectedId, closeChat, focusMessageId = null, clearFocus, focusTaskId } = useSelectedChat();
   const conversationId = selectedId ?? "";
   const { api, config } = useRuntime();
   const qc = useQueryClient();
@@ -51,6 +55,10 @@ export function DMView() {
 
   const { data: conversations = [] } = useQuery({ queryKey: qk.conversations, queryFn: () => api.conversations() });
   const conv = conversations.find((c: ConversationDTO) => c.id === conversationId);
+  // Notes to Self: same ConversationDTO shape as any other 1:1 (the peer IS
+  // the caller — see store.OpenSelfChat), so this is the one place the
+  // difference has to be decided, not a second data model.
+  const isSelf = conv?.peerId === me.id;
 
   // One person. This screen used to poll the entire organisation's online set
   // every 20 seconds to light a single dot — see lib/usePresence.
@@ -96,8 +104,10 @@ export function DMView() {
     },
   );
 
-  const { peerTyping, onType, stop: stopTyping } = useChatTyping(conversationId, conv?.peerId);
-  const call = useCall();
+  // No typing indicator to broadcast to yourself.
+  const { peerTyping, onType, stop: stopTyping } = useChatTyping(conversationId, isSelf ? undefined : conv?.peerId);
+  const session = useMeetingSession();
+  const [startingCall, setStartingCall] = useState(false);
 
   // Arms a forward; the WhatsApp handoff is the menu anchor's own doing and the
   // record is written only once the user comes back. Available to every org
@@ -118,6 +128,11 @@ export function DMView() {
   const [assetsOpen, setAssetsOpen] = useState(false);
   const [clearChatOpen, setClearChatOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  // "Create task from this" — Notes to Self only (see ChatThread's
+  // onCreateTask doc comment). The dialog is prefilled from the message's
+  // own text; creating is still an explicit, reviewable submit on the
+  // dialog itself, never automatic.
+  const [taskDraftFromMessage, setTaskDraftFromMessage] = useState<string | null>(null);
   const selection = useMessageSelection(conversationId);
 
   // Same route-reuse trap as ChannelView's members sheet: navigating to another
@@ -137,9 +152,7 @@ export function DMView() {
     // this same conversationId — see that hook's own doc comment.
   }, [conversationId]);
 
-  useEffect(() => {
-    const maxSeq = messages.reduce((m, x) => Math.max(m, x.seq), 0);
-    if (maxSeq === 0) return;
+  useMarkReadWhileViewing(conversationId, messages, (maxSeq) => {
     // The server's MessageRead event (which would otherwise refetch this)
     // is routed only to the peer, so their sent-message bubbles flip to
     // Seen — it never reaches the reader's own sessions. Without this,
@@ -150,8 +163,7 @@ export function DMView() {
       .read(conversationId, maxSeq)
       .then(() => qc.invalidateQueries({ queryKey: qk.conversations }))
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages.length, conversationId]);
+  });
 
   // The message being quoted, if any. Cleared on send and on navigation.
   //
@@ -287,9 +299,29 @@ export function DMView() {
       senderId: me.id,
       body,
       replyToId,
+      taskId: focusTaskId ?? undefined,
       createdAt: new Date().toISOString(),
     }),
-    mutationFn: ({ body, replyToId }) => api.reply(conversationId, body, undefined, replyToId),
+    // Task-focused (opened via a task's "Chat" button, or still on
+    // ?taskId=-equivalent focus — see useSelectedChat): route through the
+    // task-discussion endpoint instead of the plain reply, so the message is
+    // permanently tagged (ChatThread's "Task: {title}" label) rather than
+    // relying on the now-removed ephemeral banner. conv.peerId is this
+    // conversation's own, already-membership-checked peer — never a
+    // client-supplied id — so this can only tag the user's own sends in the
+    // conversation they are actually in.
+    //
+    // isSelf is its own branch rather than falling into the one above: a
+    // self-assigned task's peer IS the caller, and sendTaskDiscussionMessage
+    // (like openTaskDiscussion) rejects peerId === caller outright — see
+    // useOpenTaskDiscussion.ts. shareTaskToSelfChat is the self-chat
+    // equivalent that tags the same taskId without that guard.
+    mutationFn: ({ body, replyToId }) =>
+      focusTaskId && conv && isSelf
+        ? api.shareTaskToSelfChat(focusTaskId, body, undefined, replyToId)
+        : focusTaskId && conv
+          ? api.sendTaskDiscussionMessage(focusTaskId, body, undefined, { peerId: conv.peerId }, replyToId)
+          : api.reply(conversationId, body, undefined, replyToId),
     // SENT is the whole point of the 201, and it has to be written here: the
     // optimistic row carries no status (it has not reached the server yet) and
     // `pending` stops being true the moment the real id lands. Without it the
@@ -389,7 +421,7 @@ export function DMView() {
   // Never render peerUsername directly — it is the email local-part. Read
   // before the early return because the derived lists below need it; the helper
   // answers "Unknown user" for a conversation that is briefly missing.
-  const peerName = displayNameOf(conv);
+  const peerName = isSelf ? t("dmView.selfChat.title") : displayNameOf(conv);
 
   // Tell ScreenshotNotice this chat is the one on screen, so a detected
   // attempt posts its system message here rather than nowhere — see
@@ -407,6 +439,10 @@ export function DMView() {
     return () => clearActiveThread(t);
   }, [conversationId, peerId, peerName, setActiveThread, clearActiveThread]);
 
+  // Opening a conversation reads its notifications — the same rule the Tasks
+  // section follows. Scoped to this one conversation on the server.
+  useMarkTargetNotificationsRead(api, "conversationId", conversationId);
+
   /**
    * The messages as the thread renders them.
    *
@@ -417,11 +453,17 @@ export function DMView() {
    */
   const thread = useMemo(
     () =>
-      messages.map((m) => ({
+      messages
+        // File open/download notices are never drawn in a 1:1 or group chat —
+        // including ones stored before that was the rule. The activity is still
+        // in the member's activity timeline.
+        .filter((m) => !isAttachmentActivityKind(m.kind))
+        .map((m) => ({
         id: m.id, senderId: m.senderId, body: m.body, at: m.createdAt, kind: m.kind,
         status: m.status, pending: m.id.startsWith("temp:"),
         replyToId: m.replyToId, deletedForAll: m.deletedForAll,
         isForward: m.isForward, forwardPlatform: m.forwardPlatform,
+        taskId: m.taskId,
         reactions: reactionsByMessage.get(m.id),
       })),
     [messages, reactionsByMessage],
@@ -455,8 +497,25 @@ export function DMView() {
     scope: "conversation",
     scopeId: conversationId,
     meId: me.id,
+    contextName: conv ? peerName : undefined,
     send: (body) => reply.mutate({ body, replyToId: takeReply() }),
   });
+
+  // Opens CreateTaskDialog prefilled from one self-chat message. Posting the
+  // link back is a SEPARATE action (onCreated below, once the dialog's own
+  // explicit submit actually creates the task) — nothing here creates a
+  // task on its own.
+  const createTaskFrom = (messageId: string) => {
+    const message = messages.find((m) => m.id === messageId);
+    if (!message) return;
+    setTaskDraftFromMessage(message.body.length > 120 ? `${message.body.slice(0, 120)}…` : message.body);
+  };
+  const linkCreatedTask = (taskId: string) => {
+    api
+      .shareTaskToSelfChat(taskId, t("dmView.selfChat.taskCreatedBody"))
+      .then(() => qc.invalidateQueries({ queryKey: qk.messages(conversationId) }))
+      .catch(() => toast.error(t("dmView.selfChat.linkTaskFailed")));
+  };
 
   if (!conv)
     return (
@@ -493,6 +552,12 @@ export function DMView() {
       });
       return;
     }
+    // One call at a time, same guard GroupCallDialog applies — a second
+    // would leave the first running unattended.
+    if (session.call || startingCall) {
+      toast.error(t("dmView.startCall.alreadyInCall"));
+      return;
+    }
     // Not a refusal — they can still take it, and only they know whether they
     // should. Saying so first is the difference between an informed interruption
     // and a surprising one.
@@ -501,7 +566,22 @@ export function DMView() {
         description: t("dmView.startCall.onAnotherCall.description"),
       });
     }
-    call.invite(conv.peerId, peerName, media);
+    // Same path GroupCallDialog already uses for the multi-person case: the
+    // server creates (and, per its own ring-on-create behaviour, rings) the
+    // call, and the caller is taken straight into its room with the pre-join
+    // lobby skipped — CallRoom.tsx now does that for every ad-hoc call
+    // regardless of autoJoin, so this is no longer the special case it used
+    // to be when System 1 (lib/useCall) owned 1:1 ringing on its own.
+    setStartingCall(true);
+    api
+      .startDirectCall(conv.peerId, media)
+      .then((startedCall) => session.enter(startedCall, undefined, media === "video" ? "video" : "voice"))
+      .catch((e: unknown) =>
+        toast.error(t("dmView.startCall.failed"), {
+          description: e instanceof Error && e.message ? e.message : undefined,
+        }),
+      )
+      .finally(() => setStartingCall(false));
   };
   // A link and a diary entry are both asynchronous, so unlike ringing they do
   // not need the peer to be online right now.
@@ -532,11 +612,9 @@ export function DMView() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* relative z-50, matching TopNavbar's `glass relative z-50` — see
-          ChannelView's header for why: backdrop-blur makes this its own
-          stacking context, so a lower z-index here traps the options/call
-          menu below TopNavbar no matter what z-index the menu itself asks
-          for, regardless of the menu's own z-index. */}
+      {/* Keep the header above its scrollable conversation content. Dropdown
+          panels portal to document.body so this stacking context cannot trap
+          them. */}
       <header className="relative z-50 flex items-center justify-between border-b border-border/70 bg-surface/60 px-5 py-3 backdrop-blur">
         {/* min-w-0 + truncate: without them a long username pushes the call and
             block buttons off the right edge on a narrow window. */}
@@ -548,52 +626,68 @@ export function DMView() {
           >
             <ChevronLeft size={20} />
           </button>
-          <Avatar name={peerName} src={avatarUrlOf(conv.peerId)} status={peerStatus} />
+          {isSelf ? (
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg">
+              <StickyNote size={17} />
+            </span>
+          ) : (
+            <Avatar name={peerName} src={avatarUrlOf(conv.peerId)} status={peerStatus} />
+          )}
           <div className="min-w-0 leading-tight">
             <div className="truncate font-semibold text-fg">{peerName}</div>
-            <div
-              className={`text-xs ${
-                peerStatus === "busy"
-                  ? "text-warning"
+            {isSelf ? (
+              <div className="text-xs text-muted">{t("dmView.selfChat.subtitle")}</div>
+            ) : (
+              <div
+                className={`text-xs ${
+                  peerStatus === "busy"
+                    ? "text-warning"
+                    : peerStatus === "online"
+                      ? "text-success"
+                      : "text-muted"
+                }`}
+              >
+                {peerStatus === "busy"
+                  ? t("dmView.header.status.busy")
                   : peerStatus === "online"
-                    ? "text-success"
-                    : "text-muted"
-              }`}
-            >
-              {peerStatus === "busy"
-                ? t("dmView.header.status.busy")
-                : peerStatus === "online"
-                  ? t("dmView.header.status.online")
-                  : t("dmView.header.status.offline")}
-            </div>
+                    ? t("dmView.header.status.online")
+                    : t("dmView.header.status.offline")}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <CallMenu
-            onVoiceCall={() => startCall("audio")}
-            onVideoCall={() => startCall("video")}
-            onSendLink={sendCallLink}
-            onSchedule={scheduleCall}
-            busy={sendLink.isPending}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => block.mutate()}
-            disabled={block.isPending}
-            title={conv.blockedByMe ? t("dmView.header.unblockTitle") : t("dmView.header.blockTitle")}
-          >
-            <Ban size={15} /> {conv.blockedByMe ? t("dmView.header.unblockLabel") : t("dmView.header.blockLabel")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => ignore.mutate()}
-            disabled={ignore.isPending}
-            title={t("dmView.header.removeFromInboxes")}
-          >
-            <X size={15} /> {t("dmView.header.ignore")}
-          </Button>
+          {/* Calling, blocking and "remove from inboxes" all assume a second
+              person — none of them mean anything pointed at yourself. */}
+          {!isSelf && (
+            <>
+              <CallMenu
+                onVoiceCall={() => startCall("audio")}
+                onVideoCall={() => startCall("video")}
+                onSendLink={sendCallLink}
+                onSchedule={scheduleCall}
+                busy={sendLink.isPending}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => block.mutate()}
+                disabled={block.isPending}
+                title={conv.blockedByMe ? t("dmView.header.unblockTitle") : t("dmView.header.blockTitle")}
+              >
+                <Ban size={15} /> {conv.blockedByMe ? t("dmView.header.unblockLabel") : t("dmView.header.blockLabel")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => ignore.mutate()}
+                disabled={ignore.isPending}
+                title={t("dmView.header.removeFromInboxes")}
+              >
+                <X size={15} /> {t("dmView.header.ignore")}
+              </Button>
+            </>
+          )}
           <ConversationMenu
             scope="chat"
             onViewProfile={() => nav(`/app/members/${conv.peerId}`)}
@@ -630,6 +724,8 @@ export function DMView() {
         onLoadOlder={loadOlder}
         loadingOlder={loadingOlder}
         hasOlder={hasOlder}
+        focusMessageId={focusMessageId}
+        onFocusHandled={clearFocus}
         // flushStaged, not reply.mutate: Send must emit the attachment tray as
         // well as the text, and must tolerate an empty text (attachments only).
         // Sending drops out of search: a filtered thread would swallow the
@@ -645,6 +741,7 @@ export function DMView() {
           if (message) markUnread.mutate(Math.max(0, message.seq - 1));
         }}
         onDeleteForAll={(id) => removeForAll.mutate(id)}
+        onCreateTask={isSelf ? createTaskFrom : undefined}
         onReact={reactToggle}
         selectionMode={selection.active}
         selectedIds={selection.selected}
@@ -678,7 +775,7 @@ export function DMView() {
         onType={onType}
         peerTyping={peerTyping}
         peerName={peerName}
-        placeholder={t("dmView.composer.placeholder", { name: peerName })}
+        placeholder={isSelf ? t("dmView.selfChat.composerPlaceholder") : t("dmView.composer.placeholder", { name: peerName })}
         disabled={isBlocked}
         notice={
           conv.blockedByMe
@@ -705,6 +802,14 @@ export function DMView() {
         overlay={media.overlay}
       />
       <input {...media.fileInputProps} />
+      {isSelf && (
+        <CreateTaskDialog
+          open={taskDraftFromMessage !== null}
+          onClose={() => setTaskDraftFromMessage(null)}
+          prefillTaskTitle={taskDraftFromMessage ?? undefined}
+          onCreated={linkCreatedTask}
+        />
+      )}
       <ForwardToDialog
         open={!!forwardTo}
         onClose={() => setForwardTo(null)}
@@ -724,6 +829,7 @@ export function DMView() {
           scope="conversation"
           scopeId={conversationId}
           meId={me.id}
+          contextName={peerName}
         />
       )}
       {scheduleOpen && (

@@ -30,6 +30,14 @@
   --color-surface: #ffffff;
   --color-surface-2: #f4f4f5;
   --color-border: #e4e4e7;
+  /* Chat/channel message-bubble backgrounds: neutral and light/dark-only.
+     Deliberately NOT redeclared in any .bluePurple/.rose/.purple/.teal/.lime
+     block below, and never set by a Custom theme (customThemeTokens.ts only
+     touches the brand and accent tokens) — a selected accent colour or
+     gradient must never show up behind chat text, in any family. Only the
+     .dark override changes these, so every theme's bubbles look the same. */
+  --color-bubble-sent: #eef0f3;
+  --color-bubble-received: #ffffff;
   --color-muted: #6b7280;
   --color-fg: #111827;
   --color-accent: #2563eb;
@@ -40,9 +48,13 @@
   --color-accent-fg: #ffffff;
   --color-accent-soft: #eff6ff;
   --color-brand-from: #60a5fa;
-  --color-brand-mid: #60a5fa;
+  /* The gradient's middle stop (`via-brand-mid` beside from/to on every brand
+     surface). A preset has two stops, so its middle is their blend — in the same
+     colour space Tailwind interpolates in, so the three-stop gradient is
+     pixel-identical to the two-stop one. A Custom theme with three colours sets
+     its own. */
+  --color-brand-mid: color-mix(in oklab, var(--color-brand-from) 50%, var(--color-brand-to));
   --color-brand-to: #2563eb;
-  --color-brand-gradient: linear-gradient(135deg, #60a5fa, #2563eb);
   --color-success: oklch(0.7 0.15 158);
   --color-danger: oklch(0.62 0.21 25);
   --color-warning: oklch(0.8 0.15 80);
@@ -73,12 +85,45 @@
   --color-heat-4: oklch(0.63 0.19 285);
   --color-heat-5: oklch(0.52 0.22 285);
 
+  /* Workspace Overview status-identity colors — fixed across every theme
+     family (like success/danger/warning above), never rotated with the
+     selected accent: a task's flow-state must read the same regardless of
+     which theme the viewer picked. Only consumer is OVERVIEW_STATUS_COLORS
+     in WorkspaceOverviewParts.tsx (StatusDonut/StatusFlowChart); completed/
+     missed/ignored reuse --color-success/-danger/-muted above, so only the
+     two hues this app had no existing semantic token for are defined here.
+     Validated (lightness band, chroma floor, CVD separation, contrast)
+     against success/danger/muted with the dataviz skill's palette
+     validator — see WorkspaceOverviewParts.tsx for the categorical set. */
+  --color-status-acknowledged: oklch(0.55 0.2 295);
+  --color-status-sent: oklch(0.62 0.22 340);
+  /* "Left" needs its own identity distinct from "ignored" (--color-muted
+     gray) — same validation pass as acknowledged/sent above, hue chosen away
+     from every other status/chart/scatter hue in this file. */
+  --color-status-left: oklch(0.58 0.19 220);
+
+  /* Categorical colors for Workspace Analytics workload quadrants. These
+     semantic identities stay stable across theme families. */
+  --color-scatter-high-high: oklch(0.5 0.13 190);
+  --color-scatter-high-low: oklch(0.49 0.15 75);
+  --color-scatter-low-high: oklch(0.49 0.16 260);
+  --color-scatter-low-low: oklch(0.5 0.16 25);
+
   --shadow-soft: 0 1px 2px rgba(40, 30, 90, 0.04), 0 8px 24px rgba(40, 30, 90, 0.07);
   --shadow-card: 0 1px 3px rgba(40, 30, 90, 0.06), 0 16px 40px rgba(40, 30, 90, 0.1);
   --shadow-widget: 0 18px 50px rgba(20, 12, 60, 0.28);
 }
 
 :root {
+  /* Shared application layer scale. Anchored dropdowns/popovers are portalled
+     to document.body, so these values compare consistently across both shells
+     rather than being capped by a local stacking context. */
+  --z-dropdown: 300;
+  --z-modal: 400;
+  --z-popover: 410;
+  --z-tooltip: 420;
+  --z-notification: 500;
+
   /* Also shared across every light family, same reasoning as --color-bg
      above: a frosted panel should look like neutral frosted glass, not a
      tinted pane, regardless of which accent colour is selected. */
@@ -92,6 +137,9 @@
   --color-surface: #0f172a;
   --color-surface-2: #16213a;
   --color-border: #1e3a5f;
+  /* See the light block's --color-bubble-* comment above — same rule here. */
+  --color-bubble-sent: #3f3f46;
+  --color-bubble-received: #27272a;
   --color-muted: #94a3b8;
   --color-fg: #f8fafc;
   --color-accent: #3b82f6;
@@ -99,9 +147,7 @@
   --color-accent-fg: #000000;
   --color-accent-soft: #172554;
   --color-brand-from: #60a5fa;
-  --color-brand-mid: #60a5fa;
   --color-brand-to: #3b82f6;
-  --color-brand-gradient: linear-gradient(135deg, #60a5fa, #3b82f6);
   --color-success: oklch(0.75 0.15 158);
   --color-danger: oklch(0.68 0.2 25);
   --color-warning: oklch(0.82 0.15 80);
@@ -121,6 +167,17 @@
   --color-heat-4: oklch(0.62 0.19 288);
   --color-heat-5: oklch(0.74 0.19 288);
 
+  /* See the light block's comment above. Re-stepped for the dark surface,
+     same hues. */
+  --color-status-acknowledged: oklch(0.62 0.19 295);
+  --color-status-sent: oklch(0.6 0.2 340);
+  --color-status-left: oklch(0.68 0.16 220);
+
+  --color-scatter-high-high: oklch(0.78 0.13 190);
+  --color-scatter-high-low: oklch(0.82 0.14 78);
+  --color-scatter-low-high: oklch(0.76 0.14 260);
+  --color-scatter-low-low: oklch(0.73 0.16 25);
+
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 16px 40px rgba(0, 0, 0, 0.45);
   --shadow-widget: 0 18px 50px rgba(0, 0, 0, 0.6);
@@ -128,12 +185,6 @@
   --glass-bg: rgba(15, 23, 42, 0.55);
   --glass-border: rgba(59, 130, 246, 0.1);
   --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-}
-
-/* Custom themes keep the existing gradient utilities and replace their stops
-   with the builder's fixed top-left to bottom-right gradient. */
-.custom-theme .bg-gradient-to-br {
-  background: var(--color-brand-gradient) !important;
 }
 
 /* ── Named colour themes ──────────────────────────────────────────────────
@@ -444,62 +495,24 @@
   --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
 }
 
-/* ── Meeting screen theme ─────────────────────────────────────────────────
-   The call surface (CallRoom) always renders dark, regardless of the
-   workspace's own light/dark/family choice — video is easier to read against
-   a dark ground, and a meeting in progress shouldn't flip between light and
-   dark as someone's theme setting changes underneath it. Scoped as a class
-   (not tied to `.dark`) so it overrides the CSS custom properties for its
-   subtree no matter what theme classes are on <html>.
-
-   Cyan/magenta neon-on-deep-space palette — a deliberate one-off, not derived
-   from any selectable family: this surface's whole point is to look like
-   nothing else in the app. `--color-accent-2` (magenta) is NOT one of
-   the base tokens in the root `@theme` block above, so it has no generated
-   `bg-accent-2`/`text-accent-2` utility — reference it with Tailwind's
-   arbitrary-value syntax instead, e.g. `text-[var(--color-accent-2)]` or
-   `shadow-[0_0_20px_-4px_var(--color-accent-2)]`, same as `--glass-*` below. */
-.meeting-theme {
-  --color-bg: #05060f;
-  --color-surface: #0b0f24;
-  --color-surface-2: #121736;
-  --color-border: #262c55;
-  --color-muted: #8b93c9;
-  --color-fg: #eef1ff;
-  --color-accent: #22d3ee;
-  --color-accent-strong: #67e8f9;
-  --color-accent-fg: #04141a;
-  --color-accent-soft: #123138;
-  --color-accent-2: #e879f9;
-  --color-accent-2-soft: #33163f;
-  --color-brand-from: #22d3ee;
-  --color-brand-to: #e879f9;
-  --color-success: #39ff8f;
-  --color-danger: #ff3b5c;
-  --color-warning: #ffb020;
-  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 16px 40px rgba(0, 0, 0, 0.45);
-  --shadow-widget: 0 18px 50px rgba(0, 0, 0, 0.6);
-  /* So `.glass` (used for the sidebar/video/participants/chat panels) reads
-     the same dark, cyan-tinted frost regardless of the workspace theme too —
-     otherwise it would pick up whatever `--glass-*` the ambient light/dark
-     theme left behind. */
-  --glass-bg: rgba(11, 15, 36, 0.55);
-  --glass-border: rgba(34, 211, 238, 0.16);
-  --glass-shadow: 0 0 30px rgba(34, 211, 238, 0.08), 0 20px 45px rgba(0, 0, 0, 0.55);
-  color-scheme: dark;
-}
-
+/* ── Meeting screen surface ───────────────────────────────────────────────
+   Call/meeting screens used to force a fixed cyan/magenta "meeting theme"
+   here, overriding every colour token regardless of the workspace's actual
+   light/dark/family/custom theme choice. Removed: these screens now render
+   with the same ambient tokens (the --color-* and --glass-* custom
+   properties, etc.) as the rest of the app, including `.glass` panels, so a
+   theme change is reflected on a call exactly like everywhere else — see
+   CallRoom.tsx/CallWindow.tsx/JoinCallView.tsx/CallRoomLazy.tsx, which no
+   longer apply a `meeting-theme` class. */
 .meeting-surface {
   min-height: 100vh;
   min-height: 100dvh;
 }
 
-/* The redesign's deep-space backdrop: a near-black gradient with faint,
-   slow-drifting cyan and magenta nebulae. Reuses `.brand-mesh`'s own
-   `bw-float-a`/`bw-float-b` keyframes rather than defining new ones — same
-   drifting-orb technique, just this surface's two accent colours instead of
-   the brand gradient's white highlights.
+/* The call surface's backdrop: a faint, slow-drifting brand-coloured mesh —
+   same drifting-orb technique as `.brand-mesh` (reuses its `bw-float-a`/
+   `bw-float-b` keyframes), recoloured with the SAME brand tokens so it
+   follows whichever family/custom theme is active instead of a fixed palette.
 
    No `position` here, deliberately. This rule is unlayered, so it beats every
    Tailwind utility (they live in `@layer utilities`) whatever the specificity —
@@ -520,9 +533,9 @@
   overflow: hidden;
   overflow: clip;
   background:
-    radial-gradient(ellipse 60% 50% at 15% 20%, rgba(34, 211, 238, 0.1), transparent 65%),
-    radial-gradient(ellipse 55% 45% at 85% 80%, rgba(232, 121, 249, 0.1), transparent 65%),
-    linear-gradient(160deg, #05060f 0%, #0b0f24 55%, #05060f 100%);
+    radial-gradient(ellipse 60% 50% at 15% 20%, color-mix(in oklab, var(--color-brand-from) 14%, transparent), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 85% 80%, color-mix(in oklab, var(--color-brand-to) 14%, transparent), transparent 65%),
+    var(--color-bg);
 }
 .meeting-mesh::before,
 .meeting-mesh::after {
@@ -531,7 +544,7 @@
   border-radius: 9999px;
   filter: blur(90px);
   z-index: -1;
-  opacity: 0.55;
+  opacity: 0.4;
   will-change: transform;
 }
 .meeting-mesh::before {
@@ -539,7 +552,7 @@
   height: 34rem;
   top: -8rem;
   left: -6rem;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.35), transparent 70%);
+  background: radial-gradient(circle, var(--color-brand-from), transparent 70%);
   animation: bw-float-a 22s ease-in-out infinite;
 }
 .meeting-mesh::after {
@@ -547,7 +560,7 @@
   height: 36rem;
   bottom: -10rem;
   right: -8rem;
-  background: radial-gradient(circle, rgba(232, 121, 249, 0.3), transparent 70%);
+  background: radial-gradient(circle, var(--color-brand-to), transparent 70%);
   animation: bw-float-b 27s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {

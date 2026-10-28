@@ -52,6 +52,8 @@ export function RuntimeProvider({
       notificationBase: config.notificationBase,
       graphBase: config.graphBase,
       stickyBase: config.stickyBase,
+      integrationsBase: config.integrationsBase,
+      billingBase: config.billingBase,
       presenceBase,
       getToken,
       // Auto-recover from an expired access token: refresh (single-flight,
@@ -116,6 +118,14 @@ export function useRuntime(): Runtime {
   const r = useContext(RuntimeCtx);
   if (!r) throw new Error("useRuntime outside RuntimeProvider");
   return r;
+}
+
+/** Non-throwing variant for components that may render outside a
+ *  RuntimeProvider — e.g. the Electron floating note window, which has no
+ *  API client of its own and instead falls back to an IPC bridge (see
+ *  useTaskComments.ts). */
+export function useRuntimeOptional(): Runtime | null {
+  return useContext(RuntimeCtx);
 }
 
 /**

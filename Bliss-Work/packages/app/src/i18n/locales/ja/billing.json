@@ -1,0 +1,132 @@
+{
+  "org": {
+    "header": {
+      "title": "クレジットと請求",
+      "subtitle": "組織のクレジット残高、月額コスト、取引履歴です。"
+    },
+    "adminsOnly": {
+      "title": "管理者専用",
+      "hint": "請求情報は組織管理者のみ閲覧できます。"
+    },
+    "unavailable": {
+      "title": "請求情報は利用できません",
+      "hint": "この環境では請求機能が設定されていません。"
+    },
+    "freemium": {
+      "title": "フリーミアムモデル",
+      "hint": "BlissWork は現在フリーミアムモデルで運営されています。このバージョンでは請求および有料プランはご利用いただけません。"
+    },
+    "states": {
+      "loading": "請求情報を読み込み中…",
+      "error": "請求情報を読み込めませんでした。"
+    },
+    "balance": {
+      "label": "現在の残高",
+      "credits_other": "{{count}}クレジット"
+    },
+    "insufficientBanner": {
+      "title": "残高不足",
+      "description": "組織のクレジットがなくなりました。利用停止を避けるためクレジットを追加してください。"
+    },
+    "monthlyCost": {
+      "title": "メンバーごとの月額コスト",
+      "admin": "管理者",
+      "member": "メンバー",
+      "creditsPerMonth_other": "{{count}}クレジット/月"
+    },
+    "packages": {
+      "title": "クレジットパッケージ",
+      "empty": "利用可能なパッケージはまだありません。",
+      "creditsLabel_other": "{{count}}クレジット"
+    },
+    "ledger": {
+      "title": "取引履歴",
+      "empty": "取引はまだありません。",
+      "reasons": {
+        "monthly_grant": "月次クレジット付与",
+        "renewal_debit": "月次更新請求",
+        "manual_adjustment": "手動調整",
+        "credit_purchase": "Credit purchase"
+      }
+    },
+    "purchase": {
+      "title": "Buy credits",
+      "creditsLabel": "Credits",
+      "minHint": "Your organization's first purchase must be at least {{count}} credits.",
+      "getQuote": "Get quote",
+      "quoteLoading": "Calculating…",
+      "quoteError": "Couldn't calculate a quote — please try again.",
+      "quote": {
+        "usdValue": "USD value",
+        "inrValue": "INR (incl. any applicable uplift)",
+        "gst": "GST (18%)",
+        "total": "Total payable",
+        "displayEquivalent": "≈ {{amount}} {{currency}} (reference only — you're charged in INR)",
+        "gatewayNote": "Razorpay's checkout page will show any additional gateway/network charges before you pay.",
+        "tocNote": "By continuing you agree to our Terms & Conditions, which disclose the uplift applied to INR pricing."
+      },
+      "buyNow": "Buy now",
+      "gatewayDisabled": "Online payments aren't enabled for this deployment yet. Contact support to complete a purchase.",
+      "initiateFailed": "Couldn't start the purchase — please try again.",
+      "status": {
+        "pending": "Payment pending — complete checkout to add credits.",
+        "completed": "Purchase complete — credits added to your balance.",
+        "failed": "Payment failed. No credits were charged.",
+        "expired": "Checkout expired. No credits were charged.",
+        "refunded": "Purchase refunded."
+      },
+      "refreshBalance": "Refresh balance",
+      "checkoutName": "Credits",
+      "checkoutLoadFailed": "Couldn't load the checkout page — please try again.",
+      "checkoutDismissed": "Checkout was closed before completing payment.",
+      "retry": "Retry payment",
+      "retryNotYetAvailable": "Retry isn't available yet — please wait a moment and try again."
+    }
+  },
+  "operator": {
+    "header": {
+      "title": "プラットフォーム料金",
+      "subtitle": "グローバル料金とクレジットパッケージカタログ（プラットフォーム運営者専用）。"
+    },
+    "forbiddenBanner": {
+      "title": "プラットフォーム運営者権限が必要です",
+      "description": "このアカウントはプラットフォーム運営者ではないため、ここでの変更はサーバーに拒否されます。"
+    },
+    "states": {
+      "loading": "料金を読み込み中…",
+      "error": "料金を読み込めませんでした。"
+    },
+    "pricing": {
+      "title": "グローバル料金",
+      "keys": {
+        "admin_monthly_credits": "管理者の月次クレジット",
+        "member_monthly_credits": "メンバーの月次クレジット",
+        "admin_reference_price_cents": "管理者の定価（セント）",
+        "member_reference_price_cents": "メンバーの定価（セント）",
+        "admin_current_price_cents": "管理者の現在価格（セント）",
+        "member_current_price_cents": "メンバーの現在価格（セント）"
+      },
+      "save": "保存",
+      "saved": "料金を更新しました。",
+      "saveFailedForbidden": "料金を変更できるのはプラットフォーム運営者のみです。",
+      "saveFailed": "この料金変更を保存できませんでした。"
+    },
+    "packages": {
+      "title": "クレジットパッケージ",
+      "empty": "パッケージはまだありません。",
+      "name": "名前",
+      "credits": "クレジット",
+      "price": "価格（セント）",
+      "active": "有効",
+      "inactive": "無効",
+      "create": "パッケージを追加",
+      "createFailed": "パッケージを作成できませんでした。",
+      "createFailedForbidden": "パッケージを作成できるのはプラットフォーム運営者のみです。",
+      "updateFailed": "パッケージを更新できませんでした。",
+      "updateFailedForbidden": "パッケージを編集できるのはプラットフォーム運営者のみです。",
+      "deactivate": "無効化",
+      "activate": "有効化",
+      "save": "保存"
+    }
+  }
+}

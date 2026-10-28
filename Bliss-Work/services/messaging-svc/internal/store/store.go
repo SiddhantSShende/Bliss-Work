@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +22,20 @@ import (
 
 // ErrForbidden indicates the caller is not permitted to act on the resource.
 var ErrForbidden = errors.New("forbidden")
+
+func migrationAlreadyApplied(name, checksum string, applied map[string]string) (bool, error) {
+	previous, exists := applied[name]
+	if !exists {
+		return false, nil
+	}
+	if previous != checksum {
+		return false, fmt.Errorf(
+			"migration %s checksum changed after it was applied; add a new numbered migration",
+			name,
+		)
+	}
+	return true, nil
+}
 
 // Store wraps the pgx connection pool and the at-rest column Cryptor.
 type Store struct {
@@ -292,21 +305,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		sum := fmt.Sprintf("%x", sha256.Sum256(sqlBytes))
 
-		if prev, seen := applied[name]; seen && prev == sum {
-			continue
+		alreadyApplied, err := migrationAlreadyApplied(name, sum, applied)
+		if err != nil {
+			return err
 		}
-		// An edited migration re-runs, which is exactly what happened before
-		// this ledger existed, so the behaviour is unchanged and the files are
-		// all idempotent. What is new is that it is no longer SILENT: editing
-		// an applied migration is nearly always a mistake (the change does not
-		// reach databases that already ran it), and this is the only place it
-		// can be noticed.
-		if prev, seen := applied[name]; seen && prev != sum {
-			slog.Warn("migration file changed after it was applied; re-running it",
-				"file", name,
-				"detail", "databases that already applied the old version will not "+
-					"receive the difference unless the statements are idempotent — "+
-					"prefer a new migration file")
+		if alreadyApplied {
+			continue
 		}
 
 		if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
@@ -612,6 +616,12 @@ const (
 	MessageKindChannelRenamed       = "channel_renamed"
 	MessageKindChannelCreated       = "channel_created"
 	MessageKindChannelMemberAdded   = "channel_member_added"
+	// MessageKindChannelMemberRemoved / MessageKindChannelMemberLeft are written
+	// in the same transaction as the membership change they describe: "<actor>
+	// removed <member> from the channel" (kick, block) and "<member> left the
+	// channel". Server only, like every kind above.
+	MessageKindChannelMemberRemoved = "channel_member_removed"
+	MessageKindChannelMemberLeft    = "channel_member_left"
 	// MessageKindChannelForwardNotice is posted into a LOCKED channel when a
 	// message that originated there is forwarded (see forward_notice.go). Server
 	// only: the body names the forwarder, so it stays out of ValidMessageKind for
@@ -634,7 +644,7 @@ var clientMessageKinds = []string{
 }
 
 // IsServerAuthoredKind reports whether a stored message's kind is one only the
-// server writes: channel_created / channel_renamed / channel_member_added,
+// server writes: channel_created / channel_renamed / channel_member_added / _removed / _left,
 // channel_forward_notice, forward_external, and any kind added later that has
 // not been put on the client list. It is the complement of ValidMessageKind
 // rather than a second list, so a new server-only kind is protected by default.
@@ -732,6 +742,10 @@ type MessageDTO struct {
 	// hardcoded prose, so a future destination is a new value here, not a new
 	// string baked into the server. See migrations/0032_forward_platform.sql.
 	ForwardPlatform string `json:"forwardPlatform,omitempty"`
+	// TaskID is set when this message was sent through a task's "Chat" entry
+	// point (see SendTaskDiscussionMessage / task_discussions.go). Mirrors
+	// ChannelMessageDTO.TaskID; omitted for an ordinary message.
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // ChannelDTO mirrors the canonical ChannelDTO contract.
@@ -797,6 +811,10 @@ type ChannelMessageDTO struct {
 	Pinned bool `json:"pinned,omitempty"`
 	// ReplyToID is the message this one quotes, if any. Mirrors MessageDTO.ReplyToID.
 	ReplyToID string `json:"replyToId,omitempty"`
+	// TaskID is set when this message was sent through a task's "Chat" entry
+	// point (see SendChannelTaskMessage / task_discussions.go). Mirrors
+	// MessageDTO.TaskID; omitted for an ordinary channel message.
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // ChannelSendResult is returned to the API after a channel message send.

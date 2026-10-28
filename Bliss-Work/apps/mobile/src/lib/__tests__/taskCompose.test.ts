@@ -111,9 +111,9 @@ describe('validateTask', () => {
 });
 
 describe('buildTaskRequest', () => {
-  it('Now, one person: exactly what the older create call sent, plus allocation', () => {
+  it('Now, one person: the older create body plus allocation and the task own title', () => {
     const body = buildTaskRequest(draft({ description: '  details ' }));
-    expect(body).toEqual({ title: 'Ship it', description: 'details', allocation: 'NOW', assigneeIds: [PIYUSH] });
+    expect(body).toEqual({ taskTitle: 'Ship it', title: 'Ship it', description: 'details', allocation: 'NOW', assigneeIds: [PIYUSH] });
   });
   it('sends the REAL current user id when assigned to yourself — never a label', () => {
     const body = buildTaskRequest(draft({ peopleIds: [ME, PIYUSH] }));

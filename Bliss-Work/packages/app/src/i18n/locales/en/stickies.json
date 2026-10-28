@@ -4,6 +4,7 @@
     "assigned": "Assigned",
     "deadline": "Deadline",
     "missedOn": "Missed",
+    "deadlineProgress": "{{pct}}% of the time to the deadline has passed",
     "collapseToPill": "Collapse to a pill",
     "unpinNoteTitle": "Unpin (the task stays)",
     "unpin": "Unpin",
@@ -12,6 +13,8 @@
     "ignore": "Ignore",
     "complete": "Complete",
     "leave": "Leave",
+    "chat": "Chat",
+    "openTask": "Open task",
     "untitledTask": "Untitled task",
     "expand": "Expand",
     "expandLabel": "Expand sticky note",
@@ -23,7 +26,8 @@
     "acknowledgeTitle": "Acknowledge — keep this note on screen until you complete it",
     "unpinFromDesktopTitle": "Unpin from the desktop — the task stays in your Tasks list",
     "navPrevious": "Previous pinned task",
-    "navNext": "Next pinned task"
+    "navNext": "Next pinned task",
+    "comments": "Comments"
   },
   "overlay": {
     "ariaLabel": "Floating sticky notes"
@@ -35,6 +39,65 @@
     "noteUnpinned": "Note unpinned",
     "noteUnpinnedDescription": "It's still in your Tasks list — complete it from there.",
     "unpinFailed": "Couldn't unpin the note",
-    "desktopFull": "Couldn't pin this task to the desktop."
+    "desktopFull": "Couldn't pin this task to the desktop.",
+    "chatOpenFailed": "Couldn't open that chat. Please try again."
+  },
+  "window": {
+    "loading": "Loading…",
+    "expand": "Expand",
+    "previousTask": "Previous pinned task",
+    "nextTask": "Next pinned task",
+    "chat": {
+      "loadingThread": "Loading thread…",
+      "pinnedChat": "Pinned chat",
+      "unpin": "Unpin",
+      "unpinTitle": "Unpin from desktop",
+      "noMessages": "No recent messages yet.",
+      "replyPlaceholder": "Reply…",
+      "send": "Send"
+    },
+    "invite": {
+      "meetingFallback": "Meeting",
+      "hostedBy": "Hosted by {{name}}",
+      "video": "Video",
+      "videoTitle": "Join with camera on",
+      "voice": "Voice",
+      "voiceTitle": "Join with voice only",
+      "leave": "Leave",
+      "dismiss": "Dismiss",
+      "decline": "Decline",
+      "accept": "Accept"
+    },
+    "titles": {
+      "task": "Task",
+      "chat": "Chat",
+      "invite": "Meeting invite",
+      "call": "Incoming call"
+    }
+  },
+  "comments": {
+    "title": "Comments",
+    "empty": "No comments yet.",
+    "loading": "Loading comments…",
+    "loadError": "Couldn't load comments.",
+    "unavailable": "Comments aren't available in this window. Open the task from the main window to see and add comments.",
+    "retry": "Retry",
+    "loadMore": "Load more",
+    "loadingMore": "Loading more…",
+    "placeholder": "Write a comment…",
+    "post": "Post",
+    "posting": "Posting…",
+    "postError": "Couldn't post your comment.",
+    "blank": "Comments can't be empty.",
+    "reply": "Reply",
+    "replyPlaceholder": "Write a reply…",
+    "cancelReply": "Cancel",
+    "loadReplies": "Load replies",
+    "loadMoreReplies": "Load more replies",
+    "repliesLoading": "Loading replies…",
+    "repliesError": "Couldn't load replies.",
+    "replyCount_one": "{{count}} reply",
+    "replyCount_other": "{{count}} replies",
+    "you": "You"
   }
 }

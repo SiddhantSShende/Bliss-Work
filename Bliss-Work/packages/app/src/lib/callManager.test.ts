@@ -223,6 +223,60 @@ describe("callee video transceiver reassociation (the recvonly bug)", () => {
   });
 });
 
+describe("caller sees its own preview before the callee answers", () => {
+  it("prepareCaller() acquires the camera/mic immediately, before any offer is sent", async () => {
+    const sendFrame = vi.fn();
+    const session = new CallSession({
+      callId: "call-1",
+      peerId: "peer-1",
+      media: "video",
+      iceConfig: {},
+      sendFrame,
+      onRemoteStream: vi.fn(),
+      onConnected: vi.fn(),
+      onClosed: vi.fn(),
+    });
+
+    await session.prepareCaller();
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(session.localStream?.getVideoTracks()).toHaveLength(1);
+    // No signaling yet — invite() only rings; the offer goes out later, once
+    // the callee actually accepts.
+    expect(sendFrame).not.toHaveBeenCalled();
+  });
+
+  it("startCaller() reuses the stream prepareCaller() already acquired instead of re-prompting for the camera", async () => {
+    const session = makeSession("video");
+    await session.prepareCaller();
+    const stream = session.localStream;
+
+    await session.startCaller();
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1); // still just the one call
+    expect(session.localStream).toBe(stream); // same stream, not a fresh capture
+    expect(pc.signalingState).toBe("have-local-offer");
+  });
+
+  it("closing the session while prepareCaller()'s permission prompt is still pending stops the camera the moment it resolves", async () => {
+    let resolveGum!: (v: unknown) => void;
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => (resolveGum = resolve)));
+    const session = makeSession("video");
+    const pending = session.prepareCaller();
+
+    session.close(); // the caller cancels before the browser's prompt resolves
+
+    const audio = { kind: "audio", stop: vi.fn(), enabled: true, id: "audio-track" };
+    const video = { kind: "video", stop: vi.fn(), enabled: true, id: "camera-track" };
+    resolveGum({ getTracks: () => [audio, video], getAudioTracks: () => [audio], getVideoTracks: () => [video] });
+    await pending;
+
+    expect(audio.stop).toHaveBeenCalledTimes(1);
+    expect(video.stop).toHaveBeenCalledTimes(1);
+    expect(session.localStream).toBeUndefined();
+  });
+});
+
 describe("microphone capture", () => {
   it("asks for the shared audio-processing constraints, not a bare `audio: true`", async () => {
     await makeSession("audio").prepareCallee();
@@ -255,3 +309,80 @@ describe("microphone capture", () => {
     debug.mockRestore();
   });
 });
+
+describe("camera off releases the capture device", () => {
+  /** A stream whose track list really changes, unlike the static one above. */
+  function mutableStream(tracks: Array<{ kind: string; stop: ReturnType<typeof vi.fn>; enabled: boolean; id: string }>) {
+    return {
+      getTracks: () => tracks,
+      getAudioTracks: () => tracks.filter((t) => t.kind === "audio"),
+      getVideoTracks: () => tracks.filter((t) => t.kind === "video"),
+      addTrack: (t: (typeof tracks)[number]) => void tracks.push(t),
+      removeTrack: (t: (typeof tracks)[number]) => void tracks.splice(tracks.indexOf(t), 1),
+    };
+  }
+  const cam = (id: string) => ({ kind: "video", stop: vi.fn(), enabled: true, id });
+
+  async function videoCall() {
+    const initial = cam("cam-1");
+    const audio = { kind: "audio", stop: vi.fn(), enabled: true, id: "audio-track" };
+    const local = mutableStream([audio, initial]);
+    getUserMedia.mockImplementationOnce(async () => local);
+    const session = makeSession("video");
+    await session.prepareCallee();
+    const videoTx = pc.transceivers.find((t) => (t.sender.track as { kind?: string } | null)?.kind === "video")!;
+    return { session, local, initial, videoTx };
+  }
+
+  it("stops the track, takes it out of the stream and unpublishes it", async () => {
+    const { session, local, initial, videoTx } = await videoCall();
+
+    expect(await session.setCam(false)).toBe(false);
+
+    expect(initial.stop).toHaveBeenCalledTimes(1);
+    expect(local.getVideoTracks()).toHaveLength(0);
+    expect(videoTx.sender.replaceTrack).toHaveBeenLastCalledWith(null);
+    // The mic is untouched.
+    expect(local.getAudioTracks()).toHaveLength(1);
+  });
+
+  it("captures a fresh camera when it is turned back on", async () => {
+    const { session, local, videoTx } = await videoCall();
+    await session.setCam(false);
+    const second = cam("cam-2");
+    getUserMedia.mockImplementationOnce(async () => mutableStream([second]));
+
+    expect(await session.setCam(true)).toBe(true);
+
+    expect(getUserMedia).toHaveBeenLastCalledWith({ video: true });
+    expect(local.getVideoTracks()).toEqual([second]);
+    expect(videoTx.sender.replaceTrack).toHaveBeenLastCalledWith(second);
+    expect(second.stop).not.toHaveBeenCalled();
+  });
+
+  it("keeps the screen share on the sender while the camera is switched off mid-share", async () => {
+    const { session, initial, videoTx } = await videoCall();
+    const screenTrack = { kind: "video", stop: vi.fn(), id: "screen", addEventListener: vi.fn(), getSettings: () => ({}) };
+    const getDisplayMedia = vi.fn(async () => ({
+      getTracks: () => [screenTrack],
+      getVideoTracks: () => [screenTrack],
+    }));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia, getDisplayMedia } });
+    await session.startShare();
+    videoTx.sender.replaceTrack.mockClear();
+
+    await session.setCam(false);
+    expect(initial.stop).toHaveBeenCalledTimes(1);
+    expect(videoTx.sender.replaceTrack).not.toHaveBeenCalled(); // the share still owns the sender
+
+    await session.stopShare();
+    expect(videoTx.sender.replaceTrack).toHaveBeenLastCalledWith(null); // camera stays off afterwards
+  });
+
+  it("still stops everything when the call ends", async () => {
+    const { session, initial } = await videoCall();
+    session.close();
+    expect(initial.stop).toHaveBeenCalled();
+  });
+});
+

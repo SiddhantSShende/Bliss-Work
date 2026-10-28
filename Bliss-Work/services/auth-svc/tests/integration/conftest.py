@@ -13,6 +13,8 @@ import os
 import pathlib
 
 import asyncpg
+import httpx
+import pytest
 import pytest_asyncio
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -137,3 +139,194 @@ async def sa_engine(pg_dsn: str):
         yield engine
     finally:
         await engine.dispose()
+
+
+# ── Admin API fixtures (tests/integration/test_admin_*.py) ──────────────────
+#
+# Three layers, matching what each admin test actually needs:
+#
+#   * `admin_client` / `super_admin_token` / `org_admin_token` — the real ASGI
+#     app over an in-process transport, with JWKS verification stubbed (same
+#     pattern as `test_super_admin_login.py`'s `_stub_jwks_fetch`/`_client`).
+#     No database is touched: every 401/403/405 case is rejected before a
+#     handler ever opens a connection.
+#
+#   * `authdb_dsn` / `authdb_engine` — an EPHEMERAL, throwaway Postgres
+#     (testcontainers, never the shared dev database) migrated with
+#     auth-svc's own migrations, for the few tests that need a real
+#     `admin_alerts`/`admin_exemptions`/`users`/`orgs` schema to exercise
+#     real query logic end to end.
+#
+#   * `force_telemetry_billing_unavailable` — deterministically marks those
+#     two sources unavailable so an `authdb_engine` test never depends on, or
+#     risks reading, the dev stack's real telemetrydb/billingdb.
+
+
+def admin_client() -> httpx.AsyncClient:
+    from app.main import app
+
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+def _ensure_test_signing_key(monkeypatch) -> None:
+    """The real deployment reads JWT_PRIVATE_KEY_PATH from a key mounted into
+    the container (/keys/ed25519_private.pem) — absent on a bare host. Since
+    `keys._load_private_key` is process-wide `lru_cache`d with no args, this
+    generates one throwaway Ed25519 key, writes it once to a session-scoped
+    temp file, and points `settings` at it — safe because this key never
+    signs anything outside this test process."""
+    from app.config import settings
+    from app.security import keys as keys_module
+
+    if getattr(_ensure_test_signing_key, "_path", None) is None:
+        import tempfile
+
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        key = Ed25519PrivateKey.generate()
+        pem = key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        fd, path = tempfile.mkstemp(suffix="_test_ed25519_private.pem")
+        with open(fd, "wb") as f:
+            f.write(pem)
+        _ensure_test_signing_key._path = path
+
+    monkeypatch.setattr(settings, "jwt_private_key_path", _ensure_test_signing_key._path)
+    keys_module._load_private_key.cache_clear()
+    keys_module._private_pem.cache_clear()
+
+
+def _stub_admin_jwks_fetch(monkeypatch) -> None:
+    from app.config import settings
+    from app.security import auth_dep, keys
+
+    _ensure_test_signing_key(monkeypatch)
+    public_key = keys._public_key()
+
+    async def _fake_get_key(kid: str):
+        return public_key if kid == settings.jwt_kid else None
+
+    monkeypatch.setattr(auth_dep._jwks_cache, "get_key", _fake_get_key)
+
+
+def _mint_admin_token(roles: list[str]) -> str:
+    from app.security.keys import mint_access_token
+
+    token, _ttl = mint_access_token(
+        user_id="test-user",
+        org_id="00000000-0000-0000-0000-000000000000",
+        roles=roles,
+        username="Test Principal",
+        ttl_seconds=3600,
+    )
+    return token
+
+
+@pytest.fixture
+def super_admin_token(monkeypatch) -> str:
+    _stub_admin_jwks_fetch(monkeypatch)
+    return _mint_admin_token(["super_admin"])
+
+
+@pytest.fixture
+def org_admin_token(monkeypatch) -> str:
+    """A validly-signed, but non-super-admin, JWT — the 403 case. Real
+    signature, only the role claim differs, so this exercises
+    `require_super_admin`'s role check rather than token verification."""
+    _stub_admin_jwks_fetch(monkeypatch)
+    return _mint_admin_token(["org_admin"])
+
+
+def admin_auth_header(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest_asyncio.fixture
+async def authdb_dsn():
+    """A throwaway, migrated Postgres for authdb — never the shared dev DB.
+    Mirrors `pg_dsn` above but only needs auth-svc's own migrations, not the
+    RLS-table teardown that fixture does for org-scoped tests."""
+    dsn = os.environ.get("ADMIN_TEST_DATABASE_URL")
+    container = None
+    if not dsn:
+        from testcontainers.postgres import PostgresContainer
+
+        container = PostgresContainer("postgres:17-alpine")
+        container.start()
+        dsn = (
+            f"postgresql://{container.username}:{container.password}"
+            f"@{container.get_container_host_ip()}:{container.get_exposed_port(5432)}/{container.dbname}"
+        )
+
+    conn = await asyncpg.connect(dsn)
+    try:
+        for sql_file in sorted(MIGRATIONS.glob("*.sql")):
+            await conn.execute(sql_file.read_text())
+    finally:
+        await conn.close()
+    yield dsn
+    if container is not None:
+        container.stop()
+
+
+@pytest_asyncio.fixture
+async def authdb_engine(authdb_dsn: str):
+    sa_dsn = authdb_dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
+    engine = create_async_engine(sa_dsn)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def telemetrydb_engine():
+    """A throwaway, migrated Postgres shaped like telemetry-svc's telemetrydb
+    (user_sessions/activity_daily) — never the dev stack's real telemetrydb.
+    Used only to exercise app/admin/telemetry.py's query functions directly
+    against real tables; the admin HTTP routes keep using
+    `force_telemetry_billing_unavailable` so routing-level tests never need
+    a second real database."""
+    from testcontainers.postgres import PostgresContainer
+
+    telemetry_migrations = (
+        pathlib.Path(__file__).resolve().parents[3] / "telemetry-svc" / "migrations"
+    )
+    container = PostgresContainer("postgres:17-alpine")
+    container.start()
+    dsn = (
+        f"postgresql://{container.username}:{container.password}"
+        f"@{container.get_container_host_ip()}:{container.get_exposed_port(5432)}/{container.dbname}"
+    )
+    conn = await asyncpg.connect(dsn)
+    try:
+        for sql_file in sorted(telemetry_migrations.glob("*.sql")):
+            await conn.execute(sql_file.read_text())
+    finally:
+        await conn.close()
+
+    sa_dsn = dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
+    engine = create_async_engine(sa_dsn)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+        container.stop()
+
+
+@pytest.fixture
+def force_telemetry_billing_unavailable(monkeypatch):
+    from app.admin import db as admin_db
+    from app.admin import routes as admin_routes
+
+    async def _fake_source_status(kind, *, force: bool = False):
+        return admin_db.SourceStatus(False, f"{kind}db", f"{kind}db is not configured for this test", 0.0)
+
+    monkeypatch.setattr(admin_db, "source_status", _fake_source_status)
+    # routes.py imported `source_status` by name at module load time, so the
+    # binding in its own namespace needs patching too.
+    monkeypatch.setattr(admin_routes, "source_status", _fake_source_status)

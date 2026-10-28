@@ -2,7 +2,11 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
-import type { ApiClient } from "@taskboard/shared";
+import {
+  MAX_GRAPHQL_USER_LOOKUP_RESPONSE_BYTES,
+  MAX_GRAPHQL_USER_LOOKUP_ROWS,
+  type ApiClient,
+} from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { qk } from "./queryKeys";
 import i18n from "../i18n";
@@ -31,7 +35,14 @@ export function usersByIdsQuery(api: ApiClient, ids: readonly string[]) {
   const key = [...new Set(ids.filter(Boolean))].sort();
   return {
     queryKey: qk.usersByIds(key),
-    queryFn: () => api.graphql("UsersByIds", { ids: key }, UsersByIdsData).then((d) => d.users),
+    queryFn: () =>
+      api
+        .graphql("UsersByIds", { ids: key }, UsersByIdsData, {
+          maxBytes: MAX_GRAPHQL_USER_LOOKUP_RESPONSE_BYTES,
+          arrayPath: ["users"],
+          maxArrayLength: MAX_GRAPHQL_USER_LOOKUP_ROWS,
+        })
+        .then((d) => d.users),
   };
 }
 

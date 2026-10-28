@@ -1,0 +1,618 @@
+{
+  "liveEvents": {
+    "newTask": "नया टास्क: {{title}}",
+    "newTaskFrom": "{{sender}} की ओर से",
+    "taskLeftBy": "{{assignee}} ने टास्क छोड़ दिया",
+    "taskIgnoredBy": "{{assignee}} ने टास्क अनदेखा किया",
+    "taskReviewed": "{{reviewer}} ने आपके टास्क की समीक्षा की",
+    "taskAcknowledgedBy": "{{assignee}} ने टास्क स्वीकार किया",
+    "taskCompletedBy": "{{assignee}} ने टास्क पूरा किया",
+    "taskMissedBy": "{{assignee}} से टास्क छूट गया",
+    "taskMissed": "किसी टास्क की समय-सीमा निकल गई। वह छूटे हुए में चला गया।",
+    "taskWithdrawn": "टास्क का आवंटन वापस लिया गया"
+  },
+  "deadline": {
+    "label": "समय-सीमा",
+    "relative": "हर बार के {{amount}} {{unit}} बाद",
+    "fixed": "हर बार की तारीख़ को {{time}}",
+    "unit": {
+      "MINUTES_one": "मिनट",
+      "MINUTES_other": "मिनट",
+      "HOURS_one": "घंटा",
+      "HOURS_other": "घंटे",
+      "DAYS_one": "दिन",
+      "DAYS_other": "दिन"
+    }
+  },
+  "projects": {
+    "section": "प्रोजेक्ट",
+    "empty": "अभी कोई प्रोजेक्ट नहीं है",
+    "createdTasks": "आपके बनाए हुए",
+    "assignedTasks": "आपको सौंपे गए",
+    "noTasks": "इस प्रोजेक्ट में अभी कोई टास्क नहीं है",
+    "channel": "प्रोजेक्ट चैनल",
+    "openChannel": "प्रोजेक्ट चैनल खोलें",
+    "lookupFailed": "प्रोजेक्ट खोज विफल हुई। फिर से कोशिश करें या टास्क बनाना जारी रखें।",
+    "unavailable": "यह प्रोजेक्ट नहीं मिला या आपको इसका ऐक्सेस नहीं है।",
+    "syncFailed": "टास्क सहेजा गया, लेकिन प्रोजेक्ट चैनल की सदस्यता अपडेट नहीं हो सकी।",
+    "completedBadge": "पूर्ण",
+    "completeProject": {
+      "button": "प्रोजेक्ट पूरा करें",
+      "confirmDialog": {
+        "title": "इस प्रोजेक्ट को पूरा करें?",
+        "message": "इस प्रोजेक्ट के सभी टास्क पूरे हो गए हैं। इसे पूरा के रूप में चिह्नित करने पर यह कार्रवाई छिप जाएगी, और प्रोजेक्ट फिर से नहीं खोला जा सकेगा।",
+        "confirmLabel": "प्रोजेक्ट पूरा करें"
+      },
+      "toasts": {
+        "success": "प्रोजेक्ट पूरा के रूप में चिह्नित किया गया।",
+        "failed": "प्रोजेक्ट पूरा नहीं किया जा सका।"
+      }
+    }
+  },
+  "tasksList": {
+    "header": "टास्क",
+    "categories": {
+      "mine": "मेरे टास्क",
+      "allocated": "मुझे आवंटित",
+      "available": "उपलब्ध",
+      "completed": "पूर्ण",
+      "left": "छोड़े गए",
+      "ignored": "अनदेखे",
+      "missed": "छूटे हुए"
+    }
+  },
+  "tasksPage": {
+    "count_one": "{{count}} टास्क",
+    "count_other": "{{count}} टास्क",
+    "countMore": "{{count}}+ टास्क",
+    "titles": {
+      "mine": "मेरे टास्क",
+      "allocated": "मुझे आवंटित",
+      "available": "उपलब्ध",
+      "completed": "पूर्ण",
+      "left": "छोड़े गए",
+      "ignored": "अनदेखे",
+      "missed": "छूटे हुए",
+      "default": "टास्क",
+      "completedProjects": "पूर्ण प्रोजेक्ट"
+    },
+    "buckets": {
+      "allocated": "आवंटित",
+      "available": "उपलब्ध",
+      "mine": "मेरे टास्क",
+      "completed": "पूर्ण",
+      "left": "छोड़े गए",
+      "ignored": "अनदेखे",
+      "missed": "छूटे हुए"
+    },
+    "export": {
+      "title": "टास्क को Excel में एक्सपोर्ट करें",
+      "button": "एक्सपोर्ट"
+    },
+    "newTask": "नया टास्क",
+    "completedToggle": {
+      "tasks": "पूर्ण कार्य",
+      "projects": "पूर्ण प्रोजेक्ट",
+      "retry": "पुनः प्रयास करें",
+      "empty": {
+        "title": "कोई पूर्ण प्रोजेक्ट नहीं",
+        "hint": "प्रोजेक्ट पूर्ण के रूप में चिह्नित होने पर यहां दिखाई देंगे।"
+      }
+    },
+    "empty": {
+      "title": "यहाँ कुछ नहीं है",
+      "hint": "टास्क आते ही यहाँ दिखेंगे।",
+      "missedHint": "जिस टास्क की समय-सीमा आपके पूरा करने से पहले निकल जाती है, वह यहाँ आ जाता है।"
+    },
+    "actionVerbs": {
+      "acknowledge": "स्वीकार करना",
+      "complete": "पूरा करना",
+      "ignore": "अनदेखा करना",
+      "leave": "छोड़ना"
+    },
+    "toasts": {
+      "actionFailed": "टास्क को {{verb}} संभव नहीं हुआ",
+      "completed": "टास्क पूरा हुआ — भेजने वाले को सूचित कर दिया गया है।",
+      "left": "आपने टास्क छोड़ दिया — भेजने वाले को सूचित कर दिया गया है।"
+    },
+    "unpin": "अनपिन करें",
+    "pinTask": "टास्क पिन करें",
+    "unpinTask": "टास्क अनपिन करें",
+    "pinFailed": "टास्क पिन नहीं हो सका",
+    "unpinFailed": "टास्क अनपिन नहीं हो सका",
+    "pagination": {
+      "previous": "पिछला",
+      "next": "अगला",
+      "pageOf": "पृष्ठ {{current}} / {{total}}"
+    }
+  },
+  "participants": {
+    "label": "प्रतिभागी",
+    "add": "जोड़ें",
+    "addMember": "सदस्य जोड़ें",
+    "addTitle": "प्रतिभागी जोड़ें",
+    "tabPeople": "लोग",
+    "tabChannels": "चैनल",
+    "selected": "चुने गए प्रतिभागी",
+    "kindPerson": "व्यक्ति",
+    "kindChannel": "चैनल",
+    "removeSelected": "{{name}} हटाएँ",
+    "unknownPerson": "अज्ञात व्यक्ति",
+    "unknownChannel": "अज्ञात चैनल",
+    "withdraw": "वापस लें",
+    "withdrawUser": "{{name}} को वापस लें",
+    "withdrawSelf": "इस टास्क से हट जाएँ",
+    "added": "प्रतिभागी जोड़े गए",
+    "withdrawn": "प्रतिभागी हटाया गया",
+    "failed": "प्रतिभागियों को अपडेट नहीं किया जा सका"
+  },
+  "myTasksBoard": {
+    "scheduledChannels": "चैनल: {{names}}",
+    "scheduledChannelCount_one": "{{count}} चैनल",
+    "scheduledChannelCount_other": "{{count}} चैनल",
+    "loading": "आपके टास्क लोड हो रहे हैं…",
+    "loadError": {
+      "title": "आपके टास्क लोड नहीं हो सके।",
+      "retry": "फिर कोशिश करें"
+    },
+    "empty": {
+      "title": "आपने कोई टास्क नहीं भेजा है",
+      "hint": "“नया टास्क” से एक बनाएँ।"
+    },
+    "filters": {
+      "title": "फ़िल्टर",
+      "statusHeading": "स्थिति",
+      "peopleHeading": "लोग",
+      "searchPeople": "लोगों को खोजें…",
+      "selectedPeople": "चुने गए लोग",
+      "removePerson": "{{name}} हटाएँ",
+      "showFewer": "कम दिखाएँ",
+      "noPeople": "कोई व्यक्ति नहीं मिला",
+      "channelsHeading": "चैनल",
+      "searchChannels": "चैनल खोजें…",
+      "noChannels": "कोई चैनल नहीं मिला",
+      "viaChannel": "चैनल के ज़रिए चुना गया",
+      "channelFailed": "{{name}} के सदस्य लोड नहीं हो सके, इसलिए कोई टास्क नहीं दिख रहा।",
+      "channelRetry": "फिर कोशिश करें",
+      "clear": "फ़िल्टर हटाएँ",
+      "peopleChannelsTabs": "लोग और चैनल",
+      "peopleListLabel": "फ़िल्टर करने के लिए लोग",
+      "channelsListLabel": "फ़िल्टर करने के लिए चैनल"
+    },
+    "details": "विवरण",
+    "summary": {
+      "pending": "लंबित",
+      "inProgress": "जारी",
+      "completed": "पूर्ण",
+      "left": "छोड़े गए",
+      "ignored": "अनदेखे",
+      "missed": "छूटे",
+      "closed": "बंद",
+      "doneOf": "{{total}} में से {{done}} पूरे"
+    },
+    "noMatch": {
+      "title": "इन फ़िल्टर से कोई टास्क मेल नहीं खाता",
+      "hint": "पुराने टास्क अभी लोड नहीं हुए हैं — नीचे और लोड करें।"
+    },
+    "loadMore": "और लोड करें",
+    "loadingMore": "लोड हो रहा है…",
+    "reassign": {
+      "label": "फिर से असाइन करें",
+      "pending": "फिर से असाइन हो रहा है…",
+      "done_one": "टास्क {{count}} व्यक्ति को वापस भेजा गया",
+      "done_other": "टास्क {{count}} लोगों को वापस भेजा गया",
+      "failed": "यह टास्क फिर से असाइन नहीं हो सका"
+    },
+    "reassignMember": {
+      "label": "फिर से जोड़ें",
+      "pending": "फिर से जोड़ा जा रहा है…",
+      "done": "{{name}} इस टास्क पर फिर से शामिल हो गए हैं",
+      "failed": "इस व्यक्ति को फिर से नहीं जोड़ा जा सका"
+    },
+    "milestones": {
+      "allocated": "आवंटित",
+      "acknowledged": "स्वीकृत",
+      "ignored": "अनदेखा किया",
+      "completed": "पूर्ण",
+      "left": "छोड़ा",
+      "missed": "छूटा",
+      "reviewed": "समीक्षित"
+    },
+    "review": {
+      "write": "समीक्षा लिखें",
+      "edit": "समीक्षा संपादित करें"
+    },
+    "scheduled": "निर्धारित",
+    "cancelSchedule": "शेड्यूल रद्द करें",
+    "cancelRecurring": "आवर्ती टास्क रद्द करें"
+  },
+  "createTaskDialog": {
+    "title": "नया टास्क",
+    "fields": {
+      "taskTitle": "टास्क शीर्षक",
+      "taskTitlePlaceholder": "टास्क का शीर्षक लिखें",
+      "title": "प्रोजेक्ट का नाम",
+      "titlePlaceholder": "प्रोजेक्ट का नाम लिखें",
+      "description": "विवरण",
+      "descriptionPlaceholder": "ब्योरा जोड़ें…",
+      "assignTo": "इन्हें असाइन करें",
+      "you": "(आप)",
+      "channelHint": "चैनल के हर सदस्य को यह टास्क मिलता है, और स्वीकार करें / अनदेखा करें की प्रक्रिया वही रहती है।",
+      "unknownPerson": "अज्ञात व्यक्ति",
+      "peopleLabel": "लोग",
+      "assignToEmpty": "अभी तक किसी को असाइन नहीं किया गया।",
+      "addPeople": "लोग जोड़ें",
+      "removePerson": "{{name}} हटाएँ",
+      "done": "हो गया",
+      "channelsLabel": "चैनल",
+      "assignToChannelEmpty": "अभी तक कोई चैनल नहीं जोड़ा गया।",
+      "addChannels": "चैनल जोड़ें",
+      "unknownChannel": "अनुपलब्ध चैनल",
+      "removeChannel": "{{name}} हटाएँ",
+      "titlePreview": "Task title",
+      "titlePreviewPlaceholder": "Pick channels, people, or a project to see the title",
+      "newProjectName": "Project Name",
+      "newProjectNamePlaceholder": "Name this new project"
+    },
+    "deadline": {
+      "label": "समय-सीमा",
+      "none": "कोई समय-सीमा नहीं",
+      "at": "तारीख़ और समय",
+      "relative": "सापेक्ष",
+      "fixed": "निश्चित समय",
+      "amount": "समय-सीमा की मात्रा",
+      "unit": "समय-सीमा की इकाई",
+      "units": {
+        "MINUTES": "मिनट",
+        "HOURS": "घंटे",
+        "DAYS": "दिन"
+      },
+      "afterEach": "हर बार के बाद",
+      "fixedTime": "समय-सीमा का समय",
+      "onEachDate": "हर बार की तारीख़ को",
+      "date": "समय-सीमा की तारीख़",
+      "time": "समय-सीमा का समय"
+    },
+    "errors": {
+      "needTaskTitle": "टास्क को शीर्षक दें",
+      "needTitle": "टास्क को शीर्षक दें",
+      "needAssignee": "कम से कम एक व्यक्ति चुनें",
+      "invalidSchedule": "भविष्य की तारीख़ और समय चुनें",
+      "invalidStart": "आवर्ती टास्क की शुरुआत भविष्य में चुनें",
+      "needWeekday": "कम से कम एक वार चुनें",
+      "invalidMonthlyRule": "महीने का सही दिन चुनें",
+      "invalidOccurrences": "दोहराव की संख्या शून्य से अधिक होनी चाहिए",
+      "invalidEndDate": "समाप्ति तिथि शुरुआत के बाद की होनी चाहिए",
+      "needDeadlineAt": "समय-सीमा की तारीख़ और समय चुनें",
+      "deadlineNotFuture": "समय-सीमा भविष्य में होनी चाहिए",
+      "deadlineBeforeStart": "समय-सीमा टास्क के शेड्यूल होने के बाद की होनी चाहिए",
+      "invalidDeadlineAmount": "हर बार के कितने समय बाद, इसके लिए पूर्ण संख्या दर्ज करें",
+      "needDeadlineTime": "समय-सीमा का समय चुनें",
+      "fixedDeadlineBeforeStart": "निश्चित समय-सीमा का समय शुरुआती समय के बाद का होना चाहिए",
+      "createFailed": "टास्क नहीं बनाया जा सका",
+      "needProjectName": "Give this project a name",
+      "needSelection": "Select at least one channel, person, or project",
+      "stillCheckingMembership": "Still checking channel membership — try again in a moment",
+      "membershipAddFailed": "Could not add everyone to the selected channel(s)"
+    },
+    "toasts": {
+      "sentPlain": "टास्क भेजा गया",
+      "scheduled": "टास्क शेड्यूल हुआ",
+      "genericChannelFallback": "चैनल",
+      "sentToChannel_one": "टास्क #{{channelName}} को भेजा गया — {{count}} सदस्य",
+      "sentToChannel_other": "टास्क #{{channelName}} को भेजा गया — {{count}} सदस्य"
+    },
+    "actions": {
+      "cancel": "रद्द करें",
+      "create": "टास्क बनाएँ",
+      "creating": "बनाया जा रहा है…"
+    },
+    "allocation": {
+      "title": "आवंटन",
+      "now": "अभी",
+      "scheduled": "बाद के लिए शेड्यूल करें",
+      "recurring": "आवर्ती टास्क",
+      "nowDescription": "तुरंत असाइन करें",
+      "scheduledDescription": "तारीख़ और समय तय करें",
+      "recurringDescription": "अपने-आप दोहराएँ",
+      "repeat": "दोहराएँ",
+      "startDate": "शुरू होने की तारीख़",
+      "startTime": "शुरू होने का समय",
+      "daily": "रोज़",
+      "weekly": "साप्ताहिक",
+      "monthly": "मासिक",
+      "everyDay": "हर N दिन में",
+      "everyWeek": "हर N सप्ताह में",
+      "everyMonth": "हर N महीने में",
+      "noEnd": "कोई समाप्ति तिथि नहीं",
+      "afterOccurrences": "N बार के बाद समाप्त करें",
+      "onDate": "तय तारीख़ पर समाप्त करें",
+      "peopleCount_one": "{{count}} व्यक्ति",
+      "peopleCount_other": "{{count}} लोग",
+      "noTargetYet": "अभी कोई लक्ष्य नहीं चुना गया",
+      "summary": "यह टास्क {{when}} को इन्हें असाइन किया जाएगा: {{who}}।",
+      "dayOfMonth": "महीने का दिन",
+      "weekdayPattern": "वार का पैटर्न",
+      "ordinal": {
+        "1": "पहला",
+        "2": "दूसरा",
+        "3": "तीसरा",
+        "4": "चौथा",
+        "5": "पाँचवाँ"
+      }
+    },
+    "assign": {
+      "required": "आवश्यक",
+      "peopleTab": "लोग ({{count}})",
+      "channelsTab": "चैनल ({{count}})",
+      "peopleSearch": "अपने संगठन में लोगों को खोजें…",
+      "channelsSearch": "अपने चैनल खोजें…",
+      "peopleSearchLabel": "अपने संगठन में लोगों को खोजें",
+      "channelsSearchLabel": "अपने चैनल खोजें",
+      "peopleListLabel": "असाइन करने के लिए लोग",
+      "channelsListLabel": "असाइन करने के लिए चैनल",
+      "loading": "लोड हो रहा है…",
+      "peopleLoadingMore": "और लोग लोड हो रहे हैं…",
+      "channelsLoadingMore": "और चैनल लोड हो रहे हैं…",
+      "peopleEmpty": "आपकी खोज से कोई व्यक्ति मेल नहीं खाता।",
+      "channelsEmpty": "आपकी खोज से कोई चैनल मेल नहीं खाता।",
+      "loadError": "यह सूची लोड नहीं हो सकी।",
+      "retry": "फिर से कोशिश करें",
+      "locked": "लॉक किया हुआ चैनल",
+      "members_one": "{{count}} सदस्य",
+      "members_other": "{{count}} सदस्य",
+      "projectsTab": "Projects ({{count}})",
+      "projectsSearch": "Search your projects…",
+      "projectsSearchLabel": "Search your projects",
+      "projectsListLabel": "Projects to assign to",
+      "projectsLoadingMore": "Loading more projects…",
+      "projectsEmpty": "No projects match your search.",
+      "newProject": "+ New",
+      "projectChannelCount_one": "{{count}} channel",
+      "projectChannelCount_other": "{{count}} channels",
+      "viaProject": "From a project",
+      "viaChannel": "From a channel"
+    }
+  },
+  "exportTasksDialog": {
+    "title": "टास्क को Excel में एक्सपोर्ट करें",
+    "scopeHeading": "कौन से टास्क",
+    "scopes": {
+      "all": "मेरे सभी टास्क",
+      "sent": "मेरे द्वारा आवंटित",
+      "received": "मुझे असाइन किए गए"
+    },
+    "rangeHeading": "समय अवधि",
+    "ranges": {
+      "week": "पिछला सप्ताह",
+      "month": "पिछला महीना",
+      "year": "पिछला साल",
+      "all": "पूरा समय",
+      "custom": "कस्टम अवधि"
+    },
+    "from": "से",
+    "to": "तक",
+    "footerNote": "समय आपके डिवाइस के स्थानीय टाइमज़ोन में एक्सपोर्ट होता है। जिन-जिन को टास्क आवंटित हुआ, हर व्यक्ति की एक पंक्ति बनती है।",
+    "actions": {
+      "cancel": "रद्द करें",
+      "export": "एक्सपोर्ट",
+      "exporting": "एक्सपोर्ट हो रहा है…"
+    },
+    "toasts": {
+      "nothingTitle": "एक्सपोर्ट करने के लिए कुछ नहीं",
+      "nothingDescription": "चुनी गई अवधि में कोई टास्क नहीं है।",
+      "exported_one": "{{count}} पंक्ति Excel में एक्सपोर्ट हुई",
+      "exported_other": "{{count}} पंक्तियाँ Excel में एक्सपोर्ट हुईं",
+      "cappedTitle": "एक्सपोर्ट सीमित किया गया",
+      "cappedDescription": "केवल सबसे हाल की {{cap}} पंक्तियाँ शामिल की गईं — बाकी के लिए तारीख़ों की अवधि घटाएँ।",
+      "failedTitle": "एक्सपोर्ट विफल रहा"
+    }
+  },
+  "miniTaskCalendar": {
+    "today": "आज",
+    "previousMonth": "पिछला महीना",
+    "nextMonth": "अगला महीना"
+  },
+  "dropConfirm": {
+    "title_one": "यह फ़ाइल जोड़ें?",
+    "title_other": "ये {{count}} फ़ाइलें जोड़ें?",
+    "description": "अभी कुछ भेजा नहीं गया है — वे संदेश बॉक्स में जाती हैं, और भेजें आपको ही दबाना होगा।",
+    "cancel": "रद्द करें",
+    "attach": "जोड़ें"
+  },
+  "createReviewDialog": {
+    "title": "{{name}} के काम की समीक्षा करें",
+    "ratingOptional": "रेटिंग (वैकल्पिक)",
+    "starCount_one": "{{count}} स्टार",
+    "starCount_other": "{{count}} स्टार",
+    "clear": "हटाएँ",
+    "feedback": "फ़ीडबैक",
+    "feedbackPlaceholder": "उन्होंने कैसा किया?",
+    "cancel": "रद्द करें",
+    "saving": "सहेजा जा रहा है…",
+    "saveReview": "समीक्षा सहेजें",
+    "saved": "समीक्षा सहेजी गई",
+    "couldNotSave": "समीक्षा सहेजी नहीं जा सकी",
+    "writeFirst": "पहले एक छोटी समीक्षा लिखें"
+  },
+  "xlsxExport": {
+    "sheetName": "टास्क टाइमलाइन",
+    "columns": {
+      "task": "टास्क",
+      "description": "विवरण",
+      "allocatedBy": "आवंटित करने वाला",
+      "allocatedByEmail": "आवंटित करने वाला (ईमेल)",
+      "allocatedTo": "जिसे आवंटित किया",
+      "allocatedToEmail": "जिसे आवंटित किया (ईमेल)",
+      "status": "स्थिति",
+      "allocatedAt": "आवंटन का समय ({{tz}})",
+      "acknowledgedAt": "स्वीकार करने का समय ({{tz}})",
+      "ignoredAt": "अनदेखा करने का समय ({{tz}})",
+      "completedAt": "पूरा करने का समय ({{tz}})",
+      "leftAt": "छोड़ने का समय ({{tz}})",
+      "timeToComplete": "पूरा होने में लगा समय",
+      "reviewedAt": "समीक्षा का समय ({{tz}})",
+      "review": "समीक्षा",
+      "rating": "रेटिंग"
+    },
+    "status": {
+      "SENT": "भेजा गया (प्रतीक्षित)",
+      "ACKNOWLEDGED": "स्वीकृत",
+      "COMPLETED": "पूर्ण",
+      "IGNORED": "अनदेखा किया",
+      "LEFT": "छोड़ा"
+    }
+  },
+  "analyticsHub": {
+    "title": "वर्कस्पेस एनालिटिक्स",
+    "hint": "वर्कस्पेस एनालिटिक्स देखें, या किसी प्रोजेक्ट के टास्क देखने के लिए उसे चुनें।",
+    "overviewTitle": "अवलोकन",
+    "projectsTitle": "प्रोजेक्ट",
+    "emptyProjects": {
+      "title": "अभी दिखाने के लिए कुछ नहीं है",
+      "hint": "यहाँ एनालिटिक्स देखने के लिए कोई प्रोजेक्ट बनाएँ या किसी चैनल से जुड़ें।"
+    },
+    "projectsLoadError": {
+      "title": "प्रोजेक्ट लोड नहीं हो सके",
+      "hint": "आपके प्रोजेक्ट लाते समय कुछ गड़बड़ हो गई।",
+      "retry": "फिर से कोशिश करें"
+    },
+    "taskHint": "किसी खास टास्क का एनालिटिक्स देखना चाहते हैं? उसे Mail से खोलें।",
+    "openMail": "Mail खोलें",
+    "overview": {
+      "subtitle": "हर प्रोजेक्ट में टास्क गतिविधि का वर्कस्पेस-व्यापी दृश्य।",
+      "allProjects": "सभी प्रोजेक्ट",
+      "projectFilterLabel": "प्रोजेक्ट",
+      "kpis": {
+        "total": "कुल टास्क",
+        "completed": "पूर्ण",
+        "inProgress": "प्रगति में",
+        "overdue": "समय-सीमा चूक",
+        "vsPreviousPeriod": "पिछली अवधि की तुलना में",
+        "noPreviousPeriod": "पिछली अवधि के लिए कोई डेटा नहीं"
+      },
+      "sections": {
+        "projectPerformance": "प्रोजेक्ट प्रदर्शन",
+        "personWorkload": "व्यक्ति कार्यभार",
+        "workloadVsCompletion": "कार्यभार बनाम पूर्णता",
+        "statusDistribution": "स्थिति वितरण",
+        "statusFlow": "स्थिति प्रवाह",
+        "activityPulse": "गतिविधि पल्स"
+      },
+      "statusFlowHint": "चुनी गई अवधि के लिए प्रतिदिन स्थिति बदलाव।",
+      "donutTotalLabel": "टास्क",
+      "workloadTable": {
+        "person": "व्यक्ति",
+        "assigned": "सौंपे गए",
+        "completed": "पूर्ण",
+        "inProgress": "प्रगति में",
+        "progress": "प्रगति"
+      },
+      "scatter": {
+        "xLabel": "सौंपे गए टास्क",
+        "yLabel": "पूर्णता दर (%)",
+        "hint": "हर बिंदु एक व्यक्ति है: सौंपा गया कार्यभार बनाम उसकी पूर्णता दर।",
+        "quadrants": {
+          "highEffLowLoad": "उच्च दक्षता / निम्न भार",
+          "highEffHighLoad": "उच्च दक्षता / उच्च भार",
+          "lowEffLowLoad": "निम्न दक्षता / निम्न भार",
+          "lowEffHighLoad": "निम्न दक्षता / उच्च भार"
+        }
+      },
+      "activity": {
+        "created": "बनाए गए",
+        "completed": "पूर्ण",
+        "hint": "प्रतिदिन बनाए और पूर्ण किए गए टास्क।"
+      },
+      "empty": {
+        "title": "अभी तक कोई गतिविधि नहीं",
+        "hint": "इस अवधि में कोई टास्क न तो बनाया गया और न ही पूर्ण हुआ।"
+      },
+      "loadError": {
+        "title": "अवलोकन लोड नहीं हो सका",
+        "hint": "वर्कस्पेस एनालिटिक्स लाने में कुछ गड़बड़ हुई।",
+        "retry": "फिर से कोशिश करें"
+      }
+    }
+  },
+  "analytics": {
+    "loading": "विश्लेषण लोड हो रहा है…",
+    "error": "विश्लेषण लोड नहीं हो सका।",
+    "statuses": {
+      "sent": "भेजा गया",
+      "acknowledged": "स्वीकृत",
+      "completed": "पूर्ण",
+      "ignored": "अनदेखा किया गया",
+      "left": "छोड़ा गया",
+      "missed": "छूट गया"
+    },
+    "task": {
+      "title": "कार्य विश्लेषण",
+      "assigneesHeading": "सौंपे गए सदस्य",
+      "turnaround": "पूर्ण होने का समय {{time}}",
+      "notCompleted": "अभी पूर्ण नहीं हुआ"
+    },
+    "channel": {
+      "title": "चैनल कार्य विश्लेषण",
+      "emptyTitle": "अभी कोई कार्य नहीं",
+      "emptyHint": "इस चैनल से जुड़े कार्य यहाँ दिखाई देंगे।",
+      "totalTasks": "कुल कार्य",
+      "completedTasks": "पूर्ण कार्य",
+      "abandonedTasks": "छूटे हुए कार्य",
+      "remainingTasks": "शेष कार्य",
+      "workloadHeading": "प्रति सदस्य कार्यभार"
+    },
+    "project": {
+      "title": "प्रोजेक्ट डैशबोर्ड",
+      "emptyTitle": "अभी कोई कार्य नहीं",
+      "emptyHint": "इस प्रोजेक्ट में बनाए या सौंपे गए कार्य यहाँ दिखाई देंगे।",
+      "retry": "पुनः प्रयास करें",
+      "totalTasks": "कुल कार्य",
+      "completedTasks": "पूर्ण कार्य",
+      "overdueTasks": "अतिदेय कार्य",
+      "remainingTasks": "शेष कार्य",
+      "workloadHeading": "प्रति सदस्य कार्यभार",
+      "breakdownHeading": "कार्य",
+      "loadMore": "और लोड करें",
+      "overdueBadge": "अतिदेय",
+      "taskStatus": {
+        "COMPLETED": "पूर्ण",
+        "IN_PROGRESS": "प्रगति में",
+        "ABANDONED": "छोड़ा गया"
+      },
+      "sentBy": "{{name}} द्वारा भेजा गया",
+      "createdOn": "{{date}} पर बनाया गया",
+      "deadlineOn": "{{date}} तक देय"
+    },
+    "completion": {
+      "assignmentRate": "असाइनमेंट पूर्णता दर",
+      "assignmentRateTooltip": "दायरे में मौजूद सभी असाइनमेंट में से पूर्ण हुए असाइनमेंट, जिनमें कई सदस्यों वाले कार्य भी शामिल हैं।",
+      "uniqueRate": "कार्य पूर्णता दर",
+      "uniqueRateTooltip": "उन अद्वितीय कार्यों का अनुपात जिन्हें बचे हुए प्रत्येक सदस्य ने पूर्ण कर दिया है। जिस कार्य को सभी ने छोड़ दिया या अनदेखा कर दिया, उसे पूर्ण नहीं बल्कि छूटा हुआ माना जाता है।"
+    }
+  },
+  "projectCreationDialog": {
+    "title": "New Project",
+    "fields": {
+      "name": "Project Name",
+      "namePlaceholder": "Name this project",
+      "channels": "Channels",
+      "channelsListLabel": "Channels for this project",
+      "channelsHint": "Only channels with at least 2 members can be part of a project."
+    },
+    "actions": {
+      "cancel": "Cancel",
+      "create": "Create Project",
+      "creating": "Creating…"
+    },
+    "errors": {
+      "needName": "Give the project a name",
+      "needChannel": "Pick at least one channel",
+      "channelTooSmall": "#{{name}} needs at least 2 members to be part of a project",
+      "createFailed": "Could not create project"
+    },
+    "toasts": {
+      "created": "Project \"{{name}}\" created"
+    }
+  }
+}

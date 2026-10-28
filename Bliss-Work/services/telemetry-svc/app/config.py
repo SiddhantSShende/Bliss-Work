@@ -41,6 +41,13 @@ class Settings(BaseSettings):
 
     port: int = 8006
 
+    # auth-svc's internal API, where every file open/download is reported to the
+    # hash-chained audit log that backs the member-detail Security tab (see
+    # app/audit_forward.py). The secret is auth-svc's own AUTH_INTERNAL_TOKEN —
+    # the one it validates its callers against — not a telemetry secret.
+    auth_internal_base: str = "http://auth-svc:8001"
+    auth_internal_token: str = ""
+
     # Redis for distributed rate limiting (honest across pods). Empty = in-process
     # fallback (per-pod, fails open). slowapi_storage_uri overrides redis_url for
     # the slowapi limiter specifically; usually set both to the same redis:// URL.
@@ -70,12 +77,29 @@ class Settings(BaseSettings):
     # instead of an error.
     visible_window_days: int = 7
 
+    # Executable names (comma-separated, case-insensitive) that ARE BlissWork. The
+    # desktop reports every foreground application as an `app.focus` span,
+    # including BlissWork's own window, but time spent in BlissWork is in-app
+    # activity (route.dwell, tasks, chat…), not "outside". These spans still count
+    # toward active time and stay in the unfiltered record; the Outside Activity
+    # view and Top Applications leave them out. A dev build runs as `electron.exe`
+    # — add it here to match.
+    in_app_executables: str = "blisswork.exe"
+
     # A client heartbeats every 60s while visible. Three missed beats (plus a
     # little slack for a slow network) is the point at which we call a session
     # over — the timeout is what resolves a killed tab or a closed laptop lid,
     # neither of which sends anything on the way out.
     session_timeout_seconds: int = 180
     sweeper_interval_seconds: int = 60
+
+    # Nothing else runs `app.jobs.rollup` (it's a standalone CLI, meant for a
+    # cron/backfill) — without this, activity_daily.by_hour (the "When They
+    # Work" heatmap's only source) never gets populated at all. Rolling up
+    # today and yesterday every tick is cheap (idempotent upsert) and self-heals
+    # any downtime; it doesn't replace a real nightly cron for the >90-day
+    # history prune.py refuses to drop without a rollup row.
+    rollup_interval_seconds: int = 900
 
     # Rollups key on a `date`, which is only unambiguous once you name a zone.
     # Default UTC; set to the org's working timezone so "Monday" in the charts
@@ -116,11 +140,24 @@ class Settings(BaseSettings):
             problems.append("DATA_MASTER_SALT is still the dev default")
         if self.data_blind_index_key == "dev-blind-index-key-change-me-32+bytes":
             problems.append("DATA_BLIND_INDEX_KEY is still the dev default")
+        if not self.auth_internal_token or self.auth_internal_token.startswith("dev-internal-token"):
+            problems.append(
+                "AUTH_INTERNAL_TOKEN must be set to a real value (file-access audit forwarding)"
+            )
         if "taskboard_dev_pw" in self.telemetry_database_url:
             problems.append("TELEMETRY_DATABASE_URL still uses the dev password")
         if "sslmode=verify-full" not in self.telemetry_database_url:
             problems.append("TELEMETRY_DATABASE_URL must use sslmode=verify-full in production")
-        if self.data_kek_provider == "kms":
+        # Dev KEK is fine behind the sentinel checks above in dev/test, but in
+        # production it means the master key is derivable from an env var this
+        # process holds, not sealed in Vault — a config that merely sets a
+        # *custom* (non-default) passphrase without ALSO switching the provider
+        # would sail past every check above while still never touching KMS.
+        if self.data_kek_provider != "kms":
+            problems.append(
+                f"DATA_KEK_PROVIDER must be kms in production (got {self.data_kek_provider!r})"
+            )
+        else:
             if not self.data_kms_key_id:
                 problems.append("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms")
             if self.data_kms_backend == "vault-transit" and not (self.vault_addr and self.vault_token):
@@ -131,6 +168,11 @@ class Settings(BaseSettings):
                 + "\n  - ".join(problems)
             )
         return self
+
+    @property
+    def in_app_executable_names(self) -> list[str]:
+        """`in_app_executables` as lowercase names, ready to compare with lower(target_id)."""
+        return sorted({n.strip().lower() for n in self.in_app_executables.split(",") if n.strip()})
 
     @property
     def sqlalchemy_url(self) -> str:

@@ -17,6 +17,8 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "check:migrations": "node scripts/check-migrations.mjs",
+    "i18n:check": "node scripts/check-locales.mjs",
+    "check:office-readers": "node scripts/check-no-office-readers.mjs",
     "check:migration-backcompat": "node scripts/check-migration-backcompat.mjs",
     "test": "npm run test --workspaces --if-present",
     "web": "npm run dev -w @taskboard/web",
@@ -39,11 +41,28 @@
     "globals": "^17.7.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "typescript-eslint": "^8.62.0"
+    "typescript-eslint": "^8.62.0",
+    "vitest": "^4.1.12"
   },
   "overrides": {
-    "vite": "6.4.3",
+    "zod-validation-error": {
+      "zod": "4.6.7"
+    },
+    "vite": "6.4.5",
     "uuid": "^11.1.1",
-    "js-yaml": "^4.3.1"
+    "js-yaml": "^4.3.2",
+    "vitest": "$vitest",
+    "@vitest/mocker": "4.1.12",
+    "fast-uri": "3.1.9",
+    "@fastify/busboy": "3.2.3",
+    "@grpc/grpc-js": "1.14.6",
+    "source-map-js": "1.2.2",
+    "http-cache-semantics": "4.3.0",
+    "undici@^6.0.0": "6.29.1",
+    "undici@^7.0.0": "7.30.1",
+    "brace-expansion@^1.0.0": "1.1.21",
+    "brace-expansion@^2.0.0": "2.1.7",
+    "brace-expansion@^5.0.0": "5.0.12",
+    "unzipper@^0.10.0": "^0.12.3"
   }
 }

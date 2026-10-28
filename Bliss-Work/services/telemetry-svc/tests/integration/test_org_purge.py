@@ -31,6 +31,8 @@ pytest_asyncio = pytest.importorskip("pytest_asyncio")
 from sqlalchemy import text  # noqa: E402
 
 from app.db import dispose_engine, init_engine, run_migrations  # noqa: E402
+from app.config import settings  # noqa: E402
+from crypto import init_cryptor  # noqa: E402
 
 ORG = str(uuid.uuid4())
 
@@ -39,6 +41,10 @@ ORG = str(uuid.uuid4())
 async def _migrated_db():
     init_engine()
     await run_migrations()
+    # purge_org() clears the cryptor's cached plaintext DEKs for a purged
+    # org (Phase 6 fix) — mirror main.py's lifespan, which always inits the
+    # cryptor before anything can reach purge_org in production.
+    init_cryptor(settings)
     yield
     await dispose_engine()
 

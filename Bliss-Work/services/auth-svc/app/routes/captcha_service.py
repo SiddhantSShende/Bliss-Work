@@ -40,28 +40,21 @@ its own file. See captcha_image.py's docstring for the anti-OCR rationale.
 from __future__ import annotations
 
 import secrets
-import string
 import time
 
 from fastapi import HTTPException, status
 
 from . import captcha_image
+from .captcha_alphabet import ALPHABET
 from .. import service
 from ..config import settings
 from ..logging_config import log
 
-# A-Z a-z 0-9, minus the classic visually-confusable set (0/O, 1/l/I) — kept
-# out because heavier per-character distortion (rotation, scale, warp; see
-# captcha_image.py) makes an already-ambiguous pair harder still to call
-# correctly, and excluding 5 of 62 characters costs negligible entropy.
-_AMBIGUOUS = "0O1lI"
-_ALPHABET = "".join(c for c in string.ascii_letters + string.digits if c not in _AMBIGUOUS)
-
-
 def _generate_value(length: int) -> str:
     """Cryptographically secure — `secrets.choice` is CSPRNG-backed (os.urandom
-    under the hood), unlike `random.choice`."""
-    return "".join(secrets.choice(_ALPHABET) for _ in range(length))
+    under the hood), unlike `random.choice`. Draws ONLY from
+    captcha_alphabet.ALPHABET (mixed case, look-alikes removed — see there)."""
+    return "".join(secrets.choice(ALPHABET) for _ in range(length))
 
 
 class _CaptchaStore:
@@ -144,15 +137,79 @@ class _CaptchaStore:
                 log.warning("captcha_redis_error", error=str(exc))
         self._local.pop(captcha_id, None)
 
+    async def validate_and_consume(
+        self, captcha_id: str, submitted_hash: bytes, max_attempts: int
+    ) -> bool:
+        """Atomically account for one guess and consume a successful captcha."""
+        if self._redis is not None:
+            script = """
+                local key = KEYS[1]
+                local stored = redis.call('HGET', key, 'h')
+                if not stored then return 0 end
+                local attempts = tonumber(redis.call('HGET', key, 'a') or '0')
+                if attempts >= tonumber(ARGV[2]) then
+                    redis.call('DEL', key)
+                    return 0
+                end
+                local equal = (#stored == #ARGV[1])
+                local diff = 0
+                for i = 1, 32 do
+                    local a = string.byte(stored, i) or 0
+                    local b = string.byte(ARGV[1], i) or 0
+                    if a ~= b then diff = 1 end
+                end
+                if equal and diff == 0 then
+                    redis.call('DEL', key)
+                    return 1
+                end
+                attempts = redis.call('HINCRBY', key, 'a', 1)
+                if attempts >= tonumber(ARGV[2]) then redis.call('DEL', key) end
+                return 0
+            """
+            try:
+                result = await self._redis.eval(
+                    script,
+                    1,
+                    f"captcha:{captcha_id}",
+                    submitted_hash,
+                    max_attempts,
+                )
+                return int(result) == 1
+            except Exception as exc:  # noqa: BLE001 - fail closed on Redis errors
+                log.warning("captcha_redis_error", error=str(exc))
+                return False
+
+        entry = self._local.get(captcha_id)
+        if entry is None:
+            return False
+        value_hash, expires_at, attempts = entry
+        if time.monotonic() > expires_at or attempts >= max_attempts:
+            self._local.pop(captcha_id, None)
+            return False
+        if secrets.compare_digest(submitted_hash, value_hash):
+            self._local.pop(captcha_id, None)
+            return True
+        attempts += 1
+        if attempts >= max_attempts:
+            self._local.pop(captcha_id, None)
+        else:
+            self._local[captcha_id] = (value_hash, expires_at, attempts)
+        return False
+
 
 _store = _CaptchaStore()
 
 
-async def generate_challenge() -> tuple[str, bytes, int]:
-    """(captcha_id, png_bytes, ttl_seconds). Also the "regenerate" path — the
-    client just calls this again for a completely fresh id/value/image; the
-    old id is left to expire or be exhausted on its own, still independently
-    single-use and attempt-limited."""
+async def generate_challenge(replaces: str | None = None) -> tuple[str, bytes, int]:
+    """(captcha_id, png_bytes, ttl_seconds). Also the "regenerate" path: a
+    client that is refreshing passes the id it is discarding as `replaces`, and
+    that challenge is invalidated here — so a refresh cannot leave an older
+    image still answerable (and its remaining attempts still spendable)
+    alongside the new one. Knowing the id is the only authority needed: it is
+    an unguessable one-time value only the page that holds it has seen, and
+    invalidating it can at worst make that page ask for a new one."""
+    if replaces:
+        await _store.invalidate(replaces)
     value = _generate_value(settings.captcha_length)
     captcha_id = service.new_uuid()
     await _store.put(captcha_id, service.sha256_bytes(value), settings.captcha_ttl_seconds)
@@ -199,21 +256,13 @@ async def verify_and_consume(
     if not captcha_id or not captcha_value:
         raise _INVALID_CAPTCHA
 
-    entry = await _store.get(captcha_id)
-    if entry is None:
+    # Whitespace only: a phone keyboard's autocomplete or a pasted answer often
+    # adds a trailing space, and no character in the alphabet is whitespace.
+    # The answer is otherwise compared exactly — it is CASE-SENSITIVE.
+    submitted_hash = service.sha256_bytes(captcha_value.strip())
+    if not await _store.validate_and_consume(
+        captcha_id,
+        submitted_hash,
+        settings.captcha_max_attempts,
+    ):
         raise _INVALID_CAPTCHA
-    stored_hash, attempts = entry
-    if attempts >= settings.captcha_max_attempts:
-        await _store.invalidate(captcha_id)
-        raise _INVALID_CAPTCHA
-
-    submitted_hash = service.sha256_bytes(captcha_value)
-    if not secrets.compare_digest(submitted_hash, stored_hash):
-        new_attempts = await _store.bump_attempts(captcha_id)
-        if new_attempts >= settings.captcha_max_attempts:
-            await _store.invalidate(captcha_id)
-        raise _INVALID_CAPTCHA
-
-    # Success: invalidate IMMEDIATELY, before returning control to the caller —
-    # this is what makes the captcha single-use.
-    await _store.invalidate(captcha_id)

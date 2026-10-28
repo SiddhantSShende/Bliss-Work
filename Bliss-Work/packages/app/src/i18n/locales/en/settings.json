@@ -24,8 +24,8 @@
     }
   },
   "twoFactor": {
-    "title": "Two-factor authentication",
-    "description": "Add an authenticator app as a second sign-in step."
+    "title": "Security",
+    "description": "Manage two-factor authentication and your password."
   },
   "activeSessions": {
     "title": "Current Logins",
@@ -39,6 +39,13 @@
     "title": "Desktop notifications",
     "onDescription": "Show toasts when new messages and tasks arrive.",
     "offDescription": "Toasts are paused. You can still see notifications in the bell menu.",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off"
+  },
+  "screenshotProtection": {
+    "title": "Screen Share Protection",
+    "onDescription": "BlissWork is hidden from screenshots and screen shares where your operating system supports it. We'll still notify you if a screenshot attempt is detected.",
+    "offDescription": "BlissWork can be seen in screenshots and screen shares, for presentations or meetings. Screenshot-attempt notifications still work.",
     "turnOn": "Turn on",
     "turnOff": "Turn off"
   },

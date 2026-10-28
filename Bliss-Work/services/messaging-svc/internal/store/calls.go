@@ -333,10 +333,16 @@ func (s *Store) CreateDirectCall(
 		id := uuid.Must(uuid.NewV7()).String()
 		status := CallScheduled
 		var startedAt *time.Time
+		// A ring deadline only for the ad-hoc, LIVE-immediately shape — a
+		// scheduled DIRECT call rings nobody until somebody starts it (see
+		// startCall/StartCall), the same as a MEETING.
+		var ringExpiresAt *time.Time
 		if scheduledAt == nil {
 			status = CallLive
 			now := time.Now().UTC()
 			startedAt = &now
+			expires := now.Add(DirectRingTimeout)
+			ringExpiresAt = &expires
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO calls (id, org_id, kind, title, media, created_by,
@@ -347,9 +353,10 @@ func (s *Store) CreateDirectCall(
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO call_participants (call_id, user_id, org_id, role, invited_by)
-			VALUES ($1, $2, $3, 'HOST', $2), ($1, $4, $3, 'PARTICIPANT', $2)`,
-			id, callerID, orgID, peerID); err != nil {
+			INSERT INTO call_participants (call_id, user_id, org_id, role, invited_by, ring_expires_at)
+			VALUES ($1, $2, $3, 'HOST', $2, NULL),
+			       ($1, $4, $3, 'PARTICIPANT', $2, $5)`,
+			id, callerID, orgID, peerID, ringExpiresAt); err != nil {
 			return err
 		}
 		var derr error
@@ -537,12 +544,38 @@ func (s *Store) AddParticipant(
 		} else if conflict {
 			return ErrForbidden
 		}
+		// A conference is bounded; a meeting has its own cap on its own path.
+		if c.adhoc {
+			if err := requireAdhocRoom(ctx, tx, callID, inviteeID); err != nil {
+				return err
+			}
+		}
+		ringExpiresAt := time.Now().UTC().Add(AdditionalInviteRingTimeout)
 		_, err = tx.Exec(ctx, `
-			INSERT INTO call_participants (call_id, user_id, org_id, role, invited_by)
-			VALUES ($1, $2, $3, 'PARTICIPANT', $4)
+			INSERT INTO call_participants (call_id, user_id, org_id, role, invited_by, ring_expires_at)
+			VALUES ($1, $2, $3, 'PARTICIPANT', $4, $5)
 			ON CONFLICT (call_id, user_id)
-			DO UPDATE SET left_at = NULL, invited_by = EXCLUDED.invited_by`,
-			callID, inviteeID, orgID, callerID)
+			DO UPDATE SET
+				left_at = NULL,
+				invited_by = EXCLUDED.invited_by,
+				-- Re-adding someone who had actually left (their OLD row's
+				-- left_at was set) rings them again, it does not reconnect
+				-- them — their stale joined_at from the earlier stint must
+				-- not go on counting them "present" (see ExpireEmptyConferences
+				-- and adhocEndsOnLeave) until MarkJoined sets a fresh one when
+				-- they really rejoin. Re-adding someone who never left (left_at
+				-- was already NULL — a harmless re-invite of someone still in
+				-- the room) leaves their real joined_at alone.
+				joined_at = CASE WHEN call_participants.left_at IS NOT NULL
+				                 THEN NULL ELSE call_participants.joined_at END,
+				-- A fresh ring, with a fresh deadline — and a clean slate for
+				-- declined_at/missed_at, or someone re-rung after declining or
+				-- missing the first ring would be swept again off their OLD
+				-- answer the instant this transaction commits.
+				ring_expires_at = EXCLUDED.ring_expires_at,
+				declined_at = NULL,
+				missed_at = NULL`,
+			callID, inviteeID, orgID, callerID, ringExpiresAt)
 		return err
 	})
 }
@@ -573,10 +606,12 @@ func (s *Store) MarkJoined(ctx context.Context, orgID, userID, callID string) er
 	return s.withCaller(ctx, orgID, userID, func(tx pgx.Tx) error {
 		ct, err := tx.Exec(ctx, `
 			UPDATE call_participants cp
-			SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL
+			SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL,
+			    ring_expires_at = NULL
 			FROM calls c
 			WHERE cp.call_id = $1 AND cp.user_id = $2
-			  AND c.id = cp.call_id AND c.status = 'LIVE'`, callID, userID)
+			  AND c.id = cp.call_id AND c.status = 'LIVE'
+			  AND cp.missed_at IS NULL`, callID, userID)
 		if err != nil {
 			return err
 		}
@@ -596,10 +631,16 @@ func (s *Store) ClaimCallSession(ctx context.Context, orgID, userID, callID stri
 	return s.withCaller(ctx, orgID, userID, func(tx pgx.Tx) error {
 		ct, err := tx.Exec(ctx, `
 			UPDATE call_participants cp
-			SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL
+			SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL,
+			    ring_expires_at = NULL
 			FROM calls c
 			WHERE cp.call_id = $1 AND cp.user_id = $2
 			  AND c.id = cp.call_id AND c.status = 'LIVE'
+			  -- A ring the sweep has already resolved as missed must not be
+			  -- answered late — see ExpireRingingInvitations. The sweep claims
+			  -- the row first (FOR UPDATE), so whichever of this UPDATE and that
+			  -- one commits first wins outright: the loser affects zero rows.
+			  AND cp.missed_at IS NULL
 			  AND ($3 OR cp.joined_at IS NULL OR cp.left_at IS NOT NULL)`,
 			callID, userID, takeover)
 		if err != nil {
@@ -681,7 +722,16 @@ func (s *Store) LeaveCall(
 		if err != nil {
 			return err
 		}
-		if !endsCallOnLeave(orgID, seat, c) {
+		closes := endsCallOnLeave(orgID, seat, c)
+		if c.adhoc {
+			// An ad-hoc call that has grown past two people is a conference: a
+			// leave never ends it synchronously. See adhocEndsOnLeave.
+			closes, err = adhocEndsOnLeave(ctx, tx, orgID, seat, c)
+			if err != nil {
+				return err
+			}
+		}
+		if !closes {
 			return nil
 		}
 		ended, err = endCallTx(ctx, tx, callID)
@@ -691,6 +741,63 @@ func (s *Store) LeaveCall(
 		return false, false, nil, err
 	}
 	return recorded, wasSharing, ended, nil
+}
+
+// DeclineCall records an explicit "no" to a ring — distinct from a timeout
+// (ExpireRingingInvitations) and from LeaveCall (which is for someone already
+// on the roster of a call under way, not someone who was never going to pick
+// up). Ends the call under the SAME rule the sweep uses for a timeout — see
+// ExpireRingingInvitations's doc comment — applied here to an explicit
+// decline instead of an expired deadline: if no OTHER participant has ever
+// joined, there is nobody left for the caller to talk to and the call ends;
+// if somebody else is already in it, only this invitation is resolved.
+//
+// Returns who invited the decliner (so the handler can tell that one person,
+// and only that one person — see events.TypeCallDeclined), and the ended
+// call when declining closed it. Idempotent and silent on anything that is
+// not an open ring: not on the roster, already joined, already left, or
+// already declined/missed by the time this lands — a double-submitted
+// decline is a no-op, not an error, exactly like StopScreenShare's own
+// "already closed" case.
+func (s *Store) DeclineCall(
+	ctx context.Context, orgID, userID, callID string,
+) (inviterID string, ended *CallDTO, err error) {
+	err = s.withCaller(ctx, orgID, userID, func(tx pgx.Tx) error {
+		derr := tx.QueryRow(ctx, `
+			UPDATE call_participants cp
+			SET declined_at = now(), ring_expires_at = NULL
+			FROM calls c
+			WHERE cp.call_id = $1 AND cp.user_id = $2
+			  AND c.id = cp.call_id AND c.status = 'LIVE'
+			  AND cp.joined_at IS NULL AND cp.left_at IS NULL
+			  AND cp.declined_at IS NULL AND cp.missed_at IS NULL
+			RETURNING cp.invited_by`, callID, userID).Scan(&inviterID)
+		if errors.Is(derr, pgx.ErrNoRows) {
+			return nil
+		}
+		if derr != nil {
+			return derr
+		}
+		var othersJoined bool
+		if qerr := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM call_participants
+				WHERE call_id = $1 AND user_id <> $2
+				  AND role <> 'HOST' AND joined_at IS NOT NULL)`,
+			callID, userID).Scan(&othersJoined); qerr != nil {
+			return qerr
+		}
+		if othersJoined {
+			return nil
+		}
+		var eerr error
+		ended, eerr = endCallTx(ctx, tx, callID)
+		return eerr
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return inviterID, ended, nil
 }
 
 // EndCall closes a call. HOSTS ONLY.
@@ -763,7 +870,7 @@ func endsCallOnLeave(orgID string, seat callerSeat, c *callRow) bool {
 	if seat.role != RoleHost || c.orgID != orgID {
 		return false
 	}
-	return c.status == CallLive || c.status == CallScheduled
+	return c.lapsed || c.status == CallLive || c.status == CallScheduled
 }
 
 // endCallTx closes a call inside an existing transaction and returns it as it
@@ -775,7 +882,7 @@ func endsCallOnLeave(orgID string, seat callerSeat, c *callRow) bool {
 // here re-checks it.
 func endCallTx(ctx context.Context, tx pgx.Tx, callID string) (*CallDTO, error) {
 	ct, err := tx.Exec(ctx, `
-		UPDATE calls SET status = 'ENDED', ended_at = now()
+		UPDATE calls SET status = 'ENDED', ended_at = COALESCE(ended_at, now())
 		WHERE id = $1 AND status IN ('SCHEDULED', 'LIVE')`, callID)
 	if err != nil {
 		return nil, err
@@ -1071,15 +1178,29 @@ func (s *Store) RevokeInvite(ctx context.Context, orgID, callerID, callID, invit
 // ── Reads ────────────────────────────────────────────────────────────────────
 
 type callRow struct {
+	// status is the EFFECTIVE status (see effectiveStatusSQL): a call that has
+	// run past its scheduled end reads ENDED here even before the sweeper has
+	// moved the row, so every guard below that refuses an ended call refuses a
+	// lapsed one too.
 	id, orgID, kind, status string
 	channelID               *string
+	// lapsed is true when the row is still open in the table but past its
+	// end. Only endsCallOnLeave needs it: a host leaving such a call should
+	// still close it for real rather than leave that to the next sweep.
+	lapsed bool
+	// adhoc is DIRECT with no scheduled_at (see adhocDirectSQL): a 1:1 ring that
+	// grows into a conference. It is not a Meeting and does not follow the
+	// Meeting lifecycle.
+	adhoc bool
 }
 
 func getCallRowTx(ctx context.Context, tx pgx.Tx, callID string) (*callRow, error) {
 	var c callRow
 	err := tx.QueryRow(ctx,
-		`SELECT id, org_id, kind, status, channel_id FROM calls WHERE id = $1`, callID).
-		Scan(&c.id, &c.orgID, &c.kind, &c.status, &c.channelID)
+		`SELECT id, org_id, kind, `+effectiveStatusSQL("")+`, channel_id, `+lapsedSQL("")+`,
+		        `+adhocDirectSQL("")+`
+		 FROM calls WHERE id = $1`, callID).
+		Scan(&c.id, &c.orgID, &c.kind, &c.status, &c.channelID, &c.lapsed, &c.adhoc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrForbidden
 	}
@@ -1100,6 +1221,11 @@ type callerSeat struct {
 	// is what lets the steady-state waiting poll skip its UPDATE entirely and
 	// stay a read-only transaction.
 	waiting bool
+	// joined is whether they have ever been in the call's room (joined_at is
+	// set). It separates someone who WALKS OUT of a 1:1 from someone who was
+	// only ever rung: the first ends it (adhocShouldEnd), the second is a
+	// decline and goes through DeclineCall.
+	joined bool
 }
 
 // getCallAndSeatTx reads the call and the caller's place in it together.
@@ -1128,13 +1254,16 @@ func getCallAndSeatTx(
 		seat callerSeat
 	)
 	err := tx.QueryRow(ctx, `
-		SELECT c.id, c.org_id, c.kind, c.status, c.channel_id,
-		       COALESCE(p.role, ''), p.waiting_since IS NOT NULL
+		SELECT c.id, c.org_id, c.kind, `+effectiveStatusSQL("c")+`, c.channel_id,
+		       `+lapsedSQL("c")+`, `+adhocDirectSQL("c")+`,
+		       COALESCE(p.role, ''), p.waiting_since IS NOT NULL,
+		       COALESCE(p.joined_at IS NOT NULL, false)
 		FROM calls c
 		LEFT JOIN call_participants p
 		       ON p.call_id = c.id AND p.user_id = $2
 		WHERE c.id = $1`, callID, userID).
-		Scan(&c.id, &c.orgID, &c.kind, &c.status, &c.channelID, &seat.role, &seat.waiting)
+		Scan(&c.id, &c.orgID, &c.kind, &c.status, &c.channelID, &c.lapsed, &c.adhoc,
+			&seat.role, &seat.waiting, &seat.joined)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, seat, ErrForbidden
 	}
@@ -1259,7 +1388,8 @@ func getCallTx(ctx context.Context, tx pgx.Tx, callID string) (*CallDTO, error) 
 	)
 	err := tx.QueryRow(ctx, `
 		SELECT id, org_id, kind, channel_id, title, media, created_by,
-		       scheduled_at, ends_at, started_at, started_by, ended_at, status, created_at,
+		       scheduled_at, ends_at, started_at, started_by, `+effectiveEndedAtSQL("")+`,
+		       `+effectiveStatusSQL("")+`, created_at,
 		       series_id::text, `+channelIDsVisible+`
 		FROM calls WHERE id = $1`, callID).
 		Scan(&d.ID, &d.OrgID, &d.Kind, &d.ChannelID, &d.Title, &d.Media, &d.CreatedBy,
@@ -1387,6 +1517,7 @@ func (s *Store) ListChannelCalls(
 		ids, err := callIDsTx(ctx, tx, `
 			SELECT id FROM calls
 			WHERE channel_id = $1 AND status IN ('SCHEDULED', 'LIVE')
+			  AND NOT `+lapsedSQL("")+`
 			ORDER BY scheduled_at DESC NULLS FIRST
 			LIMIT $2`, channelID, limit)
 		if err != nil {
@@ -1409,6 +1540,9 @@ func (s *Store) ListChannelCalls(
 const MyCallsHistoryDays = 30
 
 // ListMyCalls returns the calls the caller is a participant of, newest first.
+//
+// Ad-hoc calls (adhocDirectSQL) are not in it, here or in the history and range
+// reads: a call somebody rang is not a meeting on anyone's list.
 // Includes cross-org meetings they were invited to, which is the read path the
 // participant RLS disjunct exists for.
 //
@@ -1424,23 +1558,95 @@ func (s *Store) ListMyCalls(ctx context.Context, orgID, callerID string, limit i
 		// next SeriesUpcomingInList upcoming occurrences of each series are
 		// listed. Everything else, one-offs included, is untouched: the filter
 		// passes any row that is not an upcoming occurrence of a series.
+		//
+		// WHICH calls make the page and the order they come back in are two
+		// questions. The page used to be "the newest `limit` by time", which for
+		// a list of upcoming meetings means the FURTHEST ones — a LIVE call or
+		// the next meeting was exactly what fell off the end of an overflowing
+		// list. So the page is chosen live first, then upcoming soonest-first,
+		// then finished calls most-recent-first, and only then put back into the
+		// response order clients have always received: newest first. A list that
+		// fits its page is therefore unchanged.
+		//
+		// "Open" below means the EFFECTIVE status (effectiveStatusSQL), not the
+		// stored one: a call past its scheduled end is a finished call here even
+		// if the sweeper has not yet moved the row, so it can never be offered as
+		// Live or Upcoming. And a CHANNEL call is only open to a CURRENT member of
+		// its channel — the same rule the token endpoint applies
+		// (AuthorizeCallAccess), so a call this list shows as joinable is one the
+		// caller can actually enter. Someone who has left the channel keeps a stale
+		// participant row; without this they were shown a Live call that always
+		// answered 403.
 		ids, err := callIDsTx(ctx, tx, `
-			SELECT id FROM (
+			WITH eligible AS (
 			    SELECT c.id,
 			           COALESCE(c.scheduled_at, c.created_at) AS at,
-			           (c.series_id IS NOT NULL AND c.status = 'SCHEDULED') AS upcoming_of_series,
-			           row_number() OVER (PARTITION BY c.series_id, c.status
-			                              ORDER BY c.scheduled_at) AS nth
+			           `+effectiveStatusSQL("c")+` AS st,
+			           (c.series_id IS NOT NULL AND `+effectiveStatusSQL("c")+` = 'SCHEDULED') AS upcoming_of_series,
+			           row_number() OVER (PARTITION BY c.series_id, `+effectiveStatusSQL("c")+`
+			                              ORDER BY c.scheduled_at) AS nth,
+			           COALESCE(`+effectiveEndedAtSQL("c")+`, c.scheduled_at, c.created_at) AS finished_at
 			    FROM calls c
 			    JOIN call_participants p ON p.call_id = c.id AND p.user_id = $1
-			    WHERE c.status IN ('SCHEDULED', 'LIVE')
-			       OR (c.status IN ('ENDED', 'CANCELLED')
-			           AND COALESCE(c.ended_at, c.scheduled_at, c.created_at)
-			               > now() - make_interval(days => $3))
-			) t
-			WHERE NOT upcoming_of_series OR nth <= $4
-			ORDER BY at DESC
-			LIMIT $2`, callerID, limit, MyCallsHistoryDays, SeriesUpcomingInList)
+			    WHERE NOT `+adhocDirectSQL("c")+`
+			      AND NOT (c.kind = 'CHANNEL' AND c.channel_id IS NOT NULL
+			               AND c.status IN ('SCHEDULED', 'LIVE')
+			               AND NOT EXISTS (SELECT 1 FROM channel_members m
+			                               WHERE m.channel_id = c.channel_id AND m.user_id = $1))
+			), open_or_recent AS (
+			    SELECT * FROM eligible
+			    WHERE st IN ('SCHEDULED', 'LIVE')
+			       OR (st IN ('ENDED', 'CANCELLED')
+			           AND finished_at > now() - make_interval(days => $3))
+			), page AS (
+			    SELECT id, at FROM open_or_recent
+			    WHERE NOT upcoming_of_series OR nth <= $4
+			    ORDER BY CASE st WHEN 'LIVE' THEN 0 WHEN 'SCHEDULED' THEN 1 ELSE 2 END,
+			             CASE WHEN st IN ('LIVE', 'SCHEDULED') THEN at END ASC,
+			             CASE WHEN st NOT IN ('LIVE', 'SCHEDULED') THEN at END DESC,
+			             id
+			    LIMIT $2
+			)
+			SELECT id FROM page ORDER BY at DESC, id`,
+			callerID, limit, MyCallsHistoryDays, SeriesUpcomingInList)
+		if err != nil {
+			return err
+		}
+		return appendCallsTx(ctx, tx, ids, &out)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListMyRingingCalls returns the calls the caller is RIGHT NOW being rung
+// for — an open, unexpired invitation on a LIVE call they have neither
+// joined, declined, nor missed.
+//
+// Exists for reconnect catch-up: the ws-gateway's replay of missed events
+// deliberately does not re-announce a ring on reconnect (clients gate
+// "announce" on `!meta.replayed`, since re-ringing every pending invite on
+// every reconnect would be its own bug), so a client that was offline when
+// a ring started and comes back while it is still open has nothing to tell
+// it the ring exists — this is that: a one-shot, caller-initiated check
+// rather than a replayed event, so it only ever reports a ring that is
+// still genuinely answerable at the moment it is asked.
+func (s *Store) ListMyRingingCalls(ctx context.Context, orgID, callerID string) ([]CallDTO, error) {
+	out := []CallDTO{}
+	err := s.withCaller(ctx, orgID, callerID, func(tx pgx.Tx) error {
+		ids, err := callIDsTx(ctx, tx, `
+			SELECT cp.call_id
+			FROM call_participants cp
+			JOIN calls c ON c.id = cp.call_id
+			WHERE cp.user_id = $1
+			  AND c.status = 'LIVE'
+			  AND cp.ring_expires_at IS NOT NULL
+			  AND cp.ring_expires_at > now()
+			  AND cp.joined_at IS NULL
+			  AND cp.left_at IS NULL
+			  AND cp.declined_at IS NULL
+			  AND cp.missed_at IS NULL`, callerID)
 		if err != nil {
 			return err
 		}
@@ -1492,7 +1698,8 @@ func appendCallsTx(ctx context.Context, tx pgx.Tx, ids []string, out *[]CallDTO)
 	seriesOf := map[string]string{} // call id -> series id, for the summaries below
 	rows, err := tx.Query(ctx, `
 		SELECT id, org_id, kind, channel_id, title, media, created_by,
-		       scheduled_at, ends_at, started_at, started_by, ended_at, status, created_at,
+		       scheduled_at, ends_at, started_at, started_by, `+effectiveEndedAtSQL("")+`,
+		       `+effectiveStatusSQL("")+`, created_at,
 		       series_id::text, `+channelIDsVisible+`
 		FROM calls WHERE id = ANY($1)`, ids)
 	if err != nil {
@@ -1901,6 +2108,9 @@ type CallNotice struct {
 	// the right answer for everything except call.waiting — that goes to the
 	// people who can start the call and to nobody else.
 	Recipients []string
+	// Change is events.ChangeUpdated when this re-announces an edited meeting;
+	// empty otherwise. Only meaningful on call.scheduled.
+	Change string
 }
 
 // EmitCallLifecycle publishes a call notification through the transactional
@@ -1950,6 +2160,7 @@ func (s *Store) EmitCallLifecycle(ctx context.Context, c *CallDTO, n CallNotice)
 		Status:      c.Status,
 		ActorID:     n.ActorID,
 		ShareSource: n.ShareSource,
+		Change:      n.Change,
 		Members:     recipients,
 	}
 	if c.ChannelID != nil {
@@ -1959,6 +2170,36 @@ func (s *Store) EmitCallLifecycle(ctx context.Context, c *CallDTO, n CallNotice)
 		evt.ScheduledAt = *c.ScheduledAt
 	}
 	return s.withBypass(ctx, func(tx pgx.Tx) error {
+		// A ring is read aloud ("X added you to ..."), and so are the three
+		// ring-resolution events below ("X declined" / "X did not answer" /
+		// "You missed a call from X") — everything else stays silent and pays
+		// nothing for the lookup. A user with no projected name yet is simply
+		// left out.
+		switch n.Type {
+		case events.TypeCallRing, events.TypeCallDeclined, events.TypeCallNoAnswer, events.TypeCallMissed:
+		default:
+			return insertOutbox(ctx, tx, c.ID, evt)
+		}
+		if n.ActorID != "" {
+			uname, display, nerr := s.cachedUserNames(ctx, tx, c.OrgID, n.ActorID)
+			if nerr != nil {
+				return nerr
+			}
+			evt.ActorName = display
+			if evt.ActorName == "" {
+				evt.ActorName = uname
+			}
+		}
+		if n.Type == events.TypeCallRing {
+			// The roster as it stands NOW, in this transaction: a ring is how a
+			// 1:1 is told from a conference on the other end, so it carries the
+			// seat count rather than leaving each client to guess.
+			if err := tx.QueryRow(ctx,
+				`SELECT count(*) FROM call_participants WHERE call_id = $1`, c.ID).
+				Scan(&evt.ParticipantCount); err != nil {
+				return err
+			}
+		}
 		// Keyed by call id so every event for one call lands on the same Kafka
 		// partition and therefore arrives in order — a client must never see
 		// "ended" before the "ring" that preceded it.

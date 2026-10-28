@@ -12,6 +12,9 @@ const api = {
   callId: params.get("callId") ?? "",
   title: params.get("title") ?? "",
   organizer: params.get("organizer") ?? "",
+  adhoc: params.get("adhoc") === "1",
+  media: params.get("media") === "voice" ? "voice" : params.get("media") === "video" ? "video" : undefined,
+  ringing: params.get("ringing") === "1",
 
   /** Main pushed a refreshed title/organizer for the SAME callId — see
    *  MeetingInviteManager.show()'s early-return branch. */
@@ -29,8 +32,11 @@ const api = {
    *  handshake as sticky.ts's own `ready()`. */
   ready: () => ipcRenderer.send("meeting-invite:ready", api.callId),
 
-  /** Video / Voice joins the call and closes the popup; Leave only closes it. */
-  act: (action: "video" | "voice" | "leave") =>
+  /** Video / Voice joins the call and closes the popup; Leave only closes it;
+   *  Decline (any real ring — ad-hoc, or a MEETING/CHANNEL invite once
+   *  `ringing` — see meeting-invite.tsx) also tells the server "no" via the
+   *  main window before closing. */
+  act: (action: "video" | "voice" | "leave" | "decline") =>
     ipcRenderer.send("meeting-invite:act", { callId: api.callId, action }),
 };
 

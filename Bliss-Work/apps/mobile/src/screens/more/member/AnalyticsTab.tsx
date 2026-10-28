@@ -3,7 +3,7 @@ import { BarChart3 } from 'lucide-react-native';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRuntime } from '@taskboard/app/lib/runtime';
-import { ACTIVITY_RANGES, computeRange, parseLocalDay, type RangeKey } from '@taskboard/app/lib/dateRange';
+import { activityRanges, computeRange, parseLocalDay, type RangeKey } from '@taskboard/app/lib/dateRange';
 import { formatDuration, surfaceLabel } from '@taskboard/app/features/member/activityLabels';
 import type { NamedCount } from '@taskboard/shared';
 import { Card } from '../../../components/Card';
@@ -15,7 +15,8 @@ import { radius, spacing, type ThemeColors } from '../../../constants/theme';
 import { useThemeColors } from '../../../theme/ThemeProvider';
 import { isForbidden } from './memberUi';
 
-const RANGES = ACTIVITY_RANGES.filter((r) => r.key !== 'custom');
+// A function, not a constant: the labels are translated, so they must be read after i18n is up.
+const RANGES = () => activityRanges().filter((r) => r.key !== 'custom');
 
 /**
  * `GET /telemetry/members/{id}/summary` — rollups computed server-side by
@@ -48,7 +49,7 @@ export function AnalyticsTab({ subject }: { subject: string }) {
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipRow}>
-        {RANGES.map((r) => (
+        {RANGES().map((r) => (
           <Chip key={r.key} label={r.label} active={range === r.key} onPress={() => setRange(r.key)} />
         ))}
       </ScrollView>

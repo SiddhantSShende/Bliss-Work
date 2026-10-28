@@ -34,6 +34,11 @@
     },
     "you": "You",
     "startChatting": "Start chatting",
+    "selfChat": {
+      "title": "Notes to Self",
+      "subtitle": "Your personal space",
+      "openFailed": "Couldn't open Notes to Self"
+    },
     "empty": {
       "title": "No chats yet",
       "hint": "Tap + to start a conversation."
@@ -53,7 +58,8 @@
       "message": "This will delete this chat history for you. The other person will keep their copy.",
       "confirmLabel": "Delete chat"
     },
-    "deleteErrorToast": "Couldn't delete this chat"
+    "deleteErrorToast": "Couldn't delete this chat",
+    "groupCall": "Group call"
   },
   "channelsList": {
     "title": "Channels",
@@ -169,6 +175,10 @@
     "errorToast": "Couldn't rename the channel"
   },
   "channelMembers": {
+    "tabs": {
+      "members": "Members",
+      "analytics": "Analytics"
+    },
     "addPeople": "Add people",
     "addedToast": "Added to the channel",
     "actionFailed": "Action failed",
@@ -223,6 +233,7 @@
     },
     "unavailable": "Unavailable",
     "openItem": "Open {{name}}",
+    "downloadItem": "Download {{name}}",
     "emptyDocs": {
       "title": "No documents yet",
       "hint": "Files that aren't photos or video — PDFs, spreadsheets, archives — collect here."

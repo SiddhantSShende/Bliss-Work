@@ -23,7 +23,7 @@ short version for someone changing the code.
 | `internal/bridge` | The two directions: Kafka→JetStream, JetStream→Kafka. |
 | `internal/config` | The deployment contract; every invalid combination fails at startup. |
 | `internal/health` | `/healthz` `/readyz` `/status` `/metrics`. |
-| `internal/backoff` | Capped exponential backoff with full jitter. |
+| `services/shared/backoff` | Capped exponential backoff with full jitter. |
 
 ## The rules this code exists to keep
 

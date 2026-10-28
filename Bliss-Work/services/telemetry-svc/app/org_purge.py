@@ -11,6 +11,7 @@ gone is a no-op rather than an error.
 """
 from __future__ import annotations
 
+from crypto import cryptor
 from org_purge_tables import purge_org_tables
 
 from .db import session, set_bypass_rls
@@ -44,6 +45,8 @@ _TABLES = (
     "app_usage_daily",
     "site_usage_daily",
     "ingest_tokens",
+    "beacon_batches",
+    "client_event_claims",
     # Last. Once this row is gone the org's encrypted columns are unreadable,
     # so deleting it before the rows above would only make a partial failure
     # harder to reason about.
@@ -53,3 +56,7 @@ _TABLES = (
 
 async def purge_org(org_id: str) -> None:
     await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES)
+    # org_keys is committed-gone now — drop this process's cached plaintext
+    # DEK for the org too, or it stays decryptable from memory until
+    # data_dek_cache_ttl_seconds expires despite the crypto-shred.
+    cryptor().purge_org(org_id)

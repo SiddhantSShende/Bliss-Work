@@ -158,7 +158,25 @@ class RecurrenceSpec(BaseModel):
 # validated as UUIDs so a malformed id is a clean 422 at the edge rather than a
 # deeper failure when it reaches a SQL binding or the messaging-svc fan-out.
 class CreateTaskRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    # The task's own identity — what every task list, card, chat header,
+    # notification and export shows as its heading. Kept separate from `title`
+    # below, which (despite the name) is actually the PROJECT this task is
+    # filed under: it is looked up/created via resolve_or_create_project and
+    # never stored as the task's title. Renaming `title` would ripple through
+    # every existing caller and test that already treats it as the project
+    # name, so it is left as-is and the real task title is this new field.
+    #
+    # Both are now OPTIONAL: a client built against Smart Task Allocation
+    # (see app/allocation.py) omits them entirely and lets the server derive
+    # the title from projectId/newProjectName/channelIds/assigneeIds instead
+    # — see _validate_allocation below and create_task's two branches. A
+    # client sending taskTitle keeps today's exact behavior; the two modes
+    # are mutually exclusive, never merged.
+    taskTitle: str | None = Field(default=None, min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    # Smart Task Allocation fields (derived-title mode only).
+    projectId: str | None = None
+    newProjectName: str | None = Field(default=None, min_length=1, max_length=200)
     description: str = Field(default="", max_length=10_000)
     assigneeIds: list[str] = Field(default_factory=list, max_length=MAX_ASSIGNEES)
     # Channels the task is allocated to, alongside `assigneeIds` (either, or both).
@@ -185,6 +203,38 @@ class CreateTaskRequest(BaseModel):
         if value is not None and value.tzinfo is None:
             raise ValueError("datetimes must include a timezone")
         return value
+
+    @field_validator("taskTitle", "newProjectName")
+    @classmethod
+    def _not_blank(cls, value: str | None) -> str | None:
+        # min_length=1 alone would accept a whitespace-only string (len > 0 but
+        # nothing to show as the task's heading), so trim here and reject what
+        # that leaves empty — the client is expected to trim too, but the
+        # server is the boundary that actually enforces it.
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("must not be empty or whitespace-only")
+        return trimmed
+
+    @model_validator(mode="after")
+    def _validate_title_mode(self) -> "CreateTaskRequest":
+        # Legacy mode (taskTitle given) and derived mode (title absent) are
+        # mutually exclusive: `title`'s is-a-project-name meaning only ever
+        # applied alongside taskTitle, so letting the two mix would silently
+        # reinterpret one or the other.
+        if self.taskTitle is not None:
+            if self.title is None:
+                raise ValueError("title is required alongside taskTitle")
+            if self.projectId is not None or self.newProjectName is not None:
+                raise ValueError("projectId/newProjectName are not used alongside taskTitle")
+        else:
+            if self.title is not None:
+                raise ValueError("title requires taskTitle; omit both to use Smart Task Allocation")
+            if self.projectId is not None and self.newProjectName is not None:
+                raise ValueError("projectId and newProjectName are mutually exclusive")
+        return self
 
     @model_validator(mode="after")
     def _validate_allocation(self) -> "CreateTaskRequest":
@@ -258,12 +308,14 @@ class CreateTaskResponse(BaseModel):
 class ScheduledAssignee(BaseModel):
     userId: str
     username: str
+    displayName: str = ""
 
 
 class ScheduledTaskDTO(BaseModel):
     scheduleId: str
     title: str
     description: str
+    projectId: str | None = None
     # First channel only, kept for existing readers; `channelIds` is the full list.
     channelId: str | None = None
     channelIds: list[str] = []
@@ -334,6 +386,14 @@ class StickyTaskDTO(BaseModel):
     orgId: str
     title: str
     description: str
+    projectId: str | None = None
+    # The channel this task is attached to (task_channels — a task may have
+    # several; this is the first one, same "first channel" semantic as the
+    # legacy tasks.channel_id mirror). Null for a task sent to named people
+    # only. Drives the sticky widget's "Chat" button: with a channel it opens
+    # that channel's conversation, otherwise it falls back to a DM with the
+    # sender.
+    channelId: str | None = None
     senderId: str
     senderUsername: str
     # The allocator's real name. `senderUsername` is the email local-part
@@ -390,14 +450,91 @@ class SentTaskDTO(BaseModel):
     title: str
     description: str
     createdAt: str
+    projectId: str | None = None
     deadlineAt: str | None = None
     assignees: list[SentAssignee]
     participants: list[dict]
 
 
+ProjectStatus = Literal["ACTIVE", "COMPLETED"]
+
+
+class ProjectDTO(BaseModel):
+    id: str
+    name: str
+    channelId: str
+    # Every channel linked to the project via project_channels, including
+    # channelId itself. Always non-empty for a readable project.
+    channelIds: list[str] = Field(default_factory=list)
+    status: ProjectStatus
+    # Caller is this project's creator or an org_admin → the client renders
+    # the Complete Project button. The server re-checks regardless (see
+    # routes/projects_write.py) — this only decides what to OFFER.
+    canComplete: bool
+
+
+class CreateProjectRequest(BaseModel):
+    """Standalone project creation (Section 6.4): a project made on its own,
+    never implicitly through a task. Every channel named here must already
+    have >=2 real members (Section 5's domain invariant) — checked loudly,
+    one request, no task to otherwise anchor a silent partial failure to."""
+
+    name: str = Field(min_length=1, max_length=200)
+    channelIds: list[str] = Field(min_length=1, max_length=MAX_CHANNELS_PER_TASK)
+
+    @field_validator("name")
+    @classmethod
+    def _name_is_not_blank(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("name must not be empty or whitespace-only")
+        return trimmed
+
+
 class TransitionResponse(BaseModel):
     status: AssigneeStatus
     statusVersion: int
+
+
+# ── Task comments (sender + assignees, two levels deep — see
+# migrations/019_task_comments.sql) ──────────────────────────────────────────
+# Same bound as ReviewRequest.text below: plain text, no markup, no media.
+MAX_COMMENT_LENGTH = 4_000
+
+
+class CreateTaskCommentRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=MAX_COMMENT_LENGTH)
+
+    @field_validator("body")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        # min_length=1 alone lets a single space through; reject anything
+        # that is ALL whitespace while preserving the author's own
+        # whitespace/newlines otherwise (never silently trimmed).
+        if not v.strip():
+            raise ValueError("comment body must not be blank")
+        return v
+
+
+class TaskCommentDTO(BaseModel):
+    id: str
+    taskId: str
+    parentCommentId: str | None = None
+    authorId: str
+    authorUsername: str
+    authorDisplayName: str = ""
+    body: str
+    createdAt: str
+    updatedAt: str
+    # Only meaningful on a top-level comment (always 0 on a reply — replies
+    # cannot themselves be replied to).
+    replyCount: int = 0
+
+
+class TaskCommentPage(BaseModel):
+    comments: list[TaskCommentDTO]
+    nextCursor: str | None = None
+    hasMore: bool
 
 
 # ── Reviews (allocator → completed assignee) ──────────────────────────────────
@@ -480,3 +617,197 @@ def actions_for(status: str) -> list[TaskActionT]:
     if status == "ACKNOWLEDGED":
         return ["COMPLETE", "LEAVE"]
     return []
+
+
+# ── Analytics (snapshot-only; no history table, no trend-over-time) ───────────
+#
+# There is no whole-task/aggregate status anywhere in this schema — only the
+# per-assignee `task_assignees.status`. Two completion measures are reported,
+# always separately, NEVER conflated into one "completion rate":
+#
+#   assignmentCompletionRate  COMPLETED rows / ALL rows in scope. The raw rate
+#                             across every assignment, including a task with
+#                             five assignees where only one finished.
+#   uniqueTaskCompletionRate  A TASK counts complete when every one of its
+#                             assignee rows that is NOT LEFT and NOT IGNORED is
+#                             COMPLETED. A task where every assignee left or
+#                             ignored it (zero remaining rows) is reported
+#                             separately as "abandoned" — neither complete nor
+#                             incomplete.
+class StatusBreakdownDTO(BaseModel):
+    sent: int = 0
+    acknowledged: int = 0
+    completed: int = 0
+    ignored: int = 0
+    left: int = 0
+    missed: int = 0
+
+
+class CompletionMetricsDTO(BaseModel):
+    totalAssignments: int
+    completedAssignments: int
+    assignmentCompletionRate: float  # 0..100; 0 when totalAssignments == 0
+
+    totalUniqueTasks: int
+    completedUniqueTasks: int
+    abandonedUniqueTasks: int
+    remainingUniqueTasks: int
+    uniqueTaskCompletionRate: float  # 0..100; 0 when totalUniqueTasks == 0
+
+
+class TaskAnalyticsAssigneeDTO(BaseModel):
+    assigneeId: str
+    assigneeUsername: str
+    status: AssigneeStatus
+    assignedAt: str | None = None
+    acknowledgedAt: str | None = None
+    completedAt: str | None = None
+    ignoredAt: str | None = None
+    leftAt: str | None = None
+    missedAt: str | None = None
+    # completedAt - assignedAt, in seconds. Null unless this assignee is COMPLETED.
+    turnaroundSeconds: float | None = None
+
+
+class TaskAnalyticsDTO(BaseModel):
+    taskId: str
+    title: str
+    senderId: str
+    assignees: list[TaskAnalyticsAssigneeDTO]
+    statusBreakdown: StatusBreakdownDTO
+    completion: CompletionMetricsDTO
+
+
+class AssigneeWorkloadDTO(BaseModel):
+    assigneeId: str
+    assigneeUsername: str
+    assignedCount: int
+    completedCount: int
+    completionRate: float  # 0..100; 0 when assignedCount == 0
+
+
+class ChannelAnalyticsDTO(BaseModel):
+    channelId: str
+    statusBreakdown: StatusBreakdownDTO
+    completion: CompletionMetricsDTO
+    workload: list[AssigneeWorkloadDTO]
+
+
+class ProjectTaskAssigneeDTO(BaseModel):
+    assigneeId: str
+    assigneeUsername: str
+    status: AssigneeStatus
+    assignedAt: str | None = None
+
+
+# Per-task status in a project's breakdown list — the same completed/abandoned/
+# remaining rule the completion metrics above are built from (see the module
+# docstring), surfaced per task instead of only in aggregate.
+ProjectTaskStatus = Literal["COMPLETED", "ABANDONED", "IN_PROGRESS"]
+
+
+class ProjectTaskSummaryDTO(BaseModel):
+    taskId: str
+    title: str
+    senderId: str
+    senderUsername: str
+    createdAt: str
+    deadlineAt: str | None = None
+    # True once at least one assignee row on this task is MISSED — the same
+    # outcome deadlines.py's sweep already owns, never re-derived from
+    # deadlineAt client-side.
+    overdue: bool
+    taskStatus: ProjectTaskStatus
+    assignees: list[ProjectTaskAssigneeDTO]
+
+
+class ProjectAnalyticsDTO(BaseModel):
+    projectId: str
+    statusBreakdown: StatusBreakdownDTO
+    completion: CompletionMetricsDTO
+    workload: list[AssigneeWorkloadDTO]
+    overdueUniqueTasks: int
+    tasks: list[ProjectTaskSummaryDTO]
+    tasksOffset: int
+    tasksLimit: int
+    tasksTotal: int
+
+
+# ── Workspace-wide overview (open to every member, row-scoped for non-admins;
+# see tasks_analytics.workspace_overview) ──────────────────────────────────
+
+
+class WorkloadBreakdownDTO(BaseModel):
+    assigneeId: str
+    assigneeUsername: str
+    assignedCount: int
+    completedCount: int
+    inProgressCount: int
+    completionRate: float  # 0..100; 0 when assignedCount == 0
+
+
+class DailyActivityPointDTO(BaseModel):
+    day: str  # YYYY-MM-DD, local to the org's rollup — see _parse_overview_range
+    tasksCreated: int
+    tasksCompleted: int
+
+
+class ProjectPerformanceDTO(BaseModel):
+    projectId: str
+    name: str
+    totalUniqueTasks: int
+    completedUniqueTasks: int
+    completionRate: float  # 0..100; 0 when totalUniqueTasks == 0
+    # completionRate minus the same project's completionRate over the
+    # immediately preceding, equal-length period. None when the project had
+    # no tasks at all in that prior window (nothing to compare against —
+    # never fabricated as 0).
+    trendPct: float | None = None
+
+
+# A KPI's headline value for the selected range, alongside what the same
+# measure was over the immediately preceding, equal-length window, and a
+# day-bucketed series of real event counts (never a smoothed/invented curve)
+# for the card's sparkline.
+class KpiTrendDTO(BaseModel):
+    value: int
+    previousValue: int
+    deltaPct: float | None = None  # None when previousValue == 0
+    sparkline: list[int]
+
+
+class WorkspaceKpiTrendsDTO(BaseModel):
+    totalTasks: KpiTrendDTO
+    completed: KpiTrendDTO
+    inProgress: KpiTrendDTO
+    overdue: KpiTrendDTO
+
+
+# One calendar day's count of assignee rows that ENTERED each status that day
+# (keyed by that status's own timestamp column — assigned_at/acknowledged_at/
+# completed_at/missed_at/ignored_at/left_at). This is an event-flow view, not
+# a point-in-time snapshot: "Status Flow" shows how much work moved into each
+# status per day, the same per-event-day bucketing dailyActivity already uses
+# for created/completed.
+class StatusDayPointDTO(BaseModel):
+    day: str
+    sent: int
+    acknowledged: int
+    completed: int
+    missed: int
+    ignored: int
+    left: int
+
+
+class WorkspaceOverviewDTO(BaseModel):
+    statusBreakdown: StatusBreakdownDTO
+    completion: CompletionMetricsDTO
+    overdueUniqueTasks: int
+    inProgressUniqueTasks: int
+    workload: list[WorkloadBreakdownDTO]
+    projectPerformance: list[ProjectPerformanceDTO]
+    dailyActivity: list[DailyActivityPointDTO]
+    kpis: WorkspaceKpiTrendsDTO
+    statusFlow: list[StatusDayPointDTO]
+    rangeFrom: str
+    rangeTo: str

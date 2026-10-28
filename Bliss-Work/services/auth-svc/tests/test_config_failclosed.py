@@ -17,7 +17,10 @@ config = pytest.importorskip(
 Settings = config.Settings
 ValidationError = pytest.importorskip("pydantic").ValidationError
 
-# A fully-valid production config (overridable per-case).
+# A fully-valid production config (overridable per-case). Includes a valid
+# kms KEK provider config -- Phase 3C made DATA_KEK_PROVIDER=kms mandatory in
+# production, so a "good" config must now clear that check too, not just the
+# pre-existing dev-sentinel/DB/cookie checks.
 GOOD = dict(
     tb_env="production",
     data_master_passphrase="A" * 48,
@@ -28,6 +31,11 @@ GOOD = dict(
         "?sslmode=verify-full&sslrootcert=/etc/ssl/db/ca.crt"
     ),
     cookie_secure=True,
+    data_kek_provider="kms",
+    data_kms_backend="vault-transit",
+    data_kms_key_id="taskboard-dek",
+    vault_addr="https://vault:8200",
+    vault_token="s.xxxx",
 )
 
 
@@ -58,6 +66,36 @@ def test_prod_rejects_each_sentinel(monkeypatch, override):
     monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
     with pytest.raises(ValidationError):
         Settings(**{**GOOD, **override})
+
+
+# ── Phase 3C: DATA_KEK_PROVIDER must be kms in production ──────────────────
+
+
+def test_prod_rejects_dev_provider(monkeypatch):
+    monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
+    with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
+        Settings(**{**GOOD, "data_kek_provider": "dev"})
+
+
+def test_prod_rejects_missing_provider_default(monkeypatch):
+    """Leaving DATA_KEK_PROVIDER unset defaults to 'dev' -- the exact
+    misconfiguration this check exists to catch (a custom passphrase set,
+    Vault vars present, but the provider switch itself forgotten)."""
+    monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
+    good_without_provider = {k: v for k, v in GOOD.items() if k != "data_kek_provider"}
+    with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
+        Settings(**good_without_provider)
+
+
+def test_prod_accepts_kms_provider_with_valid_kms_config(monkeypatch):
+    monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
+    Settings(**GOOD)  # GOOD already sets data_kek_provider="kms" + valid vault fields
+
+
+def test_dev_mode_still_allows_dev_provider(monkeypatch):
+    monkeypatch.delenv("AUTH_INTERNAL_TOKEN", raising=False)
+    # Non-production: the dev provider (the default) must remain unaffected.
+    Settings(tb_env="development", data_kek_provider="dev")
 
 
 def test_prod_requires_internal_token(monkeypatch):

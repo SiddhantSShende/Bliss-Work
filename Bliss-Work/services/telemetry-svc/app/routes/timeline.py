@@ -1,19 +1,19 @@
-"""Per-member timeline, sessions, and the live roster."""
+"""Per-member timeline, sessions, and the live roster.
+
+Query/time helpers live in `timeline_helpers.py`.
+"""
 from __future__ import annotations
 
-import json
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
 
 from ..auth import Principal, require_principal
 from ..config import settings
-from crypto import CryptoError, cryptor
 from ..cursor import decode_cursor, encode_cursor
 from ..db import session, set_org_context
-from ..ingest import NON_EVENT_ACTIONS
-from ..logging_setup import log
+from ..ingest import NON_EVENT_ACTIONS, SECURITY_MIRROR_ACTIONS
 from ..schemas import (
     MemberActivityDTO,
     SessionDTO,
@@ -22,8 +22,27 @@ from ..schemas import (
     TimelinePage,
 )
 from .subject import require_admin, resolve_subject
+from .timeline_helpers import (
+    _detail,
+    _last_auth_actions,
+    _now,
+    _start_of_today,
+    _state,
+    _visible_floor,
+)
 
 router = APIRouter(prefix="/telemetry", tags=["telemetry"])
+
+# The timeline's "Outside Activity" filter: what the person's desktop saw them do
+# OUTSIDE BlissWork. It is a view over stored rows, not a stored category — no
+# row carries it, and ingestion is untouched. A single `category` cannot express
+# it: `app.focus` is stored as 'app', but the focus/blur/idle readings are
+# stored as 'engagement', the same category as sending a message. So the filter
+# is the 'app' category plus these stable action verbs (the ones the client's
+# activityLabels names: an application in front, switched away from / came back
+# to BlissWork, and the in-window and OS-level idle spans).
+OUTSIDE_FILTER = "outside"
+OUTSIDE_ACTIONS = frozenset({"app.focus", "blur", "focus", "idle.start", "idle.end", "os.idle"})
 
 
 def iso_z(dt: datetime | None) -> str | None:
@@ -100,6 +119,8 @@ async def timeline(
 ) -> TimelinePage:
     """One member's activity, newest first.
 
+    `category` is a stored category, or the `outside` view (see OUTSIDE_FILTER).
+
     Keyset-paginated on (occurred_at DESC, id DESC) — the same tuple the index is
     built on. OFFSET would be wrong here for a reason that shows up immediately
     in use: activity arrives continuously at the head of this list, so every new
@@ -107,11 +128,16 @@ async def timeline(
     """
     subject = resolve_subject(principal, user_id)
     before: tuple[datetime, str] | None = None
-    if cursor:
+    if cursor is not None:
         try:
             before = decode_cursor(cursor)
         except ValueError:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "malformed cursor")
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "malformed cursor"
+            ) from None
+    outside = category == OUTSIDE_FILTER
+    if outside:
+        category = None
 
     async with session() as db:
         await set_org_context(db, principal.org_id)
@@ -139,6 +165,20 @@ async def timeline(
                        AND (CAST(:cur_at AS timestamptz) IS NULL
                             OR (occurred_at, id) < (CAST(:cur_at AS timestamptz), CAST(:cur_id AS uuid)))
                        AND (CAST(:category AS text) IS NULL OR category = :category)
+                       -- The security record of a file open/download is the same
+                       -- act as the engagement row already in this list, so only
+                       -- the Security view shows it; everywhere else it would read
+                       -- as every file opened twice.
+                       AND (NOT (action = ANY(CAST(:mirror AS text[])))
+                            OR CAST(:category AS text) = 'security')
+                       AND (NOT CAST(:outside AS boolean)
+                            OR category = 'app'
+                            OR action = ANY(CAST(:outside_actions AS text[])))
+                       -- BlissWork's own window is reported as an app too, but
+                       -- time in it is in-app activity, not outside.
+                       AND NOT (CAST(:outside AS boolean)
+                                AND action = 'app.focus'
+                                AND lower(COALESCE(target_id, '')) = ANY(CAST(:in_app AS text[])))
                      ORDER BY occurred_at DESC, id DESC
                      LIMIT :lim
                     """
@@ -148,8 +188,11 @@ async def timeline(
                     "cur_at": before[0] if before else None,
                     "cur_id": before[1] if before else None,
                     "category": category, "lim": limit + 1,
+                    "outside": outside, "outside_actions": sorted(OUTSIDE_ACTIONS),
+                    "in_app": settings.in_app_executable_names,
                     "floor": _visible_floor(),
                     "hidden": sorted(NON_EVENT_ACTIONS),
+                    "mirror": sorted(SECURITY_MIRROR_ACTIONS),
                 },
             )
         ).all()
@@ -189,7 +232,7 @@ async def sessions_for(
 ) -> SessionPage:
     subject = resolve_subject(principal, user_id)
     before: tuple[datetime, str] | None = None
-    if cursor:
+    if cursor is not None:
         try:
             before = decode_cursor(cursor)
         except ValueError:
@@ -241,101 +284,3 @@ async def sessions_for(
         ),
     )
 
-
-async def _detail(db, org_id: str, blob) -> dict[str, str] | None:
-    """Decrypt the per-row detail, or return None.
-
-    A row whose detail cannot be decrypted is NOT an error worth failing the
-    whole page for: after a crypto-shred (right-to-erasure deletes the org's
-    DEK) every historical blob becomes permanently unreadable BY DESIGN, and the
-    timeline should still render the surrounding metadata rather than 500.
-    """
-    if blob is None:
-        return None
-    try:
-        raw = await cryptor().decrypt(db, org_id, blob)
-    except CryptoError:
-        log.info("detail_undecryptable", org_id=org_id)
-        return None
-    if not raw:
-        return None
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return None
-    return {k: str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else None
-
-
-async def _last_auth_actions(db, org_id: str) -> dict[str, tuple[datetime | None, datetime | None]]:
-    """Most recent login and logout per member, from the server-observed rows.
-
-    Bounded to the VISIBLE window (not the 90-day retention window) and to
-    `category = 'auth'`, which the (org_id, user_id, occurred_at DESC) index
-    serves directly.
-
-    The window matters for consistency, not just for policy: this feeds the
-    roster's last-login column, which sits beside a timeline that now stops at
-    seven days. Reading the retention window here would report an 89-day-old
-    sign-in next to a list that claims to hold everything.
-    """
-    rows = (
-        await db.execute(
-            text(
-                """
-                SELECT user_id,
-                       MAX(occurred_at) FILTER (WHERE action = 'login')  AS last_login,
-                       MAX(occurred_at) FILTER (WHERE action = 'logout') AS last_logout
-                  FROM activity_events
-                 WHERE org_id = :org AND category = 'auth'
-                   AND occurred_at >= now() - make_interval(days => :days)
-                 GROUP BY user_id
-                """
-            ),
-            {"org": org_id, "days": settings.visible_window_days},
-        )
-    ).all()
-    return {str(r.user_id): (r.last_login, r.last_logout) for r in rows}
-
-
-def _now() -> datetime:
-    from datetime import timezone
-
-    return datetime.now(timezone.utc)
-
-
-def _start_of_today() -> datetime:
-    return _now().replace(hour=0, minute=0, second=0, microsecond=0)
-
-
-def _visible_floor() -> datetime:
-    """The oldest moment the per-event detail views may show.
-
-    The timeline and the session list are the intrusive surfaces — a
-    minute-by-minute record of one named person — and they were the only
-    endpoints here with NO time bound at all: cursor and limit only, so "Load
-    older" walked back through the full 90-day retention horizon.
-
-    Clamping here rather than in the client is the point. A frontend-only limit
-    is a suggestion, and it would have left the same data one curl away.
-
-    Note the pagination falls out for free: once the query is floored, the
-    keyset walk simply runs out of rows and `next_cursor` goes null at the
-    boundary, so the "Load older" buttons disappear on their own.
-    """
-    return _now() - timedelta(days=settings.visible_window_days)
-
-
-def _state(has_open_session: bool, last_seen: datetime | None) -> str:
-    """Three states, where presence today has only two.
-
-    A session stays open while a tab is open but the person is away from the
-    keyboard; the sweeper is what eventually turns that into offline. Reporting
-    'idle' in between is the difference between "their laptop is on" and "they
-    are working" — which is the whole point of the distinction.
-    """
-    if not has_open_session or last_seen is None:
-        return "offline"
-    age = (_now() - last_seen).total_seconds()
-    if age > settings.session_timeout_seconds:
-        return "offline"  # sweeper has not caught it yet, but it is gone
-    return "online" if age <= 120 else "idle"

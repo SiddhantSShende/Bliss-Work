@@ -170,6 +170,8 @@ export function buildTaskRequest(d: TaskDraft): CreateTaskBody {
   const { deadlineAt, recurrenceDeadline } = deadlineRequest(deadlineForm(d), d.allocation);
   const startAt = localDateTimeWithOffset(toDateStr(d.startAt), toTimeStr(d.startAt))!;
   return {
+    // taskTitle is the task's own heading; `title` is the project it is filed under (this form has one field for both).
+    taskTitle: d.title.trim(),
     title: d.title.trim(),
     description: d.description.trim(),
     allocation: d.allocation,

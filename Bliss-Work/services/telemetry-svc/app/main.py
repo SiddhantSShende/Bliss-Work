@@ -12,18 +12,20 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import text
 
+from .audit_forward import close_client as close_audit_client
 from .config import settings
 from .consumer import consumer
 from crypto import init_cryptor
 from .db import dispose_engine, get_engine, init_engine, run_migrations
 from .errors import register_exception_handlers
+from .jobs.rollup import roller
 from .logging_setup import configure_logging, log
 from .middleware import BodySizeLimitMiddleware, PrincipalMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware
 from .rate_limit import limiter, rate_limit_handler
 from .routes.analytics import router as analytics_router
 from .routes.ingest import router as ingest_router
 from .routes.timeline import router as timeline_router
-from .sessions import sweeper
+from .sweeper import sweeper
 from .tracing import setup_tracing
 from tracing import shutdown_tracing
 
@@ -41,12 +43,17 @@ async def lifespan(app: FastAPI):
     await consumer.start()
     # Closes sessions nobody said goodbye for (killed tab, closed laptop lid).
     await sweeper.start()
+    # Keeps activity_daily (the heatmap's only data source) warm — nothing
+    # else runs the standalone rollup CLI on a schedule.
+    await roller.start()
     log.info("telemetry_svc_started", port=settings.port)
     try:
         yield
     finally:
+        await roller.stop()
         await sweeper.stop()
         await consumer.stop()
+        await close_audit_client()
         await dispose_engine()
         shutdown_tracing(log=log)  # flush any buffered spans (no-op when disabled)
         log.info("telemetry_svc_stopped")

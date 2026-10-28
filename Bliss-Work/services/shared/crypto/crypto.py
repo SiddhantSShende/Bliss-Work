@@ -279,6 +279,16 @@ class Cryptor:
         if plaintext is None:
             return None
         dek, version = await self._current_dek(conn, org_id)
+        # The header stores key_version in two bytes (see _HEADER). A version
+        # outside 0..65535 would make struct.pack raise a bare struct.error
+        # below instead of our own fail-closed CryptoError, and -- worse --
+        # a version that silently wrapped would stamp the WRONG version into
+        # the ciphertext, so a later decrypt would reach for a key that never
+        # encrypted it. Unreachable today (version is always a small int from
+        # _current_dek/_generate_dek/rotate_dek), kept explicit for the same
+        # reason crypto.go's Encrypt() already checks this (see its comment).
+        if not 0 <= version <= 0xFFFF:
+            raise CryptoError(f"key version {version} does not fit the ciphertext header")
         nonce = os.urandom(_NONCE_LEN)
         ct = AESGCM(dek).encrypt(nonce, plaintext.encode("utf-8"), org_id.encode("utf-8"))
         return _HEADER.pack(_FMT_V1, version) + nonce + ct
@@ -470,6 +480,17 @@ class Cryptor:
 
         When `conn` gives no way to observe how its transaction ends, the key is not
         cached at all: the next call finds the committed row, or creates a new one.
+
+        Safe to call more than once for the same org within ONE transaction (e.g.
+        a brand-new org's first `encrypt()` — `_generate_dek` — immediately
+        followed by an explicit `rotate_dek` on that same connection): each call
+        registers its OWN `settle`, and SQLAlchemy dispatches same-event
+        listeners in registration order, so on commit the LAST call's `settle`
+        — the most recent generation — runs last and is what `_current[org_id]`
+        ends up holding. Earlier calls' `_dek_cache[(org_id, version)]` entries
+        are keyed by their own version and are unaffected by a later call, so
+        every version generated in the transaction is still independently
+        cached once committed.
         """
         owner = _transaction_of(conn)
         if owner is None:
@@ -502,6 +523,27 @@ class Cryptor:
         event.listen(owner, rollback_event, lambda *_a: settle(False), once=True)
 
     async def _generate_dek(self, conn: AsyncConnection, org_id: str) -> tuple[bytes, int]:
+        """Create an org's FIRST DEK (key_version 1). Only reached from
+        `_current_dek` when no non-retired row exists yet for the org.
+
+        Takes the SAME `pg_advisory_xact_lock` key `rotate_dek` uses (see that
+        method's docstring). Without it, this path and `rotate_dek`'s own
+        bootstrap case (an explicit rotate of an org that has never had a key —
+        `cur is None` there too) can run on two different replicas at the same
+        moment: both see "no key yet" and both try to write key_version=1.
+        This path's `ON CONFLICT DO NOTHING` makes IT safe either way, but
+        `rotate_dek`'s INSERT is a plain INSERT (deliberately — a real
+        rotation must error, not silently no-op, if its computed version
+        already exists), so an unlocked race between the two would surface as
+        an uncaught IntegrityError there. Taking the lock here serializes the
+        two across replicas; within ONE replica they are already mutually
+        exclusive because `_current_dek` and `rotate_dek` share this org's
+        single `asyncio.Lock` (see `_lock`) before either reaches here.
+        """
+        await conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+            {"k": f"org_dek_rotate:{org_id}"},
+        )
         dek = os.urandom(32)
         version = 1
         wrapped, _kek_ver = await self._wrap(org_id, dek)
@@ -527,8 +569,35 @@ class Cryptor:
         """Rotate the org's DEK: create a new generation and retire the current one.
         Rotation is LAZY — existing ciphertext keeps decrypting via its embedded
         key_version (old DEK rows are retained, just marked retired); only NEW writes
-        use the new DEK. Returns (old_version, new_version)."""
+        use the new DEK. Returns (old_version, new_version).
+
+        ``self._lock(org_id)`` is an ``asyncio.Lock`` — process-local. It avoids
+        redundant work when two coroutines on the SAME pod race, but two
+        replicas each hold their own instance of it, so it does nothing to stop
+        pod A and pod B from both reading "current version 3" and both computing
+        new_version = 4, then colliding on org_keys' (org_id, key_version)
+        primary key. The correctness boundary is `pg_advisory_xact_lock`: a
+        transaction-scoped, Postgres-side lock keyed by org_id, same idiom as
+        `members_service._lock_org_admins` / `admin/exemptions.py`'s
+        same-key serialization. It is held for the lifetime of THIS transaction
+        (released automatically on commit, rollback, or connection loss — never
+        leaked) and is cross-process/cross-replica because it lives in Postgres,
+        not in either pod. Acquiring it BEFORE re-reading the current/max
+        version closes the race: whichever transaction gets the lock first sees
+        the true latest state, and the loser blocks until the winner's
+        transaction has ended, then re-reads and proceeds from the winner's
+        result rather than its own stale snapshot.
+
+        `_generate_dek` (an org's first-ever key, created lazily from
+        `_current_dek`) takes this SAME lock key before it is reached from
+        here too — see its docstring — so an explicit rotate of a
+        brand-new, keyless org cannot race that path across replicas either.
+        """
         async with self._lock(org_id):
+            await conn.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"org_dek_rotate:{org_id}"},
+            )
             cur = (
                 await conn.execute(
                     text(
@@ -562,10 +631,31 @@ class Cryptor:
                     ),
                     {"o": org_id, "v": old_version},
                 )
-            # Bust caches so the next encrypt picks up the new generation.
-            self._current.pop(org_id, None)
-            self._dek_cache[(org_id, new_version)] = (new_dek, time.monotonic() + self._ttl)
+            # Defer cache publication to commit (same mechanism _generate_dek
+            # uses — see _keep_until_commit). The new row is written inside
+            # THIS transaction and is not durable yet: publishing it to
+            # _current/_dek_cache eagerly, as this used to, meant a caller
+            # whose transaction later rolled back (or simply never committed)
+            # left the cache pointing at a key_version that was never written
+            # to the database — any encrypt() on another connection in the
+            # meantime would embed that version, and it would be unreadable
+            # forever once the cache entry expired. Deferring also means a
+            # rollback leaves `_current[org_id]` exactly as it was — still
+            # correct, since nothing actually changed in the database.
+            self._keep_until_commit(conn, org_id, new_dek, new_version)
             return old_version, new_version
+
+    def purge_org(self, org_id: str) -> None:
+        """Drop every cached plaintext DEK this process holds for org_id.
+
+        Call this after the org's org_keys rows have been durably deleted
+        (crypto-shredded), so the org's keys stop being usable from this
+        process's memory immediately rather than lingering in `_current`/
+        `_dek_cache` until data_dek_cache_ttl_seconds expires.
+        """
+        self._current.pop(org_id, None)
+        for key in [k for k in self._dek_cache if k[0] == org_id]:
+            del self._dek_cache[key]
 
 
 # ── Process singleton ────────────────────────────────────────────────────────

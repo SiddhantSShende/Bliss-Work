@@ -82,6 +82,8 @@ func (s *Server) Router() http.Handler {
 		// docs/API-LAZY-LOADING-AUDIT.md D1/S3.
 		r.Get("/notifications/unread-count", s.handleUnreadCount)
 		r.Post("/notifications/read-all", s.handleReadAll)
+		r.Post("/notifications/read-by-tasks", s.handleReadByTasks)
+		r.Post("/notifications/read-by-target", s.handleReadByTarget)
 		r.Post("/notifications/{id}/read", s.handleRead)
 		// Mobile push: the phone registers its FCM token here (and removes it on
 		// sign-out). Delivery itself happens in the consumer after a notification
@@ -345,13 +347,27 @@ func decodeNotificationCursor(raw string) (time.Time, uuid.UUID, error) {
 // unreadCountDTO is the response shape for handleUnreadCount.
 type unreadCountDTO struct {
 	UnreadCount int64 `json:"unreadCount"`
+	// TasksUnreadCount is the TASK_* subset of UnreadCount — the Tasks rail
+	// badge. Everything else (channel/DM messages, meetings, calls) counts
+	// toward UnreadCount (the bell) but must not inflate this one.
+	TasksUnreadCount int64 `json:"tasksUnreadCount"`
 }
+
+// taskKindPrefix matches every TASK_* kind (TASK_ASSIGNED, TASK_COMPLETED, ...)
+// by prefix, the same rule packages/app/src/lib/notificationDestination.ts's
+// notificationCategory() uses to classify a kind as "task" — so a new TASK_*
+// kind lands in the Tasks badge on both sides without either one needing an
+// explicit per-kind list.
+const taskKindPrefix = `TASK\_%`
 
 // handleUnreadCount serves GET /api/v1/notifications/unread-count. Unlike
 // handleList (capped at the 200 most recent rows), this counts every unread
 // notification the caller owns — a small, deliberate accuracy improvement
 // over summing the capped list client-side, not just a lighter version of
-// the same answer.
+// the same answer. It also returns the TASK_*-scoped subset of that count:
+// the bell badge and the Tasks rail badge share this one query/cache entry
+// but must read different fields from it, since a channel/DM/meeting/call
+// notification must never move the Tasks badge.
 func (s *Server) handleUnreadCount(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -359,18 +375,19 @@ func (s *Server) handleUnreadCount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var count int64
+	var count, taskCount int64
 	err := s.pool.QueryRow(r.Context(),
-		`SELECT count(*) FROM notifications
+		`SELECT count(*), count(*) FILTER (WHERE kind LIKE $2 ESCAPE '\')
+		   FROM notifications
 		  WHERE recipient_id = $1 AND read_at IS NULL`,
-		claims.UserID).Scan(&count)
+		claims.UserID, taskKindPrefix).Scan(&count, &taskCount)
 	if err != nil {
 		s.log.Error("unread count query failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, unreadCountDTO{UnreadCount: count})
+	writeJSON(w, http.StatusOK, unreadCountDTO{UnreadCount: count, TasksUnreadCount: taskCount})
 }
 
 func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
@@ -506,6 +523,205 @@ func (s *Server) markAllRead(ctx context.Context, tx pgx.Tx, userID, orgID strin
 		return nil
 	}
 	return s.publishNotificationRead(ctx, tx, orgID, userID, nil)
+}
+
+// maxReadByTasks bounds one read-by-tasks request: a Tasks list is a few dozen
+// rows, and the cap keeps one call from fanning out into an unbounded number of
+// NotificationRead events.
+const maxReadByTasks = 200
+
+// handleReadByTasks serves POST /api/v1/notifications/read-by-tasks
+// {"taskIds": [...]}. Marks the caller's unread notifications that belong to one
+// of those tasks as read — and ONLY those: a notification with no task, or tied
+// to a task not named here, is untouched, so opening the Tasks section can never
+// clear an unrelated unread. It is how "viewing a task reads its notifications"
+// is recorded where the notification actually lives, so the bell, the panel and
+// every other session read the same state. Answers {"updated": n}; idempotent.
+func (s *Server) handleReadByTasks(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var body struct {
+		TaskIDs []string `json:"taskIds"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(body.TaskIDs) > maxReadByTasks {
+		writeError(w, http.StatusBadRequest, "too many task ids")
+		return
+	}
+	taskIDs := make([]string, 0, len(body.TaskIDs))
+	for _, raw := range body.TaskIDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid task id")
+			return
+		}
+		taskIDs = append(taskIDs, id.String())
+	}
+
+	updated := 0
+	if len(taskIDs) > 0 {
+		tx, err := s.pool.Begin(r.Context())
+		if err != nil {
+			s.log.Error("begin tx failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		defer func() { _ = tx.Rollback(r.Context()) }()
+
+		updated, err = s.markReadByTasks(r.Context(), tx, claims.UserID, claims.OrgID, taskIDs)
+		if err != nil {
+			s.log.Error("mark read by tasks failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			s.log.Error("commit failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]int{"updated": updated})
+}
+
+// markReadByTasks flips the caller's unread notifications for these tasks and
+// enqueues one NotificationRead event per row that actually changed. One event
+// per row, not a single "all" event: other sessions answer a NotificationRead
+// with no id by marking EVERY cached notification read, which would be wrong for
+// a task-scoped change. Recipient-owned, like markRead, so it holds after an org
+// switch.
+func (s *Server) markReadByTasks(ctx context.Context, tx pgx.Tx, userID, orgID string, taskIDs []string) (int, error) {
+	return s.markReadReturning(ctx, tx, userID, orgID, markReadByTasksSQL, userID, taskIDs)
+}
+
+// The scoped mark-read statements. Each names its column literally: the scope is
+// chosen from a closed set in handleReadByTarget, never assembled from input.
+const (
+	markReadByTasksSQL = `UPDATE notifications
+		    SET read_at = now()
+		  WHERE recipient_id = $1 AND read_at IS NULL AND task_id = ANY($2::uuid[])
+		  RETURNING id`
+	markReadByConversationSQL = `UPDATE notifications
+		    SET read_at = now()
+		  WHERE recipient_id = $1 AND read_at IS NULL AND conversation_id = $2::uuid
+		  RETURNING id`
+	markReadByChannelSQL = `UPDATE notifications
+		    SET read_at = now()
+		  WHERE recipient_id = $1 AND read_at IS NULL AND channel_id = $2::uuid
+		  RETURNING id`
+	markReadByCallSQL = `UPDATE notifications
+		    SET read_at = now()
+		  WHERE recipient_id = $1 AND read_at IS NULL AND call_id = $2::uuid
+		  RETURNING id`
+)
+
+// markReadReturning runs one of the scoped UPDATE ... RETURNING id statements
+// above and enqueues a NotificationRead event for each row it flipped. Shared by
+// every scoped mark-read so they all announce their change the same way.
+func (s *Server) markReadReturning(ctx context.Context, tx pgx.Tx, userID, orgID, query string, args ...any) (int, error) {
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	var flipped []string
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		flipped = append(flipped, id.String())
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for i := range flipped {
+		if err := s.publishNotificationRead(ctx, tx, orgID, userID, &flipped[i]); err != nil {
+			return 0, err
+		}
+	}
+	return len(flipped), nil
+}
+
+// handleReadByTarget serves POST /api/v1/notifications/read-by-target with
+// exactly ONE of {"conversationId"}, {"channelId"} or {"callId"}. It marks the
+// caller's unread notifications that point at that one chat, channel or meeting
+// as read — and only those: a notification for any other conversation, channel or
+// meeting, or for a task, is untouched. It is the chat/channel/meeting twin of
+// read-by-tasks: "opening it reads its notifications", recorded where the
+// notification lives so the bell, the panel and every other session agree.
+// Answers {"updated": n}; idempotent. There is deliberately no way to name more
+// than one target or none, so this can never become a read-all.
+func (s *Server) handleReadByTarget(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var body struct {
+		ConversationID *string `json:"conversationId"`
+		ChannelID      *string `json:"channelId"`
+		CallID         *string `json:"callId"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	var query string
+	var raw *string
+	named := 0
+	if body.ConversationID != nil {
+		query, raw = markReadByConversationSQL, body.ConversationID
+		named++
+	}
+	if body.ChannelID != nil {
+		query, raw = markReadByChannelSQL, body.ChannelID
+		named++
+	}
+	if body.CallID != nil {
+		query, raw = markReadByCallSQL, body.CallID
+		named++
+	}
+	if named != 1 {
+		writeError(w, http.StatusBadRequest, "exactly one of conversationId, channelId or callId is required")
+		return
+	}
+	target, err := uuid.Parse(*raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid target id")
+		return
+	}
+
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		s.log.Error("begin tx failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	updated, err := s.markReadReturning(r.Context(), tx, claims.UserID, claims.OrgID, query, claims.UserID, target.String())
+	if err != nil {
+		s.log.Error("mark read by target failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		s.log.Error("commit failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"updated": updated})
 }
 
 // publishNotificationRead enqueues a NotificationRead outbox row on the

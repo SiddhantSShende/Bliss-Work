@@ -16,6 +16,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@taskboard/ui";
 
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ config: {} }) }));
+vi.mock("../features/SettingsSupport", () => ({ SettingsSupport: () => null }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { Settings } from "./Settings";
@@ -30,6 +31,21 @@ function renderSettings() {
   );
   return userEvent.setup();
 }
+
+describe("Contact card", () => {
+  it("appears above Theme and links the email address to the support mailbox", () => {
+    renderSettings();
+
+    const contactTitle = screen.getByText("Contact us");
+    const themeTitle = screen.getByText("Theme");
+    expect(contactTitle.compareDocumentPosition(themeTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("link", { name: "siddhant.shende@consultrnr.com" })).toHaveAttribute(
+      "href",
+      "mailto:siddhant.shende@consultrnr.com",
+    );
+    expect(screen.queryByRole("button", { name: "Email us" })).not.toBeInTheDocument();
+  });
+});
 
 /** Saving the custom theme drops back to the menu still open, so opening is a
  *  no-op when it already is — the trigger toggles. */

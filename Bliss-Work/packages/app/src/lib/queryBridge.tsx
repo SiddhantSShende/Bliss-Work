@@ -15,10 +15,12 @@ import {
   type UserDTO,
   type WsEventMeta,
   actionsFor,
+  isAdhocCall,
+  isConferenceSize,
 } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { useActiveThread } from "./activeThread";
-import { announceIncomingMeeting, dismissIncomingMeeting } from "./MeetingSession";
+import { announceCallResolution, announceIncomingMeeting, dismissIncomingMeeting } from "./MeetingSession";
 import { announceScheduledMeeting } from "./scheduledMeetingNotice";
 import i18n from "../i18n";
 import {
@@ -29,6 +31,10 @@ import type { PlatformConfig } from "../platform";
 import { useSession } from "../store/session";
 import { qk } from "./queryKeys";
 import { applyStickyPinChanged } from "./stickyPinState";
+import { watchReconnectResync } from "./reconnectResync";
+import { isPendingOwnEcho } from "./pendingOwnEcho";
+import { noteLivePresence, noteLiveSnapshot } from "./presenceFreshness";
+import { notifyRemoteThemePrefsChanged } from "./themeSync";
 // Re-exported for back-compat: every existing web import site pulls `qk`
 // from here (queryBridge used to define it locally). queryKeys.ts is the
 // canonical, platform-neutral source now (apps/mobile imports it directly,
@@ -44,7 +50,8 @@ import {
   patchThreadOnRead,
 } from "./inboxPatch";
 import { addRealtimeNotification, markNotificationPagesRead } from "./notificationPages";
-import { notificationDestination, openNotificationRoute } from "./notificationDestination";
+import { notificationRoute } from "./notificationDestination";
+import { openNotificationAt } from "./openNotification";
 import { decrementUnreadCount } from "./unreadNotificationCount";
 
 /** qk: canonical query keys. NOTE: `qk.inbox` stays task-only for back-compat
@@ -55,8 +62,28 @@ import { decrementUnreadCount } from "./unreadNotificationCount";
  *  same fallback CallRoom.tsx uses once you're actually in the room, so the
  *  incoming-meeting popup (announceIncomingMeeting) never shows a blank or
  *  undefined title. */
-function meetingTitle(e: { title?: string; kind: "DIRECT" | "CHANNEL" | "MEETING" }): string {
-  return e.title || (e.kind === "CHANNEL" ? "Channel call" : "Meeting");
+function meetingTitle(e: {
+  title?: string;
+  scheduledAt?: string;
+  participantCount?: number;
+  kind: "DIRECT" | "CHANNEL" | "MEETING";
+}): string {
+  // An ad-hoc call is a call, not a meeting — see isAdhocCall. It is only a
+  // CONFERENCE once its roster says so; two seats is a plain call.
+  if (isAdhocCall(e)) {
+    return (
+      e.title ||
+      i18n.t(
+        e.participantCount !== undefined && isConferenceSize(e.participantCount)
+          ? "calls:incomingNotice.conferenceTitle"
+          : "calls:incomingNotice.callTitle",
+      )
+    );
+  }
+  return (
+    e.title ||
+    (e.kind === "CHANNEL" ? i18n.t("meetings:view.scope.channelCall") : i18n.t("meetings:detail.kindLabel.meeting"))
+  );
 }
 
 /**
@@ -89,8 +116,6 @@ export function WsEventBridge() {
 
     // Electron relays events from the utilityProcess; web opens its own socket.
     const source = config.eventSource;
-    if (source) source.connect();
-    else void ws.connect();
 
     const handle = (e: ServerEvent, meta?: WsEventMeta) => {
       const me = useSession.getState().user?.id;
@@ -124,6 +149,9 @@ export function WsEventBridge() {
         case EventType.CallStarted:
         case EventType.CallWaiting:
         case EventType.CallRing:
+        case EventType.CallDeclined:
+        case EventType.CallNoAnswer:
+        case EventType.CallMissed:
         case EventType.CallShareStarted:
         case EventType.CallShareStopped:
           handleCallEvent(e, ctx);
@@ -159,6 +187,7 @@ export function WsEventBridge() {
         case EventType.TaskLeft:
         case EventType.TaskMissed:
         case EventType.TaskReviewed:
+        case EventType.TaskCommentCreated:
           handleTaskEvent(e, ctx);
           break;
         case EventType.NotificationCreated:
@@ -185,13 +214,59 @@ export function WsEventBridge() {
         case EventType.PresenceOffline:
           handlePresenceEvent(e, ctx);
           break;
+        case EventType.UserThemePrefsChanged:
+          // Signal-only — another session on this account changed the theme
+          // document. Re-pull GET /auth/me right away instead of waiting on
+          // ThemeSync's own focus/visibility fallback.
+          notifyRemoteThemePrefsChanged();
+          break;
       }
     };
 
     const off = source ? source.subscribe(handle) : ws.on(handle);
+    const statusSource = !source
+      ? ws
+      : source.onStatus
+        ? { onStatus: source.onStatus }
+        : undefined;
+    let ringRecoveryInFlight = false;
+    const offResync = statusSource
+      ? watchReconnectResync(statusSource, qc, undefined, () => {
+          // Recover a ring that started, or is still open, while this client
+          // was offline — the gateway's own replay deliberately never
+          // re-announces one (see the CallRing case above), so this is the
+          // only way a reconnecting client learns about it.
+          // One request at a time: a link that keeps dropping reconnects many
+          // times a minute, and the answer to the second is the answer to the first.
+          if (ringRecoveryInFlight) return;
+          ringRecoveryInFlight = true;
+          void api
+            .myRingingCalls()
+            .then((calls) => {
+              for (const c of calls) {
+                // Same shape the live CallRing case above announces: an ad-hoc
+                // call is shown as a call (Accept/Decline, accepted as placed),
+                // not as a meeting card with a Video/Voice picker.
+                announceIncomingMeeting(
+                  c.id,
+                  c.title || "",
+                  isAdhocCall(c) ? { participantCount: c.participants.length || undefined } : undefined,
+                  true,
+                );
+              }
+            })
+            .finally(() => {
+              ringRecoveryInFlight = false;
+            });
+        })
+      : undefined;
+
+    if (source) source.connect();
+    else void ws.connect();
 
     return () => {
       off();
+      offResync?.();
       // Queued invalidations belong to a subscription that no longer exists.
       invalidate.cancel();
       if (!source) ws.close();
@@ -274,7 +349,10 @@ function handleCallEvent(e: CallLifecycle, ctx: EventHandlerContext) {
       // no-op if nothing is currently showing this callId — see
       // onIncomingMeetingDismissed. Not gated on `live`: a popup somehow
       // still open across a reconnect is exactly the case worth clearing.
-      if (e.type === EventType.CallEnded || e.type === EventType.CallParticipantAdded) {
+      // Not for an ad-hoc call's participant_added: it goes to the whole room
+      // right behind the ring for the person just added, so it would take the
+      // newcomer's own incoming-call card down the moment it appeared.
+      if (e.type === EventType.CallEnded || (e.type === EventType.CallParticipantAdded && !isAdhocCall(e))) {
         dismissIncomingMeeting(e.callId);
       }
       break;
@@ -315,13 +393,53 @@ function handleCallEvent(e: CallLifecycle, ctx: EventHandlerContext) {
     case EventType.CallRing: {
       invalidate(qk.calls);
       // A ring is only meaningful live. Replaying it would ring the user
-      // for a call that was answered or abandoned hours ago.
+      // for a call that was answered or abandoned hours ago — a reconnect
+      // instead recovers a still-open ring via listMyRingingCalls (see the
+      // WS-open handler below).
       if (live && e.actorId !== me) {
         // With somewhere to go: this is how someone pulled into a call in
-        // progress gets there, and "you were added to a call" with no way
-        // to join it is a dead end.
-        announceIncomingMeeting(e.callId, meetingTitle(e));
+        // progress, or invited to a meeting that just went live, gets
+        // there — "you were added to a call" with no way to join it is a
+        // dead end. `ringing: true` is what lets the popup offer a real
+        // Decline (and dismiss on the server's own resolution) rather than
+        // the plain local-only dismiss a call.started FYI gets.
+        announceIncomingMeeting(
+          e.callId,
+          meetingTitle(e),
+          isAdhocCall(e) ? { actorName: e.actorName, participantCount: e.participantCount } : undefined,
+          true,
+        );
       }
+      break;
+    }
+    // A ring the caller placed was explicitly declined, or simply timed out
+    // unanswered — realtime-only, addressed by the server to the INVITER
+    // alone (see events.ts's own doc on CallDeclined/CallNoAnswer). Told to
+    // CallRoom (which is what is actually waiting on this, for a fresh
+    // ad-hoc 1:1 where the caller is still alone in the room) via the same
+    // window-event pattern as announceIncomingMeeting — see
+    // MeetingSession.announceCallResolution.
+    //
+    // Also dismisses IncomingMeetingNotice for this callId, defensively:
+    // these two events are not actually addressed to the invitee the card
+    // would be showing for, but a client that somehow still has a card open
+    // for this call (e.g. its own earlier ring, re-announced) should not be
+    // left stuck on it either.
+    case EventType.CallDeclined:
+    case EventType.CallNoAnswer: {
+      announceCallResolution(e.callId, {
+        reason: e.type === EventType.CallDeclined ? "declined" : "no_answer",
+        actorName: e.actorName,
+      });
+      dismissIncomingMeeting(e.callId);
+      break;
+    }
+    // The durable counterpart, to the INVITEE who missed the ring — a bell
+    // notification is what actually tells them (NotificationCreated, handled
+    // elsewhere); this only clears a card still open for it, same reasoning
+    // as the two cases above.
+    case EventType.CallMissed: {
+      dismissIncomingMeeting(e.callId);
       break;
     }
     // The room's record of who is sharing. The picture itself arrives on the
@@ -353,9 +471,16 @@ function handleMessageEvent(e: ServerEvent, ctx: EventHandlerContext) {
   const { qc, invalidate, me } = ctx;
   switch (e.type) {
     case EventType.MessageCreated: {
-      // Own messages are rendered optimistically by the open thread, so skip
-      // the echo here to avoid a duplicate; still refresh the conversation list.
-      if (e.senderId !== me) {
+      // This tab's own send is rendered optimistically by the open thread, so
+      // skip its echo while that temp row is pending to avoid a duplicate. The
+      // same user's message from another tab/device (or a forward / missed-call
+      // notice) has no temp row here and is appended like anyone else's; the
+      // id check below dedupes it against a row the 201 already swapped in.
+      // Either way the conversation list still refreshes.
+      if (
+        e.senderId !== me ||
+        !isPendingOwnEcho(qc.getQueryData<MessageDTO[]>(qk.messages(e.conversationId)), e.senderId, e.body)
+      ) {
         qc.setQueryData<MessageDTO[]>(qk.messages(e.conversationId), (prev) => {
           const next = prev ? [...prev] : [];
           if (!next.some((m) => m.id === e.messageId))
@@ -368,6 +493,7 @@ function handleMessageEvent(e: ServerEvent, ctx: EventHandlerContext) {
               kind: e.kind,
               isForward: e.isForward,
               forwardPlatform: e.forwardPlatform,
+              taskId: e.taskId ?? undefined,
               createdAt: e.occurredAt,
             });
           return next.sort((a, b) => a.seq - b.seq);
@@ -393,6 +519,10 @@ function handleMessageEvent(e: ServerEvent, ctx: EventHandlerContext) {
       // conversation list refreshes (revive + reorder + unread)
       invalidate(qk.conversations);
       invalidate(qk.unreadCounts);
+      // Best-effort: a message in ANY thread might be a task discussion's
+      // (task_discussions.thread_id is opaque to this event), so refetch the
+      // small bulk list rather than try to resolve which task this is here.
+      if (e.threadId) invalidate(qk.taskDiscussions);
       // People sidebar + open per-person feed (all-feed already patched).
       refreshInboxSidebars(invalidate);
       break;
@@ -503,8 +633,8 @@ function handleChannelEvent(e: ServerEvent, ctx: EventHandlerContext) {
         if (live) {
           toast.info(
             e.type === EventType.ChannelBlocked
-              ? "You were blocked from a channel"
-              : "You were removed from a channel",
+              ? i18n.t("shell:liveEvents.channelBlocked")
+              : i18n.t("shell:liveEvents.channelRemoved"),
           );
         }
         if (window.location.pathname.includes(e.channelId)) {
@@ -533,11 +663,15 @@ function handleChannelEvent(e: ServerEvent, ctx: EventHandlerContext) {
       break;
     }
     case EventType.ChannelMessageCreated: {
-      // Skip own echo (optimistically rendered by the open channel). For
-      // everyone else, patch the message straight into the cache so it
-      // appears instantly (no refetch round-trip) — the event already
+      // Skip this tab's own echo while its optimistic temp row is pending
+      // (see MessageCreated). Otherwise — including the same user's message
+      // from another tab/device — patch the message straight into the cache
+      // so it appears instantly (no refetch round-trip); the event already
       // carries every field ChannelMessageDTO needs.
-      if (e.senderId !== me) {
+      if (
+        e.senderId !== me ||
+        !isPendingOwnEcho(qc.getQueryData<ChannelMessageDTO[]>(qk.channelMessages(e.channelId)), e.senderId, e.body)
+      ) {
         qc.setQueryData<ChannelMessageDTO[]>(qk.channelMessages(e.channelId), (prev) => {
           const next = prev ? [...prev] : [];
           if (!next.some((m) => m.id === e.messageId))
@@ -553,6 +687,7 @@ function handleChannelEvent(e: ServerEvent, ctx: EventHandlerContext) {
               isForward: e.isForward,
               forwardPlatform: e.forwardPlatform,
               replyToId: e.replyToId,
+              taskId: e.taskId,
               createdAt: e.occurredAt,
             });
           return next.sort((a, b) => a.seq - b.seq);
@@ -578,6 +713,7 @@ function handleChannelEvent(e: ServerEvent, ctx: EventHandlerContext) {
       );
       invalidate(qk.channels);
       invalidate(qk.unreadCounts);
+      if (e.taskId) invalidate(qk.taskDiscussions);
       break;
     }
     case EventType.ChannelMessageDeleted: {
@@ -783,14 +919,26 @@ function handleTaskEvent(e: ServerEvent, ctx: EventHandlerContext) {
       }
       break;
     }
+    case EventType.TaskCommentCreated: {
+      // Signal-only (no comment text on the event, see events.ts) — refetch
+      // the open thread. Skip the author's own echo: CommentsPanel already
+      // applied their own post optimistically from the create response.
+      if (e.authorId !== me) {
+        invalidate(qk.taskComments(e.taskId));
+        if (e.parentCommentId) invalidate(qk.taskCommentReplies(e.taskId, e.parentCommentId));
+      }
+      break;
+    }
   }
 }
 
 // ── Notifications + desktop-note repair ──────────────────────────────────
 
 /**
- * The live toast for a CHANNEL_ADDED notification. The text is the one the bell
- * shows ("<Actor> added you to the channel <Name>"), composed by notification-svc.
+ * The live toast for a CHANNEL_ADDED notification — or CHANNEL_CREATED, the same
+ * news for someone a channel was created with. The text is the one the bell shows
+ * ("<Actor> added you to the channel <Name>" / "…to the new channel <Name>"),
+ * composed by notification-svc.
  * Clicking View opens the channel by the same rule as a click on the bell row:
  * the destination is built from the record's own channelId (never from its text),
  * and it goes there even if the user is in another channel or on another page.
@@ -798,14 +946,15 @@ function handleTaskEvent(e: ServerEvent, ctx: EventHandlerContext) {
  * `id` makes sonner replace, not stack, a toast it already has for this
  * notification.
  */
-function announceChannelAdded(e: NotificationCreatedEvent, { navigate, currentPath }: EventHandlerContext) {
-  const target = notificationDestination({ kind: "CHANNEL_ADDED", channelId: e.channelId });
+function announceChannelAdded(e: NotificationCreatedEvent, { qc, api, navigate, currentPath }: EventHandlerContext) {
+  const route = notificationRoute({ kind: e.kind, channelId: e.channelId });
   toast(e.text, {
     id: e.notificationId,
     ...(e.channelId && {
       action: {
         label: i18n.t("common:buttons.view"),
-        onClick: () => openNotificationRoute(navigate, currentPath(), target),
+        // The same click the bell row and the desktop popup run: mark read, then go.
+        onClick: () => openNotificationAt({ qc, api, navigate, currentPath }, e.notificationId, route),
       },
     }),
   });
@@ -837,7 +986,7 @@ function handleNotificationEvent(e: ServerEvent, ctx: EventHandlerContext) {
         // Only a notification this call actually inserted is announced, so a
         // redelivered frame (isNew is false) cannot toast twice, and never from
         // the reconnect replay — "added to a channel" hours ago is not news.
-        if (live && isNew && e.kind === "CHANNEL_ADDED") announceChannelAdded(e, ctx);
+        if (live && isNew && (e.kind === "CHANNEL_ADDED" || e.kind === "CHANNEL_CREATED")) announceChannelAdded(e, ctx);
         const active = useActiveThread.getState().thread;
         const isActiveThread =
           (e.kind === "DM_MESSAGE" && active?.kind === "chat" && active.conversationId === e.conversationId) ||
@@ -845,8 +994,8 @@ function handleNotificationEvent(e: ServerEvent, ctx: EventHandlerContext) {
         if (isActiveThread) {
           void api.markNotificationRead(e.notificationId).then(
             () => {
-              const flipped = markNotificationPagesRead(qc, (n) => n.id === e.notificationId);
-              decrementUnreadCount(qc, flipped);
+              const { total, tasks } = markNotificationPagesRead(qc, (n) => n.id === e.notificationId);
+              decrementUnreadCount(qc, total, tasks);
               invalidate(qk.notificationsUnreadCount);
             },
             () => {},
@@ -913,16 +1062,19 @@ function handlePresenceEvent(e: ServerEvent, ctx: EventHandlerContext) {
   const { qc } = ctx;
   switch (e.type) {
     case EventType.PresenceSnapshot: {
+      noteLiveSnapshot();
       qc.setQueryData<string[]>(qk.presence, e.online);
       break;
     }
     case EventType.PresenceOnline: {
+      noteLivePresence(e.userId);
       qc.setQueryData<string[]>(qk.presence, (prev) =>
         prev?.includes(e.userId) ? prev : [...(prev ?? []), e.userId],
       );
       break;
     }
     case EventType.PresenceOffline: {
+      noteLivePresence(e.userId);
       qc.setQueryData<string[]>(qk.presence, (prev) =>
         (prev ?? []).filter((id) => id !== e.userId),
       );

@@ -43,16 +43,19 @@
  * instead of the tab closing.
  */
 import { useCallback, useEffect, useState } from "react";
+import { logger } from "@taskboard/shared";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { isAdhocCall, isConferenceCall } from "@taskboard/shared";
 import { Button, EmptyState } from "@taskboard/ui";
 import { useConnectEventBridge, useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { OPENED_BY_APP_PARAM, closeMeetingTab, rememberMeetingTab } from "../lib/callWindow";
 import { MeetingSessionContext } from "../lib/MeetingSession";
 import { CallRoom } from "../features/CallRoomLazy";
+import { isCallOver } from "../lib/meetingView";
 
 export function CallWindow() {
   const { t } = useTranslation("calls");
@@ -88,27 +91,36 @@ export function CallWindow() {
   // meeting route. Kept per-tab rather than in the URL alone so it survives the
   // user browsing the rest of BlissWork with the meeting still running.
   const openedByApp = params.get(OPENED_BY_APP_PARAM) === "1";
+  // A Voice choice made where the window was opened (the Electron incoming-call
+  // popup cannot hand over anything but a call id and this route). Only "voice"
+  // is acted on: it can only ever turn the camera OFF. "video" is what the call
+  // row already says for a video call, and CallRoom reads that itself — so with
+  // no param, the persisted media type stays authoritative.
+  const explicitVoice = params.get("media") === "voice";
   useEffect(() => {
     if (openedByApp && callId) rememberMeetingTab(callId);
   }, [openedByApp, callId]);
 
+  // Where a tab that could not close goes: an ad-hoc call is not a meeting, so
+  // it does not land in the Meetings area.
+  const adhoc = !!call && isAdhocCall(call);
   const close = useCallback(() => {
-    closeMeetingTab(() => nav("/app/meetings", { replace: true }));
-  }, [nav]);
+    closeMeetingTab(() => nav(adhoc ? "/app" : "/app/meetings", { replace: true }));
+  }, [nav, adhoc]);
 
   // By the time this route renders at all, RequireAuth + SessionBootstrap
   // (App.tsx) have already resolved a session — there is no unauthenticated
   // path into this component.
   useEffect(() => {
-    console.debug("[CALL WINDOW] Session initialized");
+    logger.debug("[CALL WINDOW] Session initialized");
   }, []);
 
   useEffect(() => {
-    if (callId) console.debug("[CALL WINDOW] Loading call:", callId);
+    if (callId) logger.debug("[CALL WINDOW] Loading call:", callId);
   }, [callId]);
 
   useEffect(() => {
-    if (call) console.debug("[CALL WINDOW] Call loaded");
+    if (call) logger.debug("[CALL WINDOW] Call loaded");
   }, [call]);
 
   // The tab's own title says which meeting, because a person in three of these
@@ -117,7 +129,11 @@ export function CallWindow() {
     if (!call) return;
     const previous = document.title;
     document.title = t("window.tabTitle", {
-      title: call.title || t("window.untitledMeeting"),
+      title:
+        call.title ||
+        (isAdhocCall(call)
+          ? t(isConferenceCall(call) ? "incomingNotice.conferenceTitle" : "incomingNotice.callTitle")
+          : t("window.untitledMeeting")),
       brand: "BlissWork",
     });
     return () => {
@@ -132,7 +148,7 @@ export function CallWindow() {
 
   if (isLoading) {
     return (
-      <div className="meeting-surface meeting-theme meeting-mesh fixed inset-0 flex items-center justify-center text-sm text-muted">
+      <div className="meeting-surface meeting-mesh fixed inset-0 flex items-center justify-center text-sm text-muted">
         {t("window.loading")}
       </div>
     );
@@ -143,7 +159,7 @@ export function CallWindow() {
   // something a retry can plausibly fix, that one is not.
   if (isError || !call) {
     return (
-      <div className="meeting-surface meeting-theme meeting-mesh fixed inset-0 flex flex-col items-center justify-center gap-4 p-6">
+      <div className="meeting-surface meeting-mesh fixed inset-0 flex flex-col items-center justify-center gap-4 p-6">
         <EmptyState
           icon={<AlertCircle size={24} />}
           title={t("window.loadError.title")}
@@ -167,25 +183,28 @@ export function CallWindow() {
   // while the tab was gone would hand it to the room, which only discovers the
   // problem later via LiveKit's own connect timeout — a needless "Connecting…"
   // instead of an immediate answer.
-  if (call.status === "ENDED" || call.status === "CANCELLED") {
+  if (isCallOver(call)) {
+    // "Ended" is what happened to a meeting that ran its course; a cancelled one
+    // never happened, and keeps the vaguer wording that also covers losing access.
+    const cancelled = call.status === "CANCELLED";
     return (
-      <div className="meeting-surface meeting-theme meeting-mesh fixed inset-0 flex flex-col items-center justify-center gap-4 p-6">
+      <div className="meeting-surface meeting-mesh fixed inset-0 flex flex-col items-center justify-center gap-4 p-6">
         <EmptyState
           icon={<AlertCircle size={24} />}
-          title={t("window.unavailable.title")}
-          hint={t("window.unavailable.hint")}
+          title={cancelled ? t("window.unavailable.title") : t("window.ended.title")}
+          hint={cancelled ? t("window.unavailable.hint") : t("window.ended.hint")}
         />
         <Button variant="ghost" size="sm" onClick={close}>
-          {t("window.unavailable.close")}
+          {cancelled ? t("window.unavailable.close") : t("window.ended.close")}
         </Button>
       </div>
     );
   }
 
-  console.debug("[CALL WINDOW] Rendering CallRoom directly");
+  logger.debug("[CALL WINDOW] Rendering CallRoom directly");
   return (
     <MeetingSessionContext.Provider value={null}>
-      <CallRoom call={call} onClose={close} />
+      <CallRoom call={call} onClose={close} autoJoin={explicitVoice ? "voice" : undefined} />
     </MeetingSessionContext.Provider>
   );
 }

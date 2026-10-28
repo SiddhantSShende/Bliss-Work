@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, AppState, View } from 'react-native';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RuntimeProvider } from '@taskboard/app/lib/runtime';
-import { refreshSession } from '@taskboard/app/lib/refresh';
+import { isSessionDead, refreshSession } from '@taskboard/app/lib/refresh';
 import { useSession } from '@taskboard/app/store/session';
 import { ThemeProvider, useThemeColors } from '../theme/ThemeProvider';
 import { CallProvider } from '../calls/CallProvider';
 import { config, queryClient } from './appRuntime';
 import { usePushRegistration } from '../hooks/usePushRegistration';
 import { useChatNotificationHealth } from '../hooks/useChatNotificationHealth';
+import { shouldRetrySessionBootstrap, sessionBootstrapRetryDelay } from './sessionBootstrapPolicy';
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
@@ -38,13 +39,38 @@ function SessionBootstrap({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const s = await refreshSession(config.authBase, config.persistToken, config.getRefreshToken);
-      if (!s) useSession.getState().clear();
-      if (alive) setReady(true);
-    })();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryAttempt = 0;
+    let refreshing = false;
+    let unresolved = true;
+    const restore = async () => {
+      if (!alive || refreshing) return;
+      refreshing = true;
+      try {
+        const session = await refreshSession(config.authBase, config.persistToken, config.getRefreshToken);
+        if (!alive) return;
+        setReady(true);
+        if (!shouldRetrySessionBootstrap(session, isSessionDead())) {
+          unresolved = false;
+          return;
+        }
+
+        retryAttempt += 1;
+        retryTimer = setTimeout(() => void restore(), sessionBootstrapRetryDelay(retryAttempt));
+      } finally {
+        refreshing = false;
+      }
+    };
+    const appStateSub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active' || !alive || !unresolved) return;
+      if (retryTimer) clearTimeout(retryTimer);
+      void restore();
+    });
+    void restore();
     return () => {
       alive = false;
+      appStateSub.remove();
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);
 

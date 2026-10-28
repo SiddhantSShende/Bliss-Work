@@ -130,7 +130,7 @@ func TestCreateChannelPersistsSystemMessage(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("read system message: %v", err)
 	}
-	if got := decryptedBody(t, s, orgID, "channel_messages", "id", messageID); got != "Jordan Doe created the channel project room" {
+	if got := decryptedBody(t, s, orgID, "channel_messages", "id", messageID); got != "Jordan Doe created channel project room" {
 		t.Errorf("system message = %q", got)
 	}
 	if senderID != creatorID || kind != MessageKindChannelCreated {
@@ -190,7 +190,7 @@ func TestAddChannelMembersPersistsSingleSystemMessageAndJoinedEvent(t *testing.T
 	}); err != nil {
 		t.Fatalf("read member-added system message: %v", err)
 	}
-	if got := decryptedBody(t, s, orgID, "channel_messages", "id", messageID); got != "Alex Lee joined the channel" {
+	if got := decryptedBody(t, s, orgID, "channel_messages", "id", messageID); got != "Jordan Doe added Alex Lee to the channel" {
 		t.Errorf("system message = %q", got)
 	}
 	if senderID != actorID || kind != MessageKindChannelMemberAdded {
@@ -271,8 +271,8 @@ func TestInternalChannelMembershipRequiresCallerMembership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("member resolving their own locked channel: %v", err)
 	}
-	if !got.IsLocked || len(got.MemberIDs) != 1 || got.MemberIDs[0] != memberID {
-		t.Errorf("got %+v, want the single member and IsLocked=true", got)
+	if !got.IsLocked || got.Name != "private-eng" || len(got.MemberIDs) != 1 || got.MemberIDs[0] != memberID {
+		t.Errorf("got %+v, want name=private-eng, the single member and IsLocked=true", got)
 	}
 
 	// Same org, but never joined this channel — must be refused, not handed

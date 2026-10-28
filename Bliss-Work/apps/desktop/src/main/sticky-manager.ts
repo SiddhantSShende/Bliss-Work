@@ -1,65 +1,24 @@
-import { BrowserWindow, screen } from "electron";
-import {
-  actionsFor,
-  canFloatTask,
-  idsToPrune,
-  selectFloatingTasks,
-  type PinResult,
-  type StickyTaskDTO,
-} from "@taskboard/shared";
+import { BrowserWindow } from "electron";
+import { selectFloatingTasks, type PinResult, type StickyTaskDTO } from "@taskboard/shared";
 import { createStickyWindow } from "./windows";
-import {
-  addPinned,
-  addUnpinned,
-  clampToPrimary,
-  gc,
-  getGeometry,
-  getPinned,
-  getUnpinned,
-  isPinned,
-  isUnpinned,
-  removePinned,
-  removeUnpinned,
-  saveGeometry,
-} from "./sticky-state";
+import { gc, getGeometry, getPinned } from "./sticky-state";
 import { reclampGroupToPrimary, snapBackIfOffPrimary } from "./sticky-window-group";
-
-/**
- * Fixed synthetic geometry key for the single carousel container, in the same
- * `sticky-state.ts` geometry map that used to hold one entry per taskId. One
- * widget now, one entry — no schema change needed (StickyGeometry already has
- * every field a container needs), and old per-taskId entries simply stop being
- * written and age out via the existing 30-day GC.
- */
-const CONTAINER_ID = "sticky:tasks";
-
-/**
- * Per-edge clamp margin to keep restored widgets from straddling the work-area
- * boundary by even one pixel (Windows can refuse to show a window whose origin
- * is exactly at the screen edge).
- */
-const SCREEN_PAD = 4;
-
-/** Pill (collapsed) dimensions. Below the window's normal minimums, so the
- *  collapse path must lower setMinimumSize BEFORE resizing (see setCollapsed). */
-const PILL_W = 220;
-const PILL_H = 52;
-/** The note's normal minimum size (mirrors createStickyWindow). Restored when
- *  the user expands a collapsed pill back to a full note. */
-const FULL_MIN_W = 320;
-const FULL_MIN_H = 140;
-/** Fallback full size if we somehow lack a stored expanded size (mirrors
- *  createStickyWindow's default). */
-const FULL_W = 380;
-const FULL_H = 200;
+import { beginNoteDrag, endNoteDrag, setStickyMaximumSize, type NoteDrag } from "./sticky-resize";
+import { CONTAINER_ID } from "./sticky-manager-constants";
+import { setCollapsedSize } from "./sticky-collapse";
+import { positionStickyWidget, wireStickyGeometryPersistence } from "./sticky-widget-geometry";
+import { carouselWindow, preserveCarouselPosition } from "./sticky-carousel";
+import { StickyTaskStore } from "./sticky-task-store";
+import { StickyPinSync } from "./sticky-pin-sync";
+import { applyStickyBackgroundColor } from "./sticky-background";
 
 /**
  * Owns the floating task widget windows — the product differentiator.
  *
  * A task floats iff it is PINNED AND still actionable (SENT or ACKNOWLEDGED).
- * Actionable tasks auto-pin on every live server push (see autopinActionable),
- * so a freshly ALLOCATED task pops up on its own showing Acknowledge / Ignore —
- * no manual pin or prior acknowledge needed.
+ * Actionable tasks auto-pin on every live server push (see
+ * StickyPinSync.autopinActionable), so a freshly ALLOCATED task pops up on its
+ * own showing Acknowledge / Ignore — no manual pin or prior acknowledge needed.
  *
  * The note is a persistent desktop overlay: always on top of every other
  * application, on every workspace, and never hidden because focus moved
@@ -81,14 +40,12 @@ const FULL_H = 200;
  * Lifecycle on the note: a SENT note offers Acknowledge / Ignore. Ignoring drops
  * it from the server's actionable list → prunePinned tears the window down.
  * Acknowledging keeps it floating but locks it (Complete only) — the user can
- * COLLAPSE it to a pill (setCollapsed). The pinned set persists across
- * relaunches so an unfinished commitment comes back.
+ * COLLAPSE it to a pill (setCollapsed). The pinned set persists across relaunches
+ * so an unfinished commitment comes back.
  *
- * Inherited from Phase 7:
- *   * Geometry restore + persist via ./sticky-state (per-widget x/y/w/h + a
- *     collapsed flag and last-expanded size).
- *   * Display-aware clamp so an unplugged external monitor doesn't strand
- *     widgets off-screen on relaunch.
+ * This class is the orchestrator: window/carousel lifecycle lives here; pin-set
+ * bookkeeping is delegated to ./sticky-pin-sync.ts (the `pinSync` hooks below),
+ * geometry to ./sticky-widget-geometry.ts, the task list to ./sticky-task-store.ts.
  */
 export class StickyManager {
   /** The single carousel window, or null while nothing is pinned/floating. */
@@ -98,9 +55,19 @@ export class StickyManager {
   private visible: StickyTaskDTO[] = [];
   /** Which entry of `visible` the carousel currently shows. */
   private currentIndex = 0;
-  private tasks: StickyTaskDTO[] = [];
+  private store = new StickyTaskStore();
   /** A just-re-pinned task the carousel should page to as soon as it can. */
   private pendingFocus: string | undefined;
+  private pinSync = new StickyPinSync({
+    reconcile: () => this.reconcile(),
+    showTask: (taskId) => this.showTask(taskId),
+    setPendingFocus: (taskId) => {
+      this.pendingFocus = taskId;
+    },
+    getWin: () => this.win,
+    setCollapsed: (collapsed) => this.setCollapsed(collapsed),
+    ensurePlaceholder: (taskId) => this.store.ensurePlaceholder(taskId),
+  });
 
   /** Latest known actionable task list (server returns only SENT/ACKNOWLEDGED).
    *  Stored whole so taskCount()/tray reflect ALL active tasks, while only the
@@ -111,8 +78,8 @@ export class StickyManager {
    *  already-pinned tasks still restore via reconcile(), but we don't auto-pin
    *  off a stale snapshot). */
   setTasks(tasks: StickyTaskDTO[], opts: { live?: boolean } = {}): void {
-    this.tasks = tasks;
-    if (opts.live) this.autopinActionable();
+    this.store.setAll(tasks);
+    if (opts.live) this.pinSync.autopinActionable(this.store.all());
     this.reconcile();
     if (this.pendingFocus) {
       this.showTask(this.pendingFocus);
@@ -120,162 +87,27 @@ export class StickyManager {
     }
   }
 
-  /**
-  * Pin every actionable (SENT/ACKNOWLEDGED) task not already pinned. This is
-  * what makes an allocation auto-float: the ws-process re-fetches
-  * /tasks/sticky on every `task.*` event, so a newly assigned SENT task lands
-  * in `this.tasks` and gets pinned + reconciled into the carousel.
-   *
-   * The one thing that holds a task back is the user's explicit Unpin — an
-   * actionable task they have not completed, ignored or unpinned is one this is
-   * supposed to keep putting back.
-   */
-  private autopinActionable(): void {
-    for (const t of this.tasks) {
-      if (isUnpinned(t.taskId)) continue;
-      if (!isPinned(t.taskId) && canFloatTask(t.myStatus)) {
-        addPinned(t.taskId);
-      }
-    }
-  }
-
-  /**
-   * Mirror the user's durable pin state from sticky-svc onto this machine.
-   *
-   * sticky-svc is the authority on what the USER chose, because it is the one
-   * thing every device of theirs shares: a pin made on the web, or on a second
-   * desktop, lands here as PINNED, and an Unpin made anywhere lands as UNPINNED.
-   * The local pinned/unpinned sets (./sticky-state) are only the mirror that lets
-   * windows restore offline — they never overrule a successful server read:
-   *
-   *   server UNPINNED → drop the note and remember it as unpinned, so no
-   *                     automatic path (autopin, acknowledge) puts it back;
-   *   server PINNED   → clear any local unpin and float it. A task going from
-   *                     unpinned to pinned is an explicit RE-pin, so the carousel
-   *                     pages to it (as pin() does for a newly pinned task).
-   *
-   * Ids the server says nothing about are left alone — a task with no sticky-svc
-   * row yet still auto-pins locally — and a failed or unconfigured read never
-   * reaches this (the caller passes nothing), degrading to the local mirror
-   * instead of wiping anyone's desktop. Completion/leave/ignore still only ever
-   * removes a note through prunePinned, driven by task-svc's actionable list.
-   */
+  /** Mirror the user's durable pin state from sticky-svc — see StickyPinSync. */
   applyServerPinState(state: { pinned: readonly string[]; unpinned: readonly string[] }): void {
-    for (const id of state.unpinned) {
-      if (typeof id !== "string" || !id) continue;
-      removePinned(id);
-      addUnpinned(id);
-    }
-    let repinned: string | undefined;
-    for (const id of state.pinned) {
-      if (typeof id !== "string" || !id) continue;
-      if (isUnpinned(id)) {
-        removeUnpinned(id);
-        repinned = id;
-      }
-      addPinned(id);
-    }
-    this.reconcile();
-    if (repinned) {
-      this.showTask(repinned);
-      // The task list this push belongs with usually arrives right after (see
-      // index.ts), and a freshly pinned task may not be in the list we hold yet.
-      // Remember it so setTasks can page to it once it is.
-      this.pendingFocus = repinned;
-    }
+    this.pinSync.applyServerPinState(state);
   }
 
-  /**
-   * Explicit Unpin, from the note's own Unpin button — and from nowhere else.
-   *
-   * This is the LOCAL half, applied at once so the note goes the instant the
-   * button is pressed. The caller (index.ts) also writes it to sticky-svc, which
-   * is what makes it durable and shared; the next server read confirms it. It
-   * removes the task from the pinned set AND records the veto that keeps auto-pin
-   * from putting it straight back on the next push (see ./sticky-state). The task
-   * itself is untouched: this is about where its note
-   * lives, not the commitment, so it stays in the in-app Tasks list with all its
-   * actions.
-   *
-   * reconcile() then drops it from the carousel (closing the shared window if
-   * it was the last one), advancing the index like any other removal.
-   */
+  /** Explicit Unpin, from the note's own Unpin button — see StickyPinSync. */
   unpin(taskId: string): void {
-    if (typeof taskId !== "string" || !taskId) return;
-    removePinned(taskId);
-    addUnpinned(taskId);
-    this.reconcile();
+    this.pinSync.unpin(taskId);
   }
 
   taskFor(id: string): StickyTaskDTO | undefined {
-    return this.tasks.find((t) => t.taskId === id);
+    return this.store.find(id);
   }
 
   taskCount(): number {
-    return this.tasks.length;
+    return this.store.count();
   }
 
-  /**
-   * Pin a task to the desktop on request (the acknowledge auto-pin in the app's
-   * query bridge; actionable tasks already auto-pin via autopinActionable).
-   * Returns the authoritative pinned set so the renderer reflects reality.
-   *
-   * - Idempotent: re-pinning a task surfaces its existing note (restoring a
-   *   minimized window / expanding a collapsed pill) rather than duplicating it.
-  * - There is no carousel-size cap: every actionable task can be pinned and
-  *   the renderer receives only the current lazy window.
-   * - Refuses (reason "unpinned") a task the user's shared pin state says is
-   *   UNPINNED: acknowledging is not a request to re-pin. This is the AUTOMATIC
-   *   path only. The user's own explicit Pin goes to sticky-svc
-   *   (ApiClient.stickyPin), which clears the unpin on every device and arrives
-   *   here through applyServerPinState — so an Unpin is never permanent.
-   * - The note floats with whatever real status the task has (SENT → Acknowledge
-   *   / Ignore; ACKNOWLEDGED → Complete); the next list fills in any lag.
-   */
+  /** Pin a task to the desktop on request — see StickyPinSync. */
   pin(taskId: string): PinResult {
-    if (typeof taskId !== "string" || !taskId) {
-      return { ok: false, reason: "invalid", pinned: getPinned() };
-    }
-    if (isUnpinned(taskId)) {
-      return { ok: false, reason: "unpinned", pinned: getPinned() };
-    }
-    if (isPinned(taskId)) {
-      // Already pinned — bring the CONTAINER into view and page it to this
-      // task, rather than creating or duplicating anything.
-      if (this.win && !this.win.isDestroyed() && this.win.isMinimized()) this.win.restore();
-      if (getGeometry(CONTAINER_ID)?.collapsed) this.setCollapsed(false);
-      this.reconcile();
-      this.showTask(taskId);
-      // Deliberately do NOT focus()/raise the note: it is a non-focusable
-      // companion window whose z-order is the OS's business, not ours.
-      // Making it visible again just means restoring/expanding it in place.
-      return { ok: true, pinned: getPinned() };
-    }
-    // If the task isn't in this.tasks yet (a very fresh assign + immediate manual
-    // pin before /tasks/sticky has been re-fetched), synthesise a minimal SENT
-    // row so reconcile() creates the window now rather than waiting for the next
-    // list. The next setTasks fills in the real fields (and real status).
-    if (!this.tasks.some((t) => t.taskId === taskId)) {
-      this.tasks = [
-        ...this.tasks,
-        {
-          taskId,
-          title: "Loading…",
-          description: "",
-          senderUsername: "",
-          myStatus: "SENT",
-          actions: actionsFor("SENT"),
-          statusVersion: 0,
-        } as unknown as StickyTaskDTO,
-      ];
-    }
-    addPinned(taskId);
-    this.reconcile();
-    // A newly pinned task is what the carousel shows now — satisfies "newly
-    // pinned tasks automatically become available in the same carousel"
-    // without making the user page to find it.
-    this.showTask(taskId);
-    return { ok: true, pinned: getPinned() };
+    return this.pinSync.pin(taskId);
   }
 
   /** Point the carousel at a specific task, if it's currently floating.
@@ -308,103 +140,21 @@ export class StickyManager {
     this.pushCurrent();
   }
 
-  /**
-   * Drop from the pinned set any pinned id NOT present in the latest LIVE list.
-   * The server's /tasks/sticky endpoint returns only SENT/ACKNOWLEDGED tasks,
-   * so completion (or leave/ignore from another surface) manifests as ABSENCE.
-   * The utilityProcess only emits a list after a SUCCESSFUL fetch, so absence
-   * here reliably means "no longer active" — safe to unpin and forget.
-   *
-   * MUST be called only on a live server push, never on the bootstrap cache
-   * push (a stale/empty cache would wrongly unpin an unfinished commitment).
-   */
+  /** Drop pinned ids no longer in the latest LIVE list — see StickyPinSync. */
   prunePinned(liveIds: Iterable<string>): void {
-    const live = [...liveIds];
-    // A task that has left the actionable set can also forget it was unpinned:
-    // the persisted veto stays bounded, and a task which becomes actionable
-    // AGAIN (reassigned, re-opened) is free to pin itself once more.
-    for (const id of idsToPrune(getUnpinned(), live)) {
-      removeUnpinned(id);
-    }
-    for (const id of idsToPrune(getPinned(), live)) {
-      removePinned(id);
-    }
-    // No per-task window/geometry to tear down individually any more —
-    // reconcile() drops the pruned ids from the carousel's visible set and
-    // closes the shared window if nothing is left floating.
-    this.reconcile();
+    this.pinSync.prunePinned(liveIds);
   }
 
-  /** Collapse a note to a small pill, or expand it back. The note window is
-   *  resized in place — never recreated, so it keeps its owner and its place
-   *  in the group.
-   *  Order matters: when shrinking below the normal minimum we must lower the
-   *  minimum size BEFORE setBounds, and restore it AFTER expanding. */
+  /** Collapse a note to a small pill, or expand it back — see ./sticky-collapse.ts. */
   setCollapsed(collapsed: boolean): void {
-    const w = this.win;
-    if (!w || w.isDestroyed()) {
-      // No live window (e.g. transiently absent). Still persist the intent so
-      // the flag is correct when the container re-creates, rather than
-      // silently dropping the user's collapse/expand.
-      const g = getGeometry(CONTAINER_ID);
-      if (g) {
-        saveGeometry(CONTAINER_ID, {
-          x: g.x,
-          y: g.y,
-          width: g.width,
-          height: g.height,
-          minimized: g.minimized,
-          collapsed,
-          expandedWidth: g.expandedWidth,
-          expandedHeight: g.expandedHeight,
-        });
-      }
-      return;
-    }
-    const b = w.getBounds();
-    if (collapsed) {
-      // Save the flag + the full size to restore to BEFORE resizing, so the
-      // 'resize' persist listener (which copies prev.collapsed) stays correct
-      // regardless of event timing. Lower the minimum before shrinking below it.
-      saveGeometry(CONTAINER_ID, {
-        x: b.x,
-        y: b.y,
-        width: PILL_W,
-        height: PILL_H,
-        minimized: w.isMinimized(),
-        collapsed: true,
-        expandedWidth: b.width,
-        expandedHeight: b.height,
-      });
-      w.setMinimumSize(PILL_W, PILL_H);
-      w.setResizable(false);
-      w.setBounds({ x: b.x, y: b.y, width: PILL_W, height: PILL_H });
-    } else {
-      const stored = getGeometry(CONTAINER_ID);
-      const fw = stored?.expandedWidth ?? FULL_W;
-      const fh = stored?.expandedHeight ?? FULL_H;
-      // Save collapsed:false BEFORE setBounds so a same-tick 'resize' persist
-      // can't record full bounds while the flag still reads true.
-      saveGeometry(CONTAINER_ID, {
-        x: b.x,
-        y: b.y,
-        width: fw,
-        height: fh,
-        minimized: w.isMinimized(),
-        collapsed: false,
-        expandedWidth: fw,
-        expandedHeight: fh,
-      });
-      w.setBounds({ x: b.x, y: b.y, width: fw, height: fh });
-      w.setMinimumSize(FULL_MIN_W, FULL_MIN_H);
-      w.setResizable(true);
-    }
+    setCollapsedSize(this.win, collapsed);
   }
 
   /** Re-confine the note to the primary display. Called on display
    *  add/remove/metrics-change so unplugging the monitor it drifted toward
    *  can't strand it off the main desktop screen. */
   reclampAll(): void {
+    if (this.win && !this.win.isDestroyed()) setStickyMaximumSize(this.win);
     reclampGroupToPrimary(this.win ? [this.win] : []);
   }
 
@@ -426,7 +176,7 @@ export class StickyManager {
   private reconcile(): void {
     // Keep the complete pinned/actionable set here. pushCurrent() windows the
     // payload sent to the renderer without discarding navigation targets.
-    const visible = selectFloatingTasks(this.tasks, getPinned(), -1);
+    const visible = selectFloatingTasks(this.store.all(), getPinned(), -1);
 
     if (visible.length === 0) {
       if (this.win && !this.win.isDestroyed()) this.win.close();
@@ -437,22 +187,16 @@ export class StickyManager {
       return;
     }
 
-    // Keep pointing at the same task across a reconcile (one elsewhere got
-    // acknowledged, a new one auto-pinned) rather than snapping the carousel
-    // back to the first page under the user. Falls back to clamping in range
-    // if the previously shown task itself dropped out of the set (hidden,
-    // pruned, or the cap demoted it).
-    const shownId = this.visible[this.currentIndex]?.taskId;
-    const keptIndex = shownId ? visible.findIndex((t) => t.taskId === shownId) : -1;
+    const newIndex = preserveCarouselPosition(this.visible, this.currentIndex, visible);
     this.visible = visible;
-    this.currentIndex = keptIndex !== -1 ? keptIndex : Math.min(this.currentIndex, visible.length - 1);
+    this.currentIndex = newIndex;
 
     if (!this.win || this.win.isDestroyed()) {
       const collapsed = getGeometry(CONTAINER_ID)?.collapsed ?? false;
       const win = createStickyWindow(collapsed);
       this.win = win;
-      this.positionWidget(win);
-      this.wireGeometryPersistence(win);
+      positionStickyWidget(win);
+      wireStickyGeometryPersistence(win);
       // Look up the freshest carousel state when the page finishes loading
       // (not a captured snapshot), and fire once so an HMR reload can't
       // re-push stale data over a newer render.
@@ -468,106 +212,35 @@ export class StickyManager {
     gc([CONTAINER_ID]);
   }
 
-  /** Restore from sticky-state.json if present; otherwise place the container
-   *  at its default top-right position so first-run feels familiar. */
-  private positionWidget(w: BrowserWindow): void {
-    const stored = getGeometry(CONTAINER_ID);
-    if (stored) {
-      const g = clampToPrimary(stored);
-      if (g.collapsed) {
-        // Lower the minimum first so setBounds isn't clamped back up, and force
-        // the canonical pill size — never trust a possibly-full stored size on a
-        // collapsed record (which would yield a non-resizable oversized pill).
-        w.setMinimumSize(PILL_W, PILL_H);
-        w.setResizable(false);
-        w.setBounds({ x: g.x, y: g.y, width: PILL_W, height: PILL_H });
-      } else {
-        w.setBounds({ x: g.x, y: g.y, width: g.width, height: g.height });
-      }
-      // Deliberately NOT restoring a stored `minimized` flag. This window is
-      // built minimizable:false + skipTaskbar:true, so a note that somehow got
-      // minimised has no taskbar button to bring it back and nothing else
-      // shows it either — it is invisible for good, across every restart,
-      // with tasks still pinned. Older state files (and Linux WMs that
-      // minimise regardless of the flag) can both carry one, so it is ignored
-      // here and cleared on the next save.
-      return;
-    }
-    const { workArea } = screen.getPrimaryDisplay();
-    // Inset by the note's own width so the default position tucks it against
-    // the right edge rather than half off-screen.
-    const x = workArea.x + workArea.width - FULL_W - SCREEN_PAD;
-    const y = workArea.y + 20;
-    w.setPosition(Math.max(workArea.x + SCREEN_PAD, x), Math.max(workArea.y + SCREEN_PAD, y));
-  }
-
-  /** Wire move/resize/minimize listeners to keep sticky-state in sync. Preserves
-   *  the collapsed flag + last-expanded size across plain move/resize events
-   *  (which fire on programmatic collapse too). */
-  private wireGeometryPersistence(w: BrowserWindow): void {
-    const persist = () => {
-      if (w.isDestroyed()) return;
-      const b = w.getBounds();
-      const prev = getGeometry(CONTAINER_ID);
-      saveGeometry(CONTAINER_ID, {
-        x: b.x,
-        y: b.y,
-        width: b.width,
-        height: b.height,
-        minimized: w.isMinimized(),
-        collapsed: prev?.collapsed,
-        expandedWidth: prev?.expandedWidth,
-        expandedHeight: prev?.expandedHeight,
-      });
-    };
-    w.on("move", persist);
-    w.on("resize", persist);
-    w.on("minimize", persist);
-    w.on("restore", persist);
-    // Sticky notes belong on the main desktop screen only. If the user drags a
-    // note onto a secondary monitor, snap it back onto the primary display once
-    // the move finishes ('moved' fires once on Windows/macOS, so we never fight
-    // an in-progress drag). persist() then records the corrected position.
-    w.on("moved", () => {
-      snapBackIfOffPrimary(w);
-      persist();
-    });
-    // No user-facing close on a locked note; window teardown is driven by the
-    // manager (unpin/complete via reconcile/prunePinned), which owns the
-    // pinned-set + geometry cleanup.
-  }
-
-  /**
-   * Keep the note window's native (opaque, not transparent — see
-   * ./windows.ts) background in step with its own renderer's resolved theme.
-   * The renderer computes the colour itself off the DOM (never a raw theme
-   * token trusted verbatim) and reports it here; a malformed value is simply
-   * dropped rather than handed to the native window.
-   */
+  /** Sync the note's native background to its renderer's theme — see ./sticky-background.ts. */
   setBackgroundColor(color: string): void {
-    const w = this.win;
-    if (!w || w.isDestroyed()) return;
-    if (!/^#[0-9a-fA-F]{6}$/.test(color)) return;
-    w.setBackgroundColor(color);
+    applyStickyBackgroundColor(this.win, color);
   }
 
-  /** Push a small sliding window around the current task. The manager keeps
-   *  the complete set for ordering/indexing; only this payload is bounded so
-   *  the renderer never mounts every task at once. */
   private pushCurrent(): void {
     const w = this.win;
     if (w && !w.isDestroyed()) {
-      const windowSize = 5;
-      const start = Math.max(
-        0,
-        Math.min(this.currentIndex - 2, this.visible.length - windowSize),
-      );
-      const end = Math.min(this.visible.length, start + windowSize);
-      w.webContents.send("sticky:tasks", {
-        tasks: this.visible.slice(start, end),
-        index: this.currentIndex - start,
-      });
+      w.webContents.send("sticky:tasks", carouselWindow(this.visible, this.currentIndex));
     }
+  }
+
+  /** Start a renderer-driven move or resize (Linux — see ./sticky-resize).
+   *  A collapsed pill has a fixed size, so it can be moved but never resized. */
+  beginDrag(drag: NoteDrag): void {
+    const w = this.win;
+    if (!w || w.isDestroyed()) return;
+    if (drag !== "move" && getGeometry(CONTAINER_ID)?.collapsed) return;
+    beginNoteDrag(w, drag);
+  }
+
+  endDrag(): void {
+    const w = this.win;
+    if (!w || w.isDestroyed()) return;
+    endNoteDrag(w);
+    // Windows/macOS do this on 'moved', which Linux never emits: a note let go
+    // on a secondary monitor returns to the primary display. The move/resize
+    // events persist the corrected bounds.
+    snapBackIfOffPrimary(w);
   }
 
   destroyAll(): void {

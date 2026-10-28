@@ -70,13 +70,16 @@ describe("task card times", () => {
     expect(screen.getByText("missed")).toBeInTheDocument();
     expect(within(times()).getByText("Missed")).toBeInTheDocument();
     expect(stamps()).toEqual([ASSIGNED, DEADLINE, "2026-09-19T16:00:03.000Z"]);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(document.querySelector(".app-drag")).toHaveClass("border-danger/40");
+    // No lifecycle action remains on a missed task — Comments is always
+    // offered regardless of status (the thread stays readable/postable on a
+    // terminal task), so it is the one button left.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Comments"]);
+    expect(document.querySelector("[data-task-card]")).toHaveClass("border-danger/40");
   });
 
   it("does not tint a task that is not missed", () => {
     render(<StickyWidget task={task("ACKNOWLEDGED", { deadlineAt: DEADLINE })} onAction={vi.fn()} />);
-    expect(document.querySelector(".app-drag")).not.toHaveClass("border-danger/40");
+    expect(document.querySelector("[data-task-card]")).not.toHaveClass("border-danger/40");
     expect(within(times()).queryByText("Missed")).not.toBeInTheDocument();
   });
 
@@ -93,5 +96,31 @@ describe("task card times", () => {
   it("is on the floating desktop note too", () => {
     render(<StickyWidget task={task("SENT", { deadlineAt: DEADLINE })} onAction={vi.fn()} compact />);
     expect(stamps()).toEqual([ASSIGNED, DEADLINE]);
+  });
+});
+
+describe("floating note description", () => {
+  const LONG = "Prepare the quarterly compliance report for every regional office. ".repeat(4).trim();
+
+  it("wraps at full size and keeps the Assigned row and both buttons in the card", () => {
+    render(<StickyWidget task={task("SENT", { description: LONG })} compact onAction={vi.fn()} />);
+
+    const description = screen.getByText(LONG);
+    // jsdom has no layout, so pin the structure the pixels come from (measured in a
+    // real browser): text-sm kept, wrapping preserved, and ONE height cap — the old
+    // max-h-20 + max-h-16 pair left the cap to stylesheet order.
+    expect(description.className).toContain("text-sm");
+    expect(description.className).toContain("whitespace-pre-wrap");
+    expect(description.className).toContain("max-h-36");
+    expect(description.className).not.toMatch(/max-h-(16|20)/);
+    expect(times()).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /acknowledge/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /ignore/i })).toBeInTheDocument();
+  });
+
+  it("renders a short description unchanged", () => {
+    render(<StickyWidget task={task("SENT", { description: "Send it." })} compact onAction={vi.fn()} />);
+
+    expect(screen.getByText("Send it.")).toBeInTheDocument();
   });
 });

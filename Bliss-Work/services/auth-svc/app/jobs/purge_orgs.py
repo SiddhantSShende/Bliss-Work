@@ -51,6 +51,8 @@ import sys
 
 from sqlalchemy import text
 
+from crypto import cryptor
+
 from ..db import engine
 from ..events.outbox import TOPIC_AUTH, build_event, enqueue_event
 from ..logging_config import log
@@ -209,6 +211,11 @@ async def run(dry_run: bool = False) -> int:
             async with engine.begin() as conn:
                 await service.set_bypass_rls(conn)
                 await purge_one(conn, org_id, slug, requested_by)
+            # org_keys is committed-gone now — drop this process's cached
+            # plaintext DEK for the org too, or it stays decryptable from
+            # memory until data_dek_cache_ttl_seconds expires despite the
+            # crypto-shred.
+            cryptor().purge_org(org_id)
             purged += 1
         except Exception:
             # Log and move on to the next due org rather than aborting the

@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     port: int = 8005
 
     # This service's OWN internal-endpoint secret — validates callers of
-    # /internal/messages/send and /internal/mail/send (e.g. messaging-svc
+    # /internal/messages/send (e.g. messaging-svc
     # asking us to deliver an outbound-to-external forward). NOT the same
     # value used to call OUT to messaging-svc below — see
     # docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 2: every service now has a
@@ -56,6 +56,16 @@ class Settings(BaseSettings):
     # applies its normal authorization and the task is authored by the human who
     # clicked Claim rather than by a trusted service impersonating them.
     task_internal_base: str = "http://task-svc:8002"
+
+    # messaging-svc base + its OWN internal-endpoint secret — mail_sync_worker's
+    # producer (POST /internal/mail/inbound) and write-back endpoints
+    # (external-ref, hide-for-owner). Mirrors email-worker/app/config.py's
+    # identical fields; this is messaging-svc's secret, not ours, shared only
+    # because every internal caller of messaging-svc presents the same value.
+    messaging_internal_base: str = Field(
+        default="http://messaging-svc:8004", validation_alias="MESSAGING_INTERNAL_BASE"
+    )
+    messaging_internal_token: str = Field(default="", validation_alias="MESSAGING_INTERNAL_TOKEN")
 
     # ── App-level OAuth client credentials (OUR developer apps) ─────────────────
     # Per-user tokens obtained through these flows are stored encrypted per-row.
@@ -109,9 +119,20 @@ class Settings(BaseSettings):
             problems.append("INTEGRATIONS_DATABASE_URL must use sslmode=verify-full in production")
         if not self.internal_token:
             problems.append("INTEGRATIONS_INTERNAL_TOKEN must be set in production")
+        if not self.messaging_internal_token:
+            problems.append("MESSAGING_INTERNAL_TOKEN must be set in production")
         if not self.public_base_url:
             problems.append("PUBLIC_BASE_URL must be set in production (OAuth/webhook callbacks)")
-        if self.data_kek_provider == "kms":
+        # Dev KEK is fine behind the sentinel checks above in dev/test, but in
+        # production it means the master key is derivable from an env var this
+        # process holds, not sealed in Vault — a config that merely sets a
+        # *custom* (non-default) passphrase without ALSO switching the provider
+        # would sail past every check above while still never touching KMS.
+        if self.data_kek_provider != "kms":
+            problems.append(
+                f"DATA_KEK_PROVIDER must be kms in production (got {self.data_kek_provider!r})"
+            )
+        else:
             if not self.data_kms_key_id:
                 problems.append("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms")
             if self.data_kms_backend == "vault-transit" and not (self.vault_addr and self.vault_token):

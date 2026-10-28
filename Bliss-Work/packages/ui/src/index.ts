@@ -21,11 +21,18 @@ export { Heatmap } from "./components/charts/Heatmap";
 export { RankedBars, type RankedDatum } from "./components/charts/RankedBars";
 export { StatTile, Sparkline } from "./components/charts/StatTile";
 export { formatMs } from "./components/charts/scale";
-export { ThemeProvider, useTheme, hasStoredThemeChoice, type Theme, type ThemePrefs } from "./theme/ThemeProvider";
+export { UiStringsProvider, useUiStrings, DEFAULT_UI_STRINGS, type UiStrings } from "./strings";
 export {
-  CUSTOM_THEME_CLASS,
+  ThemeProvider,
+  useTheme,
+  hasStoredThemeChoice,
+  type Theme,
+  type ThemePrefs,
+  type ThemePrefsSnapshot,
+} from "./theme/ThemeProvider";
+export { applyTheme } from "./theme/applyTheme";
+export {
   customThemeGradient,
-  customThemeStyle,
   isCustomThemeActive,
   readStoredCustomTheme,
   type CustomTheme,

@@ -44,12 +44,16 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Circle, Clock, Globe, Mic, MicOff, ScreenShare, Video, VideoOff } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
-import { Button, cn } from "@taskboard/ui";
-import { type CallDTO } from "@taskboard/shared";
+import { Avatar, Button, cn } from "@taskboard/ui";
+import { isAdhocCall, isConferenceCall, logger, type CallDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
-import { isGetUserMediaDenied, useCallRoom } from "../lib/useCallRoom";
+import { isCallOver } from "../lib/meetingView";
+import { useUserLabels } from "../lib/userLabel";
+import { onCallResolutionAnnounced, type CallResolution } from "../lib/MeetingSession";
+import { isGetUserMediaDenied } from "../lib/callMediaErrors";
+import { useCallRoom } from "../lib/useCallRoom";
 import { CAMERA_PREVIEW_CONSTRAINTS } from "../lib/mediaConstraints";
 import { useVideoAspect } from "../lib/useVideoAspect";
 import { useCollapseTransition } from "../lib/useCollapseTransition";
@@ -60,6 +64,7 @@ import {
   notesFilename,
   notesToText,
   saveNotes,
+  unreadNotesSince,
   type NoteEntry,
 } from "../lib/callNotes";
 import {
@@ -81,7 +86,7 @@ import {
   type SpeakerState,
 } from "../lib/activeSpeaker";
 import { useMeetingSessionOptional } from "../lib/MeetingSession";
-import { useMeetingPiP } from "../lib/useMeetingPiP";
+import { pickPipTrack, useMeetingPiP } from "../lib/useMeetingPiP";
 import { useMeetingDisplayController } from "../lib/useMeetingDisplayController";
 import { useCallDuration } from "../lib/callTimer";
 import { useCallInviteLink } from "../lib/useCallInviteLink";
@@ -102,6 +107,7 @@ import { CallChat } from "./CallChat";
 import { CallRoster } from "./CallRoster";
 import { ScreenSharePopup } from "./ScreenSharePopup";
 import { AddPeopleDialog } from "./AddPeopleDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 /** Which tab is open in the shared side panel. One at a time — Chat, Notes,
  *  and Participants all share the one column. */
@@ -157,7 +163,11 @@ export function CallRoom({
   autoJoin?: "video" | "voice";
 }) {
   const { t, i18n } = useTranslation("callRoom");
-  const room = useCallRoom(initialCall.id);
+  // An ad-hoc call (a 1:1 that became a conference) is a call, not a meeting: the
+  // strings that say "meeting" have a `_call` variant (i18next context), used here.
+  const adhoc = isAdhocCall(initialCall);
+  const tc = (key: string, opts?: Record<string, unknown>) => t(key, adhoc ? { ...opts, context: "call" } : opts);
+  const room = useCallRoom(initialCall.id, isAdhocCall(initialCall));
   const {
     join,
     leave,
@@ -170,6 +180,8 @@ export function CallRoom({
     micOn,
     camOn,
     sharing,
+    sharingPending,
+    someoneElseSharing,
     connectedAt,
     toggleMic,
     toggleCam,
@@ -204,16 +216,40 @@ export function CallRoom({
   });
   const me = useSession((s) => s.user);
   /**
+   * The server says this meeting is over, and we have not entered it. Neither
+   * the camera preview nor a token request is made for it: the answer would be
+   * a refusal, and "Unable to obtain meeting credentials" is not what happened.
+   * Only `idle` counts — someone already in the room is taken out by the
+   * call-ended event, never by a refetch landing mid-call.
+   */
+  const endedBeforeJoin = status === "idle" && isCallOver(call);
+  /**
    * Optional so this component can still be rendered on its own — the dev
    * preview harness does. Without a session there is nothing to minimise INTO,
    * so the room simply always shows itself.
    */
   const session = useMeetingSessionOptional();
   const [addOpen, setAddOpen] = useState(false);
-  const [preJoin, setPreJoin] = useState(() => !autoJoin);
+  const [endForEveryoneOpen, setEndForEveryoneOpen] = useState(false);
+  const [endingForEveryone, setEndingForEveryone] = useState(false);
+  // An ad-hoc call NEVER shows the lobby, whichever entry point brought the
+  // caller here — unlike a MEETING/CHANNEL/scheduled-DIRECT call, which keeps
+  // its existing `!autoJoin` rule exactly as it was. This is what makes the
+  // "Call" button and the incoming-ring Accept both land straight in the
+  // room, instead of only the one or two entry points that happened to pass
+  // `autoJoin` before.
+  const [preJoin, setPreJoin] = useState(() => !autoJoin && !adhoc);
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [previewMicOn, setPreviewMicOn] = useState(true);
-  const [previewCamOn, setPreviewCamOn] = useState(true);
+  // The call's type is fixed on its row when it is placed, so it is the one
+  // source of truth for whether the camera starts on — not a lobby default, and
+  // not whichever entry point happened to carry an `autoJoin` along. Entry
+  // points that cannot carry one (the Electron meeting window and the
+  // /call/:id tab are opened by id alone, as is a reload) reach this room with
+  // `autoJoin` unset and, for an ad-hoc call, no lobby either, so a `true`
+  // default here is what used to switch the camera on in a voice call.
+  const voiceOnly = initialCall.media === "audio";
+  const [previewCamOn, setPreviewCamOn] = useState(!voiceOnly);
   /** Why the preview has no stream: a denied permission vs. anything else
    *  (no device, already in use). Null while it hasn't failed (or hasn't
    *  been tried yet). */
@@ -250,6 +286,8 @@ export function CallRoom({
   /** Everything up to this moment has been read. Moved forward while the chat
    *  panel is open, so the badge counts only what arrived behind your back. */
   const [chatSeenAt, setChatSeenAt] = useState(() => Date.now());
+  /** Same mark, for Notes — see chatSeenAt. */
+  const [notesSeenAt, setNotesSeenAt] = useState(() => Date.now());
   /** Who the room is listening to, filtered so a cough cannot take the stage. */
   const [speakers, setSpeakers] = useState<SpeakerState>(initialSpeakerState);
   /** THE ROOM is being recorded — by whoever pressed the button, which is not
@@ -291,21 +329,11 @@ export function CallRoom({
   const stageId = sharer ?? pinned ?? speakers.active;
   const stage = stageId ? participants.find((p) => p.identity === stageId) : undefined;
 
-  // What Picture-in-Picture follows: the same track CallTile would show on
-  // the stage tile — a shared screen over a camera, and nothing at all when
-  // the stage participant has neither on, mirroring CallTile's own showVideo
-  // gate so the PiP button never claims to work for an avatar tile.
-  //
-  // Excludes the local sharer's own screen for the same reason CallTile
-  // replaces it with a placeholder: a floating, always-on-top window showing
-  // your own "Entire screen" capture sits inside the region being captured,
-  // turning PiP into a second, worse copy of the video-feedback mirror.
-  const pipTrack =
-    stage && !(stage.isLocal && stage.sharing) && (stage.camOn || stage.sharing)
-      ? stage.sharing
-        ? stage.screenTrack
-        : stage.videoTrack
-      : null;
+  // What Picture-in-Picture follows: the track CallTile shows on the stage —
+  // and, when the stage is an avatar with no picture, whoever in the room does
+  // have one. See pickPipTrack, including why the local sharer's own screen is
+  // never it.
+  const pipTrack = pickPipTrack(stage, participants);
   const pip = useMeetingPiP(pipTrack, status === "connected" || status === "reconnecting");
   // The single source of truth for NORMAL/MINIMIZED/PICTURE_IN_PICTURE — see
   // lib/useMeetingDisplayController.ts for the whole state machine, including
@@ -320,7 +348,13 @@ export function CallRoom({
   );
   const minimized = display.mode === "MINIMIZED";
 
-  const title = call.title || (call.kind === "CHANNEL" ? t("room.defaultTitleChannel") : t("room.defaultTitleMeeting"));
+  const title =
+    call.title ||
+    (call.kind === "CHANNEL"
+      ? t("room.defaultTitleChannel")
+      : adhoc
+        ? t(isConferenceCall(call) ? "room.defaultTitleConference" : "room.defaultTitleCall")
+        : t("room.defaultTitleMeeting"));
   // The MEETING's own start time, not this client's own connectedAt — every
   // participant's timer must read the same number regardless of when THEY
   // joined. call.startedAt is server-authoritative and kept fresh by the
@@ -335,22 +369,25 @@ export function CallRoom({
   const localRec = useLocalRecording(participants, title);
 
   useEffect(() => {
-    console.debug("[CALL ROOM] Mounted");
+    logger.debug("[CALL ROOM] Mounted");
   }, []);
 
   useEffect(() => {
-    if (!preJoin || !navigator.mediaDevices?.getUserMedia) return;
+    if (!preJoin || endedBeforeJoin || !navigator.mediaDevices?.getUserMedia) return;
     let cancelled = false;
     setPreviewError(null);
     navigator.mediaDevices
-      .getUserMedia({ audio: true, video: CAMERA_PREVIEW_CONSTRAINTS })
+      // A voice call's lobby opens the microphone only. The camera device is
+      // not touched until the person turns it on (togglePreviewCam below), so a
+      // disabled-but-open camera never sits behind a "camera off" button.
+      .getUserMedia({ audio: true, video: voiceOnly ? false : CAMERA_PREVIEW_CONSTRAINTS })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         setPreviewStream(stream);
-        setPreviewCamOn(true);
+        setPreviewCamOn(!voiceOnly);
         setPreviewMicOn(true);
         if (previewVideoRef.current) previewVideoRef.current.srcObject = stream;
       })
@@ -374,7 +411,7 @@ export function CallRoom({
         return null;
       });
     };
-  }, [preJoin, previewAttempt, call.id]);
+  }, [preJoin, endedBeforeJoin, previewAttempt, call.id, voiceOnly]);
 
   useEffect(() => {
     if (previewVideoRef.current && previewStream) {
@@ -389,7 +426,55 @@ export function CallRoom({
     setPreviewMicOn((on) => !on);
   };
 
+  // The stream the lobby currently owns, readable from the async camera request
+  // below to tell whether the lobby it was made for is still the one on screen.
+  const previewStreamRef = useRef<MediaStream | null>(null);
+  previewStreamRef.current = previewStream;
+  const previewCamPendingRef = useRef(false);
+
+  /** A voice call's lobby has no camera to enable, so turning it on acquires one
+   *  (the only point a permission prompt can appear) and swaps it into a new
+   *  stream; the srcObject effect above rebinds the <video>. */
+  const acquirePreviewCam = async () => {
+    const base = previewStreamRef.current;
+    // Ignores a second click while the first request (and its prompt) is open.
+    if (!base || previewCamPendingRef.current || !navigator.mediaDevices?.getUserMedia) return;
+    previewCamPendingRef.current = true;
+    try {
+      const cam = await navigator.mediaDevices.getUserMedia({ video: CAMERA_PREVIEW_CONSTRAINTS });
+      // The lobby closed (joined, left, retried) while the prompt was open:
+      // nothing owns this camera any more, so release it straight away.
+      if (previewStreamRef.current !== base) {
+        cam.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      setPreviewStream(new MediaStream([...base.getAudioTracks(), ...cam.getVideoTracks()]));
+      setPreviewCamOn(true);
+    } catch (e) {
+      const denied = isGetUserMediaDenied(e);
+      toast(t(denied ? "notify.cameraBlocked" : "notify.cameraUnavailable"), {
+        description: t(denied ? "notify.cameraBlockedHint" : "notify.cameraUnavailableHint"),
+      });
+    } finally {
+      previewCamPendingRef.current = false;
+    }
+  };
+
   const togglePreviewCam = () => {
+    if (voiceOnly) {
+      if (!previewCamOn) {
+        void acquirePreviewCam();
+        return;
+      }
+      // Off means released, not merely hidden: stop the camera track and keep
+      // only the microphone in the stream.
+      if (previewStream) {
+        previewStream.getVideoTracks().forEach((track) => track.stop());
+        setPreviewStream(new MediaStream(previewStream.getAudioTracks()));
+      }
+      setPreviewCamOn(false);
+      return;
+    }
     previewStream?.getVideoTracks().forEach((track) => {
       track.enabled = !previewCamOn;
     });
@@ -400,6 +485,44 @@ export function CallRoom({
   // Only a HOST may record, and the server says so too — this gate exists so
   // nobody is shown a button that answers 403, not as the control itself.
   const isHost = call.participants.some((p) => p.userId === me?.id && p.role === "HOST");
+  // A genuine multi-party conference (not just a still-1:1 ad-hoc ring): the
+  // one case where leaving no longer ends the call for everyone by itself (see
+  // messaging-svc's adhocEndsOnLeave) and the host needs an explicit way to.
+  const conference = isConferenceCall(call);
+
+  // The other person on a fresh ad-hoc 1:1, for the "Calling {name}…" state
+  // below — there is no roster-wide "organiser" wording for this case, just
+  // the one peer being rung. `username` is the DTO's own fallback (an
+  // auth-svc handle), resolved to a real display name the same way every
+  // other roster label in this room already is.
+  const adhocPeerRow = adhoc ? call.participants.find((p) => p.userId !== me?.id) : undefined;
+  const { nameOf: nameOfAdhocPeer } = useUserLabels(adhocPeerRow ? [adhocPeerRow.userId] : undefined);
+  const adhocPeerName = adhocPeerRow ? nameOfAdhocPeer(adhocPeerRow.userId, adhocPeerRow.username) : "";
+
+  /**
+   * How the ring the caller placed was resolved, told to us by the server
+   * (call.declined / call.no_answer — see queryBridge's handleCallEvent and
+   * MeetingSession's announceCallResolution) rather than guessed from a local
+   * timer. Cleared whenever this room starts covering a different call, so a
+   * previous call's outcome can never bleed into a new one.
+   *
+   * Only meaningful for an ad-hoc call where nobody else has joined yet (see
+   * `alone` below) — a conference already under way, or a call the OTHER
+   * participants answered, has nothing left to show this for.
+   */
+  const [callResolution, setCallResolution] = useState<CallResolution | null>(null);
+  useEffect(() => setCallResolution(null), [call.id]);
+  useEffect(
+    () =>
+      onCallResolutionAnnounced((callId, resolution) => {
+        if (callId === call.id) setCallResolution(resolution);
+      }),
+    [call.id],
+  );
+  // The caller, alone in the room they were auto-joined into — the false
+  // "success" step 4 of the plan calls out: nothing failed, the peer just
+  // has not answered (or has not been reached) yet.
+  const alone = adhoc && participants.length <= 1;
 
   // Read by the data-channel subscriber, which is registered once and must not
   // close over a stale copy of what we hold.
@@ -473,7 +596,7 @@ export function CallRoom({
 
   // Join once, after the pre-join lobby. The hook guards re-entry.
   useEffect(() => {
-    if (preJoin) return;
+    if (preJoin || endedBeforeJoin) return;
     void join();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call.id, preJoin]);
@@ -579,6 +702,9 @@ export function CallRoom({
   useEffect(() => {
     if (panel === "chat") setChatSeenAt(Date.now());
   }, [panel, chat.length]);
+  useEffect(() => {
+    if (panel === "notes") setNotesSeenAt(Date.now());
+  }, [panel, notes.length]);
 
   /** Everything other participants say to this room. */
   useEffect(
@@ -594,6 +720,9 @@ export function CallRoom({
             });
             break;
           case "note":
+            // Same second lock as "chat" below — see lib/callChat — so a
+            // participant cannot claim to be someone else's identity.
+            if (msg.note.from !== from) break;
             setNotes((prev) => mergeNotes(prev, [msg.note]));
             break;
           case "notes-request":
@@ -710,7 +839,7 @@ export function CallRoom({
   const keep = (what: "chat" | "note", entry: { id: string; text: string; at: number }) => {
     const save = what === "chat" ? api.saveCallChat(call.id, entry) : api.saveCallNote(call.id, entry);
     void save.catch((err: unknown) => {
-      console.warn(`[meeting] could not keep this ${what} in the record`, err);
+      logger.warn(`[meeting] could not keep this ${what} in the record`, err);
     });
   };
 
@@ -719,6 +848,7 @@ export function CallRoom({
       // Unique without coordination: whose client wrote it, when, and a little
       // randomness for two points written inside the same millisecond.
       id: `${identity || "me"}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      from: identity || "me",
       author: myName,
       text,
       at: Date.now(),
@@ -810,6 +940,47 @@ export function CallRoom({
     onClose();
   };
 
+  // The explicit "End for everyone" a conference needs now that leaving no
+  // longer does it implicitly (see `conference`'s own comment): the SAME
+  // api.endCall every other call kind already ends on, host-only server-side,
+  // so authorization is exactly what it has always been — this only adds
+  // somewhere in the UI to reach it for a call that never had one.
+  const endForEveryone = async () => {
+    setEndingForEveryone(true);
+    try {
+      await api.endCall(call.id);
+      setEndForEveryoneOpen(false);
+      onClose();
+    } catch (e) {
+      toast.error(t("room.toasts.couldNotEndForEveryone"), {
+        description: e instanceof Error && e.message ? e.message : undefined,
+      });
+    } finally {
+      setEndingForEveryone(false);
+    }
+  };
+
+  // Over before we got in, or the server said so when we asked for a token
+  // (`call_ended`, the stale row a list or an old link still pointed at). One
+  // plain statement and a way out — not the pre-join lobby, not a retry for
+  // something that cannot be retried, and not a credentials error.
+  if (endedBeforeJoin || (status === "failed" && failStage === "ended")) {
+    return (
+      <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+          <AlertCircle size={24} />
+        </div>
+        <div className="max-w-sm">
+          <div className="text-lg font-semibold text-fg">{tc("joinFailed.endedTitle")}</div>
+          <p className="mt-1 text-sm text-muted">{t("joinFailed.endedHint")}</p>
+        </div>
+        <Button size="sm" onClick={() => void hangUp()}>
+          {t("joinFailed.leave")}
+        </Button>
+      </div>
+    );
+  }
+
   if (preJoin) {
     // What the preview box is shaped like: the camera's own aspect ratio while
     // there is a picture, clamped between 9:16 and 16:9 — every ordinary camera
@@ -828,7 +999,7 @@ export function CallRoom({
       : t("preJoin.readyToJoinLabel");
 
     return (
-      <div className="meeting-surface meeting-theme meeting-mesh fixed inset-0 z-[100] flex flex-col text-fg">
+      <div className="meeting-surface meeting-mesh fixed inset-0 z-[100] flex flex-col text-fg">
         <header className="flex shrink-0 items-center justify-between border-b border-border/70 px-5 py-3">
           <div className="min-w-0">
             <div className="truncate font-semibold">{title}</div>
@@ -881,7 +1052,7 @@ export function CallRoom({
                   />
                   {!previewCamOn && !previewError && (
                     <div className="text-center text-muted">
-                      <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-accent-soft text-2xl font-semibold text-accent">
+                      <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-2xl font-semibold text-accent-fg">
                         {myName.slice(0, 2).toUpperCase()}
                       </div>
                       <div className="text-sm">{t("preJoin.cameraOffPlaceholder")}</div>
@@ -948,10 +1119,10 @@ export function CallRoom({
                 <h1 className="text-xl font-semibold">{t("preJoin.heading")}</h1>
                 {/* The one piece that can go on a very short window: the heading
                     and the button are what the screen is for. */}
-                <p className="mt-1 text-sm text-muted [@media(max-height:480px)]:hidden">{t("preJoin.description")}</p>
+                <p className="mt-1 text-sm text-muted [@media(max-height:480px)]:hidden">{tc("preJoin.description")}</p>
               </div>
               <Button size="lg" onClick={() => setPreJoin(false)}>
-                {t("preJoin.joinButton")}
+                {tc("preJoin.joinButton")}
               </Button>
             </section>
           </div>
@@ -984,8 +1155,8 @@ export function CallRoom({
     // not reachable from here, so this is a guard rather than a state the room
     // can normally be in.
     return (
-      <div className="meeting-theme meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+      <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
           <Clock size={24} />
         </div>
         <div className="max-w-sm">
@@ -1030,13 +1201,13 @@ export function CallRoom({
    */
   if (status === "switch_required") {
     return (
-      <div className="meeting-theme meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+      <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
           <AlertCircle size={24} />
         </div>
         <div className="max-w-sm">
-          <div className="text-lg font-semibold text-fg">{t("joinFailed.anotherDeviceTitle")}</div>
-          <p className="mt-1 text-sm text-muted">{t("joinFailed.anotherDeviceHint")}</p>
+          <div className="text-lg font-semibold text-fg">{tc("joinFailed.anotherDeviceTitle")}</div>
+          <p className="mt-1 text-sm text-muted">{tc("joinFailed.anotherDeviceHint")}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => void hangUp()}>
@@ -1057,22 +1228,22 @@ export function CallRoom({
     };
     const failTitle =
       failStage === "token"
-        ? t("joinFailed.tokenTitle")
+        ? tc("joinFailed.tokenTitle")
         : failStage === "disconnected"
-          ? t("joinFailed.disconnectedTitle")
+          ? tc("joinFailed.disconnectedTitle")
           : failStage === "displaced"
-            ? t("joinFailed.displacedTitle")
-            : t("joinFailed.genericTitle");
+            ? tc("joinFailed.displacedTitle")
+            : tc("joinFailed.genericTitle");
     const failHint =
       failStage === "token"
         ? t("joinFailed.tokenHint")
         : failStage === "disconnected"
-          ? t("joinFailed.disconnectedHint")
+          ? tc("joinFailed.disconnectedHint")
           : failStage === "displaced"
-            ? t("joinFailed.displacedHint")
-            : t("joinFailed.genericHint");
+            ? tc("joinFailed.displacedHint")
+            : tc("joinFailed.genericHint");
     return (
-      <div className="meeting-theme meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
+      <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-danger/10 text-danger">
           <AlertCircle size={24} />
         </div>
@@ -1094,9 +1265,12 @@ export function CallRoom({
     );
   }
 
-  // Already on the roster, plus ourselves — nobody the picker offers should be
-  // someone the server would refuse or silently ignore.
-  const onTheCall = new Set(call.participants.map((p) => p.userId));
+  // Currently connected to the call, plus ourselves — nobody the picker offers
+  // should be someone the server would refuse or silently ignore. Participants
+  // who left (leftAt set) must stay eligible so they can be added back.
+  const onTheCall = new Set(
+    call.participants.filter((p) => !p.leftAt).map((p) => p.userId),
+  );
   if (me) onTheCall.add(me.id);
 
   const externals = call.participants.filter((p) => p.external).length;
@@ -1114,6 +1288,7 @@ export function CallRoom({
   // this is the second lock (see lib/callChat).
   const visibleChat = identity ? chat.filter((c) => visibleToMe(c, identity)) : chat;
   const unread = panel === "chat" ? 0 : unreadSince(visibleChat, chatSeenAt, identity);
+  const unreadNotes = panel === "notes" ? 0 : unreadNotesSince(notes, notesSeenAt, identity);
 
   return (
     <>
@@ -1139,6 +1314,7 @@ export function CallRoom({
           onToggleCam={() => void toggleCam()}
           onRestore={session.restore}
           onLeave={() => void hangUp()}
+          adhoc={adhoc}
         />
       )}
 
@@ -1146,7 +1322,7 @@ export function CallRoom({
           posts the leave (see useCallRoom's cleanup), so keeping this in the
           DOM is precisely what lets the meeting outlive a minimise. */}
       <div
-        className={minimized ? "hidden" : "meeting-surface meeting-theme meeting-mesh fixed inset-0 z-[100] flex min-h-0 min-w-0 flex-col-reverse text-fg sm:flex-row"}
+        className={minimized ? "hidden" : "meeting-surface meeting-mesh fixed inset-0 z-[100] flex min-h-0 min-w-0 flex-col-reverse text-fg sm:flex-row"}
       >
         <CallSidebar
           micOn={micOn}
@@ -1155,6 +1331,8 @@ export function CallRoom({
           onToggleCam={() => void toggleCam()}
           sharing={sharing}
           onToggleShare={() => void toggleShare()}
+          shareDisabled={sharingPending || (!sharing && someoneElseSharing)}
+          shareDisabledTitle={someoneElseSharing ? t("errors.someoneElseSharing") : undefined}
           handRaised={handRaised}
           canRaiseHand={!!identity}
           onToggleHand={toggleHand}
@@ -1164,6 +1342,7 @@ export function CallRoom({
           addPeopleTitle={addPeopleTitle}
           onAddPeople={() => setAddOpen(true)}
           canInviteLink={canAddPeople}
+          showInviteLink={call.kind !== "DIRECT"}
           inviteLinkTitle={addPeopleTitle}
           mintingInviteLink={mintingInviteLink}
           onCopyInviteLink={() => void copyInviteLink()}
@@ -1171,16 +1350,19 @@ export function CallRoom({
           unreadChat={unread}
           onToggleChat={() => setPanel((p) => (p === "chat" ? null : "chat"))}
           notesActive={panel === "notes"}
+          unreadNotes={unreadNotes}
           onToggleNotes={() => setPanel((p) => (p === "notes" ? null : "notes"))}
           isHost={isHost}
           recordingSupported={localRec.supported}
           recording={localRec.recording}
           onToggleRecording={() => void toggleRecording()}
           pipSupported={pip.supported}
+          pipAvailable={pip.available}
           pipActive={pip.active}
           onTogglePip={pip.toggle}
           onMinimize={session ? display.handleMinimize : undefined}
           onEnd={() => void hangUp()}
+          onEndForEveryone={conference && isHost ? () => setEndForEveryoneOpen(true) : undefined}
         />
 
         {/* min-w-0: this is a flex-ROW child of the sidebar+content shell
@@ -1238,6 +1420,32 @@ export function CallRoom({
                 <BracketFrame className={cn("glass min-h-0 flex-1", stageUnderSheet)}>
                   <div className="flex h-full items-center justify-center text-sm text-muted">
                     {t("room.stage.connectingPlaceholder")}
+                  </div>
+                </BracketFrame>
+              ) : alone ? (
+                // The caller, auto-joined into a fresh ad-hoc 1:1 and still the
+                // only one here — not a failure, just a ring nobody has
+                // answered yet (or already has, with a reason). Resolves on
+                // its own the moment a second tile shows up (this branch stops
+                // matching once participants.length > 1), on the server's own
+                // call.declined/call.no_answer (see callResolution above), or
+                // on call.ended closing the room outright via the `ended`
+                // effect further up.
+                <BracketFrame className={cn("glass min-h-0 flex-1", stageUnderSheet)}>
+                  <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                    <Avatar name={adhocPeerName || t("room.youFallbackName")} size="lg" />
+                    <div className="text-base font-semibold text-fg">
+                      {callResolution
+                        ? callResolution.reason === "declined"
+                          ? t("room.adhocWaiting.declined", { name: callResolution.actorName || adhocPeerName })
+                          : t("room.adhocWaiting.noAnswer", { name: callResolution.actorName || adhocPeerName })
+                        : t("room.adhocWaiting.calling", { name: adhocPeerName || t("room.youFallbackName") })}
+                    </div>
+                    {callResolution && (
+                      <Button size="sm" variant="ghost" onClick={() => void hangUp()}>
+                        {t("room.adhocWaiting.leave")}
+                      </Button>
+                    )}
                   </div>
                 </BracketFrame>
               ) : stage ? (
@@ -1326,6 +1534,7 @@ export function CallRoom({
                 }
                 onClose={() => setPanel(null)}
                 unreadChat={unread}
+                unreadNotes={unreadNotes}
                 className={cn(SIDE_PANEL_TRANSITION_BASE, panelEntered ? SIDE_PANEL_OPEN : SIDE_PANEL_CLOSED)}
               >
                 {effectivePanel === "chat" ? (
@@ -1333,7 +1542,7 @@ export function CallRoom({
                 ) : effectivePanel === "notes" ? (
                   <CallNotes notes={notes} onAdd={addNote} />
                 ) : (
-                  <CallRoster participants={participants} hands={hands} pinned={pinned} onTogglePin={togglePin} />
+                  <CallRoster participants={participants} hands={hands} pinned={pinned} onTogglePin={togglePin} adhoc={adhoc} />
                 )}
               </CallSidePanel>
             )}
@@ -1362,7 +1571,20 @@ export function CallRoom({
           exclude={onTheCall}
           onAdd={addPeople}
           callId={call.id}
+          adhoc={adhoc}
         />
+        {conference && isHost && (
+          <ConfirmDialog
+            open={endForEveryoneOpen}
+            onClose={() => setEndForEveryoneOpen(false)}
+            title={t("room.endForEveryoneConfirm.title")}
+            message={t("room.endForEveryoneConfirm.message")}
+            confirmLabel={t("room.endForEveryoneConfirm.confirm")}
+            danger
+            busy={endingForEveryone}
+            onConfirm={() => void endForEveryone()}
+          />
+        )}
       </div>
     </>
   );

@@ -29,6 +29,7 @@ import { dayLabel, timeLabel } from "../lib/meetingTime";
 import { qk } from "../lib/queryKeys";
 import { useRuntime } from "../lib/runtime";
 import { onScheduledMeetingAnnounced, type ScheduledMeeting } from "../lib/scheduledMeetingNotice";
+import { useUserLabels } from "../lib/userLabel";
 
 /** Longer than IncomingMeetingNotice's 12s: this one asks to be read, not
  *  answered, and nobody is being kept waiting on a ring. */
@@ -63,7 +64,7 @@ function DateTile({ startIso }: { startIso?: string | null }) {
   return (
     <div
       aria-hidden
-      className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from to-brand-to text-accent-fg shadow-soft"
+      className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-soft"
     >
       {Number.isFinite(start) ? (
         <>
@@ -144,11 +145,14 @@ export function ScheduledMeetingNotice() {
     retry: false,
   });
 
+  const { nameOf } = useUserLabels();
+
   if (!notice) return null;
 
   const title = notice.title || t("scheduledNotice.untitledMeeting");
   const when = whenParts(notice.scheduledAt, call?.endsAt);
-  const organizer = call?.participants.find((p) => p.role === "HOST")?.username ?? "";
+  const host = call?.participants.find((p) => p.role === "HOST");
+  const organizer = host ? nameOf(host.userId, host.username) : "";
   const dismiss = () => setNotice(null);
   const join = () => {
     requestMeetingJoin(notice.callId);
@@ -159,11 +163,11 @@ export function ScheduledMeetingNotice() {
     <div
       role="alertdialog"
       aria-label={t("scheduledNotice.ariaLabel", { title })}
-      className={`fixed right-4 z-[150] w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-surface shadow-widget ring-1 ring-accent/25 transition-[bottom] duration-200 ${
+      className={`fixed right-4 z-[var(--z-notification)] w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-surface shadow-widget ring-1 ring-accent/25 transition-[bottom] duration-200 ${
         yielding ? "bottom-[14rem]" : "bottom-4"
       }`}
     >
-      <div className="relative flex items-center gap-2.5 overflow-hidden bg-gradient-to-br from-brand-from to-brand-to px-4 py-3 text-accent-fg">
+      <div className="relative flex items-center gap-2.5 overflow-hidden bg-gradient-to-br from-brand-from via-brand-mid to-brand-to px-4 py-3 text-accent-fg">
         {/* A soft highlight, so the header reads as a lit surface and not a flat bar. */}
         <span aria-hidden className="pointer-events-none absolute -right-6 -top-10 h-28 w-28 rounded-full bg-white/15" />
         <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/95 shadow-soft">

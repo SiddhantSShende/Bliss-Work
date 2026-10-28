@@ -48,6 +48,10 @@ class Principal:
     # services' Principal; telemetry is available to every org and gates on
     # roles alone.
     plan: str = "free"
+    # The auth session (refresh-token family) this token was minted for — the
+    # `sid` claim. Lets a file-access audit row point at the same session the
+    # member's Sessions tab lists. Absent on tokens minted without it.
+    session_id: str | None = None
 
 
 _jwks_cache = JwksCache(
@@ -104,7 +108,9 @@ async def verify_bearer(authorization: str | None) -> Principal:
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="malformed token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="malformed token"
+        ) from None
 
     key = await get_key(header.get("kid"))
 
@@ -122,7 +128,9 @@ async def verify_bearer(authorization: str | None) -> Principal:
         # matches task-svc/sticky-svc's verify_bearer, which doesn't leak
         # PyJWT's internal exception text into the response.
         log.info("jwt_verify_failed", error=str(exc))
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
+        ) from None
 
     sub = claims.get("sub")
     org_id = claims.get("org_id")
@@ -139,6 +147,7 @@ async def verify_bearer(authorization: str | None) -> Principal:
         roles=[str(r) for r in roles],
         username=str(claims.get("username", "")),
         plan=str(claims.get("plan", "free") or "free"),
+        session_id=str(claims["sid"]) if claims.get("sid") else None,
     )
 
 
@@ -158,4 +167,3 @@ async def require_principal(
     if isinstance(cached, Principal):
         return cached
     return await verify_bearer(authorization)
-

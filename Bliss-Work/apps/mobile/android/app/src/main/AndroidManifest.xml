@@ -40,7 +40,7 @@
   <!-- The application label is what Android prints as the app name in every notification header and in
        Settings > Notifications, so it is "BlissWork". The launcher keeps its own label: MainActivity and
        QuickActionActivity carry android:label="@string/app_name". -->
-  <application android:name=".MainApplication" android:label="@string/notification_app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+  <application android:name=".MainApplication" android:label="@string/notification_app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
     <!-- Pushes the system draws itself (app backgrounded or killed) have no app code to pick a
          channel or icon, so name the fallbacks here. The server names a specific channel per push
          (messages / tasks / meetings / general); these only apply if that id is missing. -->

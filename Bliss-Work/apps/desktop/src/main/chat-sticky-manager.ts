@@ -1,15 +1,8 @@
 import { BrowserWindow, screen } from "electron";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { clampToPrimary, forget, gc, getGeometry, saveGeometry, touch } from "./sticky-state";
 import { dropAlwaysOnTop, reclampGroupToPrimary, snapBackIfOffPrimary } from "./sticky-window-group";
-import { appIcon } from "./assets";
-import { hardenWindow } from "./harden";
-
-const here = fileURLToPath(new URL(".", import.meta.url));
-const DEV_URL = process.env.ELECTRON_RENDERER_URL;
-const preloadStickyChat = join(here, "../preload/sticky-chat.js");
-const rendererDir = join(here, "../renderer");
+import { createChatStickyWindow } from "./chat-sticky-window";
+import { SCREEN_PAD } from "./sticky-manager-constants";
 
 /**
  * MAX_CHAT_WIDGETS: per the Phase 8 spec we allow up to 4 chat widgets in
@@ -18,8 +11,6 @@ const rendererDir = join(here, "../renderer");
  * cap settings-gated raise lives in the settings page (not yet wired).
  */
 const MAX_CHAT_WIDGETS = 4;
-
-const SCREEN_PAD = 4;
 
 /** Bootstrap payload the main process sends into a chat-sticky window on
  *  first paint. The renderer uses myUserId to render its own bubbles on the
@@ -100,12 +91,12 @@ export class ChatStickyManager {
         this.onEvicted?.(firstKey);
       }
     }
-    const w = this.createWindow(boot.threadId);
+    const w = createChatStickyWindow(boot.threadId);
     this.widgets.set(boot.threadId, w);
     this.positionWidget(w, boot.threadId);
     this.wireGeometryPersistence(w, boot.threadId);
     const ww = w;
-    w.webContents.on("did-finish-load", () => this.push(ww, boot));
+    w.webContents.once("did-finish-load", () => this.push(ww, boot));
   }
 
   /** Unpin (close) a chat sticky. The thread stays in the inbox; only the
@@ -124,6 +115,13 @@ export class ChatStickyManager {
   pushMessage(threadId: string, payload: unknown): void {
     const w = this.widgets.get(threadId);
     if (w && !w.isDestroyed()) w.webContents.send("sticky-chat:message", payload);
+  }
+
+  /** A reply sent from this sticky failed — tell its window so the optimistic
+   *  bubble can be shown as unsent instead of sitting there as if delivered. */
+  pushSendFailed(threadId: string, clientMsgId: string): void {
+    const w = this.widgets.get(threadId);
+    if (w && !w.isDestroyed()) w.webContents.send("sticky-chat:send-failed", clientMsgId);
   }
 
   /** Main window focused: drop chat notes to normal z-order so they don't cover
@@ -156,50 +154,6 @@ export class ChatStickyManager {
     for (const [, w] of this.widgets) if (!w.isDestroyed()) w.destroy();
     this.widgets.clear();
     this.boots.clear();
-  }
-
-  private createWindow(threadId: string): BrowserWindow {
-    const w = new BrowserWindow({
-      width: 360,
-      height: 420,
-      minWidth: 280,
-      minHeight: 240,
-      frame: false,
-      transparent: true,
-      resizable: true,
-      movable: true,
-      skipTaskbar: true,
-      alwaysOnTop: false,
-      // Linux only. On macOS a type:"desktop" window "will not receive focus,
-      // keyboard or mouse events" — which for a window whose entire purpose is
-      // TYPING a reply means it cannot be used at all. Windows ignores the
-      // option outright.
-      ...(process.platform === "linux" ? { type: "desktop" } : {}),
-      hasShadow: true,
-      maximizable: false,
-      fullscreenable: false,
-      show: false,
-      webPreferences: {
-        preload: preloadStickyChat,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false,
-        additionalArguments: [`--thread-id=${threadId}`],
-      },
-    });
-    w.setAlwaysOnTop(false);
-
-    // This window renders message bodies — arbitrary text from other people.
-    // A link in a message must open in the browser, never navigate this window
-    // or spawn an unrestricted child one.
-    hardenWindow(w, "sticky-chat");
-
-    const query = `?threadId=${encodeURIComponent(threadId)}`;
-    if (DEV_URL) void w.loadURL(`${DEV_URL}/sticky-chat.html${query}`);
-    else void w.loadFile(join(rendererDir, "sticky-chat.html"), { search: query });
-
-    w.on("ready-to-show", () => w.showInactive());
-    return w;
   }
 
   private positionWidget(w: BrowserWindow, threadId: string): void {

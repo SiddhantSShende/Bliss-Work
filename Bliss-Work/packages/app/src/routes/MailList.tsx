@@ -12,6 +12,7 @@ import { INBOX_KINDS } from "../lib/inboxKinds";
 import { peerLabel, useInboxPeers } from "../lib/useInboxPeers";
 import { flatInbox, useDeletedMailPages, useInboxPages } from "../lib/useCursorPagination";
 import { useMarkPeerRead } from "../lib/useMarkPeerRead";
+import { useOpenTaskDiscussion } from "../lib/useOpenTaskDiscussion";
 import {
   folderOf,
   folderSpec,
@@ -129,6 +130,24 @@ export function MailList() {
     refetchOnWindowFocus: true,
   });
 
+  // Every TASK row's chat target + unread count, in one call — see
+  // useOpenTaskDiscussion and Tasks.tsx's AssignedBucket (same root key;
+  // mail and tasks sections are never both mounted, so they never collide).
+  const taskItemIds = useMemo(
+    () => items.filter((it) => it.itemKind === "TASK").map((it) => it.refId),
+    [items],
+  );
+  const { data: discussions = [] } = useQuery({
+    queryKey: qk.taskDiscussions,
+    queryFn: () => api.taskDiscussions(taskItemIds),
+    enabled: taskItemIds.length > 0,
+  });
+  const unreadByTask = useMemo(
+    () => new Map(discussions.map((d) => [d.taskId, d.unreadCount])),
+    [discussions],
+  );
+  const { openDiscussion, busy: chatBusy } = useOpenTaskDiscussion();
+
   const fetchMore = () => {
     // Paging through the whole mailbox to fill a folder the feed can never
     // answer for would be every request for nothing.
@@ -242,7 +261,7 @@ export function MailList() {
             <Link
               to={{ pathname: "/app/mail/compose", search }}
               title={t("list.newMail.title")}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-gradient-to-br from-brand-from to-brand-to px-2.5 text-xs font-semibold text-accent-fg shadow-[0_6px_20px_-6px_var(--color-accent)] transition-all hover:brightness-105 active:scale-[0.98]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to px-2.5 text-xs font-semibold text-accent-fg shadow-[0_6px_20px_-6px_var(--color-accent)] transition-all hover:brightness-105 active:scale-[0.98]"
             >
               <PenSquare size={14} /> {t("list.newMail.label")}
             </Link>
@@ -269,11 +288,12 @@ export function MailList() {
               that pages in slowly is indistinguishable from an empty one. */}
           {fromFeed && visible.length > 0 && (
             <span className="tabular-nums">
-              {visible.length}
-              {q.hasNextPage ? "+" : ""}{" "}
-              {visible.length === 1 && !q.hasNextPage
-                ? t("list.messageCountSingular")
-                : t("list.messageCountPlural")}
+              {/* "5+" while more pages exist, so a lone row on a paging feed
+                  still reads as plural — `count` picks the form, `shown` is what is printed. */}
+              {t("list.messageCount", {
+                count: q.hasNextPage ? Math.max(visible.length, 2) : visible.length,
+                shown: `${visible.length}${q.hasNextPage ? "+" : ""}`,
+              })}
             </span>
           )}
           {peerId && (
@@ -364,6 +384,13 @@ export function MailList() {
                   dismissPending={dismissMut.isPending && dismissMut.variables === it.refId}
                   acknowledgePending={ackMut.isPending && ackMut.variables === it.refId}
                   completePending={completeMut.isPending && completeMut.variables === it.refId}
+                  onChat={
+                    it.itemKind === "TASK" && it.peerUserId
+                      ? (refId) => openDiscussion({ taskId: refId, peerId: it.peerUserId! })
+                      : undefined
+                  }
+                  chatBusy={chatBusy}
+                  chatUnreadCount={unreadByTask.get(it.refId)}
                 />
               );
             })}

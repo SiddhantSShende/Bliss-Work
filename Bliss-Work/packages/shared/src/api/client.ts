@@ -4,6 +4,14 @@
  * by a getter so it can live in memory (web) or the Electron secure store.
  */
 import { z } from "zod";
+import { logger } from "../logging";
+import {
+  MAX_AUTH_DIRECTORY_ROWS,
+  MAX_GRAPHQL_INBOX_RESPONSE_BYTES,
+  MAX_INBOX_PEER_RESPONSE_BYTES,
+  MAX_INBOX_PEERS,
+  MAX_USER_ROLES,
+} from "./responseLimits";
 import {
   AttachmentDTO,
   AttachmentLinkDTO,
@@ -13,7 +21,17 @@ import {
   ActivitySessionPage,
   ActivitySummaryDTO,
   AuditPage,
+  ConnectIntegrationResultDTO,
+  IntegrationConnectionDTO,
   AvailabilityDTO,
+  BillingBalanceDTO,
+  BillingDonationDTO,
+  BillingLedgerEntryDTO,
+  BillingPackageDTO,
+  BillingPricingEntryDTO,
+  BillingPurchaseDTO,
+  BillingQuoteDTO,
+  BillingReconcileDTO,
   BulkDeleteResultDTO,
   BulkForwardResultDTO,
   CaptchaChallengeDTO,
@@ -39,7 +57,8 @@ import {
   ChannelSeenByDTO,
   ChannelSeenCountDTO,
   StarHistoryPageDTO,
-    CustomThemeDTO,
+  CustomThemeDTO,
+  type DeadlineRule,
   ConversationDTO,
   ReactionDTO,
   type Role,
@@ -63,16 +82,25 @@ import {
   type ThreadOrigin,
   NotificationDTO,
   NotificationPageDTO,
+  type NotificationReadTarget,
   OrgMembershipDTO,
   OrgMembershipPageDTO,
   OrgLifecycleDTO,
   OrgMfaSettingsDTO,
   ReviewResponse,
-  DeadlineRule,
+  ProjectDTO,
   ScheduledTaskDTO,
   SentTaskDTO,
   StickyTaskDTO,
   TaskExportRow,
+  TaskCommentDTO,
+  TaskCommentPage,
+  TaskDiscussionDTO,
+  TaskDiscussionSummaryDTO,
+  TaskAnalyticsDTO,
+  ChannelAnalyticsDTO,
+  ProjectAnalyticsDTO,
+  WorkspaceOverviewDTO,
   OrgActivitySummaryDTO,
   ThreadDTO,
   TimelinePage,
@@ -96,6 +124,15 @@ export interface ApiConfig {
   notificationBase: string; // notifications are served by task/notification svc
   presenceBase: string; // ws-gateway HTTP, e.g. http://localhost:8090
   /**
+   * integrations-svc — connected-account OAuth (Settings > Microsoft 365).
+   *
+   * OPTIONAL, same reasoning as stickyBase/graphBase below: mobile has no
+   * Settings surface for this yet, so its platform config simply omits it.
+   * Every method that needs it treats an absent base as "feature
+   * unavailable on this platform" rather than throwing.
+   */
+  integrationsBase?: string; // e.g. http://localhost:8005
+  /**
    * sticky-svc, e.g. http://localhost:8008 — the durable record of which task
    * notes belong on this user's desktop.
    *
@@ -118,6 +155,14 @@ export interface ApiConfig {
    * reversible by configuration rather than by deploy.
    */
   graphBase?: string;
+  /**
+   * billing-svc — org credit balance/ledger/catalog, and operator-only
+   * pricing & package management. OPTIONAL, same "feature unavailable"
+   * posture as stickyBase/integrationsBase: every billing method below
+   * treats an absent base as the feature not existing on this platform
+   * rather than throwing from deep inside a render.
+   */
+  billingBase?: string;
   getToken: () => string | null | Promise<string | null>;
   /**
    * Mint a fresh access token when an authed request 401s (the short-lived
@@ -131,8 +176,27 @@ export interface ApiConfig {
    *  connection can't pin a request — and the UI state waiting on it — open
    *  forever. Each attempt (including the post-refresh retry) gets a fresh timer. */
   timeoutMs?: number;
+  /**
+   * Which process constructed this client ("web", "electron", "electron-utility",
+   * …) — surfaced only in the temporary authDiag log below, to tell apart the
+   * renderer's own ApiClient from the Electron utility process's separate one
+   * (apps/desktop/src/main/ws-process.ts) when correlating a failing request.
+   * Omit outside that investigation; it has no effect on requests themselves.
+   */
+  clientId?: string;
 }
 
+/**
+ * TEMPORARY diagnostic for the "missing bearer token" investigation (messaging
+ * channel/reaction/conversation requests 401ing while others on the same page
+ * succeed). Logs only non-secret request metadata — method, path, a boolean for
+ * whether a well-formed `Bearer ` header was attached, the correlation id this
+ * same request carries server-side (jwtauth.go logs the identical id), and the
+ * eventual response status. NEVER the token, cookies, or message content.
+ *
+ * Remove this block (and the `x-request-id`/clientId plumbing around it in
+ * `req()`) once the root cause is confirmed — it is not meant to ship long-term.
+ */
 /** Shared `?from=&to=` builder. Dates are ABSOLUTE and computed by the client in
  *  the viewer's timezone — the server never interprets "last week", because only
  *  the client knows where the user is. Same rule as the tasks export. */
@@ -185,6 +249,7 @@ function asErrorCode(code: string | undefined): ErrorCode | undefined {
     "not_found",
     "conflict",
     "call_session_active",
+    "call_ended",
     "validation_error",
     "rate_limited",
     "internal_error",
@@ -218,6 +283,111 @@ const TASK_LIST_PAGE_SIZE = 100;
 /** 2,000 tasks; past that the list is truncated rather than fetched without end. */
 const TASK_LIST_MAX_PAGES = 20;
 
+/**
+ * Ids get spliced straight into request paths (`/auth/members/${userId}`,
+ * `/api/v1/calls/${callId}`, ...). A crafted id containing a dot-segment —
+ * raw, percent-encoded, or backslash-separated (http(s) URL parsing treats a
+ * backslash as "/") — must not be able to redirect the request to a
+ * different endpoint on the same origin. `req()` checks every outgoing path
+ * here rather than trusting each of the ~100 id-interpolated methods above
+ * to sanitize its own argument.
+ *
+ * Only the path portion (before `?`/`#`) is checked, and only whole segments
+ * are rejected — a legitimate id containing dots (`a..b`) or a query string
+ * with dots is untouched.
+ */
+function assertSafeRequestPath(path: string): void {
+  const pathname = path.split(/[?#]/, 1)[0] ?? path;
+  for (const segment of pathname.split(/[/\\]/)) {
+    if (segment === "") continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      // Malformed percent-encoding is itself untrusted-looking input.
+      throw new ApiError(400, "invalid request path segment");
+    }
+    if (decoded === "." || decoded === "..") {
+      throw new ApiError(400, "invalid request path segment");
+    }
+  }
+}
+
+/** Client-side equivalent of what a paging auth-svc does server-side for
+ *  `GET /auth/orgs/mine`: name sort, then a case-insensitive substring
+ *  filter. Used only against the legacy bare-array reply — see
+ *  `myOrgsPage`. */
+function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembershipDTO[] {
+  const sorted = [...orgs].sort((a, b) => a.orgName.toLowerCase().localeCompare(b.orgName.toLowerCase()));
+  const needle = search.trim().toLowerCase();
+  return needle ? sorted.filter((o) => o.orgName.toLowerCase().includes(needle)) : sorted;
+}
+
+interface JsonResponseLimits {
+  readonly maxBytes?: number;
+  readonly array?: { readonly path: readonly string[]; readonly maxItems: number };
+  readonly nestedArrays?: readonly { readonly path: readonly string[]; readonly maxItems: number }[];
+}
+
+async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
+  const contentLength = Number(res.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await res.body?.cancel();
+    throw new ApiError(502, "response exceeded configured size limit");
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) return res.json();
+
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maxBytes) {
+        await reader.cancel();
+        throw new ApiError(502, "response exceeded configured size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+}
+
+function enforceArrayLimit(value: unknown, path: readonly string[], maxItems: number): void {
+  let targets = [value];
+  for (const key of path) {
+    const next: unknown[] = [];
+    for (const target of targets) {
+      if (!target || typeof target !== "object") continue;
+      if (key === "*") {
+        if (Array.isArray(target)) {
+          for (const item of target) next.push(item);
+        }
+      } else {
+        next.push((target as Record<string, unknown>)[key]);
+      }
+    }
+    targets = next;
+  }
+  for (const target of targets) {
+    if (Array.isArray(target) && target.length > maxItems) {
+      throw new ApiError(502, "response exceeded configured collection limit");
+    }
+  }
+}
+
 export class ApiClient {
   constructor(private readonly cfg: ApiConfig) {}
 
@@ -231,8 +401,10 @@ export class ApiClient {
     // isLocked/iAmMember) — otherwise T would resolve to the looser input type
     // where those fields are optional, leaking `boolean | undefined` downstream.
     schema?: z.ZodType<T, z.ZodTypeDef, unknown>,
+    responseLimits?: JsonResponseLimits,
     retried = false,
   ): Promise<T> {
+    assertSafeRequestPath(path);
     const token = await this.cfg.getToken();
     const headers: Record<string, string> = {
       "content-type": "application/json",
@@ -240,55 +412,87 @@ export class ApiClient {
     };
     if (token) headers["authorization"] = `Bearer ${token}`;
 
+    // Preserve the support-correlation id across auth retries without logging
+    // request metadata or payloads in the browser console.
+    const requestId =
+      (init.headers as Record<string, string> | undefined)?.["x-request-id"] ??
+      (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+    headers["x-request-id"] = requestId;
+
     // Abort a hung request after timeoutMs (default 30s). Without this a stalled
-    // TCP connection blocks the promise — and any UI waiting on it — indefinitely.
+    // TCP connection, OR a response whose headers arrive but whose body then
+    // stalls (res.json() never settles), blocks the promise — and any UI
+    // waiting on it — indefinitely. The timer stays armed across the body
+    // read too, not just the initial fetch() call, and is cleared only once
+    // in one `finally` covering the whole attempt.
     const controller = new AbortController();
     const timeoutMs = this.cfg.timeoutMs ?? 30_000;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let res: Response;
     try {
-      res = await fetch(`${base}${path}`, {
-        ...init,
-        headers,
-        credentials: "include",
-        signal: controller.signal,
-      });
+      let res: Response;
+      try {
+        res = await fetch(`${base}${path}`, {
+          ...init,
+          headers,
+          credentials: "include",
+          signal: controller.signal,
+        });
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") {
+          throw new ApiError(408, `request timed out after ${timeoutMs}ms`);
+        }
+        throw e; // network / DNS failure — surface as-is
+      }
+      // Access tokens expire after ~15 min. When an AUTHED request 401s, silently
+      // refresh once and retry so an expired token self-heals instead of
+      // cascading 401s across every screen. Guard on `token` so a genuinely
+      // unauthenticated 401 (e.g. a bad login) stays a real error, and on
+      // `retried` so a still-401 after refresh fails out instead of looping.
+      // The retry re-reads getToken(), which now returns the refreshed token.
+      // NOTE: this fires once per 401'd request, and the presence poll alone runs
+      // every 20s on three screens. When the refresh token itself is dead that
+      // adds up to an endless drip of doomed refreshes, so `refreshSession` keeps
+      // a circuit breaker (see packages/app/src/lib/refresh.ts) and answers null
+      // locally once the session is terminal. Retrying here stays correct.
+      if (res.status === 401 && token && !retried && this.cfg.refreshToken) {
+        const fresh = await this.cfg.refreshToken();
+        if (fresh) {
+          // Carry the same support-correlation id into the retry.
+          const retryInit = { ...init, headers: { ...(init.headers as Record<string, string>), "x-request-id": requestId } };
+          return await this.req<T>(base, path, retryInit, schema, responseLimits, true);
+        }
+      }
+      if (!res.ok) {
+        throw await ApiError.fromResponse(res);
+      }
+      if (res.status === 204) return undefined as T;
+      if (schema) {
+        const body =
+          responseLimits?.maxBytes !== undefined
+            ? await readBoundedJson(res, responseLimits.maxBytes)
+            : await res.json();
+        if (responseLimits?.array) {
+          enforceArrayLimit(body, responseLimits.array.path, responseLimits.array.maxItems);
+        }
+        for (const limit of responseLimits?.nestedArrays ?? []) {
+          enforceArrayLimit(body, limit.path, limit.maxItems);
+        }
+        const parsed = schema.safeParse(body);
+        if (!parsed.success) {
+          logger.warn("response validation failed", { issueCount: parsed.error.issues.length });
+          throw new ApiError(502, "invalid response from server", { code: undefined });
+        }
+        return parsed.data;
+      }
+      return (await res.json()) as T;
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
         throw new ApiError(408, `request timed out after ${timeoutMs}ms`);
       }
-      throw e; // network / DNS failure — surface as-is
+      throw e;
     } finally {
       clearTimeout(timer);
     }
-    // Access tokens expire after ~15 min. When an AUTHED request 401s, silently
-    // refresh once and retry so an expired token self-heals instead of
-    // cascading 401s across every screen. Guard on `token` so a genuinely
-    // unauthenticated 401 (e.g. a bad login) stays a real error, and on
-    // `retried` so a still-401 after refresh fails out instead of looping.
-    // The retry re-reads getToken(), which now returns the refreshed token.
-    // NOTE: this fires once per 401'd request, and the presence poll alone runs
-    // every 20s on three screens. When the refresh token itself is dead that
-    // adds up to an endless drip of doomed refreshes, so `refreshSession` keeps
-    // a circuit breaker (see packages/app/src/lib/refresh.ts) and answers null
-    // locally once the session is terminal. Retrying here stays correct.
-    if (res.status === 401 && token && !retried && this.cfg.refreshToken) {
-      const fresh = await this.cfg.refreshToken();
-      if (fresh) return this.req<T>(base, path, init, schema, true);
-    }
-    if (!res.ok) {
-      throw await ApiError.fromResponse(res);
-    }
-    if (res.status === 204) return undefined as T;
-    if (schema) {
-      const parsed = schema.safeParse(await res.json());
-      if (!parsed.success) {
-        console.warn("response validation failed", path, parsed.error.issues);
-        throw new ApiError(502, "invalid response from server", { code: undefined });
-      }
-      return parsed.data;
-    }
-    return (await res.json()) as T;
   }
 
   /**
@@ -314,6 +518,11 @@ export class ApiClient {
     operationName: GraphqlOperationName,
     variables: Record<string, unknown> | undefined,
     schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    responseLimits: {
+      readonly maxBytes: number;
+      readonly arrayPath: readonly string[];
+      readonly maxArrayLength: number;
+    },
   ): Promise<T> {
     const base = this.cfg.graphBase;
     if (!base) {
@@ -326,7 +535,13 @@ export class ApiClient {
     const qs = new URLSearchParams({ operationName });
     if (variables) qs.set("variables", JSON.stringify(variables));
 
-    const envelope = await this.req(base, `/graphql?${qs.toString()}`, {}, GraphqlEnvelope);
+    const envelope = await this.req(
+      base,
+      `/graphql?${qs.toString()}`,
+      {},
+      GraphqlEnvelope,
+      { maxBytes: responseLimits.maxBytes },
+    );
 
     if (envelope.data === null || envelope.data === undefined) {
       const first = envelope.errors?.[0];
@@ -337,12 +552,20 @@ export class ApiClient {
     if (envelope.errors?.length) {
       // Partial: something is degraded but the screen can still draw. Surface it
       // for diagnosis without breaking the render.
-      console.warn("graphql partial result", operationName, envelope.errors);
+      logger.warn("graphql partial result", {
+        operationName,
+        errorCount: envelope.errors.length,
+        errorCodes: envelope.errors.map((error) => asErrorCode(error.extensions?.code)).filter(Boolean),
+      });
     }
 
+    enforceArrayLimit(envelope.data, responseLimits.arrayPath, responseLimits.maxArrayLength);
     const parsed = schema.safeParse(envelope.data);
     if (!parsed.success) {
-      console.warn("graphql response validation failed", operationName, parsed.error.issues);
+      logger.warn("graphql response validation failed", {
+        operationName,
+        issueCount: parsed.error.issues.length,
+      });
       throw new ApiError(502, "invalid response from the GraphQL gateway");
     }
     return parsed.data;
@@ -351,10 +574,12 @@ export class ApiClient {
   // ── auth / org / invite ─────────────────────────────────────────────────────
   /** A fresh CAPTCHA challenge — required on both createOrg and login. Calling
    *  this again (e.g. the form's "refresh" button, or after a failed attempt)
-   *  mints a completely new captchaId/image; the old one is simply abandoned
-   *  (it stays independently single-use and short-lived on the server). */
-  getCaptcha() {
-    return this.req(this.cfg.authBase, "/auth/captcha", {}, CaptchaChallengeDTO);
+   *  mints a completely new captchaId/image. Pass the id being discarded as
+   *  `replaces` and the server invalidates it, so a refresh never leaves two
+   *  answerable challenges (omit it on the first load). */
+  getCaptcha(replaces?: string) {
+    const qs = replaces ? `?replaces=${encodeURIComponent(replaces)}` : "";
+    return this.req(this.cfg.authBase, `/auth/captcha${qs}`, {}, CaptchaChallengeDTO);
   }
   createOrg(body: {
     orgName: string;
@@ -396,11 +621,18 @@ export class ApiClient {
       z.object({ email: z.string(), orgName: z.string(), valid: z.boolean() }),
     );
   }
+  /** Returns either a session, or an MfaPendingDTO when the identity being
+   *  joined into the org already has a second factor enrolled (see
+   *  auth-svc's `/auth/invites/accept`, which answers `SessionDTO |
+   *  MfaPendingDTO` for exactly this reason) — check with `isMfaPending()`
+   *  before treating the result as a session. Unlike createOrg (which always
+   *  creates a brand-new, never-enrolled user row), accepting an invite can
+   *  join an EXISTING identity into the org, so the MFA branch is real here. */
   acceptInvite(body: { token: string; password: string; displayName: string; username: string }) {
     return this.req(this.cfg.authBase, "/auth/invites/accept", {
       method: "POST",
       body: JSON.stringify(body),
-    }, SessionDTO);
+    }, LoginResult);
   }
   createInvite(body: { email: string; role: Role }) {
     return this.req(this.cfg.authBase, "/auth/invites", {
@@ -420,7 +652,43 @@ export class ApiClient {
    *  in historical exports. */
   directory(includeInactive = false) {
     const q = includeInactive ? "?includeInactive=true" : "";
-    return this.req(this.cfg.authBase, `/auth/directory${q}`, {}, z.array(UserDTO));
+    return this.req(
+      this.cfg.authBase,
+      `/auth/directory${q}`,
+      {},
+      z.array(UserDTO),
+      {
+        array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS },
+        nestedArrays: [{ path: ["*", "roles"], maxItems: MAX_USER_ROLES }],
+      },
+    );
+  }
+  /**
+   * One page of the directory, optionally narrowed by a search.
+   *
+   * For pickers, which must not download the organisation to show a dozen rows.
+   * `q` matches display name, username and email (case-insensitive substring) and
+   * `offset` then counts MATCHES, so a search pages exactly as the whole directory
+   * does. A page shorter than `limit` is the end. Against a server that predates
+   * `q` the parameter is ignored and the page is the unfiltered directory — callers
+   * that show results should also filter what comes back (see lib/matchUser).
+   */
+  directoryPage(opts: { q?: string; limit?: number; offset?: number } = {}) {
+    const q = new URLSearchParams();
+    if (opts.q?.trim()) q.set("q", opts.q.trim());
+    if (opts.limit != null) q.set("limit", String(opts.limit));
+    if (opts.offset != null) q.set("offset", String(opts.offset));
+    const qs = q.toString();
+    return this.req(
+      this.cfg.authBase,
+      `/auth/directory${qs ? `?${qs}` : ""}`,
+      {},
+      z.array(UserDTO),
+      {
+        array: { path: [], maxItems: MAX_AUTH_DIRECTORY_ROWS },
+        nestedArrays: [{ path: ["*", "roles"], maxItems: MAX_USER_ROLES }],
+      },
+    );
   }
 
   // ── active sessions (sign-in sessions, not activity/telemetry ones) ────────
@@ -658,7 +926,9 @@ export class ApiClient {
     return this.req(this.cfg.authBase, `/auth/audit${qs ? `?${qs}` : ""}`, {}, AuditPage);
   }
   me() {
-    return this.req(this.cfg.authBase, "/auth/me", {}, UserDTO);
+    return this.req(this.cfg.authBase, "/auth/me", {}, UserDTO, {
+      nestedArrays: [{ path: ["roles"], maxItems: MAX_USER_ROLES }],
+    });
   }
   /** The locales auth-svc can currently translate the UI into — live from
    *  Google Cloud Translation (Redis-cached server-side), never a client-side
@@ -673,19 +943,24 @@ export class ApiClient {
   i18nCatalog(locale: string) {
     return this.req(this.cfg.authBase, `/i18n/catalog?locale=${encodeURIComponent(locale)}`, {}, I18nCatalogDTO);
   }
-  /** These fields are independently optional. `customTheme` synchronizes the
-   *  shared palette; theme selection stays local. `themePrefs` is retained for
-   *  legacy clients. */
+  /** These fields are independently optional. `themePrefs` is the whole
+   *  account-wide theme document (preset, light/dark, Custom activation, and
+   *  the palette) — see packages/app/src/lib/themeSync.tsx. `customTheme` is
+   *  a legacy colours-only path some older clients may still send; both merge
+   *  into the same server-side document. */
   updateProfile(body: {
     displayName?: string;
     avatarUrl?: string;
     themePrefs?: ThemePrefsDTO;
     customTheme?: CustomThemeDTO | null;
+    expectedThemeRevision?: number;
   }) {
     return this.req(this.cfg.authBase, "/auth/me", {
       method: "PATCH",
       body: JSON.stringify(body),
-    }, UserDTO);
+    }, UserDTO, {
+      nestedArrays: [{ path: ["roles"], maxItems: MAX_USER_ROLES }],
+    });
   }
   /** `refreshToken` mirrors /auth/refresh's own body-token support: desktop
    *  and mobile cannot rely on the refresh cookie travelling (it's read from
@@ -704,31 +979,23 @@ export class ApiClient {
   myOrgs() {
     return this.req(this.cfg.authBase, "/auth/orgs/mine", {}, z.array(OrgMembershipDTO));
   }
-  async myOrgsPage(params: { search: string; offset: number; limit: number }): Promise<OrgMembershipPageDTO> {
+  myOrgsPage(params: { search: string; offset: number; limit: number }) {
     const query = new URLSearchParams({
       search: params.search,
       offset: String(params.offset),
       limit: String(params.limit),
     });
-    const res = await this.req(
-      this.cfg.authBase,
-      `/auth/orgs/mine?${query}`,
-      {},
-      z.union([OrgMembershipPageDTO, z.array(OrgMembershipDTO)]),
-    );
-    if (!Array.isArray(res)) return res;
-    // An auth-svc that predates paging ignores limit/offset/search and answers
-    // with the whole (already server-authorized) list — the route's response
-    // model is `list | page`. Page it here the way the paged path does:
-    // case-insensitive name match, ordered by name then id.
-    const needle = params.search.trim().toLowerCase();
-    const matches = res
-      .filter((o) => !needle || o.orgName.toLowerCase().includes(needle))
-      .sort((a, b) => a.orgName.toLowerCase().localeCompare(b.orgName.toLowerCase()) || a.orgId.localeCompare(b.orgId));
-    return {
-      items: matches.slice(params.offset, params.offset + params.limit),
-      hasMore: matches.length > params.offset + params.limit,
-    };
+    return this.req(this.cfg.authBase, `/auth/orgs/mine?${query}`, {}, OrgMembershipPageDTO).then((result) => {
+      if (!Array.isArray(result)) return result;
+      // Legacy auth-svc that predates paging: /auth/orgs/mine answers with
+      // every membership, unfiltered and unpaginated. Apply the same
+      // search/offset/limit contract client-side so callers see one shape.
+      const matches = sortAndFilterOrgs(result, params.search);
+      return {
+        items: matches.slice(params.offset, params.offset + params.limit),
+        hasMore: params.offset + params.limit < matches.length,
+      };
+    });
   }
   /** The current org plus any pending deletion. Admin-only. */
   org() {
@@ -778,9 +1045,13 @@ export class ApiClient {
    * Refused (409, with a message written for the user) when the caller is the
    * org's last admin or when it is their only organization.
    */
-  leaveOrg(orgId: string) {
+  leaveOrg(
+    orgId: string,
+    stepUp?: { password: string; totpCode?: string; backupCode?: string },
+  ) {
     return this.req<void>(this.cfg.authBase, `/auth/orgs/${orgId}/leave`, {
       method: "POST",
+      ...(stepUp ? { body: JSON.stringify(stepUp) } : {}),
     });
   }
 
@@ -804,6 +1075,14 @@ export class ApiClient {
   }
   resetPassword(body: { token: string; password: string }) {
     return this.req<void>(this.cfg.authBase, "/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  /** Authenticated self-service password change — current password only, no
+   *  second factor (the caller already holds a valid session). */
+  changePassword(body: { currentPassword: string; newPassword: string }) {
+    return this.req<void>(this.cfg.authBase, "/auth/password/change", {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -934,6 +1213,86 @@ export class ApiClient {
       "/api/v1/conversations",
       { method: "POST", body: JSON.stringify({ peerId }) },
       z.object({ conversationId: z.string() }),
+    );
+  }
+  /**
+   * Open-or-create the caller's Notes-to-Self conversation, without sending
+   * anything — the same "navigate, don't fabricate a greeting" shape as
+   * `openConversation`. Idempotent: every call (first use, another device,
+   * a second tab) resolves to the SAME conversation id.
+   */
+  openSelfChat() {
+    return this.req(
+      this.cfg.messagingBase,
+      "/api/v1/conversations/self",
+      { method: "POST" },
+      z.object({ conversationId: z.string() }),
+    );
+  }
+  /**
+   * The "Share to Notes to Self" action on a task card, and also what a
+   * self-assigned task's "Chat" button routes its ENTIRE composer through
+   * (see useOpenTaskDiscussion/DMView — sendTaskDiscussionMessage rejects
+   * peerId === caller, so this is the self-chat equivalent). Opens the
+   * caller's self-chat (if this is its first use) and appends `body` tagged
+   * with `taskId`, so it renders as a task-reference card exactly like a
+   * task-discussion message does (see ChatThread's `taskId` rendering).
+   * `replyToId` quotes another message in the same self-chat, same as `reply`.
+   */
+  shareTaskToSelfChat(taskId: string, body: string, clientMsgId?: string, replyToId?: string) {
+    return this.req(
+      this.cfg.messagingBase,
+      "/api/v1/conversations/self/share-task",
+      { method: "POST", body: JSON.stringify({ taskId, body, clientMsgId: clientMsgId ?? uuid(), replyToId }) },
+      z.object({ conversationId: z.string(), threadId: z.string(), messageId: z.string(), seq: z.number() }),
+    );
+  }
+  /**
+   * Resolve (or create) a task's chat target without sending anything —
+   * exactly `openConversation`'s own "navigate, don't fabricate a greeting"
+   * shape, for the "Chat" button on a task card/sticky widget. Idempotent.
+   */
+  openTaskDiscussion(taskId: string, target: { peerId: string } | { channelId: string }) {
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/tasks/${taskId}/discussion`,
+      { method: "POST", body: JSON.stringify(target) },
+      TaskDiscussionDTO,
+    );
+  }
+  /**
+   * Every visible task's chat target + unread count, in one round trip — what
+   * the sticky widget/task list badge with "Comments" / "Comments N".
+   */
+  taskDiscussions(taskIds: string[]) {
+    if (taskIds.length === 0) return Promise.resolve([] as TaskDiscussionSummaryDTO[]);
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/tasks/discussions?taskIds=${taskIds.join(",")}`,
+      {},
+      z.array(TaskDiscussionSummaryDTO),
+    );
+  }
+  /** Send through a task's "Chat" entry point — DM or channel, whichever
+   *  `target` names. Creates the discussion (and, for a DM's first message,
+   *  its thread) on first use. The returned message carries `taskId`, so a
+   *  task-focused conversation's composer routes through this instead of
+   *  `reply`/`sendChannelMessage` to keep its messages permanently tagged. */
+  sendTaskDiscussionMessage(
+    taskId: string,
+    body: string,
+    clientMsgId: string | undefined,
+    target: { peerId: string } | { channelId: string },
+    replyToId?: string,
+  ) {
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/tasks/${taskId}/discussion/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ...target, body, clientMsgId: clientMsgId ?? uuid(), replyToId }),
+      },
+      z.object({ messageId: z.string(), seq: z.number() }),
     );
   }
   /**
@@ -1108,6 +1467,10 @@ export class ApiClient {
       `/api/v1/inbox/peers${qs}`,
       {},
       z.array(InboxPeerDTO),
+      {
+        maxBytes: MAX_INBOX_PEER_RESPONSE_BYTES,
+        array: { path: [], maxItems: MAX_INBOX_PEERS },
+      },
     );
   }
   thread(threadId: string) {
@@ -1258,25 +1621,19 @@ export class ApiClient {
   mail(mailId: string) {
     return this.req(this.cfg.messagingBase, `/api/v1/mail/${mailId}`, {}, MailDTO);
   }
-  /** Stamps read_at and clears the row's unread badge. Idempotent. */
-  readMail(mailId: string) {
-    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/${mailId}/read`, {
-      method: "POST",
-    });
-  }
-
-  /**
-   * Records, in the admin-facing activity timeline, that the caller pressed
-   * Download on one of this mail's files. "Download initiated" only — the bytes
-   * come from the signed /media URL, and Preview/Open never call this. The
-   * acting user is the token's; nothing is sent to the mail's sender.
-   */
+  /** Record that the caller initiated a download of one file on this mail. */
   recordMailAttachmentDownload(mailId: string, attachmentId: string) {
     return this.req<void>(
       this.cfg.messagingBase,
       `/api/v1/mail/${mailId}/attachments/${attachmentId}/downloaded`,
       { method: "POST" },
     );
+  }
+  /** Stamps read_at and clears the row's unread badge. Idempotent. */
+  readMail(mailId: string) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/${mailId}/read`, {
+      method: "POST",
+    });
   }
 
   // ── chat attachments ────────────────────────────────────────────────────────
@@ -1324,6 +1681,14 @@ export class ApiClient {
     const form = new FormData();
     form.append("file", file, opts.filename);
 
+    // 60s of silence (no upload-progress event) aborts the request. XHR's own
+    // `timeout` only measures total time, which a large-but-moving upload can
+    // legitimately exceed, so inactivity is tracked by hand and reset on every
+    // progress tick instead. `ontimeout` is kept wired for the native total-
+    // timeout case, though setting `.timeout` itself is deliberately skipped
+    // for the reason above.
+    const INACTIVITY_MS = 60_000;
+
     const res = await new Promise<{ status: number; body: unknown; text: string }>(
       (resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -1332,12 +1697,28 @@ export class ApiClient {
         if (token) xhr.setRequestHeader("authorization", `Bearer ${token}`);
         // No content-type here on purpose — see the doc comment.
 
-        if (opts.onProgress) {
-          xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable) opts.onProgress?.(e.loaded, e.total);
-          };
-        }
+        let timedOut = false;
+        let inactivityTimer: ReturnType<typeof setTimeout>;
+        const armInactivityTimer = () => {
+          clearTimeout(inactivityTimer);
+          inactivityTimer = setTimeout(() => {
+            timedOut = true;
+            xhr.abort();
+          }, INACTIVITY_MS);
+        };
+        const onCallerAbort = () => xhr.abort();
+        const cleanup = () => {
+          clearTimeout(inactivityTimer);
+          opts.signal?.removeEventListener("abort", onCallerAbort);
+        };
+        armInactivityTimer();
+
+        xhr.upload.onprogress = (e) => {
+          armInactivityTimer();
+          if (e.lengthComputable) opts.onProgress?.(e.loaded, e.total);
+        };
         xhr.onload = () => {
+          cleanup();
           let parsed: unknown;
           try {
             parsed = JSON.parse(xhr.responseText);
@@ -1346,15 +1727,24 @@ export class ApiClient {
           }
           resolve({ status: xhr.status, body: parsed, text: xhr.responseText });
         };
-        xhr.onerror = () => reject(new ApiError(0, "network error during upload"));
-        xhr.ontimeout = () => reject(new ApiError(408, "upload timed out"));
-        xhr.onabort = () => reject(new ApiError(0, "upload cancelled"));
+        xhr.onerror = () => {
+          cleanup();
+          reject(new ApiError(0, "network error during upload"));
+        };
+        xhr.ontimeout = () => {
+          cleanup();
+          reject(new ApiError(408, "upload timed out"));
+        };
+        xhr.onabort = () => {
+          cleanup();
+          reject(timedOut ? new ApiError(408, "upload timed out") : new ApiError(0, "upload cancelled"));
+        };
 
         if (opts.signal) {
           if (opts.signal.aborted) {
             xhr.abort();
           } else {
-            opts.signal.addEventListener("abort", () => xhr.abort(), { once: true });
+            opts.signal.addEventListener("abort", onCallerAbort, { once: true });
           }
         }
         xhr.send(form);
@@ -1378,7 +1768,7 @@ export class ApiClient {
 
     const parsed = AttachmentDTO.safeParse(res.body);
     if (!parsed.success) {
-      console.warn("upload response validation failed", parsed.error.issues);
+      logger.warn("upload response validation failed", { issueCount: parsed.error.issues.length });
       throw new ApiError(502, "invalid response from server");
     }
     return parsed.data;
@@ -1879,8 +2269,96 @@ export class ApiClient {
   }
 
   // ── tasks ──────────────────────────────────────────────────────────────────────
+  /** Create a project on its own (Section 6.4) — no task involved. Every
+   *  channel named must already have >=2 real members; the server 400s the
+   *  whole request on the first one that doesn't, rather than creating a
+   *  project with some channels silently dropped. */
+  createProject(name: string, channelIds: string[]) {
+    return this.req(
+      this.cfg.taskBase,
+      "/api/v1/projects",
+      { method: "POST", body: JSON.stringify({ name, channelIds }) },
+      ProjectDTO,
+    );
+  }
+  /** Every project the caller may access, walking the server's bounded pages. */
+  async projects() {
+    const limit = 100;
+    const rows: ProjectDTO[] = [];
+    for (let offset = 0; ; offset += limit) {
+      const page = await this.req(
+        this.cfg.taskBase,
+        `/api/v1/projects?limit=${limit}&offset=${offset}`,
+        {},
+        z.array(ProjectDTO),
+      );
+      rows.push(...page);
+      if (page.length < limit) return rows;
+    }
+  }
+  projectDetail(projectId: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/projects/${encodeURIComponent(projectId)}`,
+      {},
+      ProjectDTO,
+    );
+  }
+  /** Mark a project COMPLETED. Only its creator or an org_admin may call this
+   *  (ProjectDTO.canComplete), and only once every task in it is COMPLETED —
+   *  the server re-checks both regardless of what the client showed. */
+  completeProject(projectId: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/projects/${encodeURIComponent(projectId)}/complete`,
+      { method: "POST" },
+      ProjectDTO,
+    );
+  }
+  /** Add an existing channel to a project. Only the project's creator or an
+   *  org_admin may call this (ProjectDTO.canComplete gates the same actions),
+   *  and the channel must have at least 2 members — the server re-checks
+   *  both regardless of what the client showed. */
+  linkProjectChannel(projectId: string, channelId: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/projects/${encodeURIComponent(projectId)}/channels`,
+      { method: "POST", body: JSON.stringify({ channelId }) },
+      ProjectDTO,
+    );
+  }
+  /** A miss is expected while the New Task form is being typed. */
+  async projectByName(name: string): Promise<ProjectDTO | null> {
+    const query = new URLSearchParams({ name });
+    try {
+      return await this.req(
+        this.cfg.taskBase,
+        `/api/v1/projects/by-name?${query.toString()}`,
+        {},
+        ProjectDTO,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
   createTask(body: {
-    title: string;
+    /** Legacy mode: the task's own identity — its heading everywhere it's
+     *  shown. Distinct from `title`, which (despite the name) is the PROJECT
+     *  this task is filed under. Mutually exclusive with Smart Task
+     *  Allocation's `projectId`/`newProjectName` below — the server 422s any
+     *  request that mixes the two modes. Omit both to let the server derive
+     *  the title (app/allocation.py's Rules A-H). */
+    taskTitle?: string;
+    title?: string;
+    /** Smart Task Allocation mode: file the task under this existing project
+     *  (its name becomes the title) instead of typing one. */
+    projectId?: string;
+    /** Smart Task Allocation mode: required whenever the channel/people
+     *  selection needs a project and none of the selected ones already
+     *  covers it (multiple channels, multiple people, or a channel+people
+     *  mix) — becomes the task's title and a newly created project. */
+    newProjectName?: string;
     description: string;
     assigneeIds?: string[];
     /** Optional: allocate to channels, with or without `assigneeIds` — all of it
@@ -1893,9 +2371,6 @@ export class ApiClient {
     channelId?: string;
     allocation?: "NOW" | "SCHEDULED" | "RECURRING";
     scheduledFor?: string;
-    /** One concrete deadline (instant or one-off scheduled task). A recurring task
-     *  takes `recurrence.deadline` instead. Omitted = no deadline. */
-    deadlineAt?: string;
     recurrence?: {
       startAt: string;
       frequency: "DAILY" | "WEEKLY" | "MONTHLY";
@@ -1908,15 +2383,16 @@ export class ApiClient {
       endCondition: "NO_END" | "AFTER_OCCURRENCES" | "ON_DATE";
       endAt?: string;
       occurrenceCount?: number;
-      /** How each occurrence's deadline is derived. Omitted = no deadline. */
       deadline?: DeadlineRule;
     };
+    /** Absolute deadline for an immediate or one-off scheduled task. */
+    deadlineAt?: string;
   }, idempotencyKey?: string) {
     return this.req(this.cfg.taskBase, "/api/v1/tasks", {
       method: "POST",
       headers: { "idempotency-key": idempotencyKey ?? uuid() },
       body: JSON.stringify(body),
-    }, z.object({ taskId: z.string(), scheduleId: z.string().optional() }));
+    }, z.object({ taskId: z.string(), scheduleId: z.string().nullish() }));
   }
   /**
    * Every row of one of the caller's task lists, walking the server's pages.
@@ -2039,11 +2515,354 @@ export class ApiClient {
       z.unknown(),
     );
   }
+  // ── integrations (connected external accounts — Settings > Integrations) ──
+  /** Every connection visible to the caller (their own, plus any org-wide
+   *  ones) — never includes tokens. Empty array when integrationsBase is not
+   *  configured, same "feature unavailable" posture as the sticky methods. */
+  async listIntegrations(): Promise<IntegrationConnectionDTO[]> {
+    if (!this.cfg.integrationsBase) return [];
+    return this.req(
+      this.cfg.integrationsBase,
+      "/api/v1/integrations",
+      {},
+      z.array(IntegrationConnectionDTO),
+    );
+  }
+  /** Start connecting a provider. For an OAuth provider (e.g. teams) this
+   *  returns an authorizeUrl to redirect the browser to; the connection
+   *  itself is created by the provider's callback, not by this call.
+   *  `returnTo: "desktop"` asks the callback to hand back to the
+   *  `taskboard://oauth` custom scheme instead of the web app route — see
+   *  integrations-svc's routes/oauth.py for why there is no third option. */
+  connectIntegration(provider: string, options?: { returnTo?: "desktop" }) {
+    if (!this.cfg.integrationsBase) {
+      return Promise.reject(new Error("integrations service is not configured"));
+    }
+    return this.req(
+      this.cfg.integrationsBase,
+      `/api/v1/integrations/${encodeURIComponent(provider)}/connect/start`,
+      { method: "POST", body: JSON.stringify(options ?? {}) },
+      ConnectIntegrationResultDTO,
+    );
+  }
+  /** Disconnect — revokes the stored token (best-effort, at the provider too)
+   *  and stops any sync worker from touching this connection again. */
+  disconnectIntegration(connectionId: string) {
+    if (!this.cfg.integrationsBase) {
+      return Promise.reject(new Error("integrations service is not configured"));
+    }
+    return this.req<void>(
+      this.cfg.integrationsBase,
+      `/api/v1/integrations/${encodeURIComponent(connectionId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  // ── billing (org credit balance/ledger/catalog; operator-only pricing & ──
+  // package management). All rejections throw rather than fail silently —
+  // unlike listIntegrations()'s empty-array fallback, a billing screen with
+  // no base configured should show its error state, not render as if the
+  // org simply has no balance.
+  billingBalance() {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(this.cfg.billingBase, "/api/v1/billing/balance", {}, BillingBalanceDTO);
+  }
+  /** Most-recent-first page of the caller's org ledger. `before` is a ledger
+   *  entry id — the server paginates by its created_at, not an offset. */
+  billingLedger(params?: { limit?: number; before?: string }) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    const q = new URLSearchParams();
+    if (params?.limit) q.set("limit", String(params.limit));
+    if (params?.before) q.set("before", params.before);
+    const qs = q.toString();
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/ledger${qs ? `?${qs}` : ""}`,
+      {},
+      z.array(BillingLedgerEntryDTO),
+    );
+  }
+  /** org_admin-only diagnostic — see billing-svc/app/routes/balance.py. */
+  billingReconcile() {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(this.cfg.billingBase, "/api/v1/billing/balance/reconcile", {}, BillingReconcileDTO);
+  }
+  /** Active packages only — the purchase catalog, not an audit view. */
+  billingPackages() {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(this.cfg.billingBase, "/api/v1/billing/packages", {}, z.array(BillingPackageDTO));
+  }
+  /** Platform-operator only. Authorization is enforced server-side against
+   *  platform_operators — this call is simply refused (403) for anyone else;
+   *  the UI showing it only to operators is a convenience, not the gate. */
+  billingCreatePackage(body: { name: string; credits: number; priceCents: number; currency?: string }) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/packages",
+      { method: "POST", body: JSON.stringify(body) },
+      BillingPackageDTO,
+    );
+  }
+  /** Platform-operator only — see billingCreatePackage. Deactivating/repricing
+   *  a package never touches historical purchases (they snapshot credits and
+   *  amount at purchase time). */
+  billingUpdatePackage(
+    packageId: string,
+    body: { name?: string; credits?: number; priceCents?: number; active?: boolean },
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/packages/${encodeURIComponent(packageId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      BillingPackageDTO,
+    );
+  }
+  /** Readable by any authenticated caller (pricing isn't sensitive, and the
+   *  org billing view needs it to show monthly cost) — only the write below
+   *  is operator-gated. */
+  billingPricing() {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(this.cfg.billingBase, "/api/v1/billing/pricing", {}, z.array(BillingPricingEntryDTO));
+  }
+  /** Platform-operator only — see billingCreatePackage. */
+  billingUpdatePricing(key: string, value: unknown) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/pricing/${encodeURIComponent(key)}`,
+      { method: "PUT", body: JSON.stringify({ value }) },
+      BillingPricingEntryDTO,
+    );
+  }
+  /** Server-computed price quote for a credit purchase — org_admin only.
+   *  credits/rate/tax are never client-supplied for the actual purchase;
+   *  this is purely a preview the UI shows before the org_admin confirms. */
+  billingPurchaseQuote(body: { credits: number; displayCurrency?: string }) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/purchases/quote",
+      { method: "POST", body: JSON.stringify(body) },
+      BillingQuoteDTO,
+    );
+  }
+  /** Creates (or, with the same idempotencyKey, re-returns) a pending credit
+   *  purchase and — if Razorpay is enabled server-side — the Razorpay order
+   *  id + publishable key id needed to launch Checkout.js. org_admin only. */
+  billingInitiatePurchase(
+    body: { credits: number; displayCurrency?: string },
+    idempotencyKey: string,
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/purchases",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "idempotency-key": idempotencyKey },
+      },
+      BillingPurchaseDTO,
+    );
+  }
+  /** Poll a purchase's status (e.g. while Checkout is open, or after it
+   *  closes) — never used to optimistically credit the balance client-side. */
+  billingGetPurchase(purchaseId: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}`,
+      {},
+      BillingPurchaseDTO,
+    );
+  }
+  /** Creates a NEW Razorpay order for a purchase whose current attempt the
+   *  backend has authoritatively confirmed failed — refused (409) otherwise
+   *  (e.g. a mere Checkout dismissal is never sufficient). org_admin only. */
+  billingRetryPurchase(purchaseId: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/retry`,
+      { method: "POST" },
+      BillingPurchaseDTO,
+    );
+  }
+  /** Reports a Checkout success callback to the backend. This NEVER grants
+   *  credits by itself — the backend independently re-verifies the payment
+   *  with Razorpay before settling, through the same path a webhook uses.
+   *  Call billingGetPurchase (or keep polling it) to learn the authoritative
+   *  outcome. org_admin only. */
+  billingConfirmPurchase(
+    purchaseId: string,
+    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/confirm`,
+      { method: "POST", body: JSON.stringify(body) },
+      BillingPurchaseDTO,
+    );
+  }
+
+  /** Starts a one-time USD donation through the existing Razorpay billing
+   *  gateway. Any authenticated user may donate; no org credits are granted. */
+  billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      "/api/v1/billing/donations",
+      {
+        method: "POST",
+        body: JSON.stringify({ amountUsd }),
+        headers: { "idempotency-key": idempotencyKey },
+      },
+      BillingDonationDTO,
+    );
+  }
+  billingGetDonation(donationId: string) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/donations/${encodeURIComponent(donationId)}`,
+      {},
+      BillingDonationDTO,
+    );
+  }
+  billingConfirmDonation(
+    donationId: string,
+    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/donations/${encodeURIComponent(donationId)}/confirm`,
+      { method: "POST", body: JSON.stringify(body) },
+      BillingDonationDTO,
+    );
+  }
+
   /** Single task assigned to me at ANY status — used by the inbox detail view so
    *  a terminal (completed/ignored/left) task opened from the unified inbox
    *  resolves from the server instead of 404-ing on a cache miss. */
   taskDetail(taskId: string) {
     return this.req(this.cfg.taskBase, `/api/v1/tasks/${taskId}/detail`, {}, StickyTaskDTO);
+  }
+  /** Snapshot analytics for one task — status breakdown, per-assignee timeline,
+   *  and the two completion metrics (see TaskAnalyticsDTO). Visible to the
+   *  sender or any assignee, same parties taskDetail already exposes it to. */
+  taskAnalytics(taskId: string) {
+    return this.req(this.cfg.taskBase, `/api/v1/tasks/${taskId}/analytics`, {}, TaskAnalyticsDTO);
+  }
+  /** Snapshot analytics across every task attached to a channel. Visible to
+   *  channel members only (enforced server-side via messaging-svc). */
+  channelAnalytics(channelId: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/channels/${channelId}/analytics`,
+      {},
+      ChannelAnalyticsDTO,
+    );
+  }
+  /** Snapshot analytics across every task in a project (tasks.projectId).
+   *  Visible to anyone who is the sender or an assignee of at least one task
+   *  (or schedule) in the project — the same rule projectDetail enforces.
+   *  `tasks` (the per-task breakdown) is paginated; every other field covers
+   *  the whole project. */
+  projectAnalytics(projectId: string, opts: { limit?: number; offset?: number } = {}) {
+    const query = new URLSearchParams();
+    if (opts.limit !== undefined) query.set("limit", String(opts.limit));
+    if (opts.offset !== undefined) query.set("offset", String(opts.offset));
+    const qs = query.toString();
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/projects/${encodeURIComponent(projectId)}/analytics${qs ? `?${qs}` : ""}`,
+      {},
+      ProjectAnalyticsDTO,
+    );
+  }
+  /** Workspace-wide rollup (KPI totals with trend + sparkline, per-project
+   *  ranking, per-person workload, a day-bucketed activity series, and a
+   *  day×status flow series) behind the Analytics page's overview dashboard.
+   *  Open to every member; a non-admin is row-scoped server-side to tasks
+   *  they are already a party to — org_admin sees the unrestricted, org-wide
+   *  rollup. `from`/`to` are absolute dates computed by the client in the
+   *  viewer's timezone, same rule as `rangeQuery()`. */
+  workspaceAnalyticsOverview(opts: { from?: string; to?: string; projectId?: string } = {}) {
+    const query = new URLSearchParams();
+    if (opts.from) query.set("from", opts.from);
+    if (opts.to) query.set("to", opts.to);
+    if (opts.projectId) query.set("projectId", opts.projectId);
+    const qs = query.toString();
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/analytics/overview${qs ? `?${qs}` : ""}`,
+      {},
+      WorkspaceOverviewDTO,
+    );
+  }
+  /** Reopen the completed assignments for this task; the server chooses recipients. */
+  reassignTask(taskId: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/${taskId}/reassign`,
+      { method: "POST" },
+      z.object({
+        taskId: z.string(),
+        reassignedUserIds: z.array(z.string()),
+        projectChannelSyncFailed: z.boolean().optional(),
+      }),
+    );
+  }
+  /** Reopen just this one member's assignment, whatever state the rest of the
+   *  task's assignees are in; the server enforces that their own row is
+   *  COMPLETED/LEFT/IGNORED and that the deadline hasn't passed. */
+  reassignTaskMember(taskId: string, assigneeId: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/${taskId}/assignees/${assigneeId}/reassign`,
+      { method: "POST" },
+      z.object({
+        taskId: z.string(),
+        assigneeId: z.string(),
+        projectChannelSyncFailed: z.boolean().optional(),
+      }),
+    );
   }
   /** Tasks I sent, newest first. The server pages by task (default 50, max 100);
    *  pass `limit`/`offset` to walk further back. A task whose assignee ignored it
@@ -2108,7 +2927,11 @@ export class ApiClient {
         headers: { "idempotency-key": idempotencyKey ?? uuid() },
         body: JSON.stringify({ userIds: targets.userIds ?? [], channelIds: targets.channelIds ?? [] }),
       },
-      z.object({ addedUserIds: z.array(z.string()), addedChannelIds: z.array(z.string()).default([]) }),
+      z.object({
+        addedUserIds: z.array(z.string()),
+        addedChannelIds: z.array(z.string()).default([]),
+        projectChannelSyncFailed: z.boolean().optional(),
+      }),
     );
   }
   withdrawTaskParticipant(taskId: string, userId: string, idempotencyKey?: string) {
@@ -2117,16 +2940,6 @@ export class ApiClient {
       `/api/v1/tasks/${taskId}/assignees/${userId}`,
       { method: "DELETE", headers: { "idempotency-key": idempotencyKey ?? uuid() } },
       z.object({ withdrawnUserId: z.string(), statusVersion: z.number() }),
-    );
-  }
-  /** Allocator reopens a COMPLETED task for the people who completed it. No body:
-   *  the server restores exactly those assignments (SENT again), never a new set. */
-  reassignTask(taskId: string) {
-    return this.req(
-      this.cfg.taskBase,
-      `/api/v1/tasks/${taskId}/reassign`,
-      { method: "POST" },
-      z.object({ taskId: z.string(), reassignedUserIds: z.array(z.string()) }),
     );
   }
   /** Allocator writes/updates a review on a COMPLETED assignee. Sender-only;
@@ -2139,6 +2952,61 @@ export class ApiClient {
       ReviewResponse,
     );
   }
+  // ── task comments (text-only, task-scoped thread — separate from Chat) ─────────
+  /** Top-level comments for a task, newest-first. Omit `cursor` for the first
+   *  page (3 by default); pass back a previous page's `nextCursor` for
+   *  "Load more". 404s for anyone who isn't the task's sender or an assignee. */
+  taskComments(taskId: string, opts: { cursor?: string | null; limit?: number } = {}) {
+    const qs = new URLSearchParams();
+    if (opts.cursor) qs.set("cursor", opts.cursor);
+    if (opts.limit != null) qs.set("limit", String(opts.limit));
+    const q = qs.toString();
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/${taskId}/comments${q ? `?${q}` : ""}`,
+      {},
+      TaskCommentPage,
+    );
+  }
+  /** Post a new top-level comment. Plain text only; blank/whitespace-only is
+   *  rejected (422). */
+  createTaskComment(taskId: string, body: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/${taskId}/comments`,
+      { method: "POST", body: JSON.stringify({ body }) },
+      TaskCommentDTO,
+    );
+  }
+  /** Replies to one TOP-LEVEL comment, oldest-first — same cursor pattern as
+   *  `taskComments`. A reply cannot itself be replied to (404 if `commentId`
+   *  is not top-level). */
+  taskCommentReplies(
+    taskId: string,
+    commentId: string,
+    opts: { cursor?: string | null; limit?: number } = {},
+  ) {
+    const qs = new URLSearchParams();
+    if (opts.cursor) qs.set("cursor", opts.cursor);
+    if (opts.limit != null) qs.set("limit", String(opts.limit));
+    const q = qs.toString();
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/${taskId}/comments/${commentId}/replies${q ? `?${q}` : ""}`,
+      {},
+      TaskCommentPage,
+    );
+  }
+  /** Post a reply to a top-level comment. Same text rules as `createTaskComment`. */
+  createTaskCommentReply(taskId: string, commentId: string, body: string) {
+    return this.req(
+      this.cfg.taskBase,
+      `/api/v1/tasks/${taskId}/comments/${commentId}/replies`,
+      { method: "POST", body: JSON.stringify({ body }) },
+      TaskCommentDTO,
+    );
+  }
+
   /**
    * Export the caller's task timeline as rows (one per (task, assignee)). scope
    * selects tasks I allocated ("sent"), tasks allocated to me ("received"), or
@@ -2184,6 +3052,39 @@ export class ApiClient {
   // ── channels (group chat, served by messaging-svc) ──────────────────────────────
   channels() {
     return this.req(this.cfg.messagingBase, "/api/v1/channels", {}, z.array(ChannelDTO));
+  }
+  /**
+   * One page of the channels the caller is a member of, optionally narrowed by a
+   * name search — the picker's read (`channels()` stays the sidebar's whole list).
+   * Ordered by name, so offset paging is stable; a page shorter than `limit` is the
+   * end. Lean rows: no last-message preview or unread count.
+   *
+   * Against a messaging-svc that predates `/channels/mine` (404/405) this falls back
+   * to the whole list, filtered and sliced here, so a client deployed first keeps
+   * working — at the cost the endpoint exists to avoid, until the server catches up.
+   */
+  async channelsPage(opts: { q?: string; limit?: number; offset?: number } = {}) {
+    const q = new URLSearchParams();
+    if (opts.q?.trim()) q.set("q", opts.q.trim());
+    if (opts.limit != null) q.set("limit", String(opts.limit));
+    if (opts.offset != null) q.set("offset", String(opts.offset));
+    const qs = q.toString();
+    try {
+      return await this.req(
+        this.cfg.messagingBase,
+        `/api/v1/channels/mine${qs ? `?${qs}` : ""}`,
+        {},
+        z.array(ChannelDTO),
+      );
+    } catch (e) {
+      if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 405)) throw e;
+      const needle = (opts.q ?? "").trim().toLowerCase();
+      const all = (await this.channels())
+        .filter((c) => !needle || c.name.toLowerCase().includes(needle))
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
+      const from = opts.offset ?? 0;
+      return all.slice(from, opts.limit != null ? from + opts.limit : undefined);
+    }
   }
   /** One page of the directory of OPEN channels the caller isn't already a
    *  member of. Used by the "Browse channels" view in the Channels sidebar.
@@ -2454,13 +3355,17 @@ export class ApiClient {
    *  just the (up to 200) most recent ones handleList/notifications() caps
    *  at, so this is actually MORE accurate than summing that list's !read
    *  rows for a caller with a deep backlog. See
-   *  docs/API-LAZY-LOADING-AUDIT.md D1/S3. */
+   *  docs/API-LAZY-LOADING-AUDIT.md D1/S3.
+   *
+   *  tasksUnreadCount is the TASK_* subset of unreadCount — the Tasks rail
+   *  badge. Everything else (channel/DM messages, meetings, calls) must only
+   *  move unreadCount (the bell), never this field. */
   notificationsUnreadCount() {
     return this.req(
       this.cfg.notificationBase,
       "/api/v1/notifications/unread-count",
       {},
-      z.object({ unreadCount: z.number() }),
+      z.object({ unreadCount: z.number(), tasksUnreadCount: z.number() }),
     );
   }
   markNotificationRead(id: string) {
@@ -2468,13 +3373,30 @@ export class ApiClient {
       method: "POST",
     });
   }
-  /** Mark every unread notification read in one call. Only for an explicit
-   *  "mark all read" action — opening or closing the bell must never call it.
-   *  Idempotent. */
+  /** Mark every unread notification read in one call — used to auto-clear the
+   *  bell when the notifications panel is opened. Idempotent + best-effort. */
   readAllNotifications() {
     return this.req<void>(this.cfg.notificationBase, "/api/v1/notifications/read-all", {
       method: "POST",
     });
+  }
+  /** Mark unread notifications belonging to the supplied tasks as read. */
+  markTaskNotificationsRead(taskIds: string[]) {
+    return this.req(
+      this.cfg.notificationBase,
+      "/api/v1/notifications/read-by-tasks",
+      { method: "POST", body: JSON.stringify({ taskIds }) },
+      z.object({ updated: z.number().int().nonnegative() }),
+    );
+  }
+  /** Mark unread notifications for exactly one conversation, channel, or call as read. */
+  markNotificationsReadByTarget(target: NotificationReadTarget) {
+    return this.req(
+      this.cfg.notificationBase,
+      "/api/v1/notifications/read-by-target",
+      { method: "POST", body: JSON.stringify(target) },
+      z.object({ updated: z.number().int().nonnegative() }),
+    );
   }
 
   // ── Calls ──────────────────────────────────────────────────────────────
@@ -2581,6 +3503,15 @@ export class ApiClient {
    *  another organisation. */
   myCalls() {
     return this.req(this.cfg.messagingBase, "/api/v1/calls", {}, z.array(CallDTO));
+  }
+
+  /** Any call the caller is RIGHT NOW being rung for — an open, unexpired
+   *  invitation on a LIVE call. Called once per fresh WS connection to
+   *  recover a ring that started, or is still open, while the client was
+   *  offline (the gateway's event replay deliberately does not re-announce
+   *  a ring — see queryBridge's own reconnect handling). */
+  myRingingCalls() {
+    return this.req(this.cfg.messagingBase, "/api/v1/calls/ringing", {}, z.array(CallDTO));
   }
 
   call(callId: string) {
@@ -2693,6 +3624,19 @@ export class ApiClient {
       this.cfg.messagingBase,
       "/api/v1/calls/direct",
       { method: "POST", body: JSON.stringify({ peerId, media }) },
+      CallDTO,
+    );
+  }
+
+  /** The multi-select "Call": ONE ad-hoc call to all of these people (two or more),
+   *  every one of them rung. The server applies the same rules as adding people to
+   *  a call — your org, no blocks, MAX_ADHOC_CALL_PARTICIPANTS — and answers 403 /
+   *  409 for a roster it refuses. Not a Meeting: it is never listed under Meetings. */
+  startConferenceCall(peerIds: string[], media: "audio" | "video" = "video") {
+    return this.req(
+      this.cfg.messagingBase,
+      "/api/v1/calls/direct",
+      { method: "POST", body: JSON.stringify({ peerIds, media }) },
       CallDTO,
     );
   }
@@ -2936,6 +3880,17 @@ export class ApiClient {
    *  join link, so a meeting that is over cannot be re-entered by an old link. */
   endCall(callId: string) {
     return this.req<void>(this.cfg.messagingBase, `/api/v1/calls/${callId}/end`, {
+      method: "POST",
+    });
+  }
+
+  /** Explicitly decline a ring. Always 204, even for a ring that already
+   *  expired or was never there — see the server's declineCall doc comment.
+   *  Resolves the one invitation (and, if it was the call's only ring, ends
+   *  the call) the same way the server's own ring-timeout sweep does; this
+   *  is just the user-initiated path to that same outcome. */
+  declineCall(callId: string) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/calls/${callId}/decline`, {
       method: "POST",
     });
   }

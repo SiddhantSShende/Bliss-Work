@@ -1,4 +1,28 @@
 {
+  "projectCreationDialog": {
+    "title": "New Project",
+    "fields": {
+      "name": "Project Name",
+      "namePlaceholder": "Name this project",
+      "channels": "Channels",
+      "channelsListLabel": "Channels for this project",
+      "channelsHint": "Only channels with at least 2 members can be part of a project."
+    },
+    "actions": {
+      "cancel": "Cancel",
+      "create": "Create Project",
+      "creating": "Creating…"
+    },
+    "errors": {
+      "needName": "Give the project a name",
+      "needChannel": "Pick at least one channel",
+      "channelTooSmall": "#{{name}} needs at least 2 members to be part of a project",
+      "createFailed": "Could not create project"
+    },
+    "toasts": {
+      "created": "Project \"{{name}}\" created"
+    }
+  },
   "liveEvents": {
     "newTask": "New task: {{title}}",
     "newTaskFrom": "from {{sender}}",
@@ -24,6 +48,31 @@
       "DAYS_other": "days"
     }
   },
+  "projects": {
+    "section": "Projects",
+    "empty": "No projects yet",
+    "createdTasks": "Created by you",
+    "assignedTasks": "Assigned to you",
+    "noTasks": "No tasks for this project yet",
+    "channel": "Project channel",
+    "openChannel": "Open project channel",
+    "lookupFailed": "Project lookup failed. Retry, or continue creating the task.",
+    "unavailable": "This project was not found or you do not have access.",
+    "syncFailed": "The task was saved, but project channel membership could not be updated.",
+    "completedBadge": "Completed",
+    "completeProject": {
+      "button": "Complete Project",
+      "confirmDialog": {
+        "title": "Complete this project?",
+        "message": "Every task in this project is complete. Marking it complete hides this action, and the project can no longer be reopened.",
+        "confirmLabel": "Complete Project"
+      },
+      "toasts": {
+        "success": "Project marked as completed.",
+        "failed": "Could not complete the project."
+      }
+    }
+  },
   "tasksList": {
     "header": "Tasks",
     "categories": {
@@ -37,6 +86,9 @@
     }
   },
   "tasksPage": {
+    "count_one": "{{count}} task",
+    "count_other": "{{count}} tasks",
+    "countMore": "{{count}}+ tasks",
     "titles": {
       "mine": "My tasks",
       "allocated": "Allocated to me",
@@ -45,7 +97,8 @@
       "left": "Left",
       "ignored": "Ignored",
       "missed": "Missed",
-      "default": "Tasks"
+      "default": "Tasks",
+      "completedProjects": "Completed Projects"
     },
     "buckets": {
       "allocated": "Allocated",
@@ -61,6 +114,15 @@
       "button": "Export"
     },
     "newTask": "New task",
+    "completedToggle": {
+      "tasks": "Completed Tasks",
+      "projects": "Completed Projects",
+      "retry": "Retry",
+      "empty": {
+        "title": "No completed projects",
+        "hint": "Projects appear here once they're marked complete."
+      }
+    },
     "empty": {
       "title": "Nothing here",
       "hint": "Tasks appear here as they arrive.",
@@ -122,9 +184,35 @@
       "hint": "Create one with “New task”."
     },
     "filters": {
+      "title": "Filters",
       "statusHeading": "Status",
       "peopleHeading": "People",
-      "clear": "Clear filters"
+      "searchPeople": "Search people…",
+      "selectedPeople": "Selected people",
+      "removePerson": "Remove {{name}}",
+      "showFewer": "Show fewer",
+      "noPeople": "No people match",
+      "channelsHeading": "Channels",
+      "searchChannels": "Search channels…",
+      "noChannels": "No channels match",
+      "viaChannel": "Selected through a channel",
+      "channelFailed": "Couldn't load the members of {{name}}, so no tasks are shown.",
+      "channelRetry": "Retry",
+      "clear": "Clear filters",
+      "peopleChannelsTabs": "People and channels",
+      "peopleListLabel": "People to filter by",
+      "channelsListLabel": "Channels to filter by"
+    },
+    "details": "Details",
+    "summary": {
+      "pending": "pending",
+      "inProgress": "in progress",
+      "completed": "completed",
+      "left": "left",
+      "ignored": "ignored",
+      "missed": "missed",
+      "closed": "closed",
+      "doneOf": "{{done}}/{{total}} done"
     },
     "noMatch": {
       "title": "No tasks match these filters",
@@ -138,6 +226,12 @@
       "done_one": "Task sent back to {{count}} person",
       "done_other": "Task sent back to {{count}} people",
       "failed": "Couldn't reassign this task"
+    },
+    "reassignMember": {
+      "label": "Re-add",
+      "pending": "Re-adding…",
+      "done": "{{name}} is back on this task",
+      "failed": "Couldn't re-add this person"
     },
     "milestones": {
       "allocated": "Allocated",
@@ -159,8 +253,14 @@
   "createTaskDialog": {
     "title": "New task",
     "fields": {
-      "title": "Title",
-      "titlePlaceholder": "What needs doing?",
+      "taskTitle": "Task Title",
+      "taskTitlePlaceholder": "Enter task title",
+      "title": "Project Name",
+      "titlePlaceholder": "Name this project",
+      "titlePreview": "Task title",
+      "titlePreviewPlaceholder": "Pick channels, people, or a project to see the title",
+      "newProjectName": "Project Name",
+      "newProjectNamePlaceholder": "Name this new project",
       "description": "Description",
       "descriptionPlaceholder": "Add details…",
       "assignTo": "Assign to",
@@ -198,8 +298,13 @@
       "time": "Deadline time"
     },
     "errors": {
-      "needTitle": "Give the task a title",
+      "needTaskTitle": "Give the task a title",
+      "needTitle": "Give the task a project name",
       "needAssignee": "Pick at least one assignee",
+      "needProjectName": "Give this project a name",
+      "needSelection": "Select at least one channel, person, or project",
+      "stillCheckingMembership": "Still checking channel membership — try again in a moment",
+      "membershipAddFailed": "Could not add everyone to the selected channel(s)",
       "invalidSchedule": "Choose a future date and time",
       "invalidStart": "Choose a future recurring start",
       "needWeekday": "Choose at least one weekday",
@@ -234,6 +339,7 @@
       "nowDescription": "Assign immediately",
       "scheduledDescription": "Set date and time",
       "recurringDescription": "Repeat automatically",
+      "repeat": "Repeat",
       "startDate": "Start date",
       "startTime": "Start time",
       "daily": "Daily",
@@ -248,7 +354,48 @@
       "peopleCount_one": "{{count}} person",
       "peopleCount_other": "{{count}} people",
       "noTargetYet": "no target chosen yet",
-      "summary": "This task will be assigned to {{who}} on {{when}}."
+      "summary": "This task will be assigned to {{who}} on {{when}}.",
+      "dayOfMonth": "Day of month",
+      "weekdayPattern": "Weekday pattern",
+      "ordinal": {
+        "1": "First",
+        "2": "Second",
+        "3": "Third",
+        "4": "Fourth",
+        "5": "Fifth"
+      }
+    },
+    "assign": {
+      "required": "required",
+      "projectsTab": "Projects ({{count}})",
+      "peopleTab": "People ({{count}})",
+      "channelsTab": "Channels ({{count}})",
+      "projectsSearch": "Search your projects…",
+      "peopleSearch": "Search people in your organisation…",
+      "channelsSearch": "Search your channels…",
+      "projectsSearchLabel": "Search your projects",
+      "peopleSearchLabel": "Search people in your organisation",
+      "channelsSearchLabel": "Search your channels",
+      "projectsListLabel": "Projects to assign to",
+      "peopleListLabel": "People to assign to",
+      "channelsListLabel": "Channels to assign to",
+      "loading": "Loading…",
+      "projectsLoadingMore": "Loading more projects…",
+      "peopleLoadingMore": "Loading more people…",
+      "channelsLoadingMore": "Loading more channels…",
+      "projectsEmpty": "No projects match your search.",
+      "peopleEmpty": "No people match your search.",
+      "channelsEmpty": "No channels match your search.",
+      "loadError": "Couldn't load this list.",
+      "retry": "Try again",
+      "locked": "Locked channel",
+      "newProject": "+ New",
+      "viaProject": "From a project",
+      "viaChannel": "From a channel",
+      "members_one": "{{count}} member",
+      "members_other": "{{count}} members",
+      "projectChannelCount_one": "{{count}} channel",
+      "projectChannelCount_other": "{{count}} channels"
     }
   },
   "exportTasksDialog": {
@@ -286,6 +433,7 @@
     }
   },
   "miniTaskCalendar": {
+    "today": "Today",
     "previousMonth": "Previous month",
     "nextMonth": "Next month"
   },
@@ -337,6 +485,134 @@
       "COMPLETED": "Completed",
       "IGNORED": "Ignored",
       "LEFT": "Left"
+    }
+  },
+  "analyticsHub": {
+    "title": "Workspace Analytics",
+    "hint": "View workspace analytics, or pick a project to see its tasks.",
+    "overviewTitle": "Overview",
+    "projectsTitle": "Projects",
+    "emptyProjects": {
+      "title": "Nothing to show yet",
+      "hint": "Create a project, or join a channel, to see its analytics here."
+    },
+    "projectsLoadError": {
+      "title": "Couldn't load projects",
+      "hint": "Something went wrong fetching your projects.",
+      "retry": "Try again"
+    },
+    "taskHint": "Looking for one task's analytics? Open it from Mail.",
+    "openMail": "Open Mail",
+    "overview": {
+      "subtitle": "A workspace-wide view of task activity across every project.",
+      "allProjects": "All projects",
+      "projectFilterLabel": "Project",
+      "kpis": {
+        "total": "Total Tasks",
+        "completed": "Completed",
+        "inProgress": "In Progress",
+        "overdue": "Overdue",
+        "vsPreviousPeriod": "vs previous period",
+        "noPreviousPeriod": "No data for the previous period"
+      },
+      "sections": {
+        "projectPerformance": "Project Performance",
+        "personWorkload": "Person Workload",
+        "workloadVsCompletion": "Workload vs Completion",
+        "statusDistribution": "Status Distribution",
+        "statusFlow": "Status Flow",
+        "activityPulse": "Activity Pulse"
+      },
+      "statusFlowHint": "Task status transitions per day for the selected range.",
+      "donutTotalLabel": "Tasks",
+      "workloadTable": {
+        "person": "Person",
+        "assigned": "Assigned",
+        "completed": "Completed",
+        "inProgress": "In progress",
+        "progress": "Progress"
+      },
+      "scatter": {
+        "xLabel": "Assigned tasks",
+        "yLabel": "Completion rate (%)",
+        "hint": "Each point is one person: assigned workload against their completion rate.",
+        "quadrants": {
+          "highEffLowLoad": "High efficiency / Low load",
+          "highEffHighLoad": "High efficiency / High load",
+          "lowEffLowLoad": "Low efficiency / Low load",
+          "lowEffHighLoad": "Low efficiency / High load"
+        }
+      },
+      "activity": {
+        "created": "Created",
+        "completed": "Completed",
+        "hint": "Tasks created and completed per day."
+      },
+      "empty": {
+        "title": "No activity yet",
+        "hint": "No tasks were created or completed in this range."
+      },
+      "loadError": {
+        "title": "Couldn't load the overview",
+        "hint": "Something went wrong fetching workspace analytics.",
+        "retry": "Try again"
+      }
+    }
+  },
+  "analytics": {
+    "loading": "Loading analytics…",
+    "error": "Could not load analytics.",
+    "statuses": {
+      "sent": "Sent",
+      "acknowledged": "Acknowledged",
+      "completed": "Completed",
+      "ignored": "Ignored",
+      "left": "Left",
+      "missed": "Missed"
+    },
+    "task": {
+      "title": "Task analytics",
+      "assigneesHeading": "Assignees",
+      "turnaround": "Turnaround {{time}}",
+      "notCompleted": "Not completed"
+    },
+    "channel": {
+      "title": "Channel analytics",
+      "emptyTitle": "No tasks yet",
+      "emptyHint": "Tasks attached to this channel will show up here.",
+      "totalTasks": "Total tasks",
+      "completedTasks": "Completed tasks",
+      "abandonedTasks": "Abandoned tasks",
+      "remainingTasks": "Remaining tasks",
+      "workloadHeading": "Per-assignee workload"
+    },
+    "project": {
+      "title": "Project dashboard",
+      "emptyTitle": "No tasks yet",
+      "emptyHint": "Tasks created or assigned under this project will show up here.",
+      "retry": "Retry",
+      "totalTasks": "Total tasks",
+      "completedTasks": "Completed tasks",
+      "overdueTasks": "Overdue tasks",
+      "remainingTasks": "Remaining tasks",
+      "workloadHeading": "Per-assignee workload",
+      "breakdownHeading": "Tasks",
+      "loadMore": "Load more",
+      "overdueBadge": "Overdue",
+      "taskStatus": {
+        "COMPLETED": "Completed",
+        "IN_PROGRESS": "In progress",
+        "ABANDONED": "Abandoned"
+      },
+      "sentBy": "Sent by {{name}}",
+      "createdOn": "Created {{date}}",
+      "deadlineOn": "Due {{date}}"
+    },
+    "completion": {
+      "assignmentRate": "Assignment completion",
+      "assignmentRateTooltip": "Completed assignments divided by every assignment in scope, including tasks with several assignees.",
+      "uniqueRate": "Task completion",
+      "uniqueRateTooltip": "Share of unique tasks where every remaining assignee has completed it. A task everyone left or ignored counts as abandoned, not complete."
     }
   }
 }

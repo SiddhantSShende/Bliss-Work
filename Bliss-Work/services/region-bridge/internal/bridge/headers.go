@@ -2,12 +2,16 @@ package bridge
 
 import (
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/segmentio/kafka-go"
 
 	"github.com/task-board/region-bridge/internal/loop"
 )
+
+// dlqWriteTimeout bounds a dead-letter write on either side of the bridge.
+const dlqWriteTimeout = 10 * time.Second
 
 // Header plumbing shared by both directions.
 //

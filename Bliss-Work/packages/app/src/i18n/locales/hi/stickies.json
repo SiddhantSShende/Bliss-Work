@@ -1,0 +1,103 @@
+{
+  "card": {
+    "from": "{{name}} की ओर से",
+    "assigned": "असाइन किया",
+    "deadline": "समय-सीमा",
+    "missedOn": "छूटा",
+    "deadlineProgress": "समय सीमा तक का {{pct}}% समय बीत गया है",
+    "collapseToPill": "पिल में समेटें",
+    "unpinNoteTitle": "अनपिन करें (टास्क बना रहेगा)",
+    "unpin": "अनपिन करें",
+    "dismissIgnore": "खारिज करें (अनदेखा करें)",
+    "acknowledge": "स्वीकार करें",
+    "ignore": "अनदेखा करें",
+    "complete": "पूरा करें",
+    "leave": "छोड़ें",
+    "untitledTask": "बिना शीर्षक का टास्क",
+    "expand": "फैलाएँ",
+    "expandLabel": "स्टिकी नोट फैलाएँ",
+    "dismiss": "खारिज करें",
+    "dismissLabel": "स्टिकी नोट खारिज करें",
+    "collapse": "समेटें",
+    "collapseLabel": "स्टिकी नोट समेटें",
+    "ignoreTitle": "अनदेखा करें — भेजने वाले को सूचित किया जाएगा",
+    "acknowledgeTitle": "स्वीकार करें — पूरा करने तक यह नोट स्क्रीन पर बना रहेगा",
+    "unpinFromDesktopTitle": "डेस्कटॉप से अनपिन करें — टास्क आपकी टास्क सूची में बना रहेगा",
+    "navPrevious": "पिछला पिन किया टास्क",
+    "navNext": "अगला पिन किया टास्क",
+    "chat": "चैट",
+    "openTask": "टास्क खोलें",
+    "comments": "टिप्पणियाँ"
+  },
+  "overlay": {
+    "ariaLabel": "तैरते स्टिकी नोट"
+  },
+  "toasts": {
+    "acknowledgeFailed": "स्वीकार नहीं किया जा सका",
+    "ignoreFailed": "अनदेखा नहीं किया जा सका",
+    "taskIgnored": "टास्क अनदेखा किया गया — भेजने वाले को सूचित कर दिया गया है।",
+    "noteUnpinned": "नोट अनपिन हुआ",
+    "noteUnpinnedDescription": "वह अब भी आपकी टास्क सूची में है — उसे वहीं से पूरा करें।",
+    "unpinFailed": "नोट अनपिन नहीं हो सका",
+    "desktopFull": "इस टास्क को डेस्कटॉप पर पिन नहीं किया जा सका।",
+    "chatOpenFailed": "वह चैट नहीं खुल सकी. कृपया फिर से प्रयास करें."
+  },
+  "window": {
+    "loading": "लोड हो रहा है…",
+    "expand": "फैलाएँ",
+    "previousTask": "पिछला पिन किया टास्क",
+    "nextTask": "अगला पिन किया टास्क",
+    "chat": {
+      "loadingThread": "थ्रेड लोड हो रहा है…",
+      "pinnedChat": "पिन की गई चैट",
+      "unpin": "अनपिन करें",
+      "unpinTitle": "डेस्कटॉप से अनपिन करें",
+      "noMessages": "अभी कोई हाल का संदेश नहीं।",
+      "replyPlaceholder": "उत्तर दें…",
+      "send": "भेजें"
+    },
+    "invite": {
+      "meetingFallback": "मीटिंग",
+      "hostedBy": "{{name}} द्वारा आयोजित",
+      "video": "वीडियो",
+      "videoTitle": "कैमरा चालू करके जुड़ें",
+      "voice": "आवाज़",
+      "voiceTitle": "केवल आवाज़ से जुड़ें",
+      "leave": "छोड़ें",
+      "dismiss": "खारिज करें",
+      "decline": "अस्वीकार करें",
+      "accept": "स्वीकार करें"
+    },
+    "titles": {
+      "task": "टास्क",
+      "chat": "चैट",
+      "invite": "मीटिंग आमंत्रण",
+      "call": "आने वाली कॉल"
+    }
+  },
+  "comments": {
+    "title": "टिप्पणियाँ",
+    "empty": "अभी तक कोई टिप्पणी नहीं है।",
+    "loading": "टिप्पणियाँ लोड हो रही हैं…",
+    "loadError": "टिप्पणियाँ लोड नहीं हो सकीं।",
+    "unavailable": "इस विंडो में टिप्पणियाँ उपलब्ध नहीं हैं। टिप्पणियाँ देखने और जोड़ने के लिए टास्क को मुख्य विंडो में खोलें।",
+    "retry": "फिर से कोशिश करें",
+    "loadMore": "और लोड करें",
+    "loadingMore": "और लोड हो रहा है…",
+    "placeholder": "एक टिप्पणी लिखें…",
+    "post": "पोस्ट करें",
+    "posting": "पोस्ट हो रहा है…",
+    "postError": "आपकी टिप्पणी पोस्ट नहीं हो सकी।",
+    "blank": "टिप्पणी खाली नहीं हो सकती।",
+    "reply": "जवाब दें",
+    "replyPlaceholder": "एक जवाब लिखें…",
+    "cancelReply": "रद्द करें",
+    "loadReplies": "जवाब देखें",
+    "loadMoreReplies": "और जवाब लोड करें",
+    "repliesLoading": "जवाब लोड हो रहे हैं…",
+    "repliesError": "जवाब लोड नहीं हो सके।",
+    "replyCount_one": "{{count}} जवाब",
+    "replyCount_other": "{{count}} जवाब",
+    "you": "आप"
+  }
+}

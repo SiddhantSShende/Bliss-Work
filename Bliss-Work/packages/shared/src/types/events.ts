@@ -50,6 +50,10 @@ export const EventType = {
    *  assignment's deadline passed before it was completed. */
   TaskMissed: "task.missed",
   TaskReviewed: "task.reviewed",
+  /** A new top-level comment or reply was posted on a task. Signal-only (the
+   *  comment text is never on the event — see TaskCommentCreated below);
+   *  fanned out to every current participant (sender + all assignees). */
+  TaskCommentCreated: "task.comment_created",
   /** Internal-only, like OrgDeleted below: an admin hard-deleted the task via
    *  task-svc's internal by-title endpoint. Never pushed to a client socket —
    *  it exists so sticky-svc's pins and messaging-svc's inbox rows, which only
@@ -104,6 +108,24 @@ export const EventType = {
    *  request for approval: there is nothing to approve, and starting the call
    *  admits everyone waiting at once. */
   CallWaiting: "call.waiting",
+  /** An invitee explicitly declined a ring. `members` is ONLY the person who
+   *  rang them, not the whole roster — a decline is between the invitee and
+   *  whoever invited them. `actorId` is the decliner, so `actorName` reads
+   *  "X declined". Ephemeral: there is no bell notification for a decline. */
+  CallDeclined: "call.declined",
+  /** A ring the caller issued went unanswered — realtime, to the INVITER
+   *  alone (`members` is just them), the live counterpart to CallMissed
+   *  below. `actorId` is the invitee who did not answer, so `actorName`
+   *  reads "X did not answer". A 1:1 ring that times out pairs this with a
+   *  CallEnded; a third person invited into an already-live call times out
+   *  with this alone — the call keeps going. */
+  CallNoAnswer: "call.no_answer",
+  /** The durable counterpart to CallNoAnswer: to the INVITEE who missed the
+   *  ring by timeout (a decline is not a "miss" — see CallDeclined).
+   *  `actorId` is the inviter, so `actorName` reads "You missed a call from
+   *  X". Unlike every other call.* event this has a bell notification, since
+   *  its one recipient may not have been looking at a screen when it fired. */
+  CallMissed: "call.missed",
   /** Screen sharing started or stopped. `actorId` is the sharer, and is what
    *  tells every other client that a share exists without handing them
    *  anything to stop it with — the stop control is the sharer's alone. */
@@ -112,6 +134,13 @@ export const EventType = {
   InviteCreated: "invite.created",
   PasswordResetRequested: "password.reset.requested",
   EmailVerificationRequested: "email.verification.requested",
+  /** auth-svc: the caller's own account-wide theme document (preset, light/dark,
+   *  custom-palette definition, and whether Custom is active) changed via `PATCH
+   *  /auth/me`. Signal-only — no theme data on the wire, just who to re-pull
+   *  `GET /auth/me` for — delivered to every OTHER session this same account has
+   *  open (see themeSync.tsx's notifyRemoteThemePrefsChanged), so a change on one
+   *  device reaches another without waiting on its focus/visibility fallback. */
+  UserThemePrefsChanged: "user.theme_prefs_changed",
 } as const;
 export type EventTypeName = (typeof EventType)[keyof typeof EventType];
 
@@ -167,6 +196,10 @@ export const MessageCreated = z.object({
    *  "forward_external", so a live-pushed pill renders the same
    *  "Message forwarded to WhatsApp" line a page-load would. */
   forwardPlatform: z.string().optional(),
+  /** Mirrors MessageDTO.taskId (domain.ts) — set when sent through a task's
+   *  "Chat" entry point, so a live-pushed message renders its "Task: {title}"
+   *  label without waiting on a refetch. */
+  taskId: z.string().uuid().nullable().optional(),
 });
 
 export const ConversationIgnored = z.object({
@@ -414,6 +447,9 @@ export const ChannelMessageCreated = z.object({
   forwardPlatform: z.string().optional(),
   /** Mirrors MessageCreated.replyToId. */
   replyToId: z.string().uuid().optional(),
+  /** Set when sent through a task's "Chat" entry point. Mirrors
+   *  ChannelMessageDTO.taskId; absent for an ordinary channel message. */
+  taskId: z.string().uuid().nullable().optional(),
 });
 
 /**
@@ -512,6 +548,12 @@ export const TaskAssigned = z.object({
   senderUsername: z.string(),
   title: z.string(),
   description: z.string(),
+  // Present only when this assignee was resolved via channel membership
+  // rather than named directly (see task-svc's _resolve_recipients). Lets a
+  // consumer (e.g. email-worker) distinguish an individual assignment from a
+  // channel one without a separate event type.
+  channelId: z.string().uuid().optional(),
+  channelName: z.string().optional(),
 });
 
 export const TaskWithdrawn = z.object({
@@ -572,6 +614,24 @@ export const TaskReviewed = z.object({
   reviewerUsername: z.string(),
 });
 
+/** New comment or reply on a task (task-svc's routes/tasks_comments.py).
+ * Deliberately NOT built on `taskBase` — this isn't per-assignee (no
+ * assigneeId/statusVersion); `members` carries the full current recipient
+ * set (sender + every assignee) the same way task.assigned's channel-sourced
+ * path does, since ws-gateway's RecipientsOf must reach everyone on the
+ * task, not one assignee. Signal-only like TaskReviewed: the comment TEXT is
+ * user content and is never on the event — recipients refetch via
+ * GET /tasks/{id}/comments (or its replies endpoint). */
+export const TaskCommentCreated = z.object({
+  type: z.literal(EventType.TaskCommentCreated),
+  ...envelope,
+  taskId: z.string().uuid(),
+  commentId: z.string().uuid(),
+  parentCommentId: z.string().uuid().nullable(),
+  authorId: z.string().uuid(),
+  members: z.array(z.string().uuid()),
+});
+
 // ── Notification + Auth events ───────────────────────────────────────────────
 /**
  * A nudge from the desktop-note delivery watchdog (services/sticky-relay).
@@ -615,25 +675,24 @@ export const StickyPinChanged = z.object({
   pinState: z.enum(["PINNED", "UNPINNED"]),
 });
 
+/** Signal-only (see EventType.UserThemePrefsChanged): the client re-fetches
+ *  `GET /auth/me` on receipt rather than trusting a payload here, the same way
+ *  it already does on focus/launch, so there is exactly one code path that
+ *  applies a remote theme document. */
+export const UserThemePrefsChanged = z.object({
+  type: z.literal(EventType.UserThemePrefsChanged),
+  ...envelope,
+  userId: z.string().uuid(),
+});
+
 export const NotificationCreated = z.object({
   type: z.literal(EventType.NotificationCreated),
   ...envelope,
   notificationId: z.string().uuid(),
   recipientId: z.string().uuid(),
-  kind: z.enum([
-    "TASK_ASSIGNED",
-    "TASK_ACKNOWLEDGED",
-    "TASK_COMPLETED",
-    "TASK_IGNORED",
-    "TASK_LEFT",
-    "TASK_WITHDRAWN",
-    "CHANNEL_ADDED",
-    "CHANNEL_CREATED",
-    "DM_MESSAGE",
-    "CHANNEL_MESSAGE",
-    "MEETING_SCHEDULED",
-    "MEETING_INVITATION",
-  ]),
+  /** Any non-empty kind: an unknown one still reaches the bell (see NotificationDTO.kind)
+   *  instead of the whole frame being dropped as unrecognised. */
+  kind: z.string().min(1),
   text: z.string(),
   taskId: z.string().uuid().optional(),
   channelId: z.string().uuid().optional(),
@@ -686,7 +745,16 @@ export const MailDelivered = z.object({
   mailId: z.string().uuid(),
   /** Absent for inbound mail — an external sender has no account here. */
   senderId: z.string().uuid().optional(),
-  members: z.array(z.string().uuid()),
+  // Optional, unlike the Go producer's always-present field: ws-gateway's
+  // contract.DeliveryPayload strips `members` from EVERY event (live push and
+  // replay storage alike) as a routing-only field the client doesn't need —
+  // see that function's doc comment. Every other event schema in this file
+  // already marks `members` .optional() for exactly that reason; this one
+  // didn't, so every mail.delivered frame reaching a client failed
+  // ServerEvent.safeParse() and was silently dropped (see WsClient.ts's
+  // "dropped unrecognized frame" warning). No handler reads `e.members` for
+  // this event anyway (see queryBridge.tsx / useWsBridge.ts).
+  members: z.array(z.string().uuid()).optional(),
 });
 
 // ── Presence events (ephemeral; never persisted to the replay outbox) ─────────
@@ -912,6 +980,13 @@ const callFields = {
    *  who ended or started it, the person who arrived in the lobby, or the one
    *  who started sharing their screen. */
   actorId: z.string().uuid().optional(),
+  /** The actor's display name, on call.ring only — what "X added you to a conference
+   *  call" is written from. */
+  actorName: z.string().optional(),
+  /** How many seats the call's roster held, on call.ring only: the server's own
+   *  count, so a ring can be worded as a 1:1 or a conference without a roster
+   *  fetch. Absent from an older server, which a client must read as unknown. */
+  participantCount: z.number().int().positive().optional(),
   /** What is being shared, on the screen-share events only. */
   shareSource: CallShareSource.optional(),
   /** Who should RECEIVE this. Usually the roster — and it may span ORGS for a
@@ -933,6 +1008,9 @@ export const CallParticipantLeft = z.object({
 export const CallEnded = z.object({ type: z.literal(EventType.CallEnded), ...callFields });
 export const CallStarted = z.object({ type: z.literal(EventType.CallStarted), ...callFields });
 export const CallWaiting = z.object({ type: z.literal(EventType.CallWaiting), ...callFields });
+export const CallDeclined = z.object({ type: z.literal(EventType.CallDeclined), ...callFields });
+export const CallNoAnswer = z.object({ type: z.literal(EventType.CallNoAnswer), ...callFields });
+export const CallMissed = z.object({ type: z.literal(EventType.CallMissed), ...callFields });
 export const CallShareStarted = z.object({
   type: z.literal(EventType.CallShareStarted),
   ...callFields,
@@ -949,6 +1027,9 @@ export type CallParticipantLeft = z.infer<typeof CallParticipantLeft>;
 export type CallEnded = z.infer<typeof CallEnded>;
 export type CallStarted = z.infer<typeof CallStarted>;
 export type CallWaiting = z.infer<typeof CallWaiting>;
+export type CallDeclined = z.infer<typeof CallDeclined>;
+export type CallNoAnswer = z.infer<typeof CallNoAnswer>;
+export type CallMissed = z.infer<typeof CallMissed>;
 export type CallShareStarted = z.infer<typeof CallShareStarted>;
 export type CallShareStopped = z.infer<typeof CallShareStopped>;
 /** Any of them, for handlers that treat them uniformly. */
@@ -960,6 +1041,9 @@ export type CallLifecycle =
   | CallEnded
   | CallStarted
   | CallWaiting
+  | CallDeclined
+  | CallNoAnswer
+  | CallMissed
   | CallShareStarted
   | CallShareStopped;
 
@@ -971,6 +1055,9 @@ export const ServerEvent = z.discriminatedUnion("type", [
   CallEnded,
   CallStarted,
   CallWaiting,
+  CallDeclined,
+  CallNoAnswer,
+  CallMissed,
   CallShareStarted,
   CallShareStopped,
   MessageCreated,
@@ -1001,6 +1088,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   TaskLeft,
   TaskMissed,
   TaskReviewed,
+  TaskCommentCreated,
   NotificationCreated,
   NotificationRead,
   IntegrationActivityCreated,
@@ -1010,6 +1098,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   PresenceOnline,
   PresenceOffline,
   PresenceSnapshot,
+  UserThemePrefsChanged,
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 
@@ -1042,6 +1131,7 @@ export type TaskLeft = z.infer<typeof TaskLeft>;
 export type TaskMissed = z.infer<typeof TaskMissed>;
 export type TaskDeleted = z.infer<typeof TaskDeleted>;
 export type TaskReviewed = z.infer<typeof TaskReviewed>;
+export type TaskCommentCreated = z.infer<typeof TaskCommentCreated>;
 export type NotificationCreated = z.infer<typeof NotificationCreated>;
 export type NotificationRead = z.infer<typeof NotificationRead>;
 export type IntegrationActivityCreated = z.infer<typeof IntegrationActivityCreated>;
@@ -1051,6 +1141,7 @@ export type MailDelivered = z.infer<typeof MailDelivered>;
 export type PresenceOnline = z.infer<typeof PresenceOnline>;
 export type PresenceOffline = z.infer<typeof PresenceOffline>;
 export type PresenceSnapshot = z.infer<typeof PresenceSnapshot>;
+export type UserThemePrefsChanged = z.infer<typeof UserThemePrefsChanged>;
 export type UserCreated = z.infer<typeof UserCreated>;
 export type UserRoleChanged = z.infer<typeof UserRoleChanged>;
 export type UserDeactivated = z.infer<typeof UserDeactivated>;
@@ -1131,7 +1222,9 @@ const CallCancelClient = z.object({ type: z.literal("call.cancel"), toUserId: z.
 const CallEndClient = z.object({ type: z.literal("call.end"), toUserId: z.string().uuid(), callId: z.string().uuid() });
 
 export const ClientFrame = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("hello"), lastSeenSeq: z.number().int().optional() }),
+  /** `caps` lists optional gateway behaviours this client understands; today only
+   *  "replay.failed". A gateway sends a frame a client did not ask for to no one. */
+  z.object({ type: z.literal("hello"), lastSeenSeq: z.number().int().optional(), caps: z.array(z.string()).optional() }),
   z.object({ type: z.literal("ping") }),
   z.object({ type: z.literal("auth.renew"), token: z.string() }),
   z.object({ type: z.literal("subscribe"), topics: z.array(z.string()) }),
@@ -1194,7 +1287,21 @@ const CallEndServer = z.object({ type: z.literal("call.end"), fromUserId: z.stri
 
 export const ControlFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pong") }),
+  /**
+   * The gateway asks the client to send `auth.renew` with a fresh access token,
+   * shortly before the current one expires. Sent a bounded number of times per
+   * expiry. Older gateways sent it only after a failed renewal.
+   */
   z.object({ type: z.literal("token.refresh.required") }),
+  /** The gateway accepted `auth.renew`; the socket stays open. `expiresAt` is the new token's expiry, epoch seconds. */
+  z.object({ type: z.literal("auth.renewed"), expiresAt: z.number().optional() }),
+  /**
+   * The gateway refused `auth.renew`. `reason` is `invalid` (the token did not
+   * verify — retrying with a freshly refreshed one may succeed) or
+   * `identity_mismatch` / `session_mismatch` (terminal: the gateway closes the
+   * socket). Typed as a string so a newer gateway's extra reasons still parse.
+   */
+  z.object({ type: z.literal("auth.renew_failed"), reason: z.string() }),
   z.object({ type: z.literal("ready"), userId: z.string(), orgId: z.string() }),
   /**
    * Marks the end of the connect-time catch-up burst. Everything between
@@ -1204,7 +1311,38 @@ export const ControlFrame = z.discriminatedUnion("type", [
    * `occurredAt` is server time and the client's clock may disagree with it by
    * more than the window would allow.
    */
-  z.object({ type: z.literal("replay.done") }),
+  z.object({
+    type: z.literal("replay.done"),
+    /**
+     * True when the reconnect backlog since the client's cursor exceeded the
+     * gateway's replay cap (maxReplayHard), so this burst was NOT the full
+     * set of missed events — only the most recent slice of it. Optional so
+     * an older gateway that never sends it still parses; absent is treated
+     * the same as `false` (nothing known to be missing) by every consumer.
+     * See services/ws-gateway/internal/store/outbox.go's Replay doc comment.
+     */
+    truncated: z.boolean().optional(),
+  }),
+  /**
+   * The catch-up burst could NOT be completed. Sent only to a client that listed
+   * "replay.failed" in its hello `caps`; a client that did not is closed instead
+   * (1013) and recovers by reconnecting. Nothing from the failed attempt was
+   * delivered, so the client's cursor has not moved past anything.
+   *
+   * `reason` (a string, so a newer gateway's extra reasons still parse):
+   *   unavailable  — a dependency failed or timed out; retryable.
+   *   too_soon     — this hello followed the previous one too closely; retryable.
+   *   auth         — the credentials are no longer valid; not retryable here.
+   *   bad_request  — the hello (its cursor) was unacceptable; drop the cursor.
+   * `retryAfterMs` is present when `retryable`, already jittered and already past
+   * the gateway's minimum interval between hellos.
+   */
+  z.object({
+    type: z.literal("replay.failed"),
+    reason: z.string(),
+    retryable: z.boolean().optional(),
+    retryAfterMs: z.number().optional(),
+  }),
   // WebRTC control frames pushed by the gateway. Treated as control (not
   // ServerEvent) so the WS dedup LRU / replay outbox does NOT see them.
   RtcOfferServer,

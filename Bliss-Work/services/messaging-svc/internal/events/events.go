@@ -10,6 +10,10 @@ const (
 	TopicAuth      = "auth.events" // key = userId
 )
 
+// MaxPayloadBytes keeps a single serialized event below Kafka's default 1 MiB
+// record-batch limit, with room for the key, trace headers, and record framing.
+const MaxPayloadBytes = (1 << 20) - (16 << 10)
+
 // Event type discriminants. Strings must match packages/shared/src/types/events.ts.
 const (
 	TypeMessageCreated      = "message.created"
@@ -65,6 +69,35 @@ const (
 	// meeting has an audience waiting on it. Not an approval request: there is
 	// nothing to approve, and starting the call admits everyone at once.
 	TypeCallWaiting = "call.waiting"
+	// TypeCallDeclined says an invitee explicitly declined a ring, distinctly
+	// from one that simply timed out. Addressed to the one person who invited
+	// them (see store.CallNotice.Recipients on the emitting side), not the
+	// whole roster — a decline is between the invitee and whoever rang them.
+	// ActorID is the decliner, so ActorName resolves to their name for "X
+	// declined". Ephemeral: nobody is notified about a decline that is not
+	// looking at their screen right now, so this has no notification.KindCall*
+	// counterpart.
+	TypeCallDeclined = "call.declined"
+	// TypeCallNoAnswer tells the person who issued a ring that it went
+	// unanswered — the realtime counterpart to TypeCallMissed below, addressed
+	// to the INVITER instead of the invitee. ActorID is the invitee who did
+	// not answer, so ActorName resolves to "X did not answer". Addressed only
+	// to the one person who invited them, same as TypeCallDeclined, and for
+	// the same reason: this is the server telling someone, live, that the
+	// specific invitation THEY issued went unanswered. A 1:1 ring that times
+	// out emits this AND ends the call (see TypeCallEnded); a third-person
+	// invitation timing out on an already-live call emits this alone — see
+	// store.ExpireRingingInvitations.
+	TypeCallNoAnswer = "call.no_answer"
+	// TypeCallMissed is the durable counterpart to TypeCallNoAnswer: addressed
+	// to the INVITEE who missed the ring (by timeout — a decline is not a
+	// "miss", see TypeCallDeclined), so they learn about it even if they were
+	// not looking at a screen when it happened. ActorID is the inviter, so
+	// ActorName resolves to "You missed a call from X" — and, unlike every
+	// other call.* event, this one DOES have a notification.KindCallMissed
+	// counterpart, precisely because its one recipient may not be present to
+	// see it live.
+	TypeCallMissed = "call.missed"
 	// Screen sharing. ActorID is the sharer; ShareSource says what they picked.
 	TypeCallShareStarted = "call.screenshare_started"
 	TypeCallShareStopped = "call.screenshare_stopped"
@@ -80,6 +113,10 @@ const (
 	// download of a mail's file. Consumed by telemetry-svc only — see
 	// MailAttachmentDownloaded.
 	TypeMailAttachmentDownloaded = "mail.attachment.downloaded"
+	// TypeMailOwnerStateChanged announces that ONE owner's read or delete
+	// action on a mail should write back to their own connected mailbox.
+	// Consumed by integrations-svc only — see MailOwnerStateChanged.
+	TypeMailOwnerStateChanged = "mail.owner_state_changed"
 )
 
 // MessageCreated is emitted when a new message is appended to a conversation.
@@ -120,7 +157,11 @@ type MessageCreated struct {
 	// to the normalized destination (store.PlatformWhatsApp today) — mirrors
 	// store.MessageDTO.ForwardPlatform so a live-pushed pill renders the same
 	// generic "Message forwarded to X" line a page-load would.
-	ForwardPlatform   string `json:"forwardPlatform,omitempty"`
+	ForwardPlatform string `json:"forwardPlatform,omitempty"`
+	// TaskID is set when this message was sent through a task's "Chat" entry
+	// point (see store.SendTaskDiscussionMessage / task_discussions.go).
+	// Mirrors store.MessageDTO.TaskID; omitted for an ordinary message.
+	TaskID            string `json:"taskId,omitempty"`
 	SenderDisplayName string `json:"senderDisplayName,omitempty"`
 	SenderUsername    string `json:"senderUsername,omitempty"`
 }
@@ -323,6 +364,11 @@ type ChannelMessageCreated struct {
 	// ReplyToID is the message this one quotes, if any. Mirrors
 	// MessageCreated.ReplyToID.
 	ReplyToID string `json:"replyToId,omitempty"`
+	// TaskID is set when this message was sent through a task's "Chat" entry
+	// point (see store.SendChannelTaskMessage / task_discussions.go). Omitted
+	// for an ordinary channel message, so the wire shape is unchanged for
+	// consumers that predate task-linked chat.
+	TaskID *string `json:"taskId,omitempty"`
 }
 
 // ChannelMessageDeleted is the channel twin of MessageDeleted: one message was
@@ -488,6 +534,9 @@ type ChannelMembershipChanged struct {
 	Members    []string `json:"members"`
 }
 
+// ChangeUpdated is CallLifecycle.Change for an edited meeting.
+const ChangeUpdated = "updated"
+
 // CallLifecycle carries every call notification: scheduled, ring,
 // participant_added, ended, started, waiting, and the two screen-share ones.
 //
@@ -515,10 +564,26 @@ type CallLifecycle struct {
 	Status     string `json:"status,omitempty"`
 	// ScheduledAt is absent for "meet now".
 	ScheduledAt string `json:"scheduledAt,omitempty"`
+	// Change is "updated" on a call.scheduled that re-announces a meeting whose
+	// title or schedule was edited, to everyone on it. Absent on the first
+	// announcement of a meeting, and on the one that tells newly added people
+	// about it. It exists so notification-svc can tell an edit from a creation
+	// without inferring it from what it has already stored.
+	Change string `json:"change,omitempty"`
 	// ActorID is who caused this — the organiser, the person who added someone,
 	// the host who ended or started it, the person who arrived in the lobby, or
 	// the one who started sharing their screen.
 	ActorID string `json:"actorId,omitempty"`
+	// ActorName is the actor's display name, on call.ring only: it is what lets
+	// "X added you to a conference call" be written without every consumer
+	// resolving a user.
+	ActorName string `json:"actorName,omitempty"`
+	// ParticipantCount is how many seats the call's roster holds, on call.ring
+	// only. It is what tells a 1:1 ("X is calling you") from a conference ("X
+	// added you to a conference call") without every consumer fetching the
+	// roster: the same count the server's own leave rule keys off. Absent on an
+	// event from before it existed, which a consumer must read as "unknown".
+	ParticipantCount int `json:"participantCount,omitempty"`
 	// ShareSource is SCREEN, WINDOW or TAB, on the screen-share events only.
 	ShareSource string `json:"shareSource,omitempty"`
 	// Members is who should RECEIVE this, which is usually but not always the
@@ -551,6 +616,29 @@ type MailAttachmentDownloaded struct {
 	Filename     string `json:"filename,omitempty"`
 	Mime         string `json:"mime,omitempty"`
 	SizeBytes    int64  `json:"sizeBytes"`
+}
+
+// MailOwnerStateChanged says ONE owner's read or delete action on a mail
+// should be mirrored out to their own connected Outlook mailbox, if they have
+// one — see integrations-svc's mail_sync_worker. No `members`: this never
+// reaches ws-gateway or any client, and nothing about a colleague's copy of
+// the same mail is implied — OwnerUserID is the only mailbox this can ever
+// touch (integrations-svc looks up ITS OWN connection for that exact user,
+// never resolves a provider connection from the mail alone).
+//
+// Exactly one of IsRead/Hidden is set per event — they are independent
+// actions (MarkMailRead vs SetInboxItemHidden), never both at once — and both
+// ride *bool + omitempty so the consumer can tell "not this kind of change"
+// apart from an explicit false.
+type MailOwnerStateChanged struct {
+	Type        string `json:"type"`
+	EventID     string `json:"eventId"`
+	OrgID       string `json:"orgId"`
+	OccurredAt  string `json:"occurredAt"`
+	MailID      string `json:"mailId"`
+	OwnerUserID string `json:"ownerUserId"`
+	IsRead      *bool  `json:"isRead,omitempty"`
+	Hidden      *bool  `json:"hidden,omitempty"`
 }
 
 // MailDelivered announces that a mail was delivered into one or more people's

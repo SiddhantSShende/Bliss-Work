@@ -1,0 +1,86 @@
+import { ipcMain } from "electron";
+import type { ActivityOutbox } from "./activity-outbox";
+import type { ActivityTracker } from "./activity-tracker";
+import type { StickyManager } from "./sticky-manager";
+import type { ChatStickyManager } from "./chat-sticky-manager";
+import { userIdFromToken } from "./notifier";
+import { getRefreshToken, setRefreshToken, clearRefreshToken } from "./session-token";
+import { setTasks as setCachedTasks } from "./cache";
+import { postToWsProcess } from "./ws-supervisor";
+
+export interface AuthIpcDeps {
+  fromMainWindow(e: { sender: Electron.WebContents }): boolean;
+  activityOutbox: ActivityOutbox;
+  activityTracker: ActivityTracker | null;
+  getSessionUserId(): string | null;
+  setSessionUserId(id: string | null): void;
+  setActivityOwner(id: string | null): void;
+  sticky: StickyManager;
+  chatSticky: ChatStickyManager;
+  updateTray(): void;
+}
+
+/** Session token mirroring, activity-span collection, and the sign-out
+ *  teardown of everything that belongs to the user who just left. */
+export function registerAuthIpc(deps: AuthIpcDeps): void {
+  ipcMain.on("auth:token", (e, token: unknown) => {
+    if (!deps.fromMainWindow(e)) return;
+    if (typeof token !== "string" && token !== null) return;
+    // Every token change comes through here (login, refresh, sign-out), which
+    // makes it the one place that always knows who is signed in.
+    const previousUserId = deps.getSessionUserId();
+    const sessionUserId = userIdFromToken(token);
+    deps.setSessionUserId(sessionUserId);
+    // Spans belong to whoever was signed in when they happened: close them on
+    // sign-out and on a switch of account, then (re)start only for a signed-in
+    // user. A refresh of the same user's token leaves a running tracker alone.
+    if (!sessionUserId || sessionUserId !== previousUserId) deps.activityTracker?.stop(); // closes the old user's span, tagged with them
+    if (sessionUserId) {
+      deps.setActivityOwner(sessionUserId);
+      deps.activityTracker?.start();
+    }
+    postToWsProcess({ type: "token", token });
+  });
+
+  // The renderer collects finished activity spans from here, from its own
+  // telemetry timer. Only the signed-in user's are returned; anyone else's are
+  // dropped (see activity-outbox.ts). Always an array, and empty where there is no
+  // tracker, so the renderer needs no platform check of its own.
+  ipcMain.handle("activity:drain", (e) => {
+    if (!deps.fromMainWindow(e)) return [];
+    return deps.activityOutbox.drain(deps.getSessionUserId());
+  });
+
+  // See src/main/session-token.ts: the packaged renderer is on file://, so it
+  // cannot send the SameSite=lax refresh cookie itself and reads the token here
+  // to put in the /auth/refresh body instead.
+  ipcMain.handle("auth:refresh-token", (e) => {
+    if (!deps.fromMainWindow(e)) return null;
+    return getRefreshToken();
+  });
+
+  ipcMain.on("auth:set-refresh-token", (e, token: unknown) => {
+    if (!deps.fromMainWindow(e)) return;
+    if (token === null) {
+      void clearRefreshToken();
+      // Sign-out (the only caller that clears it): the pins, the unpin vetoes and
+      // the cached tasks belong to the user who just left — the next person to
+      // sign in on this profile must not inherit them.
+      deps.sticky.prunePinned([]);
+      deps.sticky.setTasks([]);
+      setCachedTasks([]);
+      deps.updateTray();
+      // Chat stickies too: they carry a thread's messages and the pinner's id, and
+      // ws-process would keep forwarding that thread into a window the next user
+      // sees. Through the ordinary unpin path, so the geometry is forgotten and
+      // ws-process is told to stop.
+      for (const threadId of deps.chatSticky.pinnedIds()) {
+        deps.chatSticky.unpin(threadId);
+        postToWsProcess({ type: "sticky-chat-unsubscribe", threadId });
+      }
+      return;
+    }
+    if (typeof token !== "string" || !token) return;
+    setRefreshToken(token);
+  });
+}

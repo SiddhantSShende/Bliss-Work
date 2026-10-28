@@ -7,9 +7,7 @@ one of them ends up missing a provider, or missing the activity mirror.
 
 RESULT SHAPE
 ────────────
-`external_id` is None for providers that don't return one. Outlook is the case
-that matters: Graph answers /me/sendMail with 202 and an EMPTY body, so there is
-no message id to record. The partial unique index on
+`external_id` is None for providers that don't return one. The partial unique index on
 `provider_activity.external_id_bidx` only covers non-null values, so a NULL
 there is fine — but callers must not assume an id exists.
 """
@@ -31,10 +29,18 @@ class OutboundError(Exception):
     waiting out the token's original (now-wrong) expiry — see send_via_connection.
     """
 
-    def __init__(self, message: str, *, retryable: bool = False, is_auth_error: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        is_auth_error: bool = False,
+        ambiguous: bool = False,
+    ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.is_auth_error = is_auth_error
+        self.ambiguous = ambiguous
 
 
 class OutboundUnsupported(OutboundError):
@@ -65,9 +71,15 @@ async def send_via_connection(
     function only talks to the provider.
     """
     provider = row.provider
-    token = await cryptor().decrypt(
-        db, org_id, bytes(row.access_token_enc) if row.access_token_enc else None
-    )
+    try:
+        token = await cryptor().decrypt(
+            db, org_id, bytes(row.access_token_enc) if row.access_token_enc else None
+        )
+    except Exception as exc:  # noqa: BLE001 - KMS/crypto fault, before any provider call
+        # Decryption talks to the KMS over its own HTTP client, so a fault there
+        # would otherwise surface as a raw httpx error indistinguishable from a
+        # lost provider answer. Nothing has been sent: definitive and retryable.
+        raise OutboundError(f"could not decrypt the connection token: {exc}", retryable=True) from exc
     if not token:
         # A connected row with no token means the refresh worker hasn't caught
         # up, or the connection was revoked mid-flight.
@@ -77,8 +89,6 @@ async def send_via_connection(
         return await _send_slack(token, target, text)
     if provider == "gmail":
         return await _send_gmail(token, target, text, subject)
-    if provider == "outlook":
-        return await _send_outlook(token, target, text, subject)
     if provider == "teams":
         return await _send_teams(token, target, text)
 
@@ -102,7 +112,14 @@ DEFAULT_SUBJECT = "Message from BlissWork"
 
 
 async def _send_gmail(token: str, target: str, text: str, subject: str | None) -> SendResult:
-    raw = gmail.build_mime(to=target, subject=subject or DEFAULT_SUBJECT, body=text)
+    try:
+        raw = gmail.build_mime(to=target, subject=subject or DEFAULT_SUBJECT, body=text)
+    except ValueError as exc:
+        # Header validation (e.g. a CR/LF in the subject or address) fails
+        # before any network I/O and fails identically on every retry: a
+        # definitive, non-retryable refusal — not an unclassified crash that
+        # would leave the send claim stuck 'sending'.
+        raise OutboundError(f"invalid message: {exc}") from exc
     try:
         res = await gmail.send_message(token, raw)
     except gmail.GmailAuthError as exc:
@@ -116,24 +133,13 @@ async def _send_gmail(token: str, target: str, text: str, subject: str | None) -
     return SendResult(external_id=res.get("id"), kind="email")
 
 
-async def _send_outlook(token: str, target: str, text: str, subject: str | None) -> SendResult:
-    try:
-        await ms.send_mail(token, to=target, subject=subject or DEFAULT_SUBJECT, body=text)
-    except ms.MicrosoftAuthError as exc:
-        raise OutboundError(str(exc), retryable=True, is_auth_error=True) from exc
-    except ms.MicrosoftRateLimited as exc:
-        raise OutboundError(str(exc), retryable=True) from exc
-    except ms.MicrosoftError as exc:
-        raise OutboundError(str(exc)) from exc
-    # Graph returns 202 with no body — there is genuinely no id to record.
-    return SendResult(external_id=None, kind="email")
-
-
 async def _send_teams(token: str, target: str, text: str) -> SendResult:
     try:
         res = await ms.send_chat_message(token, target, text)
     except ms.MicrosoftAuthError as exc:
         raise OutboundError(str(exc), retryable=True, is_auth_error=True) from exc
+    except ms.MicrosoftAmbiguousDelivery as exc:
+        raise OutboundError(str(exc), ambiguous=True) from exc
     except ms.MicrosoftRateLimited as exc:
         raise OutboundError(str(exc), retryable=True) from exc
     except ms.MicrosoftError as exc:

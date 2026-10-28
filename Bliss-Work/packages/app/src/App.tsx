@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { NOTIFICATION_MESSAGE_PARAM, validUuid } from "./lib/notificationDestination";
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@taskboard/ui";
 import type { PlatformConfig } from "./platform";
 import { RuntimeProvider, useRuntime } from "./lib/runtime";
-import { ThemeSync, publishCustomTheme } from "./lib/themeSync";
+import { ThemeSync, publishThemePrefs } from "./lib/themeSync";
 import { LanguageProvider } from "./i18n/LanguageProvider";
 import { queryRetryDelay, shouldRetryQuery } from "./lib/retryPolicy";
 import { FileTransferProvider } from "./lib/fileTransfer";
@@ -23,6 +24,7 @@ import { MessageSquare, Hash, Users } from "lucide-react";
 import { EmptyState } from "@taskboard/ui";
 import { ErrorBoundary, RouteErrorBoundary } from "./features/ErrorBoundary";
 import { BrowserStickies } from "./features/BrowserStickies";
+import { DesktopDragStrip } from "./features/DesktopDragStrip";
 import { MeetingHost } from "./features/MeetingHost";
 import { MeetingSessionProvider } from "./lib/MeetingSession";
 import { ScreenshotNotice } from "./features/ScreenshotNotice";
@@ -59,6 +61,8 @@ import { ForgotPassword } from "./routes/ForgotPassword";
 import { ResetPassword } from "./routes/ResetPassword";
 import { VerifyEmail } from "./routes/VerifyEmail";
 import { MfaChallenge } from "./routes/MfaChallenge";
+import { AdminLogin } from "./routes/AdminLogin";
+import { AdminDashboard } from "./routes/AdminDashboard";
 
 // AppShell is separate from the routes it frames: it is needed by EVERY
 // authenticated route, so it belongs in the app-core chunk rather than being
@@ -71,6 +75,20 @@ const MemberDetail = lazyRoute(() => import("./routes/MemberDetail"), "MemberDet
 const MyActivity = lazyRoute(() => import("./routes/MyActivity"), "MyActivity");
 const OrgActivity = lazyRoute(() => import("./routes/OrgActivity"), "OrgActivity");
 const Tasks = lazyRoute(() => import("./routes/Tasks"), "Tasks");
+const ProjectWorkspacePage = lazy(async () => {
+  try {
+    const module = await withLoadTimeout(
+      import("./routes/ProjectWorkspace"),
+      ROUTE_CHUNK_TIMEOUT_MS,
+      "Timed out loading ProjectWorkspace",
+    );
+    return { default: module.ProjectWorkspace };
+  } catch (error) {
+    reloadForStaleChunk();
+    throw error;
+  }
+});
+
 const Search = lazyRoute(() => import("./routes/Search"), "Search");
 const InvitePage = lazyRoute(() => import("./routes/InvitePage"), "InvitePage");
 const Profile = lazyRoute(() => import("./routes/Profile"), "Profile");
@@ -78,6 +96,9 @@ const Settings = lazyRoute(() => import("./routes/Settings"), "Settings");
 const MfaSettings = lazyRoute(() => import("./routes/MfaSettings"), "MfaSettings");
 const ActiveSessions = lazyRoute(() => import("./routes/ActiveSessions"), "ActiveSessions");
 const Org = lazyRoute(() => import("./routes/Org"), "Org");
+const Analytics = lazyRoute(() => import("./routes/Analytics"), "Analytics");
+const Billing = lazyRoute(() => import("./routes/Billing"), "Billing");
+const OperatorPricing = lazyRoute(() => import("./routes/OperatorPricing"), "OperatorPricing");
 // The Mail layout owns the message column; the routes below it are what shows
 // in the reading pane beside it. Both named exports live in one module, so the
 // two wrappers resolve the same chunk.
@@ -230,6 +251,26 @@ export function App({ config }: { config: PlatformConfig }) {
                       is still owed — carries its pendingToken only in router
                       state, never the URL. */}
                   <Route path="/mfa-challenge" element={<MfaChallenge />} />
+                  {/* Admin Panel — a single operator credential, wholly
+                      separate from the org login above: no registration,
+                      no CAPTCHA/MFA flow of its own. Auth-gating for the
+                      dashboard happens INSIDE AdminDashboard (re-checks
+                      the token against the server on every mount), not via
+                      a route-level guard, since this session is not stored
+                      in store/session.ts.
+
+                      /admin/login is the canonical entry point. The old
+                      /super-admin/* URLs redirect here so existing
+                      bookmarks and documentation keep working. */}
+                  <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+                  <Route path="/admin/login" element={<AdminLogin />} />
+                  <Route path="/admin/dashboard/*" element={<AdminDashboard />} />
+                  <Route path="/super-admin" element={<Navigate to="/admin/dashboard" replace />} />
+                  <Route path="/super-admin/login" element={<Navigate to="/admin/login" replace />} />
+                  <Route
+                    path="/super-admin/dashboard/*"
+                    element={<Navigate to="/admin/dashboard" replace />}
+                  />
                   {/* Meeting invite links land here, OUTSIDE /app so someone
                       in another organisation is not bounced through an app
                       shell scoped to an org they do not belong to. Auth-gating
@@ -267,7 +308,7 @@ export function App({ config }: { config: PlatformConfig }) {
                       </RequireAuth>
                     }
                   >
-                    <Route index element={<Navigate to="/app/mail" replace />} />
+                    <Route index element={<Navigate to="/app/analytics" replace />} />
                     {/* Mail is a LAYOUT, not a page: MailLayout renders the
                         message column itself and puts whatever was opened from
                         it in the pane beside it. Every route below is therefore
@@ -333,15 +374,27 @@ export function App({ config }: { config: PlatformConfig }) {
                     <Route path="members/activity" element={<OrgActivity />} />
                     <Route path="members/:userId" element={<MemberDetail />} />
                     <Route path="tasks" element={<Navigate to="/app/tasks/allocated" replace />} />
+                    <Route path="tasks/projects/:projectId" element={<ProjectWorkspacePage />} />
                     <Route path="tasks/:view" element={<Tasks />} />
                     <Route path="search" element={<Search />} />
-                    <Route path="invite" element={<InvitePage />} />
+                    <Route
+                      path="invite"
+                      element={config.kind === "electron" ? <Navigate to="/app/mail" replace /> : <InvitePage />}
+                    />
                     <Route path="profile" element={<Profile />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="settings/activity" element={<MyActivity />} />
                     <Route path="settings/security" element={<MfaSettings />} />
                     <Route path="settings/sessions" element={<ActiveSessions />} />
+                    <Route path="settings/billing" element={<Billing />} />
+                    {/* Platform-operator pricing management — deliberately NOT
+                        under settings/* and NOT linked from any nav; see
+                        OperatorPricing.tsx for why. */}
+                    <Route path="operator/pricing" element={<OperatorPricing />} />
                     <Route path="org" element={<Org />} />
+                    <Route path="analytics" element={<Analytics />} />
+                    <Route path="analytics/projects/:projectId" element={<Analytics />} />
+                    <Route path="analytics/:channelId" element={<Analytics />} />
                   </Route>
                   <Route path="*" element={<Navigate to="/app" replace />} />
                 </Routes>
@@ -354,6 +407,8 @@ export function App({ config }: { config: PlatformConfig }) {
                   <Router> so it can read the current location. Electron uses real
                   desktop windows instead. */}
               <BrowserStickies />
+              {/* Desktop only: drag handle for screens that have no app-shell header. */}
+              <DesktopDragStrip />
               {/* The meeting, mounted ABOVE the routes so navigating cannot
                   unmount it — which is what used to hang up the call. Routes
                   ask for a meeting via useMeetingSession().enter(); none of
@@ -397,12 +452,15 @@ function ThemedTree({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const { api } = useRuntime();
   const authenticated = useSession((s) => s.status === "authed");
+  const accountId = useSession((s) => s.user?.id);
   return (
-    // ThemeSync mirrors only the shared custom definition to the account.
+    // ThemeSync mirrors the whole theme document (preset, light/dark, Custom
+    // activation, and the palette) to the account.
     <ThemeProvider
       authenticated={authenticated}
+      accountId={accountId}
       forceDefault={!authenticated || FORCED_DEFAULT_THEME_PATHS.has(pathname)}
-      onCustomThemeChange={(theme) => publishCustomTheme(api, theme, { notify: true })}
+      onPrefsChange={(prefs) => publishThemePrefs(api, prefs, { notify: true })}
     >
       <ThemeSync />
       {children}
@@ -420,9 +478,20 @@ function SessionBootstrap({
 }) {
   const { t } = useTranslation("common");
   const status = useSession((s) => s.status);
-  const [ready, setReady] = useState(false);
+  // The Admin Panel surface (routes/AdminLogin.tsx, AdminDashboard.tsx) has no
+  // org, no `users` row, and no refresh-token cookie to rotate — it is a
+  // wholly separate credential (see auth-svc/app/routes/super_admin.py). Before
+  // this check, EVERY load of an admin route sat behind this component's own
+  // refreshSession() call below (an attempt to refresh a session that was
+  // never going to exist on this path), showing a blocking "Loading…" screen
+  // ahead of anything that route renders.
+  const { pathname } = useLocation();
+  const isAdminRoute =
+    pathname === "/admin" || pathname.startsWith("/admin/") || pathname.startsWith("/super-admin");
+  const [ready, setReady] = useState(isAdminRoute);
 
   useEffect(() => {
+    if (isAdminRoute) return;
     let alive = true;
     (async () => {
       // The Electron meeting window's own credential IPC is deliberately
@@ -446,6 +515,7 @@ function SessionBootstrap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  if (isAdminRoute) return <>{children}</>;
   if (!ready || status === "loading")
     return (
       <div className="flex h-full items-center justify-center text-[var(--color-muted)]">
@@ -499,9 +569,12 @@ function ChatsPane() {
 function ChatDeepLink() {
   const { conversationId = "" } = useParams();
   const { openChat } = useSelectedChat();
+  // A notification link may carry the message to land on (?m=); like the id it is
+  // handed to the in-memory selection and leaves the URL with the replace below.
+  const messageId = validUuid(useSearchParams()[0].get(NOTIFICATION_MESSAGE_PARAM)) ?? undefined;
   useEffect(() => {
-    if (conversationId) openChat(conversationId, { replace: true });
-  }, [conversationId, openChat]);
+    if (conversationId) openChat(conversationId, { replace: true, messageId });
+  }, [conversationId, messageId, openChat]);
   // Until the effect runs, this is the same neutral state a reload lands on —
   // never a flash of somebody else's conversation.
   return <ChatsEmpty />;

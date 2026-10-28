@@ -33,7 +33,9 @@ export const UserDTO = z.object({
    *  with pre-verification responses; UI treats only `=== false` as unverified. */
   emailVerified: z.boolean().optional(),
   /** Org subscription plan (entitlements). 'enterprise' unlocks External
-   *  Integrations + forward-tracking. Defaults 'free' for older responses. */
+   *  Integrations (Gmail/Slack/Teams) + forward-tracking. Outlook is exempt —
+   *  every plan may connect it (see integrations-svc/app/routes/integrations.py
+   *  connect_start). Defaults 'free' for older responses. */
   plan: z.string().default("free"),
   /** A `data:image/(jpeg|png|webp);base64,...` URI, or null when the user has
    *  never set one — render initials via `Avatar` in that case. */
@@ -201,6 +203,31 @@ export const ActiveSessionDTO = z.object({
 });
 export type ActiveSessionDTO = z.infer<typeof ActiveSessionDTO>;
 
+/**
+ * A connected external account (integrations-svc's generic connected-account
+ * system — Settings > Microsoft 365 is the one UI that reads this today).
+ * NEVER carries a token; the server's own ConnectionOut has none to send.
+ */
+export const IntegrationConnectionDTO = z.object({
+  id: z.string(),
+  provider: z.string(),
+  status: z.enum(["pending", "connected", "error", "revoked"]),
+  scopeKind: z.enum(["user", "org"]),
+  displayLabel: z.string(),
+  scopes: z.array(z.string()),
+  lastError: z.string().nullable().default(null),
+  webhookUrl: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type IntegrationConnectionDTO = z.infer<typeof IntegrationConnectionDTO>;
+
+export const ConnectIntegrationResultDTO = z.object({
+  authorizeUrl: z.string().nullable().default(null),
+  connection: IntegrationConnectionDTO.nullable().default(null),
+});
+export type ConnectIntegrationResultDTO = z.infer<typeof ConnectIntegrationResultDTO>;
+
 export const DayBucket = z.object({
   day: z.string(),
   activeMs: z.number().default(0),
@@ -274,10 +301,17 @@ export const OrgMembershipDTO = z.object({
 });
 export type OrgMembershipDTO = z.infer<typeof OrgMembershipDTO>;
 
-export const OrgMembershipPageDTO = z.object({
-  items: z.array(OrgMembershipDTO),
-  hasMore: z.boolean(),
-});
+/** /auth/orgs/mine's paged shape. A legacy auth-svc that predates paging
+ *  answers with a bare array of every membership instead — see
+ *  `myOrgsPage` in api/client.ts, which normalizes either shape into this
+ *  one by paginating the array client-side. */
+export const OrgMembershipPageDTO = z.union([
+  z.object({
+    items: z.array(OrgMembershipDTO),
+    hasMore: z.boolean(),
+  }),
+  z.array(OrgMembershipDTO),
+]);
 export type OrgMembershipPageDTO = z.infer<typeof OrgMembershipPageDTO>;
 
 /**
@@ -448,9 +482,8 @@ export const MessageKind = z.enum([
   "channel_renamed",
   "channel_created",
   "channel_member_added",
-  // Server-only, posted into a LOCKED channel when something that originated in
-  // it is forwarded. The body names the forwarder and never the destination.
-  "channel_forward_notice",
+  "channel_member_removed",
+  "channel_member_left",
 ]);
 export type MessageKind = z.infer<typeof MessageKind>;
 
@@ -517,6 +550,13 @@ export const MessageDTO = z.object({
    * validation, the same tolerance MessageKindWire gives an unknown `kind`.
    */
   forwardPlatform: z.string().optional(),
+  /**
+   * Set when this message was sent through a task's "Chat" entry point.
+   * Rendered as a permanent, clickable "Task: {title}" label (replacing the
+   * old top-of-conversation banner) that reuses the same navigation as
+   * "Open task". Mirrors ChannelMessageDTO.taskId; absent for an ordinary message.
+   */
+  taskId: z.string().uuid().optional(),
 });
 
 /** One emoji's tally on one message, from the caller's point of view. */
@@ -645,7 +685,7 @@ export const InboxItemDTO = z.object({
   lastEventAt: z.string(),
   unreadCount: z.number().int().nonnegative(),
   /** Tiny chip surface: 'SENT'|'DELIVERED'|'SEEN' for threads (sender side);
-   *  'SENT'|'ACKNOWLEDGED'|'COMPLETED'|'IGNORED'|'LEFT'|'MISSED' for tasks. */
+   *  'SENT'|'ACKNOWLEDGED'|'COMPLETED'|'IGNORED'|'LEFT' for tasks. */
   statusBadge: z.string().nullable(),
   hiddenForOwner: z.boolean(),
   deletedForOwner: z.boolean(),
@@ -784,8 +824,6 @@ export const AssigneeStatus = z.enum([
   "ACKNOWLEDGED",
   "COMPLETED",
   "LEFT",
-  /** The deadline passed before the assignment was completed. Terminal, and set
-   *  only by task-svc's deadline sweeper — never by a user action. */
   "MISSED",
 ]);
 export type AssigneeStatus = z.infer<typeof AssigneeStatus>;
@@ -793,9 +831,33 @@ export type AssigneeStatus = z.infer<typeof AssigneeStatus>;
 export const TaskAction = z.enum(["ACKNOWLEDGE", "IGNORE", "COMPLETE", "LEAVE"]);
 export type TaskAction = z.infer<typeof TaskAction>;
 
+/** Deadline rule stored on a recurring schedule and resolved for each occurrence. */
+export const DeadlineRule = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("RELATIVE"),
+    amount: z.number().int().positive(),
+    unit: z.enum(["MINUTES", "HOURS", "DAYS"]),
+    time: z.string().nullable().optional(),
+    timeZone: z.string().min(1).max(64),
+  }),
+  z.object({
+    kind: z.literal("FIXED_TIME"),
+    amount: z.null().optional(),
+    unit: z.null().optional(),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+    timeZone: z.string().min(1).max(64),
+  }),
+]);
+export type DeadlineRule = z.infer<typeof DeadlineRule>;
+
 export const TaskParticipantDTO = z.object({
   userId: z.string().uuid(),
   username: z.string(),
+  // The participant's real name. `username` is the email local-part or a
+  // free-typed invite handle, not a name to show on its own — see
+  // senderDisplayName above. Empty until the projection catches up; clients
+  // fall back to username.
+  displayName: z.string().optional(),
   status: AssigneeStatus,
 });
 export type TaskParticipantDTO = z.infer<typeof TaskParticipantDTO>;
@@ -810,6 +872,7 @@ export const StickyTaskDTO = z.object({
   orgId: z.string().uuid(),
   title: z.string(),
   description: z.string(),
+  projectId: z.string().uuid().nullable().optional(),
   channelId: z.string().nullable().optional(),
   senderId: z.string().uuid(),
   senderUsername: z.string(),
@@ -823,14 +886,11 @@ export const StickyTaskDTO = z.object({
   completedAt: z.string().nullable().optional(),
   ignoredAt: z.string().nullable().optional(),
   leftAt: z.string().nullable().optional(),
+  deadlineAt: z.string().nullable().optional(),
+  missedAt: z.string().nullable().optional(),
   reviewedAt: z.string().nullable().optional(),
   review: z.string().nullable().optional(),
   reviewRating: ReviewRating,
-  /** When the task is due; absent/null = no deadline. For a recurring task this
-   *  is the deadline resolved for THIS occurrence. */
-  deadlineAt: z.string().nullable().optional(),
-  /** When the deadline passed unmet (status MISSED). */
-  missedAt: z.string().nullable().optional(),
   /** How many times the allocator has reopened THIS assignment with Reassign; 0/absent = never (an older
    *  server omits it). Reassign clears `acknowledgedAt`, so while this is > 0 and `myStatus` is SENT the
    *  assignee owes an acknowledgement of the current reassignment. */
@@ -848,6 +908,7 @@ export const SentTaskDTO = z.object({
   title: z.string(),
   description: z.string(),
   createdAt: z.string(),
+  projectId: z.string().uuid().nullable().optional(),
   deadlineAt: z.string().nullable().optional(),
   assignees: z.array(
     z.object({
@@ -869,27 +930,28 @@ export const SentTaskDTO = z.object({
 });
 export type SentTaskDTO = z.infer<typeof SentTaskDTO>;
 
-/**
- * How a recurring series derives each occurrence's deadline.
- *  - RELATIVE: `amount` `unit` after the occurrence (MINUTES/HOURS elapsed; DAYS are
- *    calendar days on the wall clock of `timeZone`).
- *  - FIXED_TIME: `time` ("HH:MM") on the occurrence's own date, in `timeZone`.
- * `timeZone` is the IANA zone the rule is read in — an offset cannot say what a
- * wall-clock time means after a DST change.
- */
-export const DeadlineRule = z.object({
-  kind: z.enum(["RELATIVE", "FIXED_TIME"]),
-  amount: z.number().int().nullable().optional(),
-  unit: z.enum(["MINUTES", "HOURS", "DAYS"]).nullable().optional(),
-  time: z.string().nullable().optional(),
-  timeZone: z.string(),
+export const ProjectStatus = z.enum(["ACTIVE", "COMPLETED"]);
+export type ProjectStatus = z.infer<typeof ProjectStatus>;
+
+export const ProjectDTO = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  channelId: z.string().uuid(),
+  /** Every channel linked to the project, including `channelId` itself. */
+  channelIds: z.array(z.string().uuid()).default([]),
+  status: ProjectStatus,
+  /** Caller is this project's creator or an org_admin → the client renders
+   *  the Complete Project button. The server re-checks regardless — this
+   *  only decides what to OFFER. */
+  canComplete: z.boolean(),
 });
-export type DeadlineRule = z.infer<typeof DeadlineRule>;
+export type ProjectDTO = z.infer<typeof ProjectDTO>;
 
 export const ScheduledTaskDTO = z.object({
   scheduleId: z.string().uuid(),
   title: z.string(),
   description: z.string(),
+  projectId: z.string().uuid().nullable().optional(),
   /** The first channel only; `channelIds` is the full list. */
   channelId: z.string().nullable().optional(),
   channelIds: z.array(z.string()).default([]),
@@ -908,10 +970,8 @@ export const ScheduledTaskDTO = z.object({
   endAt: z.string().nullable().optional(),
   occurrenceLimit: z.number().int().nullable().optional(),
   occurrenceCount: z.number().int(),
-  assignees: z.array(z.object({ userId: z.string(), username: z.string() })),
-  /** SCHEDULED: the one absolute deadline. */
+  assignees: z.array(z.object({ userId: z.string(), username: z.string(), displayName: z.string().optional() })),
   deadlineAt: z.string().nullable().optional(),
-  /** RECURRING: the rule each occurrence's deadline is resolved from. */
   deadlineRule: DeadlineRule.nullable().optional(),
 });
 export type ScheduledTaskDTO = z.infer<typeof ScheduledTaskDTO>;
@@ -940,8 +1000,6 @@ export const TaskExportRow = z.object({
   ignoredAt: z.string().nullable().optional(),
   completedAt: z.string().nullable().optional(),
   leftAt: z.string().nullable().optional(),
-  deadlineAt: z.string().nullable().optional(),
-  missedAt: z.string().nullable().optional(),
   /** Whole-turnaround seconds (completed − allocated); null unless completed. */
   timeTakenSeconds: z.number().int().nullable().optional(),
   reviewedAt: z.string().nullable().optional(),
@@ -949,6 +1007,244 @@ export const TaskExportRow = z.object({
   reviewRating: ReviewRating,
 });
 export type TaskExportRow = z.infer<typeof TaskExportRow>;
+
+/** One task comment or reply (task-svc's routes/tasks_comments.py) — a
+ *  task-scoped, text-only thread, separate from Chat. `parentCommentId` is
+ *  null for a top-level comment; a reply's parent is always top-level (the
+ *  thread is two levels deep, never deeper). `replyCount` is only meaningful
+ *  on a top-level comment (always 0 on a reply). */
+export const TaskCommentDTO = z.object({
+  id: z.string().uuid(),
+  taskId: z.string().uuid(),
+  parentCommentId: z.string().uuid().nullable(),
+  authorId: z.string().uuid(),
+  authorUsername: z.string(),
+  authorDisplayName: z.string().default(""),
+  body: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  replyCount: z.number().int().nonnegative().default(0),
+});
+export type TaskCommentDTO = z.infer<typeof TaskCommentDTO>;
+
+/** One cursor-paginated page of comments or replies. `nextCursor` is opaque
+ *  (base64, server-defined) — pass it back verbatim to fetch the next page;
+ *  absent/null once `hasMore` is false. */
+export const TaskCommentPage = z.object({
+  comments: z.array(TaskCommentDTO),
+  nextCursor: z.string().nullable().optional(),
+  hasMore: z.boolean(),
+});
+export type TaskCommentPage = z.infer<typeof TaskCommentPage>;
+
+// ── Task & channel analytics (snapshot-only; see services/task-svc/app/
+// routes/tasks_analytics.py) ─────────────────────────────────────────────────
+//
+// Two completion measures, always kept separate, never conflated:
+//   assignmentCompletionRate  COMPLETED rows / ALL rows in scope.
+//   uniqueTaskCompletionRate  A task counts complete when every one of its
+//                             assignee rows that is NOT LEFT and NOT IGNORED
+//                             is COMPLETED. A task where every row left/
+//                             ignored it is reported separately as
+//                             "abandoned" — neither complete nor incomplete.
+export const StatusBreakdownDTO = z.object({
+  sent: z.number().int(),
+  acknowledged: z.number().int(),
+  completed: z.number().int(),
+  ignored: z.number().int(),
+  left: z.number().int(),
+  missed: z.number().int(),
+});
+export type StatusBreakdownDTO = z.infer<typeof StatusBreakdownDTO>;
+
+export const CompletionMetricsDTO = z.object({
+  totalAssignments: z.number().int(),
+  completedAssignments: z.number().int(),
+  /** 0..100; 0 when totalAssignments is 0. */
+  assignmentCompletionRate: z.number(),
+  totalUniqueTasks: z.number().int(),
+  completedUniqueTasks: z.number().int(),
+  abandonedUniqueTasks: z.number().int(),
+  remainingUniqueTasks: z.number().int(),
+  /** 0..100; 0 when totalUniqueTasks is 0. */
+  uniqueTaskCompletionRate: z.number(),
+});
+export type CompletionMetricsDTO = z.infer<typeof CompletionMetricsDTO>;
+
+export const TaskAnalyticsAssigneeDTO = z.object({
+  assigneeId: z.string().uuid(),
+  assigneeUsername: z.string(),
+  status: AssigneeStatus,
+  assignedAt: z.string().nullable().optional(),
+  acknowledgedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional(),
+  ignoredAt: z.string().nullable().optional(),
+  leftAt: z.string().nullable().optional(),
+  missedAt: z.string().nullable().optional(),
+  /** completedAt - assignedAt, in seconds. Null unless this assignee is COMPLETED. */
+  turnaroundSeconds: z.number().nullable().optional(),
+});
+export type TaskAnalyticsAssigneeDTO = z.infer<typeof TaskAnalyticsAssigneeDTO>;
+
+export const TaskAnalyticsDTO = z.object({
+  taskId: z.string().uuid(),
+  title: z.string(),
+  senderId: z.string().uuid(),
+  assignees: z.array(TaskAnalyticsAssigneeDTO),
+  statusBreakdown: StatusBreakdownDTO,
+  completion: CompletionMetricsDTO,
+});
+export type TaskAnalyticsDTO = z.infer<typeof TaskAnalyticsDTO>;
+
+export const AssigneeWorkloadDTO = z.object({
+  assigneeId: z.string().uuid(),
+  assigneeUsername: z.string(),
+  assignedCount: z.number().int(),
+  completedCount: z.number().int(),
+  /** 0..100; 0 when assignedCount is 0. */
+  completionRate: z.number(),
+});
+export type AssigneeWorkloadDTO = z.infer<typeof AssigneeWorkloadDTO>;
+
+export const ChannelAnalyticsDTO = z.object({
+  channelId: z.string().uuid(),
+  statusBreakdown: StatusBreakdownDTO,
+  completion: CompletionMetricsDTO,
+  workload: z.array(AssigneeWorkloadDTO),
+});
+export type ChannelAnalyticsDTO = z.infer<typeof ChannelAnalyticsDTO>;
+
+export const ProjectTaskAssigneeDTO = z.object({
+  assigneeId: z.string().uuid(),
+  assigneeUsername: z.string(),
+  status: AssigneeStatus,
+  assignedAt: z.string().nullable().optional(),
+});
+export type ProjectTaskAssigneeDTO = z.infer<typeof ProjectTaskAssigneeDTO>;
+
+/** Per-task status in a project's breakdown list — the same completed/
+ *  abandoned/remaining rule CompletionMetricsDTO is built from, surfaced per
+ *  task instead of only in aggregate. */
+export const ProjectTaskStatus = z.enum(["COMPLETED", "ABANDONED", "IN_PROGRESS"]);
+export type ProjectTaskStatus = z.infer<typeof ProjectTaskStatus>;
+
+export const ProjectTaskSummaryDTO = z.object({
+  taskId: z.string().uuid(),
+  title: z.string(),
+  senderId: z.string().uuid(),
+  senderUsername: z.string(),
+  createdAt: z.string(),
+  deadlineAt: z.string().nullable().optional(),
+  /** True once at least one assignee row on this task is MISSED — the same
+   *  outcome task-svc's deadline sweep already owns. */
+  overdue: z.boolean(),
+  taskStatus: ProjectTaskStatus,
+  assignees: z.array(ProjectTaskAssigneeDTO),
+});
+export type ProjectTaskSummaryDTO = z.infer<typeof ProjectTaskSummaryDTO>;
+
+/** Snapshot analytics across every task in a project (tasks.projectId — a
+ *  task belongs to at most one project, so there is no join-table fan-out on
+ *  that side to double-count). `tasks` is paginated (tasksOffset/tasksLimit/
+ *  tasksTotal); every other field is computed over the whole project. */
+export const ProjectAnalyticsDTO = z.object({
+  projectId: z.string().uuid(),
+  statusBreakdown: StatusBreakdownDTO,
+  completion: CompletionMetricsDTO,
+  workload: z.array(AssigneeWorkloadDTO),
+  overdueUniqueTasks: z.number().int(),
+  tasks: z.array(ProjectTaskSummaryDTO),
+  tasksOffset: z.number().int(),
+  tasksLimit: z.number().int(),
+  tasksTotal: z.number().int(),
+});
+export type ProjectAnalyticsDTO = z.infer<typeof ProjectAnalyticsDTO>;
+
+// ── Workspace-wide overview (GET /tasks/analytics/overview) ──────────────────
+// Open to every member; non-admins are row-scoped server-side to tasks they
+// are already a party to. Aggregates every project and every in-scope member.
+
+export const WorkloadBreakdownDTO = z.object({
+  assigneeId: z.string().uuid(),
+  assigneeUsername: z.string(),
+  assignedCount: z.number().int(),
+  completedCount: z.number().int(),
+  inProgressCount: z.number().int(),
+  /** 0..100; 0 when assignedCount is 0. */
+  completionRate: z.number(),
+});
+export type WorkloadBreakdownDTO = z.infer<typeof WorkloadBreakdownDTO>;
+
+export const DailyActivityPointDTO = z.object({
+  /** YYYY-MM-DD, UTC calendar day. */
+  day: z.string(),
+  tasksCreated: z.number().int(),
+  tasksCompleted: z.number().int(),
+});
+export type DailyActivityPointDTO = z.infer<typeof DailyActivityPointDTO>;
+
+export const ProjectPerformanceDTO = z.object({
+  projectId: z.string().uuid(),
+  name: z.string(),
+  totalUniqueTasks: z.number().int(),
+  completedUniqueTasks: z.number().int(),
+  /** 0..100; 0 when totalUniqueTasks is 0. */
+  completionRate: z.number(),
+  /** completionRate minus the same project's completionRate over the
+   *  immediately preceding, equal-length period. null when that project had
+   *  no tasks at all in the prior window — never fabricated as 0. */
+  trendPct: z.number().nullable().optional(),
+});
+export type ProjectPerformanceDTO = z.infer<typeof ProjectPerformanceDTO>;
+
+/** A KPI's headline value for the selected range, the same measure over the
+ *  immediately preceding equal-length window, and a day-bucketed series of
+ *  real event counts (never smoothed/invented) for the card's sparkline. */
+export const KpiTrendDTO = z.object({
+  value: z.number().int(),
+  previousValue: z.number().int(),
+  /** null when previousValue is 0 — nothing to compare against. */
+  deltaPct: z.number().nullable().optional(),
+  sparkline: z.array(z.number().int()),
+});
+export type KpiTrendDTO = z.infer<typeof KpiTrendDTO>;
+
+export const WorkspaceKpiTrendsDTO = z.object({
+  totalTasks: KpiTrendDTO,
+  completed: KpiTrendDTO,
+  inProgress: KpiTrendDTO,
+  overdue: KpiTrendDTO,
+});
+export type WorkspaceKpiTrendsDTO = z.infer<typeof WorkspaceKpiTrendsDTO>;
+
+/** One calendar day's count of assignee rows that ENTERED each status that
+ *  day (keyed by that status's own timestamp column) — an event-flow view,
+ *  not a point-in-time snapshot. */
+export const StatusDayPointDTO = z.object({
+  day: z.string(),
+  sent: z.number().int(),
+  acknowledged: z.number().int(),
+  completed: z.number().int(),
+  missed: z.number().int(),
+  ignored: z.number().int(),
+  left: z.number().int(),
+});
+export type StatusDayPointDTO = z.infer<typeof StatusDayPointDTO>;
+
+export const WorkspaceOverviewDTO = z.object({
+  statusBreakdown: StatusBreakdownDTO,
+  completion: CompletionMetricsDTO,
+  overdueUniqueTasks: z.number().int(),
+  inProgressUniqueTasks: z.number().int(),
+  workload: z.array(WorkloadBreakdownDTO),
+  projectPerformance: z.array(ProjectPerformanceDTO),
+  dailyActivity: z.array(DailyActivityPointDTO),
+  kpis: WorkspaceKpiTrendsDTO,
+  statusFlow: z.array(StatusDayPointDTO),
+  rangeFrom: z.string(),
+  rangeTo: z.string(),
+});
+export type WorkspaceOverviewDTO = z.infer<typeof WorkspaceOverviewDTO>;
 
 // ── Availability roster ──────────────────────────────────────────────────────
 /** One user's OPEN task counts. Users with no open work at all are absent from
@@ -976,24 +1272,41 @@ export const AvailabilityDTO = z.object({
 export type AvailabilityDTO = z.infer<typeof AvailabilityDTO>;
 
 // ── Notifications ────────────────────────────────────────────────────────────
+/** The kinds notification-svc produces today (services/notification-svc/internal/events).
+ *  A reference for renderers and a parity test — NOT a gate: the wire `kind` below accepts
+ *  any non-empty string, so a kind a newer server starts emitting shows up in the feed
+ *  (with a generic presentation) instead of failing the whole page. */
+export const NOTIFICATION_KINDS = [
+  "TASK_ASSIGNED",
+  "TASK_ACKNOWLEDGED",
+  "TASK_COMPLETED",
+  "TASK_IGNORED",
+  "TASK_LEFT",
+  "TASK_WITHDRAWN",
+  "CHANNEL_ADDED",
+  "CHANNEL_CREATED",
+  "CHANNEL_RENAMED",
+  "DM_MESSAGE",
+  "CHANNEL_MESSAGE",
+  "MEETING_SCHEDULED",
+  "MEETING_INVITATION",
+  "MEETING_UPDATED",
+  "MEETING_STARTED",
+  "MEETING_CANCELLED",
+  "CALL_ADDED",
+  "CALL_MISSED",
+  "MEMBERSHIP_GRACE_STARTED",
+  "MEMBERSHIP_SUSPENDED",
+  "MEMBERSHIP_LOW_BALANCE",
+] as const;
+export type KnownNotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
 export const NotificationDTO = z.object({
   id: z.string().uuid(),
-  /** Kept an enum rather than a bare string so a server that starts emitting
-   *  a kind this client cannot render fails loudly in one place. */
-  kind: z.enum([
-    "TASK_ASSIGNED",
-    "TASK_ACKNOWLEDGED",
-    "TASK_COMPLETED",
-    "TASK_IGNORED",
-    "TASK_LEFT",
-    "TASK_WITHDRAWN",
-    "CHANNEL_ADDED",
-    "CHANNEL_CREATED",
-    "DM_MESSAGE",
-    "CHANNEL_MESSAGE",
-    "MEETING_SCHEDULED",
-    "MEETING_INVITATION",
-  ]),
+  /** Deliberately NOT an enum: the feed is the user's whole history, and one record of a
+   *  kind this build has never heard of must not reject the page that holds the rest of
+   *  it. Renderers branch on the known kinds and fall back for anything else. */
+  kind: z.string().min(1),
   text: z.string(),
   taskId: z.string().uuid().nullable(),
   channelId: z.string().uuid().nullable().optional(),
@@ -1004,6 +1317,14 @@ export const NotificationDTO = z.object({
   createdAt: z.string(),
 });
 export type NotificationDTO = z.infer<typeof NotificationDTO>;
+
+/** One target for POST /notifications/read-by-target. */
+export const NotificationReadTarget = z.union([
+  z.object({ conversationId: z.string().uuid() }).strict(),
+  z.object({ channelId: z.string().uuid() }).strict(),
+  z.object({ callId: z.string().uuid() }).strict(),
+]);
+export type NotificationReadTarget = z.infer<typeof NotificationReadTarget>;
 
 export const NotificationPageDTO = z.object({
   items: z.array(NotificationDTO),
@@ -1098,8 +1419,32 @@ export const ChannelMessageDTO = z.object({
   pinned: z.boolean().optional(),
   /** The message this one quotes. Mirrors MessageDTO.replyToId. */
   replyToId: z.string().uuid().optional(),
+  /** Set when sent through a task's "Chat" entry point (see TaskDiscussionDTO
+   *  below). Absent for an ordinary channel message. */
+  taskId: z.string().uuid().nullable().optional(),
 });
 export type ChannelMessageDTO = z.infer<typeof ChannelMessageDTO>;
+
+// ── Task-linked chat ("Chat" on a task card/sticky widget) ─────────────────
+/** One task's resolved chat target — a DM conversation (+ thread, once a
+ *  message has actually been sent into it) or a channel. See messaging-svc's
+ *  task_discussions.go. */
+export const TaskDiscussionDTO = z.object({
+  id: z.string().uuid(),
+  taskId: z.string().uuid(),
+  kind: z.enum(["DM", "CHANNEL"]),
+  conversationId: z.string().uuid().nullable().optional(),
+  threadId: z.string().uuid().nullable().optional(),
+  channelId: z.string().uuid().nullable().optional(),
+});
+export type TaskDiscussionDTO = z.infer<typeof TaskDiscussionDTO>;
+
+/** Adds the caller's unread count for one task's discussion — what the
+ *  sticky widget/task list badge with "Comments" / "Comments N". */
+export const TaskDiscussionSummaryDTO = TaskDiscussionDTO.extend({
+  unreadCount: z.number().int().nonnegative(),
+});
+export type TaskDiscussionSummaryDTO = z.infer<typeof TaskDiscussionSummaryDTO>;
 
 export const ChannelReadReceiptDTO = z.object({
   messageId: z.string().uuid(),
@@ -1250,6 +1595,35 @@ export type CallKind = z.infer<typeof CallKind>;
 
 export const CallStatus = z.enum(["SCHEDULED", "LIVE", "ENDED", "CANCELLED"]);
 export type CallStatus = z.infer<typeof CallStatus>;
+
+/** An ad-hoc call: a DIRECT call with no schedule. Two people is a 1:1 call, three or
+ *  more a conference call — the SAME call row all the way, which is why this is the
+ *  one test every surface uses to keep it out of the Meetings lifecycle (no list
+ *  entry, no resume offer, no "meeting" wording). A DIRECT call WITH a `scheduledAt`
+ *  is a diary entry in a chat and is not ad-hoc. Takes a call or a call event. */
+export const isAdhocCall = (c: { kind: CallKind; scheduledAt?: string | null }): boolean =>
+  c.kind === "DIRECT" && !c.scheduledAt;
+
+/** Seats an ad-hoc call may hold and still be a 1:1: the caller and one other. */
+export const ONE_TO_ONE_CALL_SEATS = 2;
+
+/** Whether a roster of this many seats is a conference. Mirrors messaging-svc's
+ *  adhocConferenceSQL, which counts every seat the call has ever had. */
+export const isConferenceSize = (seats: number): boolean => seats > ONE_TO_ONE_CALL_SEATS;
+
+/** A conference call: an ad-hoc call whose roster holds more than two seats. The
+ *  roster is the one authority — not the title, not whether a room component
+ *  happens to be mounted, and not the media type — so a two-person voice call and
+ *  a two-person video call are both 1:1, and every surface agrees which is which. */
+export const isConferenceCall = (c: {
+  kind: CallKind;
+  scheduledAt?: string | null;
+  participants: readonly unknown[];
+}): boolean => isAdhocCall(c) && isConferenceSize(c.participants.length);
+
+/** The most people one ad-hoc call seats at once, the caller included. Mirrors
+ *  messaging-svc store.MaxAdhocCallParticipants, which is what enforces it. */
+export const MAX_ADHOC_CALL_PARTICIPANTS = 20;
 
 export const CallParticipantDTO = z.object({
   userId: z.string().uuid(),
@@ -1557,3 +1931,101 @@ export type CallWaitingDTO = z.infer<typeof CallWaitingDTO>;
  *  field survives being passed around after the response is gone. */
 export const CallJoinDTO = z.discriminatedUnion("state", [CallTokenDTO, CallWaitingDTO]);
 export type CallJoinDTO = z.infer<typeof CallJoinDTO>;
+
+// ── Billing (billing-svc) ─────────────────────────────────────────────────────
+// 1 credit = $1. There is no purchase/checkout flow yet — these DTOs cover
+// read-only org balance/ledger/catalog plus operator-only pricing & catalog
+// management (billing-svc phase 2's API surface).
+
+export const BillingBalanceDTO = z.object({
+  orgId: z.string().uuid(),
+  balance: z.number().int(),
+});
+export type BillingBalanceDTO = z.infer<typeof BillingBalanceDTO>;
+
+export const BillingLedgerEntryDTO = z.object({
+  id: z.string(),
+  delta: z.number().int(),
+  balanceAfter: z.number().int(),
+  reason: z.string(),
+  referenceType: z.string().nullable().default(null),
+  referenceId: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type BillingLedgerEntryDTO = z.infer<typeof BillingLedgerEntryDTO>;
+
+export const BillingReconcileDTO = z.object({
+  orgId: z.string().uuid(),
+  storedBalance: z.number().int(),
+  computedBalance: z.number().int(),
+  matches: z.boolean(),
+});
+export type BillingReconcileDTO = z.infer<typeof BillingReconcileDTO>;
+
+export const BillingPackageDTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  credits: z.number().int(),
+  priceCents: z.number().int(),
+  currency: z.string(),
+  active: z.boolean(),
+});
+export type BillingPackageDTO = z.infer<typeof BillingPackageDTO>;
+
+/** `value` is whatever JSON the operator stored for this key (a number for
+ *  every key billing-svc seeds today) — kept loose rather than narrowed to
+ *  `number` so an operator-added key of a different shape doesn't fail
+ *  validation and break the page that lists them all. */
+export const BillingPricingEntryDTO = z.object({
+  key: z.string(),
+  value: z.unknown(),
+  updatedAt: z.string(),
+  updatedBy: z.string().nullable().default(null),
+});
+export type BillingPricingEntryDTO = z.infer<typeof BillingPricingEntryDTO>;
+
+// Credit-purchase quote + initiation (Razorpay). Prices are server-computed
+// decimal strings (e.g. "1083.24") so no float precision is lost in transit —
+// the UI formats them for display but never recomputes them.
+export const BillingQuoteDTO = z.object({
+  credits: z.number().int(),
+  baseUsd: z.string(),
+  baseInr: z.string(),
+  gstInr: z.string(),
+  totalPayableInr: z.string(),
+  displayCurrency: z.string().nullable().default(null),
+  displayCurrencyAmount: z.string().nullable().default(null),
+  fxRate: z.string(),
+  fxSource: z.string(),
+  minCredits: z.number().int(),
+});
+export type BillingQuoteDTO = z.infer<typeof BillingQuoteDTO>;
+
+export const BillingPurchaseDTO = z.object({
+  id: z.string(),
+  status: z.enum(["pending", "completed", "failed", "refunded", "expired"]),
+  credits: z.number().int(),
+  baseInrCents: z.number().int(),
+  gstInrCents: z.number().int(),
+  totalPayableInrCents: z.number().int(),
+  displayCurrency: z.string().nullable().default(null),
+  displayCurrencyAmount: z.string().nullable().default(null),
+  gatewayOrderId: z.string().nullable().default(null),
+  // The Razorpay publishable Key ID (never the secret) the frontend hands
+  // to Checkout.js — null until an order exists or the gateway is disabled.
+  razorpayKeyId: z.string().nullable().default(null),
+  gatewayEnabled: z.boolean(),
+  idempotencyKey: z.string().nullable().default(null),
+});
+export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;
+
+export const BillingDonationDTO = z.object({
+  id: z.string(),
+  amountUsd: z.string(),
+  amountInrPaise: z.number().int().positive(),
+  status: z.enum(["pending", "completed", "failed"]),
+  gatewayOrderId: z.string().nullable().default(null),
+  razorpayKeyId: z.string().nullable().default(null),
+  gatewayEnabled: z.boolean(),
+});
+export type BillingDonationDTO = z.infer<typeof BillingDonationDTO>;

@@ -16,6 +16,7 @@
  */
 import { type ActivitySource, type TimelineEntry } from "@taskboard/shared";
 import type { TFunction } from "i18next";
+import { resolveAppName } from "./appNames";
 
 /** "They are back." — the web client's own tab regaining focus. */
 const CAME_BACK = "Came back to BlissWork";
@@ -26,6 +27,12 @@ const ACTIONS: Record<string, string> = {
   "org.switched": "Switched workspace",
   "message.sent": "Sent a message",
   "mail.attachment.downloaded": "Downloaded a mail attachment",
+  "attachment.opened": "Opened a file",
+  "attachment.downloaded": "Downloaded a file",
+  // The Security view's own record of the same two acts — derived server-side
+  // from the two above (telemetry-svc ingest.security_mirror_of).
+  "file.opened": "Opened a file",
+  "file.downloaded": "Downloaded a file",
   "channel.message.sent": "Posted in a channel",
   "conversation.ignored": "Ignored a conversation",
   "user.blocked": "Blocked someone",
@@ -41,6 +48,11 @@ const ACTIONS: Record<string, string> = {
   focus: CAME_BACK,
   blur: "Switched away from BlissWork",
   "idle.start": "Went idle",
+  // The desktop's own readings (main-process tracker), as opposed to the web
+  // client's in-window idle above: an application in front, and a stretch with
+  // no keyboard or mouse input at the OS level. Both carry a duration.
+  "app.focus": "Used",
+  "os.idle": "Away from keyboard",
   "idle.end": "Became active",
   "screenshot.attempted": "Screenshot attempt blocked",
 };
@@ -68,11 +80,49 @@ export function actionLabel(entry: TimelineEntry, t?: TFunction): string {
     : fallback;
   // Navigation and usage rows read as "Opened Tasks" — the verb alone would be
   // meaningless for them.
+  // The stored target stays the raw executable name; only the words are friendly.
+  if (entry.action === "app.focus") return entry.targetId ? `${verb} ${resolveAppName(entry.targetId)}` : verb;
   if (entry.action === "route.enter" || entry.action === "route.dwell") {
     const surface = surfaceLabel(entry.surface, t) ?? (t ? t("members:activityLabels.theApp") : "the app");
     return `${verb} ${surface}`;
   }
   return verb;
+}
+
+/** The actions whose subtitle is a file name — the chat file open/download, its
+ *  Security-view twin, and a mail attachment's download. */
+export function isFileAction(action: string): boolean {
+  return (
+    action === "mail.attachment.downloaded" ||
+    action === "attachment.opened" ||
+    action === "attachment.downloaded" ||
+    action === "file.opened" ||
+    action === "file.downloaded"
+  );
+}
+
+/**
+ * Where a file was opened or downloaded, as the words shown under its name:
+ * "in Chat with Divya Bhamri" or "in #GRC Development". Null — so nothing is
+ * drawn — for every row that has no usable context: anything that is not a chat
+ * or channel file action, a row recorded before the context was captured, or one
+ * whose kind this client does not know. Never an id, never a placeholder.
+ *
+ * Takes only `action` and `detail` so the Security tab's audit entries (whose
+ * `meta` carries the same keys) are worded by the very same function.
+ */
+export function fileContextLabel(entry: Pick<TimelineEntry, "action" | "detail">, t?: TFunction): string | null {
+  if (!isFileAction(entry.action) || entry.action === "mail.attachment.downloaded") return null;
+  const kind = entry.detail?.contextKind;
+  const name = entry.detail?.contextName?.trim();
+  if (!name) return null;
+  if (kind === "direct") {
+    return t ? t("members:timeline.fileContext.direct", { name }) : `in Chat with ${name}`;
+  }
+  if (kind === "channel") {
+    return t ? t("members:timeline.fileContext.channel", { name }) : `in #${name}`;
+  }
+  return null;
 }
 
 export function surfaceLabel(surface: string | null, t?: TFunction): string | null {

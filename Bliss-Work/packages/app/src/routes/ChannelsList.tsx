@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -8,7 +8,7 @@ import { Button, EmptyState } from "@taskboard/ui";
 import type { ChannelDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
-import { ListHeader, rowClass, relTime } from "../features/ListPane";
+import { ListHeader, NavIconTile, rowClass, relTime } from "../features/ListPane";
 import { AddChannelDialog } from "../features/AddChannelDialog";
 import { toggleConversationPref, useConversationPrefs } from "../lib/conversationPrefs";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
@@ -17,6 +17,7 @@ import { useJoinChannel } from "../lib/useJoinChannel";
 import { LeaveChannelDialog } from "../features/LeaveChannelDialog";
 import { Tabs, type TabSpec } from "../features/Tabs";
 import { useSession } from "../store/session";
+import { AnchoredPopover } from "../features/AnchoredPopover";
 
 /**
  * Middle pane of /app/channels.
@@ -132,7 +133,7 @@ export function ChannelsList() {
           <button
             onClick={() => setNewOpen(true)}
             title={t("channelsList.addChannel")}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from to-brand-to text-accent-fg shadow-soft transition hover:brightness-105"
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-soft transition hover:brightness-105"
           >
             <Plus size={16} />
           </button>
@@ -164,7 +165,7 @@ export function ChannelsList() {
                 onClick={() => setFilter(value)}
                 className={`relative flex-1 px-2 py-1.5 text-xs font-medium capitalize transition-colors ${
                   filter === value
-                    ? "text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent"
+                    ? "text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-gradient-to-r after:from-brand-from after:to-brand-to"
                     : "text-muted hover:text-fg"
                 }`}
               >
@@ -295,9 +296,9 @@ function ChannelRow({
   return (
     <div className={rowClass(isActive)}>
       <NavLink to={`/app/channels/${c.id}`} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <NavIconTile>
           <Icon size={17} />
-        </span>
+        </NavIconTile>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -364,7 +365,8 @@ function ChannelListMenu({
   const { t } = useTranslation("chatList");
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
-  const wrap = usePopupDismiss<HTMLDivElement>(open, close);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
   const pick = (run: () => void) => (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -389,10 +391,13 @@ function ChannelListMenu({
         <MoreVertical size={16} />
       </button>
       {open && (
-        <div
+        <AnchoredPopover
+          anchor={wrap}
+          panelRef={panelRef}
+          gap={6}
           role="menu"
           aria-label={t("channelsList.menu.optionsLabel")}
-          className="absolute right-0 z-[1000] mt-1.5 w-52 rounded-xl border border-border bg-surface p-1 shadow-card"
+          className="w-52 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-card"
         >
           <ChannelListMenuItem
             icon={<Pin size={15} />}
@@ -410,7 +415,7 @@ function ChannelListMenu({
             label={muted ? t("common.unmuteNotifications") : t("common.muteNotifications")}
             onClick={pick(onToggleMute)}
           />
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   );
@@ -455,9 +460,9 @@ function OpenChannelRow({
   const { t } = useTranslation("chatList");
   return (
     <div className="flex items-center gap-2 rounded-xl p-2 hover:bg-surface-2">
-      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent">
+      <NavIconTile>
         <Globe size={17} />
-      </span>
+      </NavIconTile>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
           <span className="truncate">{c.name}</span>

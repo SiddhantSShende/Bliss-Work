@@ -34,19 +34,6 @@ class ConnectStartOut(BaseModel):
     connection: ConnectionOut | None = None
 
 
-class ProviderActivityOut(BaseModel):
-    """One row of the unified hub activity timeline (inbound + outbound)."""
-
-    id: str
-    provider: str
-    direction: str  # 'inbound' | 'outbound'
-    kind: str  # 'message' | 'call' | 'email'
-    peer: str
-    body: str
-    status: str | None = None
-    occurredAt: str
-
-
 class MentionOut(BaseModel):
     """One @-mention of the caller on a connected external account.
 
@@ -117,7 +104,7 @@ class AppCredentialOut(BaseModel):
     tenant: str | None = None
     pubsubTopic: str | None = None
     updatedAt: str | None = None
-    #: Which providers these credentials unlock (microsoft → outlook + teams).
+    #: Which providers these credentials unlock (microsoft → teams).
     providers: list[str] = []
     #: The exact redirect URI to register in the vendor's console. Getting this
     #: wrong is the single most common OAuth setup failure, so we hand over the

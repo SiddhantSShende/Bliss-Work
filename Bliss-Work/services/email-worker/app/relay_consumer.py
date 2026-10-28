@@ -1,4 +1,5 @@
-"""relay_consumer ─ Phase 6 offline-only SMTP relay.
+"""relay_consumer ─ Phase 6 offline-only SMTP relay (MESSAGE_CREATED only —
+see below for why TASK_ASSIGNED is no longer gated on presence).
 
 Consumes ``messaging.events.v1`` + ``task.events.v1`` (group
 ``email-worker-relay``, distinct from the auth-invite group so partition
@@ -10,12 +11,16 @@ assignment and offset commit are independent). For every relayable event:
      returns no rows and we skip; if a 'pending' row exists (prior worker
      crashed mid-flight), the reaper retries it later.
   3. Lookup recipient e-mail + username via auth-svc's internal API.
-  4. Offline gate: check presence FIRST. Already online → done, no email, no
-     wait. Offline → wait out a grace window (event.occurredAt until it is
-     offline_threshold_seconds old, measured from occurredAt NOT now(), so an
-     event this consumer reaches late — a rebalance, a backlog — has already
-     used it up), then check presence again before deciding to send: a
-     reconnect during the wait still skips the email.
+  4. Offline gate, MESSAGE_CREATED only: check presence FIRST. Already
+     online → done, no email, no wait. Offline → wait out a grace window
+     (event.occurredAt until it is offline_threshold_seconds old, measured
+     from occurredAt NOT now(), so an event this consumer reaches late — a
+     rebalance, a backlog — has already used it up), then check presence
+     again before deciding to send: a reconnect during the wait still skips
+     the email. TASK_ASSIGNED skips this step entirely and always sends: a
+     task assignment is not something the recipient is guaranteed to have
+     seen just because they're online somewhere in the app right now, so the
+     email is not conditioned on presence the way a chat notification is.
   5. Render + send via the existing aiosmtplib Mailer.
   6. UPDATE email_consumed.state='sent', sent_at=now().
 
@@ -29,6 +34,7 @@ fan-in infinitely if relayed — see NO_RELAY_TYPES below.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -44,7 +50,11 @@ from kafka_security import kafka_security_kwargs
 
 from .attachments import Attachment, fetch as fetch_attachment, within_budget
 from .config import Settings
-from .mailer import Mailer, is_valid_email
+from .healthcheck import record_heartbeat
+from .internal_ids import uuid_path_segment
+from .log_safety import recipient_ref, redact_email_addresses
+from .mailer import Mailer, PermanentSMTPError, is_valid_email
+from .migrations import run_migrations
 from .presence import Presence
 from .provider_mail import ProviderMailUnavailable, send as provider_send
 from resilience import CircuitBreaker, CircuitOpenError, retry_async
@@ -70,14 +80,63 @@ TASK_ASSIGNED = "task.assigned"
 # no auth-svc lookup, and a template that does not dress it up.
 MAIL_OUTBOUND = "mail.outbound"
 
-# mail.outbound's own content/recipient fields — never forwarded to the DLQ
-# topic (see _to_dlq), which has the same no-ACL exposure as every other
-# topic. Same reasoning as worker.py's _SECRET_URL_FIELDS, for a user's
-# actual message body and real recipient addresses instead of a secret URL.
-# A no-op for message.created/task.assigned, neither of which has these keys.
-_MAIL_CONTENT_FIELDS = (
-    "bodyText", "bodyHtml", "fromAddress", "to", "providerTo", "providerCc", "providerBcc",
+# What a DLQ record may say about the event that failed — an ALLOW-list.
+#
+# The DLQ topic has the same no-ACL exposure as every other topic, and a relayed
+# event carries user content and addresses: message.created's `body`,
+# task.assigned's `title`/`description`, mail.outbound's `envelope`, `to`/`cc`,
+# `subject`, `bodyText`/`bodyHtml`, `fromName`/`fromAddress`, `attachments` and
+# the provider recipient lists. A deny-list of those fields (what this used to
+# be) leaks every field it does not know about — it already missed most of the
+# above — so only opaque identifiers and the event's type/time are kept: enough
+# to find the event in its source topic, none of it content.
+_DLQ_EVENT_FIELDS = (
+    "eventId", "type", "orgId", "occurredAt",
+    "mailId", "messageId", "conversationId", "taskId",
+    "recipientId", "assigneeId", "senderId", "authorId", "providerCopy",
 )
+_DLQ_VALUE_MAX = 128
+# `reason` is an exception string. SMTP/provider errors routinely quote the
+# rejected address ("550 5.1.1 <jane@x.com>: Recipient address rejected").
+_DLQ_REASON_MAX = 300
+
+
+def _dlq_event(event: dict) -> dict:
+    """The allow-listed, content-free view of `event` that may reach the DLQ.
+
+    The outbound recipient is replaced by a short hash so two DLQ records for
+    the same address can still be correlated without publishing the address.
+    """
+    safe: dict = {}
+    for key in _DLQ_EVENT_FIELDS:
+        value = event.get(key)
+        # Scalars only: a nested object under an allow-listed name is not an id.
+        if isinstance(value, str):
+            safe[key] = value[:_DLQ_VALUE_MAX]
+        elif isinstance(value, (bool, int, float)):
+            safe[key] = value
+    envelope = event.get("envelope")
+    if isinstance(envelope, str) and envelope:
+        safe["envelopeHash"] = hashlib.sha256(envelope.strip().lower().encode("utf-8")).hexdigest()[:16]
+    return safe
+
+
+def _dlq_reason(error: str) -> str:
+    return redact_email_addresses(error)[:_DLQ_REASON_MAX]
+
+
+def _assignment_timestamp(value: object) -> str:
+    """Format an event timestamp for the task email, or omit malformed values."""
+    if not isinstance(value, str):
+        return ""
+    try:
+        occurred_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if occurred_at.tzinfo is None:
+        return ""
+    return occurred_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
 
 # How one mail left the deployment. Persisted in mail_transport — see the
 # migration and _decide_transport for why the copies of one mail have to agree.
@@ -107,6 +166,10 @@ NO_RELAY_TYPES = {
 # scannable and avoid SMTP body-length issues at the destination.
 PREVIEW_LEN = 200
 
+# Match task-svc's validated description bound so task emails include the full
+# assignment context without letting malformed events create unbounded mail.
+TASK_DESCRIPTION_LEN = 10_000
+
 # A task title becomes part of the Subject header; oversized headers get
 # rejected by some SMTP servers, so cap it before building the subject.
 TITLE_LEN = 120
@@ -127,6 +190,13 @@ _ATTACHMENT_FETCH_CONCURRENCY = 6
 # not hammered. Failures are counted per event and routed to the DLQ past
 # poison_max_failures, so this only ever bounds a transient outage.
 _RETRY_BACKOFF = 2.0
+
+# Cap on consecutive ProviderMailUnavailable failures (NOT a 409) for one mail
+# before it is dead-lettered — see _handle_provider_unavailable. 30 x the 2s
+# _RETRY_BACKOFF is about a minute of retrying, enough for integrations-svc's
+# 60s refresh sweep to renew a token, yet finite so one author's permanently
+# broken mailbox cannot hold a partition forever.
+_PROVIDER_UNAVAILABLE_MAX_FAILURES = 30
 
 # ── Reaper abandonment window ───────────────────────────────────────────────
 #
@@ -206,7 +276,7 @@ class RelayConsumer:
         self._http = httpx.AsyncClient(timeout=5.0)
         await self._connect_db()
 
-        # Apply migration 0001 once on startup (idempotent).
+        # All replicas use the same transaction-scoped lock and migration ledger.
         await self._apply_migrations()
 
         consumer = AIOKafkaConsumer(
@@ -309,6 +379,7 @@ class RelayConsumer:
                 for tp, messages in batch.items():
                     consumer.seek(tp, messages[0].offset)
                 await self._sleep_or_stop(_RETRY_BACKOFF)
+            record_heartbeat("relay")
             if self._stop.is_set():
                 break
 
@@ -402,62 +473,77 @@ class RelayConsumer:
             return False
 
         async with self._mark_inflight(str(event_id), str(recipient_id)):
-            # Presence gate, checked FIRST. A recipient already online right
-            # now needs neither an email nor the wait below — the in-app copy
-            # is what they'll see. This used to be checked only AFTER the
-            # wait, so EVERY event on this (the highest-volume) topic paid up
-            # to offline_threshold_seconds before this partition's next batch
-            # could even be picked up — online recipients included, throttling
-            # live in-app delivery on unrelated events behind it for no
-            # reason: nothing about an online recipient can change during a
-            # wait that exists only to give an OFFLINE one a chance to
-            # reconnect.
-            if not await self._should_relay(recipient_id):
-                # Online: mark sent (=skipped, no rewind) so a later replay
-                # doesn't try again. The result is the same to the user.
-                await self._mark_sent(event_id, recipient_id)
-                self._failures.pop(str(event_id), None)
-                return True
+            # Presence gate — MESSAGE_CREATED only. A task assignment is not a
+            # realtime event the in-app UI is guaranteed to surface the same
+            # way a chat bubble is: it must reach the assignee's inbox
+            # regardless of whether they happen to be online at the instant
+            # it's created, so TASK_ASSIGNED always falls through to send,
+            # skipping both the presence check and the reconnect-grace wait
+            # below entirely.
+            if etype == MESSAGE_CREATED:
+                # Checked FIRST. A recipient already online right now needs
+                # neither an email nor the wait below — the in-app copy is
+                # what they'll see. This used to be checked only AFTER the
+                # wait, so EVERY event on this (the highest-volume) topic paid
+                # up to offline_threshold_seconds before this partition's next
+                # batch could even be picked up — online recipients included,
+                # throttling live in-app delivery on unrelated events behind
+                # it for no reason: nothing about an online recipient can
+                # change during a wait that exists only to give an OFFLINE one
+                # a chance to reconnect.
+                if not await self._should_relay(recipient_id):
+                    # Online: mark sent (=skipped, no rewind) so a later replay
+                    # doesn't try again. The result is the same to the user.
+                    await self._mark_sent(event_id, recipient_id)
+                    self._failures.pop(str(event_id), None)
+                    return True
 
-            # Offline right now: give them a grace window to reconnect and see
-            # the event live before it becomes an email. event.occurredAt is
-            # the canonical "when did this happen on the bus" timestamp —
-            # measuring from it rather than from now() means an event this
-            # consumer only reaches late (a rebalance, a backlog) has already
-            # used up its window and skips straight to the final check below
-            # with wait=0.
-            #
-            # Waiting here is safe against the reaper because this pair is in
-            # _inflight for THIS process (see _mark_inflight) and, for every
-            # process, because the wait itself is bounded by
-            # offline_threshold_seconds — _reap_once's window covers at least
-            # that. See _REAP_SEND_BUDGET_SECONDS.
-            wait = self._grace_remaining(event.get("occurredAt", ""))
-            if wait > 0:
-                await self._sleep_or_stop(wait)
-                if self._stop.is_set():
-                    # Shutting down mid-wait: NOT a skip. Release the claim so the
-                    # redelivery after the restart can send it.
-                    await self._release_claim(str(event_id), str(recipient_id))
-                    return False
-                # The wait is the only thing that can leave this claim
-                # 'pending' for anywhere near the reaper's abandonment window.
-                # Refresh it here so _reap_once measures the send phase that
-                # follows from THIS point, not from the original claim —
-                # keeping the window's job to covering one phase at a time
-                # instead of their sum.
-                await self._touch_claim(str(event_id), str(recipient_id))
+                # Offline right now: give them a grace window to reconnect and
+                # see the event live before it becomes an email.
+                # event.occurredAt is the canonical "when did this happen on
+                # the bus" timestamp — measuring from it rather than from
+                # now() means an event this consumer only reaches late (a
+                # rebalance, a backlog) has already used up its window and
+                # skips straight to the final check below with wait=0.
+                #
+                # Waiting here is safe against the reaper because this pair is
+                # in _inflight for THIS process (see _mark_inflight) and, for
+                # every process, because the wait itself is bounded by
+                # offline_threshold_seconds — _reap_once's window covers at
+                # least that. See _REAP_SEND_BUDGET_SECONDS.
+                wait = self._grace_remaining(event.get("occurredAt", ""))
+                if wait > 0:
+                    await self._sleep_or_stop(wait)
+                    if self._stop.is_set():
+                        # Shutting down mid-wait: NOT a skip. Release the claim so the
+                        # redelivery after the restart can send it.
+                        await self._release_claim(str(event_id), str(recipient_id))
+                        return False
+                    # The wait is the only thing that can leave this claim
+                    # 'pending' for anywhere near the reaper's abandonment window.
+                    # Refresh it here so _reap_once measures the send phase that
+                    # follows from THIS point, not from the original claim —
+                    # keeping the window's job to covering one phase at a time
+                    # instead of their sum.
+                    await self._touch_claim(str(event_id), str(recipient_id))
 
-            # Final check: they may have reconnected during the wait. Still
-            # offline (or the window was already used up above) → send.
-            if not await self._should_relay(recipient_id):
-                await self._mark_sent(event_id, recipient_id)
-                self._failures.pop(str(event_id), None)
-                return True
+                # Final check: they may have reconnected during the wait. Still
+                # offline (or the window was already used up above) → send.
+                if not await self._should_relay(recipient_id):
+                    await self._mark_sent(event_id, recipient_id)
+                    self._failures.pop(str(event_id), None)
+                    return True
 
             try:
                 await self._send_for_event(event, recipient_id, etype)
             except CircuitOpenError as exc:
+                if etype == TASK_ASSIGNED:
+                    return await self._retry_or_dlq(
+                        str(event_id),
+                        str(recipient_id),
+                        event,
+                        str(exc),
+                    )
                 # auth-svc is known-bad (breaker open): SKIP this email rather
                 # than blocking the consumer on the lookup. Mark sent so a
                 # later replay doesn't retry — the in-app inbox remains
@@ -469,7 +555,13 @@ class RelayConsumer:
                 self._failures.pop(str(event_id), None)
                 return True
             except Exception as exc:  # noqa: BLE001 - poison-message handling below
-                return await self._retry_or_dlq(str(event_id), str(recipient_id), event, str(exc))
+                return await self._retry_or_dlq(
+                    str(event_id),
+                    str(recipient_id),
+                    event,
+                    str(exc),
+                    max_failures=1 if isinstance(exc, PermanentSMTPError) else None,
+                )
 
             # Offset advances only AFTER _mark_sent completes.
             await self._mark_sent(event_id, recipient_id)
@@ -505,7 +597,11 @@ class RelayConsumer:
             return await self._do_handle_outbound_mail(event, event_id)
         except Exception as exc:  # noqa: BLE001 - poison-message handling below
             return await self._retry_or_dlq(
-                str(event_id), str(event.get("mailId") or ""), event, str(exc)
+                str(event_id),
+                str(event.get("mailId") or ""),
+                event,
+                str(exc),
+                max_failures=1 if isinstance(exc, PermanentSMTPError) else None,
             )
 
     async def _do_handle_outbound_mail(self, event: dict, event_id: str) -> bool:
@@ -518,7 +614,11 @@ class RelayConsumer:
             # Rejected by SMTP and retried forever otherwise. messaging-svc
             # validates on the way in, so reaching here means a malformed
             # producer, not a user typo — log loudly and drop the copy.
-            _log.warning("relay_mail_invalid_envelope", event_id=event_id, to=envelope)
+            _log.warning(
+                "relay_mail_invalid_envelope",
+                event_id=event_id,
+                recipient_ref=recipient_ref(envelope),
+            )
             return True
 
         claimed = await self._claim(event_id, mail_id)
@@ -565,13 +665,13 @@ class RelayConsumer:
                     event, mail_id, parts, subject, text, html
                 )
             except ProviderMailUnavailable as exc:
-                # Transient: do NOT commit, so Kafka redelivers and we try
-                # again. Deliberately not counted as a failure of this
-                # MESSAGE — nothing about the mail is wrong, the mailbox was
-                # momentarily unreachable.
-                _log.warning("relay_mail_provider_unavailable", mail_id=mail_id, error=str(exc))
-                await self._release_claim(event_id, str(mail_id))
-                return False
+                _log.warning(
+                    "relay_mail_provider_unavailable",
+                    mail_id=mail_id,
+                    conflict=exc.conflict,
+                    error=redact_email_addresses(exc),
+                )
+                return await self._handle_provider_unavailable(event_id, event, mail_id, exc)
             # `covered` is the set of envelopes the provider send actually
             # reached (None means an old, pre-migration row with no recorded
             # set — treated as "assume covered", the prior behavior). A local
@@ -589,8 +689,9 @@ class RelayConsumer:
                 # FIRST on this partition, so this normally cannot happen;
                 # bounded retries then the DLQ is the right answer to a state
                 # that should not exist, rather than a copy that spins forever.
-                return await self._on_failure(
-                    str(event_id), event, "provider transport not decided for this mail"
+                return await self._retry_or_dlq(
+                    str(event_id), str(mail_id), event,
+                    "provider transport not decided for this mail",
                 )
 
             # TRANSPORT_RELAY, or a PROVIDER decision that didn't cover THIS
@@ -624,12 +725,56 @@ class RelayConsumer:
                     attachments=parts,
                 )
             except Exception as exc:  # noqa: BLE001 - poison-message handling below
-                return await self._on_failure(str(event_id), event, str(exc))
+                return await self._retry_or_dlq(
+                    str(event_id),
+                    str(mail_id),
+                    event,
+                    str(exc),
+                    max_failures=1 if isinstance(exc, PermanentSMTPError) else None,
+                )
 
             await self._mark_sent(event_id, mail_id)
             self._failures.pop(str(event_id), None)
             _log.info("relay_mail_sent", event_id=event_id, mail_id=mail_id)
             return True
+
+    async def _handle_provider_unavailable(
+        self, event_id: str, event: dict, mail_id: str, exc: ProviderMailUnavailable
+    ) -> bool:
+        """Retry a mail whose provider send could not be completed — boundedly.
+
+        This used to release the claim and return False with NO counting, so a
+        mail that could never succeed rewound the whole batch every
+        _RETRY_BACKOFF forever, stalling its partition (and every mail behind
+        it). Both kinds now count against the same per-event `_failures`
+        counter as every other failure, and past the cap go through the SAME
+        poison path (_to_dlq + commit). Neither ever falls back to SMTP: the
+        provider may already have delivered the mail, and a relay copy on top
+        of it is the duplicate this whole idempotency chain exists to prevent.
+
+        * 409 (`exc.conflict`): integrations-svc's claim for this mail is still
+          'sending'. That does not clear by waiting — it is a lost outcome
+          parked for an operator — so it gets the ordinary poison_max_failures
+          cap: a few quick retries (enough to ride out a genuinely concurrent
+          attempt), then the DLQ for manual review.
+        * Anything else (5xx, timeout, connection refused, a token mid-refresh
+          answered 502): a real outage or refresh window, which does clear, and
+          which sustained is already cut short by provider_mail's breaker
+          (-> relay). A per-mail cap still has to exist, because a fault
+          specific to ONE author (an unrefreshable token) never opens a
+          breaker that other authors' successes keep resetting. It is larger
+          than poison_max_failures so a ~60s token-refresh sweep is not
+          mistaken for poison: _PROVIDER_UNAVAILABLE_MAX_FAILURES x
+          _RETRY_BACKOFF.
+        """
+        cap = (
+            self._settings.poison_max_failures
+            if exc.conflict
+            else max(self._settings.poison_max_failures, _PROVIDER_UNAVAILABLE_MAX_FAILURES)
+        )
+        return await self._retry_or_dlq(
+            event_id, str(mail_id), event, f"provider mail unavailable: {exc}", max_failures=cap
+        )
 
     async def _decide_transport(
         self,
@@ -897,18 +1042,35 @@ class RelayConsumer:
             parts.append((att.filename, att.mime, data))
         return parts, skipped
 
-    async def _retry_or_dlq(self, event_id: str, recipient_key: str, event: dict, error: str) -> bool:
-        """_on_failure, and when it says "retry", release this attempt's claim.
+    async def _retry_or_dlq(
+        self, event_id: str, recipient_key: str, event: dict, error: str,
+        max_failures: int | None = None,
+    ) -> bool:
+        """_on_failure, and settle this attempt's claim either way.
 
-        The redelivery has to be able to claim the event again. Left 'pending',
-        it finds this attempt's own row, answers False without counting it, and
-        waits for the reaper — which releases a stale 'pending' row for Kafka
-        redelivery without pretending it was sent. The retry can then claim it;
-        for mail.outbound there is no in-app copy to make up for it.
+        Every failure path that returns after claiming MUST come through here,
+        or the claim stays 'pending' and wedges the partition:
+
+        * Retry (below the threshold): release the claim. The redelivery has to
+          be able to claim the event again. Left 'pending', it finds this
+          attempt's own row, answers False without counting it, and waits for
+          the reaper (>= _REAP_SEND_BUDGET_SECONDS) — which releases a stale
+          'pending' row for Kafka redelivery without pretending it was sent.
+          That stalled the partition for minutes per attempt, and for
+          mail.outbound there is no in-app copy to make up for it.
+        * DLQ (at the threshold): the event is finished for good, so the claim
+          becomes terminal ('sent' = handled, same as every other deliberate
+          skip in this module). Left 'pending', the next rewind of a batch that
+          still contains this event would find it, stall until the reaper
+          deleted it, and then re-claim and re-fail the event — publishing it
+          to the DLQ again.
         """
-        done = await self._on_failure(event_id, event, error)
-        if not done and recipient_key:
-            await self._release_claim(event_id, recipient_key)
+        done = await self._on_failure(event_id, event, error, max_failures)
+        if recipient_key:
+            if done:
+                await self._mark_sent(event_id, recipient_key)
+            else:
+                await self._release_claim(event_id, recipient_key)
         return done
 
     async def _release_claim(self, event_id: str, recipient_key: str) -> None:
@@ -959,17 +1121,21 @@ class RelayConsumer:
         except Exception as exc:  # noqa: BLE001
             _log.warning("relay_touch_claim_failed", event_id=event_id, error=str(exc))
 
-    async def _on_failure(self, event_id: str, event: dict, error: str) -> bool:
+    async def _on_failure(
+        self, event_id: str, event: dict, error: str, max_failures: int | None = None
+    ) -> bool:
         """Count consecutive failures; route poison messages to the DLQ.
 
         Returns False below the threshold so the caller leaves the offset
         uncommitted and Kafka redelivers (retry). At/after the threshold we
         publish to the DLQ and return True so the offset commits and the poison
-        message stops looping."""
+        message stops looping. `max_failures` overrides settings.poison_max_failures
+        for a failure class with its own, justified cap."""
         n = self._failures.get(event_id, 0) + 1
         self._failures[event_id] = n
+        error = redact_email_addresses(error)
         _log.error("relay_send_failed", event_id=event_id, attempt=n, error=error)
-        if n >= self._settings.poison_max_failures:
+        if n >= (max_failures or self._settings.poison_max_failures):
             await self._to_dlq(event, error)
             self._failures.pop(event_id, None)
             return True
@@ -980,12 +1146,8 @@ class RelayConsumer:
         if self._producer is None:
             _log.error("relay_dlq_producer_unavailable", event_id=event.get("eventId"))
             return
-        # Strip mail.outbound's content/recipient fields before this ever
-        # reaches Kafka — see _MAIL_CONTENT_FIELDS above. worker.py's
-        # _to_dlq already does the equivalent for secret URLs; this was the
-        # one DLQ path in this service without any scrubbing.
-        safe_event = {k: v for k, v in event.items() if k not in _MAIL_CONTENT_FIELDS}
-        envelope = {"reason": error, "source": "relay", "event": safe_event}
+        # Only the allow-listed identifiers reach Kafka — see _DLQ_EVENT_FIELDS.
+        envelope = {"reason": _dlq_reason(error), "source": "relay", "event": _dlq_event(event)}
         try:
             # PRODUCER span: inject traceparent so the DLQ message stays linked
             # to this trace. No-op when tracing is disabled.
@@ -1030,14 +1192,24 @@ class RelayConsumer:
         assert self._presence is not None
         return not await self._presence.is_online(recipient_id)
 
-    async def _lookup_user(self, user_id: str, request_id: str | None = None) -> dict | None:
+    async def _lookup_user(
+        self,
+        user_id: str,
+        request_id: str | None = None,
+        *,
+        retry_transient: bool = False,
+    ) -> dict | None:
         """Resolve a user's e-mail/username from auth-svc's internal API.
 
         Returns the parsed UserDTO dict, or None on miss/non-transient error.
-        The relay only fires for OFFLINE recipients (already off the hot path),
-        so a synchronous service-to-service lookup here is fine — and it keeps
-        email-worker free of any cross-service database access (strict
-        database-per-service).
+        A task-assignment recipient lookup sets ``retry_transient`` so an
+        exhausted transient failure reaches Kafka's retry/DLQ path rather than
+        being mistaken for an ineligible recipient.
+        For MESSAGE_CREATED the relay only fires for OFFLINE recipients
+        (already off the hot path); TASK_ASSIGNED always fires. Either way
+        this is a synchronous service-to-service lookup rather than a
+        cross-service database read, keeping email-worker free of any
+        cross-service database access (strict database-per-service).
 
         Resilience: bounded per-attempt timeout, up to 3 retries with
         backoff+jitter on transient failures (connect/timeout/5xx), and a
@@ -1045,7 +1217,8 @@ class RelayConsumer:
         SKIP the email (mark sent) rather than block — see _send_for_event.
         """
         assert self._http is not None
-        url = f"{self._settings.auth_internal_base}/internal/users/{user_id}"
+        safe_user_id = uuid_path_segment(user_id, "user_id")
+        url = f"{self._settings.auth_internal_base}/internal/users/{safe_user_id}"
         headers = {"X-Internal-Token": self._settings.auth_internal_token}
         # Best-effort: propagate the originating event id as the request id so
         # the lookup can be correlated in auth-svc's logs.
@@ -1077,7 +1250,10 @@ class RelayConsumer:
                 on_retry=_on_retry,
             )
         except httpx.HTTPError as exc:
-            # Exhausted retries on a transient failure — treat as a miss.
+            if retry_transient:
+                raise
+            # Other relay notices are best-effort: an in-app copy remains
+            # authoritative if auth-svc is unavailable.
             _log.warning("relay_user_lookup_failed", user=user_id, error=str(exc))
             return None
 
@@ -1093,25 +1269,64 @@ class RelayConsumer:
         # via its internal API — email-worker never reads another service's DB.
         # Propagate the event id as X-Request-Id (best-effort correlation).
         request_id = event.get("eventId")
-        recipient = await self._lookup_user(recipient_id, request_id=request_id)
+        event_org_id = event.get("orgId")
+        recipient = await self._lookup_user(
+            recipient_id,
+            request_id=request_id,
+            retry_transient=etype == TASK_ASSIGNED,
+        )
         if not recipient or not recipient.get("email"):
             _log.info("relay_skipped_no_email", recipient=recipient_id, type=etype)
+            return
+        if not isinstance(event_org_id, str) or recipient.get("orgId") != event_org_id:
+            _log.warning("relay_skipped_org_mismatch", recipient=recipient_id, type=etype)
+            return
+        if recipient.get("emailVerified") is not True:
+            _log.info("relay_skipped_unverified_email", recipient=recipient_id, type=etype)
             return
         to_addr = str(recipient["email"])
         # Invalid recipients are rejected by SMTP and would retry forever; log
         # + skip (the caller marks sent) instead.
         if not is_valid_email(to_addr):
-            _log.warning("relay_invalid_email_skipped", recipient=recipient_id, to=to_addr)
+            _log.warning(
+                "relay_invalid_email_skipped",
+                recipient=recipient_id,
+                recipient_ref=recipient_ref(to_addr),
+            )
+            return
+        # A recipient who was active when the event was produced may have been
+        # suspended/removed by the time this (offline-gated, delayed) send
+        # fires. Treat that the same as "no email" rather than SMTP-sending to
+        # an account that should no longer hear from this org.
+        if recipient.get("status", "active") != "active":
+            _log.info("relay_skipped_ineligible_recipient", recipient=recipient_id, type=etype)
             return
         sender_username = ""
+        reply_to = ""
         sid = event.get("senderId")
         if sid:
-            sender = await self._lookup_user(sid, request_id=request_id)
-            if sender:
+            try:
+                sender = await self._lookup_user(sid, request_id=request_id)
+            except CircuitOpenError as exc:
+                _log.warning(
+                    "relay_sender_lookup_skipped",
+                    event_id=request_id,
+                    sender=sid,
+                    error=str(exc),
+                )
+                sender = None
+            if sender and sender.get("orgId") == event_org_id:
                 sender_username = sender.get("username") or ""
+                sender_email = sender.get("email")
+                if (
+                    sender.get("emailVerified") is True
+                    and sender_email
+                    and is_valid_email(str(sender_email))
+                ):
+                    reply_to = str(sender_email)
 
-        link = f"{self._settings.web_origin.rstrip('/')}/app/inbox"
         if etype == MESSAGE_CREATED:
+            link = f"{self._settings.web_origin.rstrip('/')}/app/inbox"
             body = (event.get("body") or "")[:PREVIEW_LEN]
             subject = f"{sender_username or 'A teammate'} sent you a message"
             text, html = render_new_message_email(
@@ -1120,24 +1335,38 @@ class RelayConsumer:
                 link=link,
             )
         else:  # TASK_ASSIGNED
-            # Cap the title (lands in the Subject header) and description (body)
-            # so oversized headers/bodies don't get rejected by SMTP.
+            # Cap the title (lands in the Subject header) and keep the full
+            # validated task description (up to task-svc's schema bound).
             title = (event.get("title", "") or "Untitled task")[:TITLE_LEN]
-            desc = (event.get("description", "") or "")[:PREVIEW_LEN]
-            subject = f"New task: {title}"
+            raw_description = event.get("description", "")
+            desc = raw_description[:TASK_DESCRIPTION_LEN] if isinstance(raw_description, str) else ""
+            channel_name = (event.get("channelName") or "")[:TITLE_LEN] or None
+            who = sender_username or "A teammate"
+            subject = (
+                f"BlissWork: New task assigned to {channel_name} — {title}"
+                if channel_name
+                else f"BlissWork: {who} assigned you a task — {title}"
+            )
             text, html = render_new_task_email(
-                sender_username=sender_username or "A teammate",
+                sender_username=who,
                 title=title,
                 description=desc,
-                link=link,
+                link=f"{self._settings.web_origin.rstrip('/')}/app/tasks/allocated",
+                channel_name=channel_name,
+                assigned_at=_assignment_timestamp(event.get("occurredAt")),
             )
         # Let a send failure propagate — the caller (_handle) counts consecutive
         # failures and routes poison messages to the DLQ; transient failures
         # leave the offset uncommitted so Kafka redelivers.
         await self._mailer.send(
-            to=to_addr, subject=subject, text_body=text, html_body=html,
+            to=to_addr, subject=subject, text_body=text, html_body=html, reply_to=reply_to,
         )
-        _log.info("relay_email_sent", to=to_addr, type=etype, recipient=recipient_id)
+        _log.info(
+            "relay_email_sent",
+            recipient_ref=recipient_ref(to_addr),
+            type=etype,
+            recipient=recipient_id,
+        )
 
     # ── two-phase dedup ──────────────────────────────────────────────────
 
@@ -1349,20 +1578,4 @@ class RelayConsumer:
 
     async def _apply_migrations(self) -> None:
         assert self._db is not None
-        # Path is relative to the worker's working dir inside the container.
-        # In dev, the file is mounted; in prod the migrations folder is
-        # bundled alongside app/. Resilient to either by importing-relative.
-        from pathlib import Path
-        here = Path(__file__).resolve().parent.parent
-        migrations = sorted((here / "migrations").glob("*.sql"))
-        async with self._db.acquire() as conn:
-            for f in migrations:
-                sql = f.read_text(encoding="utf-8")
-                try:
-                    await conn.execute(sql)
-                    _log.info("relay_migration_applied", file=f.name)
-                except Exception as exc:  # noqa: BLE001
-                    _log.error("relay_migration_failed", file=f.name, error=str(exc))
-                    raise
-
-
+        await run_migrations(self._db)

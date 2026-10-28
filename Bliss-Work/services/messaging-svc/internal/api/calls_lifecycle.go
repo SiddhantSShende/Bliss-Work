@@ -8,6 +8,10 @@ package api
 // and the recording stop that a call ending has always done, reused verbatim so
 // a call that ends by itself ends by exactly the same amount as one a host
 // ended.
+//
+// The periodic sweepers (RunCallSweeper/sweepOverdueCalls,
+// RunRingSweeper/sweepExpiredRings/resolveExpiredRing) live in
+// calls_sweepers.go.
 
 import (
 	"context"
@@ -111,109 +115,4 @@ func (s *Server) endedCallSideEffects(ctx context.Context, c *store.CallDTO, act
 	s.notifyCall(ctx, c, events.TypeCallEnded, actorID)
 	s.stopRecording(ctx, c.ID)
 	s.closeRoom(c.ID)
-}
-
-// callSweepInterval is how often each replica looks for calls that should be
-// over.
-//
-// Thirty seconds is the resolution of "ends at its scheduled time", and it is
-// the granularity that matters: a meeting closing up to half a minute late is
-// indistinguishable from one closing on time. Both queries behind it read
-// partial indexes covering the OPEN calls alone, so the cost is set by how many
-// calls are in progress rather than by how many there have ever been.
-const callSweepInterval = 30 * time.Second
-
-// RunCallSweeper ends calls that should be over — those past their scheduled
-// end, and those whose organiser has gone — until ctx is cancelled.
-//
-// ── Why a plain ticker, in every replica ─────────────────────────────────────
-// There is no leader election here and none is needed. Both sweeps take
-// FOR UPDATE SKIP LOCKED, so two replicas never claim the same call, and
-// endCallTx only reports a call it actually moved out of SCHEDULED/LIVE — so
-// even in the race it cannot lose, the roster is told once. Duplicating the
-// timer is what makes the feature survive one replica being down, which is the
-// state this is most needed in.
-//
-// A failure is logged and the loop continues. The sweep is idempotent and runs
-// again in thirty seconds, so a transient database error costs a late ending,
-// never a missed one.
-func (s *Server) RunCallSweeper(ctx context.Context) {
-	t := time.NewTicker(callSweepInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.sweepOverdueCalls(ctx)
-		}
-	}
-}
-
-// sweepOverdueCalls runs one pass of every rule: topping up repeating meetings,
-// then the three that end or start calls. Separated from the loop
-// so it is testable without a clock.
-//
-// All three run every tick, and none short-circuits another: a call can be
-// overdue AND hostless (though not also due — activating requires SCHEDULED,
-// which the other two never leave a call in), and whichever query claims a row
-// first is the one that acts on it while the others simply find nothing. They
-// are separate queries rather than one because they are separate reasons, and
-// the log line has to be able to say which.
-func (s *Server) sweepOverdueCalls(ctx context.Context) {
-	// First, so an occurrence that has just come inside the horizon and is
-	// already due is started by THIS tick rather than the next one. Silent: a
-	// repeating meeting announced itself when it was created, and each
-	// occurrence announces itself when it starts, below.
-	advanced, err := s.store.TopUpDueSeries(ctx, store.SeriesSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "series", "err", err)
-	}
-	if advanced > 0 {
-		s.log.Info("meeting series topped up", "series", advanced)
-	}
-
-	due, err := s.store.ActivateDueCalls(ctx, store.DueSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "due", "err", err)
-	}
-	for _, c := range due {
-		// No actor: nobody did this, the clock did — same convention the
-		// ending rules below use for actorID, from the other end of a call's
-		// life.
-		s.notifyCall(ctx, c, events.TypeCallStarted, "")
-		// A call the clock starts records with a deployment that records at
-		// all, exactly like one a host starts by hand (startCall). No response
-		// DTO to attach RecordingStatus to here, unlike startCall's own use of
-		// this — just log a failure to start it.
-		if _, err := s.startRecording(ctx, c.ID, c.OrgID, c.Kind); err != nil {
-			s.log.Warn("call sweep: recording failed to start", "call_id", c.ID, "err", err)
-		}
-		s.log.Info("call started: it reached its scheduled start",
-			"call_id", c.ID, "kind", c.Kind, "scheduled_at", c.ScheduledAt)
-	}
-
-	overdue, err := s.store.ExpireOverdueCalls(ctx, store.OverdueSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "overdue", "err", err)
-	}
-	for _, c := range overdue {
-		// No actor: nobody did this, the clock did. The empty actorId is what
-		// lets a client tell "the organiser ended it" from "it ran out of
-		// time" without a second event type.
-		s.endedCallSideEffects(ctx, c, "")
-		s.log.Info("call ended: it reached its scheduled end",
-			"call_id", c.ID, "kind", c.Kind, "ends_at", c.EndsAt)
-	}
-
-	hostless, err := s.store.ExpireHostlessCalls(ctx, store.HostGracePeriod, store.OverdueSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "hostless", "err", err)
-		return
-	}
-	for _, c := range hostless {
-		s.endedCallSideEffects(ctx, c, "")
-		s.log.Info("call ended: its host has been gone longer than the grace period",
-			"call_id", c.ID, "kind", c.Kind, "grace", store.HostGracePeriod)
-	}
 }

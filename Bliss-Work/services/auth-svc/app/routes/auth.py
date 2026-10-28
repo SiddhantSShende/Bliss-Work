@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
-from .. import service
+from .. import billing_client, service
 from ..config import settings
 from crypto import cryptor
 from ..db import engine
@@ -19,6 +20,7 @@ from ..routing.placement import NoCapacityError, no_capacity_message, place_org
 from ..schemas import (
     CreateOrgRequest,
     LoginRequest,
+    MfaStepUpRequest,
     MfaPendingDTO,
     OrgMembershipDTO,
     OrgMembershipPageDTO,
@@ -106,15 +108,25 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO:
                 "we can't create new organisations right now — our team has been notified",
             ) from exhausted
 
-        await conn.execute(
-            text(
-                """
-                INSERT INTO orgs (id, name, slug, created_by)
-                VALUES (:id, :name, :slug, :by)
-                """
-            ),
-            {"id": org_id, "name": body.orgName, "slug": slug, "by": user_id},
-        )
+        try:
+            async with conn.begin_nested():
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO orgs (id, name, slug, created_by)
+                        VALUES (:id, :name, :slug, :by)
+                        """
+                    ),
+                    {"id": org_id, "name": body.orgName, "slug": slug, "by": user_id},
+                )
+        except IntegrityError as exc:
+            constraint = getattr(exc.orig, "constraint_name", None)
+            if constraint == "orgs_slug_key":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "organization name is unavailable; try another name",
+                ) from exc
+            raise
         c = cryptor()
         email_enc = await c.encrypt(conn, org_id, str(body.email))
         email_bidx = c.blind_index(str(body.email))
@@ -128,7 +140,7 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO:
             body.password,
             new_identity_email_verified=False,
             already_registered_error=HTTPException(
-                status.HTTP_409_CONFLICT, "that email is already registered"
+                status.HTTP_401_UNAUTHORIZED, "invalid credentials"
             ),
         )
         await conn.execute(
@@ -196,6 +208,11 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO:
     # Slack outage must never delay — or fail — a signup that has already
     # succeeded. See routing/notify.py.
     notify_capacity_alerts(placed.alerts)
+    # Also after commit, best-effort: billing-svc needs this org's creation
+    # time to anchor its monthly renewal date, but it owns no FK into `orgs`
+    # to read it itself. A lost call here just leaves the org's renewal
+    # anchor uninitialized until retried — never blocks or fails signup.
+    await billing_client.init_org_billing(org_id, datetime.now(timezone.utc))
     log.info(
         "org_created",
         org_id=org_id,
@@ -573,6 +590,11 @@ async def switch_org(
         target_user = await service.membership_in_org(conn, iid, org_id)
         if target_user is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "not a member of that organization")
+        if await service.org_pending_deletion(conn, target_user):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "organization is pending deletion",
+            )
 
         target_roles = await service.roles_for_user(conn, target_user)
         mfa_required_now, must_enroll_first = await mfa_service.mfa_gate(
@@ -617,7 +639,10 @@ async def switch_org(
     dependencies=[Depends(enforce_origin)],
 )
 async def leave_org(
-    request: Request, org_id: str, principal: Principal = Depends(get_principal)
+    request: Request,
+    org_id: str,
+    body: MfaStepUpRequest | None = None,
+    principal: Principal = Depends(get_principal),
 ) -> Response:
     """Leave one of the caller's own organizations — the counterpart to
     `/orgs/{org_id}/switch`, and like it, valid for any org the identity belongs
@@ -630,7 +655,7 @@ async def leave_org(
     ACTIVE org signs this client out of it — the caller is expected to switch to
     one of their remaining orgs, which `leave_org_tx` guarantees exists.
     """
-    async with engine.begin() as conn:
+    async with service.record_failed_attempts(), engine.begin() as conn:
         # Cross-org throughout: the target membership, and the other memberships
         # that decide whether it may be given up, are in orgs this request was
         # never scoped to. Same trusted path /orgs/{id}/switch takes.
@@ -640,10 +665,14 @@ async def leave_org(
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "cannot leave organizations"
             )
+        await mfa_service.require_identity_step_up(conn, iid, body)
         ip, user_agent, request_id = request_context(request)
         left_user_id = await leave_org_tx(
             conn, iid, org_id, ip=ip, user_agent=user_agent, request_id=request_id
         )
+    # Same reasoning as members.py's remove_member: a departure only ever
+    # decreases commitment, so this is a safe best-effort call after commit.
+    await billing_client.release_membership_commitment(org_id, left_user_id)
     log.info("org_left", user_id=left_user_id, org_id=org_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -679,14 +708,47 @@ async def update_me(
             )
         if body.avatarUrl is not None:
             await service.update_avatar(conn, principal.org_id, principal.user_id, body.avatarUrl)
+        theme_changed = False
         if body.themePrefs is not None:
-            await service.update_theme_prefs(conn, principal.user_id, body.themePrefs)
-        if "customTheme" in body.model_fields_set:
-            await service.update_custom_theme(
-                conn,
-                principal.user_id,
-                body.customTheme.colors if body.customTheme is not None else None,
-            )
+            prefs = body.themePrefs
+            if "customTheme" in body.model_fields_set:
+                colors = body.customTheme.colors if body.customTheme is not None else None
+                updates = {"customColors": colors}
+                if colors is None:
+                    updates["customActive"] = False
+                prefs = prefs.model_copy(update=updates)
+            try:
+                theme_changed = await service.update_theme_prefs(
+                    conn,
+                    principal.user_id,
+                    prefs,
+                    expected_revision=body.expectedThemeRevision,
+                )
+            except service.ThemePrefsRevisionConflict:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "theme preferences changed; reload and retry",
+                ) from None
+        elif "customTheme" in body.model_fields_set:
+            try:
+                theme_changed = await service.update_custom_theme(
+                    conn,
+                    principal.user_id,
+                    body.customTheme.colors if body.customTheme is not None else None,
+                    expected_revision=body.expectedThemeRevision,
+                )
+            except service.ThemePrefsRevisionConflict:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "theme preferences changed; reload and retry",
+                ) from None
+        if theme_changed:
+            # Signal-only (see EventType.UserThemePrefsChanged): every OTHER
+            # session this account has open re-pulls GET /auth/me on receipt
+            # rather than trusting a payload here, so this never carries the
+            # new theme itself.
+            event = build_event("user.theme_prefs_changed", principal.org_id, userId=principal.user_id)
+            await enqueue_event(conn, topic=TOPIC_AUTH, kafka_key=principal.user_id, event=event)
         if body.displayName is not None or body.avatarUrl is not None:
             await service.write_audit(
                 conn,
@@ -720,6 +782,7 @@ async def directory(
     includeInactive: bool = False,
     limit: int = MAX_DIRECTORY_PAGE,
     offset: int = 0,
+    q: str = Query(default="", max_length=100),
     principal: Principal = Depends(get_principal),
 ) -> list[UserDTO]:
     """Everyone in the caller's org. Suspended and removed members are excluded
@@ -732,6 +795,10 @@ async def directory(
 
     Paged. `limit` is clamped to MAX_DIRECTORY_PAGE — see the note there for why
     the ceiling is high rather than small.
+
+    `q` (optional) keeps only members whose display name, username or email
+    contains it, case-insensitively; `limit`/`offset` then page the MATCHES. Absent
+    or blank, the endpoint is exactly what it always was.
     """
     show_all = includeInactive and "org_admin" in principal.roles
     async with engine.connect() as conn:
@@ -743,6 +810,7 @@ async def directory(
             include_inactive=show_all,
             limit=min(max(limit, 1), MAX_DIRECTORY_PAGE),
             offset=max(offset, 0),
+            query=q,
         )
 
 

@@ -1,31 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { StickyWidget, type StickyTaskDTO, type TaskAction } from "@taskboard/app";
-import { CUSTOM_THEME_CLASS, customThemeStyle, isCustomThemeActive, isThemeId, readStoredCustomTheme, themeClasses, defaultThemeFor, ALL_THEME_CLASSES } from "@taskboard/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StickyWidget, type TaskAction } from "@taskboard/app";
+import { followStoredLocale, useTranslation } from "@taskboard/app/i18n/windowLocale";
 import { Pin, Maximize2, ChevronLeft, ChevronRight } from "lucide-react";
 import "@taskboard/ui/styles.css";
 import "./index.css";
-
-interface StickyTasksPayload {
-  tasks: StickyTaskDTO[];
-  index: number;
-}
-
-declare global {
-  interface Window {
-    sticky: {
-      collapsed: boolean;
-      onTasks: (cb: (payload: StickyTasksPayload) => void) => () => void;
-      act: (taskId: string, action: string) => void;
-      next: () => void;
-      prev: () => void;
-      setCollapsed: (collapsed: boolean) => void;
-      setBackgroundColor: (color: string) => void;
-      ready: () => void;
-      unpin: (taskId: string) => void;
-    };
-  }
-}
+import { StickyResizeHandles, useManualMove } from "./StickyResizeHandles";
+import type { StickyTasksPayload } from "./sticky-window-types";
+import { GLASS_SURFACE, useSyncedTheme } from "./sticky-theme";
 
 const VERB: Record<TaskAction, string> = {
   ACKNOWLEDGE: "acknowledge",
@@ -34,67 +17,14 @@ const VERB: Record<TaskAction, string> = {
   LEAVE: "leave",
 };
 
-/** `getComputedStyle` always resolves to `rgb(...)`/`rgba(...)`, regardless
- *  of how the colour was authored (oklch/hex/named) — but `setBackgroundColor`
- *  is only documented to accept hex, so convert rather than pass the resolved
- *  form straight through. Falls back to white on a shape it doesn't
- *  recognise; a wrong-but-valid colour is a cosmetic corner, never worth
- *  more than that. */
-function toHex(resolved: string): string {
-  const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(resolved);
-  if (!m) return "#ffffff";
-  const [, r, g, b] = m;
-  const hex = (n: string) => Number(n).toString(16).padStart(2, "0");
-  return `#${hex(r!)}${hex(g!)}${hex(b!)}`;
-}
-
-/** Apply the persisted theme on the sticky window's <html> so the note's
- *  surface/fg/border colours match the main app rather than being stuck on
- *  one preset. localStorage is shared across same-origin BrowserWindows in
- *  Electron (both windows load from the same dev server / file scheme), so
- *  the main app's ThemeProvider writes to "tb-theme" and the sticky reads it
- *  here. The `storage` event fires when the main window toggles theme, so a
- *  user clicking "Dark mode" in the menu instantly recolours every floating
- *  note without any IPC plumbing. */
-function useSyncedTheme(): void {
-  useEffect(() => {
-    const apply = () => {
-      const stored = localStorage.getItem("tb-theme");
-      const classes = themeClasses(stored && isThemeId(stored) ? stored : defaultThemeFor(false));
-      const root = document.documentElement;
-      root.classList.remove(...ALL_THEME_CLASSES);
-      root.classList.add(...classes);
-      root.classList.remove(CUSTOM_THEME_CLASS);
-      for (const property of ["--color-accent", "--color-accent-strong", "--color-accent-fg", "--color-accent-soft", "--color-brand-from", "--color-brand-mid", "--color-brand-to", "--color-brand-gradient"]) {
-        root.style.removeProperty(property);
-      }
-      const custom = readStoredCustomTheme();
-      if (custom && isCustomThemeActive()) {
-        root.classList.add(CUSTOM_THEME_CLASS);
-        for (const [property, value] of Object.entries(customThemeStyle(custom))) root.style.setProperty(property, value);
-      }
-      // The OS window is opaque, not transparent (see windows.ts), so its
-      // native background is a fixed colour main doesn't otherwise know —
-      // it has to be told. Read the RESOLVED colour off a throwaway element
-      // (never the raw --color-surface token, which could be oklch()/hex/
-      // anything and isn't what setBackgroundColor accepts) so this works for
-      // every theme family without hardcoding any of their values here.
-      const probe = document.createElement("div");
-      probe.className = "bg-surface";
-      probe.style.cssText = "position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;";
-      document.body.appendChild(probe);
-      const resolved = getComputedStyle(probe).backgroundColor;
-      document.body.removeChild(probe);
-      window.sticky.setBackgroundColor(toHex(resolved));
-    };
-    apply();
-    window.addEventListener("storage", apply);
-    return () => window.removeEventListener("storage", apply);
-  }, []);
-}
-
 function StickyApp() {
-  useSyncedTheme();
+  const mode = useSyncedTheme();
+  const glass = GLASS_SURFACE[mode];
+  const moveProps = useManualMove();
+  const { t } = useTranslation("stickies");
+  useEffect(() => {
+    document.title = t("window.titles.task");
+  }, [t]);
   // The whole floating set + which page is shown — one shared window carries
   // every pinned task now, instead of one window per task.
   const [payload, setPayload] = useState<StickyTasksPayload>({ tasks: [], index: 0 });
@@ -127,16 +57,16 @@ function StickyApp() {
   // expand it to reach Unpin.
   if (collapsed) {
     return (
-      <div className="app-drag flex h-full items-center gap-2 rounded-2xl border border-border bg-surface px-3 shadow-widget">
+      <div {...moveProps} className="app-drag flex h-full items-center gap-2 rounded-2xl border border-border bg-surface px-3 shadow-widget">
         <Pin size={15} className="shrink-0 text-accent" />
         <span
           className={`min-w-0 flex-1 truncate text-sm font-medium ${task ? "text-fg" : "text-muted"}`}
         >
-          {task ? task.title : "Loading…"}
+          {task ? task.title : t("window.loading")}
         </span>
         <button
           className="app-no-drag rounded-lg p-1 text-muted hover:bg-surface-2 hover:text-fg"
-          title="Expand"
+          title={t("window.expand")}
           onClick={expand}
         >
           <Maximize2 size={15} />
@@ -145,10 +75,14 @@ function StickyApp() {
     );
   }
 
+  // Linux only: the OS can't resize this window, so the note draws its own handles.
+  const resizeHandles = window.sticky.manualResize ? <StickyResizeHandles /> : null;
+
   if (!task)
     return (
       <div className="flex h-full items-center justify-center text-sm text-[var(--color-muted)]">
-        Loading…
+        {t("window.loading")}
+        {resizeHandles}
       </div>
     );
 
@@ -159,16 +93,31 @@ function StickyApp() {
   // zero floating tasks, so a single pinned task looks exactly like the old
   // one-note widget, with no dead controls.
   return (
-    <div className="flex h-full items-stretch p-1">
+    // Layer 1 — the board: everything around the card (this padding, and the
+    // nav-arrow buttons below) sits directly on this div, painted as a
+    // translucent water-glass surface (useSyncedTheme/GLASS_SURFACE) rather
+    // than any solid colour — on Windows/macOS the window itself is natively
+    // transparent (see main/windows.ts), so the real desktop shows through;
+    // on Linux the window stays opaque behind this (same platform limitation
+    // that keeps resize manual there), so the blur/tint still applies but
+    // over the native fallback colour, not the desktop. The card itself
+    // (StickyWidget, Layer 2) keeps resolving its own light/dark surface
+    // completely independently of this.
+    <div
+      {...moveProps}
+      className="flex h-full items-stretch rounded-xl p-1"
+      style={{ background: glass.background, border: glass.border, backdropFilter: "blur(18px) saturate(140%)" }}
+    >
+      {resizeHandles}
       {/* w-4, no gap: every pixel here comes straight out of the card's own
-          width budget (see windows.ts's FULL_W/minWidth, sized to compensate),
+          width budget (see windows.ts's default width, sized to compensate),
           and the Acknowledge/Ignore row was already once broken by too little
           of it — see StickyWidget's doc comment. */}
       {hasMultiple && (
         <button
           className="app-no-drag flex w-4 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
-          title="Previous pinned task"
-          aria-label="Previous pinned task"
+          title={t("window.previousTask")}
+          aria-label={t("window.previousTask")}
           onClick={() => window.sticky.prev()}
         >
           <ChevronLeft size={14} />
@@ -182,13 +131,14 @@ function StickyApp() {
           onCollapse={collapse}
           onUnpin={() => window.sticky.unpin(task.taskId)}
           onAction={(action: TaskAction) => window.sticky.act(task.taskId, VERB[action])}
+          onChat={() => window.sticky.openChat(task.taskId)}
         />
       </div>
       {hasMultiple && (
         <button
           className="app-no-drag flex w-4 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
-          title="Next pinned task"
-          aria-label="Next pinned task"
+          title={t("window.nextTask")}
+          aria-label={t("window.nextTask")}
           onClick={() => window.sticky.next()}
         >
           <ChevronRight size={14} />
@@ -198,8 +148,20 @@ function StickyApp() {
   );
 }
 
+// Follow the main window's language (shared localStorage); renders English until
+// the catalog lands, then re-renders in place.
+void followStoredLocale();
+
+// CommentsPanel (rendered inside StickyWidget) uses react-query, which needs
+// a QueryClient in context regardless of how its queryFn actually fetches —
+// this window has no RuntimeProvider (see useTaskComments' IPC bridge path),
+// but still needs this for the cache/mutation plumbing to work at all.
+const queryClient = new QueryClient();
+
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <StickyApp />
+    <QueryClientProvider client={queryClient}>
+      <StickyApp />
+    </QueryClientProvider>
   </React.StrictMode>,
 );

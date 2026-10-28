@@ -146,7 +146,8 @@
       "startInPast": "Start time cannot be in the past.",
       "endRequired": "End date and time are required.",
       "endBeforeStart": "End time must be later than the start time.",
-      "peopleUnavailable": "Some of the members or channels you picked are no longer available."
+      "peopleUnavailable": "Some of the members or channels you picked are no longer available.",
+      "audienceRequired": "Add at least one person or channel."
     },
     "cancel": "Cancel",
     "scheduleMeeting": "Schedule Meeting",
@@ -223,14 +224,35 @@
       "minuteAria": "{{minute}} minutes",
       "pickerAriaLabel": "{{label}} time picker",
       "cancel": "Cancel",
-      "ok": "OK"
+      "ok": "OK",
+      "dateAriaLabel": "{{label}} date",
+      "triggerAriaLabel": "{{label}} time"
     },
     "preview": {
       "sectionTitle": "Meeting Preview",
       "untitled": "Untitled meeting",
       "pickATime": "Pick a date and time",
       "noInvitees": "No one invited yet",
-      "onlineMeeting": "Online meeting"
+      "onlineMeeting": "Online meeting",
+      "repeatLabel": "Repeat",
+      "members_one": "{{count}} member",
+      "members_other": "{{count}} members",
+      "channels_one": "{{count}} channel",
+      "channels_other": "{{count}} channels",
+      "endsOn": "ends {{date}}",
+      "duration": {
+        "days_one": "{{count}} day",
+        "days_other": "{{count}} days",
+        "hours_one": "{{count}} hour",
+        "hours_other": "{{count}} hours",
+        "minutes_one": "{{count}} min",
+        "minutes_other": "{{count}} min"
+      },
+      "dateLabel": "Date",
+      "timeLabel": "Time",
+      "peopleLabel": "People",
+      "channelsLabel": "Channels",
+      "videoLabel": "Video"
     },
     "confirmation": {
       "title": "Meeting Scheduled!",
@@ -242,6 +264,17 @@
       "generatingLink": "Generating link…",
       "viewInCalendar": "View in Calendar",
       "startNow": "Start Meeting Now"
+    },
+    "detailsTitle": "Meeting Details",
+    "membersDescription": "Add people to this meeting",
+    "membersEmptyHint": "Invite people to your meeting",
+    "channelsDescription": "Add channels to this meeting",
+    "add": {
+      "label": "Add",
+      "people": "People",
+      "channels": "Channels",
+      "loadingMore": "Loading more…",
+      "loadError": "Couldn't load the next page."
     }
   },
   "schedule": {
@@ -363,5 +396,27 @@
       "error": "Couldn't cancel the series",
       "done": "Series cancelled"
     }
+  },
+  "view": {
+    "untitled": "Untitled meeting",
+    "scope": {
+      "channelCall": "Channel call",
+      "directCall": "Direct call"
+    },
+    "kind": {
+      "MEETING": "Meetings",
+      "CHANNEL": "Channel calls",
+      "DIRECT": "Direct calls"
+    },
+    "status": {
+      "cancelled": "Cancelled",
+      "live": "Live",
+      "upcoming": "Upcoming",
+      "ended": "Ended"
+    },
+    "listSeparator": ", ",
+    "namesAnd": "{{list}} & {{last}}",
+    "namesAndOthers_one": "{{list}} & {{count}} other",
+    "namesAndOthers_other": "{{list}} & {{count}} others"
   }
 }

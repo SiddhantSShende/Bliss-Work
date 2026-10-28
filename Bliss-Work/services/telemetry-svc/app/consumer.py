@@ -13,25 +13,27 @@ the loop. The differences worth knowing are both deliberate:
     into partitions that were never created for those dates — turning a routine
     first deploy into a flood. Telemetry starts when it is switched on; it is
     not a backfill tool.
+
+Event-to-row mapping lives in `event_mapping.py` and the Postgres-error /
+dedup-claim helpers live in `consumer_batch.py`; both are split out so they can
+be read and tested independently of the consume loop itself.
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
-import uuid
-from datetime import datetime
 
 from aiokafka import AIOKafkaConsumer
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind
-from sqlalchemy import text
 from kafka_security import kafka_security_kwargs
 
 from .config import settings
+from .consumer_batch import _claim_many, _deserialize_event, _is_permanent_db_error, _sqlstate
 from .db import session, set_bypass_rls
-from .event_map import MAPPINGS, detail_value_of, preview_of
-from .ingest import ActivityRow, clamp_occurred_at, insert_events
+from .event_mapping import SKIPPED, _to_claimable, _uuid_or_none, to_activity_row
+from .event_mapping import _skip_invalid  # noqa: F401 — re-exported for tests/callers
+from .ingest import ActivityRow, insert_events
 from .logging_setup import log
 from .org_purge import purge_org
 from tracing import extract_context
@@ -49,7 +51,6 @@ TOPICS = (
 
 _RECONNECT_BASE = 1.0
 _RECONNECT_MAX = 30.0
-_MAX_ID_LEN = 128
 
 # ── Batch sizing ─────────────────────────────────────────────────────────────
 #
@@ -85,15 +86,6 @@ _RETRY_BACKOFF = 1.0
 # Events that are NOT timeline rows and keep their own transaction. Both are
 # rare; see `_handle_control` for why each one is special.
 _CONTROL_TYPES = ("org.deleted",)
-
-
-def _deserialize_event(value: bytes) -> dict | list | None:
-    """Keep malformed Kafka records skippable instead of failing fetch."""
-    try:
-        return json.loads(value.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        log.warning("malformed_kafka_event_skipped")
-        return None
 
 
 class TelemetryConsumer:
@@ -242,18 +234,50 @@ class TelemetryConsumer:
                         if not isinstance(event, dict):
                             continue
                         if event.get("type") in _CONTROL_TYPES:
-                            await self._flush(pending)
+                            await self._flush_isolating(pending)
                             pending.clear()
                             await self._handle_control(event)
                             continue
                         claimable = _to_claimable(event)
                         if claimable is not None:
                             pending.append(claimable)
-            await self._flush(pending)
+            await self._flush_isolating(pending)
         except Exception:  # noqa: BLE001 — never kill the consumer loop
             log.exception("event_batch_error", messages=sum(len(m) for m in batches.values()))
             return False
         return True
+
+    async def _flush_isolating(self, pending: list[tuple[ActivityRow, str]]) -> None:
+        """`_flush`, but one row the database rejects cannot fail the batch.
+
+        A permanent rejection (see `_is_permanent_db_error`) rolls back the whole
+        transaction, and redelivering the same batch fails the same way — with
+        no attempt cap that wedged every topic behind a single bad event. So the
+        batch is retried row by row, each in its own transaction, and the row
+        that is rejected is logged, counted and skipped. Rows that were written
+        are claimed in `consumed_events`, so a later redelivery is a no-op.
+
+        Transient errors are NOT isolated: they propagate and the whole batch is
+        retried uncommitted, as before. The row-by-row path only runs after a
+        permanent error, i.e. rarely, so the normal path stays one transaction.
+        """
+        try:
+            await self._flush(pending)
+            return
+        except Exception as exc:  # noqa: BLE001 — classified below
+            if not _is_permanent_db_error(exc):
+                raise
+            log.warning("event_batch_rejected_isolating", rows=len(pending),
+                        sqlstate=_sqlstate(exc))
+        for item in pending:
+            try:
+                await self._flush([item])
+            except Exception as exc:  # noqa: BLE001 — classified below
+                if not _is_permanent_db_error(exc):
+                    raise
+                SKIPPED.labels(reason="rejected_by_db").inc()
+                log.error("event_skipped", reason="rejected_by_db",
+                          sqlstate=_sqlstate(exc), event_id=item[1])
 
     async def _flush(self, pending: list[tuple[ActivityRow, str]]) -> None:
         """Write one transaction's worth of activity rows.
@@ -305,123 +329,18 @@ class TelemetryConsumer:
         if event.get("type") == "org.deleted":
             org_id = event.get("orgId")
             if org_id:
-                await purge_org(str(org_id))
-
-
-def to_activity_row(event: object) -> ActivityRow | None:
-    """Translate one domain event, or None when it is not mapped.
-
-    Pure — no DB, no clock beyond the skew clamp — so the whole mapping table can
-    be tested without a broker or a database.
-    """
-    if not isinstance(event, dict):
-        return None
-    mapping = MAPPINGS.get(str(event.get("type") or ""))
-    if mapping is None:
-        return None
-    org_id = _bounded(event.get("orgId"))
-    user_id = _bounded(event.get(mapping.actor_field))
-    if not org_id or not user_id:
-        return None
-
-    detail: dict[str, object] = {}
-    if mapping.preview_field:
-        preview = preview_of(event.get(mapping.preview_field))
-        if preview:
-            detail["preview"] = preview
-    for detail_key, event_key in mapping.detail_fields:
-        value = detail_value_of(event.get(event_key))
-        if value is not None:
-            detail[detail_key] = value
-
-    return ActivityRow(
-        org_id=org_id,
-        user_id=user_id,
-        occurred_at=clamp_occurred_at(_parse_ts(event.get("occurredAt"))),
-        source="server",
-        category=mapping.category,
-        action=mapping.action,
-        surface=mapping.surface,
-        target_kind=mapping.target_kind,
-        target_id=_bounded(event.get(mapping.target_field)) if mapping.target_field else None,
-        detail=detail,
-    )
-
-
-def _bounded(value: object) -> str | None:
-    """Ids arrive from other services, so they are trusted-ish — but never
-    unbounded. A hostile or buggy producer must not be able to write a megabyte
-    into an indexed column."""
-    if not isinstance(value, str) or not value:
-        return None
-    return value[:_MAX_ID_LEN]
-
-
-def _parse_ts(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def _to_claimable(event: dict) -> tuple[ActivityRow, str] | None:
-    """Map one event to (row, event_id), or None to skip it.
-
-    Skipping covers three different things, all of them normal:
-
-      * No eventId — it cannot be dedup-claimed, so it cannot be written safely.
-      * An eventId that is not a UUID. `consumed_events.event_id` is a `uuid`
-        column, so a malformed id used to raise a DataError that the loop
-        counted as a handler failure and never committed: a poison message that
-        blocked its own partition indefinitely. It is skipped now.
-      * An event type this service does not record. The five subscribed topics
-        carry far more than the timeline maps, so this is the MAJORITY of the
-        traffic rather than an error.
-    """
-    event_id = event.get("eventId")
-    if not event_id:
-        return None
-    try:
-        uuid.UUID(str(event_id))
-    except (AttributeError, TypeError, ValueError):
-        log.warning("event_id_not_a_uuid", event_id=str(event_id)[:_MAX_ID_LEN])
-        return None
-    row = to_activity_row(event)
-    if row is None:
-        return None
-    return row, str(event_id)
-
-
-async def _claim_many(db, event_ids: list[str]) -> set[str]:
-    """Claim many events in ONE statement; return the ids this process won.
-
-    Replaces a per-event INSERT that caught IntegrityError and called
-    `db.rollback()` on a duplicate. That rollback is precisely why the old
-    helper could not just be called in a loop inside one transaction: a single
-    duplicate anywhere in the batch would have discarded the whole batch's work,
-    including the transaction-local RLS GUC the caller sets first.
-    `ON CONFLICT DO NOTHING` has no such side effect, and RETURNING says exactly
-    which ids were new.
-
-    DISTINCT because one fetch can legitimately carry the same event twice (a
-    producer retry). Without it the value appears twice in the INSERT, is
-    returned once, and the RETURNING set — which is what decides whether the row
-    gets written — would be ambiguous about the second copy.
-    """
-    if not event_ids:
-        return set()
-    result = await db.execute(
-        text(
-            "INSERT INTO consumed_events (event_id) "
-            "SELECT DISTINCT unnest(CAST(:eids AS uuid[])) "
-            "ON CONFLICT DO NOTHING "
-            "RETURNING event_id::text"
-        ),
-        {"eids": event_ids},
-    )
-    return {str(row[0]) for row in result}
+                # A non-UUID orgId makes the purge's `org_id = $1` raise a
+                # DataError on every attempt, which would wedge the consumer.
+                canonical = _uuid_or_none(org_id)
+                if canonical is None:
+                    _skip_invalid("orgId", org_id, event)
+                    return
+                await purge_org(canonical)
 
 
 consumer = TelemetryConsumer()
+
+# Re-exported for callers/tests that reach into the mapping table via this
+# module (its historical location), e.g. `consumer._to_claimable`,
+# `consumer.to_activity_row`.
+__all__ = ["TelemetryConsumer", "consumer", "TOPICS", "to_activity_row", "_to_claimable"]

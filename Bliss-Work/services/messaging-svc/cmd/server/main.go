@@ -19,6 +19,7 @@ import (
 	"github.com/task-board/messaging-svc/internal/auth"
 	"github.com/task-board/messaging-svc/internal/blob"
 	"github.com/task-board/messaging-svc/internal/config"
+	"github.com/task-board/messaging-svc/internal/convert"
 	"github.com/task-board/messaging-svc/internal/crypto"
 	"github.com/task-board/messaging-svc/internal/kafka"
 	"github.com/task-board/messaging-svc/internal/livekit"
@@ -243,8 +244,58 @@ func main() {
 		}()
 	}
 
-	poller := kafka.NewOutboxPoller(st, cfg.KafkaBrokers, log)
+	poller := kafka.NewOutboxPoller(st, cfg.KafkaBrokers, log, kafka.OutboxOptions{
+		PollInterval: cfg.OutboxPollInterval,
+		Listen:       cfg.OutboxListen,
+	})
 	trackedGo(poller.Run)
+
+	// Standing outbox queue state, read at scrape time like the gauge below and for
+	// the same reason. oldest_pending_age is the one that matters: it rises for ANY
+	// reason the queue is not draining — broker down, a dead poller; rows
+	// deferred by backoff are excluded and counted separately — which no counter-rate alert can say without waiting out a window.
+	// One query serves all three, memoised for a few seconds so a scrape does not
+	// run it three times. -1 means the read failed.
+	var (
+		backlogMu   sync.Mutex
+		backlogAt   time.Time
+		backlogLast store.OutboxBacklog
+		backlogErr  error
+	)
+	backlog := func() (store.OutboxBacklog, error) {
+		backlogMu.Lock()
+		defer backlogMu.Unlock()
+		if time.Since(backlogAt) > 5*time.Second {
+			ctx, cancel := context.WithTimeout(rootCtx, 2*time.Second)
+			defer cancel()
+			backlogLast, backlogErr = st.OutboxBacklog(ctx)
+			backlogAt = time.Now()
+		}
+		return backlogLast, backlogErr
+	}
+	for _, g := range []struct {
+		name, help string
+		get        func(store.OutboxBacklog) float64
+	}{
+		{"messaging_outbox_pending", "Outbox rows waiting to be published and eligible now.",
+			func(b store.OutboxBacklog) float64 { return float64(b.Pending) }},
+		{"messaging_outbox_deferred", "Outbox rows on backoff after Kafka rejected them individually.",
+			func(b store.OutboxBacklog) float64 { return float64(b.Deferred) }},
+		{"messaging_outbox_oldest_pending_age_seconds", "Age of the oldest unpublished, non-quarantined outbox row that is eligible now, i.e. not on backoff (0 when none).",
+			func(b store.OutboxBacklog) float64 { return b.OldestAgeSeconds }},
+	} {
+		g := g
+		prometheus.MustRegister(prometheus.NewGaugeFunc(
+			prometheus.GaugeOpts{Name: g.name, Help: g.help},
+			func() float64 {
+				b, err := backlog()
+				if err != nil {
+					return -1
+				}
+				return g.get(b)
+			},
+		))
+	}
 
 	// Standing quarantine backlog, read at SCRAPE time rather than tracked in a
 	// counter, so a process restart does not reset it to zero and report "all
@@ -277,6 +328,35 @@ func main() {
 	// is a single-DB read. Separate consumer group + separate dedup table.
 	taskProjector := kafka.NewTaskProjectionConsumer(st, cfg.KafkaBrokers, log)
 	trackedGo(taskProjector.Run)
+
+	// Standing backlog of events a consumer parked instead of applying, read at
+	// SCRAPE time for the same reason as the outbox gauge above: a counter
+	// resets on restart and would report "all clear" while rows are still parked.
+	// Alongside it, the reader's offset lag. -1 means the read failed.
+	prometheus.MustRegister(prometheus.NewGaugeFunc(
+		prometheus.GaugeOpts{
+			Name:        "messaging_consumer_dead_letters",
+			Help:        "Events parked in consumer_dead_letters and not yet resolved.",
+			ConstLabels: prometheus.Labels{"consumer": "task_projector"},
+		},
+		func() float64 {
+			ctx, cancel := context.WithTimeout(rootCtx, 2*time.Second)
+			defer cancel()
+			n, err := st.CountUnresolvedDeadLetters(ctx, "task_projector")
+			if err != nil {
+				return -1
+			}
+			return float64(n)
+		},
+	))
+	prometheus.MustRegister(prometheus.NewGaugeFunc(
+		prometheus.GaugeOpts{
+			Name:        "messaging_consumer_lag",
+			Help:        "Offset lag of the consumer's Kafka reader.",
+			ConstLabels: prometheus.Labels{"consumer": "task_projector"},
+		},
+		func() float64 { return float64(taskProjector.Lag()) },
+	))
 
 	// The SFU that carries group call media. Optional: with none configured,
 	// lk reports itself unconfigured and call-token requests answer 503 rather
@@ -342,11 +422,31 @@ func main() {
 		WithSharedRateLimits(rateStore).
 		WithRecorder(recorder)
 
+	// In-app previews of Office documents. Off unless CONVERTER_URL names the
+	// Office Document Sandbox (services/doc-converter); without it the preview
+	// route answers "unavailable" and the app offers Download instead.
+	if pc := cfg.Preview; pc.ConverterURL != "" {
+		apiSrv.WithPreview(convert.NewService(blobs, convert.NewClient(pc.ConverterURL, pc.RunTimeout), convert.Config{
+			Wait:        pc.Wait,
+			RunTimeout:  pc.RunTimeout,
+			MaxOutput:   pc.MaxOutputBytes,
+			MaxSheets:   pc.MaxSheetsBytes,
+			MaxInFlight: pc.MaxInFlight,
+			FailureTTL:  pc.FailureTTL,
+		}), pc)
+		log.Info("document previews enabled", "max_in_flight", pc.MaxInFlight)
+	}
+
 	// Ends calls that have run past the time they were scheduled to finish.
 	// Runs in EVERY replica on purpose — the sweep claims rows with FOR UPDATE
 	// SKIP LOCKED, so duplicating the timer buys availability without
 	// duplicating the work. See api.RunCallSweeper.
 	trackedGo(apiSrv.RunCallSweeper)
+	// Resolves rings nobody answered, on its own much tighter ticker than the
+	// sweep above — see api.RunRingSweeper's own doc comment for why a ring
+	// timeout cannot ride on callSweepInterval's thirty seconds. Same
+	// every-replica reasoning applies.
+	trackedGo(apiSrv.RunRingSweeper)
 
 	// Wrap the root handler so every request is a server span and incoming W3C
 	// tracecontext headers are extracted. When tracing is disabled the global

@@ -48,6 +48,52 @@ export function upstreamError(code: ErrorCode, message: string, service: string)
   return new GraphQLError(message, { extensions: { code, service } });
 }
 
+export interface UpstreamResponseLimits {
+  readonly maxResponseBytes: number;
+}
+
+class OversizedUpstreamResponseError extends Error {
+  constructor(readonly maxBytes: number) {
+    super("upstream response exceeded configured size limit");
+  }
+}
+
+async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
+  const contentLength = Number(res.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await res.body?.cancel();
+    throw new OversizedUpstreamResponseError(maxBytes);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) return res.json();
+
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maxBytes) {
+        await reader.cancel();
+        throw new OversizedUpstreamResponseError(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+}
+
 /**
  * Per-service circuit breaker.
  *
@@ -127,13 +173,19 @@ export class Upstream {
    * yielding `null` for "the service was down" is indistinguishable from
    * "the record does not exist".
    */
-  get<T>(service: string, base: string, path: string, caller: CallerContext): Promise<T> {
+  get<T>(
+    service: string,
+    base: string,
+    path: string,
+    caller: CallerContext,
+    responseLimits?: UpstreamResponseLimits,
+  ): Promise<T> {
     return tracer.startActiveSpan(
       `GET ${service}`,
       { attributes: { "peer.service": service, "http.method": "GET", "http.route": path } },
       async (span) => {
         try {
-          const body = await this.request<T>(service, base, path, caller);
+          const body = await this.request<T>(service, base, path, caller, responseLimits);
           span.setStatus({ code: SpanStatusCode.OK });
           return body;
         } catch (err) {
@@ -151,6 +203,7 @@ export class Upstream {
     base: string,
     path: string,
     caller: CallerContext,
+    responseLimits?: UpstreamResponseLimits,
   ): Promise<T> {
     const breaker = this.breakerFor(service);
     if (breaker.isOpen()) {
@@ -220,7 +273,9 @@ export class Upstream {
 
       breaker.recordSuccess();
       try {
-        const body = (await res.json()) as T;
+        const body = (responseLimits
+          ? await readBoundedJson(res, responseLimits.maxResponseBytes)
+          : await res.json()) as T;
         stopTimer?.();
         this.opts.metrics?.upstreamCalls.inc({ service, outcome: "ok" });
         return body;
@@ -229,12 +284,24 @@ export class Upstream {
         // aborting a Response mid-read rejects res.json() the same way an
         // aborted fetch() rejects above, so it gets the same classification.
         const timedOut = controller.signal.aborted;
+        const oversizedError = cause instanceof OversizedUpstreamResponseError ? cause : undefined;
         breaker.recordFailure();
         stopTimer?.();
-        this.opts.metrics?.upstreamCalls.inc({ service, outcome: timedOut ? "timeout" : "malformed" });
+        this.opts.metrics?.upstreamCalls.inc({
+          service,
+          outcome: timedOut ? "timeout" : oversizedError ? "oversized" : "malformed",
+        });
         if (timedOut) {
           this.opts.log?.warn("upstream_failed", { service, path, reason: "timeout", error: String(cause) });
           throw upstreamError("gateway_timeout", `${service} timed out`, service);
+        }
+        if (oversizedError) {
+          this.opts.log?.warn("upstream_oversized_response", {
+            service,
+            path,
+            max_bytes: oversizedError.maxBytes,
+          });
+          throw upstreamError("internal_error", `${service} response exceeded size limit`, service);
         }
         this.opts.log?.error("upstream_malformed_json", { service, path });
         throw upstreamError("internal_error", `${service} returned malformed JSON`, service);

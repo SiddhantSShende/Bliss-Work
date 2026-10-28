@@ -31,6 +31,7 @@ def task_assigned(
     *, org_id: str, task_id: str, assignee_id: str, sender_id: str,
     status_version: int, sender_username: str, title: str, description: str,
     members: list[str] | None = None,
+    channel_id: str | None = None, channel_name: str | None = None,
 ) -> dict:
     event = {
         **_envelope(org_id, "task.assigned"),
@@ -44,6 +45,14 @@ def task_assigned(
     }
     if members:
         event["members"] = members
+    # Present only when this assignee was resolved via channel membership
+    # rather than named directly — lets email-worker distinguish an
+    # individual assignment from a channel one. See packages/shared's
+    # TaskAssigned for the optional-field versioning convention.
+    if channel_id:
+        event["channelId"] = channel_id
+        if channel_name:
+            event["channelName"] = channel_name
     return event
 
 
@@ -153,6 +162,28 @@ def task_deleted(
         "assigneeId": assignee_id,
         "senderId": sender_id,
         "statusVersion": status_version,
+    }
+
+
+def task_comment_created(
+    *, org_id: str, task_id: str, comment_id: str, parent_comment_id: str | None,
+    author_id: str, members: list[str],
+) -> dict:
+    """New task comment or reply. Signal-only like task_reviewed below — the
+    comment TEXT is user content and is NEVER put on the event; recipients
+    refetch it via GET /tasks/{id}/comments (or its replies endpoint).
+    `members` is the full current recipient set (sender + every assignee,
+    resolved by the caller) so ws-gateway's RecipientsOf can route
+    task.comment_created the same way it already routes task.assigned's
+    channel-sourced path — by the member list alone, not a single
+    sender/assignee pair."""
+    return {
+        **_envelope(org_id, "task.comment_created"),
+        "taskId": task_id,
+        "commentId": comment_id,
+        "parentCommentId": parent_comment_id,
+        "authorId": author_id,
+        "members": members,
     }
 
 

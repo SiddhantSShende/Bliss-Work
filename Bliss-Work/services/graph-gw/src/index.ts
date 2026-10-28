@@ -7,7 +7,8 @@
  */
 import { loadConfig } from "./config.js";
 import { createLogger } from "./logging.js";
-import { Metrics } from "./metrics.js";
+import { Metrics, writeMetricsResponse } from "./metrics.js";
+import { matchAdminRoute, routeMetricPath } from "./routeLabels.js";
 import { startTracing } from "./tracing.js";
 
 const cfg = loadConfig();
@@ -33,25 +34,21 @@ let draining = false;
 let inFlight = 0;
 
 const server = createServer((req, res) => {
-  const path = (req.url ?? "/").split("?")[0] ?? "/";
+  const url = req.url ?? "/";
+  const route = matchAdminRoute(url);
 
-  if (path === "/healthz") return respond(res, 200, { status: "ok" });
-  if (path === "/readyz") {
+  if (route === "/healthz") return respond(res, 200, { status: "ok" });
+  if (route === "/readyz") {
     return draining
       ? respond(res, 503, { status: "draining" })
       : respond(res, 200, { status: "ok" });
   }
-  if (path === "/metrics") {
-    void metrics
-      .render()
-      .then((body) => {
-        res.writeHead(200, { "content-type": metrics.contentType });
-        res.end(body);
-      })
-      .catch(() => respond(res, 500, { status: "error" }));
+  if (route === "/metrics") {
+    writeMetricsResponse(res, metrics);
     return;
   }
 
+  const path = routeMetricPath(url);
   inFlight += 1;
   const stopTimer = metrics.httpDuration.startTimer({ method: req.method ?? "GET", path });
   res.on("close", () => {
@@ -59,8 +56,6 @@ const server = createServer((req, res) => {
     stopTimer();
     metrics.httpRequests.inc({
       method: req.method ?? "GET",
-      // The registered path, never the raw URL: query strings carry variables
-      // and would make this label unbounded.
       path,
       status: String(res.statusCode),
     });

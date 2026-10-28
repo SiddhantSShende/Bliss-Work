@@ -80,7 +80,15 @@ async def _validation_exception_handler(
     # would otherwise echo a too-short/too-long password (or any other
     # sensitive field) straight back into the response body. No consumer
     # reads "input", so it's dropped for every field rather than echoed.
-    fields = [{k: v for k, v in error.items() if k != "input"} for error in exc.errors()]
+    # "ctx" is dropped too: for a bare exception raised inside a
+    # @model_validator/@field_validator, pydantic's `.errors()` embeds the
+    # raw exception OBJECT at ctx["error"] (not a string) — json.dumps can't
+    # serialize that, which previously turned an ordinary 422 into an
+    # unhandled 500 the first time any validator raised plain `ValueError`.
+    # No consumer reads "ctx" either; `msg` already carries its text.
+    fields = [
+        {k: v for k, v in error.items() if k not in ("input", "ctx")} for error in exc.errors()
+    ]
     body = _error_body(
         "validation_error",
         "request validation failed",

@@ -87,6 +87,40 @@ interpolated directly into livekit's `LIVEKIT_KEYS` in `docker-compose.prod.yml`
 and exist only in `.env.prod` — with `.env` alone that resolves to `": "` and
 LiveKit authenticates nobody.
 
+### Account-wide theme preferences
+
+Theme preferences use the existing `users.theme_prefs` JSONB column from auth
+migration `0021_theme_prefs.sql`; this rollout adds no migration or Kafka topic.
+`PATCH /auth/me` commits the preference update and its `auth.events` outbox
+signal together. `ws-gateway` must include the `auth.events` fanout consumer so
+`user.theme_prefs_changed` reaches only that account's connected sessions. The
+gateway drops other auth event types from client delivery; the signal carries no
+private preference data. Deploy the gateway and auth-svc updates together (or
+gateway first), then publish the web bundle. Electron uses the same renderer
+integration and needs a normal desktop release to receive the feature; it does
+not add another socket. Existing focus/visibility pulls and periodic
+`GET /auth/me` reconciliation recover missed websocket events.
+
+### Task-service schema compatibility and image-marker reconciliation
+
+task-svc applies its migrations in one transaction before it starts serving.
+Migration 014 adds nullable idempotency metadata, removes only orphaned
+idempotency keys older than the documented one-day retry window, and preserves
+the legacy `(org_id, key)` primary key so the previous application image can
+still write during the rollback window. A newer schema contract that removes
+that primary key must be a later release after every rollback image supports it.
+If startup rejects a non-expired orphan key, restore its task or get explicit
+approval for a narrowly scoped cleanup; do not clear the idempotency table.
+
+Before relying on `.deploy/last-good` for rollback, compare it with the image
+tags and immutable IDs of every running production service. The marker is
+written only after the full deploy passes health and smoke checks; a targeted
+Compose rollout or manual rollback does not reconcile it. If the marker and
+running image set differ, stop before `make prod-rollback` or another automatic
+deploy: record the live service/image mapping, confirm a complete healthy image
+set that can serve as the rollback target, and reconcile the marker only through
+an explicitly approved release operation.
+
 ### The clean-tree guard, and why it exists
 
 `/home/ubuntu/BlissWork/Bliss-Work` is simultaneously your working copy **and**
@@ -295,10 +329,11 @@ TB_UPDATE_MANIFEST_MIRROR_URL=https://raw.githubusercontent.com/AE-4pvt/blisswor
 ### Microsoft Store builds are not covered
 
 `updater.ts` early-returns on `process.windowsStore`: the Store manages those
-updates and electron-updater cannot self-install an MSIX. Store releases stay
-tag-driven (`store-v*` → `store-release.yml`) because submissions go through
-certification. **Store users will lag direct-download users**, by however long
-review takes.
+updates and electron-updater cannot self-install an MSIX. The manually triggered
+`.github/workflows/build-msix.yml` workflow builds an MSIX-compatible AppX
+package artifact only; it does not submit or publish it. Upload the artifact to
+Partner Center for certification. **Store users may lag direct-download users**
+by however long review takes.
 
 ## Repository secrets
 
@@ -312,8 +347,6 @@ review takes.
 | `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID`, `ES_TOTP_SECRET` | release | No | Windows installer ships **unsigned** (SmartScreen warnings) |
 | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | release | No | macOS build ships unsigned |
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | release | No | macOS build is not notarized |
-| `STORE_IDENTITY_NAME`, `STORE_PUBLISHER_ID` | store-release | No | Store workflow hard-fails |
-| `AZURE_STORE_TENANT_ID`, `AZURE_STORE_CLIENT_ID`, `AZURE_STORE_CLIENT_SECRET`, `STORE_APP_ID` | store-release | No | `.appx` is built but not submitted |
 
 The pipeline is safe to merge before any of these exist — every stage that needs a
 secret is gated on its presence.

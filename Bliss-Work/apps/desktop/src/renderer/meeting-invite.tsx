@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CUSTOM_THEME_CLASS, customThemeStyle, isCustomThemeActive, isThemeId, readStoredCustomTheme, Logo, themeClasses, defaultThemeFor, ALL_THEME_CLASSES } from "@taskboard/ui";
+import { applyTheme, isCustomThemeActive, isThemeId, readStoredCustomTheme, Logo, defaultThemeFor } from "@taskboard/ui";
 import { Phone, Video, X } from "lucide-react";
+import { followStoredLocale, useTranslation } from "@taskboard/app/i18n/windowLocale";
 import "@taskboard/ui/styles.css";
 import "./index.css";
 
@@ -9,6 +10,17 @@ interface Invite {
   callId: string;
   title: string;
   organizer: string;
+  /** An ad-hoc call (not a Meeting) — only the OS-level window title reacts
+   *  to this; `title` itself already carries the right body wording either
+   *  way (see IncomingMeetingNotice's own `heading`). */
+  adhoc: boolean;
+  /** The call's own actual type, present only when `adhoc` is true — Accept
+   *  joins with this rather than offering a device choice. */
+  media?: "video" | "voice";
+  /** True once a real call.ring has fired for this invite — see
+   *  PlatformConfig.showMeetingInvitePopup's own doc comment. Offers a real
+   *  Decline for a MEETING/CHANNEL invite too, not just ad-hoc. */
+  ringing?: boolean;
 }
 
 declare global {
@@ -17,9 +29,12 @@ declare global {
       callId: string;
       title: string;
       organizer: string;
+      adhoc: boolean;
+      media?: "video" | "voice";
+      ringing: boolean;
       onUpdate: (cb: (invite: Invite) => void) => () => void;
       ready: () => void;
-      act: (action: "video" | "voice" | "leave") => void;
+      act: (action: "video" | "voice" | "leave" | "decline") => void;
     };
   }
 }
@@ -33,19 +48,12 @@ function useSyncedTheme(): void {
   useEffect(() => {
     const apply = () => {
       const stored = localStorage.getItem("tb-theme");
-      const classes = themeClasses(stored && isThemeId(stored) ? stored : defaultThemeFor(false));
-      const root = document.documentElement;
-      root.classList.remove(...ALL_THEME_CLASSES);
-      root.classList.add(...classes);
-      root.classList.remove(CUSTOM_THEME_CLASS);
-      for (const property of ["--color-accent", "--color-accent-strong", "--color-accent-fg", "--color-accent-soft", "--color-brand-from", "--color-brand-mid", "--color-brand-to", "--color-brand-gradient"]) {
-        root.style.removeProperty(property);
-      }
       const custom = readStoredCustomTheme();
-      if (custom && isCustomThemeActive()) {
-        root.classList.add(CUSTOM_THEME_CLASS);
-        for (const [property, value] of Object.entries(customThemeStyle(custom))) root.style.setProperty(property, value);
-      }
+      applyTheme(
+        document.documentElement,
+        stored && isThemeId(stored) ? stored : defaultThemeFor(false),
+        custom && isCustomThemeActive() ? custom : null,
+      );
     };
     apply();
     window.addEventListener("storage", apply);
@@ -55,12 +63,24 @@ function useSyncedTheme(): void {
 
 function MeetingInviteApp() {
   useSyncedTheme();
+  const { t } = useTranslation("stickies");
   const bridge = window.meetingInvite;
   const [invite, setInvite] = useState<Invite>({
     callId: bridge.callId,
     title: bridge.title,
     organizer: bridge.organizer,
+    adhoc: bridge.adhoc,
+    media: bridge.media,
+    ringing: bridge.ringing,
   });
+  // The window's OWN OS-level title (taskbar/alt-tab), distinct from the body
+  // text above — "Meeting invite" was always wrong for an ad-hoc call, which
+  // is never a Meeting. Depends on invite.adhoc, not just `t`: the SAME window
+  // is reused and refreshed in place for a later update to the same callId
+  // (see MeetingInviteManager's "update" branch), never recreated.
+  useEffect(() => {
+    document.title = t(invite.adhoc ? "window.titles.call" : "window.titles.invite");
+  }, [t, invite.adhoc]);
 
   useEffect(() => {
     const off = bridge.onUpdate(setInvite);
@@ -75,30 +95,66 @@ function MeetingInviteApp() {
   return (
     <div className="app-drag flex h-full flex-col items-center justify-center gap-3 bg-surface p-4 text-center">
       <Logo size={30} />
-      <div className="line-clamp-2 text-sm font-semibold text-fg">{invite.title || "Meeting"}</div>
-      {invite.organizer && <div className="text-xs text-muted">Hosted by {invite.organizer}</div>}
+      <div className="line-clamp-2 text-sm font-semibold text-fg">{invite.title || t("window.invite.meetingFallback")}</div>
+      {invite.organizer && <div className="text-xs text-muted">{t("window.invite.hostedBy", { name: invite.organizer })}</div>}
       <div className="app-no-drag mt-1 flex items-center justify-center gap-5">
-        <InviteAction
-          icon={<Video size={18} />}
-          label="Video"
-          title="Join with camera on"
-          tone="accent"
-          onClick={() => bridge.act("video")}
-        />
-        <InviteAction
-          icon={<Phone size={18} />}
-          label="Voice"
-          title="Join with voice only"
-          tone="accent"
-          onClick={() => bridge.act("voice")}
-        />
-        <InviteAction
-          icon={<X size={18} />}
-          label="Leave"
-          title="Dismiss"
-          tone="danger"
-          onClick={() => bridge.act("leave")}
-        />
+        {invite.adhoc ? (
+          // A call rings with exactly two choices — accept it as placed, or
+          // reject it. No device picker: invite.media (the call's own
+          // actual type) decides what gets joined.
+          <>
+            <InviteAction
+              icon={<Phone size={18} />}
+              label={t("window.invite.accept")}
+              title={t("window.invite.accept")}
+              tone="accent"
+              onClick={() => bridge.act(invite.media === "voice" ? "voice" : "video")}
+            />
+            <InviteAction
+              icon={<X size={18} />}
+              label={t("window.invite.decline")}
+              title={t("window.invite.decline")}
+              tone="danger"
+              onClick={() => bridge.act("decline")}
+            />
+          </>
+        ) : (
+          <>
+            <InviteAction
+              icon={<Video size={18} />}
+              label={t("window.invite.video")}
+              title={t("window.invite.videoTitle")}
+              tone="accent"
+              onClick={() => bridge.act("video")}
+            />
+            <InviteAction
+              icon={<Phone size={18} />}
+              label={t("window.invite.voice")}
+              title={t("window.invite.voiceTitle")}
+              tone="accent"
+              onClick={() => bridge.act("voice")}
+            />
+            {invite.ringing ? (
+              // A real invitation is open on the server — Decline tells it
+              // "no" rather than merely closing this window.
+              <InviteAction
+                icon={<X size={18} />}
+                label={t("window.invite.decline")}
+                title={t("window.invite.decline")}
+                tone="danger"
+                onClick={() => bridge.act("decline")}
+              />
+            ) : (
+              <InviteAction
+                icon={<X size={18} />}
+                label={t("window.invite.leave")}
+                title={t("window.invite.dismiss")}
+                tone="danger"
+                onClick={() => bridge.act("leave")}
+              />
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -130,6 +186,8 @@ function InviteAction({
     </button>
   );
 }
+
+void followStoredLocale();
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

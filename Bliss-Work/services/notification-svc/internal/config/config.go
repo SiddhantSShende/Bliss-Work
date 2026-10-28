@@ -22,6 +22,13 @@ type Config struct {
 	// from a mounted file, for deployments that prefer a secret mount to an env var.
 	FCMServiceAccount     string
 	FCMServiceAccountFile string
+	// AuthInternalBase / AuthInternalToken: auth-svc's internal base URL and
+	// shared X-Internal-Token secret, used to resolve an org's admins for
+	// billing notifications (see internal/orgadmins and internal/consumer/
+	// billing.go). Same env var names as email-worker and telemetry-svc,
+	// which already call auth-svc's internal endpoints this same way.
+	AuthInternalBase  string
+	AuthInternalToken string
 }
 
 // Load reads configuration from environment variables, applying sensible
@@ -39,6 +46,12 @@ func Load() (*Config, error) {
 
 		FCMServiceAccount:     os.Getenv("FCM_SERVICE_ACCOUNT_JSON"),
 		FCMServiceAccountFile: os.Getenv("FCM_SERVICE_ACCOUNT_FILE"),
+		// Optional: unset means the admins lookup is never attempted (see
+		// orgadmins wiring in main.go) rather than the service failing to
+		// start — mirrors billing_internal_base's own optional posture in
+		// auth-svc's app/config.py.
+		AuthInternalBase:  getEnv("AUTH_INTERNAL_BASE", "http://auth-svc:8001"),
+		AuthInternalToken: os.Getenv("AUTH_INTERNAL_TOKEN"),
 	}
 
 	brokers := getEnv("KAFKA_BROKERS", "kafka:9092")

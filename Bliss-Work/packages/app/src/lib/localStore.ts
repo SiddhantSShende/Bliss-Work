@@ -1,8 +1,8 @@
 /**
  * A reactive, localStorage-backed singleton store.
  *
- * Factors out the boilerplate behind taskPinPrefs.ts, mailPrefs.ts and
- * conversationPrefs.ts, which each independently reimplemented the same
+ * Factors out the boilerplate behind mailPrefs.ts and conversationPrefs.ts,
+ * which each independently reimplemented the same
  * load/save/subscribe/snapshot useSyncExternalStore singleton — one JSON blob
  * in localStorage, reactive across the whole app in one tick, degrading to
  * "lives only in this tab" when storage is unavailable (private mode, a

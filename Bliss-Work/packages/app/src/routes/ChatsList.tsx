@@ -1,22 +1,25 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
-import { Bell, BellOff, MessageSquarePlus, MoreVertical, Pin, Plus, Search, Trash2 } from "lucide-react";
+import { Bell, BellOff, MessageSquarePlus, MoreVertical, Phone, Pin, Plus, Search, StickyNote, Trash2 } from "lucide-react";
 import { Avatar, EmptyState } from "@taskboard/ui";
 import type { ConversationDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { displayNameOf, useUserLabels } from "../lib/userLabel";
 import { ListHeader, rowClass, relTime } from "../features/ListPane";
+import { GroupCallDialog } from "../features/GroupCallDialog";
 import { NewChatDialog } from "../features/NewChatDialog";
 import { usePresence } from "../lib/usePresence";
 import { toggleConversationPref, useConversationPrefs } from "../lib/conversationPrefs";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
 import { useSelectedChat } from "../lib/selectedChat";
-import { listPreview, withSenderLabel } from "../lib/chatEnvelope";
+import { useOpenSelfChat } from "../lib/useSelfChat";
+import { listPreview, readablePrefix, withSenderLabel } from "../lib/chatEnvelope";
 import { ConfirmDialog } from "../features/ConfirmDialog";
 import { useSession } from "../store/session";
+import { AnchoredPopover } from "../features/AnchoredPopover";
 
 function ChatListMenu({
   muted,
@@ -34,7 +37,8 @@ function ChatListMenu({
   const { t } = useTranslation("chatList");
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
-  const wrap = usePopupDismiss<HTMLDivElement>(open, close);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
   const pick = (run: () => void) => (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -64,10 +68,13 @@ function ChatListMenu({
         // chat list itself — unclickable until you had spent a click closing
         // it. usePopupDismiss closes on an outside click without a layer in the
         // way, and closes any other popup that was open.
-        <div
+        <AnchoredPopover
+          anchor={wrap}
+          panelRef={panelRef}
+          gap={6}
           role="menu"
           aria-label={t("chatsList.menu.optionsLabel")}
-          className="absolute right-0 z-[1000] mt-1.5 w-52 rounded-xl border border-border bg-surface p-1 shadow-card"
+          className="w-52 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-card"
         >
           <ChatListMenuItem icon={<Pin size={15} />} label={pinned ? t("chatsList.menu.unpin") : t("chatsList.menu.pin")} onClick={pick(onTogglePin)} />
           <ChatListMenuItem
@@ -81,7 +88,7 @@ function ChatListMenu({
             label={muted ? t("common.unmuteNotifications") : t("common.muteNotifications")}
             onClick={pick(onToggleMute)}
           />
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   );
@@ -120,20 +127,31 @@ export function ChatsList() {
   const me = useSession((s) => s.user)!;
   const { selectedId, openChat, closeChat } = useSelectedChat();
   const [newOpen, setNewOpen] = useState(false);
+  const [groupCallOpen, setGroupCallOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "unread" | "mentions">("all");
   const [deleteTarget, setDeleteTarget] = useState<ConversationDTO | null>(null);
   const { data: conversations = [] } = useQuery({ queryKey: qk.conversations, queryFn: () => api.conversations() });
+  // Notes to Self is a real `conversations` row (peerId === the caller) once
+  // opened, but it gets its OWN pinned row below rather than appearing twice
+  // — see that row's own comment. Everything that lists or sums ordinary
+  // chats below reads `otherConversations`, never the raw `conversations`.
+  const selfConversation = conversations.find((c: ConversationDTO) => c.peerId === me.id);
+  const otherConversations = useMemo(
+    () => conversations.filter((c: ConversationDTO) => c.peerId !== me.id),
+    [conversations, me.id],
+  );
+  const selfChat = useOpenSelfChat();
   // Mute and "add shortcut", set from a chat's own overflow menu, are read back
   // here — this list is the only place either one is observable. Both are
   // device-local; see lib/conversationPrefs.
   const prefs = useConversationPrefs();
   // Presence for the peers on screen, not for the whole organisation — see
   // lib/usePresence. This list is bounded by how many chats a person has.
-  const onlineSet = usePresence(conversations.map((c: ConversationDTO) => c.peerId));
+  const onlineSet = usePresence(otherConversations.map((c: ConversationDTO) => c.peerId));
   // Peer avatars resolved live rather than trusted from the conversation row —
   // see displayNameOf's docstring on why the embedded copy can lag a change.
-  const { avatarUrlOf } = useUserLabels(conversations.map((c: ConversationDTO) => c.peerId));
+  const { avatarUrlOf } = useUserLabels(otherConversations.map((c: ConversationDTO) => c.peerId));
 
   // Same two calls DMView's own "Clear Chat" makes from inside the
   // conversation: hide the history for this caller, then drop the
@@ -153,15 +171,17 @@ export function ChatsList() {
   // recent first). A stable partition rather than a sort, so two pinned chats
   // stay in the order the conversation list already put them in.
   const ordered = useMemo(() => {
-    const pinned = conversations.filter((c: ConversationDTO) => prefs.hasShortcut("chat", c.id));
-    if (pinned.length === 0) return conversations;
-    return [...pinned, ...conversations.filter((c: ConversationDTO) => !prefs.hasShortcut("chat", c.id))];
-  }, [conversations, prefs]);
+    const pinned = otherConversations.filter((c: ConversationDTO) => prefs.hasShortcut("chat", c.id));
+    if (pinned.length === 0) return otherConversations;
+    return [...pinned, ...otherConversations.filter((c: ConversationDTO) => !prefs.hasShortcut("chat", c.id))];
+  }, [otherConversations, prefs]);
 
   const visibleChats = useMemo(() => {
     const query = search.trim().toLowerCase();
     return ordered.filter((conversation: ConversationDTO) => {
-      const searchableText = `${displayNameOf(conversation)} ${conversation.lastMessage ?? ""}`.toLowerCase();
+      // The readable prefix, not the raw body: an attachment's body carries its
+      // envelope JSON after the prefix, which the row never shows.
+      const searchableText = `${displayNameOf(conversation)} ${readablePrefix(conversation.lastMessage ?? "")}`.toLowerCase();
       const matchesSearch = !query || searchableText.includes(query);
       const matchesFilter =
         filter === "all" ||
@@ -176,13 +196,23 @@ export function ChatsList() {
       <ListHeader
         title={t("chatsList.title")}
         action={
-          <button
-            onClick={() => setNewOpen(true)}
-            title={t("chatsList.newChat")}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from to-brand-to text-accent-fg shadow-soft transition hover:brightness-105"
-          >
-            <Plus size={16} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setGroupCallOpen(true)}
+              title={t("chatsList.groupCall")}
+              aria-label={t("chatsList.groupCall")}
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-surface-2 text-fg transition hover:bg-surface-2/70"
+            >
+              <Phone size={15} />
+            </button>
+            <button
+              onClick={() => setNewOpen(true)}
+              title={t("chatsList.newChat")}
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-soft transition hover:brightness-105"
+            >
+              <Plus size={16} />
+            </button>
+          </div>
         }
       />
       <div className="space-y-2 border-b border-border/60 px-3 py-2">
@@ -206,14 +236,16 @@ export function ChatsList() {
               aria-selected={filter === value}
               onClick={() => setFilter(value)}
               className={`relative flex-1 px-2 py-1.5 text-xs font-medium capitalize transition-colors ${
-                filter === value ? "text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent" : "text-muted hover:text-fg"
+                filter === value
+                  ? "text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-gradient-to-r after:from-brand-from after:to-brand-to"
+                  : "text-muted hover:text-fg"
               }`}
             >
               {t(`chatsList.filters.${value}`)}
               {value === "unread" &&
-                conversations.filter((conversation: ConversationDTO) => conversation.unread > 0).length > 0 && (
+                otherConversations.filter((conversation: ConversationDTO) => conversation.unread > 0).length > 0 && (
                   <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] text-accent-fg">
-                    {conversations.filter((conversation: ConversationDTO) => conversation.unread > 0).length}
+                    {otherConversations.filter((conversation: ConversationDTO) => conversation.unread > 0).length}
                   </span>
                 )}
             </button>
@@ -221,7 +253,37 @@ export function ChatsList() {
         </div>
       </div>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-auto p-2">
-        {conversations.length === 0 ? (
+        {/* Notes to Self: a permanent fixture, not a row from `conversations` —
+            it is discoverable before the caller has ever opened it (the
+            underlying row may not exist yet; see store.OpenSelfChat), so it
+            is rendered unconditionally here rather than being derived from
+            the fetched list like every other row below. Never filtered by
+            search or the unread/mentions tabs, same as any pinned fixture. */}
+        <button
+          type="button"
+          onClick={() => selfChat.open()}
+          disabled={selfChat.busy}
+          aria-current={selfConversation && selectedId === selfConversation.id ? "true" : undefined}
+          className={rowClass(!!selfConversation && selectedId === selfConversation.id) + " w-full"}
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg">
+            <StickyNote size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-medium text-fg">{t("chatsList.selfChat.title")}</span>
+              {selfConversation && (
+                <span className="shrink-0 text-[10px] text-muted">{relTime(selfConversation.lastMessageAt)}</span>
+              )}
+            </div>
+            <span className="truncate text-sm text-muted">
+              {selfConversation?.lastMessage
+                ? readablePrefix(selfConversation.lastMessage)
+                : t("chatsList.selfChat.subtitle")}
+            </span>
+          </div>
+        </button>
+        {otherConversations.length === 0 ? (
           <EmptyState icon={<MessageSquarePlus size={22} />} title={t("chatsList.empty.title")} hint={t("chatsList.empty.hint")} />
         ) : visibleChats.length === 0 ? (
           <EmptyState icon={<Search size={22} />} title={t("chatsList.emptySearch.title")} hint={t("chatsList.emptySearch.hint")} />
@@ -298,6 +360,7 @@ export function ChatsList() {
         )}
       </div>
       <NewChatDialog open={newOpen} onClose={() => setNewOpen(false)} />
+      <GroupCallDialog open={groupCallOpen} onClose={() => setGroupCallOpen(false)} />
       <ConfirmDialog
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}

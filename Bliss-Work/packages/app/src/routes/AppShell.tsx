@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
+import { NotificationClickBridge } from "../features/NotificationClickBridge";
+import { TaskChatOpenBridge } from "../features/TaskChatOpenBridge";
 import { qk, WsEventBridge } from "../lib/queryBridge";
 import { listSectionOf, railSectionOf } from "../lib/section";
 import { useSelectedChat } from "../lib/selectedChat";
@@ -25,8 +27,45 @@ import { MailFolders } from "./MailFolders";
 import { mergeNotificationFeeds } from "../lib/notificationPages";
 import { useNotificationPages } from "../lib/useCursorPagination";
 
+/** Sections whose list pane holds short navigation labels (Tasks categories,
+ *  Mail folders) rather than conversation/person rows — see the width
+ *  comment on the <aside> below. Mail and Tasks share one width so the two
+ *  panes line up exactly. */
+const NAV_LIST_SECTIONS = new Set<string>(["mail", "tasks"]);
+
+/** Sections whose rows carry an avatar, a name, a timestamp, a preview, an
+ *  unread badge and a ⋮ menu, and so need more room than a nav label — but
+ *  not as much as Members, whose rows are plain avatar + name. Chats and
+ *  Channels share one width so the two panes line up exactly. */
+const WIDE_ROW_LIST_SECTIONS = new Set<string>(["chats", "channels"]);
+
+/** Width of the secondary-navigation pane. Literal classes so Tailwind can see
+ *  them. `md` is the tablet range, `lg` from 1024px up; the main pane (flex-1)
+ *  takes the rest. Below md the pane is full width and these do not apply.
+ *  Desktop (Electron) keeps `PANE_WIDTHS.desktop`; the web app uses `web`, which
+ *  is exactly 75% of it at every breakpoint. `rows` = Members (avatar rows);
+ *  `rowsWide` = Chats/Channels; `nav` = Tasks/Mail labels. */
+const PANE_WIDTHS = {
+  desktop: {
+    mdRows: "md:w-[280px]",
+    mdRowsWide: "md:w-[296px]",
+    mdNav: "md:w-[208px]",
+    lg: "lg:w-[420px]",
+    lgRowsWide: "lg:w-[436px]",
+    lgNav: "lg:w-[300px]",
+  },
+  web: {
+    mdRows: "md:w-[210px]",
+    mdRowsWide: "md:w-[222px]",
+    mdNav: "md:w-[156px]",
+    lg: "lg:w-[315px]",
+    lgRowsWide: "lg:w-[327px]",
+    lgNav: "lg:w-[225px]",
+  },
+} as const;
+
 export function AppShell() {
-  const { api } = useRuntime();
+  const { api, config } = useRuntime();
   const loc = useLocation();
   const [notifOpen, setNotifOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -58,19 +97,22 @@ export function AppShell() {
     queryFn: () => api.notificationsUnreadCount(),
   });
   const unread = notifUnread?.unreadCount ?? 0;
+  // Server-scoped to TASK_* kinds — unlike `unread` above, a channel/DM
+  // message, meeting or call notification must never move this one.
+  const tasksUnread = notifUnread?.tasksUnreadCount ?? 0;
 
   // The bell's own list — unlike the badge count above, this genuinely only
   // needs to exist once the panel is actually opened.
-  // Two server-filtered feeds: unread (the default view) and read ("View read").
-  // Both load on open so the unread view is complete without browsing read pages,
-  // and the read count is known.
+  // Two server-filtered feeds that the panel shows together as the notification
+  // history: unread (first, what the badge counts) and read. Both load on open so
+  // neither can hide the other behind its own pages.
   const unreadPages = useNotificationPages(api, notifOpen, false);
   const readPages = useNotificationPages(api, notifOpen, true);
   const notifications = mergeNotificationFeeds(unreadPages.data, readPages.data);
 
   const railBadges: Record<string, number> = {
     mail: unreadCounts?.inboxPeers ?? 0,
-    tasks: unread,
+    tasks: tasksUnread,
     chats: unreadCounts?.conversations ?? 0,
     channels: unreadCounts?.channels ?? 0,
   };
@@ -83,6 +125,7 @@ export function AppShell() {
   // inconsistently.
   const section = listSectionOf(loc.pathname);
   const railSection = railSectionOf(loc.pathname);
+  const paneWidths = config.kind === "web" ? PANE_WIDTHS.web : PANE_WIDTHS.desktop;
 
   // On phones we only have room for ONE pane. A path with a third segment
   // (/app/members/:userId, /app/tasks/:view) is a "detail" → show the main
@@ -107,6 +150,8 @@ export function AppShell() {
     <CallProvider>
     <div className="flex flex-col overflow-hidden brand-mesh" style={{ position: "fixed", inset: 0 }}>
       <WsEventBridge />
+      <NotificationClickBridge />
+      <TaskChatOpenBridge />
       <TelemetryBridge />
       <CallUI />
       <VerifyEmailBanner />
@@ -117,12 +162,25 @@ export function AppShell() {
         <Rail section={railSection} variant="side" className="hidden md:flex" badges={railBadges} />
         {section && (
           <aside
+            // Pure navigation panes (Tasks categories, Mail folders) are short
+            // labels + a count, and share one width. Chats/Channels rows carry
+            // an avatar, a name, a timestamp, a preview, an unread badge and a
+            // ⋮ menu, so they get a wider pane, also shared between the two.
+            // Members rows are plainer (no preview/badge) and keep their own
+            // width. All md+ only; below md the pane is full width. Sizes:
+            // PANE_WIDTHS.
             className={`glass min-h-0 w-full shrink-0 flex-col overflow-hidden rounded-2xl md:my-0 ${
-              // Mail's main pane is itself two columns (list + reading pane,
-              // see MailLayout), so its first column is narrower — three panes
-              // at 24rem each leaves the thing being read nothing to be read
-              // in. Every other section fills the pane.
-              section === "mail" ? "md:w-72 lg:w-80" : "md:w-80 lg:w-96"
+              NAV_LIST_SECTIONS.has(section)
+                ? paneWidths.mdNav
+                : WIDE_ROW_LIST_SECTIONS.has(section)
+                  ? paneWidths.mdRowsWide
+                  : paneWidths.mdRows
+            } ${
+              NAV_LIST_SECTIONS.has(section)
+                ? paneWidths.lgNav
+                : WIDE_ROW_LIST_SECTIONS.has(section)
+                  ? paneWidths.lgRowsWide
+                  : paneWidths.lg
             } ${showListOnMobile ? "flex" : "hidden"} md:flex`}
           >
             {section === "mail" && <MailFolders />}
@@ -153,14 +211,21 @@ export function AppShell() {
         open={notifOpen}
         onClose={() => setNotifOpen(false)}
         notifications={notifications}
+        unreadCount={unread}
+        onRetry={() => {
+          void unreadPages.refetch();
+          void readPages.refetch();
+        }}
         unreadFeed={{
           loading: unreadPages.isPending,
+          failed: unreadPages.isError,
           hasNextPage: unreadPages.hasNextPage,
           isFetchingNextPage: unreadPages.isFetchingNextPage,
           loadMore: () => void unreadPages.fetchNextPage(),
         }}
         readFeed={{
           loading: readPages.isPending,
+          failed: readPages.isError,
           hasNextPage: readPages.hasNextPage,
           isFetchingNextPage: readPages.isFetchingNextPage,
           loadMore: () => void readPages.fetchNextPage(),

@@ -1,24 +1,28 @@
 // Package api wires the HTTP routes for messaging-svc.
+//
+// Generic response/error helpers live in api_helpers.go; conversation and
+// message handlers live in conversations.go / conversations_messages.go. This
+// file keeps the route table (Router) and server construction together since
+// splitting Router itself would risk silently reordering a chi route-precedence
+// rule some of its own comments call out (e.g. a literal segment must be
+// registered before a param one it could otherwise shadow).
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
-	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/task-board/messaging-svc/internal/auth"
 	"github.com/task-board/messaging-svc/internal/blob"
 	"github.com/task-board/messaging-svc/internal/config"
+	"github.com/task-board/messaging-svc/internal/convert"
 	"github.com/task-board/messaging-svc/internal/livekit"
 	"github.com/task-board/messaging-svc/internal/media"
 	mw "github.com/task-board/messaging-svc/internal/middleware"
@@ -71,6 +75,12 @@ type Server struct {
 	// went. Never nil either, and a zero one is the ordinary state: recording
 	// is off unless RECORDINGS_ENABLED and an egress deployment say otherwise.
 	recorder *livekit.Recorder
+
+	// The Office Document Sandbox client. Nil unless CONVERTER_URL is set, in
+	// which case the preview route answers "unavailable" and the app falls back
+	// to Download.
+	preview    *convert.Service
+	previewCfg config.PreviewConfig
 }
 
 // NewServer constructs an API server.
@@ -114,6 +124,15 @@ func (s *Server) WithRecorder(rec *livekit.Recorder) *Server {
 	if rec != nil {
 		s.recorder = rec
 	}
+	return s
+}
+
+// WithPreview turns on in-app previews of Office documents.
+//
+// A method rather than another constructor parameter, like WithRecorder: it is
+// optional, and every existing caller — the tests included — works without it.
+func (s *Server) WithPreview(svc *convert.Service, cfg config.PreviewConfig) *Server {
+	s.preview, s.previewCfg = svc, cfg
 	return s
 }
 
@@ -207,6 +226,8 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		// task-svc resolves channel members here when fanning out a channel-
 		// allocated task. Same shared-secret auth as the delivery endpoint.
 		g.Get("/internal/channels/{id}/members", s.internalChannelMembers)
+		g.Post("/internal/channels", s.internalCreateChannel)
+		g.Post("/internal/channels/{id}/members", s.internalAddChannelMembers)
 		// ws-gateway calls this once per call.invite — the actual
 		// authorization boundary for a 1:1 call ring, since the frame is
 		// forwarded independently of CreateDirectCall's (unawaited) history
@@ -222,6 +243,16 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		// the upload cap that let it exist and by what the relay agrees to ask
 		// for in the first place.
 		g.Get("/internal/mail/{mailId}/attachments/{id}", s.internalMailAttachment)
+		// Backfills external_message_id on a locally-SENT mail once
+		// integrations-svc's Graph send reveals the provider's assigned
+		// internetMessageId — see providers/microsoft.py's module docstring.
+		g.Patch("/internal/mail/{mailId}/external-ref", s.internalSetMailExternalRef)
+		// Mirrors a connected mailbox's own delete into this one owner's
+		// BlissWork mail row — never any other recipient's.
+		g.Post("/internal/mail/{mailId}/hide-for-owner", s.internalHideMailForOwner)
+		// Mirrors a connected mailbox's own read/unread state into this one
+		// owner's BlissWork mail row — the read-state twin of the route above.
+		g.Post("/internal/mail/{mailId}/read-for-owner", s.internalMarkMailReadForOwner)
 		// DEK rotation for messagingdb's org_keys. Ops / incident-response only;
 		// mirrors auth-svc's POST /internal/keys/rotate/{org_id} — rotate every
 		// service's copy to fully rotate an org.
@@ -242,6 +273,8 @@ func (s *Server) Router(webOrigin string) http.Handler {
 	r.Group(func(g chi.Router) {
 		g.Use(s.limiter.PerIPMiddleware)
 		g.Get("/media/{id}", s.downloadMedia)
+		// The converted preview of an Office document, on the same signed link.
+		g.Get("/media/{id}/preview", s.previewMedia)
 		// A call recording, on the same terms and for the same reason: a
 		// <video src> cannot carry an Authorization header.
 		g.Get("/recordings/{id}", s.downloadRecording)
@@ -299,6 +332,16 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			// navigate to an empty thread instead of sending a fake greeting.
 			r.Post("/conversations", s.openConversation)
 			r.Get("/conversations", s.listConversations)
+			// Notes to Self. A static "self" segment alongside the "{id}" group
+			// below — chi resolves the literal route first, same pattern as any
+			// REST API's "/users/me" next to "/users/{id}". Open-or-create (same
+			// idempotent shape as /conversations above); sending into it goes
+			// through the ordinary /conversations/{id}/reply below once the id
+			// is known — see store.OpenSelfChat for why no new send path is
+			// needed. share-task is the one thing that IS new: the only way to
+			// tag an arbitrary message with a taskId outside a task discussion.
+			r.Post("/conversations/self", s.openSelfChat)
+			r.Post("/conversations/self/share-task", s.shareTaskToSelfChat)
 			// Sidebar badge counts — the lightweight alternative to fetching
 			// the full conversations/channels/inbox-peers lists just to sum
 			// their unread fields. See docs/API-LAZY-LOADING-AUDIT.md D1/S3.
@@ -314,6 +357,15 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			// whole batch. Not in the idempotency-key group below — see
 			// deleteMessages's own doc comment for why.
 			r.Post("/conversations/{id}/messages/delete", s.deleteMessages)
+
+			// ── Task-linked chat ("Chat" on a task card/sticky widget) ────
+			// Open-or-create with no message (same reasoning as
+			// /conversations above), a bulk unread lookup for a whole task
+			// list, and sending through the entry point. See
+			// internal/store/task_discussions.go.
+			r.Post("/tasks/{taskId}/discussion", s.openTaskDiscussion)
+			r.Get("/tasks/discussions", s.bulkTaskDiscussions)
+			r.Post("/tasks/{taskId}/discussion/messages", s.sendTaskDiscussionMessage)
 
 			// Reactions. Same URL under two verbs, so a double-tap is
 			// idempotent at the HTTP layer and not only in SQL.
@@ -363,6 +415,10 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			// its status. Registered BEFORE /calls/{id} for the same reason
 			// as on-call and history.
 			r.Get("/calls/range", s.listMyCallsInRange)
+			// Reconnect catch-up for a ring that started, or is still open,
+			// while this caller was offline. Registered BEFORE /calls/{id}
+			// for the same reason as on-call, history and range.
+			r.Get("/calls/ringing", s.listMyRingingCalls)
 			r.Get("/calls", s.listMyCalls)
 			r.Get("/calls/{id}", s.getCall)
 			r.Post("/calls/{id}/participants", s.addCallParticipant)
@@ -386,6 +442,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			r.Post("/calls/{id}/share", s.startScreenShare)
 			r.Post("/calls/{id}/share/stop", s.stopScreenShare)
 			r.Post("/calls/{id}/leave", s.leaveCall)
+			r.Post("/calls/{id}/decline", s.declineCall)
 			r.Post("/calls/{id}/end", s.endCall)
 			// The recording of a finished call, if it has one and this caller
 			// may see it. Answers a short-lived signed link rather than the
@@ -456,6 +513,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			r.Post("/channels", s.createChannel)
 			r.Get("/channels", s.listChannels)
 			r.Get("/channels/open", s.listOpenChannels)
+			r.Get("/channels/mine", s.listMyChannelsPage)
 			r.Patch("/channels/{id}", s.renameChannel)
 			r.Delete("/channels/{id}", s.deleteChannel)
 			r.Get("/channels/{id}/messages", s.listChannelMessages)
@@ -554,441 +612,4 @@ func (s *Server) Router(webOrigin string) http.Handler {
 	})
 
 	return r
-}
-
-// ── helpers ───────────────────────────────────────────────────────────────────
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-// writeErr emits the canonical error envelope. Status is the HTTP code; the
-// ErrorCode is derived from the status by default.
-func writeErr(w http.ResponseWriter, code int, msg string) {
-	writeErrR(w, nil, code, msg)
-}
-
-// writeErrR is the request-aware variant — it picks up the X-Request-Id stamped
-// by the RequestID middleware so the body carries `requestId`.
-func writeErrR(w http.ResponseWriter, r *http.Request, code int, msg string) {
-	if r != nil {
-		writeAPIError(w, r, code, httpStatusToCode(code), msg)
-		return
-	}
-	// Fallback when handler didn't pass r (rare). We can still recover the
-	// request-id from the response header — RequestID middleware set it as
-	// soon as the request entered the stack.
-	rid := w.Header().Get(mw.HeaderRequestID)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(apiErrorBody{
-		Error: apiErrorPayload{Code: httpStatusToCode(code), Message: msg, RequestID: rid},
-	})
-}
-
-func (s *Server) mapErr(w http.ResponseWriter, err error) {
-	s.mapErrR(w, nil, err)
-}
-
-func (s *Server) mapErrR(w http.ResponseWriter, r *http.Request, err error) {
-	status, code, msg := mapStoreError(err)
-	rid := mw.RequestIDFromContext(reqCtx(r))
-	if rid == "" {
-		// r was nil or context didn't carry one; fall back to the response
-		// header which the middleware already populated.
-		rid = w.Header().Get(mw.HeaderRequestID)
-	}
-	if status >= 500 {
-		s.log.Error("request failed", "err", err, "request_id", rid)
-	}
-	if r != nil {
-		writeAPIError(w, r, status, code, msg)
-		return
-	}
-	// Fallback path; status/code/msg are still canonical, and we recovered rid.
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(apiErrorBody{Error: apiErrorPayload{Code: code, Message: msg, RequestID: rid}})
-}
-
-// reqCtx returns r.Context() or context.Background() to keep the logger happy.
-func reqCtx(r *http.Request) context.Context {
-	if r == nil {
-		return context.Background()
-	}
-	return r.Context()
-}
-
-// recoverer is a request-aware panic recoverer that emits the canonical error
-// envelope and logs with the request id. Replaces chi.middleware.Recoverer so
-// panics don't escape as bare 500s.
-func (s *Server) recoverer(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if rec := recover(); rec != nil {
-				s.log.Error("panic", "err", rec, "request_id", mw.RequestIDFromContext(r.Context()), "path", r.URL.Path)
-				writeAPIError(w, r, http.StatusInternalServerError, CodeInternalError, "internal error")
-			}
-		}()
-		next.ServeHTTP(w, r)
-	})
-}
-
-// readyz is the readiness probe. It pings Postgres with a short timeout and
-// returns 200 "ready" when the pool is reachable, or the canonical 503 envelope
-// when it isn't — so orchestrators stop routing traffic to an unhealthy replica.
-func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	if err := s.store.Pool().Ping(ctx); err != nil {
-		s.log.Warn("readyz: database not ready", "err", err, "request_id", mw.RequestIDFromContext(r.Context()))
-		writeAPIError(w, r, http.StatusServiceUnavailable, CodeServiceUnavailable, "database not ready")
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("ready"))
-}
-
-func validUUID(s string) bool {
-	_, err := uuid.Parse(s)
-	return err == nil
-}
-
-// MaxMessageBodyBytes bounds a single chat message.
-//
-// ── Why a message needs a size at all ────────────────────────────────────────
-// This used to be unbounded: every send site checked `body == ""` and nothing
-// else, so the only ceiling was smallBody (1 MiB) on the whole request. A body
-// is not just stored — it is copied into an outbox row, published as a Kafka
-// message, and then written into the replay ZSET of EVERY recipient. So one
-// number decided the size of four different things, and it was a megabyte.
-//
-// Three failures came out of that, and they are all the same root cause:
-//
-//   - Kafka rejects a message over ~1 MiB. The producer fails the whole write
-//     BEFORE sending anything, the outbox marks nothing published, and the next
-//     tick re-claims the same head-of-queue row — forever. One message could
-//     permanently stop every event in the platform. (The poller now quarantines
-//     such a row rather than retrying it, but not producing one is the fix.)
-//   - The replay outbox stores the full event per recipient against a Redis
-//     with `noeviction`, so a large body times a large channel could fill the
-//     instance — taking presence, the node registry and the shared rate-limit
-//     buckets down with it.
-//   - Every copy is durable: the outbox row, the Kafka log and 7 days of Redis.
-//
-// ── Why 8 KiB ────────────────────────────────────────────────────────────────
-// Sized from what a chat message IS, not from what a request can carry. Slack
-// caps a message at 4,000 characters; 8 KiB is comfortably above that even for
-// multi-byte scripts, and it makes the worst case arithmetic knowable: a
-// 10,000-member channel message costs ~90 MB of Redis rather than ~10 GB, and
-// no single event can approach the broker limit.
-//
-// Counted in BYTES, not runes, because bytes are what Kafka, Postgres and Redis
-// actually pay for — a rune limit would let a message of astral-plane
-// characters cost four times its stated size.
-//
-// Attachments are the answer for anything larger, and they already exist: they
-// stream to object storage and travel as a reference rather than as an event
-// payload.
-const MaxMessageBodyBytes = 8 << 10
-
-// validMessageBody reports whether a body is present and within the cap.
-// Every send path must use this — see maxbody_test.go, which enumerates the
-// routes and fails when a new one forgets.
-func validMessageBody(s string) bool {
-	return s != "" && len(s) <= MaxMessageBodyBytes
-}
-
-// errBodyTooLong is the shared 400 for an over-cap body. One message, so the
-// client can show the same thing wherever the send came from.
-const errBodyTooLong = "message body exceeds 8192 bytes"
-
-// ── handlers ──────────────────────────────────────────────────────────────────
-
-type sendReq struct {
-	RecipientID string `json:"recipientId"`
-	Body        string `json:"body"`
-	ClientMsgID string `json:"clientMsgId"`
-	// Optional system kind (e.g. "call_missed"); absent means an ordinary
-	// message. Whitelisted below — clients cannot invent kinds.
-	Kind string `json:"kind"`
-	// Which surface is sending: "chat" (default) or "mail". Only the Compose
-	// dialog sends "mail", and only mail threads reach the Inbox.
-	Origin string `json:"origin"`
-	// Message being quoted, if any.
-	ReplyToID string `json:"replyToId"`
-	// Required when Kind is "attachment_opened"/"attachment_downloaded" — the
-	// attachment the activity is about. The store re-resolves its real
-	// filename and re-checks the caller may read it; Body is ignored for
-	// these kinds (see store.attachmentForActivity).
-	AttachmentID string `json:"attachmentId"`
-}
-
-type openConversationReq struct {
-	PeerID string `json:"peerId"`
-}
-
-// openConversation opens the 1:1 conversation with `peerId` WITHOUT sending
-// anything, so "message this person" can navigate straight to an empty thread.
-// See store.OpenConversation for why the app previously had to send a greeting.
-func (s *Server) openConversation(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	var req openConversationReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid body")
-		return
-	}
-	if !validUUID(req.PeerID) {
-		writeErr(w, http.StatusBadRequest, "peerId required")
-		return
-	}
-	if req.PeerID == claims.UserID {
-		writeErr(w, http.StatusBadRequest, "cannot open a conversation with yourself")
-		return
-	}
-	convID, err := s.store.OpenConversation(r.Context(), claims.OrgID, claims.UserID, req.PeerID)
-	if err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	// 200, not 201: the conversation may well have already existed, and the
-	// caller cannot tell the difference (nor should it care).
-	writeJSON(w, http.StatusOK, map[string]string{"conversationId": convID})
-}
-
-func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	var req sendReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid body")
-		return
-	}
-	if !validUUID(req.RecipientID) || req.Body == "" || !validUUID(req.ClientMsgID) {
-		writeErr(w, http.StatusBadRequest, "recipientId, body, clientMsgId required")
-		return
-	}
-	if !validMessageBody(req.Body) {
-		writeErr(w, http.StatusBadRequest, errBodyTooLong)
-		return
-	}
-	if req.Kind != "" && !store.ValidMessageKind(req.Kind) {
-		writeErr(w, http.StatusBadRequest, "unknown message kind")
-		return
-	}
-	// Whitelisted, like Kind: the origin decides whether this thread appears in
-	// the Inbox, so a client must not be able to invent a third value.
-	if req.Origin != "" && !store.ValidThreadOrigin(req.Origin) {
-		writeErr(w, http.StatusBadRequest, "unknown origin")
-		return
-	}
-	if req.ReplyToID != "" && !validUUID(req.ReplyToID) {
-		writeErr(w, http.StatusBadRequest, "invalid replyToId")
-		return
-	}
-	isAttachmentActivity := req.Kind == store.MessageKindAttachmentOpened || req.Kind == store.MessageKindAttachmentDownloaded
-	if isAttachmentActivity && !validUUID(req.AttachmentID) {
-		writeErr(w, http.StatusBadRequest, "attachmentId required")
-		return
-	}
-	res, err := s.store.SendMessage(r.Context(), claims.OrgID, claims.UserID, req.RecipientID, req.Body, req.ClientMsgID,
-		store.SendOptions{Kind: req.Kind, Origin: req.Origin, ReplyToID: req.ReplyToID, AttachmentID: req.AttachmentID})
-	if err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, res)
-}
-
-type replyReq struct {
-	Body        string `json:"body"`
-	ClientMsgID string `json:"clientMsgId"`
-	// Message being quoted, if any. A reply always inherits its thread's origin,
-	// so there is nothing to declare here.
-	ReplyToID string `json:"replyToId"`
-	// Optional system kind (e.g. "attachment_opened"); absent means an
-	// ordinary reply. Whitelisted below, same as sendReq's Kind.
-	Kind string `json:"kind"`
-	// Required when Kind is "attachment_opened"/"attachment_downloaded" — see
-	// sendReq's AttachmentID doc comment; Body is still required but ignored,
-	// same as there, so every existing client keeps sending one.
-	AttachmentID string `json:"attachmentId"`
-}
-
-func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	convID := chi.URLParam(r, "id")
-	if !validUUID(convID) {
-		writeErr(w, http.StatusBadRequest, "invalid conversation id")
-		return
-	}
-	var req replyReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid body")
-		return
-	}
-	if req.Body == "" || !validUUID(req.ClientMsgID) {
-		writeErr(w, http.StatusBadRequest, "body, clientMsgId required")
-		return
-	}
-	if !validMessageBody(req.Body) {
-		writeErr(w, http.StatusBadRequest, errBodyTooLong)
-		return
-	}
-	if req.Kind != "" && !store.ValidMessageKind(req.Kind) {
-		writeErr(w, http.StatusBadRequest, "unknown message kind")
-		return
-	}
-	if req.ReplyToID != "" && !validUUID(req.ReplyToID) {
-		writeErr(w, http.StatusBadRequest, "invalid replyToId")
-		return
-	}
-	isAttachmentActivity := req.Kind == store.MessageKindAttachmentOpened || req.Kind == store.MessageKindAttachmentDownloaded
-	if isAttachmentActivity && !validUUID(req.AttachmentID) {
-		writeErr(w, http.StatusBadRequest, "attachmentId required")
-		return
-	}
-	var res *store.SendResult
-	var err error
-	if isAttachmentActivity {
-		// See store.ReplyAttachmentActivity: appends to the conversation's
-		// existing thread instead of Reply's plain path, which would be fine
-		// for an ordinary message but mints a fresh thread every call here.
-		res, err = s.store.ReplyAttachmentActivity(r.Context(), claims.OrgID, claims.UserID, convID, req.Kind, req.AttachmentID, req.ClientMsgID)
-	} else {
-		res, err = s.store.Reply(r.Context(), claims.OrgID, claims.UserID, convID, req.Body, req.ClientMsgID, req.ReplyToID)
-	}
-	if err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, res)
-}
-
-func (s *Server) ignore(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	convID := chi.URLParam(r, "id")
-	if !validUUID(convID) {
-		writeErr(w, http.StatusBadRequest, "invalid conversation id")
-		return
-	}
-	if err := s.store.Ignore(r.Context(), claims.OrgID, claims.UserID, convID); err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) clearConversation(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	convID := chi.URLParam(r, "id")
-	if !validUUID(convID) {
-		writeErr(w, http.StatusBadRequest, "invalid conversation id")
-		return
-	}
-	if err := s.store.ClearConversation(r.Context(), claims.OrgID, claims.UserID, convID); err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	convs, err := s.store.ListConversations(r.Context(), claims.OrgID, claims.UserID)
-	if err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, convs)
-}
-
-// unreadCounts serves GET /api/v1/unread-counts — the sidebar badge totals
-// (conversations/channels/inbox-peers) in one round trip, without the
-// caller having to fetch and sum the full lists.
-func (s *Server) unreadCounts(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	counts, err := s.store.UnreadCounts(r.Context(), claims.OrgID, claims.UserID)
-	if err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, counts)
-}
-
-// listMessages serves GET /api/v1/conversations/{id}/messages?beforeSeq=&limit=.
-//
-// Returns one page ascending by seq. Omitting beforeSeq gives the newest page;
-// pass the lowest seq you hold to walk backwards through history. A short page
-// (fewer rows than limit) means you have reached the beginning.
-func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	convID := chi.URLParam(r, "id")
-	if !validUUID(convID) {
-		writeErr(w, http.StatusBadRequest, "invalid conversation id")
-		return
-	}
-	beforeSeq, limit := pageParams(r, DefaultMessagePageSize, MaxMessagePageSize)
-	msgs, err := s.store.ListMessages(r.Context(), claims.OrgID, claims.UserID, convID, beforeSeq, limit)
-	if err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, msgs)
-}
-
-type readReq struct {
-	UpToSeq int64 `json:"upToSeq"`
-}
-
-func (s *Server) markRead(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	convID := chi.URLParam(r, "id")
-	if !validUUID(convID) {
-		writeErr(w, http.StatusBadRequest, "invalid conversation id")
-		return
-	}
-	var req readReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid body")
-		return
-	}
-	if req.UpToSeq < 0 {
-		writeErr(w, http.StatusBadRequest, "upToSeq must be >= 0")
-		return
-	}
-	if err := s.store.MarkRead(r.Context(), claims.OrgID, claims.UserID, convID, req.UpToSeq); err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) block(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	peerID := chi.URLParam(r, "id")
-	if !validUUID(peerID) {
-		writeErr(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
-	if err := s.store.Block(r.Context(), claims.OrgID, claims.UserID, peerID); err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) unblock(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.FromContext(r.Context())
-	peerID := chi.URLParam(r, "id")
-	if !validUUID(peerID) {
-		writeErr(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
-	if err := s.store.Unblock(r.Context(), claims.OrgID, claims.UserID, peerID); err != nil {
-		s.mapErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

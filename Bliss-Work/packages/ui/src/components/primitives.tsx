@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useState } from "react";
 import { ChevronLeft, Loader2 } from "lucide-react";
 import { cn } from "../lib/cn";
+import { useUiStrings } from "../strings";
 
 export const Card = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
@@ -107,11 +108,12 @@ export function Avatar({
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
   const showImage = Boolean(src) && !broken;
+  const strings = useUiStrings();
   return (
     <div className={cn("relative shrink-0", className)}>
       <div
         className={cn(
-          "flex items-center justify-center rounded-full bg-gradient-to-br from-brand-from to-brand-to font-semibold text-accent-fg shadow-[0_2px_10px_-2px_var(--color-accent)] ring-2 ring-surface",
+          "flex items-center justify-center rounded-full bg-gradient-to-br from-brand-from via-brand-mid to-brand-to font-semibold text-accent-fg shadow-[0_2px_10px_-2px_var(--color-accent)] ring-2 ring-surface",
           showImage && "overflow-hidden",
           avatarSizes[size],
         )}
@@ -124,7 +126,7 @@ export function Avatar({
       </div>
       {(status ?? online) !== undefined && (
         <span
-          title={status === "busy" ? "On a call" : undefined}
+          title={status === "busy" ? strings.onCall : undefined}
           className={cn(
             "absolute -bottom-0 -right-0 rounded-full ring-2 ring-surface",
             dotSizes[size],
@@ -144,15 +146,19 @@ export function Avatar({
   );
 }
 
+/** `tone="soft"` is the accent-tinted resting state (the header's Get App and
+ *  Invite); the geometry, focus ring and tooltip behaviour are the same either way. */
 export const IconButton = forwardRef<
   HTMLButtonElement,
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }
->(({ className, active, ...props }, ref) => (
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; tone?: "plain" | "soft" }
+>(({ className, active, tone = "plain", ...props }, ref) => (
   <button
     ref={ref}
     className={cn(
       "relative inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
-      active && "bg-accent-soft text-accent",
+      tone === "soft" &&
+        "bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent hover:from-brand-from/15 hover:to-brand-to/15 hover:text-accent hover:brightness-[0.97] active:scale-95",
+      active && "bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent",
       className,
     )}
     {...props}
@@ -170,7 +176,7 @@ export function PageHeader({
   subtitle,
   action,
   onBack,
-  backLabel = "Back",
+  backLabel,
   className,
 }: {
   title: string;
@@ -187,6 +193,7 @@ export function PageHeader({
   backLabel?: string;
   className?: string;
 }) {
+  const strings = useUiStrings();
   return (
     <div
       className={cn(
@@ -199,8 +206,8 @@ export function PageHeader({
           <button
             type="button"
             onClick={onBack}
-            title={backLabel}
-            aria-label={backLabel}
+            title={backLabel ?? strings.back}
+            aria-label={backLabel ?? strings.back}
             className="-ml-2 shrink-0 rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <ChevronLeft size={20} />
@@ -235,7 +242,7 @@ export function EmptyState({
       )}
     >
       {icon && (
-        <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from to-brand-to text-accent-fg shadow-[0_10px_30px_-8px_var(--color-accent)]">
+        <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-[0_10px_30px_-8px_var(--color-accent)]">
           <div className="absolute inset-0 -z-10 rounded-2xl bg-accent/30 blur-xl" />
           {icon}
         </div>

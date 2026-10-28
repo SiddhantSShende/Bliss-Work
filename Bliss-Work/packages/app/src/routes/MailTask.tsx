@@ -8,9 +8,9 @@ import { EmptyState } from "@taskboard/ui";
 import { ListTodo } from "lucide-react";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
-import { decrementUnreadCount, refreshUnreadCount } from "../lib/unreadNotificationCount";
-import { flattenNotificationPages, markNotificationPagesRead } from "../lib/notificationPages";
+import { markTaskNotificationsRead } from "../lib/useMarkTaskNotificationsRead";
 import { StickyWidget } from "../features/StickyWidget";
+import { TaskAnalyticsPanel } from "../features/TaskAnalyticsPanel";
 
 /**
  * Main pane content for /app/mail/task/:taskId.
@@ -101,15 +101,13 @@ export function MailTask() {
     // opened and reviewed here. Opening IS reading it, for the bell — but only
     // for the bell. The floating note is a commitment, not a notification, and
     // is deliberately left alone (see above).
-    const unreadForTask = flattenNotificationPages(qc.getQueryData(qk.notifications)).filter(
-      (n) => n.taskId === taskId && !n.read,
-    );
-    if (unreadForTask.length > 0) {
-      const flipped = markNotificationPagesRead(qc, (n) => n.taskId === taskId);
-      decrementUnreadCount(qc, flipped);
-      void Promise.all(unreadForTask.map((n) => api.markNotificationRead(n.id).catch(() => {}))).then(() =>
-        refreshUnreadCount(qc),
-      );
+    //
+    // Asked of the server by task id, not worked out from the panel's cache:
+    // that cache is empty until the bell has been opened, so a task opened
+    // first left its notification lit. Skipped only when the badge is already
+    // known to be zero.
+    if (qc.getQueryData<{ unreadCount: number }>(qk.notificationsUnreadCount)?.unreadCount !== 0) {
+      void markTaskNotificationsRead(api, qc, [taskId]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
@@ -138,7 +136,7 @@ export function MailTask() {
 
   return (
     <div className="flex h-full items-start justify-center overflow-auto p-6">
-      <div className="w-full max-w-2xl">
+      <div className="w-full max-w-2xl space-y-5">
         <StickyWidget
           task={task}
           onAction={(a) => actMut.mutate(a)}
@@ -146,6 +144,12 @@ export function MailTask() {
           compact={false}
           locked={floatable}
         />
+        {/* Additive, below the card — never replaces or changes anything the
+            card itself renders. */}
+        <div className="rounded-2xl border border-border/60 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-fg">{t("analytics.task.title", { ns: "tasks" })}</h3>
+          <TaskAnalyticsPanel taskId={task.taskId} />
+        </div>
       </div>
     </div>
   );

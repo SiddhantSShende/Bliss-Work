@@ -17,9 +17,10 @@ import (
 	"github.com/task-board/ws-gateway/internal/blocklist"
 	"github.com/task-board/ws-gateway/internal/config"
 	"github.com/task-board/ws-gateway/internal/delivery"
-	"github.com/task-board/ws-gateway/internal/hydrate"
+	"github.com/task-board/ws-gateway/internal/durable"
 	"github.com/task-board/ws-gateway/internal/fanout"
 	"github.com/task-board/ws-gateway/internal/hub"
+	"github.com/task-board/ws-gateway/internal/hydrate"
 	"github.com/task-board/ws-gateway/internal/presence"
 	"github.com/task-board/ws-gateway/internal/push"
 	"github.com/task-board/ws-gateway/internal/revoke"
@@ -32,13 +33,7 @@ import (
 
 func main() {
 	cfg := config.Load()
-
-	level := slog.LevelInfo
-	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
-		level = slog.LevelInfo
-	}
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
-	slog.SetDefault(log)
+	log := setupLogging(cfg)
 
 	nodeID := uuid.NewString()
 	log.Info("ws-gateway starting", "node", nodeID, "port", cfg.Port)
@@ -125,7 +120,13 @@ func main() {
 	// bare *push.Client used to compile — the signatures matched — and then posted
 	// every cross-node delivery to "<node-id>/internal/push", so RTC signalling and
 	// presence never crossed a pod boundary. See push.Client.SendTo.
-	pushTransport := push.NewHTTPTransport(push.NewClient(cfg.WSGatewayInternalToken), st)
+	peerPushClient, err := push.NewClientFromConfig(cfg.WSGatewayInternalToken, push.CallerGatewayPeer, cfg.PushSigningKey)
+	if err != nil {
+		log.Error("push signing key misconfigured", "err", err)
+		os.Exit(1)
+	}
+	checkPushPosture(cfg, log)
+	pushTransport := push.NewHTTPTransport(peerPushClient, st)
 	var nodeFanout *push.Fanout
 	if cfg.AdvertiseAddr != "" {
 		startNodeRegistration(rootCtx, st, nodeID, cfg.AdvertiseAddr, log)
@@ -161,6 +162,7 @@ func main() {
 	//
 	// Both are safe to run at once across a fleet — delivery is idempotent and
 	// clients dedupe on eventId — so gateways can be flipped one at a time.
+	var consumerDone chan struct{} // closed when the broadcast consumer has stopped (nil in routed mode)
 	switch cfg.FanoutMode {
 	case config.FanoutRouted:
 		if cfg.AdvertiseAddr == "" {
@@ -190,7 +192,16 @@ func main() {
 			os.Exit(1)
 		}
 		consumer := fanout.New(cfg.KafkaBrokers, cfg.BroadcastGroupID, st, h, log)
-		safego.Go(log, "ws-gateway.fanout-consumer", func() { consumer.Run(rootCtx) })
+		if err := durable.AnnounceParking(log, cfg.KafkaBrokers, cfg.ParkTopic, cfg.ParkAfter); err != nil {
+			os.Exit(1)
+		}
+		if cfg.ParkTopic != "" {
+			parker := durable.NewKafkaParker(cfg.KafkaBrokers, cfg.ParkTopic)
+			defer func() { _ = parker.Close() }()
+			consumer.WithParker(parker, durable.ParkPolicy{RejectedAttempts: fanout.DefaultParkPolicy.RejectedAttempts, After: cfg.ParkAfter})
+		}
+		consumerDone = make(chan struct{})
+		safego.Go(log, "ws-gateway.fanout-consumer", func() { defer close(consumerDone); consumer.Run(rootCtx) })
 		log.Info("fan-out mode: broadcast (this pod consumes the entire event stream)",
 			"group", cfg.BroadcastGroupID)
 		if os.Getenv("WS_BROADCAST_GROUP_ID") == "" {
@@ -248,30 +259,24 @@ func main() {
 	// Live presence: online/offline transitions to org-mates. Recipients are
 	// resolved once here and pushed to the nodes holding them, rather than
 	// broadcast to every node for each of them to work out separately.
-	presenceBroadcaster := presence.New(h, st, nodeFanout, log)
+	presenceBroadcaster := presence.NewWithOptions(h, st, nodeFanout, log, presence.Options{
+		BatchWindow: cfg.PresenceBatchWindow,
+		SnapshotTTL: cfg.PresenceSnapshotTTL,
+	})
 
 	srv := server.New(server.Config{
-		WebOrigin:              cfg.WebOrigin,
-		MaxConnections:         cfg.MaxConnections,
-		MaxConnsPerUser:        cfg.MaxConnsPerUser,
-		WSGatewayInternalToken: cfg.WSGatewayInternalToken,
+		WebOrigin:                cfg.WebOrigin,
+		MaxConnections:           cfg.MaxConnections,
+		MaxConnsPerUser:          cfg.MaxConnsPerUser,
+		TokenRenewLead:           cfg.TokenRenewLead,
+		WSGatewayInternalToken:   cfg.WSGatewayInternalToken,
+		PushVerifyKeyDeliverySvc: cfg.PushVerifyKeyDeliverySvc,
+		PushVerifyKeyGatewayPeer: cfg.PushVerifyKeyGatewayPeer,
+		PushAllowLegacy:          cfg.PushAllowLegacy,
+		PresenceOfflineGrace:     cfg.PresenceOfflineGrace,
 	}, verifier, h, st, dispatcher, hydrator, signalDispatcher, presenceBroadcaster, nodeID, log, rootCtx)
 
-	// Wrap the root handler with otelhttp so every request becomes a server span
-	// and incoming W3C tracecontext is extracted. The /ws route HIJACKS the
-	// connection for the WebSocket upgrade; otelhttp's ResponseWriter wrapper can
-	// interfere with hijacking, so /ws is routed to the raw handler unwrapped —
-	// preserving the working WebSocket. When tracing is disabled (no provider
-	// installed) otelhttp uses a no-op tracer, so this stays cheap either way.
-	rootHandler := srv.Handler()
-	tracedHandler := otelhttp.NewHandler(rootHandler, "ws-gateway")
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ws" {
-			rootHandler.ServeHTTP(w, r)
-			return
-		}
-		tracedHandler.ServeHTTP(w, r)
-	})
+	handler := tracedHandler(srv)
 
 	httpServer := &http.Server{
 		Addr:              "0.0.0.0:" + cfg.Port,
@@ -289,15 +294,64 @@ func main() {
 
 	<-rootCtx.Done()
 	log.Info("shutting down", "open_conns", h.Count())
+	gracefulShutdown(srv, consumerDone, httpServer, log)
+}
 
-	// Drain active WebSockets first: close them cleanly so clients reconnect to
-	// another node, rather than letting http.Shutdown block on long-lived sockets
-	// for the full timeout and then drop them abruptly on process exit.
-	h.CloseAll()
+// gracefulShutdown drains active WebSockets first: closes them cleanly so
+// clients reconnect to another node, rather than letting http.Shutdown block
+// on long-lived sockets for the full timeout and then drop them abruptly on
+// process exit. Deferred presence.offline decisions are settled first so the
+// sockets closing below announce immediately instead of leaving ghosts
+// behind. It then lets the fan-out consumer finish its last commits and leave
+// its group — exiting under it only costs duplicates and a session-timeout
+// wait, but there is no reason to take either — before shutting down HTTP.
+func gracefulShutdown(srv *server.Server, consumerDone chan struct{}, httpServer *http.Server, log *slog.Logger) {
+	drainCtx, dc := context.WithTimeout(context.Background(), 8*time.Second)
+	srv.GracefulShutdown(drainCtx)
+	dc()
+	if consumerDone != nil {
+		select {
+		case <-consumerDone:
+		case <-time.After(5 * time.Second):
+			log.Warn("fan-out consumer did not stop within 5s")
+		}
+	}
 
 	shutdownCtx, sc := context.WithTimeout(context.Background(), 10*time.Second)
 	defer sc()
 	_ = httpServer.Shutdown(shutdownCtx)
+}
+
+// setupLogging builds the process-wide structured logger from the configured
+// level, falling back to info on an unparseable value, and installs it as
+// slog's default so packages that log via the top-level slog functions (not
+// just this one) pick it up too.
+func setupLogging(cfg config.Config) *slog.Logger {
+	level := slog.LevelInfo
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		level = slog.LevelInfo
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+	return log
+}
+
+// tracedHandler wraps the root handler with otelhttp so every request becomes
+// a server span and incoming W3C tracecontext is extracted. The /ws route
+// HIJACKS the connection for the WebSocket upgrade; otelhttp's ResponseWriter
+// wrapper can interfere with hijacking, so /ws is routed to the raw handler
+// unwrapped — preserving the working WebSocket. When tracing is disabled (no
+// provider installed) otelhttp uses a no-op tracer, so this stays cheap either way.
+func tracedHandler(srv *server.Server) http.Handler {
+	rootHandler := srv.Handler()
+	otelWrapped := otelhttp.NewHandler(rootHandler, "ws-gateway")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			rootHandler.ServeHTTP(w, r)
+			return
+		}
+		otelWrapped.ServeHTTP(w, r)
+	})
 }
 
 // startNodeRegistration advertises this pod as reachable and keeps doing so.
@@ -345,4 +399,29 @@ func startNodeRegistration(
 			}
 		}
 	}()
+}
+
+// checkPushPosture reports how /internal/push is configured and refuses to start
+// a node that has been told to take part in a fleet it cannot authenticate to.
+//
+// A single gateway has no push callers, so it runs with no keys and an endpoint
+// that rejects everything. A routed node is pushed to by delivery-svc and must
+// be able to verify it; a node that advertises an address can be pushed to by
+// peers, and its own cross-node pushes need a signing key. Missing keys are
+// fatal only where the deployment has declared it needs them, so that adopting
+// this does not take down a working single-node deployment.
+func checkPushPosture(cfg config.Config, log *slog.Logger) {
+	if cfg.PushAllowLegacy {
+		log.Warn("push: WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH is set — unsigned internal pushes are accepted for roles without a verify key; remove it once callers sign")
+	}
+	if cfg.FanoutMode == config.FanoutRouted && cfg.PushVerifyKeyDeliverySvc == "" && !cfg.PushAllowLegacy {
+		log.Error("WS_FANOUT_MODE=routed needs WS_GATEWAY_PUSH_VERIFY_KEY_DELIVERY_SVC — delivery-svc's pushes would all be rejected")
+		os.Exit(1)
+	}
+	if cfg.AdvertiseAddr != "" && cfg.PushSigningKey == "" && !cfg.PushAllowLegacy {
+		log.Error("push: WS_ADVERTISE_ADDR is set but WS_GATEWAY_PUSH_SIGNING_KEY is not — this node's cross-node pushes will be rejected by peers")
+	}
+	if cfg.PushVerifyKeyDeliverySvc == "" && cfg.PushVerifyKeyGatewayPeer == "" && !cfg.PushAllowLegacy {
+		log.Info("push: no verify keys configured — /internal/push rejects every request (correct for a single gateway)")
+	}
 }

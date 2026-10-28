@@ -33,12 +33,16 @@ const (
 	CodeNotFound           ErrorCode = "not_found"
 	CodeConflict           ErrorCode = "conflict"
 	CodeCallSessionActive  ErrorCode = "call_session_active"
+	CodeCallEnded          ErrorCode = "call_ended"
+	CodeShareActive        ErrorCode = "share_active"
 	CodeValidationError    ErrorCode = "validation_error"
 	CodeRateLimited        ErrorCode = "rate_limited"
 	CodePayloadTooLarge    ErrorCode = "payload_too_large"
 	CodeInternalError      ErrorCode = "internal_error"
 	CodeServiceUnavailable ErrorCode = "service_unavailable"
 	CodeGatewayTimeout     ErrorCode = "gateway_timeout"
+	CodeUnsupportedMedia   ErrorCode = "unsupported_media"
+	CodePreviewFailed      ErrorCode = "preview_failed"
 )
 
 type apiErrorBody struct {
@@ -120,6 +124,14 @@ func mapStoreError(err error) (int, ErrorCode, string) {
 		return http.StatusBadRequest, CodeValidationError, err.Error()
 	case errors.Is(err, store.ErrMeetingTooLarge):
 		return http.StatusBadRequest, CodeValidationError, err.Error()
+	case errors.Is(err, store.ErrBlobGone):
+		// 409: the upload itself was fine; a concurrent removal unlinked the
+		// shared bytes while it was being recorded. Uploading again works.
+		return http.StatusConflict, CodeConflict, err.Error()
+	case errors.Is(err, store.ErrCallFull):
+		// 409: well-formed and allowed, but the call is at its limit — the client
+		// can say so, and nothing about retrying the same request changes it.
+		return http.StatusConflict, CodeConflict, err.Error()
 	case errors.Is(err, store.ErrTooManySeries):
 		// 409: well-formed and allowed, but the organiser is at the limit — a state
 		// the client can resolve by cancelling one.
@@ -130,6 +142,8 @@ func mapStoreError(err error) (int, ErrorCode, string) {
 		return http.StatusConflict, CodeConflict, err.Error()
 	case errors.Is(err, store.ErrForbidden):
 		return http.StatusForbidden, CodeForbidden, "forbidden"
+	case errors.Is(err, store.ErrTaskDiscussionTargetRequired):
+		return http.StatusBadRequest, CodeValidationError, err.Error()
 	case errors.Is(err, store.ErrMixedForwardScope):
 		// 400, not 403: the caller can read every source message named — the
 		// request just asks for an order (chronological, across two scopes)
@@ -146,15 +160,25 @@ func mapStoreError(err error) (int, ErrorCode, string) {
 		// error so the status cannot distinguish them either.
 		return http.StatusNotFound, CodeNotFound, "this invite link is no longer valid"
 	case errors.Is(err, store.ErrCallEnded):
-		return http.StatusConflict, CodeConflict, "this call has already ended"
+		// 409 with its own code, not the generic "conflict": a client opening a
+		// meeting that is over has to say "this meeting has ended", and must be
+		// able to tell that apart from every other 409 without matching on the
+		// message. Never a 403 — the caller is allowed here, there is just
+		// nothing left to join. Authorization failures stay 403.
+		return http.StatusConflict, CodeCallEnded, "this call has already ended"
 	case errors.Is(err, store.ErrCallNotStarted):
 		// 409, and pointedly not 403: the caller is entitled to be here, the
 		// call simply has not been opened yet. A 403 would read as "you are not
 		// allowed in this call", which is the opposite of what is true of
 		// someone sitting in its waiting room.
 		return http.StatusConflict, CodeConflict, "this call has not started yet"
-	case errors.Is(err, store.ErrNotSharing):
-		return http.StatusConflict, CodeConflict, "no screen share is in progress"
+	case errors.Is(err, store.ErrShareAlreadyActive):
+		// Its own code, not the generic "conflict": the client needs to tell
+		// "someone else is presenting" apart from every other 409 — recording
+		// the error, rolling back the local publish and showing a specific
+		// message, rather than treating it the same as e.g. a call that has
+		// not started — without matching on the message text.
+		return http.StatusConflict, CodeShareActive, "another participant is already sharing their screen"
 	case errors.Is(err, store.ErrShareSourceInvalid):
 		return http.StatusBadRequest, CodeValidationError,
 			"source must be screen, window or tab"

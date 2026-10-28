@@ -8,16 +8,22 @@ import {
   RoomEvent,
   Track,
   VideoPresets,
+  LogLevel as LiveKitLogLevel,
+  setLogLevel as setLiveKitLogLevel,
   type LocalTrack,
   type RemoteParticipant,
 } from "livekit-client";
 import { toast } from "sonner";
+import { addCallParticipants } from "./addCallParticipants";
 import { useTranslation } from "react-i18next";
-import { ApiError, EventType, type ServerEvent, type WsEventMeta } from "@taskboard/shared";
+import { ApiError, EventType, isDevelopmentBuild, logger, type ServerEvent, type WsEventMeta } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
 import { decodeRoomMessage, encodeRoomMessage, type RoomMessage } from "./roomMessages";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
+import { isGetUserMediaDenied } from "./callMediaErrors";
 import { watchLivekitMic } from "./micDiagnostics";
+
+setLiveKitLogLevel(isDevelopmentBuild ? LiveKitLogLevel.debug : LiveKitLogLevel.warn);
 
 /**
  * A participant as the call UI needs to render them.
@@ -74,10 +80,6 @@ const LOBBY_POLL_MS = 30_000;
  *  "already in use" (NotReadableError), or anything else. Shared by every
  *  getUserMedia/getDisplayMedia call site below (mic, camera, screen share)
  *  since they all throw the same DOMException shape on denial. */
-export function isGetUserMediaDenied(e: unknown): boolean {
-  return e instanceof DOMException && e.name === "NotAllowedError";
-}
-
 /**
  * Whether `track` is one `sync()` should still treat as live.
  *
@@ -155,7 +157,7 @@ function isLive(track: Track | undefined): track is Track {
  * so it was unconditionally reported as lost; now the SAME capture is simply
  * republished, with no gesture needed, because it was never stopped.
  */
-export function useCallRoom(callId: string | null) {
+export function useCallRoom(callId: string | null, adhoc = false) {
   // Named `tr`, not `t`: this hook already uses `t` throughout for the
   // call-token response (see scheduleRefresh/join below).
   const { t: tr } = useTranslation("callRoom");
@@ -179,6 +181,11 @@ export function useCallRoom(callId: string | null) {
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
   const [sharing, setSharing] = useState(false);
+  /** A share start/stop request is in flight — the button must be disabled
+   *  for this whole window, not just for the instantaneous `sharing` flip,
+   *  or a second click before the first request resolves can fire
+   *  `setScreenShareEnabled` twice or race a start against a stop. */
+  const [sharingPending, setSharingPending] = useState(false);
   /** When this participant's own media connected, for the in-call timer. */
   const [connectedAt, setConnectedAt] = useState<number | undefined>(undefined);
   /** Whether THIS user could start the call they are waiting for. Answered by
@@ -196,7 +203,7 @@ export function useCallRoom(callId: string | null) {
    *  while status is "failed". Reset at the start of every join attempt; a
    *  disconnect sets it directly instead, since that path never goes through
    *  join(). */
-  const [failStage, setFailStage] = useState<"token" | "connect" | "disconnected" | "displaced" | null>(null);
+  const [failStage, setFailStage] = useState<"token" | "connect" | "disconnected" | "displaced" | "ended" | null>(null);
   const roomRef = useRef<Room | null>(null);
   /** Which call `roomRef.current` is connected — or connecting — to. Set
    *  alongside `roomRef.current`, cleared alongside it too.
@@ -244,6 +251,10 @@ export function useCallRoom(callId: string | null) {
    *  completed normally, landing the user back in the call. Reset at the
    *  start of every join attempt. */
   const leaveRequestedWhileConnecting = useRef(false);
+  /** The component is gone. A join() still awaiting its token must not build a
+   *  Room afterwards: nothing would ever disconnect it, leaving this user on the
+   *  roster and the room (and any device) held with no UI attached. */
+  const unmountedRef = useRef(false);
   const callIdRef = useRef(callId);
   callIdRef.current = callId;
   const apiRef = useRef(api);
@@ -373,7 +384,7 @@ export function useCallRoom(callId: string | null) {
             }
             await room.connect(t.url, t.token);
           } catch (e) {
-            console.error("[CALL ROOM] Refresh reconnect failed", e);
+            logger.error("[CALL ROOM] Refresh reconnect failed", e);
             refreshingRef.current = false;
             stopHeldTracks(heldTracks);
             void room.disconnect();
@@ -399,14 +410,14 @@ export function useCallRoom(callId: string | null) {
             try {
               await room.localParticipant.publishTrack(track);
             } catch (e) {
-              console.error("[CALL ROOM] Failed to republish a track after refresh", e);
+              logger.error("[CALL ROOM] Failed to republish a track after refresh", e);
             }
           }
           if (screenTrack) {
             try {
               await room.localParticipant.publishTrack(screenTrack);
             } catch (e) {
-              console.error("[CALL ROOM] Failed to republish the screen share after refresh", e);
+              logger.error("[CALL ROOM] Failed to republish the screen share after refresh", e);
               screenTrack.stop();
               setSharing(false);
               void apiRef.current.stopScreenShare(id).catch(() => {});
@@ -458,7 +469,13 @@ export function useCallRoom(callId: string | null) {
       // the same disconnect+report `leave()` itself does below, just for a
       // call this hook is no longer being asked to represent rather than
       // the one a person clicked Leave on.
-      await stale.room.disconnect();
+      try {
+        await stale.room.disconnect();
+      } catch {
+        // Going ahead regardless. This runs after `joining` was claimed but
+        // before the try/finally below, so a throw here used to leave `joining`
+        // stuck true and every later join() a silent no-op.
+      }
       if (!leftRef.current) {
         leftRef.current = true;
         api.leaveCall(stale.id).catch(() => {});
@@ -479,13 +496,15 @@ export function useCallRoom(callId: string | null) {
     // two different service replicas.
     const attemptStartedAt = Date.now();
     try {
-      console.debug("[CALL ROOM] Requesting meeting token");
+      logger.debug("[CALL ROOM] Requesting meeting token");
       const grant = await api.callToken(callId, opts?.switchHere ? "SWITCH" : "JOIN");
-      console.debug("[CALL ROOM] Token received");
-      if (leaveRequestedWhileConnecting.current) {
+      logger.debug("[CALL ROOM] Token received");
+      if (leaveRequestedWhileConnecting.current || unmountedRef.current) {
         // leave() ran while this request was in flight — there was no room
         // yet for it to disconnect (see the ref's own comment), so it just
-        // recorded the request. Honor it now, before entering the waiting
+        // recorded the request. (Unmounting is the same request, made by the
+        // component going away; its cleanup had no room to disconnect either.)
+        // Honor it now, before entering the waiting
         // room or connecting to the SFU either one: settling into either
         // would silently land the user back in the call they just tried to
         // leave. Same departure report leave()'s own waiting-room branch
@@ -674,7 +693,7 @@ export function useCallRoom(callId: string | null) {
       // We are in, so stop asking whether we may come in.
       if (lobbyTimer.current) clearTimeout(lobbyTimer.current);
       stage = "connect";
-      console.debug("[CALL ROOM] Connecting to LiveKit");
+      logger.debug("[CALL ROOM] Connecting to LiveKit");
       await room.connect(grant.url, grant.token);
       // Camera and mic are NOT published on join — the participant arrives
       // muted and camera-off, and only the controls below (toggleMic/toggleCam)
@@ -682,7 +701,7 @@ export function useCallRoom(callId: string | null) {
       // enables them.
       setConnectedAt(Date.now());
       setStatus("connected");
-      console.debug("[CALL ROOM] Connected");
+      logger.debug("[CALL ROOM] Connected");
       sync(room);
       scheduleRefresh(room, callId, grant.expiresAt);
       // Best-effort, same contract as the reconnect report above — a throw
@@ -701,9 +720,18 @@ export function useCallRoom(callId: string | null) {
         setFailStage(null);
         return;
       }
+      // The server answers 409 `call_ended` for a call that is over. That is
+      // not a credentials problem and not retryable — say so, and do not toast
+      // an error for what is simply the state of the meeting. (A 403 is a real
+      // refusal and keeps the generic path below.)
+      if (stage === "token" && e instanceof ApiError && e.code === "call_ended") {
+        setStatus("failed");
+        setFailStage("ended");
+        return;
+      }
       setStatus("failed");
       setFailStage(stage);
-      console.error(`[CALL ROOM] Join failed at "${stage}" stage`, e);
+      logger.error(`[CALL ROOM] Join failed at "${stage}" stage`, e);
       // A 503 here means the deployment has no SFU configured, which is a very
       // different problem from a denied join — say which.
       const msg =
@@ -762,9 +790,9 @@ export function useCallRoom(callId: string | null) {
         api.leaveCall(callId).catch(() => {});
       }
       setEnded(true);
-      toast(tr("notify.meetingEnded"));
+      toast(tr("notify.meetingEnded", { context: adhoc ? "call" : undefined }));
     });
-  }, [api, callId, stopWaiting, subscribeToEvents, tr]);
+  }, [adhoc, api, callId, stopWaiting, subscribeToEvents, tr]);
 
   /** Start the call we are waiting for, admitting everyone else waiting on it
    *  at the same moment. Only does anything for the people the server named in
@@ -841,16 +869,15 @@ export function useCallRoom(callId: string | null) {
     try {
       await room.localParticipant.setMicrophoneEnabled(true);
     } catch (e) {
-      toast(isGetUserMediaDenied(e) ? "Microphone blocked" : "Microphone unavailable", {
-        description: isGetUserMediaDenied(e)
-          ? "Check this app's microphone permission."
-          : "Check that a microphone is connected and not already in use.",
+      const denied = isGetUserMediaDenied(e);
+      toast(tr(denied ? "notify.micBlocked" : "notify.micUnavailable"), {
+        description: tr(denied ? "notify.micBlockedHint" : "notify.micUnavailableHint"),
       });
       return;
     }
     setMicOn(true);
     sync(room);
-  }, [micOn, sync]);
+  }, [micOn, sync, tr]);
 
   const toggleCam = useCallback(async () => {
     const room = roomRef.current;
@@ -864,16 +891,15 @@ export function useCallRoom(callId: string | null) {
     try {
       await room.localParticipant.setCameraEnabled(true);
     } catch (e) {
-      toast(isGetUserMediaDenied(e) ? "Camera blocked" : "Camera unavailable", {
-        description: isGetUserMediaDenied(e)
-          ? "Check this app's camera permission."
-          : "Check that a camera is connected and not already in use.",
+      const denied = isGetUserMediaDenied(e);
+      toast(tr(denied ? "notify.cameraBlocked" : "notify.cameraUnavailable"), {
+        description: tr(denied ? "notify.cameraBlockedHint" : "notify.cameraUnavailableHint"),
       });
       return;
     }
     setCamOn(true);
     sync(room);
-  }, [camOn, sync]);
+  }, [camOn, sync, tr]);
 
   /**
    * Start or stop sharing this screen.
@@ -884,37 +910,69 @@ export function useCallRoom(callId: string | null) {
    * what a participant arriving mid-share is told instead of having to infer it
    * from whichever track turns up first. Publishing without recording would
    * work today and be invisible tomorrow.
+   *
+   * The backend is the one that actually enforces "only one share per call" —
+   * see messaging-svc's StartScreenShare — so a start here can be rejected
+   * even after LiveKit has already begun publishing the track (most commonly:
+   * another participant started first, the two races being close enough that
+   * local disabling below did not catch it). When that happens the LiveKit
+   * publish is rolled back rather than left live with the server having
+   * refused to record it — a share nobody else is told about, that this
+   * client alone believes is on.
    */
   const toggleShare = useCallback(async () => {
     const room = roomRef.current;
-    if (!room || !callId) return;
-    if (sharing) {
-      await room.localParticipant.setScreenShareEnabled(false);
-      setSharing(false);
-      await api.stopScreenShare(callId).catch(() => {});
-      sync(room);
-      return;
-    }
-    let pub;
+    if (!room || !callId || sharingPending) return;
+    setSharingPending(true);
     try {
-      pub = await room.localParticipant.setScreenShareEnabled(true);
-    } catch (e) {
-      // Dismissing the picker is a normal thing to do, and not an error.
-      if (!isGetUserMediaDenied(e)) {
-        toast.error(tr("errors.couldNotShareScreen"));
+      if (sharing) {
+        await room.localParticipant.setScreenShareEnabled(false);
+        setSharing(false);
+        try {
+          await api.stopScreenShare(callId);
+        } catch {
+          // Stopping is idempotent server-side (duplicate/late stops are not
+          // an error) — a failed network call here cannot leave the server
+          // thinking this client is still sharing in a way that matters,
+          // since the LiveKit track is already torn down either way.
+        }
+        sync(room);
+        return;
       }
-      return;
+      let pub;
+      try {
+        pub = await room.localParticipant.setScreenShareEnabled(true);
+      } catch (e) {
+        // Dismissing the picker is a normal thing to do, and not an error.
+        if (!isGetUserMediaDenied(e)) {
+          toast.error(tr("errors.couldNotShareScreen"));
+        }
+        return;
+      }
+      if (!pub) return;
+      const settings = pub.track?.mediaStreamTrack.getSettings() as
+        | (MediaTrackSettings & { displaySurface?: string })
+        | undefined;
+      try {
+        // The API takes the browser's own spelling of what was picked, so
+        // this can be forwarded as it came.
+        await api.startScreenShare(callId, (settings?.displaySurface ?? "monitor") as "monitor");
+      } catch (e) {
+        await room.localParticipant.setScreenShareEnabled(false).catch(() => {});
+        sync(room);
+        toast.error(
+          e instanceof ApiError && e.code === "share_active"
+            ? tr("errors.someoneElseSharing")
+            : tr("errors.couldNotShareScreen"),
+        );
+        return;
+      }
+      setSharing(true);
+      sync(room);
+    } finally {
+      setSharingPending(false);
     }
-    if (!pub) return;
-    setSharing(true);
-    sync(room);
-    const settings = pub.track?.mediaStreamTrack.getSettings() as
-      | (MediaTrackSettings & { displaySurface?: string })
-      | undefined;
-    // The API takes the browser's own spelling of what was picked, so this can
-    // be forwarded as it came.
-    await api.startScreenShare(callId, (settings?.displaySurface ?? "monitor") as "monitor").catch(() => {});
-  }, [api, callId, sharing, sync, tr]);
+  }, [api, callId, sharing, sharingPending, sync, tr]);
 
   /**
    * Say something to the room — everyone, or named participants.
@@ -950,15 +1008,21 @@ export function useCallRoom(callId: string | null) {
   const addPeople = useCallback(
     async (userIds: string[]) => {
       if (!callId) return;
-      for (const id of userIds) await api.addCallParticipant(callId, id);
+      const { added, failed } = await addCallParticipants((id) => api.addCallParticipant(callId, id), userIds);
+      // Nobody got in: say why. Some did: they are on their way, so this is
+      // not a failure — only a note that the rest were not added.
+      if (added.length === 0 && failed.length > 0) throw failed[0]!.error;
+      if (failed.length > 0) toast.warning(tr("notify.addedSome", { added: added.length, total: userIds.length }));
     },
-    [api, callId],
+    [api, callId, tr],
   );
 
   // Disconnect on unmount. Without this, navigating away leaves the camera on
   // and the participant still in the room for everyone else.
   useEffect(() => {
+    unmountedRef.current = false; // StrictMode re-mounts after a simulated unmount
     return () => {
+      unmountedRef.current = true;
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
       // Without these the lobby outlives the component and keeps asking to be
       // let into a call nobody is looking at any more — the timer by polling,
@@ -991,6 +1055,19 @@ export function useCallRoom(callId: string | null) {
     micOn,
     camOn,
     sharing,
+    sharingPending,
+    /** Someone OTHER than this participant is currently sharing. The Share
+     *  Screen control uses this to disable itself — not as the enforcement
+     *  (the backend's unique-share-per-call constraint is; see toggleShare's
+     *  doc comment), but so a participant is not sent through the picker
+     *  only to have the request rejected. Derived from the same per-tile
+     *  `sharing` flag `sync()` already computes from LiveKit's own track
+     *  state for every participant (local and remote) on every relevant room
+     *  event — connect, reconnect, and every subscribe/unsubscribe/mute — so
+     *  it stays correct through state sync and reconnects without a second,
+     *  independently-updated notion of "who is sharing" to drift out of
+     *  sync with the tiles themselves. */
+    someoneElseSharing: participants.some((p) => p.sharing && !p.isLocal),
     connectedAt,
     canStart,
     ended,

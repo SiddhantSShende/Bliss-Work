@@ -1,0 +1,631 @@
+{
+  "liveEvents": {
+    "newTask": "Tarea nueva: {{title}}",
+    "newTaskFrom": "de {{sender}}",
+    "taskLeftBy": "{{assignee}} abandonó la tarea",
+    "taskIgnoredBy": "{{assignee}} ignoró la tarea",
+    "taskReviewed": "{{reviewer}} revisó tu tarea",
+    "taskAcknowledgedBy": "{{assignee}} confirmó la tarea",
+    "taskCompletedBy": "{{assignee}} completó la tarea",
+    "taskMissedBy": "A {{assignee}} se le venció la tarea",
+    "taskMissed": "Venció el plazo de una tarea. Se movió a Vencidas.",
+    "taskWithdrawn": "Se retiró la asignación de la tarea"
+  },
+  "deadline": {
+    "label": "Fecha límite",
+    "relative": "{{amount}} {{unit}} después de cada repetición",
+    "fixed": "{{time}} en la fecha de cada repetición",
+    "unit": {
+      "MINUTES_one": "minuto",
+      "MINUTES_many": "minutos",
+      "MINUTES_other": "minutos",
+      "HOURS_one": "hora",
+      "HOURS_many": "horas",
+      "HOURS_other": "horas",
+      "DAYS_one": "día",
+      "DAYS_many": "días",
+      "DAYS_other": "días"
+    }
+  },
+  "projects": {
+    "section": "Proyectos",
+    "empty": "Aún no hay proyectos",
+    "createdTasks": "Creadas por ti",
+    "assignedTasks": "Asignadas a ti",
+    "noTasks": "Aún no hay tareas en este proyecto",
+    "channel": "Canal del proyecto",
+    "openChannel": "Abrir canal del proyecto",
+    "lookupFailed": "No se pudo buscar el proyecto. Vuelve a intentarlo o continúa creando la tarea.",
+    "unavailable": "No se encontró este proyecto o no tienes acceso.",
+    "syncFailed": "La tarea se guardó, pero no se pudo actualizar la pertenencia al canal del proyecto.",
+    "completedBadge": "Completado",
+    "completeProject": {
+      "button": "Completar proyecto",
+      "confirmDialog": {
+        "title": "¿Completar este proyecto?",
+        "message": "Todas las tareas de este proyecto están completas. Marcarlo como completado oculta esta acción, y el proyecto ya no podrá reabrirse.",
+        "confirmLabel": "Completar proyecto"
+      },
+      "toasts": {
+        "success": "Proyecto marcado como completado.",
+        "failed": "No se pudo completar el proyecto."
+      }
+    }
+  },
+  "tasksList": {
+    "header": "Tareas",
+    "categories": {
+      "mine": "Mis tareas",
+      "allocated": "Asignadas a mí",
+      "available": "Disponibles",
+      "completed": "Completadas",
+      "left": "Abandonadas",
+      "ignored": "Ignoradas",
+      "missed": "Vencidas"
+    }
+  },
+  "tasksPage": {
+    "count_one": "{{count}} tarea",
+    "count_many": "{{count}} de tareas",
+    "count_other": "{{count}} tareas",
+    "countMore": "{{count}}+ tareas",
+    "titles": {
+      "mine": "Mis tareas",
+      "allocated": "Asignadas a mí",
+      "available": "Disponibles",
+      "completed": "Completadas",
+      "left": "Abandonadas",
+      "ignored": "Ignoradas",
+      "missed": "Vencidas",
+      "default": "Tareas",
+      "completedProjects": "Proyectos completados"
+    },
+    "buckets": {
+      "allocated": "Asignadas",
+      "available": "Disponibles",
+      "mine": "Mis tareas",
+      "completed": "Completadas",
+      "left": "Abandonadas",
+      "ignored": "Ignoradas",
+      "missed": "Vencidas"
+    },
+    "export": {
+      "title": "Exportar tareas a Excel",
+      "button": "Exportar"
+    },
+    "newTask": "Nueva tarea",
+    "completedToggle": {
+      "tasks": "Tareas completadas",
+      "projects": "Proyectos completados",
+      "retry": "Reintentar",
+      "empty": {
+        "title": "No hay proyectos completados",
+        "hint": "Los proyectos aparecen aquí una vez marcados como completados."
+      }
+    },
+    "empty": {
+      "title": "No hay nada aquí",
+      "hint": "Las tareas aparecen aquí a medida que llegan.",
+      "missedHint": "Una tarea cuyo plazo vence antes de que la termines se mueve aquí."
+    },
+    "actionVerbs": {
+      "acknowledge": "confirmar",
+      "complete": "completar",
+      "ignore": "ignorar",
+      "leave": "abandonar"
+    },
+    "toasts": {
+      "actionFailed": "No se pudo {{verb}} la tarea",
+      "completed": "Tarea completada: se avisó al remitente.",
+      "left": "Abandonaste la tarea: se avisó al remitente."
+    },
+    "unpin": "Desfijar",
+    "pinTask": "Fijar tarea",
+    "unpinTask": "Desfijar tarea",
+    "pinFailed": "No se pudo fijar la tarea",
+    "unpinFailed": "No se pudo desfijar la tarea",
+    "pagination": {
+      "previous": "Anterior",
+      "next": "Siguiente",
+      "pageOf": "Página {{current}} de {{total}}"
+    }
+  },
+  "participants": {
+    "label": "Participantes",
+    "add": "Agregar",
+    "addMember": "Agregar miembro",
+    "addTitle": "Agregar participantes",
+    "tabPeople": "Personas",
+    "tabChannels": "Canales",
+    "selected": "Participantes seleccionados",
+    "kindPerson": "Persona",
+    "kindChannel": "Canal",
+    "removeSelected": "Quitar a {{name}}",
+    "unknownPerson": "Persona desconocida",
+    "unknownChannel": "Canal desconocido",
+    "withdraw": "Retirar",
+    "withdrawUser": "Retirar a {{name}}",
+    "withdrawSelf": "Retirarme de esta tarea",
+    "added": "Participantes agregados",
+    "withdrawn": "Participante retirado",
+    "failed": "No se pudieron actualizar los participantes"
+  },
+  "myTasksBoard": {
+    "scheduledChannels": "Canales: {{names}}",
+    "scheduledChannelCount_one": "{{count}} canal",
+    "scheduledChannelCount_many": "{{count}} de canales",
+    "scheduledChannelCount_other": "{{count}} canales",
+    "loading": "Cargando tus tareas…",
+    "loadError": {
+      "title": "No se pudieron cargar tus tareas.",
+      "retry": "Reintentar"
+    },
+    "empty": {
+      "title": "No has enviado ninguna tarea",
+      "hint": "Crea una con “Nueva tarea”."
+    },
+    "filters": {
+      "title": "Filtros",
+      "statusHeading": "Estado",
+      "peopleHeading": "Personas",
+      "searchPeople": "Buscar personas…",
+      "selectedPeople": "Personas seleccionadas",
+      "removePerson": "Quitar a {{name}}",
+      "showFewer": "Mostrar menos",
+      "noPeople": "Ninguna persona coincide",
+      "channelsHeading": "Canales",
+      "searchChannels": "Buscar canales…",
+      "noChannels": "Ningún canal coincide",
+      "viaChannel": "Seleccionado a través de un canal",
+      "channelFailed": "No se pudieron cargar los miembros de {{name}}, por lo que no se muestran tareas.",
+      "channelRetry": "Reintentar",
+      "clear": "Borrar filtros",
+      "peopleChannelsTabs": "Personas y canales",
+      "peopleListLabel": "Personas para filtrar",
+      "channelsListLabel": "Canales para filtrar"
+    },
+    "details": "Detalles",
+    "summary": {
+      "pending": "pendientes",
+      "inProgress": "en curso",
+      "completed": "completadas",
+      "left": "abandonadas",
+      "ignored": "ignoradas",
+      "missed": "vencidas",
+      "closed": "cerradas",
+      "doneOf": "{{done}}/{{total}} hechas"
+    },
+    "noMatch": {
+      "title": "Ninguna tarea coincide con estos filtros",
+      "hint": "Las tareas más antiguas aún no se han cargado: carga más abajo."
+    },
+    "loadMore": "Cargar más",
+    "loadingMore": "Cargando...",
+    "reassign": {
+      "label": "Reasignar",
+      "pending": "Reasignando…",
+      "done_one": "Tarea devuelta a {{count}} persona",
+      "done_many": "Tarea devuelta a {{count}} de personas",
+      "done_other": "Tarea devuelta a {{count}} personas",
+      "failed": "No se pudo reasignar esta tarea"
+    },
+    "reassignMember": {
+      "label": "Volver a añadir",
+      "pending": "Añadiendo de nuevo…",
+      "done": "{{name}} está de vuelta en esta tarea",
+      "failed": "No se pudo volver a añadir a esta persona"
+    },
+    "milestones": {
+      "allocated": "Asignada",
+      "acknowledged": "Confirmada",
+      "ignored": "Ignorada",
+      "completed": "Completada",
+      "left": "Abandonada",
+      "missed": "Vencida",
+      "reviewed": "Revisada"
+    },
+    "review": {
+      "write": "Escribir reseña",
+      "edit": "Editar reseña"
+    },
+    "scheduled": "Programada",
+    "cancelSchedule": "Cancelar programación",
+    "cancelRecurring": "Cancelar tarea recurrente"
+  },
+  "createTaskDialog": {
+    "title": "Nueva tarea",
+    "fields": {
+      "taskTitle": "Título de la tarea",
+      "taskTitlePlaceholder": "Escribe el título de la tarea",
+      "title": "Nombre del proyecto",
+      "titlePlaceholder": "¿Cómo se llama el proyecto?",
+      "description": "Descripción",
+      "descriptionPlaceholder": "Agrega detalles…",
+      "assignTo": "Asignar a",
+      "you": "(Tú)",
+      "channelHint": "Cada miembro del canal recibe la tarea con el mismo flujo de Confirmar / Ignorar.",
+      "unknownPerson": "Persona desconocida",
+      "peopleLabel": "Personas",
+      "assignToEmpty": "Aún no hay nadie asignado.",
+      "addPeople": "Agregar personas",
+      "removePerson": "Quitar a {{name}}",
+      "done": "Listo",
+      "channelsLabel": "Canales",
+      "assignToChannelEmpty": "Aún no se agregaron canales.",
+      "addChannels": "Agregar canales",
+      "unknownChannel": "Canal no disponible",
+      "removeChannel": "Quitar {{name}}",
+      "titlePreview": "Task title",
+      "titlePreviewPlaceholder": "Pick channels, people, or a project to see the title",
+      "newProjectName": "Project Name",
+      "newProjectNamePlaceholder": "Name this new project"
+    },
+    "deadline": {
+      "label": "Fecha límite",
+      "none": "Sin fecha límite",
+      "at": "Fecha y hora",
+      "relative": "Relativa",
+      "fixed": "Hora fija",
+      "amount": "Cantidad del plazo",
+      "unit": "Unidad del plazo",
+      "units": {
+        "MINUTES": "Minutos",
+        "HOURS": "Horas",
+        "DAYS": "Días"
+      },
+      "afterEach": "después de cada repetición",
+      "fixedTime": "Hora límite",
+      "onEachDate": "en la fecha de cada repetición",
+      "date": "Fecha límite",
+      "time": "Hora límite"
+    },
+    "errors": {
+      "needTaskTitle": "Ponle un título a la tarea",
+      "needTitle": "Ponle un título a la tarea",
+      "needAssignee": "Elige al menos a una persona",
+      "invalidSchedule": "Elige una fecha y hora futuras",
+      "invalidStart": "Elige un inicio recurrente futuro",
+      "needWeekday": "Elige al menos un día de la semana",
+      "invalidMonthlyRule": "Elige un día del mes válido",
+      "invalidOccurrences": "El número de repeticiones debe ser mayor que cero",
+      "invalidEndDate": "La fecha de fin debe ser posterior al inicio",
+      "needDeadlineAt": "Elige la fecha y hora límite",
+      "deadlineNotFuture": "La fecha límite debe ser futura",
+      "deadlineBeforeStart": "La fecha límite debe ser posterior a la programación de la tarea",
+      "invalidDeadlineAmount": "Ingresa un número entero para el tiempo posterior a cada repetición",
+      "needDeadlineTime": "Elige una hora límite",
+      "fixedDeadlineBeforeStart": "La hora límite fija debe ser posterior a la hora de inicio",
+      "createFailed": "No se pudo crear la tarea",
+      "needProjectName": "Give this project a name",
+      "needSelection": "Select at least one channel, person, or project",
+      "stillCheckingMembership": "Still checking channel membership — try again in a moment",
+      "membershipAddFailed": "Could not add everyone to the selected channel(s)"
+    },
+    "toasts": {
+      "sentPlain": "Tarea enviada",
+      "scheduled": "Tarea programada",
+      "genericChannelFallback": "canal",
+      "sentToChannel_one": "Tarea enviada a #{{channelName}}: {{count}} miembro",
+      "sentToChannel_many": "Tarea enviada a #{{channelName}}: {{count}} de miembros",
+      "sentToChannel_other": "Tarea enviada a #{{channelName}}: {{count}} miembros"
+    },
+    "actions": {
+      "cancel": "Cancelar",
+      "create": "Crear tarea",
+      "creating": "Creando…"
+    },
+    "allocation": {
+      "title": "Asignación",
+      "now": "Ahora",
+      "scheduled": "Programar para después",
+      "recurring": "Tarea recurrente",
+      "nowDescription": "Asignar de inmediato",
+      "scheduledDescription": "Definir fecha y hora",
+      "recurringDescription": "Repetir automáticamente",
+      "repeat": "Repetir",
+      "startDate": "Fecha de inicio",
+      "startTime": "Hora de inicio",
+      "daily": "Diariamente",
+      "weekly": "Semanalmente",
+      "monthly": "Mensualmente",
+      "everyDay": "Cada N día(s)",
+      "everyWeek": "Cada N semana(s)",
+      "everyMonth": "Cada N mes(es)",
+      "noEnd": "Sin fecha de fin",
+      "afterOccurrences": "Terminar tras N repeticiones",
+      "onDate": "Terminar en una fecha concreta",
+      "peopleCount_one": "{{count}} persona",
+      "peopleCount_many": "{{count}} de personas",
+      "peopleCount_other": "{{count}} personas",
+      "noTargetYet": "aún no se eligió destinatario",
+      "summary": "Esta tarea se asignará a {{who}} el {{when}}.",
+      "dayOfMonth": "Día del mes",
+      "weekdayPattern": "Patrón de día de la semana",
+      "ordinal": {
+        "1": "Primer",
+        "2": "Segundo",
+        "3": "Tercer",
+        "4": "Cuarto",
+        "5": "Quinto"
+      }
+    },
+    "assign": {
+      "required": "obligatorio",
+      "peopleTab": "Personas ({{count}})",
+      "channelsTab": "Canales ({{count}})",
+      "peopleSearch": "Buscar personas en tu organización…",
+      "channelsSearch": "Buscar en tus canales…",
+      "peopleSearchLabel": "Buscar personas en tu organización",
+      "channelsSearchLabel": "Buscar en tus canales",
+      "peopleListLabel": "Personas a las que asignar",
+      "channelsListLabel": "Canales a los que asignar",
+      "loading": "Cargando…",
+      "peopleLoadingMore": "Cargando más personas…",
+      "channelsLoadingMore": "Cargando más canales…",
+      "peopleEmpty": "Ninguna persona coincide con tu búsqueda.",
+      "channelsEmpty": "Ningún canal coincide con tu búsqueda.",
+      "loadError": "No se pudo cargar esta lista.",
+      "retry": "Reintentar",
+      "locked": "Canal bloqueado",
+      "members_one": "{{count}} miembro",
+      "members_many": "{{count}} de miembros",
+      "members_other": "{{count}} miembros",
+      "projectsTab": "Projects ({{count}})",
+      "projectsSearch": "Search your projects…",
+      "projectsSearchLabel": "Search your projects",
+      "projectsListLabel": "Projects to assign to",
+      "projectsLoadingMore": "Loading more projects…",
+      "projectsEmpty": "No projects match your search.",
+      "newProject": "+ New",
+      "projectChannelCount_one": "{{count}} channel",
+      "projectChannelCount_other": "{{count}} channels",
+      "projectChannelCount_many": "{{count}} channels",
+      "viaProject": "From a project",
+      "viaChannel": "From a channel"
+    }
+  },
+  "exportTasksDialog": {
+    "title": "Exportar tareas a Excel",
+    "scopeHeading": "Qué tareas",
+    "scopes": {
+      "all": "Todas mis tareas",
+      "sent": "Asignadas por mí",
+      "received": "Asignadas a mí"
+    },
+    "rangeHeading": "Intervalo de tiempo",
+    "ranges": {
+      "week": "Última semana",
+      "month": "Último mes",
+      "year": "Último año",
+      "all": "Todo el tiempo",
+      "custom": "Intervalo personalizado"
+    },
+    "from": "Desde",
+    "to": "Hasta",
+    "footerNote": "Las horas se exportan en la zona horaria local de tu dispositivo. Una fila por cada persona a la que se asignó la tarea.",
+    "actions": {
+      "cancel": "Cancelar",
+      "export": "Exportar",
+      "exporting": "Exportando…"
+    },
+    "toasts": {
+      "nothingTitle": "No hay nada que exportar",
+      "nothingDescription": "No hay tareas en el intervalo seleccionado.",
+      "exported_one": "Se exportó {{count}} fila a Excel",
+      "exported_many": "Se exportaron {{count}} de filas a Excel",
+      "exported_other": "Se exportaron {{count}} filas a Excel",
+      "cappedTitle": "La exportación se limitó",
+      "cappedDescription": "Solo se incluyeron las {{cap}} filas más recientes: reduce el intervalo de fechas para obtener el resto.",
+      "failedTitle": "Error al exportar"
+    }
+  },
+  "miniTaskCalendar": {
+    "today": "Hoy",
+    "previousMonth": "Mes anterior",
+    "nextMonth": "Mes siguiente"
+  },
+  "dropConfirm": {
+    "title_one": "¿Adjuntar este archivo?",
+    "title_many": "¿Adjuntar estos {{count}} de archivos?",
+    "title_other": "¿Adjuntar estos {{count}} archivos?",
+    "description": "Todavía no se envía nada: pasan al cuadro de mensaje y aún tienes que presionar Enviar.",
+    "cancel": "Cancelar",
+    "attach": "Adjuntar"
+  },
+  "createReviewDialog": {
+    "title": "Reseña del trabajo de {{name}}",
+    "ratingOptional": "Calificación (opcional)",
+    "starCount_one": "{{count}} estrella",
+    "starCount_many": "{{count}} de estrellas",
+    "starCount_other": "{{count}} estrellas",
+    "clear": "Borrar",
+    "feedback": "Comentarios",
+    "feedbackPlaceholder": "¿Cómo le fue?",
+    "cancel": "Cancelar",
+    "saving": "Guardando…",
+    "saveReview": "Guardar reseña",
+    "saved": "Reseña guardada",
+    "couldNotSave": "No se pudo guardar la reseña",
+    "writeFirst": "Escribe primero una reseña breve"
+  },
+  "xlsxExport": {
+    "sheetName": "Cronología de tareas",
+    "columns": {
+      "task": "Tarea",
+      "description": "Descripción",
+      "allocatedBy": "Asignada por",
+      "allocatedByEmail": "Asignada por (correo)",
+      "allocatedTo": "Asignada a",
+      "allocatedToEmail": "Asignada a (correo)",
+      "status": "Estado",
+      "allocatedAt": "Asignada el ({{tz}})",
+      "acknowledgedAt": "Confirmada el ({{tz}})",
+      "ignoredAt": "Ignorada el ({{tz}})",
+      "completedAt": "Completada el ({{tz}})",
+      "leftAt": "Abandonada el ({{tz}})",
+      "timeToComplete": "Tiempo para completar",
+      "reviewedAt": "Revisada el ({{tz}})",
+      "review": "Reseña",
+      "rating": "Calificación"
+    },
+    "status": {
+      "SENT": "Enviada (en espera)",
+      "ACKNOWLEDGED": "Confirmada",
+      "COMPLETED": "Completada",
+      "IGNORED": "Ignorada",
+      "LEFT": "Abandonada"
+    }
+  },
+  "analyticsHub": {
+    "title": "Analíticas del espacio de trabajo",
+    "hint": "Consulta las analíticas del espacio de trabajo o elige un proyecto para ver sus tareas.",
+    "overviewTitle": "Resumen",
+    "projectsTitle": "Proyectos",
+    "emptyProjects": {
+      "title": "Nada para mostrar todavía",
+      "hint": "Crea un proyecto o únete a un canal para ver sus analíticas aquí."
+    },
+    "projectsLoadError": {
+      "title": "No se pudieron cargar los proyectos",
+      "hint": "Algo salió mal al obtener tus proyectos.",
+      "retry": "Intentar de nuevo"
+    },
+    "taskHint": "¿Buscas las analíticas de una tarea específica? Ábrela desde Correo.",
+    "openMail": "Abrir Correo",
+    "overview": {
+      "subtitle": "Una vista general de la actividad de tareas en todos los proyectos del espacio de trabajo.",
+      "allProjects": "Todos los proyectos",
+      "projectFilterLabel": "Proyecto",
+      "kpis": {
+        "total": "Tareas totales",
+        "completed": "Completadas",
+        "inProgress": "En curso",
+        "overdue": "Vencidas",
+        "vsPreviousPeriod": "vs. período anterior",
+        "noPreviousPeriod": "Sin datos del período anterior"
+      },
+      "sections": {
+        "projectPerformance": "Rendimiento por proyecto",
+        "personWorkload": "Carga de trabajo por persona",
+        "workloadVsCompletion": "Carga vs. finalización",
+        "statusDistribution": "Distribución de estados",
+        "statusFlow": "Flujo de estados",
+        "activityPulse": "Pulso de actividad"
+      },
+      "statusFlowHint": "Transiciones de estado por día para el período seleccionado.",
+      "donutTotalLabel": "Tareas",
+      "workloadTable": {
+        "person": "Persona",
+        "assigned": "Asignadas",
+        "completed": "Completadas",
+        "inProgress": "En curso",
+        "progress": "Progreso"
+      },
+      "scatter": {
+        "xLabel": "Tareas asignadas",
+        "yLabel": "Tasa de finalización (%)",
+        "hint": "Cada punto es una persona: carga asignada frente a su tasa de finalización.",
+        "quadrants": {
+          "highEffLowLoad": "Alta eficiencia / Baja carga",
+          "highEffHighLoad": "Alta eficiencia / Alta carga",
+          "lowEffLowLoad": "Baja eficiencia / Baja carga",
+          "lowEffHighLoad": "Baja eficiencia / Alta carga"
+        }
+      },
+      "activity": {
+        "created": "Creadas",
+        "completed": "Completadas",
+        "hint": "Tareas creadas y completadas por día."
+      },
+      "empty": {
+        "title": "Aún sin actividad",
+        "hint": "No se crearon ni completaron tareas en este período."
+      },
+      "loadError": {
+        "title": "No se pudo cargar el resumen",
+        "hint": "Ocurrió un error al obtener los análisis del espacio de trabajo.",
+        "retry": "Reintentar"
+      }
+    }
+  },
+  "analytics": {
+    "loading": "Cargando analíticas…",
+    "error": "No se pudieron cargar las analíticas.",
+    "statuses": {
+      "sent": "Enviada",
+      "acknowledged": "Confirmada",
+      "completed": "Completada",
+      "ignored": "Ignorada",
+      "left": "Abandonada",
+      "missed": "Vencida"
+    },
+    "task": {
+      "title": "Analíticas de la tarea",
+      "assigneesHeading": "Asignados",
+      "turnaround": "Tiempo de resolución {{time}}",
+      "notCompleted": "No completada"
+    },
+    "channel": {
+      "title": "Analíticas de tareas del canal",
+      "emptyTitle": "Aún no hay tareas",
+      "emptyHint": "Las tareas asociadas a este canal aparecerán aquí.",
+      "totalTasks": "Tareas totales",
+      "completedTasks": "Tareas completadas",
+      "abandonedTasks": "Tareas abandonadas",
+      "remainingTasks": "Tareas restantes",
+      "workloadHeading": "Carga de trabajo por persona"
+    },
+    "project": {
+      "title": "Panel del proyecto",
+      "emptyTitle": "Aún no hay tareas",
+      "emptyHint": "Las tareas creadas o asignadas en este proyecto aparecerán aquí.",
+      "retry": "Reintentar",
+      "totalTasks": "Tareas totales",
+      "completedTasks": "Tareas completadas",
+      "overdueTasks": "Tareas vencidas",
+      "remainingTasks": "Tareas restantes",
+      "workloadHeading": "Carga de trabajo por persona",
+      "breakdownHeading": "Tareas",
+      "loadMore": "Cargar más",
+      "overdueBadge": "Vencida",
+      "taskStatus": {
+        "COMPLETED": "Completada",
+        "IN_PROGRESS": "En curso",
+        "ABANDONED": "Abandonada"
+      },
+      "sentBy": "Enviada por {{name}}",
+      "createdOn": "Creada el {{date}}",
+      "deadlineOn": "Vence el {{date}}"
+    },
+    "completion": {
+      "assignmentRate": "Tasa de finalización de asignaciones",
+      "assignmentRateTooltip": "Asignaciones completadas dividido por todas las asignaciones del ámbito, incluidas las tareas con varios asignados.",
+      "uniqueRate": "Tasa de finalización de tareas",
+      "uniqueRateTooltip": "Proporción de tareas únicas en las que cada asignado restante la ha completado. Una tarea que todos abandonaron o ignoraron se considera abandonada, no completada."
+    }
+  },
+  "projectCreationDialog": {
+    "title": "New Project",
+    "fields": {
+      "name": "Project Name",
+      "namePlaceholder": "Name this project",
+      "channels": "Channels",
+      "channelsListLabel": "Channels for this project",
+      "channelsHint": "Only channels with at least 2 members can be part of a project."
+    },
+    "actions": {
+      "cancel": "Cancel",
+      "create": "Create Project",
+      "creating": "Creating…"
+    },
+    "errors": {
+      "needName": "Give the project a name",
+      "needChannel": "Pick at least one channel",
+      "channelTooSmall": "#{{name}} needs at least 2 members to be part of a project",
+      "createFailed": "Could not create project"
+    },
+    "toasts": {
+      "created": "Project \"{{name}}\" created"
+    }
+  }
+}
