@@ -244,4 +244,21 @@ func (s *Server) handleCallFrame(ctx context.Context, conn *hub.Conn, sess *sess
 			}
 		}
 	}
+
+	// call.invite already reaches every device the CALLEE has open (Forward
+	// targets toUserId, and Fanout delivers to all of that user's sockets) —
+	// that is why the same ring shows up on web and desktop at once. But
+	// call.accept/call.decline are addressed to the PEER only, so a second
+	// device belonging to the user who just acted on the ring never heard
+	// about it: it kept ringing the full RING_TIMEOUT_MS and then recorded
+	// (or showed) a missed call that was, in fact, answered or declined
+	// elsewhere. Tell the acting user's OWN other sessions what happened so
+	// they can drop the ring immediately, with no missed-call fallout.
+	if f.Type == "call.accept" || f.Type == "call.decline" {
+		s.signal.EchoToSelf(ctx, sess.claims.Load().UserID, signal.Frame{
+			Type:   "call.resolved",
+			CallID: f.CallID,
+			Reason: f.Type,
+		})
+	}
 }

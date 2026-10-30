@@ -299,11 +299,11 @@ KEEP_IMAGE_TAGS      ?= 3
 # intentionally excludes nginx and caddy: nginx depends on web-builder, and
 # caddy depends on nginx plus the app services, so both edges are rolled only
 # after the web bundle and core health gates have passed.
-DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy
-DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy-waf
-DEPLOY_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw nginx caddy
-DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw
-DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc ws-gateway graph-gw
+DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw caddy
+DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw caddy-waf
+DEPLOY_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw nginx caddy
+DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw
+DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc billing-svc ws-gateway graph-gw
 
 # Deliberately EXCLUDES the observability stack (otel-collector, prometheus,
 # the exporters, cadvisor, alertmanager, tempo, loki, grafana) — none of those

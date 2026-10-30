@@ -108,6 +108,11 @@ _SENSITIVE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     # exactly like /auth/mfa/disable, so it gets the same tight budget (the
     # identity lockout in change_password_tx is the per-account backstop).
     ("POST", "/auth/password/change"): (5, 60),
+    # Support form: fixed destination, so it isn't a credential-guessing
+    # surface, but an authenticated endpoint that queues an outbound email
+    # still needs a budget tighter than the global default or it's a spam/
+    # mail-bomb vector against the one support inbox.
+    ("POST", "/auth/support"): (3, 60),
     # Peek endpoint, same budget as the email-verify/invites-verify peeks
     # below — was missing here even though it's the same shape (GET, no
     # session, checks a single-use token's validity) as both.

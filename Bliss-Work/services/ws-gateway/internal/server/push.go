@@ -205,6 +205,7 @@ var peerFrameTypes = map[string]bool{
 	"rtc.offer": true, "rtc.answer": true, "rtc.ice": true, "rtc.cancel": true,
 	"typing":      true,
 	"call.invite": true, "call.accept": true, "call.decline": true, "call.cancel": true, "call.end": true,
+	"call.resolved": true,
 }
 
 // payloadType returns the event type of a push payload, "" if it has none.

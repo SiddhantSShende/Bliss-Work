@@ -463,3 +463,52 @@ def render_email_verification_email(*, verify_url: str, expires_at: str) -> tupl
         url=verify_url,
         note=note,
     )
+
+
+def render_support_request_email(
+    *, username: str, org_id: str, message: str
+) -> tuple[str, str]:
+    """Return (text_body, html_body) for a Support-form submission.
+
+    No action button — this is a notice to the support inbox, not something
+    the recipient needs to click through. ``message`` is the submitter's own
+    text and is NOT interpreted as markup (same `_text_env`/autoescape split
+    as render_user_mail: the HTML half escapes it, the text half doesn't).
+    """
+    html = _env.from_string(
+        """\
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>BlissWork support request</title>
+  </head>
+  <body style="margin:0;padding:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:32px 0;">
+      <tr><td align="center">
+        <table role="presentation" width="560" cellpadding="0" cellspacing="0"
+               style="background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.08);">
+          <tr><td style="padding:32px 40px 8px 40px;">
+            <h1 style="margin:0 0 16px 0;font-size:20px;line-height:1.3;">New support request</h1>
+            <p style="margin:0 0 4px 0;font-size:13px;color:#666;">From: {{ username }} (org {{ org_id }})</p>
+          </td></tr>
+          <tr><td style="padding:8px 40px 32px 40px;">
+            <p style="margin:0;font-size:15px;line-height:1.6;white-space:pre-wrap;">{{ message }}</p>
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>
+"""
+    )
+    text = _text_env.from_string(
+        """\
+New BlissWork support request
+From: {{ username }} (org {{ org_id }})
+
+{{ message }}
+"""
+    )
+    ctx = {"username": username, "org_id": org_id, "message": message}
+    return text.render(**ctx), html.render(**ctx)
