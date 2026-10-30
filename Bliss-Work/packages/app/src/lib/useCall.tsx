@@ -585,6 +585,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           case "call.end":
             if (f.callId === cur.callId) teardown("ended", t("endedReasons.callEnded"));
             break;
+          case "call.resolved":
+            // Our OWN other session (web/desktop) just accepted or declined
+            // this same ring — never sent by the peer. Only an "incoming"
+            // sibling still showing it needs to react: the device that did
+            // the accepting/declining is already past "incoming" locally and
+            // this is a no-op there. No missed-call bookkeeping: the ring was
+            // answered, just not here.
+            if (cur.status === "incoming" && f.callId === cur.callId) {
+              teardown(f.reason === "call.accept" ? "ended" : "idle");
+            }
+            break;
           case "rtc.offer":
             if (sessionRef.current && f.offerId === cur.callId) await sessionRef.current.onOffer(f.sdp);
             break;

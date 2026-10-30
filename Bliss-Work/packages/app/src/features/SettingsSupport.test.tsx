@@ -33,13 +33,7 @@ function makeApi(
     billingInitiateDonation: vi.fn().mockResolvedValue(pendingDonation),
     billingGetDonation: vi.fn().mockResolvedValue(pendingDonation),
     billingConfirmDonation: vi.fn().mockResolvedValue(completedDonation),
-    createMailDraft: vi.fn().mockResolvedValue({ mailId: "draft-1" }),
-    sendMail: vi.fn().mockResolvedValue({
-      mailId: "draft-1",
-      sentAt: "2026-10-26T09:00:00Z",
-      deliveredInApp: 0,
-      queuedExternal: 1,
-    }),
+    submitSupportRequest: vi.fn().mockResolvedValue({ message: "Your support request has been submitted." }),
     ...overrides,
   };
 }
@@ -174,7 +168,7 @@ describe("donation and request submissions", () => {
     expect(checkout.open).not.toHaveBeenCalled();
   });
 
-  it("sends an on-prem request through the existing email queue", async () => {
+  it("sends an on-prem request through the dedicated support endpoint", async () => {
     const api = makeApi();
     const { user } = renderSupport(api);
     await openPanel(user, /Request On-Prem Deployment/);
@@ -184,27 +178,19 @@ describe("donation and request submissions", () => {
     await user.type(screen.getByLabelText(/Infrastructure and technical requirements/), "Private Kubernetes cluster");
     await user.click(screen.getByRole("button", { name: "Submit request" }));
 
-    await waitFor(() => expect(api.sendMail).toHaveBeenCalledOnce());
-    expect(api.sendMail).toHaveBeenCalledWith(
-      "draft-1",
-      expect.objectContaining({
-        to: ["siddhant.shende@consultrnr.com"],
-        subject: "BlissWork on-prem deployment request",
-        bodyText: expect.stringContaining("Private Kubernetes cluster"),
-      }),
-      "draft-1",
+    await waitFor(() => expect(api.submitSupportRequest).toHaveBeenCalledOnce());
+    expect(api.submitSupportRequest).toHaveBeenCalledWith(
+      expect.stringContaining("Private Kubernetes cluster"),
     );
     expect(await screen.findByText(/queued for email delivery/)).toBeInTheDocument();
   });
 
-  it("does not report success when the mail API did not queue external delivery", async () => {
+  it("reports success on any backend acceptance, independent of delivery-path bookkeeping", async () => {
+    // The backend's acceptance into the transactional pipeline is success —
+    // the Support submission no longer inspects deliveredInApp/queuedExternal
+    // (that bookkeeping belongs to general Mail compose, not this endpoint).
     const api = makeApi({
-      sendMail: vi.fn().mockResolvedValue({
-        mailId: "draft-1",
-        sentAt: "2026-10-26T09:00:00Z",
-        deliveredInApp: 1,
-        queuedExternal: 0,
-      }),
+      submitSupportRequest: vi.fn().mockResolvedValue({ message: "Your support request has been submitted." }),
     });
     const { user } = renderSupport(api);
     await openPanel(user, /Customizable Support/);
@@ -216,21 +202,51 @@ describe("donation and request submissions", () => {
     await user.type(screen.getByLabelText(/Detailed requirements/), "Please review this request.");
     await user.click(screen.getByRole("button", { name: "Submit request" }));
 
-    expect(await screen.findByText(/support email was not queued/)).toBeInTheDocument();
+    expect(await screen.findByText(/queued for email delivery/)).toBeInTheDocument();
+  });
+
+  it("shows a clear error and allows retry on an HTTP failure from the support endpoint", async () => {
+    const api = makeApi({
+      submitSupportRequest: vi.fn().mockRejectedValue(new Error("429: too many requests")),
+    });
+    const { user } = renderSupport(api);
+    await openPanel(user, /Customizable Support/);
+    await user.type(screen.getByLabelText(/Organization name/), "Example Company");
+    await user.type(screen.getByLabelText(/Work email/), "dev@example.com");
+    await user.type(screen.getByLabelText(/Contact person's name/), "Alex Morgan");
+    await user.selectOptions(screen.getByLabelText(/Request type/), "Other");
+    await user.type(screen.getByLabelText(/^Subject/), "Support request");
+    await user.type(screen.getByLabelText(/Detailed requirements/), "Please review this request.");
+    await user.click(screen.getByRole("button", { name: "Submit request" }));
+
+    expect(await screen.findByText(/too many requests/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry submission" })).toBeInTheDocument();
+  });
+
+  it("fails safely when the support endpoint returns a malformed response", async () => {
+    const api = makeApi({
+      submitSupportRequest: vi.fn().mockRejectedValue(new Error("response validation failed")),
+    });
+    const { user } = renderSupport(api);
+    await openPanel(user, /Customizable Support/);
+    await user.type(screen.getByLabelText(/Organization name/), "Example Company");
+    await user.type(screen.getByLabelText(/Work email/), "dev@example.com");
+    await user.type(screen.getByLabelText(/Contact person's name/), "Alex Morgan");
+    await user.selectOptions(screen.getByLabelText(/Request type/), "Other");
+    await user.type(screen.getByLabelText(/^Subject/), "Support request");
+    await user.type(screen.getByLabelText(/Detailed requirements/), "Please review this request.");
+    await user.click(screen.getByRole("button", { name: "Submit request" }));
+
+    expect(await screen.findByText(/response validation failed/)).toBeInTheDocument();
     expect(screen.queryByText(/queued for email delivery/)).not.toBeInTheDocument();
   });
 
-  it("prevents duplicate request submissions while the email request is in flight", async () => {
-    let resolveSend!: (value: {
-      mailId: string;
-      sentAt: string;
-      deliveredInApp: number;
-      queuedExternal: number;
-    }) => void;
-    const sendMail = vi.fn().mockImplementation(() => new Promise((resolve) => {
+  it("prevents duplicate request submissions while the support request is in flight", async () => {
+    let resolveSend!: (value: { message: string }) => void;
+    const submitSupportRequest = vi.fn().mockImplementation(() => new Promise((resolve) => {
       resolveSend = resolve;
     }));
-    const api = makeApi({ sendMail });
+    const api = makeApi({ submitSupportRequest });
     const { user } = renderSupport(api);
     await openPanel(user, /Request On-Prem Deployment/);
     await user.type(screen.getByLabelText(/Organization name/), "Example Company");
@@ -238,33 +254,23 @@ describe("donation and request submissions", () => {
     await user.type(screen.getByLabelText(/Contact person's name/), "Alex Morgan");
     await user.type(screen.getByLabelText(/Infrastructure and technical requirements/), "Private infrastructure");
     await user.click(screen.getByRole("button", { name: "Submit request" }));
-    await waitFor(() => expect(sendMail).toHaveBeenCalledOnce());
+    await waitFor(() => expect(submitSupportRequest).toHaveBeenCalledOnce());
     const form = screen.getByRole("button", { name: "Submitting…" }).closest("form");
     if (!form) throw new Error("On-prem request form was not found.");
     fireEvent.submit(form);
-    expect(sendMail).toHaveBeenCalledOnce();
+    expect(submitSupportRequest).toHaveBeenCalledOnce();
 
     await act(async () => {
-      resolveSend({
-        mailId: "draft-1",
-        sentAt: "2026-10-26T09:00:00Z",
-        deliveredInApp: 0,
-        queuedExternal: 1,
-      });
+      resolveSend({ message: "Your support request has been submitted." });
     });
     expect(await screen.findByText(/queued for email delivery/)).toBeInTheDocument();
   });
 
-  it("retains a failed customization request and retries with the same idempotency key", async () => {
-    const sendMail = vi.fn()
+  it("retains a failed customization request and allows a retry that resubmits", async () => {
+    const submitSupportRequest = vi.fn()
       .mockRejectedValueOnce(new Error("Email service unavailable"))
-      .mockResolvedValueOnce({
-        mailId: "draft-1",
-        sentAt: "2026-10-26T09:00:00Z",
-        deliveredInApp: 0,
-        queuedExternal: 1,
-      });
-    const api = makeApi({ sendMail });
+      .mockResolvedValueOnce({ message: "Your support request has been submitted." });
+    const api = makeApi({ submitSupportRequest });
     const { user } = renderSupport(api);
     await openPanel(user, /Customizable Support/);
     await user.type(screen.getByLabelText(/Organization name/), "Example Company");
@@ -277,11 +283,7 @@ describe("donation and request submissions", () => {
 
     expect(await screen.findByText(/Email service unavailable/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry submission" }));
-    await waitFor(() => expect(sendMail).toHaveBeenCalledTimes(2));
-    const firstKey = sendMail.mock.calls[0]?.[2];
-    const retryKey = sendMail.mock.calls[1]?.[2];
-    expect(firstKey).toBeDefined();
-    expect(retryKey).toBe(firstKey);
+    await waitFor(() => expect(submitSupportRequest).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/queued for email delivery/)).toBeInTheDocument();
   });
 });

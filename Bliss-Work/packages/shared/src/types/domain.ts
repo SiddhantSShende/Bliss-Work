@@ -817,6 +817,13 @@ export const SendMailResultDTO = z.object({
 });
 export type SendMailResultDTO = z.infer<typeof SendMailResultDTO>;
 
+/** What POST /auth/support answers with — acceptance into the transactional
+ *  email pipeline, not a confirmed inbox delivery (see email-worker). */
+export const SupportRequestResultDTO = z.object({
+  message: z.string(),
+});
+export type SupportRequestResultDTO = z.infer<typeof SupportRequestResultDTO>;
+
 // ── Tasks ──────────────────────────────────────────────────────────────────────
 export const AssigneeStatus = z.enum([
   "SENT",

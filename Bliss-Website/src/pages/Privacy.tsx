@@ -11,10 +11,11 @@ import {
   type LegalSection,
 } from "@/components/legal/LegalDoc";
 
-const LAST_UPDATED = "3 July 2026";
+const LAST_UPDATED = "30 October 2026";
 
 const INTRO: string[] = [
-  `BlissWork is offered internationally. This Privacy Policy applies to all users of the Service worldwide, regardless of the country from which you access it, and explains how AEIV Global Private Limited (“AEIV Global”, “we”, “us”, or “our”), a company incorporated in India, collects, uses, discloses, and protects your personal information when you use BlissWork — our team collaboration platform, including its web application and desktop application distributed through the Microsoft Store (the “Service”).`,
+  `BlissWork is offered or planned for use internationally. This Privacy Policy explains how AEIV Global Private Limited (“AEIV Global”, “we”, “us”, or “our”), a company incorporated in India, handles personal data when you use BlissWork — including its web application, desktop applications, mobile applications where offered, and related services (the “Service”).`,
+  `The information processed and who can access it depend in part on whether your organisation uses a customer-hosted installation or an AEIV-hosted installation, and on the integrations and configuration chosen for that installation. This Policy should be read together with any applicable customer agreement, data-processing addendum (“DPA”), terms of service, and in-product notices; where a customer agreement governs workspace data, that agreement may further define each party's responsibilities.`,
   `By creating an account or using the Service, you agree to the practices described in this Policy. If you do not agree, please do not use the Service.`,
 ];
 
@@ -25,91 +26,122 @@ const SECTIONS: LegalSection[] = [
     body: [
       {
         type: "p",
-        text: `AEIV Global is the operator of BlissWork. For personal information relating to your account registration, billing, and communications with us, AEIV Global acts as the data controller (or “Data Fiduciary” under India’s Digital Personal Data Protection Act, 2023).`,
+        text: `AEIV Global Private Limited is the company responsible for operating and supporting BlissWork.`,
       },
       {
         type: "p",
-        text: `For content you and your colleagues create inside a workspace (such as messages), the organisation that owns the workspace is the controller, and AEIV Global acts as a data processor on that organisation’s behalf, processing such data only per our agreement with them. Business customers may request a Data Processing Addendum (DPA) by contacting us.`,
+        text: `The roles of AEIV Global and your organisation depend on the service arrangement and applicable law. For account registration, AEIV Global communications, and billing or service-administration information that AEIV Global determines how to process, we may act as the relevant controller or Data Fiduciary. For workspace content your organisation places in BlissWork, your organisation may determine the purposes and means of processing, while AEIV Global processes that data to provide the software or hosting service. The actual allocation of responsibilities is set out in the applicable customer agreement and DPA — it is not determined solely by where a server is located.`,
       },
+      {
+        type: "group",
+        heading: "Customer-hosted installations",
+        items: [
+          `Your organisation hosts the software and its data on infrastructure it controls.`,
+          `AEIV Global does not have standing access by default under the intended support model. When support is needed, your organisation provides access for that support work, and depending on the access granted, our support personnel may be able to see personal data in that installation.`,
+        ],
+      },
+      {
+        type: "group",
+        heading: "AEIV-hosted installations",
+        items: [
+          `AEIV Global operates the hosting environment and processes data as part of providing and maintaining the Service.`,
+          `Operational and administrative access may be necessary for service delivery, security, troubleshooting, and incident response, governed by appropriate permissions and procedures.`,
+        ],
+      },
+      { type: "p", text: `Business customers may contact us to discuss a DPA.` },
     ],
   },
   {
     n: 2,
-    title: "Information we collect",
+    title: "Information the Service may process",
     body: [
-      { type: "p", text: `We collect only the information needed to provide a secure collaboration service:` },
+      {
+        type: "p",
+        text: `The information processed depends on the features your organisation uses and its deployment configuration. Categories may include:`,
+      },
       {
         type: "group",
         heading: "a) Account and profile information",
         items: [
-          `Your name and display name`,
-          `Username and email address`,
-          `A securely hashed version of your password (using the Argon2id algorithm — we never store or have access to your plaintext password)`,
+          `Name, display name, username, and email address.`,
+          `Authentication credentials and related security information. Passwords are stored as password hashes, not plaintext.`,
+          `Account identifiers, preferences, roles, and workspace memberships.`,
+          `Security-check and authentication-flow information, such as CAPTCHA responses where a challenge is presented, and multi-factor authentication (MFA) enrolment or verification information where enabled.`,
         ],
       },
       {
         type: "group",
-        heading: "b) Organisation information",
+        heading: "b) Organisation and invitation information",
         items: [
-          `Organisation name and identifier`,
-          `Your role within the organisation (e.g. administrator or member) and your workspace memberships`,
+          `Organisation name and identifiers, membership and role information, and invitation status.`,
+          `Invitee email addresses and role information supplied to send invitations. You confirm that you have a proper basis to share that person's email address with us.`,
         ],
       },
       {
         type: "group",
-        heading: "c) Invitations",
+        heading: "c) Collaboration content",
         items: [
-          `When you invite a colleague, we process the invitee’s email address and assigned role to deliver the invitation. You confirm that you have a proper basis to share that person’s email address with us.`,
+          `Direct messages, channel messages, conversation membership, comments, tasks, projects, deadlines, read or delivery state, and related metadata.`,
+          `Mail-style messages, drafts, mailbox folders, and related metadata, including deleted-item and restore state.`,
+          `Attachments, uploaded files, generated media, and other content you or your colleagues choose to share.`,
+          `Meeting information, participants, call signalling and lifecycle metadata, call chat and notes, and recordings where recording functionality is enabled and used.`,
+          `Reports and analytics generated from workspace, task, member, or activity information, where those features are available.`,
         ],
       },
       {
         type: "group",
-        heading: "d) Content and activity data",
+        heading: "d) Presence, activity, and telemetry",
         items: [
-          `Messages you send, conversation membership, and read receipts, so your team’s conversations synchronise across devices`,
-          `On Windows desktop, while you are signed in, BlissWork records the name of the foreground application's executable and timestamps and durations for active and operating-system-idle intervals. We use these data to calculate activity summaries. We do not collect window titles, full executable paths, keystrokes, screen contents, or browsing history through this tracking. See Section 5 for who can see activity data.`,
+          `Online or connection status and service events needed to operate and secure the Service.`,
+          `Server-side events relating to sign-ins and actions involving messages, tasks, and other features.`,
+          `Depending on the client and deployment configuration, activity records may include foreground application names, timestamps, durations, operating-system idle/active information, and other activity metadata. On Windows desktop, while you are signed in, this can include periodic sampling of the foreground application and operating-system idle-time information. We do not collect window titles, keystrokes, screen contents, or browsing history through this feature.`,
+          `Attachment open/download events and other operational events may be recorded.`,
+          `Activity data may be visible to workspace administrators. Ordinary members are intended to be able to view only their own activity records; visibility can depend on role, configuration, and your organisation's policy. See Section 5.`,
         ],
       },
       {
         type: "group",
-        heading: "e) Presence data",
-        items: [`Real-time online/connection status, so colleagues can see who is currently active`],
-      },
-      {
-        type: "group",
-        heading: "f) Authentication and session data",
+        heading: "e) Technical, diagnostic, and security information",
         items: [
-          `A single essential authentication cookie named “refresh_token”, set as HttpOnly, Secure, and SameSite, used solely to keep you signed in. We do not use advertising, marketing, or third-party analytics cookies.`,
-          `Short-lived access tokens used to authenticate your requests`,
+          `IP address, timestamps, browser/device and application information, request logs, error details, and operational metrics.`,
+          `Authentication/session data (including an essential authentication cookie used to keep you signed in), audit records, and records of account or administrative actions.`,
+          `Network, service-health, and incident information generated by the deployment.`,
         ],
       },
       {
         type: "group",
-        heading: "g) Security and audit logs",
+        heading: "f) Location information",
         items: [
-          `Records of account and administrative actions (who did what, and when), maintained in a tamper-evident form for security and accountability`,
+          `If location-sharing, maps, reverse-geocoding, static map, or geolocation features are used, the Service may process coordinates, approximate location, public IP address, or related location-request information.`,
         ],
       },
       {
         type: "group",
-        heading: "h) Technical and log data",
+        heading: "g) Integration information",
         items: [
-          `Standard server logs including IP address, browser/device type, and timestamps, generated automatically when you use the Service and used for security, diagnostics, and reliability`,
+          `Connected-account identifiers, OAuth tokens and permissions, provider configuration, and data necessary to carry out an integration you or your organisation enables.`,
+          `Content you choose to send to an external integration, such as a message sent to a Slack or Microsoft Teams destination.`,
         ],
       },
       {
         type: "group",
-        heading: "i) Payment information (for paid subscriptions)",
-        items: [`See Section 6. We do not store your full payment card details on our servers.`],
+        heading: "h) Billing, credits, and transaction information",
+        items: [
+          `Organisation billing information, including organisation identifiers, purchase/order records, credit balances or movements, amounts, currency, transaction references, billing status, and relevant timestamps.`,
+          `Information about administrator-initiated credit purchases and membership changes that affect credit consumption or renewal calculations.`,
+          `Limited billing/contact and payment-status information needed to reconcile purchases, apply credits, process renewals, manage insufficient-credit or grace-period states, prevent duplicate processing, provide receipts or support, and maintain accounting/audit records. Payment card and other payment credentials are processed by our configured payment provider rather than stored by BlissWork as full payment credentials.`,
+        ],
       },
       {
         type: "group",
-        heading: "j) Support communications",
-        items: [`Any information you provide when you contact us for support`],
+        heading: "i) Support communications",
+        items: [
+          `Information you or your organisation provides when requesting support, plus relevant diagnostics or records made available during an authorised support session.`,
+        ],
       },
       {
         type: "p",
-        text: `We do not collect special categories of sensitive data, and we do not require any information beyond what is necessary to operate the Service.`,
+        text: `The precise data categories depend on the enabled features, configuration, and deployment. We do not collect special categories of sensitive data, and organisations should configure optional integrations only where they have an appropriate basis to do so.`,
       },
     ],
   },
@@ -117,30 +149,30 @@ const SECTIONS: LegalSection[] = [
     n: 3,
     title: "How we use your information and legal bases",
     body: [
-      { type: "p", text: `We use your information to:` },
+      { type: "p", text: `We may process information to:` },
       {
         type: "ul",
         items: [
-          `Provide, maintain, and secure the Service (authenticating you, delivering messages and invitations, showing presence, syncing your data)`,
-          `Maintain audit trails and prevent fraud, abuse, and unauthorised access`,
-          `Provide customer support and respond to your requests`,
-          `Send essential service communications (e.g. security, account, and transactional notices)`,
-          `Comply with legal obligations and enforce our terms`,
-          `Process payments and manage subscriptions (where applicable)`,
-          `Improve the reliability and performance of the Service`,
+          `Create and administer accounts, authenticate users, and manage organisation membership`,
+          `Provide collaboration, messaging, task, meeting, file, and notification functionality`,
+          `Operate, maintain, troubleshoot, and secure the Service`,
+          `Record activity and audit events where the relevant feature is enabled`,
+          `Generate reports and analytics for supported workspace, task, member, and activity scopes`,
+          `Investigate suspected fraud, abuse, security incidents, or service failures`,
+          `Respond to support requests and communicate service or security notices`,
+          `Operate optional integrations, maps, email, billing, backup, monitoring, and update features selected for the deployment`,
+          `Administer the credit-based billing model, including recording credit purchases, applying credits, calculating renewals, handling payment confirmations or failures, and reconciling billing records`,
+          `Meet legal obligations, enforce agreements, and establish or defend legal claims`,
+          `Improve service reliability and diagnose technical problems`,
         ],
       },
       {
         type: "p",
-        text: `Where the GDPR / UK GDPR applies, our legal bases are: performance of a contract (to provide the Service), legitimate interests (to secure and improve the Service and prevent abuse), consent (where required, which you may withdraw at any time), and compliance with a legal obligation. Under India’s DPDP Act, we process personal data based on your consent or for legitimate uses as permitted by law.`,
+        text: `We do not intend to sell personal data or use it for targeted advertising, and we do not use your messages, files, or other business content to train artificial intelligence or machine-learning models. If we introduce AI-powered features in the future, we will update this Policy and, where required, obtain your consent before doing so.`,
       },
       {
         type: "p",
-        text: `We do not sell your personal information, and we do not use it for advertising or cross-context behavioural profiling.`,
-      },
-      {
-        type: "p",
-        text: `We do not use your messages, files, or other business content to train artificial intelligence or machine-learning models. If we introduce AI-powered features in the future, we will update this Policy and, where required, obtain your consent before doing so.`,
+        text: `The legal basis for processing depends on the applicable law, the purpose, and whether AEIV Global or your organisation determines the processing. Where the GDPR / UK GDPR applies, our legal bases are typically performance of a contract, legitimate interests, consent (which you may withdraw at any time), and compliance with a legal obligation. Under India's DPDP Act, we process personal data based on your consent or for legitimate uses as permitted by law. This Policy does not itself establish that every processing activity is lawful; where consent is required, it is obtained and managed as required by applicable law.`,
       },
     ],
   },
@@ -150,109 +182,182 @@ const SECTIONS: LegalSection[] = [
     body: [
       {
         type: "p",
-        text: `BlissWork uses a single essential authentication cookie (“refresh_token”) to keep you securely signed in. Because it is strictly necessary to the Service, it does not require consent under applicable law. We do not use analytics, advertising, or social-media tracking cookies.`,
+        text: `BlissWork uses an essential authentication cookie to keep you securely signed in. Because it is strictly necessary to the Service, it does not require consent under applicable law. We do not use advertising or social-media tracking cookies. Our repository review did not identify a third-party analytics or error-reporting SDK in the inspected application code, but production configuration can vary by deployment.`,
       },
     ],
   },
   {
     n: 5,
-    title: "How we share information",
+    title: "Activity monitoring and workspace visibility",
     body: [
-      { type: "p", text: `We share personal information only in these limited circumstances:` },
       {
-        type: "ul",
-        items: [
-          `Within your organisation: your display name, presence, messages, and activity are visible to other members of your workspace, as inherent to a collaboration tool.`,
-          `Service providers (processors): we use trusted third parties who process data on our behalf under contract, including a transactional email provider (to deliver invitation and account emails), our cloud hosting/infrastructure provider, and — for paid plans — a payment processor. These providers are bound to use your data only as we instruct.`,
-          `Distribution platform: the desktop app is distributed via the Microsoft Store; Microsoft’s own privacy terms govern any data it collects through the store.`,
-          `Legal and safety: where required by law, court order, or to protect the rights, safety, and security of our users, the public, or AEIV Global.`,
-          `Business transfers: in connection with a merger, acquisition, or sale of assets, subject to this Policy.`,
-        ],
+        type: "p",
+        text: `BlissWork includes activity-recording and monitoring functionality. Depending on the client and deployment, this can include operational activity events and, on Windows desktop, information such as the foreground application name and idle/active durations.`,
       },
       {
         type: "p",
-        text: `We do not sell or rent your personal information to data brokers, advertisers, or any third party for their own marketing.`,
+        text: `Workspace administrators can view other members' activity records. Ordinary members are intended to be able to view only their own activity records. A workspace administrator's role does not, by itself, grant access to read members' private messages or open their attachments — access to private communications remains governed by the product's permissions and applicable agreements.`,
       },
       {
         type: "p",
-        text: `Law enforcement and legal requests: we do not voluntarily hand your data to governments. We disclose personal information to law enforcement or other authorities only when compelled by valid legal process (such as a binding court order or subpoena), or where strictly necessary to protect the rights, safety, and security of our users, the public, or AEIV Global. Where we are legally permitted to do so, we will notify the affected organisation before disclosing.`,
+        text: `Activity records can reveal patterns of application use and work behaviour. Organisations using BlissWork are responsible for configuring and using monitoring features lawfully and for providing any notices or obtaining any permissions required of them. AEIV Global separately assesses its own obligations for the activity processing it performs.`,
+      },
+      {
+        type: "p",
+        text: `Whether and under what conditions activity monitoring may be used for people under 18 is under legal review; our product's intended audience and age-assurance approach have not been finalised for this purpose. See Section 13.`,
       },
     ],
   },
   {
     n: 6,
-    title: "Payments and subscriptions",
+    title: "Hosting, data location, and self-hosted deployments",
     body: [
       {
         type: "p",
-        text: `BlissWork may offer paid subscriptions. When it does, payments will be processed either through the Microsoft Store (where Microsoft acts as merchant of record and processes your payment information under its own privacy policy) or through a third-party payment processor (such as Stripe or Paddle). In both cases, payment card processing is handled by the PCI-DSS-compliant provider, and we do not store your full card number on our systems. We retain only limited billing records (such as plan, transaction identifiers, and invoices) required for accounting and legal compliance.`,
+        text: `BlissWork may be deployed on infrastructure operated by your organisation or hosted by AEIV Global.`,
+      },
+      {
+        type: "group",
+        heading: "Customer-hosted installations",
+        items: [
+          `The intended model is for your organisation's data to be stored on its own infrastructure, with AEIV Global support access provided by your organisation when support is required, rather than being continuously available by default.`,
+          `Data may nevertheless be transmitted outside your infrastructure if the installation uses external endpoints, integrations, email relays, object storage, offsite backups, monitoring destinations, certificate services, or other external providers. A self-hosted database alone does not guarantee that all application traffic stays within your environment — some default builds and configurations communicate with AEIV Global-operated endpoints (for example for realtime/call signalling), and these defaults should be reviewed against your intended deployment model.`,
+        ],
+      },
+      {
+        type: "group",
+        heading: "AEIV-hosted installations",
+        items: [
+          `Data is processed within the hosting environment operated for BlissWork, and AEIV Global may perform operational and administrative processing necessary to provide, maintain, secure, and support the Service.`,
+          `The actual hosting region, providers, and data flows depend on the deployment and are described in the applicable service documentation or customer agreement.`,
+        ],
       },
     ],
   },
   {
     n: 7,
-    title: "International data transfers",
+    title: "Third-party services and disclosures",
     body: [
       {
         type: "p",
-        text: `BlissWork is used around the world, and your information may be processed in, and transferred to, countries other than the one in which you live — including India, where AEIV Global is based, and the regions where our infrastructure providers operate. Your information is processed on secure servers provided by a third-party hosting provider.`,
-      },
-      {
-        type: "p",
-        text: `Wherever your personal information is transferred across borders, we apply appropriate safeguards recognised under applicable law to ensure it remains protected, including:`,
+        text: `Depending on the deployment configuration and features used, information may be sent to or processed by categories of services that can include:`,
       },
       {
         type: "ul",
         items: [
-          `Standard Contractual Clauses (SCCs) approved by the European Commission and, for the UK, the UK International Data Transfer Agreement / Addendum;`,
-          `Reliance on adequacy decisions where they exist; and`,
-          `Equivalent contractual and technical measures where required by your local law.`,
+          `BlissWork's realtime and call-signalling infrastructure`,
+          `Email/SMTP services, which may receive recipient addresses, email content, account/security links, notifications, and attachments`,
+          `Google services (OAuth/Gmail APIs and, if enabled, geolocation functionality) and Microsoft identity/Graph services, including Teams messaging where enabled`,
+          `Slack, when you or your organisation enables Slack messaging`,
+          `Map and geolocation providers for map-related requests, which may include coordinates or an approximate location derived from public IP address`,
+          `A payment service provider, which processes payment, transaction, contact, device/network, and fraud-prevention information under its own privacy terms`,
+          `S3-compatible object storage when selected for attachments, generated media, or recordings`,
+          `A configured encryption-key-management service, offsite backup destination, and operational alert receiver`,
+          `Public certificate authorities, where automatic public TLS certificate issuance is enabled`,
+          `A currency-exchange-rate data provider, used to refresh billing rate calculations`,
+          `App-distribution platforms (such as the Microsoft Store), which may process information under their own terms when you obtain or update the Service through them`,
         ],
       },
-      { type: "p", text: `You may contact us to request more information about these safeguards.` },
+      {
+        type: "p",
+        text: `Users may also choose to open or share information through external services such as maps or messaging apps; those services receive information included in the link or share action and may collect their own network metadata.`,
+      },
+      {
+        type: "p",
+        text: `Some of these services are optional, customer-selected, or used only for a specific feature; the provider, destination, and data transferred depend on the actual configuration. AEIV Global maintains an accurate provider/subprocessor list, available on request, and distinguishes providers selected by AEIV Global from those configured independently by customers.`,
+      },
+      {
+        type: "p",
+        text: `We do not sell or rent your personal information to data brokers, advertisers, or any third party for their own marketing. We disclose personal information to law enforcement or other authorities only when compelled by valid legal process, or where strictly necessary to protect the rights, safety, and security of our users, the public, or AEIV Global, and, where legally permitted, we will notify the affected organisation before disclosing.`,
+      },
     ],
   },
   {
     n: 8,
-    title: "Data retention and deletion",
+    title: "International data transfers",
     body: [
       {
         type: "p",
-        text: `We retain your personal information for as long as your account or organisation remains active, and thereafter only as long as necessary to comply with our legal obligations, resolve disputes, and enforce our agreements. When an organisation is deleted, its encryption keys are destroyed (crypto-shredding), rendering its data permanently unreadable. Residual copies in encrypted backups are purged on our routine backup-rotation cycle.`,
+        text: `Depending on the hosting model, service configuration, connected integrations, and the location of users, information may be processed in India or other countries. Transfers can occur through the hosting environment, external integrations, email delivery, storage, backups, support access, or other configured services.`,
       },
       {
-        type: "group",
-        heading: "How to delete your data",
-        items: [
-          `Delete your account: you may delete your individual account at any time from your account settings, or by contacting us. This removes your profile and personal details from our active systems.`,
-          `Delete a workspace/organisation: an organisation administrator may delete the entire organisation. This permanently destroys the organisation’s encryption keys (crypto-shredding), so its messages and data can no longer be read by anyone, including us.`,
-          `Timing: deletions take effect on our active systems promptly, and the data is then removed from encrypted backups as those backups expire on our routine rotation cycle. We retain limited records only where required by law (for example, tax or accounting records).`,
-        ],
+        type: "p",
+        text: `Where cross-border transfer safeguards are required by applicable law, we apply the mechanisms recognised for your jurisdiction, such as Standard Contractual Clauses (SCCs) approved by the European Commission, the UK International Data Transfer Agreement/Addendum, or reliance on applicable adequacy decisions. You may contact us to request more information about the safeguards applicable to your deployment. Organisations operating their own installations should review the destinations and providers they configure and their own obligations for cross-border processing.`,
       },
     ],
   },
   {
     n: 9,
-    title: "How we protect your data",
+    title: "Data retention and deletion",
     body: [
-      { type: "p", text: `Security is core to BlissWork:` },
       {
-        type: "ul",
+        type: "p",
+        text: `We retain information for as long as needed for the purpose for which it was collected, subject to applicable legal, security, contractual, and operational requirements. Specific periods depend on the data category and deployment. The Mail feature includes a Deleted folder and Restore action; please check your organisation's current deployment for the applicable retention window for that feature.`,
+      },
+      {
+        type: "p",
+        text: `When an account is deleted, some information may remain where necessary for legitimate and lawful purposes, including shared messages, files, or records that other participants or the organisation continue to need; organisational audit and security records; billing and transaction records required for legal, accounting, or dispute purposes; and records needed to investigate security incidents or enforce agreements. Retention is limited to the relevant purpose, access is restricted, and information is deleted or anonymised when no longer needed, subject to applicable law and technical constraints.`,
+      },
+      {
+        type: "group",
+        heading: "How to delete your data",
         items: [
-          `Encryption at rest: sensitive fields (including email addresses, display names, and message content) are encrypted using AES-256-GCM, with encryption scoped per organisation.`,
-          `Encryption in transit: all data is transmitted over TLS.`,
-          `Strict tenant isolation: each organisation’s data is isolated at the database level (row-level security), so one organisation cannot access another’s data.`,
-          `Password protection: passwords are hashed with Argon2id and are never stored in plaintext.`,
-          `Tamper-evident audit logs and crypto-shredding for verifiable, permanent deletion.`,
+          `Delete your account: you may delete your individual account at any time from your account settings, or by contacting us.`,
+          `Delete a workspace/organisation: an organisation administrator may delete the entire organisation, which is designed to render its data permanently unreadable through destruction of the organisation's encryption keys.`,
+          `Timing: deletions take effect on active systems promptly; residual copies in encrypted backups are removed as those backups expire on the routine rotation cycle. We retain limited records only where required by law (for example, tax or accounting records).`,
         ],
       },
       {
         type: "p",
-        text: `No system is perfectly secure, but we maintain administrative, technical, and organisational measures appropriate to the sensitivity of the data.`,
+        text: `For customer-hosted installations, your organisation may control its own infrastructure, backups, and some retention settings; the customer agreement specifies the respective responsibilities of your organisation and AEIV Global.`,
+      },
+    ],
+  },
+  {
+    n: 10,
+    title: "Data export and your privacy rights",
+    body: [
+      {
+        type: "p",
+        text: `BlissWork includes reporting and export controls in some areas; availability depends on the module, selected date range, workspace/member scope, permissions, and deployment configuration. The existence of an export function does not by itself mean every category of your personal data is included in every export. Exported reports may contain sensitive organisational or member information and should be shared only with authorised recipients through approved channels.`,
       },
       {
         type: "p",
-        text: `Breach notification: if we become aware of a security incident that compromises your personal information, we will notify the affected organisations and users, and the relevant supervisory authorities, without undue delay and as required by applicable law (including the GDPR and India’s DPDP Act, 2023).`,
+        text: `Subject to applicable law, you may have rights to request access to personal data, correction, deletion, portability or a copy, withdrawal of consent where processing is based on consent, objection or restriction where applicable, and grievance or complaint handling. Rights vary by jurisdiction and may be subject to lawful exceptions, including protection of other people's information, security, legal retention duties, and organisational recordkeeping requirements.`,
+      },
+      {
+        type: "node",
+        node: (
+          <p className="text-[15px] leading-relaxed text-muted">
+            To make a privacy request, contact us at <MailLink />. We may need to verify your identity
+            and clarify the request. For workspace content in a customer-hosted or customer-managed
+            environment, we may need to involve the relevant organisation. We will respond within the
+            period required by applicable law, and we will not discriminate against you for exercising
+            your rights.
+          </p>
+        ),
+      },
+    ],
+  },
+  {
+    n: 11,
+    title: "Security",
+    body: [
+      { type: "p", text: `We use or support technical and organisational measures intended to protect information, which may include:` },
+      {
+        type: "ul",
+        items: [
+          `Authentication and access controls, with CAPTCHA challenges and multi-factor authentication where configured or required`,
+          `Tenant separation and permission checks between organisations`,
+          `Encryption in transit (TLS) and encryption of selected stored data at rest`,
+          `Password hashing (passwords are never stored in plaintext)`,
+          `Audit and operational logs, maintained in a tamper-evident form for security and accountability`,
+          `Backup and recovery processes, and monitoring/incident-response procedures`,
+        ],
+      },
+      {
+        type: "p",
+        text: `We advise users never to disclose passwords, MFA codes, backup codes, reset links, session cookies, or access tokens, and never to include secrets or private customer/message data in support requests. The exact controls depend on the deployed version and configuration; no system can be guaranteed to be completely secure.`,
       },
       {
         type: "node",
@@ -268,83 +373,69 @@ const SECTIONS: LegalSection[] = [
     ],
   },
   {
-    n: 10,
-    title: "Your rights",
-    body: [
-      {
-        type: "p",
-        text: `Wherever you live, you may have some or all of the following rights over your personal information:`,
-      },
-      {
-        type: "ul",
-        items: [
-          `Access the personal information we hold about you`,
-          `Correct inaccurate or incomplete information`,
-          `Delete your personal information (“right to erasure”)`,
-          `Restrict or object to certain processing`,
-          `Data portability — receive your data in a portable format`,
-          `Withdraw consent at any time, without affecting prior lawful processing`,
-          `Lodge a complaint with your data protection authority`,
-        ],
-      },
-      {
-        type: "node",
-        node: (
-          <p className="text-[15px] leading-relaxed text-muted">
-            To exercise any right, contact us at <MailLink />. We will respond within the timeframes
-            required by applicable law. We will not discriminate against you for exercising your rights.
-          </p>
-        ),
-      },
-    ],
-  },
-  {
-    n: 11,
-    title: "Region-specific disclosures",
-    body: [
-      {
-        type: "p",
-        text: `Because BlissWork is used internationally, the following region-specific rights apply in addition to the rights above:`,
-      },
-      {
-        type: "sub",
-        heading: "India (Digital Personal Data Protection Act, 2023)",
-        text: `You are a “Data Principal” and AEIV Global is the “Data Fiduciary”. You have the right to access, correct, and erase your data, to grievance redressal, and to nominate another individual to exercise your rights in the event of death or incapacity. You may address any grievance to our Grievance Officer (Section 13).`,
-      },
-      {
-        type: "sub",
-        heading: "European Economic Area & United Kingdom (GDPR / UK GDPR)",
-        text: `You have the rights listed in Section 10 and may lodge a complaint with your local supervisory authority. Our legal bases are described in Section 3.`,
-      },
-      {
-        type: "sub",
-        heading: "United States — California (CCPA/CPRA) and other state laws",
-        text: `In the preceding 12 months we have collected the categories of personal information described in Section 2. We do not sell or share personal information as those terms are defined under the CCPA/CPRA, and we do not use it for cross-context behavioural advertising. You have the rights to know, delete, correct, and opt out, and the right to non-discrimination. Residents of other US states with privacy laws (such as Virginia, Colorado, Connecticut, Utah, and Texas) have comparable rights, which we honour.`,
-      },
-      {
-        type: "sub",
-        heading: "Canada (PIPEDA), Brazil (LGPD), Australia (Privacy Act), and other regions",
-        text: `Residents of these and other countries may have comparable rights over their personal information, which we honour to the extent required by local law.`,
-      },
-      {
-        type: "sub",
-        heading: "Other jurisdictions",
-        text: `If your country grants you privacy rights not listed above, contact us and we will honour them as required by applicable law.`,
-      },
-    ],
-  },
-  {
     n: 12,
-    title: "Children’s privacy",
+    title: "Security incidents",
     body: [
       {
         type: "p",
-        text: `BlissWork is a workplace product intended for use by individuals aged 18 and older and is not directed to children. We do not knowingly collect personal information from children. If you believe a child has provided us data, contact us and we will delete it.`,
+        text: `AEIV Global is responsible for coordinating the product-level response to security incidents involving BlissWork. For customer-hosted installations, the customer must cooperate by providing relevant information and access when necessary to investigate an incident affecting that installation.`,
+      },
+      {
+        type: "p",
+        text: `If we become aware of a security incident that compromises your personal information, we will notify the affected organisations and users, and the relevant supervisory authorities, without undue delay and as required by applicable law (including the GDPR and India's DPDP Act, 2023) and the applicable customer agreement.`,
       },
     ],
   },
   {
     n: 13,
+    title: "Children and users under 18",
+    body: [
+      {
+        type: "p",
+        text: `BlissWork is primarily a workplace collaboration product. Our current product intention is that people of any age may use the Service, with users recommended to be over 13; this recommendation is not itself an age-verification mechanism or an adults-only restriction.`,
+      },
+      {
+        type: "p",
+        text: `The handling of personal data belonging to users under 18 — particularly continuous Windows activity monitoring described in Section 5 — is under legal review. Disclosure in our terms, a user's download decision, or parental consent should not be assumed to authorise every form of monitoring. We are obtaining advice on the applicable child-data rules, monitoring restrictions, exemptions, age assurance, and any required consent or safeguards, and will update this section once that review is complete.`,
+      },
+      {
+        type: "p",
+        text: `Users can report inappropriate content through the reporting provisions available in the Service, where implemented. If you believe a child has provided us data in a manner inconsistent with this Policy, contact us and we will address it.`,
+      },
+    ],
+  },
+  {
+    n: 14,
+    title: "Region-specific disclosures",
+    body: [
+      {
+        type: "p",
+        text: `Privacy rights and obligations vary by jurisdiction. Depending on where you live and how the Service is provided, applicable laws may grant rights to access, correct, delete, obtain a copy of, or object to certain processing of personal data, and to complain to a regulator or seek grievance redressal. This section is a general summary, not a guarantee that every right is available in every jurisdiction.`,
+      },
+      {
+        type: "sub",
+        heading: "India (Digital Personal Data Protection Act, 2023)",
+        text: `The DPDP Act and its implementing rules may apply to relevant processing. You may have rights to access, correct, and erase your data, to grievance redressal, and to nominate another individual to exercise your rights in the event of death or incapacity. The applicable roles, rights, notices, child-data obligations, and grievance process, including the appointment and contact details of a Grievance Officer, are being finalised with legal counsel and will be published here once confirmed; in the meantime, address any grievance using the contact details in Section 15.`,
+      },
+      {
+        type: "sub",
+        heading: "European Economic Area & United Kingdom (GDPR / UK GDPR)",
+        text: `Where GDPR or UK GDPR applies, you have rights as described in Section 10 and may lodge a complaint with your local supervisory authority. Our legal bases are described in Section 3; cross-border transfer mechanisms are described in Section 8.`,
+      },
+      {
+        type: "sub",
+        heading: "United States and other jurisdictions",
+        text: `Additional privacy laws (for example in California and other US states) may provide rights relating to access, deletion, correction, opt-out, or other processing. We do not sell or share personal information as those terms are defined under applicable state law, and we do not use it for cross-context behavioural advertising. The precise disclosures and obligations depend on the relevant law and the Service's activities in your jurisdiction.`,
+      },
+      {
+        type: "sub",
+        heading: "Other regions",
+        text: `Residents of other countries (including under PIPEDA, LGPD, and comparable laws) may have equivalent rights over their personal information, which we honour to the extent required by local law. If your country grants you privacy rights not listed above, contact us and we will honour them as required by applicable law.`,
+      },
+    ],
+  },
+  {
+    n: 15,
     title: "Contact us",
     body: [
       {
@@ -361,26 +452,23 @@ const SECTIONS: LegalSection[] = [
                 Security &amp; vulnerability reports: <MailLink />
               </p>
             </div>
-            <div>
-              <p className="font-semibold text-fg">Grievance Officers</p>
-              <p className="text-sm text-muted/80">(as required under the DPDP Act, 2023)</p>
-              <p className="mt-1">Mr. Siddhant Shende and Mr. Nitish Goyal</p>
-              <p>
-                Email: <MailLink />
-              </p>
-            </div>
+            <p className="text-sm text-muted/80">
+              The names and contact details of any legally required Grievance Officer or privacy
+              representative, and any dedicated in-product support channel, will be published here once
+              confirmed.
+            </p>
           </div>
         ),
       },
     ],
   },
   {
-    n: 14,
+    n: 16,
     title: "Changes to this Policy",
     body: [
       {
         type: "p",
-        text: `We may update this Policy from time to time. We will revise the “Last updated” date above and, for material changes, notify account administrators by email or in-app notice. Your continued use of the Service after an update constitutes acceptance of the revised Policy.`,
+        text: `We may update this Policy to reflect changes to BlissWork, our data practices, or applicable law. We will revise the “Last updated” date above and, for material changes, provide notice where required by law or the applicable customer agreement. Continued use of the Service after an update does not, by itself, substitute for any consent or notice required by applicable law.`,
       },
     ],
   },
@@ -404,7 +492,7 @@ export default function Privacy() {
         <Container className="max-w-3xl">
           <Reveal>
             <p className="text-sm text-muted">
-              Version 1.0 · Last updated: <span className="font-medium text-fg">{LAST_UPDATED}</span> ·
+              Version 1.1 · Last updated: <span className="font-medium text-fg">{LAST_UPDATED}</span> ·
               Applies to BlissWork worldwide
             </p>
           </Reveal>

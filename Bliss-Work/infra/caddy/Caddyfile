@@ -201,6 +201,17 @@
 			import upstream sticky-svc 8008
 		}
 	}
+	# Donations (Settings → Support). billing-svc's own CORSMiddleware
+	# (allow_origins=[WEB_ORIGIN]) only ever applies if a request reaches it —
+	# without this block OPTIONS/POST both fell through to the SPA catch-all
+	# below, which 405s a non-GET and sends no CORS headers at all, surfacing
+	# in the browser as a failed preflight ("Failed to fetch"). Keep in
+	# lock-step with Caddyfile.waf.
+	handle_path /api/billing/* {
+		reverse_proxy {
+			import upstream billing-svc 8010
+		}
+	}
 	# Read-composition GraphQL gateway. NOT under /api/<svc>/* because it is not
 	# one service's API — it composes several. Kept on the SAME ORIGIN as
 	# /api/* so the browser reuses the one HTTP/2 connection it already has, and

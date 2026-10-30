@@ -261,6 +261,14 @@
 				import upstream sticky-svc 8008
 			}
 		}
+		# Donations (Settings → Support). Kept in lock-step with the plain
+		# Caddyfile — see that file's comment for why the missing route (not
+		# app-level CORS) was the actual root cause of the donation failure.
+		handle_path /api/billing/* {
+			reverse_proxy {
+				import upstream billing-svc 8010
+			}
+		}
 		# Read-composition GraphQL gateway. NOT under /api/<svc>/* because it is not
 		# one service's API — it composes several. Kept on the SAME ORIGIN as
 		# /api/* so the browser reuses the one HTTP/2 connection it already has, and

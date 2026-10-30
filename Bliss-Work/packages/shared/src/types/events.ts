@@ -1284,6 +1284,16 @@ const CallAcceptServer = z.object({ type: z.literal("call.accept"), fromUserId: 
 const CallDeclineServer = z.object({ type: z.literal("call.decline"), fromUserId: z.string().uuid(), callId: z.string().uuid() });
 const CallCancelServer = z.object({ type: z.literal("call.cancel"), fromUserId: z.string().uuid(), callId: z.string().uuid() });
 const CallEndServer = z.object({ type: z.literal("call.end"), fromUserId: z.string().uuid(), callId: z.string().uuid() });
+// Sent ONLY to the acting user's own other sessions (never to the peer): a
+// ring accepted/declined on one device so its siblings (e.g. web + desktop)
+// can drop the ring immediately instead of timing out into a false missed
+// call. `fromUserId` here is the acting user themself, stamped by the gateway.
+const CallResolvedServer = z.object({
+  type: z.literal("call.resolved"),
+  fromUserId: z.string().uuid(),
+  callId: z.string().uuid(),
+  reason: z.enum(["call.accept", "call.decline"]),
+});
 
 export const ControlFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pong") }),
@@ -1355,6 +1365,7 @@ export const ControlFrame = z.discriminatedUnion("type", [
   CallDeclineServer,
   CallCancelServer,
   CallEndServer,
+  CallResolvedServer,
   z.object({ type: z.literal("rtc.peer.unreachable"), offerId: z.string().uuid(), reason: z.string() }),
   z.object({ type: z.literal("rtc.rate_limited"), retryAfterMs: z.number().int().positive() }),
 ]);
@@ -1379,4 +1390,5 @@ export const CALL_CONTROL_TYPES = new Set<string>([
   "call.decline",
   "call.cancel",
   "call.end",
+  "call.resolved",
 ]);

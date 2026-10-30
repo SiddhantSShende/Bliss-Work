@@ -267,6 +267,31 @@ func (d *Dispatcher) Forward(
 	return true
 }
 
+// EchoToSelf delivers a frame to every OTHER socket the acting user has open
+// — their own sibling sessions (web + desktop, say), not the call peer. It
+// exists because handleCallFrame's call.accept/call.decline only ever
+// addressed the peer: a user's second device never learned the ring it was
+// still showing had already been resolved elsewhere, so it rang out to a
+// false "missed call" (see handleCallFrame's doc comment for the full
+// story). No org/block check: a user's own sessions are always allowed to
+// hear from each other, and there is no "peer" to look up presence for.
+func (d *Dispatcher) EchoToSelf(ctx context.Context, userID string, f Frame) {
+	f.FromUserID = userID
+	f.ToUserID = ""
+	raw, err := MarshalFrame(f)
+	if err != nil {
+		d.log.Warn("rtc self-echo marshal failed", "err", err)
+		return
+	}
+	if d.hub.Fanout(userID, raw) {
+		return
+	}
+	if d.fanout == nil {
+		return
+	}
+	d.fanout.Deliver(ctx, []string{userID}, raw)
+}
+
 // UnreachableFrame returns a control frame the caller can send back to the
 // sender's own connection when toUserId is not connected anywhere.
 func UnreachableFrame(offerID, reason string) ([]byte, error) {

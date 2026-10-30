@@ -1003,6 +1003,40 @@ services:
       resources:
         limits: { cpus: "1.00", memory: 384M }
 
+  # Donations (Settings → Support). NOTE: billingdb is NOT created by the
+  # postgres init SQL on an existing volume. Run scripts/create-billing-db.sh
+  # once before the first deploy or this container crash-loops on a missing
+  # database. Razorpay stays disabled (RAZORPAY_ENABLED=false in .env.prod)
+  # until real gateway credentials are provisioned — see .env.prod.example.
+  billing-svc:
+    <<: *svc-defaults
+    build:
+      # Repository root, not services/billing-svc: the Dockerfile needs the
+      # sibling services/shared/* packages as local path dependencies.
+      context: .
+      dockerfile: services/billing-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/billing-svc:${IMAGE_TAG:-latest}
+    environment:
+      IMAGE_TAG: ${IMAGE_TAG:-dev}
+      TB_ENV: production
+    # env_file inherited from x-svc-defaults (.env.prod carries
+    # BILLING_INTERNAL_TOKEN, BILLING_DATABASE_URL and the RAZORPAY_* vars).
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+      auth-svc: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8010/readyz').status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    deploy:
+      # Two replicas behind the Caddy load balancer (see the header note).
+      # Stateless — same reasoning as auth-svc.
+      replicas: 2
+      resources:
+        limits: { cpus: "1.00", memory: 384M }
+
   telemetry-svc:
     <<: *svc-defaults
     build:
@@ -1341,7 +1375,12 @@ services:
   #
   # All are read-only and stay on the private network — none publish a port.
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:v0.16.0
+    # v0.16.0 predates PG17 (its bgwriter collector still queries
+    # pg_stat_bgwriter.checkpoints_timed/checkpoints_req, which PG17 moved to
+    # pg_stat_checkpointer) and logs "column ... does not exist" on every
+    # scrape against this Postgres 17 instance. v0.17.1+ added PG17-aware
+    # collectors that query pg_stat_checkpointer when the server is >=17.
+    image: prometheuscommunity/postgres-exporter:v0.17.1
     restart: unless-stopped
     environment:
       # Superuser DSN: pg_stat_activity must be visible across ALL seven

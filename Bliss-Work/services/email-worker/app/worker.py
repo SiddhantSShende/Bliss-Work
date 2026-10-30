@@ -35,15 +35,20 @@ from .templates import (
     render_email_verification_email,
     render_invite_email,
     render_password_reset_email,
+    render_support_request_email,
 )
 from tracing import extract_context, inject_headers
 
 INVITE_CREATED = "invite.created"
 PASSWORD_RESET_REQUESTED = "password.reset.requested"
 EMAIL_VERIFICATION_REQUESTED = "email.verification.requested"
+SUPPORT_REQUESTED = "support.requested"
 _HANDLED_TYPES = frozenset(
-    {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED}
+    {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED, SUPPORT_REQUESTED}
 )
+# Fallback only — auth-svc always sets `recipient` on the event itself; this
+# exists so a malformed/old event can't silently lose the destination.
+SUPPORT_REQUEST_RECIPIENT = "siddhant.shende@consultrnr.com"
 # Raw single-use secrets that must never reach Kafka in any form — not the
 # normal event payload (see _fetch_outbox_event), and not a DLQ envelope
 # either (see _to_dlq).
@@ -272,6 +277,8 @@ class EmailWorker:
                 await self._send_invite(event)
             elif event_type == PASSWORD_RESET_REQUESTED:
                 await self._send_password_reset(event)
+            elif event_type == SUPPORT_REQUESTED:
+                await self._send_support_request(event)
             else:  # EMAIL_VERIFICATION_REQUESTED
                 await self._send_email_verification(event)
         except Exception as exc:  # noqa: BLE001 - poison-message handling below
@@ -454,6 +461,38 @@ class EmailWorker:
             event_id=event_id,
             recipient_ref=recipient_ref(str(email)),
         )
+
+    async def _send_support_request(self, event: dict) -> None:
+        """Send a Support-form submission to the fixed support inbox, Reply-To
+        the submitter's own verified address when auth-svc supplied one.
+        Raises on a transient SMTP failure (must NOT commit the offset)."""
+        recipient = event.get("recipient") or SUPPORT_REQUEST_RECIPIENT
+        message = event.get("message", "")
+        username = event.get("username", "a BlissWork user")
+        org_id = event.get("orgId", "")
+        reply_to = event.get("replyTo") or ""
+        event_id = event.get("eventId")
+        user_id = event.get("userId")
+
+        if not message:
+            self._log.warning("incomplete_support_request_skipped", event_id=event_id)
+            await self._mark_sent(str(event_id), user_id)
+            return
+        if reply_to and not is_valid_email(str(reply_to)):
+            reply_to = ""
+
+        text_body, html_body = render_support_request_email(
+            username=str(username), org_id=str(org_id), message=str(message)
+        )
+        await self._mailer.send(
+            to=recipient,
+            subject="BlissWork support request",
+            text_body=text_body,
+            html_body=html_body,
+            reply_to=reply_to,
+        )
+        await self._mark_sent(str(event_id), user_id)
+        self._log.info("support_request_email_sent", event_id=event_id)
 
     async def _on_failure(
         self,
