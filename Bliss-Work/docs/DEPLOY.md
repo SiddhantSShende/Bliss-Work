@@ -513,13 +513,15 @@ the SHA is current, you are looking at a cached page — hard-reload. If it is s
 ends with the tail of each unhealthy service's output — start there.
 
 **`web-builder` fails at `npm ci` with `Missing: <package> from lock file`.**
-The committed `package-lock.json` is inconsistent with the workspace manifests.
-Regenerate it with the pinned Node image/npm version, verify a clean
-`npm ci --ignore-scripts` and the web build in an isolated checkout, and deploy
-only after those checks pass. The web workspace also pins the Alpine
-`lightningcss-linux-x64-musl` optional binary to the locked LightningCSS version;
-keep those versions aligned if the CSS toolchain is upgraded. Do not bypass
-`npm ci` or substitute `npm install` in production.
+The committed root `package-lock.json` is inconsistent with the workspace
+manifests. The root `apps/*` workspace includes mobile, so its lock entry and
+dependency graph must remain in the root lock even though `web-builder` only
+builds the web workspace. Regenerate it with the pinned Node/npm version, verify
+a clean `npm ci --ignore-scripts` and the web build in an isolated checkout, and
+deploy only after those checks pass. The web workspace pins both the Linux GNU
+and Alpine/musl LightningCSS optional binaries to the locked LightningCSS
+version; keep all three versions aligned if the CSS toolchain is upgraded. Do
+not bypass `npm ci` or substitute `npm install` in production.
 
 **Desktop app never updates.** In order:
 1. `curl -i https://communication.rnrtechs.com/downloads/latest.yml` — expect 200,
