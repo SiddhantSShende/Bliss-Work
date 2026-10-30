@@ -35,7 +35,7 @@ export function createChatStickyWindow(threadId: string): BrowserWindow {
       preload: preloadStickyChat,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true, // preload uses only ipcRenderer/contextBridge, both available sandboxed
       additionalArguments: [`--thread-id=${threadId}`],
     },
   });

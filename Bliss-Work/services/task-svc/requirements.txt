@@ -35,6 +35,12 @@ opentelemetry-instrumentation-asyncpg==0.65b0
 # package instead of a copy.
 ../shared/kafka_security
 
+# Stuck-consumer age gauges (kafka_consumer_oldest_inflight_event_age_seconds /
+# kafka_consumer_last_commit_timestamp_seconds), shared across every Python
+# Kafka consumer. See
+# services/shared/kafka_stuck_metrics/kafka_stuck_metrics.py.
+../shared/kafka_stuck_metrics
+
 # At-rest column encryption, shared with every other Python service that
 # encrypts columns. See services/shared/crypto/crypto.py for why this is a
 # local package instead of a copy.
@@ -87,3 +93,8 @@ opentelemetry-instrumentation-asyncpg==0.65b0
 # shared with auth-svc and integrations-svc (every Python service that
 # verifies bearer JWTs). See services/shared/jwks_auth/jwks_auth.py.
 ../shared/jwks_auth
+
+# Connection-pool observability gauges (checked-out/idle/max-capacity),
+# shared with every other Python service. See
+# services/shared/db_pool_metrics/db_pool_metrics.py.
+../shared/db_pool_metrics

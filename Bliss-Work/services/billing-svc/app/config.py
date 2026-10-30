@@ -3,7 +3,7 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 import ssl
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +25,24 @@ class Settings(BaseSettings):
     port: int = 8010
 
     tb_env: str = "development"
+
+    @model_validator(mode="after")
+    def _enforce_prod_safety(self) -> "Settings":
+        if self.tb_env.strip().lower() not in {"production", "prod"}:
+            return self
+        problems: list[str] = []
+        if "billing_dev_pw" in self.billing_database_url:
+            problems.append("BILLING_DATABASE_URL still uses the dev password")
+        if "sslmode=verify-full" not in self.billing_database_url:
+            problems.append("BILLING_DATABASE_URL must use sslmode=verify-full in production")
+        if not self.internal_token:
+            problems.append("BILLING_INTERNAL_TOKEN must be set in production")
+        if problems:
+            raise ValueError(
+                "refusing to start in production with insecure configuration:\n  - "
+                + "\n  - ".join(problems)
+            )
+        return self
 
     # This service's own /internal/* secret — validated against the caller's
     # X-Internal-Token (see app/routes/internal.py), mirroring task-svc's

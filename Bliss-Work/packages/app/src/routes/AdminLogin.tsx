@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Lock, Mail } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { Button, Input } from "@taskboard/ui";
 import { useRuntime } from "../lib/runtime";
-import { AdminThemeProvider } from "../features/admin/adminTheme";
+import "../features/admin/adminTheme.css";
 import {
   SuperAdminAuthError,
   checkSuperAdminSession,
@@ -34,6 +34,7 @@ export function AdminLogin() {
   const [form, setForm] = useState({ email: "", password: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   // A tab that already holds a valid admin token skips the form. The token is
   // re-checked against the server rather than trusted from sessionStorage.
@@ -102,25 +103,41 @@ export function AdminLogin() {
   };
 
   return (
-    <AdminThemeProvider>
+    <div data-admin-theme="dark" className="admin-theme-root admin-login-theme">
       <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden px-4 py-8 sm:px-6">
-        {/* Decorative light only — no content, so the card remains the whole page. */}
+        {/* Decorative light + grid only — no content, so the card remains the whole page. */}
         <div
           aria-hidden
-          className="pointer-events-none absolute -left-28 top-1/4 h-72 w-72 rounded-full bg-accent/10 blur-[110px]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_1px_1px,rgba(255,255,255,0.05)_1px,transparent_0)] [background-size:28px_28px] opacity-40"
         />
         <div
           aria-hidden
-          className="pointer-events-none absolute -right-24 bottom-0 h-80 w-80 rounded-full bg-accent/10 blur-[120px]"
+          className="pointer-events-none absolute -left-32 top-[-10%] h-[420px] w-[420px] rounded-full bg-accent/20 blur-[130px]"
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-28 bottom-[-15%] h-[460px] w-[460px] rounded-full bg-accent/15 blur-[140px]"
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black/40"
         />
 
         <main className="relative w-full max-w-[420px]">
-          <div className="rounded-2xl border border-border bg-surface p-6 shadow-[0_30px_90px_-24px_rgba(0,0,0,0.25)] backdrop-blur-2xl sm:p-8">
-            <h1 className="text-center text-[26px] font-semibold tracking-[-0.02em] text-fg sm:text-[28px]">
-              BlissWork Admin Panel
-            </h1>
+          <div className="mb-7 flex flex-col items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 shadow-[0_0_30px_-4px_var(--color-accent)]">
+              <ShieldCheck size={24} className="text-accent" aria-hidden />
+            </div>
+            <div className="text-center">
+              <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-fg sm:text-[24px]">
+                BlissWork Admin Panel
+              </h1>
+              <p className="mt-1 text-[13px] text-muted">Sign in with your Super Admin credentials</p>
+            </div>
+          </div>
 
-            <form onSubmit={submit} className="mt-7 flex flex-col gap-4">
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-[0_40px_120px_-32px_rgba(0,0,0,0.6)] backdrop-blur-2xl sm:p-8">
+            <form onSubmit={submit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="admin-login-email" className="text-[13px] font-medium text-muted">
                   Email
@@ -128,7 +145,7 @@ export function AdminLogin() {
                 <div className="relative">
                   <Mail
                     size={17}
-                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted transition-colors"
                     aria-hidden
                   />
                   <Input
@@ -144,7 +161,7 @@ export function AdminLogin() {
                     required
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? "admin-login-error" : undefined}
-                    className="h-12 border-border bg-surface-2 pl-11 text-[15px] text-fg placeholder:text-muted focus-visible:border-accent focus-visible:ring-accent/25"
+                    className="h-12 border-border bg-surface-2 pl-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
                   />
                 </div>
               </div>
@@ -161,7 +178,7 @@ export function AdminLogin() {
                   />
                   <Input
                     id="admin-login-password"
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     value={form.password}
                     onChange={(e) => update("password", e.target.value)}
                     autoComplete="current-password"
@@ -169,8 +186,16 @@ export function AdminLogin() {
                     required
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? "admin-login-error" : undefined}
-                    className="h-12 border-border bg-surface-2 pl-11 text-[15px] text-fg placeholder:text-muted focus-visible:border-accent focus-visible:ring-accent/25"
+                    className="h-12 border-border bg-surface-2 pl-11 pr-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted transition-colors hover:text-accent-strong"
+                  >
+                    {showPassword ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
+                  </button>
                 </div>
               </div>
 
@@ -184,13 +209,18 @@ export function AdminLogin() {
                 </p>
               )}
 
-              <Button type="submit" loading={busy} size="lg" className="mt-1 h-12 w-full text-[15px]">
-                {busy ? "Logging in…" : "Super Admin Login"}
+              <Button
+                type="submit"
+                loading={busy}
+                size="lg"
+                className="mt-1 h-12 w-full text-[15px] font-medium shadow-[0_8px_30px_-8px_var(--color-accent)] transition-transform duration-150 hover:-translate-y-[1px] active:translate-y-0"
+              >
+                {busy ? "Logging in…" : "Log in"}
               </Button>
             </form>
           </div>
         </main>
       </div>
-    </AdminThemeProvider>
+    </div>
   );
 }

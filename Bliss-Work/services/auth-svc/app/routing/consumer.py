@@ -20,6 +20,7 @@ from prometheus_client import Counter
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
 from kafka_security import kafka_security_kwargs
+from kafka_stuck_metrics import ConsumerStuckTracker
 
 from ..config import settings
 from ..db import engine
@@ -48,6 +49,14 @@ SKIPPED = Counter(
 APPLY_RETRIES = Counter(
     "auth_routing_apply_retries_total",
     "Routing event writes retried after a transient failure.",
+)
+
+# Observability-only (no commit/retry/DLQ semantics change) — see
+# kafka_stuck_metrics.py for what this tracks and why. site_id is one of a
+# small, deployment-fixed set of region names, not user/request-derived, so
+# it stays a bounded label via the consumer_group it's folded into.
+_stuck_tracker = ConsumerStuckTracker(
+    service="auth-svc", consumer_group=f"auth-routing-{settings.site_id}"
 )
 
 
@@ -125,6 +134,7 @@ class RoutingConsumer:
         async for message in consumer:
             if self._stop.is_set():
                 return
+            _stuck_tracker.on_batch_fetched({TOPIC_ROUTING: [message]})
             if not await self._process(message):
                 # Shutting down mid-retry: the event is NOT applied, so it must
                 # not be committed — the next start redelivers it.
@@ -132,6 +142,7 @@ class RoutingConsumer:
             # Committed AFTER the write (or a deliberate skip). A crash between
             # the two replays the event, which the version check makes a no-op.
             await consumer.commit()
+            _stuck_tracker.on_commit([TOPIC_ROUTING])
 
     async def _process(self, message) -> bool:
         """Apply one message. True when it is safe to commit past it — written,

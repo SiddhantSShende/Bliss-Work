@@ -104,8 +104,9 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
         sessions_created.append(db)
         return _FakeSessionCtx(db)
 
-    async def _quarantine(conn, ids):
+    async def _quarantine(conn, ids, *, service):
         assert conn is main_db  # the connection that holds the row locks
+        assert service == "task-svc"
         events.append(f"quarantine:{ids}")
 
     async def _commit() -> None:
@@ -143,7 +144,8 @@ async def test_a_batch_that_is_only_oversize_still_commits_the_quarantine(monkey
     main_db = _FakeDb(select_rows=[bad])
     quarantined: list = []
 
-    async def _quarantine(conn, ids):
+    async def _quarantine(conn, ids, *, service):
+        assert service == "task-svc"
         quarantined.append((conn, ids))
 
     monkeypatch.setattr(outbox_module, "session", lambda: _FakeSessionCtx(main_db))

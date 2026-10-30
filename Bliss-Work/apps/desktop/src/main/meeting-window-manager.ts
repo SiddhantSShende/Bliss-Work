@@ -196,7 +196,7 @@ export class MeetingWindowManager {
         preload: preloadMain,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true, // preload uses only ipcRenderer/contextBridge, both available sandboxed
       },
     });
 

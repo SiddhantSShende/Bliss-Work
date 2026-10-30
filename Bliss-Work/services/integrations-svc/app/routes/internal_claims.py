@@ -17,6 +17,25 @@ from ..db import set_org_context
 from ..logging_setup import log
 
 
+def _is_pk_violation(exc: IntegrityError, table: str) -> bool:
+    """True only for the expected `{table}_pkey` duplicate-key race.
+
+    SQLAlchemy's asyncpg dialect rebuilds the driver error from a formatted
+    string before raising it as `exc.orig`, copying `sqlstate` but dropping
+    `constraint_name` — the real asyncpg error (which has it) survives only
+    as `exc.orig.__cause__`. Without this check, a bare `except
+    IntegrityError` here would also swallow a NOT NULL violation on org_id
+    (23502) or any other integrity failure as if it were the benign claim
+    race, same bug class auth-svc's Cluster D fixed via
+    `service.unique_violation_constraint`.
+    """
+    orig = getattr(exc, "orig", None)
+    if orig is None or getattr(orig, "sqlstate", None) != "23505":
+        return False
+    driver_exc = getattr(orig, "__cause__", None) or orig
+    return getattr(driver_exc, "constraint_name", None) == f"{table}_pkey"
+
+
 async def _claim_send(db, table: str, id_column: str, entity_id: str, org_id: str) -> str:
     """Atomically claim the right to actually call the provider for `entity_id`.
 
@@ -48,7 +67,10 @@ async def _claim_send(db, table: str, id_column: str, entity_id: str, org_id: st
         )
         await db.commit()
         return "claimed"
-    except IntegrityError:
+    except IntegrityError as exc:
+        if not _is_pk_violation(exc, table):
+            await db.rollback()
+            raise
         await db.rollback()
 
     # The rollback above clears the transaction-local app.org_id GUC.

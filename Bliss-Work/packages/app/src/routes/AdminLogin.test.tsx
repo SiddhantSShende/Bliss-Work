@@ -32,7 +32,7 @@ function renderAdminLogin() {
 
 const emailInput = () => screen.getByLabelText("Email");
 const passwordInput = () => screen.getByLabelText("Password");
-const loginButton = () => screen.getByRole("button", { name: "Super Admin Login" });
+const loginButton = () => screen.getByRole("button", { name: "Log in" });
 
 async function fillCredentials(user: ReturnType<typeof userEvent.setup>) {
   await user.type(emailInput(), "superadmin@example.com");
@@ -71,7 +71,8 @@ describe("AdminLogin", () => {
     expect(passwordInput()).toHaveAttribute("type", "password");
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
     expect(screen.getAllByLabelText("Password")).toHaveLength(1);
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    // Submit button plus the password field's own show/hide toggle.
+    expect(screen.getAllByRole("button")).toHaveLength(2);
   });
 
   it("shows an inline error and does not navigate on invalid credentials", async () => {

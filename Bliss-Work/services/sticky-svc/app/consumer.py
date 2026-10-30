@@ -31,6 +31,7 @@ import uuid
 
 from aiokafka import AIOKafkaConsumer
 from kafka_security import kafka_security_kwargs
+from kafka_stuck_metrics import ConsumerStuckTracker
 from prometheus_client import Counter
 from sqlalchemy import text
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
@@ -79,6 +80,18 @@ SKIPPED = Counter(
 # service's producer, so a poison message must not also be a way to write an
 # unbounded amount of text into the logs.
 _MAX_ID_LEN = 128
+
+# Observability-only (no commit/retry/DLQ semantics change) — see
+# kafka_stuck_metrics.py for what this tracks and why.
+_stuck_tracker = ConsumerStuckTracker(service="sticky-svc", consumer_group=_GROUP_ID)
+
+
+def _by_topic(batches: dict) -> dict[str, list]:
+    """Group aiokafka's {TopicPartition: [records]} batches by topic name."""
+    grouped: dict[str, list] = {}
+    for tp, records in batches.items():
+        grouped.setdefault(tp.topic, []).extend(records)
+    return grouped
 
 
 def _is_permanent_db_error(exc: Exception) -> bool:
@@ -200,11 +213,13 @@ class StickyConsumer:
                 )
                 if not batches:
                     continue
+                _stuck_tracker.on_batch_fetched(_by_topic(batches))
                 if await self._process_batch(batches):
                     failures = 0
                     if self._stop.is_set():
                         break
                     await consumer.commit()
+                    _stuck_tracker.on_commit(_by_topic(batches).keys())
                     continue
 
                 # Transient failure. Rewind every partition to the first message
@@ -433,6 +448,24 @@ class StickyConsumer:
             await db.commit()
 
 
+def _is_claim_race(exc: IntegrityError) -> bool:
+    """True only for the expected `consumed_events_pkey` duplicate-claim race.
+
+    SQLAlchemy's asyncpg dialect rebuilds the driver error from a formatted
+    string before raising it as `exc.orig`, copying `sqlstate` but dropping
+    `constraint_name` — the real asyncpg error (which has it) survives only
+    as `exc.orig.__cause__`. Without this check, a bare `except
+    IntegrityError` would also swallow an unrelated integrity failure as if
+    it were the benign claim race — same bug class auth-svc's Cluster D
+    fixed via `service.unique_violation_constraint`.
+    """
+    orig = getattr(exc, "orig", None)
+    if orig is None or getattr(orig, "sqlstate", None) != "23505":
+        return False
+    driver_exc = getattr(orig, "__cause__", None) or orig
+    return getattr(driver_exc, "constraint_name", None) == "consumed_events_pkey"
+
+
 async def _claim(db, event_id: str) -> bool:
     """Insert into consumed_events; return True if we successfully claimed it.
 
@@ -446,8 +479,14 @@ async def _claim(db, event_id: str) -> bool:
             {"eid": event_id},
         )
         return True
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
+        if not _is_claim_race(exc):
+            # Not the expected claim race — let it propagate to the outer
+            # dispatch loop's catch-all, which logs and lets Kafka's
+            # at-least-once redelivery retry, instead of silently marking a
+            # real failure "duplicate".
+            raise
         log.info("event_duplicate_skipped", event_id=event_id)
         return False
 

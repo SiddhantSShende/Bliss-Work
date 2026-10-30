@@ -118,6 +118,26 @@ scrape_configs:
       - source_labels: [__address__]
         target_label: instance
 
+  # Exposes /metrics on 8010 (app/main.py, bare prometheus_client registry —
+  # EXPOSE 8010 + uvicorn --port 8010 in the Dockerfile). billing-svc has no
+  # service entry in docker-compose.yml/docker-compose.prod.yml at all: it
+  # only runs today in docker-compose.billing-staging.yml's isolated
+  # `billing-staging` network (Razorpay test-mode verification), not on the
+  # `taskboard` network this Prometheus scrapes. Until billing-svc is added
+  # to the main stack, this job's DNS lookup resolves no targets — same
+  # no-op-until-deployed shape as the delivery-svc job above, not a
+  # permanently-down `up=0` series. Confirm at deploy time; not verified
+  # end-to-end here.
+  - job_name: billing-svc
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["billing-svc"]
+        type: A
+        port: 8010
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+
   # Exposed since app/main.py's Instrumentator().expose(...) (same as the
   # other services above) but, unlike them, was never scraped — only
   # sticky-relay (a separate watchdog container) had a job here. Needed so

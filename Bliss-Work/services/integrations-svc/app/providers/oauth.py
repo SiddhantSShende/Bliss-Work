@@ -19,6 +19,8 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Protocol
 
+import httpx  # noqa: F401 — re-export surface (e.g. oauth.httpx.AsyncClient in tests)
+
 from ..config import settings
 from resilience import CircuitBreaker
 

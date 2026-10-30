@@ -89,7 +89,7 @@ export const AuditEntryDTO = z.object({
   actorId: z.string().nullable().default(null),
   action: z.string(),
   target: z.string().nullable().default(null),
-  meta: z.record(z.unknown()).nullable().default(null),
+  meta: z.record(z.string(), z.unknown()).nullable().default(null),
   at: z.string(),
 });
 export type AuditEntryDTO = z.infer<typeof AuditEntryDTO>;
@@ -142,7 +142,7 @@ export const TimelineEntry = z.object({
   durationMs: z.number().nullable().default(null),
   /** Decrypted server-side per row: a message preview, a URL path. Absent when
    *  the row carries no detail, or when the org's key has been shredded. */
-  detail: z.record(z.string()).nullable().default(null),
+  detail: z.record(z.string(), z.string()).nullable().default(null),
 });
 export type TimelineEntry = z.infer<typeof TimelineEntry>;
 

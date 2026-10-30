@@ -48,7 +48,7 @@ export function createMeetingInviteWindow(invite: MeetingInvite): BrowserWindow 
       preload: preloadMeetingInvite,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true, // preload uses only ipcRenderer/contextBridge, both available sandboxed
     },
   });
   // "screen-saver" level on macOS/Linux (Electron's highest tier below an

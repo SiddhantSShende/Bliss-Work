@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import pytest
 
-from app import outbox as outbox_module
-from app.outbox import OutboxPoller
+from app import outbox_drain as outbox_module
+from app.outbox_drain import drain_once
 
 
 class _FakeResult:
@@ -104,8 +104,9 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
         sessions_created.append(db)
         return _FakeSessionCtx(db)
 
-    async def _quarantine(conn, ids):
+    async def _quarantine(conn, ids, *, service):
         assert conn is main_db  # the connection that holds the row locks
+        assert service == "integrations-svc"
         events.append(f"quarantine:{ids}")
 
     async def _commit() -> None:
@@ -125,10 +126,10 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
     monkeypatch.setattr(outbox_module, "payload_bytes", lambda p: 10**9 if p.get("huge") else 10)
     monkeypatch.setattr(outbox_module, "quarantine_oversize", _quarantine)
 
-    poller = OutboxPoller()
-    poller._lazy_producer._producer = producer  # noqa: SLF001 — skip real Kafka connect
+    async def _ensure_producer():
+        return producer
 
-    published = await poller._drain_once()  # noqa: SLF001
+    published, _failed_ids, _send_failed = await drain_once(_ensure_producer)
 
     assert published == 1  # only the non-oversized row
     assert len(sessions_created) == 1  # no second session: it would wait on our row locks
@@ -143,17 +144,19 @@ async def test_a_batch_that_is_only_oversize_still_commits_the_quarantine(monkey
     main_db = _FakeDb(select_rows=[bad])
     quarantined: list = []
 
-    async def _quarantine(conn, ids):
+    async def _quarantine(conn, ids, *, service):
+        assert service == "integrations-svc"
         quarantined.append((conn, ids))
 
     monkeypatch.setattr(outbox_module, "session", lambda: _FakeSessionCtx(main_db))
     monkeypatch.setattr(outbox_module, "payload_bytes", lambda p: 10**9)
     monkeypatch.setattr(outbox_module, "quarantine_oversize", _quarantine)
 
-    poller = OutboxPoller()
-    poller._lazy_producer._producer = _FakeProducer()  # noqa: SLF001
+    async def _ensure_producer():
+        return _FakeProducer()
 
-    assert await poller._drain_once() == 0  # noqa: SLF001
+    published, _failed_ids, _send_failed = await drain_once(_ensure_producer)
+    assert published == 0
     assert quarantined == [(main_db, ["bad-1"])]
     # Nothing was published, but the session must still commit or it rolls the
     # quarantine back on close and the row blocks the queue forever.

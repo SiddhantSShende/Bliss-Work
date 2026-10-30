@@ -14,7 +14,7 @@
 import { vi } from "vitest";
 import { UserDTO, ChannelDTO } from "@taskboard/shared";
 
-const id = (prefix: number, n: number) => `00000000-0000-4000-${String(prefix).padStart(4, "0")}-${String(n).padStart(12, "0")}`;
+const id = (prefix: number, n: number) => `00000000-0000-4000-8${String(prefix).padStart(3, "0")}-${String(n).padStart(12, "0")}`;
 
 export function makeUsers(count: number, from = 0): UserDTO[] {
   return Array.from({ length: count }, (_, k) => {

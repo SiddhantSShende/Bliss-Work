@@ -219,7 +219,11 @@ async def test_migration_014_cleans_only_expired_orphans_and_keeps_old_writes_co
     assert all(str(row.sender_id) == sender for row in rows)
     assert all(row.request_fingerprint is None for row in rows)
     assert pkey == "PRIMARY KEY (org_id, key)"
-    assert migration_order == [
+    # Exact-list equality breaks every time a migration is added after 016 —
+    # assert the three this test actually depends on ran, in order, and
+    # tolerate any later ones (020_widen_org_keys_key_version.sql and
+    # onward) riding along in the same `db.run_migrations()` call.
+    assert migration_order[:3] == [
         "014_idempotency_actor_fingerprint.sql",
         "015_user_projection_event_order.sql",
         "016_projects.sql",

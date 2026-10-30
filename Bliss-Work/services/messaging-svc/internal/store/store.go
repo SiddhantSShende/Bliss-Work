@@ -163,6 +163,11 @@ func (s *Store) Close() {
 // internal-delivery handler in Phase 5) can share it without owning their own.
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
+// ReplicaPool exposes the optional read-replica pool, or nil when none is
+// configured (see WithReplica). Used by cmd/server to register pool-metrics
+// gauges for the replica only when it actually exists.
+func (s *Store) ReplicaPool() *pgxpool.Pool { return s.replica }
+
 // MigrationLockKey is the advisory-lock key for the startup migration run.
 // Every replica of every service uses the same string; the lock is scoped to a
 // database and each service owns its own, so they never contend across services.

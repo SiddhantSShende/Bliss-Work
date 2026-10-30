@@ -233,6 +233,112 @@ func TestDecryptTamperedCiphertextFailsClosed(t *testing.T) {
 	}
 }
 
+// Phase 7: malformed-input coverage for Decrypt/DecryptCached/PeekVersion —
+// mirrors the equivalent Python cases in shared/crypto/tests/test_crypto.py
+// (e.g. test_peek_version_rejects_an_unknown_format_byte). Every case here
+// must return an error, never plaintext, and never panic.
+
+func TestDecryptRejectsCiphertextShorterThanHeaderPlusNonce(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCryptor(t)
+	db := newFakeDB()
+	c.SetKeyCommitter(db.committer())
+
+	for _, blob := range [][]byte{nil, {}, {0x01}, {0x01, 0x00, 0x01}, make([]byte, headerLen+nonceLen-1)} {
+		if _, err := c.Decrypt(ctx, db, "org-aaa", blob); err == nil {
+			t.Fatalf("Decrypt(% x): expected error for a too-short blob, got nil", blob)
+		}
+	}
+}
+
+func TestDecryptRejectsAnUnknownFormatByte(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCryptor(t)
+	db := newFakeDB()
+	c.SetKeyCommitter(db.committer())
+
+	blob, err := c.Encrypt(ctx, db, "org-aaa", "hello")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	mangled := append([]byte(nil), blob...)
+	mangled[0] = 0xFF // not fmtV1
+	if _, err := c.Decrypt(ctx, db, "org-aaa", mangled); err == nil {
+		t.Fatal("expected Decrypt to reject an unknown format byte, got nil")
+	}
+}
+
+func TestDecryptRejectsCiphertextTruncatedAfterTheHeaderAndNonce(t *testing.T) {
+	// Header + nonce present and well-formed, but the AEAD body (ct||tag) is
+	// missing entirely — GCM.Open must fail closed rather than panic on an
+	// empty/undersized input.
+	ctx := context.Background()
+	c := newTestCryptor(t)
+	db := newFakeDB()
+	c.SetKeyCommitter(db.committer())
+
+	blob, err := c.Encrypt(ctx, db, "org-aaa", "hello world, this is long enough to truncate meaningfully")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	truncated := blob[:headerLen+nonceLen] // keep header+nonce, drop the whole body
+	if _, err := c.Decrypt(ctx, db, "org-aaa", truncated); err == nil {
+		t.Fatal("expected Decrypt of a body-truncated blob to fail, got nil")
+	}
+}
+
+func TestDecryptCachedRejectsCiphertextShorterThanHeaderPlusNonce(t *testing.T) {
+	c := newTestCryptor(t)
+	for _, blob := range [][]byte{nil, {}, {0x01}, {0x01, 0x00, 0x01}, make([]byte, headerLen+nonceLen-1)} {
+		if _, err := c.DecryptCached("org-aaa", blob); err == nil {
+			t.Fatalf("DecryptCached(% x): expected error for a too-short blob, got nil", blob)
+		}
+	}
+}
+
+func TestDecryptCachedRejectsAnUnknownFormatByte(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCryptor(t)
+	db := newFakeDB()
+	c.SetKeyCommitter(db.committer())
+	const org = "org-aaa"
+
+	blob, err := c.Encrypt(ctx, db, org, "hello")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	v, _ := c.PeekVersion(blob)
+	if err := c.WarmVersions(ctx, db, org, map[int]struct{}{v: {}}); err != nil {
+		t.Fatalf("WarmVersions: %v", err)
+	}
+	mangled := append([]byte(nil), blob...)
+	mangled[0] = 0xFF
+	if _, err := c.DecryptCached(org, mangled); err == nil {
+		t.Fatal("expected DecryptCached to reject an unknown format byte, got nil")
+	}
+}
+
+func TestDecryptCachedRejectsCiphertextTruncatedAfterTheHeaderAndNonce(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCryptor(t)
+	db := newFakeDB()
+	c.SetKeyCommitter(db.committer())
+	const org = "org-aaa"
+
+	blob, err := c.Encrypt(ctx, db, org, "hello world, this is long enough to truncate meaningfully")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	v, _ := c.PeekVersion(blob)
+	if err := c.WarmVersions(ctx, db, org, map[int]struct{}{v: {}}); err != nil {
+		t.Fatalf("WarmVersions: %v", err)
+	}
+	truncated := blob[:headerLen+nonceLen]
+	if _, err := c.DecryptCached(org, truncated); err == nil {
+		t.Fatal("expected DecryptCached of a body-truncated blob to fail, got nil")
+	}
+}
+
 // Phase 11: PeekVersion / WarmVersions / DecryptCached — the batch-decrypt
 // split ListChannels/ListConversations use to release the pooled connection
 // before the CPU-bound decrypt loop. See the "Batch decrypt" section comment
@@ -489,4 +595,83 @@ func TestPurgeOrgDEKsIsANoopForAnOrgWithNoCacheEntries(t *testing.T) {
 	}
 	c := New(kek, time.Hour)
 	c.PurgeOrgDEKs("org-with-nothing-cached") // must not panic
+}
+
+// org_keys.key_version boundary — the wire format's header stores key_version
+// as an unsigned 16-bit big-endian integer (see _HEADER / headerLen in
+// crypto.go), so the valid range is 0..65535. These seed the in-process DEK
+// cache directly (c.store) to drive Encrypt at specific version numbers
+// without needing a real org_keys row at that version — mirrors how
+// TestPurgeOrgDEKs above pokes the cache directly.
+func TestEncryptAtKeyVersionBoundaries(t *testing.T) {
+	ctx := context.Background()
+	db := newFakeDB()
+
+	cases := []struct {
+		name    string
+		version int
+		wantErr bool
+	}{
+		{"32767_signed_smallint_max", 32767, false},
+		{"32768_just_above_signed_smallint_max", 32768, false},
+		{"65535_uint16_max", 65535, false},
+		{"65536_overflows_uint16", 65536, true},
+		{"negative", -1, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCryptor(t)
+			c.SetKeyCommitter(db.committer())
+			org := "org-" + tc.name
+			c.store(org, tc.version, bytes.Repeat([]byte{0x42}, dekLen))
+
+			blob, err := c.Encrypt(ctx, db, org, "payload for "+tc.name)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Encrypt at version %d: expected error, got nil", tc.version)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Encrypt at version %d: unexpected error: %v", tc.version, err)
+			}
+
+			gotVersion, ok := c.PeekVersion(blob)
+			if !ok || gotVersion != tc.version {
+				t.Fatalf("PeekVersion: got (%d, %v), want (%d, true)", gotVersion, ok, tc.version)
+			}
+
+			pt, err := c.Decrypt(ctx, db, org, blob)
+			if err != nil {
+				t.Fatalf("Decrypt at version %d: %v", tc.version, err)
+			}
+			if pt != "payload for "+tc.name {
+				t.Fatalf("Decrypt round trip mismatch: got %q", pt)
+			}
+		})
+	}
+}
+
+// TestEncryptAtKeyVersion65536IncreasesNoOrgKeysRow guards against the
+// 0.0.0_widen_org_keys_key_version migrations silently papering over the
+// wire-format ceiling: even though org_keys.key_version is now a plain
+// `integer` column (so a 65536 row can exist there, e.g. via RotateDEK's
+// unchecked maxV+1), Encrypt must still refuse to stamp a version that does
+// not fit the ciphertext header's uint16, and must leave no ciphertext behind.
+func TestEncryptAtKeyVersion65536RefusesAndWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCryptor(t)
+	db := newFakeDB()
+	c.SetKeyCommitter(db.committer())
+	const org = "org-overflow"
+
+	c.store(org, 65536, bytes.Repeat([]byte{0x7a}, dekLen))
+
+	blob, err := c.Encrypt(ctx, db, org, "should never be written")
+	if err == nil {
+		t.Fatal("expected Encrypt to refuse key_version 65536, got nil error")
+	}
+	if blob != nil {
+		t.Fatalf("expected no ciphertext on refusal, got %d bytes", len(blob))
+	}
 }

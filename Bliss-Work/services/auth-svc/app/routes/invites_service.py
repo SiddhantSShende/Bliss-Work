@@ -364,7 +364,7 @@ async def accept_invite_tx(
                     },
                 )
         except IntegrityError as exc:
-            constraint = getattr(exc.orig, "constraint_name", None)
+            constraint = service.unique_violation_constraint(exc)
             if constraint == "users_org_id_username_key":
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,
@@ -397,7 +397,7 @@ async def accept_invite_tx(
                     },
                 )
         except IntegrityError as exc:
-            constraint = getattr(exc.orig, "constraint_name", None)
+            constraint = service.unique_violation_constraint(exc)
             if constraint == "users_org_id_username_key":
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,

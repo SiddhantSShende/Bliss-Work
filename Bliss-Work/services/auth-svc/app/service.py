@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import uuid6
@@ -59,6 +60,24 @@ def sha256_bytes(raw: str) -> bytes:
 
 def new_refresh_secret() -> str:
     return secrets.token_urlsafe(32)
+
+
+def unique_violation_constraint(exc: IntegrityError) -> str | None:
+    """Name of the unique constraint a caught `IntegrityError` violated, or
+    `None` if it wasn't a unique violation at all.
+
+    `exc.orig` is NOT the driver's own exception: SQLAlchemy's asyncpg dialect
+    (`_handle_exception` in `sqlalchemy.dialects.postgresql.asyncpg`) replaces
+    it with a fresh exception built from a formatted string, carrying over
+    only `pgcode`/`sqlstate` — `constraint_name` is silently lost, so
+    `exc.orig.constraint_name` is always `None`. The original asyncpg error
+    (which does have it) survives only as `exc.orig.__cause__`, via that
+    code's `raise translated_error from error`.
+    """
+    orig = getattr(exc.orig, "__cause__", None) or exc.orig
+    if getattr(orig, "sqlstate", None) != "23505":
+        return None
+    return getattr(orig, "constraint_name", None)
 
 
 async def unique_slug(conn: AsyncConnection, org_name: str) -> str:
@@ -1192,6 +1211,51 @@ async def register_failed_login(conn: AsyncConnection, ident) -> int:
     return 0
 
 
+class FailedAttempt(Exception):
+    """Raised instead of the auth error itself, from inside a caller's own
+    `engine.begin()` block, when a password/second-factor check fails on an
+    identity that must be counted against the shared lockout.
+
+    The caller's transaction is about to roll back (that's what raising does),
+    so the increment can't happen on `ident`'s own connection — and opening a
+    SECOND pooled connection while this one is still held is a self-deadlock
+    under a loaded/small pool (`test_mfa_identity_bypass.py`'s `tiny_pool`
+    fixture). Every caller therefore wraps its transaction as
+    `async with record_failed_attempts(), engine.begin() as conn:` — by the
+    time `record_failed_attempts` catches this (after `engine.begin()`'s own
+    `__aexit__` has rolled back and returned the connection to the pool), a
+    connection is free again, and only then is a short new transaction opened
+    to record the attempt.
+    """
+
+    def __init__(self, ident, http_exc: HTTPException, *, locked_detail: str):
+        super().__init__(http_exc.detail)
+        self.ident = ident
+        self.http_exc = http_exc
+        self.locked_detail = locked_detail
+
+
+@asynccontextmanager
+async def record_failed_attempts():
+    """See `FailedAttempt`. Converts a caught `FailedAttempt` into the 401/403
+    it carries, or a 429 (with `Retry-After`) if counting it just locked the
+    identity — after its own connection acquisition, never while the caller's
+    is still open.
+    """
+    try:
+        yield
+    except FailedAttempt as failure:
+        async with engine.begin() as conn:
+            locked_secs = await register_failed_login(conn, failure.ident)
+        if locked_secs > 0:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                failure.locked_detail,
+                headers={"Retry-After": str(locked_secs)},
+            ) from failure
+        raise failure.http_exc from failure
+
+
 async def resolve_or_create_identity(
     conn: AsyncConnection,
     email_bidx: bytes,
@@ -1272,18 +1336,16 @@ async def resolve_or_create_identity(
             headers={"Retry-After": str(retry)},
         )
     if not await verify_password_async(existing_ident.password_hash, password):
-        # A SEPARATE transaction, deliberately — the caller's own write
-        # transaction aborts when `already_registered_error` is raised below,
-        # and the failed-attempt counter must survive that abort.
-        async with engine.begin() as lockout_conn:
-            locked_secs = await register_failed_login(lockout_conn, existing_ident)
-        if locked_secs > 0:
-            raise HTTPException(
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                "account temporarily locked due to failed logins; try again later",
-                headers={"Retry-After": str(locked_secs)},
-            )
-        raise already_registered_error
+        # The caller's own write transaction aborts when this is raised, and
+        # the failed-attempt counter must survive that abort — so it is NOT
+        # counted here. See `FailedAttempt`: every caller of
+        # `resolve_or_create_identity` must enter its transaction as
+        # `async with record_failed_attempts(), engine.begin() as conn:`.
+        raise FailedAttempt(
+            existing_ident,
+            already_registered_error,
+            locked_detail="account temporarily locked due to failed logins; try again later",
+        )
 
     return str(existing_ident.id), existing_ident.password_hash, False, bool(existing_ident.email_verified)
 

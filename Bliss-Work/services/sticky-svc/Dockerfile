@@ -44,6 +44,8 @@ COPY services/shared/prune_events services/shared/prune_events
 COPY services/shared/jwks_auth services/shared/jwks_auth
 COPY services/shared/outbox_dlq services/shared/outbox_dlq
 COPY services/shared/kafka_lazy_producer services/shared/kafka_lazy_producer
+COPY services/shared/db_pool_metrics services/shared/db_pool_metrics
+COPY services/shared/kafka_stuck_metrics services/shared/kafka_stuck_metrics
 WORKDIR /src/services/sticky-svc
 RUN pip install --upgrade pip && pip install -r requirements.txt
 

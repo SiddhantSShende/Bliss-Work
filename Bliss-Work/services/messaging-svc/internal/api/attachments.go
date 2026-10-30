@@ -26,6 +26,7 @@ const multipartOverhead = 64 << 10
 // make us spool 100 MB to disk on a channel they cannot post to, repeatedly, for
 // free — a denial-of-service against the volume rather than against the CPU.
 func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	clearBodyDeadlines(w)
 	claims, _ := auth.FromContext(r.Context())
 
 	// ── 1. Destination, from the QUERY STRING ────────────────────────────────

@@ -27,6 +27,7 @@ import uuid
 from aiokafka import AIOKafkaConsumer
 from crypto import cryptor
 from kafka_security import kafka_security_kwargs
+from kafka_stuck_metrics import ConsumerStuckTracker
 from org_purge_tables import purge_org_tables
 
 from .config import settings
@@ -66,6 +67,18 @@ _TABLES = (
     # Last: see services/telemetry-svc/app/org_purge.py.
     "org_keys",
 )
+
+# Observability-only (no commit/retry/DLQ semantics change) — see
+# kafka_stuck_metrics.py for what this tracks and why.
+_stuck_tracker = ConsumerStuckTracker(service="integrations-svc", consumer_group=_GROUP_ID)
+
+
+def _by_topic(batches: dict) -> dict[str, list]:
+    """Group aiokafka's {TopicPartition: [records]} batches by topic name."""
+    grouped: dict[str, list] = {}
+    for tp, records in batches.items():
+        grouped.setdefault(tp.topic, []).extend(records)
+    return grouped
 
 
 async def purge_org(org_id: str) -> None:
@@ -121,6 +134,7 @@ class OrgLifecycleConsumer:
                     )
                     if not batches:
                         continue
+                    _stuck_tracker.on_batch_fetched(_by_topic(batches))
                     stopped = False
                     for _tp, messages in batches.items():
                         for msg in messages:
@@ -136,6 +150,7 @@ class OrgLifecycleConsumer:
                     # here: a throw anywhere in the fetch skips this commit, so
                     # the whole batch is redelivered and re-purged harmlessly.
                     await self._consumer.commit()
+                    _stuck_tracker.on_commit(_by_topic(batches).keys())
             except asyncio.CancelledError:
                 return
             except Exception:

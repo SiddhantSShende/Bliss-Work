@@ -116,3 +116,11 @@ def test_prod_kms_happy_path(monkeypatch):
             "vault_token": "s.xxxx",
         }
     )
+
+
+def test_prod_rejects_plaintext_vault_addr(monkeypatch):
+    """The DEK and the Vault token both cross VAULT_ADDR in cleartext over
+    plain HTTP — see KMSKEKProvider._transit in services/shared/crypto."""
+    monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
+    with pytest.raises(ValidationError, match="https://"):
+        Settings(**{**GOOD, "vault_addr": "http://vault:8200"})

@@ -231,6 +231,7 @@ func (s *Server) internalHideMailForOwner(w http.ResponseWriter, r *http.Request
 // documents at length. Same reason the declared MIME is echoed rather than
 // trusted for display.
 func (s *Server) internalMailAttachment(w http.ResponseWriter, r *http.Request) {
+	clearBodyDeadlines(w)
 	if !internalAuthOK(r) {
 		writeErrR(w, r, http.StatusUnauthorized, "bad internal token")
 		return

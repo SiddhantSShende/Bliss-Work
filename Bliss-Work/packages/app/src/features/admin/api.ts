@@ -25,7 +25,10 @@ export class AdminApiError extends Error {
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 function buildUrl(base: string, path: string, params?: QueryValues): string {
-  const url = new URL(`${base.replace(/\/$/, "")}/admin/v1${path}`);
+  // `base` may be a relative path (e.g. "/_svc/auth", the dev-only same-origin
+  // proxy prefix) rather than an absolute origin, and `new URL()` throws for a
+  // relative string unless a base to resolve it against is also supplied.
+  const url = new URL(`${base.replace(/\/$/, "")}/admin/v1${path}`, window.location.origin);
   for (const [key, value] of Object.entries(params ?? {})) {
     if (value === undefined || value === null || value === "") continue;
     url.searchParams.set(key, String(value));

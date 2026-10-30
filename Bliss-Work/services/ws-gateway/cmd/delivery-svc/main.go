@@ -163,6 +163,12 @@ func main() {
 		Addr:              "0.0.0.0:" + cfg.DeliveryPort,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		// Health/metrics only (see comment above) — no uploads, no streaming,
+		// same traffic shape as region-bridge's health listener, so the same
+		// values apply.
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 	go func() {
 		log.Info("http listening", "addr", srv.Addr)

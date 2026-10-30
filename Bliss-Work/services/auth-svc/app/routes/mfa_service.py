@@ -365,6 +365,38 @@ async def _second_factor_ok(
     return False
 
 
+_TOTP_CODE_LOCKED = "account temporarily locked due to failed attempts; try again later"
+
+
+async def verify_totp_or_fail(
+    conn: AsyncConnection, user_id: str, secret: bytes | str, code: str
+) -> None:
+    """Verify an enrollment-confirm TOTP code, counted against the SAME
+    identity lockout a wrong password does: `secret` travels back from the
+    client, so a wrong `code` here is as much a guessing surface as a wrong
+    password is, and without this the lockout added for `/auth/login` and
+    step-up re-auth could be bypassed entirely via this endpoint.
+
+    Raises 429 up front if already locked, raises `service.FailedAttempt` on
+    a wrong code so `service.record_failed_attempts` counts it once the
+    caller's transaction has rolled back (see `_step_up_failed`), and simply
+    returns on success. Does nothing to count against when the user has no
+    backing identity row.
+    """
+    ident = await identity_for_user(conn, user_id)
+    if ident is not None:
+        _raise_if_locked(ident)
+    if await verify_totp_replay_safe(conn, user_id, secret, code):
+        return
+    if ident is not None:
+        raise service.FailedAttempt(
+            ident,
+            HTTPException(status.HTTP_400_BAD_REQUEST, "incorrect code"),
+            locked_detail=_TOTP_CODE_LOCKED,
+        )
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, "incorrect code")
+
+
 async def verify_step_up(
     conn: AsyncConnection,
     org_id: str,

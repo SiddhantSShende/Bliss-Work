@@ -283,6 +283,14 @@ func Load() (*Config, error) {
 		if c.Data.KMSBackend == "vault-transit" && (c.Data.VaultAddr == "" || c.Data.VaultToken == "") {
 			return nil, fmt.Errorf("VAULT_ADDR and VAULT_TOKEN are required for vault-transit KMS; refusing to start in production")
 		}
+		// The DEK and the Vault token both cross this connection on every wrap/
+		// unwrap (see KMSKEKProvider.transit); plain HTTP would put both on the
+		// wire in cleartext. The Go http.Client's default transport already does
+		// full chain + hostname verification for an https:// URL, so scheme is
+		// the only thing left to enforce here.
+		if c.Data.KMSBackend == "vault-transit" && c.Data.VaultAddr != "" && !strings.HasPrefix(c.Data.VaultAddr, "https://") {
+			return nil, fmt.Errorf("VAULT_ADDR must use https:// in production (got %q)", c.Data.VaultAddr)
+		}
 	}
 	// Required, with no default, deliberately. This key signs every attachment
 	// download URL: a defaulted or guessable value is not a degraded mode, it is

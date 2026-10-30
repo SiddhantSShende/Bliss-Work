@@ -125,7 +125,10 @@ export default defineConfig(({ mode }) => ({
      * (and siblings) — see the localhost fallbacks in src/main.tsx.
      */
     proxy: {
-      "/_svc/auth": svc("http://127.0.0.1:8001"),
+      // TEMPORARY: redirected to the tunneled admin-reporting auth-svc
+      // instance (127.0.0.1:18011) for real-data verification. Revert to
+      // 8001 (the local dev auth-svc) once done.
+      "/_svc/auth": svc("http://127.0.0.1:18011"),
       "/_svc/task": svc("http://127.0.0.1:8002"),
       "/_svc/notif": svc("http://127.0.0.1:8003"),
       "/_svc/msg": svc("http://127.0.0.1:8004"),

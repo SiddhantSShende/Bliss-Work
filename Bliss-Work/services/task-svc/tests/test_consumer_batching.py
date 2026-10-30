@@ -37,9 +37,28 @@ class _Msg:
         self.headers = ()
 
 
+class _TP:
+    """Fake aiokafka TopicPartition: the dict key `_by_topic()` reads `.topic`
+    off of. Equality/hash fall back to the topic string so existing
+    assertions comparing a seek's `tp` against the plain string ("tp", 0)
+    keep working unchanged."""
+
+    def __init__(self, topic: str = "tp") -> None:
+        self.topic = topic
+
+    def __eq__(self, other: object) -> bool:
+        return self.topic == other
+
+    def __hash__(self) -> int:
+        return hash(self.topic)
+
+    def __repr__(self) -> str:
+        return self.topic
+
+
 def _batch(*values):
     """One fetch on one partition, in offset order."""
-    return {"tp": [_Msg(v, offset=i) for i, v in enumerate(values)]}
+    return {_TP(): [_Msg(v, offset=i) for i, v in enumerate(values)]}
 
 
 def test_malformed_kafka_bytes_are_skippable():
@@ -277,7 +296,7 @@ class _SeekableConsumer:
             if self.on_done is not None:
                 self.on_done()
             return {}
-        batch = {"tp": self.messages[self.pos :]}
+        batch = {_TP(): self.messages[self.pos :]}
         self.pos = len(self.messages)
         return batch
 
