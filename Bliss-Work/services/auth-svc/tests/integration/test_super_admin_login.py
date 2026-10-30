@@ -23,6 +23,9 @@ def _stub_jwks_fetch(monkeypatch) -> None:
     from app.config import settings
     from app.security import auth_dep, keys
 
+    from conftest import _ensure_test_signing_key
+
+    _ensure_test_signing_key(monkeypatch)
     public_key = keys._public_key()  # same key keys.jwks() publishes
 
     async def _fake_get_key(kid: str):

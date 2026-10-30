@@ -11,11 +11,13 @@ from opentelemetry.trace import SpanKind
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from kafka_security import kafka_security_kwargs
+from kafka_stuck_metrics import ConsumerStuckTracker
 
 from . import events
 from .config import settings
 from crypto import cryptor
 from .db import session, set_bypass_rls
+from .db_errors import is_unique_violation
 from .events import AUTH_TOPIC
 from .logging_setup import log
 from .org_purge import purge_org
@@ -89,6 +91,18 @@ _RETRY_BACKOFF_MAX = 30.0
 # harder — it is logged and skipped instead of blocking every event behind it
 # on this partition forever. Matches messaging-svc's handleWithRetry.
 _MAX_HANDLER_ATTEMPTS = 8
+
+# Observability-only (no commit/retry/DLQ semantics change) — see
+# kafka_stuck_metrics.py for what this tracks and why.
+_stuck_tracker = ConsumerStuckTracker(service="task-svc", consumer_group=_GROUP_ID)
+
+
+def _by_topic(batches: dict) -> dict[str, list]:
+    """Group aiokafka's {TopicPartition: [records]} batches by topic name."""
+    grouped: dict[str, list] = {}
+    for tp, records in batches.items():
+        grouped.setdefault(tp.topic, []).extend(records)
+    return grouped
 
 
 def _clean_str(value, max_len: int = _MAX_STR) -> str:
@@ -235,6 +249,7 @@ class TaskSvcConsumer:
                 )
                 if not batches:
                     continue
+                _stuck_tracker.on_batch_fetched(_by_topic(batches))
                 if await self._process_batch(batches):
                     if self._stop.is_set():
                         break
@@ -243,6 +258,7 @@ class TaskSvcConsumer:
                     # transaction). This is the round trip the batching exists
                     # to amortize.
                     await consumer.commit()
+                    _stuck_tracker.on_commit(_by_topic(batches).keys())
                     continue
 
                 # A handler failed and hasn't yet hit _MAX_HANDLER_ATTEMPTS.
@@ -610,8 +626,14 @@ async def _claim(db, event_id: str) -> bool:
             {"eid": event_id},
         )
         return True
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
+        if not is_unique_violation(exc, "consumed_events_pkey"):
+            # Not the expected claim race (e.g. a genuine constraint
+            # violation) — let it propagate to the outer dispatch loop's
+            # catch-all, which logs and lets Kafka's at-least-once redelivery
+            # retry rather than silently marking a real failure "duplicate".
+            raise
         log.info("event_duplicate_skipped", event_id=event_id)
         return False
 

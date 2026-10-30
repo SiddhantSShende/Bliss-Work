@@ -101,7 +101,7 @@ export function createStickyWindow(collapsed = false): BrowserWindow {
       preload: preloadSticky,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false, // preload uses ipcRenderer; contextIsolation still on
+      sandbox: true, // preload uses only ipcRenderer/contextBridge, both available sandboxed
     },
   });
 

@@ -157,6 +157,8 @@ def _prod_settings(**over) -> Settings:
         data_master_passphrase="p" * 24, data_master_salt="s" * 24, data_blind_index_key="k" * 40,
         telemetry_database_url="postgresql://u:pw@db/telemetrydb?sslmode=verify-full",
         auth_internal_token="real-secret-value",
+        data_kek_provider="kms", data_kms_key_id="key-1",
+        vault_addr="https://vault.internal", vault_token="vault-token",
     )
     base.update(over)
     return Settings(**base)

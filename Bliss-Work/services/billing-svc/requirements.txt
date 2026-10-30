@@ -46,3 +46,8 @@ prometheus_client==0.26.0
 # (auth-svc is the only caller — see app/routes/internal.py), shared with
 # every other Python service that validates its own /internal/* routes.
 ../shared/internal_auth
+
+# Connection-pool observability gauges (checked-out/idle/max-capacity),
+# shared with every other Python service. See
+# services/shared/db_pool_metrics/db_pool_metrics.py.
+../shared/db_pool_metrics

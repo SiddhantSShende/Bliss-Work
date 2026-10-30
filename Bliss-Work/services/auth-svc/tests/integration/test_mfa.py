@@ -362,3 +362,122 @@ async def test_totp_enroll_confirm_invalidates_stale_backup_codes_before_storing
             await mfa_service.verify_and_consume_backup_code(conn, user_id, result.backupCodes[0])
             is True
         )
+
+
+async def _seed_identity_and_user(conn) -> tuple[str, str, str]:
+    """Like `_seed_org_and_user`, but the user also has a backing `identities`
+    row, so a wrong enrollment-confirm TOTP code has something to count
+    against (see `test_totp_enroll_confirm_*_wrong_code_*` below)."""
+    identity_id = str(uuid.uuid4())
+    await service.set_bypass_rls(conn)
+    await conn.execute(
+        text(
+            "INSERT INTO identities (id, email_bidx, password_hash) VALUES (:id, :b, 'x')"
+        ),
+        {"id": identity_id, "b": f"idx-{identity_id}".encode()[:32].ljust(32, b"0")},
+    )
+    org_id, user_id = str(uuid.uuid4()), str(uuid.uuid4())
+    await conn.execute(
+        text("INSERT INTO orgs (id, name, slug) VALUES (:id, 'Test Org', :slug)"),
+        {"id": org_id, "slug": f"test-{org_id}"},
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO users (id, org_id, identity_id, username, password_hash) "
+            "VALUES (:id, :org, :iid, :un, 'x')"
+        ),
+        {"id": user_id, "org": org_id, "iid": identity_id, "un": f"user-{user_id[:8]}"},
+    )
+    role_id = (await conn.execute(text("SELECT id FROM roles WHERE name = 'member'"))).scalar()
+    await conn.execute(
+        text("INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:u, :r, :o)"),
+        {"u": user_id, "r": role_id, "o": org_id},
+    )
+    return identity_id, org_id, user_id
+
+
+async def test_totp_enroll_confirm_wrong_code_is_counted_against_the_lockout(
+    monkeypatch, sa_engine
+):
+    """Regression (Cluster C): enroll-confirm used to raise a plain
+    HTTPException(400) on a wrong code with no call into the shared
+    failed-attempt accounting at all, so this endpoint was a totally
+    unthrottled guessing surface against `body.secret` even though
+    `/auth/login` and step-up re-auth are both rate-limited. A wrong code now
+    goes through `mfa_service.verify_totp_or_fail`, which raises
+    `service.FailedAttempt` so it is counted via `service.record_failed_attempts`
+    exactly like a wrong password/step-up is."""
+    from fastapi import HTTPException, Response
+
+    from app.routes import mfa_totp
+    from app.schemas import TotpEnrollConfirmRequest
+
+    async with sa_engine.begin() as conn:
+        identity_id, org_id, user_id = await _seed_identity_and_user(conn)
+
+    async def _stub_resolve_actor(conn, *, authorization, pending_token):
+        await service.set_org_guc(conn, org_id)
+        return user_id, org_id
+
+    monkeypatch.setattr(mfa_service, "resolve_actor_for_enrollment", _stub_resolve_actor)
+    monkeypatch.setattr(mfa_totp, "engine", sa_engine)
+    monkeypatch.setattr(service, "engine", sa_engine)
+
+    secret = pyotp.random_base32()
+    wrong_code = "000000" if pyotp.TOTP(secret).now() != "000000" else "111111"
+
+    with pytest.raises(HTTPException) as exc:
+        await mfa_totp.enroll_confirm(
+            TotpEnrollConfirmRequest(secret=secret, code=wrong_code),
+            _FakeRequest(),
+            Response(),
+            authorization="Bearer irrelevant-stubbed",
+        )
+    assert exc.value.status_code == 400
+
+    async with sa_engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        count = (
+            await conn.execute(
+                text("SELECT failed_login_count FROM identities WHERE id = :id"),
+                {"id": identity_id},
+            )
+        ).scalar_one()
+    assert count == 1, "a wrong enrollment-confirm code must bump the shared lockout counter"
+
+
+async def test_totp_enroll_confirm_wrong_code_locks_after_max_attempts(monkeypatch, sa_engine):
+    """Same lockout threshold a wrong password hits must trip here too."""
+    from fastapi import HTTPException, Response
+
+    from app.config import settings
+    from app.routes import mfa_totp
+    from app.schemas import TotpEnrollConfirmRequest
+
+    async with sa_engine.begin() as conn:
+        identity_id, org_id, user_id = await _seed_identity_and_user(conn)
+
+    async def _stub_resolve_actor(conn, *, authorization, pending_token):
+        await service.set_org_guc(conn, org_id)
+        return user_id, org_id
+
+    monkeypatch.setattr(mfa_service, "resolve_actor_for_enrollment", _stub_resolve_actor)
+    monkeypatch.setattr(mfa_totp, "engine", sa_engine)
+    monkeypatch.setattr(service, "engine", sa_engine)
+
+    secret = pyotp.random_base32()
+    wrong_code = "000000" if pyotp.TOTP(secret).now() != "000000" else "111111"
+
+    codes = []
+    for _ in range(settings.login_max_failed_attempts):
+        with pytest.raises(HTTPException) as exc:
+            await mfa_totp.enroll_confirm(
+                TotpEnrollConfirmRequest(secret=secret, code=wrong_code),
+                _FakeRequest(),
+                Response(),
+                authorization="Bearer irrelevant-stubbed",
+            )
+        codes.append(exc.value.status_code)
+
+    assert codes[:-1] == [400] * (settings.login_max_failed_attempts - 1)
+    assert codes[-1] == 429

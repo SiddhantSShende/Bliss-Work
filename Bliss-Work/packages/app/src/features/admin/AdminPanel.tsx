@@ -150,7 +150,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
   })();
 
   return (
-    <div className="min-h-screen bg-bg text-fg">
+    <div className="h-screen overflow-hidden bg-bg text-fg">
       {mobileOpen && (
         <button
           type="button"
@@ -231,7 +231,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
         </div>
       </aside>
 
-      <div className="lg:pl-64">
+      <div className="h-screen overflow-y-auto lg:pl-64">
         <header className="sticky top-0 z-[300] border-b border-border bg-surface/90 backdrop-blur">
           <div className="flex h-16 items-center gap-3 px-4 sm:px-6">
             <button

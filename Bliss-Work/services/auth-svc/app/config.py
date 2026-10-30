@@ -257,6 +257,18 @@ class Settings(BaseSettings):
                 problems.append("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms")
             if self.data_kms_backend == "vault-transit" and not (self.vault_addr and self.vault_token):
                 problems.append("VAULT_ADDR and VAULT_TOKEN are required for vault-transit KMS")
+            # The DEK and the Vault token both cross this connection on every
+            # wrap/unwrap (crypto.py's KMSKEKProvider._transit). httpx.Client's
+            # default verify=True already does full chain + hostname
+            # verification for an https:// URL, so scheme is the only thing
+            # left to enforce here — plain HTTP would put both on the wire in
+            # cleartext.
+            if (
+                self.data_kms_backend == "vault-transit"
+                and self.vault_addr
+                and not self.vault_addr.startswith("https://")
+            ):
+                problems.append(f"VAULT_ADDR must use https:// in production (got {self.vault_addr!r})")
         if problems:
             raise ValueError(
                 "refusing to start in production with insecure configuration:\n  - "

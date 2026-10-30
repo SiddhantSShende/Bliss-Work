@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from db_pool_metrics import instrument_pool
+
 from .config import settings
 from .logging_config import log
 
@@ -46,6 +48,8 @@ engine: AsyncEngine = create_async_engine(
 SessionLocal: async_sessionmaker[AsyncSession] = async_sessionmaker(
     engine, expire_on_commit=False, class_=AsyncSession
 )
+
+instrument_pool(engine, service="auth-svc")
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 

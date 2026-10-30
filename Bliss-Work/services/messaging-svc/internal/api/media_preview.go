@@ -42,6 +42,7 @@ import (
 // document; 422 the document could not be converted; 429 too many conversions
 // started; 503 the sandbox is off, busy or unreachable.
 func (s *Server) previewMedia(w http.ResponseWriter, r *http.Request) {
+	clearBodyDeadlines(w)
 	started := time.Now()
 
 	// 1. The grant. The same checks, in the same uniform refusal, as downloadMedia.

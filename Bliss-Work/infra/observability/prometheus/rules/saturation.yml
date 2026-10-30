@@ -64,6 +64,66 @@ groups:
             Autovacuum is not keeping up on {{ $labels.datname }}.{{ $labels.relname }}.
             Look for a query rewriting rows that have not changed.
 
+  - name: saturation-db-pools
+    rules:
+      # Per-process pool exhaustion, distinct from PostgresConnectionsHigh
+      # above: that one catches the AGGREGATE across every service hitting
+      # Postgres's max_connections at once, this catches a SINGLE service
+      # saturating its own pool_size+max_overflow (5+5, see
+      # services/auth-svc/app/db.py) while every other service's pool is
+      # fine — which is the shape a leak or a stuck transaction in one
+      # service actually takes, and the aggregate metric would not show it
+      # until it got much worse. `for: 5m` so a legitimate short burst
+      # (a deploy, a retried batch) does not page.
+      - alert: DbPoolNearExhaustion
+        expr: db_pool_checked_out / db_pool_max_capacity > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} connection pool ({{ $labels.pool }}) above 90% of capacity"
+          description: >-
+            {{ $value | humanizePercentage }} of {{ $labels.service }}'s
+            pool_size+max_overflow in use for 5+ minutes. Next stop is
+            sqlalchemy.exc.TimeoutError on every new request from this
+            service. Look for a long-held transaction or a leaked session
+            before resizing the pool (see the arithmetic in
+            services/auth-svc/app/db.py).
+
+  - name: saturation-db-pools-messaging
+    rules:
+      # Same shape as DbPoolNearExhaustion above but for messaging-svc's pgx
+      # pools, which pgxpool.Stat() reports under different names
+      # (AcquiredConns/MaxConns) than SQLAlchemy's pool.
+      - alert: MessagingDbPoolNearExhaustion
+        expr: messaging_db_pool_acquired_conns / messaging_db_pool_max_conns > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "messaging-svc {{ $labels.pool }} pool above 90% of MaxConns"
+          description: >-
+            {{ $value | humanizePercentage }} of the pgx pool in use for 5+
+            minutes (primary pool is sized 10, see internal/store/store.go).
+            Next stop is a canceled acquire on every new query against this
+            pool.
+
+      # CanceledAcquireCount increments when a caller's context is canceled
+      # (deadline hit) while queued waiting for a connection — i.e. a request
+      # actually failed because the pool could not hand one out in time.
+      # `increase(...) > 0` over 5m, not an instantaneous check, so one
+      # canceled acquire during a deploy's connection churn does not page;
+      # a sustained run of them means the pool is genuinely too small or
+      # something is holding connections.
+      - alert: MessagingDbPoolAcquireFailuresSustained
+        expr: increase(messaging_db_pool_canceled_acquires_total[5m]) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "messaging-svc {{ $labels.pool }} pool is failing to hand out connections in time"
+          description: >-
+            Callers are being canceled while waiting for a connection from
+            the {{ $labels.pool }} pgx pool for 5+ minutes straight —
+            requests are failing because of this, not just queueing.
+
   - name: saturation-redis
     rules:
       # maxmemory is 2gb with policy noeviction, so hitting the ceiling fails

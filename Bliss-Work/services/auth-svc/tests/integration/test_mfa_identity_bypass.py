@@ -480,7 +480,7 @@ async def test_a_wrong_password_on_create_org_is_counted_without_a_second_connec
     with pytest.raises(HTTPException) as exc:
         await auth_routes.create_org(body, Response())
 
-    assert exc.value.status_code == 409, "the pool deadlocked into a timeout instead of answering"
+    assert exc.value.status_code == 401, "the pool deadlocked into a timeout instead of answering"
     assert (await _identity_row(real_engine, ident["identity_id"])).failed_login_count == 1
 
 
@@ -525,4 +525,4 @@ async def test_the_lockout_still_engages_through_the_deferred_count(tiny_pool, r
             await auth_routes.create_org(body, Response())
         codes.append(exc.value.status_code)
 
-    assert codes[:-1] == [409] * (settings.login_max_failed_attempts - 1) and codes[-1] == 429
+    assert codes[:-1] == [401] * (settings.login_max_failed_attempts - 1) and codes[-1] == 429

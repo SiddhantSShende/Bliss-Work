@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -132,6 +132,193 @@ test("rollback refuses a mismatched or dirty source and does not report completi
   assert.match(rollback, /web_source_matches=0/);
   assert.match(rollback, /Rollback incomplete: skipped web bundle rebuild/);
   assert.match(rollback, /\[ "\$\$PULL_MODE" != "1" \]/);
+});
+
+test("production deploy preflights the web build and preserves the rollback tag until verification", () => {
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  const deployStart = makefile.indexOf("deploy_run() {");
+  const deployRun = makefile.slice(deployStart, makefile.indexOf("\nendef", deployStart));
+  const buildImages = makefile.slice(makefile.indexOf("deploy_build_or_pull_images() {"), makefile.indexOf("deploy_tag_latest() {"));
+  assert.ok(deployRun.indexOf("No known-good release") < deployRun.indexOf("deploy_fetch"));
+  assert.ok(deployRun.indexOf("deploy_web_build") < deployRun.indexOf("deploy_core"));
+  assert.ok(deployRun.indexOf("deploy_wait_healthy") < deployRun.indexOf("deploy_tag_latest"));
+  assert.ok(deployRun.indexOf("deploy_tag_latest") < deployRun.indexOf("mv -f"));
+  assert.match(deployRun, /DEPLOY_ALLOW_NO_ROLLBACK/);
+  assert.match(deployRun, /git rev-parse "\$\$prev_tag\^\{commit\}"/);
+  assert.match(deployRun, /Candidate tag .* current known-good tag/);
+  assert.doesNotMatch(buildImages, /docker tag .*:latest/);
+  assert.match(makefile, /compose up -d --no-deps --force-recreate nginx/);
+  assert.match(makefile, /compose up -d --no-deps --force-recreate caddy/);
+});
+
+test("web lock pins the musl LightningCSS binary to the locked LightningCSS version", () => {
+  const manifest = JSON.parse(readFileSync(join(repoRoot, "apps/web/package.json"), "utf8"));
+  const lock = JSON.parse(readFileSync(join(repoRoot, "package-lock.json"), "utf8"));
+  const muslVersion = manifest.optionalDependencies?.["lightningcss-linux-x64-musl"];
+  assert.ok(muslVersion);
+  assert.equal(lock.packages["node_modules/lightningcss"]?.version, muslVersion);
+  assert.equal(lock.packages["node_modules/lightningcss-linux-x64-musl"]?.version, muslVersion);
+});
+
+test("PostgreSQL readiness remains a required deploy gate with its configured healthcheck", () => {
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  const compose = readFileSync(join(repoRoot, "docker-compose.prod.yml"), "utf8");
+  const postgres = compose.slice(compose.indexOf("\n  postgres:"), compose.indexOf("\n  redis:"));
+  assert.match(makefile, /DEPLOY_HEALTH_SERVICES\s*:= postgres/);
+  assert.match(makefile, /DEPLOY_CORE_HEALTH_SERVICES\s*:= postgres/);
+  assert.match(postgres, /test:\s*\["CMD-SHELL",\s*"pg_isready -U \$\{POSTGRES_USER\} -d postgres"\]/);
+  assert.match(postgres, /interval:\s*10s/);
+  assert.match(postgres, /timeout:\s*5s/);
+  assert.match(postgres, /retries:\s*20/);
+  assert.match(compose, /postgres:\s*\{ condition: service_healthy \}/);
+  assert.doesNotMatch(postgres, /disable:\s*true/);
+});
+
+test("deployment reports partial state, blocks on unhealthy critical services, and does not invent rollback", () => {
+  for (const failMode of [
+    "missing-marker",
+    "missing-certs",
+    "missing-signing-keys",
+    "bad-signing-key-permissions",
+    "web-build",
+    "core-rollout",
+    "postgres-unhealthy",
+    "dependency-unhealthy",
+  ]) {
+    const root = mkdtempSync(join(tmpdir(), "prod-deploy-fixture-"));
+    try {
+      const repo = join(root, "repo");
+      const bin = join(root, "bin");
+      const bare = join(root, "origin.git");
+      const dockerLog = join(root, "docker.log");
+      const failOnce = join(root, "fail-once");
+      mkdirSync(repo);
+      mkdirSync(bin);
+      mkdirSync(join(repo, ".deploy"));
+      writeFileSync(join(repo, "Makefile"), readFileSync(join(repoRoot, "Makefile")));
+      writeFileSync(join(repo, ".env"), "");
+      writeFileSync(join(repo, ".env.prod"), "");
+      writeFileSync(join(repo, "docker-compose.prod.yml"), "");
+      const noRollbackFailure = ["postgres-unhealthy", "dependency-unhealthy"].includes(failMode);
+      const initialMarker = ["missing-marker", "postgres-unhealthy", "dependency-unhealthy"].includes(failMode)
+        ? ""
+        : "known-good\n";
+      writeFileSync(join(repo, ".deploy/last-good"), initialMarker);
+      if (failMode !== "missing-certs") {
+        const certs = join(repo, "infra", "postgres", "certs");
+        mkdirSync(certs, { recursive: true });
+        for (const name of ["server.crt", "server.key", "ca.crt"]) {
+          writeFileSync(join(certs, name), "fixture");
+        }
+        chmodSync(join(certs, "server.key"), 0o600);
+      }
+      if (failMode !== "missing-signing-keys") {
+        const keys = join(repo, "keys");
+        mkdirSync(keys);
+        writeFileSync(join(keys, "ed25519_private.pem"), "fixture");
+        chmodSync(join(keys, "ed25519_private.pem"), 0o600);
+        writeFileSync(join(keys, "ed25519_public.pem"), "fixture");
+      }
+      writeFileSync(join(bin, "docker"), `#!/bin/sh
+printf '%s|%s\\n' "\${IMAGE_TAG:-}" "$*" >> "$DOCKER_LOG"
+[ "$1" = "info" ] && exit 0
+case "$*" in
+  *"npm ci"*) [ "$FAIL_MODE" = "web-build" ] && exit 1 ;;
+  *"up -d --remove-orphans"*)
+    if [ "$FAIL_MODE" = "core-rollout" ] && [ "\${IMAGE_TAG:-}" = "$CANDIDATE_TAG" ] && [ ! -e "$FAIL_ONCE" ]; then
+      : > "$FAIL_ONCE"
+      exit 1
+    fi
+    ;;
+  *" ps -a"*) printf 'fixture-current-services\\n'; exit 0 ;;
+  *" ps -q "*)
+    for service do :; done
+    printf 'fixture-%s\\n' "$service"
+    exit 0
+esac
+if [ "$1" = "inspect" ]; then
+  for container do :; done
+  if [ "$container" = "fixture-$UNHEALTHY_SERVICE" ]; then printf 'unhealthy\\n'; else printf 'healthy\\n'; fi
+  exit 0
+fi
+exit 0
+`, { mode: 0o755 });
+      writeFileSync(join(bin, "stat"), `#!/bin/sh
+if [ "$1" = "-c" ] && [ "$2" = "%a:%u" ]; then
+  if [ "$3" = "keys/ed25519_private.pem" ]; then
+    [ "$BAD_SIGNING_KEY_PERMISSIONS" != "1" ] && printf '600:10001\\n' || printf '600:1000\\n'
+  else
+    printf '600:70\\n'
+  fi
+else
+  exec /usr/bin/stat "$@"
+fi
+`, { mode: 0o755 });
+      execFileSync("git", ["init", "-b", "Prod-Sid"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Deploy Fixture"], { cwd: repo });
+      execFileSync("git", ["config", "user.email", "fixture@example.test"], { cwd: repo });
+      execFileSync("git", ["add", "."], { cwd: repo });
+      execFileSync("git", ["commit", "-m", "seed fixture"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["tag", "known-good"], { cwd: repo });
+      execFileSync("git", ["clone", "--bare", repo, bare], { stdio: "ignore" });
+      execFileSync("git", ["remote", "add", "origin", bare], { cwd: repo });
+      const candidate = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+      const result = spawnSync("make", ["prod-deploy"], {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          DOCKER_LOG: dockerLog,
+          FAIL_MODE: failMode,
+          FAIL_ONCE: failOnce,
+          BAD_SIGNING_KEY_PERMISSIONS: failMode === "bad-signing-key-permissions" ? "1" : "0",
+          CANDIDATE_TAG: candidate,
+          DEPLOY_ALLOW_NO_ROLLBACK: noRollbackFailure ? "1" : "0",
+          HEALTH_TIMEOUT: "0",
+          UNHEALTHY_SERVICE: failMode === "postgres-unhealthy"
+            ? "postgres"
+            : failMode === "dependency-unhealthy"
+              ? "task-svc"
+              : "no-unhealthy-service",
+        },
+      });
+      const logged = readFileSync(dockerLog, "utf8");
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      assert.notEqual(result.status, 0, output);
+      assert.equal(readFileSync(join(repo, ".deploy/last-good"), "utf8"), initialMarker, failMode);
+      if (failMode === "missing-marker") {
+        assert.match(output, /No known-good release/);
+        assert.doesNotMatch(logged, /\|compose /);
+      } else if (failMode === "missing-certs") {
+        assert.match(output, /PostgreSQL TLS material is missing or empty/);
+        assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
+      } else if (failMode === "missing-signing-keys") {
+        assert.match(output, /JWT signing key material is missing or empty/);
+        assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
+      } else if (failMode === "bad-signing-key-permissions") {
+        assert.match(output, /Unsafe keys\/ed25519_private\.pem ownership or mode/);
+        assert.doesNotMatch(logged, /\|compose (build|pull|up)\b/);
+      } else if (failMode === "web-build") {
+        assert.doesNotMatch(logged, /\|compose .* up -d/);
+      } else if (failMode === "core-rollout") {
+        assert.match(output, /Rollback complete: production is back on known-good/);
+        assert.match(output, /fixture-current-services/);
+        assert.ok(logged.includes("known-good|compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml up -d --remove-orphans"));
+        assert.ok(logged.includes("known-good|tag task-board/auth-svc:known-good task-board/auth-svc:latest"));
+        assert.ok(!logged.includes(`${candidate}|tag task-board/auth-svc:${candidate} task-board/auth-svc:latest`));
+      } else {
+        const unhealthyService = failMode === "postgres-unhealthy" ? "postgres" : "task-svc";
+        assert.match(output, new RegExp(`not healthy after 0s: ${unhealthyService}\\(unhealthy\\)`));
+        assert.match(output, /fixture-current-services/);
+        assert.match(output, /no known-good release; automatic rollback is unavailable/);
+        assert.doesNotMatch(output, /Rollback complete|Deployed .* successfully/);
+        assert.doesNotMatch(logged, new RegExp(`\\|tag task-board/auth-svc:${candidate} task-board/auth-svc:latest`));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
 });
 
 test("S3 migration keeps credentials out of docker argv and rejects mutable image tags", () => {

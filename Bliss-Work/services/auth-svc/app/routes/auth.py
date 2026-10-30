@@ -48,17 +48,19 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post(
     "/orgs",
-    response_model=SessionDTO,
+    response_model=SessionDTO | MfaPendingDTO,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(enforce_origin)],
 )
-async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO:
+async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO | MfaPendingDTO:
     # Checked before anything else touches the DB or Argon2 — see
     # captcha_service.verify_and_consume for why this gates the whole request.
     await captcha_service.verify_and_consume(body.captchaId, body.captchaValue)
     if not password_meets_policy(body.password):
         raise HTTPException(status_code=422, detail=PASSWORD_POLICY_MESSAGE)
-    async with engine.begin() as conn:
+    # record_failed_attempts BEFORE engine.begin(): see service.FailedAttempt.
+    # resolve_or_create_identity's password check raises it on a bad password.
+    async with service.record_failed_attempts(), engine.begin() as conn:
         # The org slug uniqueness probe reads `orgs` (RLS) before any org context
         # exists, and is intentionally a cross-org check, so run it under bypass.
         await service.set_bypass_rls(conn)
@@ -120,7 +122,7 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO:
                     {"id": org_id, "name": body.orgName, "slug": slug, "by": user_id},
                 )
         except IntegrityError as exc:
-            constraint = getattr(exc.orig, "constraint_name", None)
+            constraint = service.unique_violation_constraint(exc)
             if constraint == "orgs_slug_key":
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,
@@ -199,6 +201,23 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO:
         # token + outbox row are atomic with the user insert.
         if new_identity:
             await create_email_verification_tx(conn, user_id, org_id, str(body.email))
+
+        # An existing identity reached this point on its password alone; if a
+        # second factor is enrolled on ANY of its active memberships it is
+        # still owed — the membership just created above has no factor of its
+        # own yet (enrollment is per-membership, never carried across orgs),
+        # so a bare password would otherwise mint a session into a brand-new
+        # org and skip MFA entirely. Mirrors invites_service.py's identical
+        # wiring for the invite-accept path. See mfa_service.pending_for_new_membership.
+        mfa_pending = (
+            None
+            if new_identity
+            else await mfa_service.pending_for_new_membership(
+                conn, identity_id, user_id, org_id, dto.roles
+            )
+        )
+        if mfa_pending is not None:
+            return mfa_pending
 
         session, raw_refresh, _ = await service.build_session(conn, user_id)
 

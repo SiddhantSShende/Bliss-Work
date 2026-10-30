@@ -84,6 +84,7 @@ func (s *Server) getCallRecording(w http.ResponseWriter, r *http.Request) {
 // request, not at token expiry — and http.ServeContent supplies Range, which is
 // what makes an hour-long video seekable instead of a single 400 MB read.
 func (s *Server) downloadRecording(w http.ResponseWriter, r *http.Request) {
+	clearBodyDeadlines(w)
 	grant, err := s.signer.Verify(r.URL.Query().Get("t"))
 	if err != nil {
 		// Uniform on purpose: expired, forged and malformed are one answer.

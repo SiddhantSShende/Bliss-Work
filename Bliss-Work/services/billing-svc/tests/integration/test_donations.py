@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -187,6 +188,168 @@ async def test_donation_confirmation_requires_matching_captured_payment(db_app, 
     assert invalid_signature.status_code == 401
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["status"] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "amount_usd,rate,expected_paise",
+    [
+        ("5.00", 90.0, 45_000),
+        ("1.00", 83.335, 8_334),  # 83.335 rounds half-up to 83.34, not binary-float's 83.335000000000001 artifact
+        ("3.33", 10.0, 3_330),  # exercises the Decimal path with a non-trivial fractional USD amount
+    ],
+)
+async def test_donation_fx_math_uses_decimal_rounding(db_app, monkeypatch, amount_usd, rate, expected_paise):
+    async def fixed_fx(db, target_currency):
+        return rate, "test-fixed", datetime.now(timezone.utc)
+
+    monkeypatch.setattr("app.routes.donations.pricing_quote.fx.get_usd_rate", fixed_fx)
+
+    async def create_order(*, amount_paise, receipt, notes=None):
+        return {"id": f"order_{amount_paise}", "amount": amount_paise, "currency": "INR"}
+
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
+
+    async with _as() as client:
+        response = await client.post(
+            "/api/v1/billing/donations",
+            json={"amountUsd": amount_usd},
+            headers={"Idempotency-Key": f"decimal-{amount_usd}-{rate}"},
+        )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["amountInrPaise"] == expected_paise
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_same_idempotency_key_create_one_order(db_app, monkeypatch):
+    calls = 0
+    release_first_call = asyncio.Event()
+    second_call_started = asyncio.Event()
+
+    async def create_order(*, amount_paise, receipt, notes=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            second_call_started.set()
+            # Give a concurrent second request a chance to reach create_order
+            # too, so the advisory lock (not just the DB upsert) is what's
+            # actually under test.
+            await asyncio.sleep(0.05)
+        return {"id": "order_concurrent", "amount": amount_paise, "currency": "INR"}
+
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
+    headers = {"Idempotency-Key": "concurrent-donation"}
+
+    async with _as() as client:
+        responses = await asyncio.gather(
+            client.post("/api/v1/billing/donations", json={"amountUsd": 7}, headers=headers),
+            client.post("/api/v1/billing/donations", json={"amountUsd": 7}, headers=headers),
+        )
+
+    assert all(r.status_code == 201 for r in responses), [r.text for r in responses]
+    ids = {r.json()["id"] for r in responses}
+    assert len(ids) == 1
+    # The lock serializes order creation; the request that loses the lock
+    # race gets the donation row as-is (possibly still `pending` with no
+    # order yet) rather than a second, duplicate Razorpay order -- the
+    # same "return as-is, caller can poll/replay" contract
+    # purchase_order_orchestration.py uses for its own lock loser.
+    order_ids = {r.json()["gatewayOrderId"] for r in responses}
+    assert order_ids <= {"order_concurrent", None}
+    assert calls == 1, "the advisory lock must prevent a second create_order call for the same donation"
+
+    async with _as() as client:
+        final = await client.get(f"/api/v1/billing/donations/{next(iter(ids))}")
+    assert final.json()["gatewayOrderId"] == "order_concurrent"
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_timeout_recovers_via_find_order_by_receipt_not_a_second_create(db_app, monkeypatch):
+    create_calls = 0
+    seen_receipt = {}
+
+    async def create_order(*, amount_paise, receipt, notes=None):
+        nonlocal create_calls
+        create_calls += 1
+        seen_receipt["value"] = receipt
+        raise httpx.ReadTimeout("simulated ambiguous timeout")
+
+    async def find_order_by_receipt(receipt):
+        assert receipt == seen_receipt["value"]
+        return {"id": "order_recovered_from_timeout", "amount": 100, "currency": "INR"}
+
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.find_order_by_receipt", find_order_by_receipt)
+
+    async with _as() as client:
+        response = await client.post(
+            "/api/v1/billing/donations",
+            json={"amountUsd": 2},
+            headers={"Idempotency-Key": "timeout-donation"},
+        )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["gatewayOrderId"] == "order_recovered_from_timeout"
+    assert create_calls == 1, "recovery must look up the existing order, never call create_order a second time"
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_timeout_with_no_recoverable_order_stays_pending(db_app, monkeypatch):
+    async def create_order(*, amount_paise, receipt, notes=None):
+        raise httpx.ReadTimeout("simulated ambiguous timeout, nothing recoverable")
+
+    async def find_order_by_receipt(receipt):
+        return None
+
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.find_order_by_receipt", find_order_by_receipt)
+
+    async with _as() as client:
+        response = await client.post(
+            "/api/v1/billing/donations",
+            json={"amountUsd": 2},
+            headers={"Idempotency-Key": "unrecoverable-timeout-donation"},
+        )
+
+    # The donation itself was already durably persisted before the gateway
+    # call; an unresolved ambiguous outcome must leave it `pending` with no
+    # gateway_order_id for a later retry, not surface as a hard failure.
+    assert response.status_code == 201, response.text
+    assert response.json()["gatewayOrderId"] is None
+    assert response.json()["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_receipt_rejection_recovers_the_existing_order(db_app, monkeypatch):
+    create_calls = 0
+
+    async def create_order(*, amount_paise, receipt, notes=None):
+        nonlocal create_calls
+        create_calls += 1
+        from app.razorpay import RazorpayApiError
+
+        raise RazorpayApiError(
+            400,
+            '{"error": {"field": "receipt", "description": "The receipt you have entered already exists."}}',
+        )
+
+    async def find_order_by_receipt(receipt):
+        return {"id": "order_recovered_from_duplicate_receipt", "amount": 100, "currency": "INR"}
+
+    monkeypatch.setattr("app.routes.donations.razorpay.create_order", create_order)
+    monkeypatch.setattr("app.routes.donations.razorpay.find_order_by_receipt", find_order_by_receipt)
+
+    async with _as() as client:
+        response = await client.post(
+            "/api/v1/billing/donations",
+            json={"amountUsd": 2},
+            headers={"Idempotency-Key": "duplicate-receipt-donation"},
+        )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["gatewayOrderId"] == "order_recovered_from_duplicate_receipt"
+    assert create_calls == 1
 
 
 @pytest.mark.asyncio

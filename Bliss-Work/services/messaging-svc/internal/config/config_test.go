@@ -154,3 +154,24 @@ func TestLoad_DevelopmentStillAllowsDevKEKProvider(t *testing.T) {
 		t.Fatalf("Load() with dev KEK provider outside production = %v; want no error", err)
 	}
 }
+
+// TestLoad_ProductionRejectsPlaintextVaultAddr -- NOT YET EXECUTED (see above,
+// no Go toolchain available in this environment). The DEK and the Vault token
+// both cross VaultAddr in cleartext over plain HTTP -- see KMSKEKProvider.transit
+// in internal/crypto/crypto.go, which uses an *http.Client with no TLS
+// configuration of its own and therefore relies entirely on the URL scheme.
+func TestLoad_ProductionRejectsPlaintextVaultAddr(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("TB_ENV", "production")
+	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
+	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
+	t.Setenv("DATA_KEK_PROVIDER", "kms")
+	t.Setenv("DATA_KMS_BACKEND", "vault-transit")
+	t.Setenv("DATA_KMS_KEY_ID", "taskboard-dek")
+	t.Setenv("VAULT_ADDR", "http://vault:8200")
+	t.Setenv("VAULT_TOKEN", "s.xxxx")
+
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("Load() with plaintext VAULT_ADDR in production = %v; want an error requiring https://", err)
+	}
+}

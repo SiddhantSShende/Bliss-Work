@@ -27,6 +27,7 @@ from aiokafka import AIOKafkaConsumer
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 from kafka_security import kafka_security_kwargs
+from kafka_stuck_metrics import ConsumerStuckTracker
 
 from .config import settings
 from .consumer_batch import _claim_many, _deserialize_event, _is_permanent_db_error, _sqlstate
@@ -86,6 +87,18 @@ _RETRY_BACKOFF = 1.0
 # Events that are NOT timeline rows and keep their own transaction. Both are
 # rare; see `_handle_control` for why each one is special.
 _CONTROL_TYPES = ("org.deleted",)
+
+# Observability-only (no commit/retry/DLQ semantics change) — see
+# kafka_stuck_metrics.py for what this tracks and why.
+_stuck_tracker = ConsumerStuckTracker(service="telemetry-svc", consumer_group=_GROUP_ID)
+
+
+def _by_topic(batches: dict) -> dict[str, list]:
+    """Group aiokafka's {TopicPartition: [records]} batches by topic name."""
+    grouped: dict[str, list] = {}
+    for tp, records in batches.items():
+        grouped.setdefault(tp.topic, []).extend(records)
+    return grouped
 
 
 class TelemetryConsumer:
@@ -170,8 +183,10 @@ class TelemetryConsumer:
                 )
                 if not batches:
                     continue
+                _stuck_tracker.on_batch_fetched(_by_topic(batches))
                 if await self._process_batch(batches):
                     await consumer.commit()
+                    _stuck_tracker.on_commit(_by_topic(batches).keys())
                     continue
 
                 # Transient failure. Rewind every partition to the first message

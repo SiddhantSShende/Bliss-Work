@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from db_pool_metrics import instrument_pool
 
 from .config import settings
 from .logging_setup import log
@@ -37,6 +38,7 @@ def init_engine() -> AsyncEngine:
             hide_parameters=True,
         )
         SessionLocal = async_sessionmaker(_engine, expire_on_commit=False, class_=AsyncSession)
+        instrument_pool(_engine, service="integrations-svc")
     return _engine
 
 

@@ -18,6 +18,7 @@ from ..auth import Principal, PrincipalDep
 from ..config import settings
 from crypto import cryptor
 from ..db import session, set_org_context
+from ..db_errors import is_unique_violation
 from ..logging_setup import log
 from ..projects import (
     ProjectResolution,
@@ -498,7 +499,10 @@ async def create_task(
                         "tid": task_id,
                     },
                 )
-            except IntegrityError:
+            except IntegrityError as exc:
+                if not is_unique_violation(exc, "idempotency_keys_pkey"):
+                    await db.rollback()
+                    raise
                 # Duplicate key — return the task the winner created/owns.
                 # The rollback clears the transaction-local org GUC, so re-bind
                 # it before the lookup or RLS would fail the read closed.

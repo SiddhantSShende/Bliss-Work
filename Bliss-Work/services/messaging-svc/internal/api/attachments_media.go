@@ -97,6 +97,7 @@ func (s *Server) attachmentLinks(w http.ResponseWriter, r *http.Request) {
 // re-checking scope membership as the granted user on every single hit — so
 // leaving a channel revokes access immediately rather than at token expiry.
 func (s *Server) downloadMedia(w http.ResponseWriter, r *http.Request) {
+	clearBodyDeadlines(w)
 	grant, err := s.signer.Verify(r.URL.Query().Get("t"))
 	if err != nil {
 		// Deliberately uniform: distinguishing expired from forged from

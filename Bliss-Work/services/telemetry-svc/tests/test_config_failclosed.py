@@ -89,3 +89,10 @@ def test_prod_accepts_kms_provider_with_valid_kms_config():
 
 def test_dev_mode_still_allows_dev_provider():
     Settings(tb_env="development", data_kek_provider="dev")
+
+
+def test_prod_rejects_plaintext_vault_addr():
+    """The DEK and the Vault token both cross VAULT_ADDR in cleartext over
+    plain HTTP — see KMSKEKProvider._transit in services/shared/crypto."""
+    with pytest.raises(ValidationError, match="https://"):
+        Settings(**{**GOOD, "vault_addr": "http://vault:8200"})

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
@@ -321,6 +322,47 @@ func main() {
 		},
 	))
 
+	// pgxpool connection-pool observability. pgxpool.Stat() already tracks
+	// everything here natively (AcquireDuration/EmptyAcquireCount/
+	// CanceledAcquireCount are cumulative since pool creation, same shape as a
+	// Counter), so this wraps Stat() in GaugeFuncs/CounterFuncs rather than
+	// hooking checkout/checkin ourselves — same "read the library's own
+	// counters at scrape time" pattern as the outbox/backlog gauges above.
+	// EmptyAcquireCount approximates "waiting borrowers": it counts acquires
+	// that found the pool empty and had to wait for a connection to free up or
+	// be created.
+	registerPoolMetrics := func(pool *pgxpool.Pool, name string) {
+		labels := prometheus.Labels{"pool": name}
+		prometheus.MustRegister(prometheus.NewGaugeFunc(
+			prometheus.GaugeOpts{Name: "messaging_db_pool_acquired_conns", Help: "Connections currently checked out (in use).", ConstLabels: labels},
+			func() float64 { return float64(pool.Stat().AcquiredConns()) },
+		))
+		prometheus.MustRegister(prometheus.NewGaugeFunc(
+			prometheus.GaugeOpts{Name: "messaging_db_pool_idle_conns", Help: "Open connections sitting idle, available for immediate acquisition.", ConstLabels: labels},
+			func() float64 { return float64(pool.Stat().IdleConns()) },
+		))
+		prometheus.MustRegister(prometheus.NewGaugeFunc(
+			prometheus.GaugeOpts{Name: "messaging_db_pool_max_conns", Help: "Maximum connections this pool can hand out at once (MaxConns).", ConstLabels: labels},
+			func() float64 { return float64(pool.Stat().MaxConns()) },
+		))
+		prometheus.MustRegister(prometheus.NewCounterFunc(
+			prometheus.CounterOpts{Name: "messaging_db_pool_empty_acquire_total", Help: "Acquires that found the pool empty and had to wait for a connection (approximates pending/waiting borrowers).", ConstLabels: labels},
+			func() float64 { return float64(pool.Stat().EmptyAcquireCount()) },
+		))
+		prometheus.MustRegister(prometheus.NewCounterFunc(
+			prometheus.CounterOpts{Name: "messaging_db_pool_canceled_acquires_total", Help: "Acquires whose context was canceled/timed out while waiting for a connection.", ConstLabels: labels},
+			func() float64 { return float64(pool.Stat().CanceledAcquireCount()) },
+		))
+		prometheus.MustRegister(prometheus.NewCounterFunc(
+			prometheus.CounterOpts{Name: "messaging_db_pool_acquire_duration_seconds_total", Help: "Cumulative time every acquire has spent waiting for a connection, across the pool's lifetime. rate() over this is average acquire latency.", ConstLabels: labels},
+			func() float64 { return pool.Stat().AcquireDuration().Seconds() },
+		))
+	}
+	registerPoolMetrics(st.Pool(), "primary")
+	if rp := st.ReplicaPool(); rp != nil {
+		registerPoolMetrics(rp, "replica")
+	}
+
 	consumer := kafka.NewAuthConsumer(st, blobs, cfg.KafkaBrokers, log)
 	trackedGo(consumer.Run)
 
@@ -457,6 +499,17 @@ func main() {
 		Addr:              "0.0.0.0:" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		// Sized for the ordinary JSON request/response that is the vast
+		// majority of this API's traffic, not for the handful of large-body
+		// routes (attachment upload/download, call recordings, doc previews,
+		// mail attachments) — those call clearBodyDeadlines(w) to lift both
+		// timeouts for themselves instead of needing a server-wide value that
+		// would have to be large enough for a 100 MB transfer on a slow
+		// connection and therefore useless against a slow-client DoS on every
+		// other route. See api_helpers.go's clearBodyDeadlines doc comment.
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
 	go func() {

@@ -1,0 +1,25 @@
+-- 0012_widen_org_keys_key_version — org_keys.key_version: smallint -> integer.
+--
+-- The ciphertext wire format (services/shared/crypto/crypto.py's _HEADER,
+-- `>BH`) embeds key_version as an UNSIGNED 16-bit integer, so a version can
+-- legitimately reach 65535. This column was declared `smallint` (SIGNED
+-- 16-bit, max 32767) in 0001_init.sql, which would make rotate_dek's INSERT
+-- fail with a Postgres out-of-range error ~33k versions below what the wire
+-- format and messaging-svc's own `org_keys.key_version int` column both
+-- allow.
+--
+-- Safe to widen in place: every row's existing value already fits in an
+-- int32 (it previously had to fit in a smallint), so there is no data to
+-- migrate, no existing row becomes invalid, and no application code casts
+-- or validates against the smallint range (crypto.py reads/writes it as a
+-- plain Python int via parameterized queries). Postgres rewrites the table
+-- to widen the column; org_keys carries at most a handful of rows per org,
+-- so the brief ACCESS EXCLUSIVE lock this takes is not a concern here the
+-- way it would be on a large table.
+--
+-- Backward compatible: an old service build still reading/writing
+-- key_version as a smallint-range Python int keeps working unchanged against
+-- the wider column — nothing about the value or its meaning changes, only
+-- the column's maximum.
+ALTER TABLE org_keys
+    ALTER COLUMN key_version TYPE integer;

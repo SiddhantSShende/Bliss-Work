@@ -57,7 +57,7 @@ export function createMainWindow(startHidden = false): BrowserWindow {
       preload: preloadMain,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false, // preload uses ipcRenderer; contextIsolation still on
+      sandbox: true, // preload uses only ipcRenderer/contextBridge, both available sandboxed
     },
   });
 

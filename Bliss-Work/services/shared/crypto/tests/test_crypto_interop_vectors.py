@@ -263,6 +263,29 @@ def test_invalid_version_rejected_before_any_binary_packing_or_crypto_work():
     assert calls["urandom"] == 0, "os.urandom (nonce generation) ran before the version guard rejected it"
 
 
+@pytest.mark.parametrize("version", [32767, 32768])
+def test_old_smallint_boundary_versions_round_trip_through_cryptor_encrypt(version):
+    """32767 (old org_keys smallint ceiling) and 32768 (one past it -- the
+    whole reason for the widen-to-integer migrations) must both encrypt and
+    decrypt cleanly through the real Cryptor header pack/unpack path. This is
+    a pure encode/decode check (no DB): it proves there is no truncation or
+    wraparound bug in struct.Struct(">BH") at exactly the value the migration
+    exists for, independent of whether any particular DB column could store
+    it -- see test_org_keys_key_version_boundary.py in task-svc's integration
+    suite for the DB-backed counterpart."""
+    import asyncio
+
+    async def _run():
+        c = _cryptor_with_forced_version(version)
+        blob = await c.encrypt(_FakeConnV2(), ORG_A, "boundary plaintext")
+        assert struct.Struct(">BH").unpack(blob[:3])[1] == version
+        c._dek_cache[(ORG_A, version)] = (KEY, __import__("time").monotonic() + 9999)
+        pt = await c.decrypt(_FakeConnV2(), ORG_A, blob)
+        assert pt == "boundary plaintext"
+
+    asyncio.run(_run())
+
+
 def test_normal_encrypt_decrypt_round_trip_unaffected_by_the_new_guard():
     """The guard must not disturb ordinary, in-range encryption -- a full
     Cryptor.encrypt() -> Cryptor.decrypt() round trip with a normal version

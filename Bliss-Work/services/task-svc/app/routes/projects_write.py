@@ -28,6 +28,7 @@ from crypto import cryptor
 
 from ..auth import Principal, PrincipalDep
 from ..db import session, set_org_context
+from ..db_errors import is_unique_violation
 from ..projects import fetch_channel_members, normalize_project_name, project_name_hash
 from ..schemas import CreateProjectRequest, ProjectDTO
 from .projects_read import _can_complete, _channel_ids
@@ -247,7 +248,10 @@ async def create_project(body: CreateProjectRequest, principal: Principal = Prin
                     "creator": me,
                 },
             )
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not is_unique_violation(exc, "uq_projects_org_name_hash"):
+                await db.rollback()
+                raise
             # Same name already exists for this org — a double-click/retry of
             # this exact request, or a genuine name collision; either way,
             # return the project that already won rather than erroring, same

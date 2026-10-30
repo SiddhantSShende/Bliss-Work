@@ -400,7 +400,7 @@ export class ApiClient {
     // output side for schemas carrying `.default()` (e.g. ChannelDTO's
     // isLocked/iAmMember) — otherwise T would resolve to the looser input type
     // where those fields are optional, leaking `boolean | undefined` downstream.
-    schema?: z.ZodType<T, z.ZodTypeDef, unknown>,
+    schema?: z.ZodType<T, unknown>,
     responseLimits?: JsonResponseLimits,
     retried = false,
   ): Promise<T> {
@@ -517,7 +517,7 @@ export class ApiClient {
   async graphql<T>(
     operationName: GraphqlOperationName,
     variables: Record<string, unknown> | undefined,
-    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    schema: z.ZodType<T, unknown>,
     responseLimits: {
       readonly maxBytes: number;
       readonly arrayPath: readonly string[];

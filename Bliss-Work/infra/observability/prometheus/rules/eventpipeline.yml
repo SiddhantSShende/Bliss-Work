@@ -267,6 +267,91 @@ groups:
             More than a stray poison event: something systematic is making events
             unappliable. They are preserved in consumer_dead_letters.
 
+  # ── Python Kafka consumers that can wedge ───────────────────────────────────
+  #
+  # Same failure shape as ConsumerStuckOnOneEvent above (the Go messaging
+  # consumer's fix for the 21-hour stuck incident), applied to the six Python
+  # consumers (task-svc, telemetry-svc, sticky-svc, integrations-svc,
+  # auth-svc's cross-site routing consumer): each wraps its existing fetch/
+  # commit points with kafka_stuck_metrics.ConsumerStuckTracker (see
+  # services/shared/kafka_stuck_metrics/kafka_stuck_metrics.py) rather than
+  # changing any commit/retry/DLQ behavior.
+  #
+  # kafka_consumer_oldest_inflight_event_age_seconds reads 0 on an idle topic
+  # (nothing fetched, or everything already committed) by construction — see
+  # that module's on_batch_fetched. It is NOT alarmed on alone even so: a
+  # consumer that has been stuck for a while can show a momentarily-empty
+  # getmany() between retries without ever having cleared the backlog, so the
+  # `and` below additionally requires kafka_exporter's own
+  # kafka_consumergroup_lag to be > 0 for the same (topic, consumer group) —
+  # the thing distinguishing "idle, nothing to do" from "stuck on the one
+  # thing it has". label_replace bridges kafka_exporter's `consumergroup`
+  # label to this module's `consumer_group` label for the join.
+  #
+  # Thresholds are tuned to fire WELL before the 21-hour incident this closes
+  # the gap for, while staying well above normal processing + retry-backoff
+  # time (every consumer here doubles its retry backoff up to 30s — see each
+  # service's _RETRY_BACKOFF_MAX — so a few minutes of age during a transient
+  # DB blip is expected and must not page).
+  - name: python-event-consumers
+    rules:
+      - alert: PythonConsumerStuckOnOneEvent
+        expr: >-
+          (
+            max by (service, topic, consumer_group) (kafka_consumer_oldest_inflight_event_age_seconds)
+            > 1800
+          )
+          and on (topic, consumer_group)
+          (
+            label_replace(
+              sum by (topic, consumergroup) (kafka_consumergroup_lag),
+              "consumer_group", "$1", "consumergroup", "(.*)"
+            ) > 0
+          )
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}'s {{ $labels.consumer_group }} consumer is stuck on one event in {{ $labels.topic }} for over 30 minutes"
+          description: >-
+            Lag on this topic+group is non-zero (ruling out an idle, healthy
+            partition) and the oldest fetched-but-uncommitted event has not
+            advanced for over 30 minutes. Infrastructure trouble (a dead
+            database connection) is retried for as long as it lasts, which is
+            usually the cause; a failure specific to the event itself should
+            instead have been parked by that service's own dead-letter/skip
+            path after a bounded number of attempts (see each consumer's
+            _MAX_HANDLER_ATTEMPTS / SKIPPED counter) and not reach this alert.
+            Check that service's logs for the stuck (topic, partition, offset).
+
+      # auth-svc's routing consumer replicates the directory EVERY site needs
+      # to answer invite redemption; a stuck replica there silently serves a
+      # stale directory to its whole site, not just one feature, so it pages
+      # sooner and louder than the single-service consumers above.
+      - alert: PythonAuthRoutingConsumerStuck
+        expr: >-
+          (
+            max by (service, topic, consumer_group) (kafka_consumer_oldest_inflight_event_age_seconds{service="auth-svc"})
+            > 900
+          )
+          and on (topic, consumer_group)
+          (
+            label_replace(
+              sum by (topic, consumergroup) (kafka_consumergroup_lag),
+              "consumer_group", "$1", "consumergroup", "(.*)"
+            ) > 0
+          )
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "auth-svc's {{ $labels.consumer_group }} routing consumer is stuck on one {{ $labels.topic }} event for over 15 minutes"
+          description: >-
+            This site's routing_directory/site_capacity tables are no longer
+            being kept in step with the rest of the deployment — invite
+            redemption and capacity-based routing at this site will start
+            answering on stale data. See auth-svc/app/routing/consumer.py.
+
   # ── Rate limiting, after the identity fix ──────────────────────────────────
   #
   # Every per-IP control in the Python services used to key on the reverse

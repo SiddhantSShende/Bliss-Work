@@ -86,8 +86,7 @@ async def enroll_confirm(
             if not ok:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "re-authentication failed")
 
-        if not await mfa_service.verify_totp_replay_safe(conn, user_id, body.secret, body.code):
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "incorrect code")
+        await mfa_service.verify_totp_or_fail(conn, user_id, body.secret, body.code)
 
         secret_enc = await cryptor().encrypt(conn, org_id, body.secret)
         await conn.execute(

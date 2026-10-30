@@ -11,6 +11,20 @@ import (
 	mw "github.com/task-board/messaging-svc/internal/middleware"
 )
 
+// clearBodyDeadlines lifts the http.Server's blanket ReadTimeout/WriteTimeout
+// for the current request only. It exists for the handful of routes whose
+// body legitimately runs long relative to the rest of the API — the 100 MB
+// attachment upload and the blob-serving downloads — so the server-wide
+// timeouts (sized for ordinary JSON request/response) can't abort a slow but
+// legitimate transfer. Those routes stay protected by their own bounds
+// instead: http.MaxBytesReader on the upload, and the signed-URL grant plus
+// authorization recheck on every download.
+func clearBodyDeadlines(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

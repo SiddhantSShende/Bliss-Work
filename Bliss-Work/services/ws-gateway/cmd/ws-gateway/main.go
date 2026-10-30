@@ -282,6 +282,21 @@ func main() {
 		Addr:              "0.0.0.0:" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		// Safe to set blanket ReadTimeout/WriteTimeout here even though /ws
+		// shares this server with ordinary JSON routes: net/http clears both
+		// deadlines on the connection the instant it's hijacked
+		// (net/http.conn.hijackLocked calls rwc.SetDeadline(time.Time{}) —
+		// see /usr/share/go-1.26/src/net/http/server.go:326), and
+		// github.com/coder/websocket's Accept is what does that hijacking
+		// here (internal/server/handlews.go). So these timeouts only ever
+		// bound the pre-upgrade handshake and the small-JSON routes
+		// (healthz/readyz/presence/push, all MaxBytesReader-capped at <=1MB),
+		// never the long-lived socket — which manages its own read/write
+		// deadlines per-frame via context.WithTimeout, independently, in
+		// internal/server/writeloop.go.
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
 	go func() {

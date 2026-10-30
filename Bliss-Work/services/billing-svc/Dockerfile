@@ -40,6 +40,7 @@ COPY services/shared/kafka_lazy_producer services/shared/kafka_lazy_producer
 COPY services/shared/jwks_auth services/shared/jwks_auth
 COPY services/shared/resilience services/shared/resilience
 COPY services/shared/internal_auth services/shared/internal_auth
+COPY services/shared/db_pool_metrics services/shared/db_pool_metrics
 WORKDIR /src/services/billing-svc
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
