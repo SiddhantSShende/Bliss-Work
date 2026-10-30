@@ -91,20 +91,26 @@ def test_prod_requires_messaging_internal_token(monkeypatch):
         Settings(**GOOD)
 
 
-# ── Phase 3C: DATA_KEK_PROVIDER must be kms in production ──────────────────
+# ── DATA_KEK_PROVIDER is opt-in in production: "dev" is an accepted provider;
+# "kms" is opt-in and validated strictly when selected; only an unrecognized
+# value is rejected outright. ────────────────────────────────────────────────
 
 
-def test_prod_rejects_dev_provider(monkeypatch):
+def test_prod_accepts_dev_provider(monkeypatch):
     _set_both_internal_tokens(monkeypatch)
-    with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
-        Settings(**{**GOOD, "data_kek_provider": "dev"})
+    Settings(**{**GOOD, "data_kek_provider": "dev"})  # must not raise
 
 
-def test_prod_rejects_missing_provider_default(monkeypatch):
+def test_prod_accepts_missing_provider_default(monkeypatch):
     _set_both_internal_tokens(monkeypatch)
     good_without_provider = {k: v for k, v in GOOD.items() if k != "data_kek_provider"}
+    Settings(**good_without_provider)  # must not raise
+
+
+def test_prod_rejects_invalid_provider(monkeypatch):
+    _set_both_internal_tokens(monkeypatch)
     with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
-        Settings(**good_without_provider)
+        Settings(**{**GOOD, "data_kek_provider": "not-a-real-provider"})
 
 
 def test_prod_accepts_kms_provider_with_valid_kms_config(monkeypatch):

@@ -88,7 +88,7 @@ endef
 .PHONY: help env keys up wait seed demo logs ps down reset test check-migrations check-i18n check-office-readers check-jenkins-images check-alertmanager-prod check-node-tests \
 	dev-up dev-down dev-restart dev-logs dev-ps dev-build dev-reset-db \
 	prod-up prod-down prod-restart prod-logs prod-ps prod-build \
-	prod-deploy prod-guard prod-fetch prod-deploy-images prod-deploy-core \
+	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
 	exec clean prune
@@ -363,6 +363,61 @@ deploy_guard() {
 	fi
 }
 
+# Last KEY=VALUE for $$1, across .env then .env.prod (same precedence compose
+# gets from --env-file .env --env-file .env.prod: the later file wins). Never
+# echoes the value itself — callers only use this for presence/equality
+# checks, so a secret never reaches stdout/the deploy log.
+get_deploy_env_var() {
+	local key="$$1" val="" f line
+	for f in .env .env.prod; do
+		[ -f "$$f" ] || continue
+		line="$$(grep -E "^$${key}=" "$$f" | tail -1 || true)"
+		[ -n "$$line" ] && val="$${line#*=}"
+	done
+	printf '%s' "$$val"
+}
+
+# DATA_KEK_PROVIDER=dev (the historical default, same as ec9aec6 and earlier)
+# is accepted here — it is not a blocker. This only rejects an unrecognized
+# provider value, or an explicit DATA_KEK_PROVIDER=kms missing the Vault
+# fields it needs, both of which every service's own startup validator
+# (services/auth-svc/app/config.py and siblings) would also reject — just
+# AFTER compose had already recreated containers. Running the same check
+# here, before any image is built or container is touched, turns that into a
+# fast, no-blast-radius failure instead.
+deploy_env_guard() {
+	local tb_env kek backend key_id vaddr vtoken
+
+	tb_env="$$(get_deploy_env_var TB_ENV)"
+	# Historical default (ec9aec6 and earlier): unset means "dev", same as every
+	# service's own `data_kek_provider: str = "dev"` / `getenv(..., "dev")`.
+	kek="$$(get_deploy_env_var DATA_KEK_PROVIDER)"
+	kek="$${kek:-dev}"
+
+	if [ "$$tb_env" = "production" ] && [ "$$kek" != "dev" ] && [ "$$kek" != "kms" ]; then
+		die "Refusing to deploy: DATA_KEK_PROVIDER is '$$kek', neither 'dev' nor 'kms'. Every service (services/auth-svc/app/config.py and siblings) rejects this at boot. Set it to 'dev' (DevKEKProvider, the historical default) or 'kms' (with the Vault fields below) before deploying."
+	fi
+
+	[ "$$kek" = "kms" ] || return 0
+
+	backend="$$(get_deploy_env_var DATA_KMS_BACKEND)"
+	key_id="$$(get_deploy_env_var DATA_KMS_KEY_ID)"
+	vaddr="$$(get_deploy_env_var VAULT_ADDR)"
+	vtoken="$$(get_deploy_env_var VAULT_TOKEN)"
+
+	[ "$$backend" = "vault-transit" ] || die "Refusing to deploy: DATA_KEK_PROVIDER=kms requires DATA_KMS_BACKEND=vault-transit — it is the only backend services/shared/crypto/crypto.py has wired (aws-kms/gcp-kms raise NotImplemented). Got '$$backend'."
+	[ -n "$$key_id" ] || die "Refusing to deploy: DATA_KMS_KEY_ID is required when DATA_KEK_PROVIDER=kms."
+	[ -n "$$vaddr" ]  || die "Refusing to deploy: VAULT_ADDR is required when DATA_KEK_PROVIDER=kms."
+	[ -n "$$vtoken" ] || die "Refusing to deploy: VAULT_TOKEN is required when DATA_KEK_PROVIDER=kms."
+
+	log "Probing Vault Transit key '$$key_id' at $$vaddr (token never logged or put on a command line)"
+	if ! printf 'header = "X-Vault-Token: %s"\n' "$$vtoken" \
+			| curl -fsS --max-time 5 -K - "$${vaddr%/}/v1/transit/keys/$$key_id" >/dev/null 2>&1; then
+		die "Refusing to deploy: could not reach Vault at $$vaddr or verify transit key '$$key_id' exists and is readable with the configured VAULT_TOKEN. Fix Vault reachability/permissions, or provision the key, before deploying. Never substitute a placeholder key or token to get past this check."
+	fi
+	log "Vault Transit key '$$key_id' reachable — KMS KEK provider is production-ready."
+}
+
 deploy_fetch() {
 	log "Fetching origin"
 	git fetch --prune origin
@@ -391,6 +446,13 @@ deploy_build_or_pull_images() {
 
 deploy_preflight() {
 	local file key_metadata
+	# deploy_env_guard was added by 0747291e specifically to catch the 2026-10-30
+	# incident class before any container is touched, but it was never called
+	# from here (or anywhere) — so the guard existed in the tree and still let
+	# that deploy reach compose, crash-loop both auth-svc replicas, and trigger
+	# the automatic rollback. Call it first so a missing/incomplete KMS config
+	# fails fast, before TLS/key checks or any image is built.
+	deploy_env_guard
 	for file in infra/postgres/certs/server.crt infra/postgres/certs/server.key infra/postgres/certs/ca.crt; do
 		[ -s "$$file" ] || die "PostgreSQL TLS material is missing or empty: $$file. Restore the existing trusted production certificates before deploying; do not generate a replacement CA without updating clients."
 	done
@@ -662,6 +724,7 @@ deploy_run() {
 		die "Candidate tag '$$IMAGE_TAG' is the current known-good tag; refusing to overwrite the rollback image. Use a new immutable tag."
 	fi
 
+	deploy_env_guard
 	deploy_preflight
 	deploy_build_or_pull_images
 	deploy_web_build
@@ -731,6 +794,16 @@ prod-guard:
 	$(DEPLOY_LIB)
 	deploy_guard
 	echo "OK — on Prod-Sid with a clean working tree (or DEPLOY_ALLOW_DIRTY=1)."
+
+# Standalone, read-only: checks .env/.env.prod and live Vault reachability for
+# the same encryption-config gap that caused the 2026-10-30 auth-svc rollback,
+# without fetching, building, or touching any container. Run this after
+# editing .env.prod and before `make prod-deploy`.
+prod-env-check:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	deploy_env_guard
+	echo "OK — DATA_KEK_PROVIDER is production-ready."
 
 prod-fetch:
 	@set -Eeuo pipefail

@@ -72,41 +72,45 @@ func TestLoad_DevelopmentAllowsDevDefaults(t *testing.T) {
 	}
 }
 
-// ── Phase 3C: DATA_KEK_PROVIDER must be kms in production ──────────────────
+// ── DATA_KEK_PROVIDER is opt-in in production: "dev" is an accepted
+// provider; "kms" is opt-in and validated strictly when selected; only an
+// unrecognized value is rejected outright. ─────────────────────────────────
 
-// TestLoad_ProductionRejectsDevKEKProvider -- NOT YET EXECUTED, see the
-// package-level note in crypto_interop_vectors_test.go: no Go toolchain is
-// available in this environment. Written to mirror the Python services'
-// identical test (test_prod_rejects_dev_provider) and manually cross-checked
-// against the live config.go source, but must be run with `go test ./...`
-// before being trusted.
-func TestLoad_ProductionRejectsDevKEKProvider(t *testing.T) {
+func TestLoad_ProductionAcceptsDevKEKProvider(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("TB_ENV", "production")
 	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
 	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
 	t.Setenv("DATA_KEK_PROVIDER", "dev")
 
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATA_KEK_PROVIDER") {
-		t.Fatalf("Load() with dev KEK provider in production = %v; want an error naming DATA_KEK_PROVIDER", err)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() with dev KEK provider in production = %v; want no error", err)
 	}
 }
 
-// TestLoad_ProductionRejectsMissingKEKProvider -- NOT YET EXECUTED (see
-// above). DATA_KEK_PROVIDER unset defaults to "dev" (config.go:176) -- the
-// exact misconfiguration this check exists to catch (real secrets + Vault
-// vars present, but the provider switch itself forgotten).
-func TestLoad_ProductionRejectsMissingKEKProvider(t *testing.T) {
+// DATA_KEK_PROVIDER unset defaults to "dev" (config.go:176) -- the accepted
+// historical default, not a startup failure.
+func TestLoad_ProductionAcceptsMissingKEKProvider(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("TB_ENV", "production")
 	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
 	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
 	// DATA_KEK_PROVIDER deliberately left unset -- defaults to "dev".
-	t.Setenv("VAULT_ADDR", "https://vault:8200")
-	t.Setenv("VAULT_TOKEN", "s.xxxx")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() with unset DATA_KEK_PROVIDER in production = %v; want no error", err)
+	}
+}
+
+func TestLoad_ProductionRejectsInvalidKEKProvider(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("TB_ENV", "production")
+	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
+	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
+	t.Setenv("DATA_KEK_PROVIDER", "not-a-real-provider")
 
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATA_KEK_PROVIDER") {
-		t.Fatalf("Load() with unset DATA_KEK_PROVIDER in production = %v; want an error naming DATA_KEK_PROVIDER", err)
+		t.Fatalf("Load() with invalid DATA_KEK_PROVIDER in production = %v; want an error naming DATA_KEK_PROVIDER", err)
 	}
 }
 

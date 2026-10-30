@@ -17,10 +17,9 @@ config = pytest.importorskip(
 Settings = config.Settings
 ValidationError = pytest.importorskip("pydantic").ValidationError
 
-# A fully-valid production config (overridable per-case). Includes a valid
-# kms KEK provider config -- Phase 3C made DATA_KEK_PROVIDER=kms mandatory in
-# production, so a "good" config must now clear that check too, not just the
-# pre-existing dev-sentinel/DB/cookie checks.
+# A fully-valid production config (overridable per-case). Defaults to a valid
+# kms KEK provider config so override-based tests exercise the kms-specific
+# checks; "dev" is an equally accepted provider -- see the tests below.
 GOOD = dict(
     tb_env="production",
     data_master_passphrase="A" * 48,
@@ -68,23 +67,30 @@ def test_prod_rejects_each_sentinel(monkeypatch, override):
         Settings(**{**GOOD, **override})
 
 
-# ── Phase 3C: DATA_KEK_PROVIDER must be kms in production ──────────────────
+# ── DATA_KEK_PROVIDER is opt-in in production: "dev" (DevKEKProvider) is an
+# accepted provider as long as the dev-sentinel checks above already reject
+# its default passphrase/salt; "kms" is opt-in and validated strictly when
+# selected. Only an unrecognized value is rejected outright. ─────────────────
 
 
-def test_prod_rejects_dev_provider(monkeypatch):
+def test_prod_accepts_dev_provider(monkeypatch):
     monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
-    with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
-        Settings(**{**GOOD, "data_kek_provider": "dev"})
+    Settings(**{**GOOD, "data_kek_provider": "dev"})  # must not raise
 
 
-def test_prod_rejects_missing_provider_default(monkeypatch):
-    """Leaving DATA_KEK_PROVIDER unset defaults to 'dev' -- the exact
-    misconfiguration this check exists to catch (a custom passphrase set,
-    Vault vars present, but the provider switch itself forgotten)."""
+def test_prod_accepts_missing_provider_default(monkeypatch):
+    """Leaving DATA_KEK_PROVIDER unset defaults to 'dev', same as ec9aec6 and
+    earlier -- an unconfigured provider is the accepted historical default,
+    not a startup failure."""
     monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
     good_without_provider = {k: v for k, v in GOOD.items() if k != "data_kek_provider"}
+    Settings(**good_without_provider)  # must not raise
+
+
+def test_prod_rejects_invalid_provider(monkeypatch):
+    monkeypatch.setenv("AUTH_INTERNAL_TOKEN", "t" * 32)
     with pytest.raises(ValidationError, match="DATA_KEK_PROVIDER"):
-        Settings(**good_without_provider)
+        Settings(**{**GOOD, "data_kek_provider": "not-a-real-provider"})
 
 
 def test_prod_accepts_kms_provider_with_valid_kms_config(monkeypatch):

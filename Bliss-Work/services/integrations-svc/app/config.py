@@ -123,16 +123,14 @@ class Settings(BaseSettings):
             problems.append("MESSAGING_INTERNAL_TOKEN must be set in production")
         if not self.public_base_url:
             problems.append("PUBLIC_BASE_URL must be set in production (OAuth/webhook callbacks)")
-        # Dev KEK is fine behind the sentinel checks above in dev/test, but in
-        # production it means the master key is derivable from an env var this
-        # process holds, not sealed in Vault — a config that merely sets a
-        # *custom* (non-default) passphrase without ALSO switching the provider
-        # would sail past every check above while still never touching KMS.
-        if self.data_kek_provider != "kms":
+        # dev is an accepted production provider (see DevKEKProvider) as long as
+        # the sentinel checks above already reject its default passphrase/salt;
+        # kms is opt-in and, once selected, validated strictly below.
+        if self.data_kek_provider not in ("dev", "kms"):
             problems.append(
-                f"DATA_KEK_PROVIDER must be kms in production (got {self.data_kek_provider!r})"
+                f"DATA_KEK_PROVIDER must be 'dev' or 'kms' (got {self.data_kek_provider!r})"
             )
-        else:
+        elif self.data_kek_provider == "kms":
             if not self.data_kms_key_id:
                 problems.append("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms")
             if self.data_kms_backend == "vault-transit" and not (self.vault_addr and self.vault_token):

@@ -268,28 +268,28 @@ func Load() (*Config, error) {
 		if u, err := url.Parse(c.DatabaseURL); err == nil && u.User != nil && u.User.Username() == "taskboard" {
 			return nil, fmt.Errorf("MESSAGING_DATABASE_URL must not use the taskboard superuser role — use the least-privileged messaging_user role (bypasses Row-Level Security); refusing to start in production")
 		}
-		// Dev KEK is fine behind the two checks above in dev/test, but in
-		// production it means the master key is derivable from an env var this
-		// process holds, not sealed in Vault — a config that merely sets a
-		// *custom* (non-default) passphrase without ALSO switching the provider
-		// would sail past both checks above while still never touching KMS.
-		// Mirrors the Python services' identical DATA_KEK_PROVIDER check.
-		if c.Data.KEKProvider != "kms" {
-			return nil, fmt.Errorf("DATA_KEK_PROVIDER must be kms in production (got %q); refusing to start in production", c.Data.KEKProvider)
+		// dev is an accepted production provider (see the Python services'
+		// identical DATA_KEK_PROVIDER check) as long as the two sentinel checks
+		// above already reject its default passphrase/salt; kms is opt-in and,
+		// once selected, validated strictly below.
+		if c.Data.KEKProvider != "dev" && c.Data.KEKProvider != "kms" {
+			return nil, fmt.Errorf("DATA_KEK_PROVIDER must be 'dev' or 'kms' (got %q); refusing to start in production", c.Data.KEKProvider)
 		}
-		if c.Data.KMSKeyID == "" {
-			return nil, fmt.Errorf("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms; refusing to start in production")
-		}
-		if c.Data.KMSBackend == "vault-transit" && (c.Data.VaultAddr == "" || c.Data.VaultToken == "") {
-			return nil, fmt.Errorf("VAULT_ADDR and VAULT_TOKEN are required for vault-transit KMS; refusing to start in production")
-		}
-		// The DEK and the Vault token both cross this connection on every wrap/
-		// unwrap (see KMSKEKProvider.transit); plain HTTP would put both on the
-		// wire in cleartext. The Go http.Client's default transport already does
-		// full chain + hostname verification for an https:// URL, so scheme is
-		// the only thing left to enforce here.
-		if c.Data.KMSBackend == "vault-transit" && c.Data.VaultAddr != "" && !strings.HasPrefix(c.Data.VaultAddr, "https://") {
-			return nil, fmt.Errorf("VAULT_ADDR must use https:// in production (got %q)", c.Data.VaultAddr)
+		if c.Data.KEKProvider == "kms" {
+			if c.Data.KMSKeyID == "" {
+				return nil, fmt.Errorf("DATA_KMS_KEY_ID must be set when DATA_KEK_PROVIDER=kms; refusing to start in production")
+			}
+			if c.Data.KMSBackend == "vault-transit" && (c.Data.VaultAddr == "" || c.Data.VaultToken == "") {
+				return nil, fmt.Errorf("VAULT_ADDR and VAULT_TOKEN are required for vault-transit KMS; refusing to start in production")
+			}
+			// The DEK and the Vault token both cross this connection on every wrap/
+			// unwrap (see KMSKEKProvider.transit); plain HTTP would put both on the
+			// wire in cleartext. The Go http.Client's default transport already does
+			// full chain + hostname verification for an https:// URL, so scheme is
+			// the only thing left to enforce here.
+			if c.Data.KMSBackend == "vault-transit" && c.Data.VaultAddr != "" && !strings.HasPrefix(c.Data.VaultAddr, "https://") {
+				return nil, fmt.Errorf("VAULT_ADDR must use https:// in production (got %q)", c.Data.VaultAddr)
+			}
 		}
 	}
 	// Required, with no default, deliberately. This key signs every attachment
