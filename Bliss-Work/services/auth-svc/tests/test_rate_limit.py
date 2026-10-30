@@ -96,6 +96,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
         ("POST", "/auth/login", 10, 60),
         ("POST", "/auth/orgs", 5, 60),
         ("POST", "/auth/refresh", 30, 60),
+        ("POST", "/auth/support", 3, 60),
         # CAPTCHA generation is otherwise free (no auth, no cost to the
         # caller) — without a budget of its own it becomes a DoS/enumeration
         # vector in its own right. Read from settings, not hardcoded.

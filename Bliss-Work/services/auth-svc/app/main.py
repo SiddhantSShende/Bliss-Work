@@ -40,6 +40,7 @@ from .routes import org_lifecycle as org_routes
 from .routes import password_reset as password_reset_routes
 from .routes import sessions as sessions_routes
 from .routes import super_admin as super_admin_routes
+from .routes import support as support_routes
 from .admin.db import dispose_engines as dispose_admin_engines
 from .admin.internal import router as admin_internal_router
 from .admin.routes import router as admin_router
@@ -175,6 +176,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(mfa_challenge_routes.router)
     app.include_router(sessions_routes.router)
     app.include_router(super_admin_routes.router)
+    app.include_router(support_routes.router)
     app.include_router(admin_router)
     app.include_router(admin_internal_router)
     app.include_router(internal_routes.router)

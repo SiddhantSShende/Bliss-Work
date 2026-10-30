@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CheckCircle2, ChevronDown, CreditCard, HeartHandshake, LoaderCircle, Send } from "lucide-react";
+import { Building2, CheckCircle2, ChevronRight, CreditCard, HeartHandshake, LoaderCircle, Send } from "lucide-react";
 import { Button } from "@taskboard/ui";
 import type { ApiClient, BillingDonationDTO } from "@taskboard/shared";
 import { openRazorpayCheckout } from "../lib/razorpayCheckout";
 import { errorText } from "../lib/errorText";
+import { Modal } from "./Modal";
 import {
   DONATION_AMOUNTS_USD,
   MAX_DONATION_USD,
@@ -26,9 +27,7 @@ export {
 };
 export type { OnPremRequest, CustomizationRequest };
 
-const SUPPORT_EMAIL = "siddhant.shende@consultrnr.com";
-
-type SupportApi = Pick<ApiClient, "createMailDraft" | "sendMail">;
+type SupportApi = Pick<ApiClient, "submitSupportRequest">;
 
 type SettingsApi = SupportApi & Pick<
   ApiClient,
@@ -271,7 +270,7 @@ function OnPremOption({ api }: { api: SettingsApi }) {
   const [values, setValues] = useState(INITIAL_ON_PREM);
   const [validationError, setValidationError] = useState<string | null>(null);
   const email = useSupportEmail(api);
-  const locked = email.isSending || email.retryPending || email.sent || email.deliveryFailed;
+  const locked = email.isSending || email.retryPending || email.sent;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -320,7 +319,7 @@ function OnPremOption({ api }: { api: SettingsApi }) {
         </fieldset>
         {validationError && <p role="alert" className="text-sm text-red-500">{validationError}</p>}
         <EmailFeedback email={email} />
-        <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} blocked={email.deliveryFailed} />
+        <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} />
         <p className="text-xs text-muted">Pricing depends on deployment requirements and will be discussed after review.</p>
       </form>
     </SupportPanel>
@@ -343,7 +342,7 @@ function CustomizationOption({ api }: { api: SettingsApi }) {
   const [values, setValues] = useState(INITIAL_CUSTOMIZATION);
   const [validationError, setValidationError] = useState<string | null>(null);
   const email = useSupportEmail(api);
-  const locked = email.isSending || email.retryPending || email.sent || email.deliveryFailed;
+  const locked = email.isSending || email.retryPending || email.sent;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -390,7 +389,7 @@ function CustomizationOption({ api }: { api: SettingsApi }) {
         </fieldset>
         {validationError && <p role="alert" className="text-sm text-red-500">{validationError}</p>}
         <EmailFeedback email={email} />
-        <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} blocked={email.deliveryFailed} />
+        <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} />
         <p className="text-xs text-muted">Requests are reviewed before any implementation, timeline, or pricing is confirmed.</p>
       </form>
     </SupportPanel>
@@ -401,9 +400,7 @@ function useSupportEmail(api: SupportApi) {
   const [isSending, setIsSending] = useState(false);
   const [retryPending, setRetryPending] = useState(false);
   const [sent, setSent] = useState(false);
-  const [deliveryFailed, setDeliveryFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const draftId = useRef<string | null>(null);
   const submissionInFlight = useRef(false);
 
   async function submit(subject: string, bodyText: string) {
@@ -412,28 +409,16 @@ function useSupportEmail(api: SupportApi) {
     setIsSending(true);
     setError(null);
     try {
-      if (!draftId.current) {
-        const draft = await api.createMailDraft();
-        draftId.current = draft.mailId;
-      }
-      const mailId = draftId.current;
-      if (!mailId) throw new Error("The email draft could not be created.");
-      const result = await api.sendMail(
-        mailId,
-        { to: [SUPPORT_EMAIL], subject: subject.replace(/[\r\n]+/g, " ").slice(0, 200), bodyText },
-        mailId,
-      );
-      if (result.queuedExternal < 1) {
-        draftId.current = null;
-        setDeliveryFailed(true);
-        setError("The support email was not queued. Please use the Contact us email address instead.");
-        return;
-      }
-      draftId.current = null;
+      const subjectLine = subject.replace(/[\r\n]+/g, " ").slice(0, 200);
+      await api.submitSupportRequest(`${subjectLine}\n\n${bodyText}`);
       setRetryPending(false);
       setSent(true);
     } catch (sendError) {
-      setRetryPending(Boolean(draftId.current));
+      // Any rejection here — a validation error, a rate limit, a malformed
+      // response, a network failure — means the request was NOT accepted
+      // into the transactional pipeline. There is no success path that
+      // reaches this catch, so it is always safe to offer a retry.
+      setRetryPending(true);
       setError(`We couldn't submit this request. ${errorText(sendError)}`);
     } finally {
       submissionInFlight.current = false;
@@ -441,7 +426,7 @@ function useSupportEmail(api: SupportApi) {
     }
   }
 
-  return { isSending, retryPending, sent, deliveryFailed, error, submit };
+  return { isSending, retryPending, sent, error, submit };
 }
 
 function EmailFeedback({ email }: { email: ReturnType<typeof useSupportEmail> }) {
@@ -461,25 +446,21 @@ function SubmitButton({
   pending,
   retry,
   sent,
-  blocked,
 }: {
   pending: boolean;
   retry: boolean;
   sent: boolean;
-  blocked: boolean;
 }) {
   return (
-    <Button type="submit" disabled={pending || sent || blocked}>
+    <Button type="submit" disabled={pending || sent}>
       {pending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />}
       {pending
         ? "Submitting…"
         : sent
           ? "Submitted"
-          : blocked
-            ? "Unable to submit"
-            : retry
-              ? "Retry submission"
-              : "Submit request"}
+          : retry
+            ? "Retry submission"
+            : "Submit request"}
     </Button>
   );
 }
@@ -495,15 +476,12 @@ function SupportPanel({
   description: string;
   children: ReactNode;
 }) {
-  const panelId = useId();
   const [open, setOpen] = useState(false);
   return (
     <section className="glass overflow-hidden rounded-2xl border border-border/60">
       <button
         type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setOpen(true)}
         className="flex w-full items-start gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
       >
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent">{icon}</span>
@@ -511,9 +489,12 @@ function SupportPanel({
           <span className="block text-sm font-semibold text-fg">{title}</span>
           <span className="mt-0.5 block text-xs text-muted">{description}</span>
         </span>
-        <ChevronDown size={18} className={`mt-1 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronRight size={18} className="mt-1 shrink-0 text-muted" />
       </button>
-      {open && <div id={panelId} className="border-t border-border/60 p-4">{children}</div>}
+      <Modal open={open} onClose={() => setOpen(false)} title={title} showClose wide>
+        <p className="mb-4 text-sm text-muted">{description}</p>
+        {children}
+      </Modal>
     </section>
   );
 }

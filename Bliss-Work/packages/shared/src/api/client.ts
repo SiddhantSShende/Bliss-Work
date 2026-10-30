@@ -68,6 +68,7 @@ import {
   MailDTO,
   MailDraftDTO,
   SendMailResultDTO,
+  SupportRequestResultDTO,
   InviteDTO,
   LoginResult,
   MemberActivityDTO,
@@ -1615,6 +1616,29 @@ export class ApiClient {
         }),
       },
       SendMailResultDTO,
+    );
+  }
+  /**
+   * Submits the Support form. Fixed destination, picked server-side — the
+   * caller cannot address this anywhere else, unlike `sendMail`. Routed
+   * through auth-svc's transactional outbox (same pipeline as password-reset/
+   * invite mail), not the general mail-compose relay, so success here means
+   * "accepted into that durable pipeline", not "the general mail-compose
+   * recipient classification says queuedExternal > 0" — the bug this exists
+   * to avoid. Duplicate retries are bounded by auth-svc's per-user rate limit
+   * (3/minute on this route), not a client-supplied idempotency key — there
+   * is no natural "same submission" to dedupe against once the caller is
+   * free to edit the message between retries.
+   */
+  submitSupportRequest(message: string) {
+    return this.req(
+      this.cfg.authBase,
+      "/auth/support",
+      {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      },
+      SupportRequestResultDTO,
     );
   }
   /** The complete email behind an Inbox row. */

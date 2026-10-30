@@ -24,6 +24,7 @@ EMAIL_PW="${EMAIL_DB_PASSWORD:-email_dev_pw}"
 INTEGRATIONS_PW="${INTEGRATIONS_DB_PASSWORD:-integrations_dev_pw}"
 TELEMETRY_PW="${TELEMETRY_DB_PASSWORD:-telemetry_dev_pw}"
 STICKY_PW="${STICKY_DB_PASSWORD:-sticky_dev_pw}"
+BILLING_PW="${BILLING_DB_PASSWORD:-billing_dev_pw}"
 
 # Create login roles + revoke the implicit PUBLIC CONNECT so only the owner role
 # can reach each database. `:'var'` safely single-quotes the password value.
@@ -31,7 +32,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v auth_pw="$AUTH_PW" -v task_pw="$TASK_PW" -v messaging_pw="$MESSAGING_PW" \
   -v notification_pw="$NOTIFICATION_PW" -v email_pw="$EMAIL_PW" \
   -v integrations_pw="$INTEGRATIONS_PW" -v telemetry_pw="$TELEMETRY_PW" \
-  -v sticky_pw="$STICKY_PW" <<'EOSQL'
+  -v sticky_pw="$STICKY_PW" -v billing_pw="$BILLING_PW" <<'EOSQL'
 DROP ROLE IF EXISTS auth_user;
 CREATE ROLE auth_user LOGIN PASSWORD :'auth_pw';
 REVOKE ALL ON DATABASE authdb FROM PUBLIC;
@@ -71,13 +72,18 @@ DROP ROLE IF EXISTS sticky_user;
 CREATE ROLE sticky_user LOGIN PASSWORD :'sticky_pw';
 REVOKE ALL ON DATABASE stickydb FROM PUBLIC;
 GRANT CONNECT ON DATABASE stickydb TO sticky_user;
+
+DROP ROLE IF EXISTS billing_user;
+CREATE ROLE billing_user LOGIN PASSWORD :'billing_pw';
+REVOKE ALL ON DATABASE billingdb FROM PUBLIC;
+GRANT CONNECT ON DATABASE billingdb TO billing_user;
 EOSQL
 
 # Each role OWNS its own database's public schema (migrations create tables there).
 for pair in "authdb auth_user" "taskdb task_user" "messagingdb messaging_user" \
             "notificationdb notification_user" "emaildb email_user" \
             "integrationsdb integrations_user" "telemetrydb telemetry_user" \
-            "stickydb sticky_user"; do
+            "stickydb sticky_user" "billingdb billing_user"; do
   # shellcheck disable=SC2086
   set -- $pair
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" -d "$1" \

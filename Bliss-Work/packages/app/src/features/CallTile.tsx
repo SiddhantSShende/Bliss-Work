@@ -116,7 +116,29 @@ export function CallTile({
     const track = shown;
     if (!el || !track || !showVideo || selfSharePreview) return;
     track.attach(el);
+
+    // The element keeps decoding and displaying its last frame as long as
+    // `readyState` stays "live" — which a frozen/dropped remote track often
+    // does; no new frames is not the same as `ended`. The spec's `mute`
+    // event is what actually fires when a track stops delivering frames
+    // (camera closed, participant's connection drops, etc.), with `unmute`
+    // on resume — so those, not just `ended`, are what have to blank the
+    // tile instead of leaving the last decoded frame on screen.
+    const mediaTrack = track.mediaStreamTrack;
+    const clear = () => {
+      el.srcObject = null;
+    };
+    const restore = () => {
+      track.attach(el);
+    };
+    mediaTrack.addEventListener("ended", clear);
+    mediaTrack.addEventListener("mute", clear);
+    mediaTrack.addEventListener("unmute", restore);
+
     return () => {
+      mediaTrack.removeEventListener("ended", clear);
+      mediaTrack.removeEventListener("mute", clear);
+      mediaTrack.removeEventListener("unmute", restore);
       track.detach(el);
     };
   }, [shown, showVideo, streamId, selfSharePreview]);
