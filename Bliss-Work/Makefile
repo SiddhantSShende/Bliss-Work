@@ -620,6 +620,20 @@ deploy_rollback() {
 		warn "git could not move HEAD back to $$prev_release_sha without touching them; HEAD is still at $$(git rev-parse HEAD). Move it yourself when ready: git reset --keep $$prev_release_sha"
 	fi
 
+	# CORE_SERVICES/BUILT_SERVICES/CORE_HEALTH_SERVICES were expanded by Make
+	# from the Makefile checked out when `make prod-deploy` STARTED, which can
+	# be newer than the commit we just reset to above (e.g. it added a
+	# service the rollback target's compose files don't define yet). Reseat
+	# every service list against what the now-checked-out compose config
+	# actually defines, or `compose up` dies with "no such service: X".
+	local defined_services
+	defined_services="$$(compose config --services 2>/dev/null)"
+	if [ -n "$$defined_services" ]; then
+		CORE_SERVICES=($$(comm -12 <(printf '%s\n' "$${CORE_SERVICES[@]}" | sort) <(printf '%s\n' "$$defined_services" | sort)))
+		BUILT_SERVICES=($$(comm -12 <(printf '%s\n' "$${BUILT_SERVICES[@]}" | sort) <(printf '%s\n' "$$defined_services" | sort)))
+		CORE_HEALTH_SERVICES=($$(comm -12 <(printf '%s\n' "$${CORE_HEALTH_SERVICES[@]}" | sort) <(printf '%s\n' "$$defined_services" | sort)))
+	fi
+
 	local images_available=1 img
 	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
 		if ! $(SUDO) docker image inspect "$$REGISTRY_PREFIX/$$img:$$prev_tag" >/dev/null 2>&1; then

@@ -1341,7 +1341,12 @@ services:
   #
   # All are read-only and stay on the private network — none publish a port.
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:v0.16.0
+    # v0.16.0 predates PG17 (its bgwriter collector still queries
+    # pg_stat_bgwriter.checkpoints_timed/checkpoints_req, which PG17 moved to
+    # pg_stat_checkpointer) and logs "column ... does not exist" on every
+    # scrape against this Postgres 17 instance. v0.17.1+ added PG17-aware
+    # collectors that query pg_stat_checkpointer when the server is >=17.
+    image: prometheuscommunity/postgres-exporter:v0.17.1
     restart: unless-stopped
     environment:
       # Superuser DSN: pg_stat_activity must be visible across ALL seven
