@@ -32,6 +32,20 @@ scrape_configs:
     static_configs:
       - targets: ["otel-collector:8889"]
 
+  # The Collector's OWN internal self-telemetry (receiver/exporter/processor
+  # counters) — a SEPARATE port (8888, the otelcol-contrib default) from the
+  # job above (8889, the custom `prometheus` exporter for the metrics
+  # PIPELINE). Phase 4 found no otelcol_* series existed because nothing
+  # scraped this port; Phase 5.2/5.5 confirmed the metrics are real and
+  # reachable here; Phase 5.7 validated this exact addition offline with
+  # `promtool check config` against a disposable copy of the live file.
+  # Additive — the existing otel-collector job above is unchanged and still
+  # scrapes :8889. Gate B (production activation) requires a Prometheus
+  # reload, which this phase does not perform.
+  - job_name: otel-collector-self
+    static_configs:
+      - targets: ["otel-collector:8888"]
+
   - job_name: auth-svc
     metrics_path: /metrics
     dns_sd_configs:

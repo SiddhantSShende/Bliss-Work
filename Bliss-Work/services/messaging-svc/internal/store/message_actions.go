@@ -421,11 +421,12 @@ func conversationMemberIDs(ctx context.Context, tx pgx.Tx, convID string) ([]str
 
 // ── Reactions ────────────────────────────────────────────────────────────────
 
-// SetReaction adds (on=true) or removes (on=false) one emoji from one user on
-// one message. Both directions are idempotent by construction — the primary key
-// (message_id, user_id, emoji) IS the uniqueness rule, so a toggle is an INSERT
-// … ON CONFLICT DO NOTHING or a DELETE, with no read-modify-write and therefore
-// no lost update when two devices race.
+// SetReaction adds/replaces (on=true) or removes (on=false) the caller's
+// reaction on one message. A user has at most one active reaction per
+// message: picking a new emoji atomically replaces whatever they already had
+// there, via the (message_id, user_id) primary key's ON CONFLICT target —
+// no read-modify-write, so two devices racing to switch the same user's
+// reaction can't produce two rows or a lost update.
 func (s *Store) SetReaction(ctx context.Context, orgID, callerID, messageID, emoji string, on bool) ([]ReactionDTO, error) {
 	var out []ReactionDTO
 	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
@@ -450,7 +451,9 @@ func (s *Store) SetReaction(ctx context.Context, orgID, callerID, messageID, emo
 			_, err = tx.Exec(ctx, `
 				INSERT INTO message_reactions (message_id, user_id, org_id, emoji)
 				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (message_id, user_id, emoji) DO NOTHING`,
+				ON CONFLICT (message_id, user_id) DO UPDATE
+					SET emoji = EXCLUDED.emoji, created_at = now()
+					WHERE message_reactions.emoji IS DISTINCT FROM EXCLUDED.emoji`,
 				messageID, callerID, orgID, emoji)
 		} else {
 			_, err = tx.Exec(ctx, `

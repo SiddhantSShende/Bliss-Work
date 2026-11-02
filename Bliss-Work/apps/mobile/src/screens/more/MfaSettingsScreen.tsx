@@ -54,7 +54,7 @@ export function MfaSettingsScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Two-factor authentication</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.content}>
@@ -150,7 +150,6 @@ function StepUpModal({
   onDisabled: () => void;
   onRegenerated: (codes: string[]) => void;
 }) {
-  const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { api } = useRuntime();
@@ -278,5 +277,6 @@ function createStyles(colors: ThemeColors) {
     stepUpActions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },
     cancelButton: { paddingHorizontal: spacing.md },
     confirmButton: { paddingHorizontal: spacing.lg },
+    headerSpacer: { width: 22 },
   });
 }

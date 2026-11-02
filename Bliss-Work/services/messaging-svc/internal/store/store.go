@@ -85,6 +85,7 @@ func New(ctx context.Context, dbURL string, cryptor *crypto.Cryptor) (*Store, er
 	poolCfg.MaxConnLifetime = 30 * time.Minute
 	poolCfg.MaxConnIdleTime = 5 * time.Minute
 	poolCfg.HealthCheckPeriod = time.Minute
+	poolCfg.ConnConfig.Tracer = otelQueryTracer{}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
@@ -123,6 +124,7 @@ func (s *Store) WithReplica(ctx context.Context, replicaURL string) error {
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute
+	cfg.ConnConfig.Tracer = otelQueryTracer{}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

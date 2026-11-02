@@ -34,7 +34,7 @@ const namesLine = (prefix: string, names: string[]) => {
  * on the backend's task model, so they are not drawn. A title or description that is
  * too long is cut with an ellipsis (2 lines each) instead of stretching the card.
  */
-export const TaskCard = memo(function TaskCard({ row, buttons, busy, onOpen, onMenu, onButton }: Props) {
+export const TaskCard = memo(function TaskCardImpl({ row, buttons, busy, onOpen, onMenu, onButton }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const tone = statusTone(row.status, colors);

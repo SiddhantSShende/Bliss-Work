@@ -10,8 +10,8 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 jest.mock('../../meetings/skin', () => ({ useMeetingSkin: () => ({ gradient: ['#111', '#222'] }) }));
 jest.mock('../../components/Logo', () => ({ Logo: () => null }));
 jest.mock('../../components/Avatar', () => {
-  const { Text } = require('react-native');
-  return { Avatar: ({ name }: { name: string }) => <Text>{`avatar:${name}`}</Text> };
+  const { Text: MockText } = require('react-native');
+  return { Avatar: ({ name }: { name: string }) => <MockText>{`avatar:${name}`}</MockText> };
 });
 const mockRtcMounts: Record<string, number> = {};
 jest.mock('@livekit/react-native-webrtc', () => {

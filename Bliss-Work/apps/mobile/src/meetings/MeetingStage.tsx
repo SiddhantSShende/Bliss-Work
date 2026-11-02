@@ -51,7 +51,7 @@ function sameTile(a: TileProps, b: TileProps): boolean {
   );
 }
 
-export const Tile = memo(function Tile({ p, width, height, screen, pinned, onTap, onPin, large }: TileProps) {
+export const Tile = memo(function TileImpl({ p, width, height, screen, pinned, onTap, onPin, large }: TileProps) {
   const skin = useMeetingSkin();
   const ref = screen ? p.screenRef : p.camOn ? p.videoRef : undefined;
   return (
@@ -63,6 +63,7 @@ export const Tile = memo(function Tile({ p, width, height, screen, pinned, onTap
       accessibilityLabel={`${p.isLocal ? 'You' : p.name}${p.micOn ? '' : ', muted'}${p.speaking ? ', speaking' : ''}`}
       style={[
         styles.tile,
+        // eslint-disable-next-line react-native/no-inline-styles -- runtime-computed tile size/skin/speaking state, no static variant possible
         {
           width,
           height,
@@ -144,6 +145,7 @@ export function MeetingStage({ plan, width, height, landscape, pinned, onTap, on
     // forwards its own taps to `onTap`. Wrapping the horizontal strip's
     // FlatList in a Pressable of its own stole its scroll gesture — a tap
     // ancestor and a native horizontal scroller do not share a touch stream.
+    // eslint-disable-next-line react-native/no-inline-styles -- runtime-computed layout from device rotation/participant count, no static variant possible
     <View style={{ width, height, flexDirection: landscape ? 'row' : 'column', gap: GAP }}>
       <View style={{ width: mainW, height: mainH }}>
         <Tile
@@ -163,6 +165,7 @@ export function MeetingStage({ plan, width, height, landscape, pinned, onTap, on
           horizontal={!landscape}
           data={others}
           keyExtractor={(p) => p.identity}
+          // eslint-disable-next-line react-native/no-inline-styles -- runtime-computed strip size from device rotation, no static variant possible
           style={{ width: strip.w, height: strip.h, flexGrow: 0 }}
           contentContainerStyle={{ gap: GAP }}
           showsHorizontalScrollIndicator={false}

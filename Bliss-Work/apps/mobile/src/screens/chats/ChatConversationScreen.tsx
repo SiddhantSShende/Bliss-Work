@@ -4,7 +4,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import { ArrowLeft, MoreVertical, Phone, X } from 'lucide-react-native';
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   FlatList,
   Pressable,

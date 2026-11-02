@@ -13,7 +13,7 @@ const CELL_WIDTH = 64;
  * (muted, camera on, speaker on, sharing): it is drawn filled white with a dark icon, so the state is readable
  * at a glance and by TalkBack (`selected`), never only by colour tint.
  */
-export const CallButton = memo(function CallButton({
+export const CallButton = memo(function CallButtonImpl({
   icon: Icon,
   label,
   active = false,
@@ -56,7 +56,7 @@ export const CallButton = memo(function CallButton({
 });
 
 /** Hang up. Larger than the other controls, solid red and set apart from them, so it is never hit by accident. */
-export const EndCallButton = memo(function EndCallButton({ onPress, label = 'End call', size = END_SIZE }: { onPress: () => void; label?: string; size?: number }) {
+export const EndCallButton = memo(function EndCallButtonImpl({ onPress, label = 'End call', size = END_SIZE }: { onPress: () => void; label?: string; size?: number }) {
   return (
     <Pressable
       onPress={onPress}

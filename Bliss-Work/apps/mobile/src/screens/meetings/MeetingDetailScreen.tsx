@@ -23,7 +23,7 @@ import { useAppTheme } from '../../theme/ThemeProvider';
 import { mix } from '../../meetings/mix';
 import { STATUS_TEXT, isOpen, participantsLabel, shortMeetingId, whenLabel } from '../../meetings/detailFormat';
 import type { MeetingsStackParamList } from '../../navigation/types';
-import { padForBar, useBarInset } from '../../navigation/barInset';
+import { useBarInset } from '../../navigation/barInset';
 
 type Props = NativeStackScreenProps<MeetingsStackParamList, 'MeetingDetail'>;
 
@@ -272,18 +272,18 @@ function ActionButton({ label, onPress, busy, danger, colors }: { label: string;
         opacity: busy ? 0.6 : pressed ? 0.85 : 1,
       })}
     >
-      {busy ? <ActivityIndicator size="small" color={tint} /> : <Text style={{ color: tint, fontSize: 15, fontWeight: '700' }}>{label}</Text>}
+      {busy ? <ActivityIndicator size="small" color={tint} /> : <Text style={[infoStyles.actionLabel, { color: tint }]}>{label}</Text>}
     </Pressable>
   );
 }
 
 function InfoRow({ icon, label, value, colors, action }: { icon: React.ReactNode; label: string; value: string; colors: ThemeColors; action?: React.ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: 14 }}>
-      <View style={{ width: 28, alignItems: 'center' }}>{icon}</View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 12, color: colors.muted, fontWeight: '600' }}>{label}</Text>
-        <Text style={{ fontSize: 15, color: colors.fg, fontWeight: '700', marginTop: 1 }} numberOfLines={1}>
+    <View style={infoStyles.row}>
+      <View style={infoStyles.iconCol}>{icon}</View>
+      <View style={infoStyles.textCol}>
+        <Text style={[infoStyles.label, { color: colors.muted }]}>{label}</Text>
+        <Text style={[infoStyles.value, { color: colors.fg }]} numberOfLines={1}>
           {value}
         </Text>
       </View>
@@ -291,6 +291,15 @@ function InfoRow({ icon, label, value, colors, action }: { icon: React.ReactNode
     </View>
   );
 }
+
+const infoStyles = StyleSheet.create({
+  actionLabel: { fontSize: 15, fontWeight: '700' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: 14 },
+  iconCol: { width: 28, alignItems: 'center' },
+  textCol: { flex: 1, minWidth: 0 },
+  label: { fontSize: 12, fontWeight: '600' },
+  value: { fontSize: 15, fontWeight: '700', marginTop: 1 },
+});
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({

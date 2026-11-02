@@ -24,7 +24,7 @@ interface Props {
  * existing detail screen by its real id. Glass without a blur view of its own
  * (frosted fill, reflection, edge) so five of them cost nothing to scroll.
  */
-export const RecentTaskCard = memo(function RecentTaskCard({ task, onPress }: Props) {
+export const RecentTaskCard = memo(function RecentTaskCardImpl({ task, onPress }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const tone = statusTone(task.myStatus, colors);

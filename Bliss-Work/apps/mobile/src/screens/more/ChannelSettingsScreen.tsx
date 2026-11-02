@@ -6,7 +6,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useQuery } from '@tanstack/react-query';
 import { useRuntime } from '@taskboard/app/lib/runtime';
-import { useSession } from '@taskboard/app/store/session';
 import { Card } from '../../components/Card';
 import { TextField } from '../../components/TextField';
 import { Button } from '../../components/Button';
@@ -33,7 +32,6 @@ export function ChannelSettingsScreen({ route, navigation }: Props) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const { api } = useRuntime();
-  const me = useSession((s) => s.user);
   const rename = useRenameChannel();
   const leave = useLeaveChannel();
   const [name, setName] = useState(channelName);
@@ -73,7 +71,7 @@ export function ChannelSettingsScreen({ route, navigation }: Props) {
           <Text style={styles.headerTitle}>{channelName}</Text>
           <Text style={styles.headerSubtitle}>{channel?.isLocked ? 'Private Channel' : 'Public Channel'}</Text>
         </View>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={[styles.content, { paddingBottom: spacing.lg + insets.bottom }]}>
@@ -134,5 +132,6 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.danger,
     },
     leaveText: { fontSize: 15, fontWeight: '700', color: colors.danger },
+    headerSpacer: { width: 22 },
   });
 }

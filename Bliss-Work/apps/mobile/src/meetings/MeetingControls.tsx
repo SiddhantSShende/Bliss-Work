@@ -20,7 +20,7 @@ interface ControlProps {
   testID?: string;
 }
 
-export const ControlButton = memo(function ControlButton({
+export const ControlButton = memo(function ControlButtonImpl({
   icon: Icon,
   label,
   onPress,
@@ -90,7 +90,7 @@ export const ControlButton = memo(function ControlButton({
 });
 
 /** The wide red End / Leave button under the control row. */
-export const EndButton = memo(function EndButton({
+export const EndButton = memo(function EndButtonImpl({
   label,
   onPress,
   icon: Icon,

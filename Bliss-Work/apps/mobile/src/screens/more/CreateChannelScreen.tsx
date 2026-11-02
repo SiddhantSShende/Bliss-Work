@@ -91,7 +91,7 @@ export function CreateChannelScreen({ route, navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>{isAddMode ? `Add to ${addToChannelName}` : 'Create Channel'}</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <FlatList
@@ -199,5 +199,6 @@ function createStyles(colors: ThemeColors) {
     },
     personName: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.fg },
     footer: { padding: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+    headerSpacer: { width: 22 },
   });
 }

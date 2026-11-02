@@ -45,7 +45,7 @@ export function SettingsScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Settings</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <ScrollView contentContainerStyle={padForBar(styles.content, barInset)}>
@@ -199,5 +199,6 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.surface2,
     },
     linkBtnText: { fontSize: 13, fontWeight: '600', color: colors.fg },
+    headerSpacer: { width: 22 },
   });
 }

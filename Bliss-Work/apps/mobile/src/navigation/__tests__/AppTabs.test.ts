@@ -81,11 +81,11 @@ describe('bottom tab bar layout', () => {
   });
 
   it('keeps the unread badges on Chats, Tasks and More only', () => {
-    expect(SRC).toMatch(/Icon=\{MessageCircle\} badge=\{chatsBadge\}/);
-    expect(SRC).toMatch(/Icon=\{CheckSquare\} badge=\{tasksBadge\}/);
-    expect(SRC).toMatch(/Icon=\{MoreHorizontal\} badge=\{moreBadge\}/);
-    expect(SRC).not.toMatch(/Icon=\{Home\} badge/);
-    expect(SRC).not.toMatch(/Icon=\{Video\} badge/);
+    expect(SRC).toMatch(/renderTabBarButton\.bind\(null, MessageCircle, chatsBadge\)/);
+    expect(SRC).toMatch(/renderTabBarButton\.bind\(null, CheckSquare, tasksBadge\)/);
+    expect(SRC).toMatch(/renderTabBarButton\.bind\(null, MoreHorizontal, moreBadge\)/);
+    expect(SRC).toMatch(/renderTabBarButton\.bind\(null, Home, undefined\)/);
+    expect(SRC).toMatch(/renderTabBarButton\.bind\(null, Video, undefined\)/);
   });
 
   it('uses one icon size and a fixed active-icon circle for every tab', () => {

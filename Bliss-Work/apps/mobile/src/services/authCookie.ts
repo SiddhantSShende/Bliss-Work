@@ -1,4 +1,4 @@
-import CookieManager from '@react-native-cookies/cookies';
+import CookieManager from '@preeternal/react-native-cookie-manager';
 import {
   clearStoredRefreshToken,
   getStoredRefreshToken,
@@ -23,9 +23,13 @@ import {
  * takes the other half of the SAME two-source strategy desktop uses
  * (mirror-to-secure-storage, jar as fallback), adapted to what's actually
  * available: instead of intercepting the header, it reads the NATIVE cookie
- * store (`@react-native-cookies/cookies`, which wraps iOS
- * `NSHTTPCookieStorage` / Android `CookieManager` — both can see HttpOnly
- * cookies) right after a call that mints or rotates the token, and mirrors
+ * store (`@preeternal/react-native-cookie-manager`, a New-Architecture-only
+ * successor to the archived `@react-native-cookies/cookies` with the same
+ * default behavior — it wraps iOS `NSHTTPCookieStorage` (its default/
+ * "foundation" store, unless `{ iosCookieStore: 'webKit' }` is explicitly
+ * requested, which this file never does) / Android `CookieManager` — both
+ * can see HttpOnly cookies) right after a call that mints or rotates the
+ * token, and mirrors
  * whatever it finds into the Keychain (secureStore.ts) — the same
  * "mirror-first" reasoning desktop's file header explains: reads are served
  * from the mirror, not the jar, so a value already spent/rotated server-side

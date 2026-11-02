@@ -1,5 +1,5 @@
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
-import { Bell, Mail, MessageCircle, CheckSquare, Video } from 'lucide-react-native';
+import { Mail, MessageCircle, CheckSquare, Video } from 'lucide-react-native';
 import { HomeHeader, OrgCard, OverviewCard, QuickActionsCard, RecentActivityCard, type OverviewRow, type QuickAction } from '../HomeSections';
 import type { ActivityItem } from '../../../lib/recentActivity';
 

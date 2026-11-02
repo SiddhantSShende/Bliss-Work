@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, MoreVertical } from 'lucide-react-native';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { ChannelMemberDTO } from '@taskboard/shared';
@@ -60,7 +60,7 @@ export function ChannelMembersScreen({ route, navigation }: Props) {
           <Text style={styles.headerTitle}>{channelName}</Text>
           <Text style={styles.headerSubtitle}>{visible.length} members</Text>
         </View>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.searchWrap}>
@@ -123,5 +123,6 @@ function createStyles(colors: ThemeColors) {
     name: { fontSize: 15, fontWeight: '600', color: colors.fg },
     role: { fontSize: 12, color: colors.muted },
     footer: { padding: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border },
+    headerSpacer: { width: 22 },
   });
 }

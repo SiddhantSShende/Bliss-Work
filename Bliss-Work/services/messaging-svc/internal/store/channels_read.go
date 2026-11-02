@@ -236,8 +236,19 @@ func (s *Store) ChannelMessages(
 	limit = clampMessagePage(limit)
 	beforeSeq = beforeSeqOrNewest(beforeSeq)
 
-	var out []ChannelMessageDTO
+	type rawChMsg struct {
+		m               ChannelMessageDTO
+		created         time.Time
+		bodyTxt         *string
+		bodyEnc         []byte
+		kind            string
+		replyToID       *string
+		forwardPlatform *string
+		taskID          *string
+	}
+	var raws []rawChMsg
 	err := RetryOnSerializationFailure(ctx, 3, func(ctx context.Context) error {
+		raws = nil
 		tx, err := s.pool.Begin(ctx)
 		if err != nil {
 			return err
@@ -284,19 +295,8 @@ func (s *Store) ChannelMessages(
 			return err
 		}
 
-		// Buffer raw rows, then close the cursor BEFORE decrypting on the same tx
-		// (a Decrypt query while rows is open would error with "conn busy").
-		type rawChMsg struct {
-			m               ChannelMessageDTO
-			created         time.Time
-			bodyTxt         *string
-			bodyEnc         []byte
-			kind            string
-			replyToID       *string
-			forwardPlatform *string
-			taskID          *string
-		}
-		var raws []rawChMsg
+		// Buffer raw rows, then close the cursor before touching org_keys (a
+		// Query while rows is open would error with "conn busy").
 		for rows.Next() {
 			var r rawChMsg
 			if err := rows.Scan(&r.m.ID, &r.m.ChannelID, &r.m.Seq, &r.m.SenderID,
@@ -316,53 +316,66 @@ func (s *Store) ChannelMessages(
 		// is oldest-first.
 		reverseRaw(raws)
 
-		result := []ChannelMessageDTO{}
+		// Warm every DEK version this page needs while the tx (and its pooled
+		// connection) is still open; the decrypt loop itself runs after commit
+		// with no connection held — see ListChannels' comment on Phase 11 and
+		// internal/crypto/crypto.go's "Batch decrypt" section.
+		versions := map[int]struct{}{}
 		for _, r := range raws {
-			m := r.m
-			if r.replyToID != nil {
-				m.ReplyToID = *r.replyToID
-			}
-			if r.forwardPlatform != nil {
-				m.ForwardPlatform = *r.forwardPlatform
-			}
-			if r.taskID != nil {
-				m.TaskID = *r.taskID
-			}
-			// A tombstone never ships its body. Skipping the decrypt IS the point:
-			// "deleted" that still sends the text to every client and hides it in
-			// CSS is not deletion. Same rule as decryptMessage on the DM side.
-			if m.DeletedForAll {
-				m.Body = ""
-				m.CreatedAt = r.created.UTC().Format("2006-01-02T15:04:05.000Z")
-				result = append(result, m)
+			if r.bodyEnc == nil || r.m.DeletedForAll {
 				continue
 			}
-			// body_enc is the source of truth; legacy plaintext body is the fallback.
-			if r.bodyEnc != nil {
-				dec, derr := s.crypto.Decrypt(ctx, tx, orgID, r.bodyEnc)
-				if derr != nil {
-					return derr
-				}
-				m.Body = dec
-			} else if r.bodyTxt != nil {
-				m.Body = *r.bodyTxt
+			if v, ok := s.crypto.PeekVersion(r.bodyEnc); ok {
+				versions[v] = struct{}{}
 			}
-			// 'text' is the overwhelming majority; omit it so an ordinary channel
-			// message serializes exactly as it did before kinds existed here.
-			if r.kind != MessageKindText {
-				m.Kind = r.kind
-			}
-			m.CreatedAt = r.created.UTC().Format("2006-01-02T15:04:05.000Z")
-			result = append(result, m)
 		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := s.crypto.WarmVersions(ctx, tx, orgID, versions); err != nil {
 			return err
 		}
-		out = result
-		return nil
+		return tx.Commit(ctx)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+
+	result := []ChannelMessageDTO{}
+	for _, r := range raws {
+		m := r.m
+		if r.replyToID != nil {
+			m.ReplyToID = *r.replyToID
+		}
+		if r.forwardPlatform != nil {
+			m.ForwardPlatform = *r.forwardPlatform
+		}
+		if r.taskID != nil {
+			m.TaskID = *r.taskID
+		}
+		// A tombstone never ships its body. Skipping the decrypt IS the point:
+		// "deleted" that still sends the text to every client and hides it in
+		// CSS is not deletion. Same rule as decryptMessage on the DM side.
+		if m.DeletedForAll {
+			m.Body = ""
+			m.CreatedAt = r.created.UTC().Format("2006-01-02T15:04:05.000Z")
+			result = append(result, m)
+			continue
+		}
+		// body_enc is the source of truth; legacy plaintext body is the fallback.
+		if r.bodyEnc != nil {
+			dec, derr := s.crypto.DecryptCached(orgID, r.bodyEnc)
+			if derr != nil {
+				return nil, derr
+			}
+			m.Body = dec
+		} else if r.bodyTxt != nil {
+			m.Body = *r.bodyTxt
+		}
+		// 'text' is the overwhelming majority; omit it so an ordinary channel
+		// message serializes exactly as it did before kinds existed here.
+		if r.kind != MessageKindText {
+			m.Kind = r.kind
+		}
+		m.CreatedAt = r.created.UTC().Format("2006-01-02T15:04:05.000Z")
+		result = append(result, m)
+	}
+	return result, nil
 }

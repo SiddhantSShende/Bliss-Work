@@ -14,6 +14,10 @@ dependencies = [
     # Only imported by KMSKEKProvider's Vault Transit path (see crypto.py), but
     # every consuming service already pins this exact version directly.
     "httpx==0.28.1",
+    # DEK-cache hit/miss/lookup-duration metrics (Phase 5.6). Every consuming
+    # service already pins this exact version directly (prometheus-fastapi-
+    # instrumentator's own dependency), same pattern as httpx above.
+    "prometheus_client==0.26.0",
 ]
 
 [tool.setuptools]

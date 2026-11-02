@@ -355,9 +355,9 @@ function Skeleton({ colors }: { colors: ThemeColors }) {
             <Animated.View style={[styles.skelRow, { opacity: pulse }]}>
               <View style={styles.skelIcon} />
               <View style={styles.skelText}>
-                <View style={[styles.skelBar, { width: '55%' }]} />
-                <View style={[styles.skelBar, { width: '40%', height: 10 }]} />
-                <View style={[styles.skelBar, { width: '30%', height: 10 }]} />
+                <View style={[styles.skelBar, styles.skelBarWide]} />
+                <View style={[styles.skelBar, styles.skelBarMid]} />
+                <View style={[styles.skelBar, styles.skelBarShort]} />
               </View>
             </Animated.View>
           </GlassCard>
@@ -427,5 +427,8 @@ function createStyles(colors: ThemeColors) {
     skelIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: bone },
     skelText: { flex: 1, gap: 6 },
     skelBar: { height: 13, borderRadius: 6, backgroundColor: bone },
+    skelBarWide: { width: '55%' },
+    skelBarMid: { width: '40%', height: 10 },
+    skelBarShort: { width: '30%', height: 10 },
   });
 }

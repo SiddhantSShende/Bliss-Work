@@ -127,7 +127,7 @@ export function ScreenSecurityHost() {
     >
       <View style={styles.card}>
         <Lock size={18} color={colors.danger ?? colors.accent} />
-        <View style={{ flex: 1 }}>
+        <View style={styles.textCol}>
           <Text style={styles.title}>Screenshot Blocked</Text>
           <Text style={styles.body}>Screenshots are not allowed in this conversation.</Text>
         </View>
@@ -152,6 +152,7 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.border,
       backgroundColor: colors.surface,
     },
+    textCol: { flex: 1 },
     title: { color: colors.fg, fontSize: 14, fontWeight: '700' },
     body: { color: colors.muted, fontSize: 12, marginTop: 1 },
   });

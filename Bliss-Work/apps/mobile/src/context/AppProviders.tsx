@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, View } from 'react-native';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RuntimeProvider } from '@taskboard/app/lib/runtime';
 import { isSessionDead, refreshSession } from '@taskboard/app/lib/refresh';
 import { useSession } from '@taskboard/app/store/session';
 import { ThemeProvider, useThemeColors } from '../theme/ThemeProvider';
+import type { ThemeColors } from '../constants/theme';
 import { CallProvider } from '../calls/CallProvider';
 import { config, queryClient } from './appRuntime';
 import { usePushRegistration } from '../hooks/usePushRegistration';
@@ -76,12 +77,22 @@ function SessionBootstrap({ children }: { children: ReactNode }) {
 
   if (!ready || status === 'loading') {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
+      <View style={createStyles(colors).loadingGate}>
         <ActivityIndicator color={colors.accent} size="large" />
       </View>
     );
   }
   return <>{children}</>;
+}
+
+const layerStyles = StyleSheet.create({
+  fill: { flex: 1 },
+});
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  });
 }
 
 /**
@@ -97,7 +108,7 @@ function CallLayer({ children }: { children: ReactNode }) {
   useChatNotificationHealth();
   return (
     <CallProvider enabled={authed}>
-      <View style={{ flex: 1 }}>{children}</View>
+      <View style={layerStyles.fill}>{children}</View>
     </CallProvider>
   );
 }

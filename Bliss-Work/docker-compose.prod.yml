@@ -1419,7 +1419,27 @@ services:
         limits: { cpus: "0.25", memory: 128M }
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    # v0.49.1 cannot see any container on this host: Docker 29.8.0 defaults to
+    # the containerd snapshotter, which stores images/layers outside the
+    # classic graphdriver layerdb path v0.49.1's Docker factory expects
+    # (google/cadvisor#3643, confirmed against this host in Phase 5.5/5.7).
+    # The fix (#3709, "fix(3643) add containerd-snapshotter support", merged
+    # 2025-12-02) first shipped in v0.54.0 — verified via that release's own
+    # changelog, not a third-party aggregator. v0.54.0 is skipped in favor of
+    # v0.60.5: it is the same fix plus three later, independently-advised
+    # security fixes absent from v0.54.0 (CVE-2026-33186 in v0.57.0;
+    # CVE-2026-39821/golang.org/x/net, CVE-2026-41178/go.opentelemetry.io/otel,
+    # and three grpc-go CVEs — 2026-84445/84304/84303 — in v0.60.5), per
+    # openSUSE's cadvisor package advisories. v0.54.0 also moved the image's
+    # home from gcr.io/cadvisor/cadvisor to ghcr.io/google/cadvisor (#3699) —
+    # gcr.io has since dropped at least one tag from that window (v0.53.0,
+    # observed missing by a third-party project), so the new tag is pulled
+    # from ghcr.io, not gcr.io. Digest resolved directly against ghcr.io's
+    # registry API (OCI image index, both amd64 and arm64 manifests) in
+    # Phase 5.9 — not copied from a third party. NOT upgraded on the running
+    # container; this is a repository-side change only (see
+    # docs/PERFORMANCE_PHASE_5_9_REPORT.md).
+    image: ghcr.io/google/cadvisor:v0.60.5@sha256:763aecf1c32c2be8a1a75f9abfc2fc461005c9dbbaa39cb356b354aac1296dbe
     restart: unless-stopped
     # Keep the source and destination identical so cAdvisor can correlate
     # Docker's GraphDriver paths with the host filesystem. The migrated VM uses

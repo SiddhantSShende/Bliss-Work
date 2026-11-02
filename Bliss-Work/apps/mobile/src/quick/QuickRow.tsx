@@ -59,7 +59,7 @@ export function QuickRow({ lead, title, subtitle, selected, onPress, role, trail
 /** Hairline between rows, starting under the text rather than under the avatar. */
 export function QuickSeparator() {
   const colors = useThemeColors();
-  return <View style={{ height: StyleSheet.hairlineWidth * 2, marginLeft: 12 + 12 + QUICK_LEAD + 14, marginRight: 24, backgroundColor: withAlpha(colors.border, 0.7) }} />;
+  return <View style={[createStyles(colors).separator, { backgroundColor: withAlpha(colors.border, 0.7) }]} />;
 }
 
 function createStyles(colors: ThemeColors) {
@@ -70,5 +70,6 @@ function createStyles(colors: ThemeColors) {
     title: { fontSize: 18, fontWeight: '600', color: colors.fg },
     subtitle: { fontSize: 14, color: colors.muted },
     check: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+    separator: { height: StyleSheet.hairlineWidth * 2, marginLeft: 12 + 12 + QUICK_LEAD + 14, marginRight: 24 },
   });
 }

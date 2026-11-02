@@ -45,7 +45,7 @@ export function AccountScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Profile</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.content}>
@@ -103,5 +103,6 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.danger,
     },
     logoutText: { fontSize: 15, fontWeight: '700', color: colors.danger },
+    headerSpacer: { width: 22 },
   });
 }

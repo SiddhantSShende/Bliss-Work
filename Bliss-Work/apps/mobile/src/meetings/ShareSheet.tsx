@@ -28,7 +28,7 @@ export function ShareSheet({ onClose, onStart }: { onClose: () => void; onStart:
             </Text>
             <View style={[styles.row, { borderColor: skin.accent, backgroundColor: skin.accentSoft }]}>
               <MonitorSmartphone size={20} color={skin.accent} />
-              <View style={{ flex: 1 }}>
+              <View style={styles.rowText}>
                 <Text style={[styles.rowTitle, { color: skin.ink }]}>Entire screen or a single app</Text>
                 <Text style={[styles.rowSub, { color: skin.muted }]}>Choose in Android's prompt</Text>
               </View>
@@ -43,7 +43,7 @@ export function ShareSheet({ onClose, onStart }: { onClose: () => void; onStart:
               <Text style={[styles.startText, { color: skin.accentInk }]}>Start Sharing</Text>
             </Pressable>
             <Pressable onPress={onClose} accessibilityRole="button" style={styles.cancel}>
-              <Text style={{ color: skin.muted, fontWeight: '700' }}>Cancel</Text>
+              <Text style={[styles.cancelText, { color: skin.muted }]}>Cancel</Text>
             </Pressable>
           </View>
         </GlassPanel>
@@ -60,9 +60,11 @@ const styles = StyleSheet.create({
   title: { fontSize: 19, fontWeight: '800' },
   body: { fontSize: 13, lineHeight: 18, textAlign: 'center' },
   row: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, borderWidth: 1 },
+  rowText: { flex: 1 },
   rowTitle: { fontSize: 14, fontWeight: '700' },
   rowSub: { fontSize: 12, marginTop: 1 },
   start: { alignSelf: 'stretch', height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   startText: { fontSize: 15, fontWeight: '800' },
   cancel: { paddingVertical: 6 },
+  cancelText: { fontWeight: '700' },
 });

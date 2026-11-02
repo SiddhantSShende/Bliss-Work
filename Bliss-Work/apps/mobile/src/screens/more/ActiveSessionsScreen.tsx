@@ -102,7 +102,7 @@ export function ActiveSessionsScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Active sessions</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <FlatList
@@ -131,7 +131,7 @@ export function ActiveSessionsScreen({ navigation }: Props) {
           const isCurrent = item.id === currentSessionId;
           return (
             <Card flat style={styles.row}>
-              <Laptop size={18} color={colors.muted} style={{ marginTop: 2 }} />
+              <Laptop size={18} color={colors.muted} style={styles.iconNudge} />
               <View style={styles.rowText}>
                 <View style={styles.rowTop}>
                   <Text style={styles.device}>{item.device}</Text>
@@ -184,5 +184,7 @@ function createStyles(colors: ThemeColors) {
     signOutBtn: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.pill },
     revokeAllBtn: { alignSelf: 'flex-end', paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
     revokeAllBtnText: { fontSize: 13, fontWeight: '600', color: colors.accent },
+    headerSpacer: { width: 22 },
+    iconNudge: { marginTop: 2 },
   });
 }

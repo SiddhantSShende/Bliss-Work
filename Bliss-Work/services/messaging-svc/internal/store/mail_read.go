@@ -41,12 +41,14 @@ func (s *Store) GetMail(ctx context.Context, orgID, userID, mailID string) (*Mai
 func (s *Store) getMailUncached(ctx context.Context, orgID, userID, mailID string) (*MailDTO, error) {
 	var d MailDTO
 	d.MailID = mailID
+	var fromEnc, nameEnc, subjEnc, bodyEnc, htmlEnc []byte
+	var rawRecips []rawMailRecipient
+	var rawAtts []rawMailAttachment
 	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
 		var (
-			sentAt                                      *time.Time
-			readAt                                      *time.Time
-			fromEnc, nameEnc, subjEnc, bodyEnc, htmlEnc []byte
-			author                                      *string
+			sentAt *time.Time
+			readAt *time.Time
+			author *string
 		)
 		qerr := tx.QueryRow(ctx, `
 			SELECT d.folder, d.read_at, m.status, m.author_user_id::text, m.sent_at,
@@ -73,71 +75,128 @@ func (s *Store) getMailUncached(ctx context.Context, orgID, userID, mailID strin
 			d.ReadAt = &r
 		}
 
-		// Decrypt only AFTER the row's cursor is drained — Decrypt issues its own
-		// query on the same tx, and pgx will not run one while another is open.
-		dec := func(blob []byte) (string, error) {
-			if blob == nil {
-				return "", nil
-			}
-			return s.crypto.Decrypt(ctx, tx, orgID, blob)
-		}
-		var derr error
-		if d.FromAddress, derr = dec(fromEnc); derr != nil {
-			return derr
-		}
-		if d.FromName, derr = dec(nameEnc); derr != nil {
-			return derr
-		}
-		if d.Subject, derr = dec(subjEnc); derr != nil {
-			return derr
-		}
-		if d.BodyText, derr = dec(bodyEnc); derr != nil {
-			return derr
-		}
-		if htmlEnc != nil {
-			html, herr := dec(htmlEnc)
-			if herr != nil {
-				return herr
-			}
-			d.BodyHTML = &html
-		}
-
 		isAuthor := author != nil && *author == userID
-		recips, rerr := s.loadMailRecipients(ctx, tx, orgID, mailID, userID, isAuthor)
+		var rerr error
+		rawRecips, rerr = s.loadRawMailRecipients(ctx, tx, orgID, mailID, userID, isAuthor)
 		if rerr != nil {
 			return rerr
 		}
-		d.Recipients = recips
 
-		atts, aerr := s.loadMailAttachments(ctx, tx, orgID, mailID)
+		var aerr error
+		rawAtts, aerr = s.loadRawMailAttachments(ctx, tx, orgID, mailID)
 		if aerr != nil {
 			return aerr
 		}
-		d.Attachments = atts
-		return nil
+
+		// Warm every DEK version this mail needs while the tx (and its pooled
+		// connection) is still open; every Decrypt below runs after commit with
+		// no connection held — see ListChannels' comment on Phase 11 and
+		// internal/crypto/crypto.go's "Batch decrypt" section. A single mail can
+		// carry five header ciphertexts plus one per recipient/attachment, so
+		// this is the same connection-hold hazard as a list endpoint, just
+		// spread across fields instead of rows.
+		versions := map[int]struct{}{}
+		peek := func(blob []byte) {
+			if v, ok := s.crypto.PeekVersion(blob); ok {
+				versions[v] = struct{}{}
+			}
+		}
+		peek(fromEnc)
+		peek(nameEnc)
+		peek(subjEnc)
+		peek(bodyEnc)
+		peek(htmlEnc)
+		for _, r := range rawRecips {
+			peek(r.encAddr)
+		}
+		for _, r := range rawAtts {
+			peek(r.nameEnc)
+		}
+		return s.crypto.WarmVersions(ctx, tx, orgID, versions)
 	})
 	if err != nil {
 		return nil, err
 	}
+
+	// Decrypt with no open connection at all — see the comment above.
+	dec := func(blob []byte) (string, error) {
+		if blob == nil {
+			return "", nil
+		}
+		return s.crypto.DecryptCached(orgID, blob)
+	}
+	var derr error
+	if d.FromAddress, derr = dec(fromEnc); derr != nil {
+		return nil, derr
+	}
+	if d.FromName, derr = dec(nameEnc); derr != nil {
+		return nil, derr
+	}
+	if d.Subject, derr = dec(subjEnc); derr != nil {
+		return nil, derr
+	}
+	if d.BodyText, derr = dec(bodyEnc); derr != nil {
+		return nil, derr
+	}
+	if htmlEnc != nil {
+		html, herr := dec(htmlEnc)
+		if herr != nil {
+			return nil, herr
+		}
+		d.BodyHTML = &html
+	}
+
+	recips := make([]MailRecipientDTO, 0, len(rawRecips))
+	for _, r := range rawRecips {
+		addr, aerr := s.crypto.DecryptCached(orgID, r.encAddr)
+		if aerr != nil {
+			return nil, aerr
+		}
+		recips = append(recips, MailRecipientDTO{
+			Kind: r.kind, Address: addr, UserID: r.userID, DisplayName: r.name,
+		})
+	}
+	d.Recipients = recips
+
+	atts := make([]MailAttachmentDTO, 0, len(rawAtts))
+	for _, r := range rawAtts {
+		a := r.a
+		if r.nameEnc != nil {
+			name, nerr := s.crypto.DecryptCached(orgID, r.nameEnc)
+			if nerr != nil {
+				return nil, nerr
+			}
+			a.Filename = name
+		} else if r.namePln != nil {
+			a.Filename = *r.namePln
+		}
+		atts = append(atts, a)
+	}
+	d.Attachments = atts
+
 	return &d, nil
 }
 
-// loadMailRecipients returns the header this particular reader is entitled to
-// see.
+// rawMailRecipient is one mail_recipients row before its address is
+// decrypted, so the result set can be fully materialized — and the DEK
+// versions it needs warmed — before releasing the tx. See getMailUncached.
+type rawMailRecipient struct {
+	kind    string
+	encAddr []byte
+	userID  *string
+	name    *string
+}
+
+// loadRawMailRecipients returns the header this particular reader is entitled
+// to see, undecrypted.
 //
 // Bcc is the whole reason this takes a viewer: the author sees the list they
 // typed, everyone else sees To and Cc — plus their OWN Bcc entry, because a
 // person who was blind-copied is entitled to know that is how the mail reached
 // them, and hiding it would make the mail look misaddressed.
-func (s *Store) loadMailRecipients(
+func (s *Store) loadRawMailRecipients(
 	ctx context.Context, tx pgx.Tx, orgID, mailID, viewerID string, isAuthor bool,
-) ([]MailRecipientDTO, error) {
-	type raw struct {
-		kind    string
-		encAddr []byte
-		userID  *string
-		name    *string
-	}
+) ([]rawMailRecipient, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT r.kind, r.address_enc, r.user_id::text,
 		       COALESCE(up.display_name, up.username)
@@ -150,9 +209,9 @@ func (s *Store) loadMailRecipients(
 	if err != nil {
 		return nil, err
 	}
-	var raws []raw
+	var raws []rawMailRecipient
 	for rows.Next() {
-		var r raw
+		var r rawMailRecipient
 		if err := rows.Scan(&r.kind, &r.encAddr, &r.userID, &r.name); err != nil {
 			rows.Close()
 			return nil, err
@@ -163,30 +222,23 @@ func (s *Store) loadMailRecipients(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
-	out := make([]MailRecipientDTO, 0, len(raws))
-	for _, r := range raws {
-		addr, derr := s.crypto.Decrypt(ctx, tx, orgID, r.encAddr)
-		if derr != nil {
-			return nil, derr
-		}
-		out = append(out, MailRecipientDTO{
-			Kind: r.kind, Address: addr, UserID: r.userID, DisplayName: r.name,
-		})
-	}
-	return out, nil
+	return raws, nil
 }
 
-// loadMailAttachments lists the files on a mail. Thumbnails are excluded: they
-// are a rendering detail of their parent, not separate attachments.
-func (s *Store) loadMailAttachments(
+// rawMailAttachment is one attachments row before its filename is decrypted.
+// See loadRawMailAttachments.
+type rawMailAttachment struct {
+	a       MailAttachmentDTO
+	nameEnc []byte
+	namePln *string
+}
+
+// loadRawMailAttachments lists the files on a mail, undecrypted. Thumbnails
+// are excluded: they are a rendering detail of their parent, not separate
+// attachments.
+func (s *Store) loadRawMailAttachments(
 	ctx context.Context, tx pgx.Tx, orgID, mailID string,
-) ([]MailAttachmentDTO, error) {
-	type raw struct {
-		a       MailAttachmentDTO
-		nameEnc []byte
-		namePln *string
-	}
+) ([]rawMailAttachment, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id::text, filename, filename_enc, mime, size_bytes
 		FROM attachments
@@ -196,9 +248,9 @@ func (s *Store) loadMailAttachments(
 	if err != nil {
 		return nil, err
 	}
-	var raws []raw
+	var raws []rawMailAttachment
 	for rows.Next() {
-		var r raw
+		var r rawMailAttachment
 		if err := rows.Scan(&r.a.ID, &r.namePln, &r.nameEnc, &r.a.Mime, &r.a.SizeBytes); err != nil {
 			rows.Close()
 			return nil, err
@@ -209,7 +261,21 @@ func (s *Store) loadMailAttachments(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return raws, nil
+}
 
+// loadMailAttachments lists the files on a mail with filenames decrypted
+// in-tx. Used only by the single-attachment-set call site in mail_deliver.go;
+// getMailUncached uses loadRawMailAttachments directly so it can warm DEK
+// versions once across the whole mail (header fields, recipients and
+// attachments together) and decrypt everything after the tx commits.
+func (s *Store) loadMailAttachments(
+	ctx context.Context, tx pgx.Tx, orgID, mailID string,
+) ([]MailAttachmentDTO, error) {
+	raws, err := s.loadRawMailAttachments(ctx, tx, orgID, mailID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]MailAttachmentDTO, 0, len(raws))
 	for _, r := range raws {
 		a := r.a

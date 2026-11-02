@@ -33,7 +33,7 @@ export function GlassPanel({ children, style, radius = 24, intensity = 70 }: Gla
   const target = useContext(StageBlurTarget);
   const android = Platform.OS === 'android';
   return (
-    <View style={[{ borderRadius: radius, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth * 2, borderColor: skin.glassBorder }, style]}>
+    <View style={[glassStyles.panel, { borderRadius: radius, borderColor: skin.glassBorder }, style]}>
       <BlurView
         intensity={intensity}
         tint="dark"
@@ -67,3 +67,7 @@ export function GlassBackdrop({ onPress }: { onPress?: () => void }) {
     </View>
   );
 }
+
+const glassStyles = StyleSheet.create({
+  panel: { overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth * 2 },
+});

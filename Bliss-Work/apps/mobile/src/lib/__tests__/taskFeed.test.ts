@@ -271,7 +271,7 @@ describe('role-based actions', () => {
   describe('identity comes from user ids, never names', () => {
     it('treats two different people called "Sam" as different people', () => {
       // Alice created it for a "Sam" (id p1); the viewer is ANOTHER "Sam" (id other-sam) who is not on the task at all.
-      const row = buildTaskRows([], [sent(1, ['SENT'], { assignees: [{ assigneeId: 'p1', assigneeUsername: 'Sam', status: 'SENT' }] })], 'other-sam', (id, fb) => (id === 'p1' ? 'Sam' : fb))[0]!;
+      const row = buildTaskRows([], [sent(1, ['SENT'], { assignees: [{ assigneeId: 'p1', assigneeUsername: 'Sam', status: 'SENT' }] })], 'other-sam', (personId, fb) => (personId === 'p1' ? 'Sam' : fb))[0]!;
       // Whoever holds a sent-list row created it by definition — and the target is p1, never the viewer.
       expect(roleActions(row, 'other-sam').withdraw.map((t) => t.id)).toEqual(['p1']);
       expect(roleActions(row, 'other-sam').complete).toBeUndefined();

@@ -307,7 +307,7 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       if (direct.getSnapshot().phase !== 'idle') direct.setSpeaker(directMedia === 'video', true);
       else applySpeaker(room.getSnapshot().speakerOn);
     });
-  }, [inCall, direct, directMedia]);
+  }, [inCall, direct, directMedia, room]);
 
   // A call launched the app over the lock screen (native ring, Android): once
   // nothing is ringing or live any more, let the phone lock again.

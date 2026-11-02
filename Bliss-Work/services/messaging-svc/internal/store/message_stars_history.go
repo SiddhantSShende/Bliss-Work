@@ -142,6 +142,12 @@ func (s *Store) StarredMessages(
 	}
 
 	page := StarHistoryPage{Items: []StarredMessageDTO{}}
+	// Raw ciphertext per message id, decrypted AFTER the tx below commits —
+	// see warmMessageBodyVersions' doc comment. Body is left "" by both the
+	// channel and DM branches inside the tx; populated from these maps once
+	// the pooled connection is released.
+	bodyEncByID := map[string][]byte{}
+	bodyTxtByID := map[string]*string{}
 	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
 		// 1. The page of star keys, with every access/visibility rule applied here.
 		rows, err := tx.Query(ctx, `
@@ -241,11 +247,8 @@ func (s *Store) StarredMessages(
 			for _, r := range raws {
 				d := r.d
 				d.Kind = StarKindChannel
-				body, err := s.starBody(ctx, tx, orgID, r.bodyEnc, r.bodyTxt)
-				if err != nil {
-					return err
-				}
-				d.Body = body
+				bodyEncByID[d.MessageID] = r.bodyEnc
+				bodyTxtByID[d.MessageID] = r.bodyTxt
 				if r.kind != MessageKindText {
 					d.MessageKind = r.kind
 				}
@@ -282,22 +285,23 @@ func (s *Store) StarredMessages(
 			}
 			convs := make([]string, 0, len(raws))
 			for _, r := range raws {
-				m, err := s.decryptMessage(ctx, tx, orgID, r)
-				if err != nil {
-					return err
-				}
+				m := r.m
 				d := StarredMessageDTO{
 					MessageID:      m.ID,
 					Kind:           StarKindDM,
 					ConversationID: m.ConversationID,
 					Seq:            m.Seq,
 					SenderID:       m.SenderID,
-					Body:           m.Body,
 					MessageKind:    m.Kind,
 					CreatedAt:      m.CreatedAt,
 					ReplyToID:      m.ReplyToID,
 					IsForward:      m.IsForward,
 				}
+				// DM star keys are already filtered to deleted_for_all_at IS
+				// NULL above, so every row here has a real body to decrypt —
+				// same precondition starBody's doc comment relies on.
+				bodyEncByID[d.MessageID] = r.bodyEnc
+				bodyTxtByID[d.MessageID] = r.bodyTxt
 				byID[d.MessageID] = d
 				convs = append(convs, m.ConversationID)
 				people[d.SenderID] = struct{}{}
@@ -374,23 +378,35 @@ func (s *Store) StarredMessages(
 			}
 			page.Items = append(page.Items, d)
 		}
-		return nil
+
+		// Warm every DEK version this page needs while the tx (and its pooled
+		// connection) is still open; every body below decrypts after commit
+		// with no connection held — see warmMessageBodyVersions' doc comment.
+		versions := map[int]struct{}{}
+		for _, enc := range bodyEncByID {
+			if v, ok := s.crypto.PeekVersion(enc); ok {
+				versions[v] = struct{}{}
+			}
+		}
+		return s.crypto.WarmVersions(ctx, tx, orgID, versions)
 	})
 	if err != nil {
 		return StarHistoryPage{}, err
 	}
-	return page, nil
-}
 
-// starBody returns the readable body of a message that is known not to be a tombstone.
-func (s *Store) starBody(ctx context.Context, tx pgx.Tx, orgID string, enc []byte, plain *string) (string, error) {
-	if enc != nil {
-		return s.crypto.Decrypt(ctx, tx, orgID, enc)
+	for i := range page.Items {
+		id := page.Items[i].MessageID
+		if enc := bodyEncByID[id]; enc != nil {
+			dec, derr := s.crypto.DecryptCached(orgID, enc)
+			if derr != nil {
+				return StarHistoryPage{}, derr
+			}
+			page.Items[i].Body = dec
+		} else if txt := bodyTxtByID[id]; txt != nil {
+			page.Items[i].Body = *txt
+		}
 	}
-	if plain != nil {
-		return *plain, nil
-	}
-	return "", nil
+	return page, nil
 }
 
 func firstNonEmpty(a, b string) string {

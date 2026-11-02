@@ -57,7 +57,7 @@ export function MeetingPanel({ tab, onTab, onClose, participants, invited, onAdd
     <GlassPanel style={[styles.panel, { height, bottom }]} radius={26}>
       <View style={styles.grab} />
       <View style={styles.tabs}>
-        <View style={[styles.tabTrack, { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+        <View style={styles.tabTrack}>
           {TABS.map(({ id, label, Icon }) => {
             const on = id === tab;
             return (
@@ -142,18 +142,18 @@ function useStickToEnd<T>(list: readonly T[]) {
 
 // ── chat ────────────────────────────────────────────────────────────────────
 
-const Bubble = memo(function Bubble({ m, mine, nameOf }: { m: ChatEntry; mine: boolean; nameOf: (id: string) => string }) {
+const Bubble = memo(function BubbleImpl({ m, mine, nameOf }: { m: ChatEntry; mine: boolean; nameOf: (id: string) => string }) {
   const skin = useMeetingSkin();
   return (
-    <View style={[styles.msgRow, mine && { flexDirection: 'row-reverse' }]}>
+    <View style={[styles.msgRow, mine && styles.msgRowMine]}>
       {!mine ? <Avatar name={m.fromName} size={30} /> : null}
-      <View style={{ maxWidth: '78%' }}>
-        <Text style={[styles.msgMeta, { color: skin.muted, textAlign: mine ? 'right' : 'left' }]} numberOfLines={1}>
+      <View style={styles.bubbleWrap}>
+        <Text style={[styles.msgMeta, mine ? styles.msgMetaRight : styles.msgMetaLeft, { color: skin.muted }]} numberOfLines={1}>
           {mine ? 'You' : m.fromName} · {time(m.at)}
           {m.to ? ` · Private${mine ? ` to ${nameOf(m.to)}` : ''}` : ''}
         </Text>
-        <View style={[styles.bubble, mine ? { backgroundColor: skin.accent, borderTopRightRadius: 4 } : { backgroundColor: 'rgba(255,255,255,0.12)', borderTopLeftRadius: 4 }]}>
-          <Text style={{ color: mine ? skin.accentInk : skin.ink, fontSize: 14, lineHeight: 19 }} selectable>
+        <View style={[styles.bubble, mine ? [styles.bubbleMineShape, { backgroundColor: skin.accent }] : styles.bubbleOtherShape]}>
+          <Text style={[styles.bubbleText, { color: mine ? skin.accentInk : skin.ink }]} selectable>
             {m.text}
           </Text>
         </View>
@@ -177,7 +177,7 @@ function ChatTab({ entries, loading, keepFailed }: { entries: ChatEntry[]; loadi
         onContentSizeChange={onContentSizeChange}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={loading ? <ActivityIndicator color={skin.accent} style={{ marginBottom: 8 }} /> : null}
+        ListHeaderComponent={loading ? <ActivityIndicator color={skin.accent} style={styles.listHeaderSpinner} /> : null}
         ListEmptyComponent={
           loading ? null : (
             <View style={styles.empty}>
@@ -196,12 +196,12 @@ function ChatTab({ entries, loading, keepFailed }: { entries: ChatEntry[]; loadi
 
 // ── participants ────────────────────────────────────────────────────────────
 
-const PersonRow = memo(function PersonRow({ p, host }: { p: RoomParticipantView; host: boolean }) {
+const PersonRow = memo(function PersonRowImpl({ p, host }: { p: RoomParticipantView; host: boolean }) {
   const skin = useMeetingSkin();
   return (
     <View style={styles.person}>
       <Avatar name={p.name} size={38} />
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={styles.personInfo}>
         <Text style={[styles.personName, { color: skin.ink }]} numberOfLines={1}>
           {p.name}
           {p.isLocal ? ' (You)' : ''}
@@ -213,7 +213,7 @@ const PersonRow = memo(function PersonRow({ p, host }: { p: RoomParticipantView;
       ) : null}
       {host ? (
         <View style={[styles.hostBadge, { backgroundColor: skin.accent }]}>
-          <Text style={{ color: skin.accentInk, fontSize: 10, fontWeight: '800' }}>Host</Text>
+          <Text style={[styles.hostBadgeText, { color: skin.accentInk }]}>Host</Text>
         </View>
       ) : null}
       {p.micOn ? <Mic size={17} color={skin.muted} /> : <MicOff size={17} color={skin.danger} />}
@@ -253,11 +253,11 @@ function PeopleTab({ participants, invited, onAdd, busy, isHost }: { participant
         ListFooterComponent={
           invited.length > 0 ? (
             <View>
-              <Text style={[styles.section, { color: skin.muted, marginTop: 10 }]}>Invited</Text>
+              <Text style={[styles.section, styles.sectionSpaced, { color: skin.muted }]}>Invited</Text>
               {invited.map((i) => (
                 <View key={i.id} style={styles.person}>
                   <Avatar name={i.name} size={38} />
-                  <Text style={[styles.personName, { color: skin.ink, flex: 1 }]} numberOfLines={1}>
+                  <Text style={[styles.personName, styles.personNameFlex, { color: skin.ink }]} numberOfLines={1}>
                     {i.name}
                   </Text>
                   <Text style={[styles.personMeta, { color: skin.muted }]}>Ringing…</Text>
@@ -266,7 +266,7 @@ function PeopleTab({ participants, invited, onAdd, busy, isHost }: { participant
             </View>
           ) : null
         }
-        style={{ flex: 1 }}
+        style={styles.fill}
       />
       <Pressable
         onPress={() => {
@@ -287,16 +287,16 @@ function PeopleTab({ participants, invited, onAdd, busy, isHost }: { participant
 
 // ── notes ───────────────────────────────────────────────────────────────────
 
-const NoteRow = memo(function NoteRow({ n }: { n: NoteEntry }) {
+const NoteRow = memo(function NoteRowImpl({ n }: { n: NoteEntry }) {
   const skin = useMeetingSkin();
   return (
     <View style={styles.note}>
-      <Text style={{ color: skin.accent, fontSize: 16, lineHeight: 20 }}>•</Text>
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: skin.ink, fontSize: 14, lineHeight: 19 }} selectable>
+      <Text style={[styles.noteBullet, { color: skin.accent }]}>•</Text>
+      <View style={styles.fill}>
+        <Text style={[styles.noteBody, { color: skin.ink }]} selectable>
           {n.text}
         </Text>
-        <Text style={{ color: skin.faint, fontSize: 11, marginTop: 2 }}>
+        <Text style={[styles.noteMeta, { color: skin.faint }]}>
           {n.author} · {time(n.at)}
         </Text>
       </View>
@@ -313,11 +313,11 @@ function NotesTab({ notes, keepFailed }: { notes: NoteEntry[]; keepFailed: boole
       <View style={styles.notesHead}>
         <Text style={[styles.notesTitle, { color: skin.ink }]}>Meeting Notes</Text>
         {keepFailed ? (
-          <Text style={{ color: skin.danger, fontSize: 12, fontWeight: '700' }}>Not saved</Text>
+          <Text style={[styles.statusText, { color: skin.danger }]}>Not saved</Text>
         ) : (
           <View style={styles.saved}>
             <Check size={13} color={skin.success} />
-            <Text style={{ color: skin.success, fontSize: 12, fontWeight: '700' }}>Saved</Text>
+            <Text style={[styles.statusText, { color: skin.success }]}>Saved</Text>
           </View>
         )}
       </View>
@@ -345,15 +345,24 @@ const styles = StyleSheet.create({
   panel: { position: 'absolute', left: 10, right: 10 },
   grab: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)', marginTop: 8 },
   tabs: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6 },
-  tabTrack: { flex: 1, flexDirection: 'row', borderRadius: 14, padding: 3, gap: 2 },
+  tabTrack: { flex: 1, flexDirection: 'row', borderRadius: 14, padding: 3, gap: 2, backgroundColor: 'rgba(255,255,255,0.08)' },
   tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 8, borderRadius: 11, minWidth: 0 },
   tabText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
   close: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, paddingHorizontal: 12, paddingBottom: 12 },
+  fill: { flex: 1 },
   list: { paddingVertical: 8, gap: 12, flexGrow: 1 },
+  listHeaderSpinner: { marginBottom: 8 },
   msgRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-end' },
+  msgRowMine: { flexDirection: 'row-reverse' },
+  bubbleWrap: { maxWidth: '78%' },
   msgMeta: { fontSize: 11, marginBottom: 3 },
+  msgMetaLeft: { textAlign: 'left' },
+  msgMetaRight: { textAlign: 'right' },
   bubble: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 },
+  bubbleMineShape: { borderTopRightRadius: 4 },
+  bubbleOtherShape: { backgroundColor: 'rgba(255,255,255,0.12)', borderTopLeftRadius: 4 },
+  bubbleText: { fontSize: 14, lineHeight: 19 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 28, paddingVertical: 30 },
   emptyText: { fontSize: 13, textAlign: 'center', lineHeight: 18 },
   warn: { fontSize: 12, fontWeight: '600', paddingBottom: 6 },
@@ -363,15 +372,23 @@ const styles = StyleSheet.create({
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: StyleSheet.hairlineWidth * 2, borderRadius: 14, paddingHorizontal: 12, height: 40, backgroundColor: 'rgba(255,255,255,0.06)' },
   searchInput: { flex: 1, fontSize: 14, paddingVertical: 0 },
   section: { fontSize: 12, fontWeight: '700', marginTop: 12, marginBottom: 4 },
+  sectionSpaced: { marginTop: 10 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
+  personInfo: { flex: 1, minWidth: 0 },
   hostBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8 },
+  hostBadgeText: { fontSize: 10, fontWeight: '800' },
   personName: { fontSize: 14, fontWeight: '600' },
+  personNameFlex: { flex: 1 },
   personMeta: { fontSize: 11, marginTop: 1 },
   addBtn: { height: 46, borderRadius: 23, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8 },
   addBtnText: { fontSize: 15, fontWeight: '800' },
   notesHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6 },
   notesTitle: { fontSize: 16, fontWeight: '800' },
+  statusText: { fontSize: 12, fontWeight: '700' },
   saved: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   note: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
+  noteBullet: { fontSize: 16, lineHeight: 20 },
+  noteBody: { fontSize: 14, lineHeight: 19 },
+  noteMeta: { fontSize: 11, marginTop: 2 },
   handEmoji: { fontSize: 16, lineHeight: 20 },
 });

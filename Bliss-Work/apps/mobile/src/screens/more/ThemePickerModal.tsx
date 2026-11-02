@@ -85,8 +85,8 @@ function ThemePreview({ familyId, mode }: { familyId: ThemeFamily; mode: ThemeMo
         />
       ))}
       <View style={[previewStyles.card, { backgroundColor: p.surface, borderColor: p.borderHighlight }]}>
-        <View style={[previewStyles.line, { backgroundColor: p.fg, width: '62%' }]} />
-        <View style={[previewStyles.line, { backgroundColor: p.muted, width: '38%', height: 3 }]} />
+        <View style={[previewStyles.line, previewStyles.lineWide, { backgroundColor: p.fg }]} />
+        <View style={[previewStyles.line, previewStyles.lineShort, { backgroundColor: p.muted }]} />
         <View style={[previewStyles.dot, { backgroundColor: p.accent }]} />
       </View>
       <View style={[previewStyles.nav, { backgroundColor: p.navigation, borderColor: p.border }]}>
@@ -114,6 +114,8 @@ const previewStyles = StyleSheet.create({
   blob: { position: 'absolute', width: '70%', aspectRatio: 1, borderRadius: 999 },
   card: { position: 'absolute', left: 8, right: 8, top: 8, height: 30, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth * 2, padding: 6, gap: 4 },
   line: { height: 4, borderRadius: 2 },
+  lineWide: { width: '62%' },
+  lineShort: { width: '38%', height: 3 },
   dot: { position: 'absolute', right: 6, bottom: 5, width: 7, height: 7, borderRadius: 4 },
   nav: { position: 'absolute', left: 10, right: 10, bottom: 6, height: 16, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth * 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
   navDot: { width: 6, height: 6, borderRadius: 3 },

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Keyboard, Text, View } from 'react-native';
+import { Alert, Keyboard, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ApiError, isCaptchaExemptPlatform, isMfaPending } from '@taskboard/shared';
 import { useRuntime } from '@taskboard/app/lib/runtime';
@@ -114,11 +114,16 @@ export function LoginScreen({ navigation }: Props) {
         loading={busy}
         disabled={(needsCaptcha && (!captcha.captchaId || captcha.value.length === 0)) || !email || !password}
       />
-      <View style={{ alignItems: 'center' }}>
-        <Text style={{ color: colors.muted, fontSize: 13 }}>
+      <View style={styles.footer}>
+        <Text style={[styles.footerText, { color: colors.muted }]}>
           Need a workspace? Create one from the BlissWork web app.
         </Text>
       </View>
     </AuthScreenLayout>
   );
 }
+
+const styles = StyleSheet.create({
+  footer: { alignItems: 'center' },
+  footerText: { fontSize: 13 },
+});

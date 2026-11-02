@@ -428,9 +428,9 @@ export class CallController {
             }
             break;
           case 'room': {
-            const media = this.snap.media ?? 'audio';
+            const roomMedia = this.snap.media ?? 'audio';
             this.detachForRoom();
-            this.d.onEnterRoom?.(m.callId, media);
+            this.d.onEnterRoom?.(m.callId, roomMedia);
             break;
           }
         }

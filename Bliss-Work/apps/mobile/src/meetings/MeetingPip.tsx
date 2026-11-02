@@ -49,7 +49,7 @@ export function CallPip({ call }: { call: CallSnapshot }) {
         <View style={styles.center}>
           <Avatar name={name} size={64} />
           <Text
-            style={{ color: skin.ink, fontWeight: '700', marginTop: 8 }}
+            style={[styles.name, { color: skin.ink }]}
             numberOfLines={1}
           >
             {name}
@@ -67,6 +67,7 @@ export function CallPip({ call }: { call: CallSnapshot }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  name: { fontWeight: '700', marginTop: 8 },
   center: {
     flex: 1,
     alignItems: 'center',

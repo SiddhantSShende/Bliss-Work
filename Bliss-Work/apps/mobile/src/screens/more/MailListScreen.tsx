@@ -22,7 +22,7 @@ export function MailListScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Mail</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
       <MailBox navigation={navigation} />
     </View>
@@ -34,5 +34,6 @@ function createStyles(colors: ThemeColors) {
     flex: { flex: 1, backgroundColor: colors.bg },
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
     headerTitle: { fontSize: 16, fontWeight: '700', color: colors.fg },
+    headerSpacer: { width: 22 },
   });
 }

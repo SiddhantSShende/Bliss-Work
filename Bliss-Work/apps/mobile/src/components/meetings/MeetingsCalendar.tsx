@@ -39,7 +39,7 @@ export function MeetingsCalendar({
   const weeks = useMemo(() => {
     const first = expanded ? monthGridStart(selected) : weekStart(selected);
     const count = expanded ? 6 : 1;
-    return Array.from({ length: count }, (_, w) => Array.from({ length: 7 }, (_, d) => addDays(first, w * 7 + d)));
+    return Array.from({ length: count }, (_, w) => Array.from({ length: 7 }, (__, d) => addDays(first, w * 7 + d)));
   }, [expanded, selected]);
 
   const title = selected.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });

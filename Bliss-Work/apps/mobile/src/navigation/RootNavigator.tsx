@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, StyleSheet, View } from 'react-native';
 import { DefaultTheme, DarkTheme, NavigationContainer, type LinkingOptions, type Theme as NavTheme } from '@react-navigation/native';
 import { useSession } from '@taskboard/app/store/session';
 import { AuthNavigator } from './AuthNavigator';
 import { AppTabs } from './AppTabs';
 import { navigateToUrl, navigationRef } from './navigationRef';
 import { useAppTheme } from '../theme/ThemeProvider';
+import type { ThemeColors } from '../constants/theme';
 import { useQuickActions } from '../hooks/useQuickActions';
 import { QuickActionHost } from '../quick/QuickActionHost';
 import { quickActions, useQuickState } from '../quick/quickActionStore';
@@ -147,7 +148,7 @@ export function RootNavigator() {
 
   if (status === 'loading' || !launchChecked) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
+      <View style={createStyles(colors).loadingGate}>
         <ActivityIndicator color={colors.accent} size="large" />
       </View>
     );
@@ -158,4 +159,10 @@ export function RootNavigator() {
       {status === 'authed' ? quick.mode ? <QuickActionHost /> : <AppTabs /> : <AuthNavigator />}
     </NavigationContainer>
   );
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  });
 }

@@ -407,11 +407,13 @@ func (s *Store) SetChannelMessagePin(
 	})
 }
 
-// SetChannelReaction adds or removes one emoji from one member on one channel
-// message, returning that message's fresh tally from the caller's point of view.
+// SetChannelReaction adds/replaces or removes one member's reaction on one
+// channel message, returning that message's fresh tally from the caller's
+// point of view.
 //
-// Same toggle-by-primary-key construction as the DM path: (message_id, user_id,
-// emoji) IS the uniqueness rule, so both directions are idempotent with no
+// Same toggle-by-primary-key construction as the DM path: (message_id,
+// user_id) IS the uniqueness rule, so picking a new emoji atomically replaces
+// the member's existing one and both directions stay idempotent with no
 // read-modify-write and no lost update when two devices race.
 func (s *Store) SetChannelReaction(
 	ctx context.Context, orgID, callerID, messageID, emoji string, on bool,
@@ -427,7 +429,9 @@ func (s *Store) SetChannelReaction(
 			_, err = tx.Exec(ctx, `
 				INSERT INTO message_reactions (message_id, user_id, org_id, emoji)
 				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (message_id, user_id, emoji) DO NOTHING`,
+				ON CONFLICT (message_id, user_id) DO UPDATE
+					SET emoji = EXCLUDED.emoji, created_at = now()
+					WHERE message_reactions.emoji IS DISTINCT FROM EXCLUDED.emoji`,
 				messageID, callerID, orgID, emoji)
 		} else {
 			_, err = tx.Exec(ctx, `

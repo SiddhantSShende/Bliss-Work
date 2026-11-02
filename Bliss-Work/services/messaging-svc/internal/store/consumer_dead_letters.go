@@ -106,8 +106,17 @@ func (s *Store) CountUnresolvedDeadLetters(ctx context.Context, consumer string)
 // with payloads decrypted. A row whose payload was never stored (unparseable
 // event) comes back with a nil Payload.
 func (s *Store) ListUnresolvedDeadLetters(ctx context.Context, consumer string, limit int) ([]DeadLetterRecord, error) {
-	var out []DeadLetterRecord
+	type raw struct {
+		rec DeadLetterRecord
+		enc []byte
+	}
+	var pending []raw
+	// Warm every (org, DEK version) pair this page needs while the tx (and its
+	// pooled connection) is still open — rows here can legitimately span more
+	// than one org, same as HydrateMessages — then decrypt after commit with
+	// no connection held. See warmMessageBodyVersions' doc comment.
 	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		pending = nil
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, consumer, topic, kafka_partition, kafka_offset, COALESCE(org_id::text, ''),
 			       COALESCE(event_id, ''), COALESCE(event_type, ''), reason, error, attempts,
@@ -119,11 +128,6 @@ func (s *Store) ListUnresolvedDeadLetters(ctx context.Context, consumer string, 
 		if err != nil {
 			return err
 		}
-		type raw struct {
-			rec DeadLetterRecord
-			enc []byte
-		}
-		var pending []raw
 		for rows.Next() {
 			var r raw
 			d := &r.rec
@@ -139,19 +143,44 @@ func (s *Store) ListUnresolvedDeadLetters(ctx context.Context, consumer string, 
 		if err := rows.Err(); err != nil {
 			return err
 		}
+
+		versionsByOrg := map[string]map[int]struct{}{}
 		for _, r := range pending {
-			if len(r.enc) > 0 && r.rec.OrgID != "" {
-				plain, err := s.crypto.Decrypt(ctx, tx, r.rec.OrgID, r.enc)
-				if err != nil {
-					return fmt.Errorf("decrypt dead letter %s: %w", r.rec.ID, err)
-				}
-				r.rec.Payload = []byte(plain)
+			if len(r.enc) == 0 || r.rec.OrgID == "" {
+				continue
 			}
-			out = append(out, r.rec)
+			v, ok := s.crypto.PeekVersion(r.enc)
+			if !ok {
+				continue
+			}
+			if versionsByOrg[r.rec.OrgID] == nil {
+				versionsByOrg[r.rec.OrgID] = map[int]struct{}{}
+			}
+			versionsByOrg[r.rec.OrgID][v] = struct{}{}
+		}
+		for orgID, versions := range versionsByOrg {
+			if err := s.crypto.WarmVersions(ctx, tx, orgID, versions); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]DeadLetterRecord, 0, len(pending))
+	for _, r := range pending {
+		if len(r.enc) > 0 && r.rec.OrgID != "" {
+			plain, err := s.crypto.DecryptCached(r.rec.OrgID, r.enc)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt dead letter %s: %w", r.rec.ID, err)
+			}
+			r.rec.Payload = []byte(plain)
+		}
+		out = append(out, r.rec)
+	}
+	return out, nil
 }
 
 // ResolveDeadLetter closes a parked event once it has been re-applied or an

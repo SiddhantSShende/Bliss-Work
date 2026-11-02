@@ -30,14 +30,7 @@ export function AttachmentViewerHost() {
         visible
         onRequestClose={attachmentViewer.close}
         onImageIndexChange={(index) => attachmentViewer.open({ ...state, index })}
-        HeaderComponent={({ imageIndex }) => (
-          <ImageViewerHeader
-            image={state.images[imageIndex]}
-            position={imageIndex + 1}
-            total={state.images.length}
-            onRemove={state.pending ? () => confirmRemovePending(state, imageIndex) : undefined}
-          />
-        )}
+        HeaderComponent={renderImageViewerHeader.bind(null, state)}
         swipeToCloseEnabled
         doubleTapToZoomEnabled
         backgroundColor="#000000"
@@ -97,6 +90,25 @@ function ImageViewerHeader({
 }
 
 /**
+ * Builds the `HeaderComponent` for the image viewer above. Hoisted to module scope (rather than
+ * defined inline per render) and bound to the current `state` via `Function.prototype.bind`, so
+ * the viewer library never sees a freshly-created component type on every render.
+ */
+function renderImageViewerHeader(
+  state: Extract<NonNullable<AttachmentViewerState>, { kind: 'image' }>,
+  { imageIndex }: { imageIndex: number },
+) {
+  return (
+    <ImageViewerHeader
+      image={state.images[imageIndex]}
+      position={imageIndex + 1}
+      total={state.images.length}
+      onRemove={state.pending ? () => confirmRemovePending(state, imageIndex) : undefined}
+    />
+  );
+}
+
+/**
  * Remove, from the preview of an UNSENT picture. It is confirmed first (a delete icon is easy to hit while swiping
  * and zooming), and what it removes is only the picture in the message being written: nothing that was sent is
  * touched. The viewer then moves on to the next picture, or closes when there is none left.
@@ -131,7 +143,7 @@ function DocPreview({ url, name, mime, id, sizeBytes }: { url: string; name: str
   const [failed, setFailed] = useState(false);
 
   return (
-    <View style={[styles.fill, { backgroundColor: '#000' }]}>
+    <View style={styles.fillBlack}>
       <View style={[styles.docHeader, { paddingTop: insets.top + spacing.sm }]}>
         <Pressable onPress={attachmentViewer.close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
           <X size={22} color="#fff" />
@@ -160,7 +172,7 @@ function DocPreview({ url, name, mime, id, sizeBytes }: { url: string; name: str
             }}
             style={[styles.retryBtn, { backgroundColor: colors.accent }]}
           >
-            <Text style={{ color: colors.accentFg, fontWeight: '700' }}>Try again</Text>
+            <Text style={[styles.retryBtnText, { color: colors.accentFg }]}>Try again</Text>
           </Pressable>
         </View>
       ) : (
@@ -223,7 +235,7 @@ function FileDetailsSheet({ name, sizeBytes, mime, url, id }: { name: string; si
           accessibilityLabel={downloading ? `Cancel download of ${name}` : `Download ${name}`}
         >
           {downloading ? <ActivityIndicator size="small" color={colors.accentFg} /> : state?.status === 'done' ? <Check size={16} color={colors.accentFg} /> : <Download size={16} color={colors.accentFg} />}
-          <Text style={{ color: colors.accentFg, fontWeight: '700', fontSize: 15 }}>
+          <Text style={[sheetStyles.actionText, { color: colors.accentFg }]}>
             {downloading ? (state.ratio !== null ? `Downloading ${percentOf(state.ratio)}% · tap to cancel` : 'Downloading… tap to cancel') : state?.status === 'done' ? 'Saved to Downloads' : 'Download'}
           </Text>
         </Pressable>
@@ -231,11 +243,11 @@ function FileDetailsSheet({ name, sizeBytes, mime, url, id }: { name: string; si
       {url ? (
         <Pressable
           onPress={() => void Linking.openURL(url).catch(() => Alert.alert("Couldn't open this file"))}
-          style={[sheetStyles.openBtn, id ? { borderWidth: 1, borderColor: colors.accent } : { backgroundColor: colors.accent }]}
+          style={[sheetStyles.openBtn, id ? [sheetStyles.openBtnOutline, { borderColor: colors.accent }] : { backgroundColor: colors.accent }]}
           accessibilityRole="button"
         >
           <ExternalLink size={16} color={id ? colors.accent : colors.accentFg} />
-          <Text style={{ color: id ? colors.accent : colors.accentFg, fontWeight: '700', fontSize: 15 }}>Open externally</Text>
+          <Text style={[sheetStyles.actionText, { color: id ? colors.accent : colors.accentFg }]}>Open externally</Text>
         </Pressable>
       ) : (
         <Text style={[sheetStyles.unavailable, { color: colors.muted }]}>
@@ -248,6 +260,7 @@ function FileDetailsSheet({ name, sizeBytes, mime, url, id }: { name: string; si
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  fillBlack: { flex: 1, backgroundColor: '#000' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl },
   docHeader: {
     flexDirection: 'row',
@@ -272,6 +285,7 @@ const styles = StyleSheet.create({
   docTitle: { flex: 1, color: '#fff', fontSize: 15, fontWeight: '700', marginHorizontal: spacing.md, textAlign: 'center' },
   errorText: { color: 'rgba(255,255,255,0.85)', fontSize: 14, textAlign: 'center' },
   retryBtn: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: 20 },
+  retryBtnText: { fontWeight: '700' },
 });
 
 const sheetStyles = StyleSheet.create({
@@ -281,5 +295,7 @@ const sheetStyles = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '700' },
   meta: { fontSize: 13, marginTop: 2 },
   openBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, height: 48, borderRadius: 24, marginBottom: spacing.lg },
+  openBtnOutline: { borderWidth: 1 },
+  actionText: { fontWeight: '700', fontSize: 15 },
   unavailable: { fontSize: 13, lineHeight: 18, marginBottom: spacing.lg },
 });

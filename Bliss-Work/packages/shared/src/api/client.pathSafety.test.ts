@@ -24,6 +24,18 @@ describe("request path safety", () => {
     expect(f.mock.calls[0]![0]).toBe(`http://auth.test/auth/members/${CALL}`);
   });
 
+  it("keeps the doubled /api/auth/auth/... shape in prod: Caddy's handle_path strips the literal /api/auth prefix, so the wire URL must still carry /auth/... for auth-svc's own router prefix to match", async () => {
+    const f = fetchStub();
+    vi.stubGlobal("fetch", f);
+    const prodClient = new ApiClient({
+      authBase: "https://communication.rnrtechs.com/api/auth",
+      messagingBase: "http://msg.test",
+      getToken: async () => "tok",
+    } as never);
+    await prodClient.removeMember(CALL).catch(() => undefined);
+    expect(f.mock.calls[0]![0]).toBe(`https://communication.rnrtechs.com/api/auth/auth/members/${CALL}`);
+  });
+
   it.each(["..", ".", "%2e%2e", "%2E%2E", ".%2e", "%2e.", "../../auth/members"])(
     "refuses a dot-segment id %j before anything is sent",
     async (id) => {

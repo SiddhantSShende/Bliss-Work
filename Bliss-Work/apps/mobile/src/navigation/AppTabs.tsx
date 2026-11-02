@@ -1,7 +1,7 @@
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import { MessageCircle, CheckSquare, Video, MoreHorizontal, Home } from 'lucide-react-native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MessageCircle, CheckSquare, Video, MoreHorizontal, Home, type LucideIcon } from 'lucide-react-native';
+import { createBottomTabNavigator, type BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import { useConnectEventBridge } from '@taskboard/app/lib/runtime';
 import { HomeStackNavigator } from './HomeStackNavigator';
 import { ChatsStackNavigator } from './ChatsStackNavigator';
@@ -22,6 +22,16 @@ import type { AppTabParamList } from './types';
 
 const Tab = createBottomTabNavigator<AppTabParamList>();
 
+const tabsStyles = StyleSheet.create({
+  barBackground: {
+    borderWidth: StyleSheet.hairlineWidth,
+    elevation: 6,
+    shadowColor: '#000000',
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+  },
+});
+
 /**
  * The item slot: equal width (the navigator gives every item `flex: 1`), no padding of its own, content centred on
  * both axes. The icon and badge layout inside it is BottomNavButton's, not the navigator's default item —
@@ -32,6 +42,41 @@ export const TAB_ITEM_STYLE = {
   alignItems: 'center',
   justifyContent: 'center',
 } as const;
+
+/**
+ * The capsule behind the five tab items. Hoisted to module scope (instead of defined inline in
+ * `screenOptions`) and bound to the current insets/theme via `Function.prototype.bind`, so the
+ * navigator never sees a freshly-created component type on every render.
+ */
+function renderTabBarBackground(insets: EdgeInsets, isDark: boolean, navColors: ReturnType<typeof navColorsFor>) {
+  return (
+    <View
+      style={[
+        StyleSheet.absoluteFill,
+        tabsStyles.barBackground,
+        {
+          top: NAV_TOP_GAP,
+          left: 0,
+          right: 0,
+          bottom: insets.bottom + NAV_BOTTOM_GAP,
+          borderRadius: NAV_RADIUS,
+          backgroundColor: navColors.background,
+          // A soft lift off the content: a shadow on white, a faint rim on black (a shadow is invisible there).
+          borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)',
+          shadowOpacity: isDark ? 0.5 : 0.16,
+        },
+      ]}
+    />
+  );
+}
+
+/**
+ * One tab's `tabBarButton`. Hoisted to module scope and bound to its icon/badge via
+ * `Function.prototype.bind`, for the same reason as `renderTabBarBackground` above.
+ */
+function renderTabBarButton(Icon: LucideIcon, badge: number | undefined, button: BottomTabBarButtonProps) {
+  return <BottomNavButton Icon={Icon} badge={badge} button={button} />;
+}
 
 export function AppTabs() {
   useConnectEventBridge();
@@ -88,29 +133,7 @@ export function AppTabs() {
         tabBarVariant: 'uikit',
         tabBarActiveBackgroundColor: 'transparent',
         tabBarInactiveBackgroundColor: 'transparent',
-        tabBarBackground: () => (
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                top: NAV_TOP_GAP,
-                left: 0,
-                right: 0,
-                bottom: insets.bottom + NAV_BOTTOM_GAP,
-                borderRadius: NAV_RADIUS,
-                backgroundColor: navColors.background,
-                // A soft lift off the content: a shadow on white, a faint rim on black (a shadow is invisible there).
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)',
-                elevation: 6,
-                shadowColor: '#000000',
-                shadowOpacity: isDark ? 0.5 : 0.16,
-                shadowRadius: 10,
-                shadowOffset: { width: 0, height: 3 },
-              },
-            ]}
-          />
-        ),
+        tabBarBackground: renderTabBarBackground.bind(null, insets, isDark, navColors),
         // Screens are transparent over the shared atmosphere.
         sceneStyle: { backgroundColor: 'transparent' },
         tabBarStyle: tabBarStyleFor(route, shownTabBarStyle),
@@ -122,7 +145,7 @@ export function AppTabs() {
         component={HomeStackNavigator}
         options={{
           tabBarAccessibilityLabel: 'Home',
-          tabBarButton: (button) => <BottomNavButton Icon={Home} button={button} />,
+          tabBarButton: renderTabBarButton.bind(null, Home, undefined),
         }}
       />
       <Tab.Screen
@@ -130,7 +153,7 @@ export function AppTabs() {
         component={ChatsStackNavigator}
         options={{
           tabBarAccessibilityLabel: 'Chats',
-          tabBarButton: (button) => <BottomNavButton Icon={MessageCircle} badge={chatsBadge} button={button} />,
+          tabBarButton: renderTabBarButton.bind(null, MessageCircle, chatsBadge),
         }}
       />
       <Tab.Screen
@@ -138,7 +161,7 @@ export function AppTabs() {
         component={TasksStackNavigator}
         options={{
           tabBarAccessibilityLabel: 'Tasks',
-          tabBarButton: (button) => <BottomNavButton Icon={CheckSquare} badge={tasksBadge} button={button} />,
+          tabBarButton: renderTabBarButton.bind(null, CheckSquare, tasksBadge),
         }}
       />
       <Tab.Screen
@@ -146,7 +169,7 @@ export function AppTabs() {
         component={MeetingsStackNavigator}
         options={{
           tabBarAccessibilityLabel: 'Meeting',
-          tabBarButton: (button) => <BottomNavButton Icon={Video} button={button} />,
+          tabBarButton: renderTabBarButton.bind(null, Video, undefined),
         }}
       />
       <Tab.Screen
@@ -154,7 +177,7 @@ export function AppTabs() {
         component={MoreStackNavigator}
         options={{
           tabBarAccessibilityLabel: 'More',
-          tabBarButton: (button) => <BottomNavButton Icon={MoreHorizontal} badge={moreBadge} button={button} />,
+          tabBarButton: renderTabBarButton.bind(null, MoreHorizontal, moreBadge),
         }}
       />
     </Tab.Navigator>

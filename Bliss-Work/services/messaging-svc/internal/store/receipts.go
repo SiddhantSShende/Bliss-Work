@@ -667,9 +667,12 @@ func (s *Store) ListMessages(
 	limit = clampMessagePage(limit)
 	beforeSeq = beforeSeqOrNewest(beforeSeq)
 
-	out := []MessageDTO{}
-	// RLS: membership read, message read, and per-row decrypt all under app.org_id.
+	var raws []rawMessage
+	// RLS: membership read and message read run under app.org_id; the DEK
+	// warm-up stays in the same closure (org_keys is RLS-protected too).
+	// Decrypt runs after commit — see warmMessageBodyVersions' doc comment.
 	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
+		raws = nil
 		if err := requireConversationMember(ctx, tx, orgID, convID, callerID); err != nil {
 			return err
 		}
@@ -689,8 +692,7 @@ func (s *Store) ListMessages(
 		if err != nil {
 			return err
 		}
-		// Buffer raw rows, then close the cursor before decrypting on the tx.
-		var raws []rawMessage
+		// Buffer raw rows, then close the cursor before touching org_keys.
 		for rows.Next() {
 			r, scanErr := scanRawMessage(rows)
 			if scanErr != nil {
@@ -706,23 +708,25 @@ func (s *Store) ListMessages(
 		// Selected newest-first so the index could serve the LIMIT; callers and
 		// the wire format both expect oldest-first.
 		reverseRaw(raws)
-		for _, r := range raws {
-			m, derr := s.decryptMessage(ctx, tx, orgID, r)
-			if derr != nil {
-				return derr
-			}
-			// A delivery receipt is a fact about MY message reaching someone
-			// else. On a message I received it is meaningless (and would render
-			// as a checkmark on the wrong side of the thread).
-			if m.SenderID != callerID {
-				m.Status = ""
-			}
-			out = append(out, m)
-		}
-		return nil
+		return s.warmMessageBodyVersions(ctx, tx, orgID, raws)
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	out := []MessageDTO{}
+	for _, r := range raws {
+		m, derr := s.decryptMessageCached(orgID, r)
+		if derr != nil {
+			return nil, derr
+		}
+		// A delivery receipt is a fact about MY message reaching someone
+		// else. On a message I received it is meaningless (and would render
+		// as a checkmark on the wrong side of the thread).
+		if m.SenderID != callerID {
+			m.Status = ""
+		}
+		out = append(out, m)
 	}
 	return out, nil
 }

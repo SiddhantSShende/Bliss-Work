@@ -85,7 +85,7 @@ export function ProfileScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Profile</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.content}>
@@ -191,5 +191,6 @@ function createStyles(colors: ThemeColors) {
     formActions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end', marginTop: spacing.xs },
     cancelButton: { paddingHorizontal: spacing.md },
     saveButton: { paddingHorizontal: spacing.lg },
+    headerSpacer: { width: 22 },
   });
 }

@@ -26,7 +26,7 @@ interface Props {
 export function LocationShareSheet({ visible, onClose, sendBody }: Props) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { phase, retry, useApproximate } = useLocationShare(visible);
+  const { phase, retry, fetchApproximate } = useLocationShare(visible);
   const [sending, setSending] = useState(false);
 
   const send = async () => {
@@ -62,7 +62,7 @@ export function LocationShareSheet({ visible, onClose, sendBody }: Props) {
           ) : (
             <Button title="Open Settings" onPress={() => void Linking.openSettings()} style={styles.btn} />
           )}
-          <Button title="Use approximate location" variant="ghost" onPress={() => void useApproximate()} />
+          <Button title="Use approximate location" variant="ghost" onPress={() => void fetchApproximate()} />
         </View>
       ) : null}
 
@@ -72,7 +72,7 @@ export function LocationShareSheet({ visible, onClose, sendBody }: Props) {
           <Text style={styles.title}>Unable to get your location</Text>
           <Text style={styles.muted}>{phase.message}</Text>
           <Button title="Try again" onPress={() => void retry()} style={styles.btn} />
-          {phase.canUseApproximate ? <Button title="Use approximate location" variant="ghost" onPress={() => void useApproximate()} /> : null}
+          {phase.canUseApproximate ? <Button title="Use approximate location" variant="ghost" onPress={() => void fetchApproximate()} /> : null}
         </View>
       ) : null}
 

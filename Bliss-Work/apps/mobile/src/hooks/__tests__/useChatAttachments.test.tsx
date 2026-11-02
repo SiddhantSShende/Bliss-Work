@@ -298,7 +298,7 @@ describe('the X (remove) and Cancel', () => {
 
   it('an upload that cannot be interrupted and completes late is ignored — the removed file is not sent', async () => {
     const calls: { resolve: (v: unknown) => void }[] = [];
-    mockUpload.mockImplementation((p: any) => new Promise((resolve) => calls.push({ resolve }))); // ignores the signal
+    mockUpload.mockImplementation((_p: any) => new Promise((resolve) => calls.push({ resolve }))); // ignores the signal
     const h = harness();
     await pickDocs(h, doc('keep.pdf'), doc('drop.pdf'));
     let run!: Promise<any>;

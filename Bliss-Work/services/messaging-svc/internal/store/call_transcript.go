@@ -340,7 +340,6 @@ func (s *Store) readTranscript(
 	}
 
 	var raws []rawTranscriptRow
-	var texts []string
 	var next *string
 	err = s.withBypass(ctx, func(tx pgx.Tx) error {
 		// Plus one to detect whether another page exists. Keyset on (at, id):
@@ -378,19 +377,32 @@ func (s *Store) readTranscript(
 			c := encodeTranscriptCursor(isoNano(last.at), last.id)
 			next = &c
 		}
-		// Cursor drained; decrypting on this tx is safe now.
-		texts = make([]string, len(raws))
-		for i, r := range raws {
-			dec, derr := s.crypto.Decrypt(ctx, tx, hostOrg, r.cipher)
-			if derr != nil {
-				return derr
+		// Cursor drained. Warm every DEK version this page needs WHILE the tx
+		// (and its pooled connection) is still open; the actual decrypt runs
+		// AFTER commit with no connection held — see PeekVersion/WarmVersions/
+		// DecryptCached in internal/crypto/crypto.go, and
+		// warmMessageBodyVersions' doc comment in threads.go for the same
+		// split applied to ListMessages/ListThreadMessages.
+		versions := map[int]struct{}{}
+		for _, r := range raws {
+			if v, ok := s.crypto.PeekVersion(r.cipher); ok {
+				versions[v] = struct{}{}
 			}
-			texts[i] = dec
 		}
-		return nil
+		return s.crypto.WarmVersions(ctx, tx, hostOrg, versions)
 	})
 	if err != nil {
 		return nil, nil, nil, err
+	}
+
+	// Decrypt with no open connection at all — see the comment above.
+	texts := make([]string, len(raws))
+	for i, r := range raws {
+		dec, derr := s.crypto.DecryptCached(hostOrg, r.cipher)
+		if derr != nil {
+			return nil, nil, nil, derr
+		}
+		texts[i] = dec
 	}
 	return raws, texts, next, nil
 }

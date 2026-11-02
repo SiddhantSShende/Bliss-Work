@@ -129,7 +129,7 @@ export function NewChatScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>New Chat</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.searchWrap}>
@@ -217,5 +217,6 @@ function createStyles(colors: ThemeColors) {
       borderTopColor: colors.border,
       backgroundColor: colors.surface,
     },
+    headerSpacer: { width: 22 },
   });
 }

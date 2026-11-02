@@ -501,11 +501,13 @@ func orgDEKLockKey(orgID string) string { return "org_dek_rotate:" + orgID }
 // currentDEK returns the org's newest (non-retired) DEK, generating one on
 // first use. Single-flight per org so a cold cache can't stampede org_keys.
 func (c *Cryptor) currentDEK(ctx context.Context, q Querier, orgID string) ([]byte, int, error) {
-	now := time.Now()
+	lookupStart := time.Now()
+	now := lookupStart
 	c.mu.RLock()
 	cur, ok := c.current[orgID]
 	c.mu.RUnlock()
 	if ok && cur.expires.After(now) {
+		recordCacheLookup(true, lookupStart)
 		return cur.dek, cur.version, nil
 	}
 
@@ -514,12 +516,17 @@ func (c *Cryptor) currentDEK(ctx context.Context, q Querier, orgID string) ([]by
 	defer lk.Unlock()
 
 	// Re-check under the per-org lock (another goroutine may have filled it).
+	// Still a "hit" for this metric: no org_keys read or Unwrap happens here.
 	c.mu.RLock()
 	cur, ok = c.current[orgID]
 	c.mu.RUnlock()
 	if ok && cur.expires.After(time.Now()) {
+		recordCacheLookup(true, lookupStart)
 		return cur.dek, cur.version, nil
 	}
+	// From here on this is a genuine miss: deferred so the duration covers
+	// the org_keys read + Unwrap regardless of which return below fires.
+	defer recordCacheLookup(false, lookupStart)
 
 	var (
 		version int
@@ -554,13 +561,17 @@ func (c *Cryptor) currentDEK(ctx context.Context, q Querier, orgID string) ([]by
 // dekForVersion fetches a specific (org, version) DEK, used on decrypt so a
 // rotated-away version still resolves while its row remains in org_keys.
 func (c *Cryptor) dekForVersion(ctx context.Context, q Querier, orgID string, version int) ([]byte, error) {
-	now := time.Now()
+	lookupStart := time.Now()
 	c.mu.RLock()
 	hit, ok := c.byVer[dekKey{orgID, version}]
 	c.mu.RUnlock()
-	if ok && hit.expires.After(now) {
+	if ok && hit.expires.After(lookupStart) {
+		recordCacheLookup(true, lookupStart)
 		return hit.dek, nil
 	}
+	// Genuine miss from here: deferred so the duration covers the org_keys
+	// read + Unwrap regardless of which return below fires.
+	defer recordCacheLookup(false, lookupStart)
 
 	var wrapped []byte
 	row := q.QueryRow(ctx,

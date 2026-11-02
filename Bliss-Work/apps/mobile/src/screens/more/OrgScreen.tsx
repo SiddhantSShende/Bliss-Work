@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { AlertTriangle, ArrowLeft, Building2 } from 'lucide-react-native';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -34,7 +34,7 @@ export function OrgScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Organization</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       {isLoading ? (
@@ -99,5 +99,6 @@ function createStyles(colors: ThemeColors) {
       borderColor: colors.warning,
     },
     warningText: { flex: 1, fontSize: 13, color: colors.fg, lineHeight: 18 },
+    headerSpacer: { width: 22 },
   });
 }

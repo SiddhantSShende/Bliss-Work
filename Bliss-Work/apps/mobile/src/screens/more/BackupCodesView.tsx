@@ -35,14 +35,14 @@ export function BackupCodesView({ codes, onDone }: { codes: string[]; onDone: ()
         <Checkbox checked={ack} onPress={() => setAck((v) => !v)} />
         <Text style={styles.ackText}>I've saved these codes somewhere safe.</Text>
       </View>
-      <View style={{ flexDirection: 'row', gap: spacing.md }}>
-        <View style={{ flex: 1 }}>
+      <View style={styles.actionsRow}>
+        <View style={styles.actionsCol}>
           <Button title="Copy" onPress={async () => {
             await Clipboard.setStringAsync(codes.join('\n'));
             Alert.alert('Success', 'Backup codes copied to clipboard');
           }} variant="ghost" />
         </View>
-        <View style={{ flex: 1 }}>
+        <View style={styles.actionsCol}>
           <Button title="Done" onPress={onDone} disabled={!ack} />
         </View>
       </View>
@@ -53,6 +53,8 @@ export function BackupCodesView({ codes, onDone }: { codes: string[]; onDone: ()
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { gap: spacing.md },
+    actionsRow: { flexDirection: 'row', gap: spacing.md },
+    actionsCol: { flex: 1 },
     muted: { fontSize: 13, color: colors.muted },
     grid: {
       flexDirection: 'row',

@@ -343,7 +343,7 @@ function ChannelReceipt({ receipt, onPress, onLongPress, tints = ON_BUBBLE }: { 
   const body = (
     <>
       {receipt.state === 'sending' ? <Clock size={12} color={tints.sending} /> : receipt.state === 'seen' ? <CheckCheck size={14} color={tint} /> : <Check size={14} color={tint} />}
-      {receipt.label ? <Text style={{ fontSize: 11, fontWeight: '600', color: tint }}>{receipt.label}</Text> : null}
+      {receipt.label ? <Text style={[receiptStyles.label, { color: tint }]}>{receipt.label}</Text> : null}
     </>
   );
   if (!onPress || receipt.state === 'sending') {
@@ -370,6 +370,7 @@ function ChannelReceipt({ receipt, onPress, onLongPress, tints = ON_BUBBLE }: { 
 
 const receiptStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  label: { fontSize: 11, fontWeight: '600' },
 });
 
 function ReceiptIcon({ status, tints = ON_BUBBLE }: { status: MessageDTO['status']; tints?: ReceiptTints }) {

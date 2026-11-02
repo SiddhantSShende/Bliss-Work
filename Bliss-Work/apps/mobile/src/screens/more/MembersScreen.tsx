@@ -71,7 +71,7 @@ export function MembersScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Members</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.searchWrap}>
@@ -284,5 +284,6 @@ function createStyles(colors: ThemeColors) {
     role: { fontSize: 12, color: colors.muted },
     pills: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: 2 },
     messageButton: { padding: spacing.xs },
+    headerSpacer: { width: 22 },
   });
 }

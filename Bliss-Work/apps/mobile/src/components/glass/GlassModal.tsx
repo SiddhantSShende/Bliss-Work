@@ -165,7 +165,7 @@ function GlassModalLayer({
       >
         <Animated.View
           pointerEvents="box-none"
-          style={{ opacity: progress, transform: [{ translateY }, { scale }], alignItems: 'center' }}
+          style={[styles.animatedPanel, { opacity: progress, transform: [{ translateY }, { scale }] }]}
         >
           <GlassSurface
             variant="modal"
@@ -216,6 +216,7 @@ function GlassModalLayer({
 }
 
 const styles = StyleSheet.create({
+  animatedPanel: { alignItems: 'center' },
   panel: { width: '100%', maxWidth: 520, elevation: 0 },
   sheet: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
   handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginTop: spacing.sm, opacity: 0.4 },

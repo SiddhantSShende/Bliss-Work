@@ -146,6 +146,20 @@ async def user_dto(
     # Transparent decrypt — email/display_name are stored AES-256-GCM-encrypted at
     # rest. Callers (incl. the internal user-lookup that powers the offline-email
     # relay) get plaintext, so no downstream feature changes.
+    #
+    # Phase 5.1 measured whether tasks_read.py's warm_dek_versions +
+    # asyncio.to_thread(decrypt_batch_cached) batching (built for up to ~300
+    # fields per /tasks/inbox call) helps here too, for exactly 3 fields. It
+    # does not: asyncio.to_thread's per-call thread-pool dispatch is a fixed
+    # cost on the order of single-digit milliseconds, which a batch this
+    # small never amortizes — a controlled benchmark showed the batched form
+    # slower in isolation and, under concurrent calls contending for the
+    # thread pool, far worse (p50 ~6.9ms / p99 ~11.9ms vs ~0.01ms / ~0.07ms
+    # for the sequential form here, and it stalled unrelated coroutines on
+    # the same event loop too). See docs/PERFORMANCE_PHASE_5_1_REPORT.md.
+    # Kept as the original 3 sequential awaits, which on a warm cache (the
+    # common case — the DEK was already fetched by an earlier request) never
+    # actually suspend and cost microseconds, not milliseconds.
     org_id = str(row.org_id)
     c = cryptor()
     email = await c.decrypt(conn, org_id, row.email_enc)

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { EventType, type ChannelDTO, type ConversationDTO, type ServerEvent, type UserDTO } from '@taskboard/shared';
+import { EventType, type ServerEvent, type UserDTO } from '@taskboard/shared';
 import { useRuntime } from '@taskboard/app/lib/runtime';
 import { useSession } from '@taskboard/app/store/session';
 import { onMessageNotificationResponse, showMessageNotification, type IncomingMessage } from '../calls/messageNotifications';

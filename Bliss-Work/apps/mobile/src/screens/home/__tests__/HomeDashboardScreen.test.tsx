@@ -21,15 +21,15 @@ jest.mock('../../../components/glass/GlassSurface', () => {
   return { GlassSurface: ({ children }: { children?: React.ReactNode }) => <View>{children}</View> };
 });
 jest.mock('../../../components/QueryState', () => {
-  const { Text } = require('react-native');
+  const { Text: MockText } = require('react-native');
   return {
-    ErrorState: ({ title }: { title: string }) => <Text>{title}</Text>,
-    LoadingState: ({ label }: { label: string }) => <Text>{label}</Text>,
+    ErrorState: ({ title }: { title: string }) => <MockText>{title}</MockText>,
+    LoadingState: ({ label }: { label: string }) => <MockText>{label}</MockText>,
   };
 });
 jest.mock('../../../components/EmptyState', () => {
-  const { Text } = require('react-native');
-  return { EmptyState: ({ title }: { title: string }) => <Text>{title}</Text> };
+  const { Text: MockText } = require('react-native');
+  return { EmptyState: ({ title }: { title: string }) => <MockText>{title}</MockText> };
 });
 jest.mock('../../../components/Avatar', () => ({ Avatar: () => null }));
 jest.mock('../../../components/OrgSwitcherSheet', () => ({ OrgSwitcherSheet: () => null }));
@@ -54,22 +54,22 @@ jest.mock('../../../hooks/useTasks', () => ({ useTasks: () => ({ assigned: mockA
 
 // Stand-ins that only mark their place; Recent Tasks and Members are the screen's own.
 jest.mock('../HomeSections', () => {
-  const { Text } = require('react-native');
+  const { Text: MockText } = require('react-native');
   return {
-    HomeHeader: () => <Text>SECTION:header</Text>,
-    OrgCard: () => <Text>SECTION:org</Text>,
-    OverviewCard: () => <Text>SECTION:overview</Text>,
-    QuickActionsCard: () => <Text>SECTION:quick-actions</Text>,
-    RecentActivityCard: () => <Text>SECTION:recent-activity</Text>,
+    HomeHeader: () => <MockText>SECTION:header</MockText>,
+    OrgCard: () => <MockText>SECTION:org</MockText>,
+    OverviewCard: () => <MockText>SECTION:overview</MockText>,
+    QuickActionsCard: () => <MockText>SECTION:quick-actions</MockText>,
+    RecentActivityCard: () => <MockText>SECTION:recent-activity</MockText>,
   };
 });
 jest.mock('../RecentTaskCard', () => {
-  const { Pressable, Text } = require('react-native');
+  const { Pressable, Text: MockText } = require('react-native');
   return {
     RECENT_TASK_CARD_HEIGHT: 92,
     RecentTaskCard: ({ task, onPress }: { task: { taskId: string; title: string }; onPress: (id: string) => void }) => (
       <Pressable accessibilityLabel={`task:${task.taskId}`} onPress={() => onPress(task.taskId)}>
-        <Text>{task.title}</Text>
+        <MockText>{task.title}</MockText>
       </Pressable>
     ),
   };

@@ -2,7 +2,6 @@ import { Platform } from 'react-native';
 import { QueryClient } from '@tanstack/react-query';
 import { clearCacheOnIdentityChange } from '@taskboard/app/lib/clearCacheOnIdentityChange';
 import { queryRetryDelay, shouldRetryQuery } from '@taskboard/app/lib/retryPolicy';
-import { useSession } from '@taskboard/app/store/session';
 import type { PlatformConfig } from '@taskboard/app/platform';
 import { resolveEndpoints } from '../constants/endpoints';
 import { FORCE_PROD_BACKEND } from '../constants/localBackendOverride';

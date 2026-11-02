@@ -57,8 +57,10 @@ export function MyActivityScreen({ navigation }: Props) {
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
-  const entries = data?.pages.flatMap((p) => p.entries) ?? [];
-  const rows = useMemo(() => groupByDay(entries), [entries]);
+  const rows = useMemo(() => {
+    const entries = data?.pages.flatMap((p) => p.entries) ?? [];
+    return groupByDay(entries);
+  }, [data]);
 
   return (
     <View style={[styles.flex, { paddingTop: insets.top }]}>
@@ -67,7 +69,7 @@ export function MyActivityScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>Your activity</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
       <Text style={styles.subtitle}>Everything BlissWork records about how you work. Showing the last 7 days.</Text>
 
@@ -190,5 +192,6 @@ function createStyles(colors: ThemeColors) {
     durationBadge: { backgroundColor: colors.surface2, borderRadius: radius.pill, paddingHorizontal: spacing.xs, paddingVertical: 1 },
     durationBadgeText: { fontSize: 11, color: colors.muted },
     entrySource: { fontSize: 11, color: colors.muted, paddingTop: 2 },
+    headerSpacer: { width: 22 },
   });
 }

@@ -1,8 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Hash, Lock, MoreVertical, Pin } from 'lucide-react-native';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { ChannelDTO } from '@taskboard/shared';
 import { useSession } from '@taskboard/app/store/session';
 import { useChannels } from '../../hooks/useChannels';
@@ -14,13 +12,11 @@ import { Tabs } from '../../components/Tab';
 import { channelRowPreview } from '../../lib/rowPreview';
 import { timeAgo } from '../../lib/timeAgo';
 import { spacing, type ThemeColors } from '../../constants/theme';
-import type { MoreStackParamList } from '../../navigation/types';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import { BrowseChannelsView } from './BrowseChannelsView';
 import { ChannelListRowMenu } from './ChannelListRowMenu';
 import { padForBar, useBarInset } from '../../navigation/barInset';
 
-type Props = NativeStackScreenProps<MoreStackParamList, 'Channels'>;
 type Tab = 'mine' | 'browse';
 
 /**

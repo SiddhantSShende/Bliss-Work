@@ -97,11 +97,7 @@ function DialogButton({
       ]}
     >
       <Text
-        style={{
-          color: tone === 'outline' ? skin.danger : '#ffffff',
-          fontSize: 15,
-          fontWeight: '800',
-        }}
+        style={[styles.dialogBtnText, { color: tone === 'outline' ? skin.danger : '#ffffff' }]}
       >
         {label}
       </Text>
@@ -153,7 +149,7 @@ export function MeetingMenu({
                 ]}
               >
                 <Icon size={18} color={tint} />
-                <Text style={{ color: tint, fontSize: 14, fontWeight: '600' }}>
+                <Text style={[styles.menuRowText, { color: tint }]}>
                   {i.label}
                 </Text>
               </Pressable>
@@ -188,6 +184,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   hostNote: { fontSize: 12, textAlign: 'center', marginTop: 4 },
+  dialogBtnText: { fontSize: 15, fontWeight: '800' },
   menu: { position: 'absolute', right: 12, minWidth: 210, paddingVertical: 6 },
   menuRow: {
     flexDirection: 'row',
@@ -196,4 +193,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  menuRowText: { fontSize: 14, fontWeight: '600' },
 });

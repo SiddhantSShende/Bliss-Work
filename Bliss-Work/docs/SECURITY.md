@@ -174,3 +174,64 @@ practice: the AppImage and `.deb` are the builds produced natively by this repo.
 Treat this as **deterrence, detection and an audit trail**, not prevention. For
 content that genuinely must not leave a screen, the control has to be "do not
 put it on that screen", not "ask the OS nicely".
+
+## 9. Accepted/deferred dependency vulnerabilities
+
+Advisories reviewed and consciously deferred (not silently ignored). Each
+entry must state why upgrading/overriding is currently unsafe or impossible,
+and what should trigger a re-check. Remove an entry only once it is actually
+resolved, not just re-assessed as still deferred.
+
+### GHSA-gcqx-w48m-w2h4 — `deepmerge` prototype pollution (CVE-2026-93753)
+
+- **Affected dependency:** `deepmerge`, installed version `4.3.1` (the latest
+  published release at time of review — there is no patched version to move
+  to; every release `4.2.0`–`4.3.1` is affected per the advisory, and
+  `TehShrike/deepmerge#285` tracking the fix has not shipped one).
+- **Ownership / introduction paths** (`npm ls deepmerge` / `npm explain`, all
+  resolve to the one `4.3.1` in the tree, deduped):
+  1. `@react-native-community/cli@20.2.0` (`cli-config`/`cli-doctor`) —
+     devDependency of `apps/mobile`.
+  2. `@expo/config@57.0.10`, part of the `expo` CLI toolchain — devDependency
+     path of `apps/mobile`.
+  3. `jest-config@29.7.0` (Jest) — devDependency path, repo-wide.
+- **Development-only exposure:** yes. All three chains are build/test
+  tooling only; `deepmerge` is not a dependency of any service's or app's
+  production package tree and is not bundled into any shipped artifact
+  (mobile JS bundle, web build, desktop build, or any service's Docker
+  image).
+- **Production reachability:** none identified. The only callers merge
+  CLI/Jest/Expo config objects (static, repo-local config), never
+  user-controlled or network-sourced input. The advisory's prototype
+  pollution is in `mergeObject()` when merging attacker-influenced objects;
+  none of the three call sites here merge anything an end user or external
+  request can influence.
+- **Why upgrading or overriding is currently unsafe/not applicable:**
+  `4.3.1` is already the newest release, so there is no newer version to
+  upgrade to and no `overrides` entry can point at a fixed version that
+  does not exist. Forcing an `overrides` pin to the same `4.3.1` would
+  change nothing; pinning to an older, non-deduped version would only
+  increase risk. Bumping the three parent packages (RN CLI, Expo CLI, Jest)
+  does not help either, since none of their current releases pull a
+  different `deepmerge` version — the vulnerable version is simply the only
+  one available upstream.
+- **Risk acceptance rationale:** dev/test-tooling-only reachability, no
+  production bundle inclusion, no attacker-controlled input into any call
+  site, and no fix is available to adopt. Residual risk is accepted as low
+  and deferred rather than worked around with an override that would not
+  address the underlying issue.
+- **Conditions that should trigger reassessment:**
+  - `TehShrike/deepmerge` ships a patched release for this advisory (check
+    `GHSA-gcqx-w48m-w2h4` / `TehShrike/deepmerge#285`), at which point take
+    it via the normal RN CLI / Expo CLI / Jest upgrade path if they adopt
+    it, or add a scoped `overrides` entry if they lag.
+  - Any of the three dependency chains changes such that `deepmerge` is
+    used to merge data that originates outside this repo's own config
+    files (e.g. remote config, user-supplied JSON) — re-evaluate
+    reachability immediately if this happens.
+  - A new direct or transitive consumer of `deepmerge` appears in a
+    production-reachable path (re-run `npm ls deepmerge` / `npm explain
+    deepmerge` periodically, e.g. at each dependency audit pass).
+
+**Status: deferred**, pending an upstream patched `deepmerge` release or a
+parent-dependency upgrade that adopts one.

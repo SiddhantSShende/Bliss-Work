@@ -137,7 +137,7 @@ export function StarHistoryScreen({ navigation }: Props) {
         <Text style={styles.title} accessibilityRole="header">
           Starred messages
         </Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       {history.isLoading ? (
@@ -187,5 +187,6 @@ function createStyles(colors: ThemeColors) {
     when: { fontSize: 11, color: colors.muted },
     starBtn: { padding: spacing.xs },
     footer: { paddingVertical: spacing.lg, alignItems: 'center' },
+    headerSpacer: { width: 22 },
   });
 }

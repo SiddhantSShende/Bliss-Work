@@ -80,7 +80,7 @@ export function ChannelFilesScreen({ route, navigation }: Props) {
           <Text style={styles.headerTitle}>{channelName}</Text>
           <Text style={styles.headerSubtitle}>Shared Files</Text>
         </View>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       {isLoading ? (
@@ -153,5 +153,6 @@ function createStyles(colors: ThemeColors) {
     rowText: { flex: 1, gap: 2 },
     name: { fontSize: 14, fontWeight: '600', color: colors.fg },
     meta: { fontSize: 12, color: colors.muted },
+    headerSpacer: { width: 22 },
   });
 }

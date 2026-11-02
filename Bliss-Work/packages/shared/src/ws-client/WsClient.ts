@@ -605,7 +605,13 @@ export class WsClient {
       // Neither a control frame nor a valid ServerEvent. This should not happen
       // in production — if it does, a producer/contract drift is silently eating
       // a live update, so surface it loudly instead of dropping in silence.
-      logger.warn("[ws] dropped unrecognized frame", { issueCount: result.error.issues.length });
+      logger.warn("[ws] dropped unrecognized frame", {
+        type: (parsed as { type?: unknown })?.type,
+        issueCount: result.error.issues.length,
+        firstIssue: result.error.issues[0]
+          ? { path: result.error.issues[0].path, code: result.error.issues[0].code }
+          : undefined,
+      });
       return;
     }
     const e = result.data;

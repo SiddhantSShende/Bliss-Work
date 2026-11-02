@@ -134,7 +134,7 @@ function SignInSessions({ member }: { member: MemberDTO }) {
       ) : (
         (q.data ?? []).map((s) => (
           <Card flat key={s.id} style={styles.rowCard}>
-            <Laptop size={18} color={colors.muted} style={{ marginTop: 2 }} />
+            <Laptop size={18} color={colors.muted} style={styles.iconNudge} />
             <View style={styles.rowText}>
               <View style={styles.rowTop}>
                 <Text style={styles.device} numberOfLines={1}>
@@ -165,7 +165,7 @@ function ActivitySessionRow({ colors, session: s }: { colors: ThemeColors; sessi
   const idle = formatDuration(s.idleMs);
   return (
     <Card flat style={styles.rowCard}>
-      <Laptop size={16} color={colors.muted} style={{ marginTop: 2 }} />
+      <Laptop size={16} color={colors.muted} style={styles.iconNudge} />
       <View style={styles.rowText}>
         <View style={styles.rowTop}>
           <Text style={styles.device} numberOfLines={1}>
@@ -197,5 +197,6 @@ function createStyles(colors: ThemeColors) {
     rowTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
     device: { fontSize: 14, fontWeight: '600', color: colors.fg, flexShrink: 1 },
     meta: { fontSize: 12, color: colors.muted },
+    iconNudge: { marginTop: 2 },
   });
 }

@@ -15,7 +15,7 @@ import { useAppTheme } from '../../theme/ThemeProvider';
  * Static on purpose: nothing animates, so it costs one draw and never competes
  * with scrolling.
  */
-export const ThemeBackground = memo(function ThemeBackground() {
+export const ThemeBackground = memo(function ThemeBackgroundImpl() {
   const { family, mode } = useAppTheme();
   const art = artFor(family, mode);
   const key = `${family}-${mode}`;

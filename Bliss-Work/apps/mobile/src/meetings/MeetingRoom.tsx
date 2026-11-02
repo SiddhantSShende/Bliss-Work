@@ -239,7 +239,7 @@ export function MeetingRoom({
               style={[styles.pill, { backgroundColor: skin.danger }]}
             >
               <PhoneOff size={18} color="#fff" />
-              <Text style={[styles.pillText, { color: '#fff' }]}>Leave</Text>
+              <Text style={[styles.pillText, styles.pillTextWhite]}>Leave</Text>
             </Pressable>
           </View>
         </View>
@@ -426,13 +426,15 @@ export function MeetingRoom({
 
             {/* stage */}
             <View
-              style={{
-                position: 'absolute',
-                top: stageTop,
-                left: stagePad + (landscape ? insets.left : 0),
-                width: stageW,
-                height: stageH,
-              }}
+              style={[
+                styles.stageAbsolute,
+                {
+                  top: stageTop,
+                  left: stagePad + (landscape ? insets.left : 0),
+                  width: stageW,
+                  height: stageH,
+                },
+              ]}
             >
               <MeetingStage
                 plan={plan}
@@ -452,11 +454,7 @@ export function MeetingRoom({
                         ]}
                       >
                         <Text
-                          style={{
-                            color: skin.ink,
-                            fontWeight: '700',
-                            textAlign: 'center',
-                          }}
+                          style={[styles.aloneHintText, { color: skin.ink }]}
                         >
                           You're the only one here
                         </Text>
@@ -470,11 +468,7 @@ export function MeetingRoom({
                         >
                           <UserPlus size={15} color={skin.accentInk} />
                           <Text
-                            style={{
-                              color: skin.accentInk,
-                              fontWeight: '800',
-                              fontSize: 13,
-                            }}
+                            style={[styles.addMemberText, { color: skin.accentInk }]}
                           >
                             Add member
                           </Text>
@@ -491,12 +485,7 @@ export function MeetingRoom({
                 >
                   <ScreenShare size={16} color={skin.accentInk} />
                   <Text
-                    style={{
-                      color: skin.accentInk,
-                      fontWeight: '800',
-                      flex: 1,
-                      fontSize: 13,
-                    }}
+                    style={[styles.sharingBannerText, { color: skin.accentInk }]}
                     numberOfLines={1}
                   >
                     You're sharing your screen
@@ -509,11 +498,7 @@ export function MeetingRoom({
                     style={styles.stopShare}
                   >
                     <Text
-                      style={{
-                        color: skin.accentInk,
-                        fontWeight: '900',
-                        fontSize: 12,
-                      }}
+                      style={[styles.stopShareText, { color: skin.accentInk }]}
                     >
                       STOP
                     </Text>
@@ -536,17 +521,17 @@ export function MeetingRoom({
                   <ActivityIndicator size="small" color={skin.accent} />
                 ) : null}
                 <Text
-                  style={{
-                    flex: 1,
-                    fontSize: 13,
-                    fontWeight: '600',
-                    color:
-                      add.notice?.tone === 'success'
-                        ? skin.success
-                        : add.notice
-                          ? skin.danger
-                          : skin.ink,
-                  }}
+                  style={[
+                    styles.addNoticeText,
+                    {
+                      color:
+                        add.notice?.tone === 'success'
+                          ? skin.success
+                          : add.notice
+                            ? skin.danger
+                            : skin.ink,
+                    },
+                  ]}
                 >
                   {add.notice
                     ? add.notice.text
@@ -867,4 +852,11 @@ const styles = StyleSheet.create({
     borderRadius: 23,
   },
   pillText: { fontSize: 15, fontWeight: '800' },
+  pillTextWhite: { color: '#fff' },
+  stageAbsolute: { position: 'absolute' },
+  aloneHintText: { fontWeight: '700', textAlign: 'center' },
+  addMemberText: { fontWeight: '800', fontSize: 13 },
+  sharingBannerText: { fontWeight: '800', flex: 1, fontSize: 13 },
+  stopShareText: { fontWeight: '900', fontSize: 12 },
+  addNoticeText: { flex: 1, fontSize: 13, fontWeight: '600' },
 });

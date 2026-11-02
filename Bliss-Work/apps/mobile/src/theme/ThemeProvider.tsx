@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ThemeColors } from '../constants/theme';
 import {
@@ -96,7 +96,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   return (
     <ThemeCtx.Provider value={value}>
-      {loaded ? children : <View style={{ flex: 1, backgroundColor: DEFAULT_VALUE.colors.bgSolid }} />}
+      {loaded ? children : <View style={[styles.fallback, { backgroundColor: DEFAULT_VALUE.colors.bgSolid }]} />}
     </ThemeCtx.Provider>
   );
 }
@@ -109,3 +109,7 @@ export function useAppTheme(): ThemeContextValue {
 export function useThemeColors(): ThemeColors {
   return useContext(ThemeCtx).colors;
 }
+
+const styles = StyleSheet.create({
+  fallback: { flex: 1 },
+});

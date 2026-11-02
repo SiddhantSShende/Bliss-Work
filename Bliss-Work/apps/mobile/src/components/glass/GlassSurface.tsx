@@ -39,7 +39,7 @@ interface GlassSurfaceProps {
  *    popup it blurs the whole app; in a page it blurs the theme atmosphere. With no
  *    target available it falls back to a denser fill rather than faking blur.
  */
-export const GlassSurface = memo(function GlassSurface({
+export const GlassSurface = memo(function GlassSurfaceImpl({
   children,
   style,
   intensity,

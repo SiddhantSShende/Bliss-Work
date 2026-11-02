@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Mic,
   MicOff,
-  Phone,
   PhoneOff,
   RefreshCw,
   SwitchCamera,
@@ -13,8 +12,6 @@ import {
   Volume2,
   VolumeX,
   X,
-  ScreenShare,
-  ScreenShareOff,
   type LucideIcon,
 } from 'lucide-react-native';
 import {
@@ -32,7 +29,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
-import { RTCView } from '@livekit/react-native-webrtc';
 import { VideoTrack } from '@livekit/react-native';
 import type { UserDTO } from '@taskboard/shared';
 import { Avatar } from '../components/Avatar';
@@ -369,9 +365,9 @@ function useNow(enabled: boolean, ms = 1000): number {
 function Brand({ size = 22 }: { size?: number }) {
   const colors = useThemeColors();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+    <View style={styles.brand}>
       <Logo size={size} />
-      <Text style={{ color: colors.fg, fontSize: 14, fontWeight: '700', letterSpacing: 0.3 }}>BlissWork</Text>
+      <Text style={[styles.brandText, { color: colors.fg }]}>BlissWork</Text>
     </View>
   );
 }
@@ -418,52 +414,35 @@ function Ctrl({ icon: Icon, label, onPress, off, tone = 'glass', size = 58, onVi
   const skin = useControlSkin(onVideo);
   const solid = tone === 'danger' ? colors.danger : tone === 'success' ? colors.success : undefined;
   return (
-    <View style={{ alignItems: 'center', gap: 6 }}>
+    <View style={styles.ctrlWrap}>
       <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}>
         {({ pressed }) =>
           solid ? (
             <View
-              style={{
-                width: size,
-                height: size,
-                borderRadius: size / 2,
-                backgroundColor: solid,
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: pressed ? 0.8 : 1,
-              }}
+              style={[
+                styles.ctrlSolid,
+                { width: size, height: size, borderRadius: size / 2, backgroundColor: solid, opacity: pressed ? 0.8 : 1 },
+              ]}
             >
               <Icon size={size * 0.42} color="#ffffff" />
             </View>
           ) : (
             <View
-              style={{
-                width: size,
-                height: size,
-                borderRadius: size / 2,
-                overflow: 'hidden',
-                borderWidth: StyleSheet.hairlineWidth * 2,
-                borderColor: skin.border,
-                opacity: pressed ? 0.8 : 1,
-              }}
+              style={[
+                styles.ctrlGlass,
+                { width: size, height: size, borderRadius: size / 2, borderColor: skin.border, opacity: pressed ? 0.8 : 1 },
+              ]}
             >
               {skin.blur ? <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} /> : null}
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: skin.bg }]} />
-              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={styles.ctrlGlassIcon}>
                 <Icon size={size * 0.4} color={off ? colors.danger : skin.ink} />
               </View>
             </View>
           )
         }
       </Pressable>
-      <Text
-        style={
-          onVideo
-            ? { color: '#ffffff', fontSize: 11, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.75)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } }
-            : { color: colors.fg, fontSize: 11, fontWeight: '600' }
-        }
-        numberOfLines={1}
-      >
+      <Text style={onVideo ? styles.ctrlLabelOnVideo : [styles.ctrlLabel, { color: colors.fg }]} numberOfLines={1}>
         {label}
       </Text>
     </View>
@@ -486,23 +465,15 @@ function AddMemberButton({ onPress, disabled, onVideo, busy }: { onPress: () => 
     >
       {({ pressed }) => (
         <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 8,
-            paddingHorizontal: 16,
-            height: 42,
-            borderRadius: 21,
-            overflow: 'hidden',
-            borderWidth: StyleSheet.hairlineWidth * 2,
-            borderColor: onVideo ? skin.border : colors.accent,
-            opacity: disabled ? 0.55 : pressed ? 0.8 : 1,
-          }}
+          style={[
+            styles.addMemberBtn,
+            { borderColor: onVideo ? skin.border : colors.accent, opacity: disabled ? 0.55 : pressed ? 0.8 : 1 },
+          ]}
         >
           {skin.blur ? <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} /> : null}
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: skin.bg }]} />
           {busy ? <ActivityIndicator size="small" color={ink} /> : <UserPlus size={18} color={ink} />}
-          <Text style={{ color: ink, fontSize: 14, fontWeight: '700' }}>Add member</Text>
+          <Text style={[styles.addMemberBtnText, { color: ink }]}>Add member</Text>
         </View>
       )}
     </Pressable>
@@ -520,23 +491,11 @@ function AddNotice({ notice, progress, onDismiss, onVideo }: { notice: OutcomeNo
     <View
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"
-      style={{
-        alignSelf: 'stretch',
-        marginHorizontal: spacing.lg,
-        marginTop: spacing.sm,
-        padding: spacing.md,
-        borderRadius: 16,
-        overflow: 'hidden',
-        borderWidth: StyleSheet.hairlineWidth * 2,
-        borderColor: skin.border,
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: spacing.sm,
-      }}
+      style={[styles.addNotice, { borderColor: skin.border }]}
     >
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onVideo ? 'rgba(0,0,0,0.6)' : withAlpha(colors.surface, 0.8) }]} />
       {progress && !notice ? <ActivityIndicator size="small" color={colors.accent} /> : null}
-      <Text style={{ flex: 1, color: onVideo ? '#ffffff' : ink, fontSize: 13, fontWeight: '600' }}>
+      <Text style={[styles.addNoticeText, { color: onVideo ? '#ffffff' : ink }]}>
         {notice ? notice.text : `Adding ${Math.min(progress!.done + 1, progress!.total)} of ${progress!.total}${progress!.current ? `: ${progress!.current.name}` : ''}…`}
       </Text>
       {notice ? (
@@ -657,7 +616,7 @@ function AddMemberIconButton({ onPress, disabled, busy }: { onPress: () => void;
       accessibilityRole="button"
       accessibilityLabel="Add member"
       accessibilityState={{ disabled: !!disabled || !!busy }}
-      style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)', opacity: disabled ? 0.5 : 1 }}
+      style={[styles.addMemberIconBtn, { opacity: disabled ? 0.5 : 1 }]}
     >
       {busy ? <ActivityIndicator size="small" color="#ffffff" /> : <UserPlus size={20} color="#ffffff" />}
     </Pressable>
@@ -670,7 +629,7 @@ function RoomCallView({ s, add }: { s: RoomSnapshot; add: AddProps }) {
   const { room } = useCalls();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
-  const styles2 = useMemo(() => createStyles(colors), [colors]);
+  const styles2 = useMemo(() => createStyles(), []);
   const { width } = useWindowDimensions();
   const elapsed = useElapsed(s.phase === 'connected' || s.phase === 'reconnecting' ? s.connectedAt : undefined);
   const title = s.title || (s.adhoc ? 'Conference call' : 'Meeting');
@@ -728,7 +687,7 @@ function RoomCallView({ s, add }: { s: RoomSnapshot; add: AddProps }) {
         <Brand />
       </View>
       <View style={styles2.roomHeader}>
-        <Text style={[styles.name, { color: colors.fg, fontSize: 20, marginTop: 0 }]} numberOfLines={1}>
+        <Text style={[styles.name, styles.roomTitle, { color: colors.fg }]} numberOfLines={1}>
           {title}
         </Text>
         <Text style={[styles.sub, { color: s.phase === 'failed' ? colors.danger : colors.muted }]}>{status}</Text>
@@ -744,7 +703,7 @@ function RoomCallView({ s, add }: { s: RoomSnapshot; add: AddProps }) {
           {ringing.map((p) => (
             <View key={p.id} style={[styles2.ringingChip, { backgroundColor: colors.accentSoft }]}>
               <Avatar name={p.name} size={20} />
-              <Text style={{ color: colors.fg, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+              <Text style={[styles.ringingChipText, { color: colors.fg }]} numberOfLines={1}>
                 {p.name} · Ringing…
               </Text>
             </View>
@@ -760,7 +719,7 @@ function RoomCallView({ s, add }: { s: RoomSnapshot; add: AddProps }) {
           keyExtractor={(p) => p.identity}
           contentContainerStyle={{ paddingHorizontal: spacing.lg, gap }}
           columnWrapperStyle={cols > 1 ? { gap } : undefined}
-          renderItem={({ item }) => <Tile p={item} w={tileW} h={tileH} colors={colors} />}
+          renderItem={renderTileItem.bind(null, tileW, tileH, colors)}
           style={styles.fill}
         />
       ) : (
@@ -796,9 +755,45 @@ function RoomCallView({ s, add }: { s: RoomSnapshot; add: AddProps }) {
   );
 }
 
+/** Hoisted to module scope (bound per-render to tileW/tileH/colors) so the
+ *  FlatList gets a stable `renderItem` identity across renders, matching the
+ *  `.bind(null, ...)` pattern used for AppTabs.tsx's tabBarButton/
+ *  tabBarBackground and AttachmentViewerHost.tsx's HeaderComponent. */
+function renderTileItem(w: number, h: number, colors: ThemeColors, { item }: { item: RoomParticipantView }) {
+  return <Tile p={item} w={w} h={h} colors={colors} />;
+}
+
+interface TileProps {
+  p: RoomParticipantView;
+  w: number;
+  h: number;
+  colors: ThemeColors;
+}
+
+/** Only the fields this Tile actually reads/renders: identity (key, not read
+ *  here, but cheap to compare), name, speaking, mic/cam state, the video
+ *  track handle, local/mirror (for the self-preview), plus the tile's own
+ *  size and theme colors. No screen-share fields here — unlike
+ *  MeetingStage's tile, this one never stages a shared screen. */
+function sameCallOverlayTile(a: TileProps, b: TileProps): boolean {
+  return (
+    a.w === b.w &&
+    a.h === b.h &&
+    a.colors === b.colors &&
+    a.p.identity === b.p.identity &&
+    a.p.name === b.p.name &&
+    a.p.speaking === b.p.speaking &&
+    a.p.micOn === b.p.micOn &&
+    a.p.camOn === b.p.camOn &&
+    a.p.videoRef === b.p.videoRef &&
+    a.p.isLocal === b.p.isLocal &&
+    a.p.mirror === b.p.mirror
+  );
+}
+
 /** A participant tile: a translucent panel on the blurred layer, video (if any)
- *  above it, label sharp on top. */
-function Tile({ p, w, h, colors }: { p: RoomParticipantView; w: number; h: number; colors: ThemeColors }) {
+ *  above it, label sharp on top. Exported for its own regression test. */
+export const Tile = memo(function TileImpl({ p, w, h, colors }: TileProps) {
   const { isDark } = useAppTheme();
   return (
     <View
@@ -820,7 +815,7 @@ function Tile({ p, w, h, colors }: { p: RoomParticipantView; w: number; h: numbe
           mirror={p.isLocal && p.mirror !== false}
         />
       ) : (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={styles.tileFallback}>
           <Avatar name={p.name} size={Math.min(72, w * 0.4)} />
         </View>
       )}
@@ -832,7 +827,7 @@ function Tile({ p, w, h, colors }: { p: RoomParticipantView; w: number; h: numbe
       </View>
     </View>
   );
-}
+}, sameCallOverlayTile);
 
 const tileStyles = StyleSheet.create({
   label: {
@@ -864,9 +859,52 @@ const styles = StyleSheet.create({
   ringLabel: { fontSize: 14, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', marginBottom: spacing.sm },
   kind: { fontSize: 15, fontWeight: '700', textAlign: 'center', marginTop: 2 },
   hint: { fontSize: 12, textAlign: 'center', marginTop: 6 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  brandText: { fontSize: 14, fontWeight: '700', letterSpacing: 0.3 },
+  ctrlWrap: { alignItems: 'center', gap: 6 },
+  ctrlSolid: { alignItems: 'center', justifyContent: 'center' },
+  ctrlGlass: { overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth * 2 },
+  ctrlGlassIcon: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  ctrlLabel: { fontSize: 11, fontWeight: '600' },
+  ctrlLabelOnVideo: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.75)',
+    textShadowRadius: 4,
+    textShadowOffset: { width: 0, height: 1 },
+  },
+  addMemberBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    height: 42,
+    borderRadius: 21,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth * 2,
+  },
+  addMemberBtnText: { fontSize: 14, fontWeight: '700' },
+  addMemberIconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)' },
+  addNotice: {
+    alignSelf: 'stretch',
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  addNoticeText: { flex: 1, fontSize: 13, fontWeight: '600' },
+  roomTitle: { fontSize: 20, marginTop: 0 },
+  ringingChipText: { fontSize: 12, fontWeight: '600' },
+  tileFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });
 
-function createStyles(colors: ThemeColors) {
+function createStyles() {
   return StyleSheet.create({
     scrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.28)' },
     overVideoHeader: { alignItems: 'center', gap: 2, paddingHorizontal: spacing.xl },

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Keyboard, Pressable, Text, View } from 'react-native';
+import { Alert, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ApiError } from '@taskboard/shared';
 import { useRuntime } from '@taskboard/app/lib/runtime';
@@ -38,7 +38,7 @@ export function MfaChallengeScreen({ route }: Props) {
   if (enrollmentRequired) {
     return (
       <AuthScreenLayout title="Two-factor setup required">
-        <Text style={{ color: colors.muted, fontSize: 14, textAlign: 'center' }}>
+        <Text style={[styles.enrollmentText, { color: colors.muted }]}>
           Your workspace requires two-factor authentication, and this account hasn't set it up yet.
           Please finish setup from the BlissWork web app, then sign in here again.
         </Text>
@@ -85,14 +85,14 @@ export function MfaChallengeScreen({ route }: Props) {
         autoFocus
       />
       <Button title={busy ? 'Verifying…' : 'Verify'} onPress={submit} loading={busy} disabled={code.length < 4} />
-      <View style={{ alignItems: 'center', gap: spacing.xs }}>
+      <View style={styles.toggleRow}>
         <Pressable
           onPress={() => {
             setUseBackupCode((v) => !v);
             setCode('');
           }}
         >
-          <Text style={{ color: colors.accent, fontSize: 14, fontWeight: '600' }}>
+          <Text style={[styles.toggleText, { color: colors.accent }]}>
             {useBackupCode ? 'Use an authentication code instead' : 'Use a backup code instead'}
           </Text>
         </Pressable>
@@ -100,3 +100,9 @@ export function MfaChallengeScreen({ route }: Props) {
     </AuthScreenLayout>
   );
 }
+
+const styles = StyleSheet.create({
+  enrollmentText: { fontSize: 14, textAlign: 'center' },
+  toggleRow: { alignItems: 'center', gap: spacing.xs },
+  toggleText: { fontSize: 14, fontWeight: '600' },
+});

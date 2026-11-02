@@ -350,9 +350,12 @@ func (s *Store) ListThreadMessages(
 	}
 	beforeSeq = beforeSeqOrNewest(beforeSeq)
 
-	out := []MessageDTO{}
-	// RLS: membership check, message read, and per-row decrypt all under app.org_id.
+	var raws []rawMessage
+	// RLS: membership check and message read run under app.org_id; the DEK
+	// warm-up stays in the same closure (org_keys is RLS-protected too).
+	// Decrypt runs after commit — see warmMessageBodyVersions' doc comment.
 	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
+		raws = nil
 		// Membership check.
 		var present int
 		if err := tx.QueryRow(ctx,
@@ -380,8 +383,7 @@ func (s *Store) ListThreadMessages(
 		if err != nil {
 			return err
 		}
-		// Buffer raw rows, then close the cursor before decrypting on the tx.
-		var raws []rawMessage
+		// Buffer raw rows, then close the cursor before touching org_keys.
 		for rows.Next() {
 			r, scanErr := scanRawMessage(rows)
 			if scanErr != nil {
@@ -394,22 +396,24 @@ func (s *Store) ListThreadMessages(
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for _, r := range raws {
-			m, derr := s.decryptMessage(ctx, tx, orgID, r)
-			if derr != nil {
-				return derr
-			}
-			// See ListMessages: a receipt only means something on my own
-			// messages.
-			if m.SenderID != callerID {
-				m.Status = ""
-			}
-			out = append(out, m)
-		}
-		return nil
+		return s.warmMessageBodyVersions(ctx, tx, orgID, raws)
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	out := []MessageDTO{}
+	for _, r := range raws {
+		m, derr := s.decryptMessageCached(orgID, r)
+		if derr != nil {
+			return nil, derr
+		}
+		// See ListMessages: a receipt only means something on my own
+		// messages.
+		if m.SenderID != callerID {
+			m.Status = ""
+		}
+		out = append(out, m)
 	}
 	return out, nil
 }
@@ -619,25 +623,19 @@ func scanRawMessage(rows pgx.Rows) (rawMessage, error) {
 	return r, nil
 }
 
-// decryptMessage resolves the plaintext body from a rawMessage. body_enc is the
-// source of truth; the legacy plaintext column is the fallback for un-backfilled
-// rows. q must be a Querier whose connection has app.org_id set (the RLS-scoped
-// tx) so the org_keys lookup the Cryptor performs is visible. orgID scopes the
-// DEK + AAD. MUST be called AFTER the row cursor that produced the rawMessage is
-// closed.
-func (s *Store) decryptMessage(ctx context.Context, q crypto.Querier, orgID string, r rawMessage) (MessageDTO, error) {
+// decryptMessageCached resolves the plaintext body from a rawMessage with no
+// Querier — every DEK version the batch needs must already be warm (see
+// Cryptor.WarmVersions), and this never touches the database. Call AFTER the
+// tx that produced raws has committed and its pooled connection has been
+// released; see warmMessageBodyVersions and HydrateMessages' doc comment.
+func (s *Store) decryptMessageCached(orgID string, r rawMessage) (MessageDTO, error) {
 	m := r.m
-	// A message deleted for everyone travels as a TOMBSTONE: the row is still
-	// there (seq is the conversation's ordering key, and message_delivery
-	// references the id), but the body never leaves the server.
-	// Skipping the decrypt is the point — "deleted" that still ships the text
-	// to every client and merely hides it in CSS is not deletion.
 	if m.DeletedForAll {
 		m.Body = ""
 		return m, nil
 	}
 	if r.bodyEnc != nil {
-		dec, err := s.crypto.Decrypt(ctx, q, orgID, r.bodyEnc)
+		dec, err := s.crypto.DecryptCached(orgID, r.bodyEnc)
 		if err != nil {
 			return MessageDTO{}, err
 		}
@@ -646,4 +644,23 @@ func (s *Store) decryptMessage(ctx context.Context, q crypto.Querier, orgID stri
 		m.Body = *r.bodyTxt
 	}
 	return m, nil
+}
+
+// warmMessageBodyVersions peeks every raw message's body_enc header and warms
+// its DEK version on q (a still-open, RLS-scoped tx), so decryptMessageCached
+// can run after that tx commits with no connection held. Shared by
+// ListMessages and ListThreadMessages — see HydrateMessages' doc comment on
+// why those two REST backfill endpoints need the same split ListConversations
+// already uses.
+func (s *Store) warmMessageBodyVersions(ctx context.Context, q crypto.Querier, orgID string, raws []rawMessage) error {
+	versions := map[int]struct{}{}
+	for _, r := range raws {
+		if r.m.DeletedForAll || r.bodyEnc == nil {
+			continue
+		}
+		if v, ok := s.crypto.PeekVersion(r.bodyEnc); ok {
+			versions[v] = struct{}{}
+		}
+	}
+	return s.crypto.WarmVersions(ctx, q, orgID, versions)
 }

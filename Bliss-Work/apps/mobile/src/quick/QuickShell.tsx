@@ -46,20 +46,21 @@ export function QuickFrame({ title, onBack, children }: { title: string; onBack:
 }
 
 /** Single-select marker (radio). */
+const radioDotStyles = StyleSheet.create({
+  radioDot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+});
+
 export function RadioDot({ selected }: { selected: boolean }) {
   const colors = useThemeColors();
   return (
     <View
-      style={{
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        borderWidth: 2,
-        borderColor: selected ? colors.accent : colors.border,
-        backgroundColor: selected ? colors.accent : 'transparent',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
+      style={[
+        radioDotStyles.radioDot,
+        {
+          borderColor: selected ? colors.accent : colors.border,
+          backgroundColor: selected ? colors.accent : 'transparent',
+        },
+      ]}
     >
       {selected ? <Check size={14} color={colors.accentFg} /> : null}
     </View>

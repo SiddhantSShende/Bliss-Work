@@ -26,7 +26,7 @@ interface BottomNavButtonProps {
  * It is still a button of the navigator's own tab bar (`tabBarButton`), so the route, selected state, press and
  * long-press, test ids and accessibility name all come from the navigator.
  */
-export const BottomNavButton = memo(function BottomNavButton({ Icon, badge, button }: BottomNavButtonProps) {
+export const BottomNavButton = memo(function BottomNavButtonImpl({ Icon, badge, button }: BottomNavButtonProps) {
   const { isDark } = useAppTheme();
   const { foreground } = navColorsFor(isDark);
   const focused = button['aria-selected'] === true || button.accessibilityState?.selected === true;

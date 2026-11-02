@@ -78,7 +78,7 @@ export function SwipeToReply({ enabled, onReply, children }: SwipeToReplyProps) 
         pointerEvents="none"
         style={[
           styles.icon,
-          dir === 1 ? { left: 14 } : { right: 14 },
+          dir === 1 ? styles.iconLeft : styles.iconRight,
           { opacity: progress, transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }] },
         ]}
       >
@@ -95,5 +95,7 @@ export function SwipeToReply({ enabled, onReply, children }: SwipeToReplyProps) 
 
 const styles = StyleSheet.create({
   icon: { position: 'absolute', top: 0, bottom: 0, justifyContent: 'center' },
+  iconLeft: { left: 14 },
+  iconRight: { right: 14 },
   iconChip: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
 });

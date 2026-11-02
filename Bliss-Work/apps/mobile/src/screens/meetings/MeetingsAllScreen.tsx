@@ -36,9 +36,6 @@ export function MeetingsAllScreen({ route, navigation }: Props) {
 
   const query = isUpcoming ? upcoming : history;
   const openDetail = useCallback((c: CallDTO) => navigation.navigate('MeetingDetail', { callId: c.id }), [navigation]);
-  const onEnd = () => {
-    if (!isUpcoming && history.hasNextPage && !history.isFetchingNextPage) void history.fetchNextPage();
-  };
 
   return (
     <GlassBackdrop>

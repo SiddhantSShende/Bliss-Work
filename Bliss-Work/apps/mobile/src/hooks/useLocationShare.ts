@@ -100,7 +100,7 @@ export function useLocationShare(active: boolean) {
     }
   }, [finish]);
 
-  const useApproximate = useCallback(async () => {
+  const fetchApproximate = useCallback(async () => {
     const id = ++run.current;
     setPhase({ kind: 'locating' });
     try {
@@ -125,5 +125,5 @@ export function useLocationShare(active: boolean) {
     }
   }, [active, locate]);
 
-  return { phase, retry: locate, useApproximate };
+  return { phase, retry: locate, fetchApproximate };
 }

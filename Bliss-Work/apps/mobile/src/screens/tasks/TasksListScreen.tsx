@@ -27,7 +27,6 @@ import {
   sortSchedules,
   windowRows,
   type TaskPerson,
-  type TaskRow,
   type TaskStatusFilter,
   type TaskTab,
 } from '../../lib/taskFeed';
@@ -312,6 +311,7 @@ function Separator() {
 /** Glass placeholder shaped like a task card — bars only, never fake task content. */
 function TaskCardSkeleton() {
   const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const pulse = useRef(new Animated.Value(0.45)).current;
   useEffect(() => {
     const loop = Animated.loop(
@@ -325,11 +325,11 @@ function TaskCardSkeleton() {
   }, [pulse]);
   const bar = (w: string, h: number) => <View style={{ width: w as `${number}%`, height: h, borderRadius: h / 2, backgroundColor: colors.surface2 }} />;
   return (
-    <GlassSurface blur={false} style={{ alignSelf: 'stretch' }}>
-      <Animated.View style={{ opacity: pulse, padding: spacing.lg, gap: spacing.md }} accessibilityRole="progressbar" accessibilityLabel="Loading task">
-        <View style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
-          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface2 }} />
-          <View style={{ flex: 1, gap: spacing.sm }}>
+    <GlassSurface blur={false} style={styles.fullWidth}>
+      <Animated.View style={[styles.skeletonBody, { opacity: pulse }]} accessibilityRole="progressbar" accessibilityLabel="Loading task">
+        <View style={styles.skeletonRow}>
+          <View style={[styles.skeletonAvatar, { backgroundColor: colors.surface2 }]} />
+          <View style={styles.skeletonTextCol}>
             {bar('70%', 14)}
             {bar('40%', 10)}
           </View>
@@ -392,6 +392,10 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     flex: { flex: 1, backgroundColor: colors.bg },
     fullWidth: { alignSelf: 'stretch' },
+    skeletonBody: { padding: spacing.lg, gap: spacing.md },
+    skeletonRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
+    skeletonAvatar: { width: 40, height: 40, borderRadius: 20 },
+    skeletonTextCol: { flex: 1, gap: spacing.sm },
     header: {
       flexDirection: 'row',
       alignItems: 'center',

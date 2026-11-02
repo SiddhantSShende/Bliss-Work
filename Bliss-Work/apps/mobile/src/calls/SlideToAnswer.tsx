@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Phone, Video as VideoIcon } from 'lucide-react-native';
-import { Animated, PanResponder, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, PanResponder, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { withAlpha } from '../lib/color';
 import { radius, spacing } from '../constants/theme';
 import { useAppTheme } from '../theme/ThemeProvider';

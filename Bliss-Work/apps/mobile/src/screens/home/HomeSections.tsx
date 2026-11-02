@@ -123,7 +123,7 @@ export interface OverviewRow {
   onPress: () => void;
 }
 
-export const OverviewCard = memo(function OverviewCard({ date, rows }: { date: string; rows: readonly OverviewRow[] }) {
+export const OverviewCard = memo(function OverviewCardImpl({ date, rows }: { date: string; rows: readonly OverviewRow[] }) {
   const { colors, styles } = useStyles();
   return (
     <GlassSurface borderRadius={CARD_RADIUS} style={[styles.fullWidth, styles.card]}>
@@ -173,7 +173,7 @@ export interface QuickAction {
   onPress: () => void;
 }
 
-export const QuickActionsCard = memo(function QuickActionsCard({ actions }: { actions: readonly QuickAction[] }) {
+export const QuickActionsCard = memo(function QuickActionsCardImpl({ actions }: { actions: readonly QuickAction[] }) {
   const { colors, styles } = useStyles();
   return (
     <GlassSurface borderRadius={CARD_RADIUS} style={[styles.fullWidth, styles.card]}>
@@ -216,7 +216,7 @@ export interface RecentActivityProps {
   onOpen: (item: ActivityItem) => void;
 }
 
-export const RecentActivityCard = memo(function RecentActivityCard({ items, loading, failed, error, onRetry, avatarOf, onOpen }: RecentActivityProps) {
+export const RecentActivityCard = memo(function RecentActivityCardImpl({ items, loading, failed, error, onRetry, avatarOf, onOpen }: RecentActivityProps) {
   const { colors, styles } = useStyles();
   return (
     <View style={styles.activitySection}>

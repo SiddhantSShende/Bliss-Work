@@ -332,7 +332,11 @@ describe("WsClient mail.delivered", () => {
     });
 
     expect(seen).toHaveLength(0);
-    expect(warning).toHaveBeenCalledWith("[ws] dropped unrecognized frame", { issueCount: 1 });
+    expect(warning).toHaveBeenCalledWith("[ws] dropped unrecognized frame", {
+      type: "mail.delivered",
+      issueCount: 1,
+      firstIssue: { path: ["mailId"], code: "invalid_type" },
+    });
     expect(JSON.stringify(warning.mock.calls)).not.toContain("private message");
     expect(JSON.stringify(warning.mock.calls)).not.toContain("person@example.test");
     warning.mockRestore();

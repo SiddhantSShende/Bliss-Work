@@ -39,9 +39,46 @@ from typing import Protocol
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from prometheus_client import Counter, Histogram
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.orm import Session
+
+# DEK cache hit/miss metrics (Phase 5.6) — see
+# services/messaging-svc/internal/crypto/metrics.go for the Go sibling;
+# same names, same semantics, same single "outcome" label (hit/miss). No
+# org_id/user_id/version label on any of these: org_id is unbounded and
+# ever-growing, and Prometheus's own job/instance labels already distinguish
+# which service process a sample came from, so there is no "service" label
+# either. Only _current_dek/_dek_for_version are instrumented — the two
+# functions a cache miss can ever originate from — mirroring exactly which
+# two functions metrics.go instruments on the Go side.
+_DEK_CACHE_HITS_TOTAL = Counter(
+    "dek_cache_hits_total",
+    "DEK cache lookups resolved from the in-process cache, with no org_keys read or KEK unwrap.",
+)
+_DEK_CACHE_MISSES_TOTAL = Counter(
+    "dek_cache_misses_total",
+    "DEK cache lookups that required an org_keys read and a KEK unwrap.",
+)
+_DEK_CACHE_LOOKUP_DURATION = Histogram(
+    "dek_cache_lookup_duration_seconds",
+    "Time spent resolving one DEK (_current_dek or _dek_for_version), from entry to a usable key. "
+    "outcome=hit: dict lookup only. outcome=miss: includes the org_keys read and KEK unwrap.",
+    ["outcome"],
+    buckets=(.0001, .00025, .0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10),
+)
+
+
+def _record_cache_lookup(hit: bool, start: float) -> None:
+    """Record one _current_dek/_dek_for_version call. Called unconditionally
+    — including on the exception path (see both call sites' try/finally) —
+    so lookup duration still reflects a failed miss rather than silently
+    excluding it. Mirrors Go's recordCacheLookup exactly."""
+    outcome = "hit" if hit else "miss"
+    (_DEK_CACHE_HITS_TOTAL if hit else _DEK_CACHE_MISSES_TOTAL).inc()
+    _DEK_CACHE_LOOKUP_DURATION.labels(outcome=outcome).observe(time.monotonic() - start)
+
 
 _FMT_V1 = 0x01
 _NONCE_LEN = 12
@@ -402,60 +439,77 @@ class Cryptor:
         return lk
 
     async def _current_dek(self, conn: AsyncConnection, org_id: str) -> tuple[bytes, int]:
-        now = time.monotonic()
+        lookup_start = time.monotonic()
+        now = lookup_start
         cached = self._current.get(org_id)
         if cached and cached[2] > now:
+            _record_cache_lookup(True, lookup_start)
             return cached[0], cached[1]
         # A key THIS transaction created a moment ago (the title, then the
         # description, of an org's first write) is not committed, so it is not in
-        # the caches — see _keep_until_commit.
+        # the caches — see _keep_until_commit. No org_keys read or Unwrap happens
+        # on this path either, so it counts as a hit for this metric too.
         provisional = self._provisional_for(conn, org_id)
         if provisional is not None:
+            _record_cache_lookup(True, lookup_start)
             return provisional
         async with self._lock(org_id):  # single-flight: avoid a cold-cache stampede
             cached = self._current.get(org_id)
             if cached and cached[2] > time.monotonic():
+                _record_cache_lookup(True, lookup_start)
                 return cached[0], cached[1]
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT key_version, wrapped_dek FROM org_keys "
-                        "WHERE org_id = :o AND retired_at IS NULL "
-                        "ORDER BY key_version DESC LIMIT 1"
-                    ),
-                    {"o": org_id},
-                )
-            ).first()
-            if row is None:
-                dek, version = await self._generate_dek(conn, org_id)
-                self._keep_until_commit(conn, org_id, dek, version)
+            # Genuine miss from here: recorded in `finally` so the duration
+            # covers the org_keys read + Unwrap regardless of which return
+            # below fires, and still records a failed attempt on exception.
+            try:
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT key_version, wrapped_dek FROM org_keys "
+                            "WHERE org_id = :o AND retired_at IS NULL "
+                            "ORDER BY key_version DESC LIMIT 1"
+                        ),
+                        {"o": org_id},
+                    )
+                ).first()
+                if row is None:
+                    dek, version = await self._generate_dek(conn, org_id)
+                    self._keep_until_commit(conn, org_id, dek, version)
+                    return dek, version
+                version = int(row.key_version)
+                dek = await self._unwrap(org_id, bytes(row.wrapped_dek), version)
+                expiry = time.monotonic() + self._ttl
+                self._current[org_id] = (dek, version, expiry)
+                self._dek_cache[(org_id, version)] = (dek, expiry)
                 return dek, version
-            version = int(row.key_version)
-            dek = await self._unwrap(org_id, bytes(row.wrapped_dek), version)
-            expiry = time.monotonic() + self._ttl
-            self._current[org_id] = (dek, version, expiry)
-            self._dek_cache[(org_id, version)] = (dek, expiry)
-            return dek, version
+            finally:
+                _record_cache_lookup(False, lookup_start)
 
     async def _dek_for_version(self, conn: AsyncConnection, org_id: str, version: int) -> bytes:
-        now = time.monotonic()
+        lookup_start = time.monotonic()
         hit = self._dek_cache.get((org_id, version))
-        if hit and hit[1] > now:
+        if hit and hit[1] > lookup_start:
+            _record_cache_lookup(True, lookup_start)
             return hit[0]
         provisional = self._provisional_for(conn, org_id, version)
         if provisional is not None:
+            _record_cache_lookup(True, lookup_start)
             return provisional[0]
-        row = (
-            await conn.execute(
-                text("SELECT wrapped_dek FROM org_keys WHERE org_id = :o AND key_version = :v"),
-                {"o": org_id, "v": version},
-            )
-        ).first()
-        if row is None:
-            raise CryptoError(f"no DEK for org {org_id} version {version} (crypto-shredded?)")
-        dek = await self._unwrap(org_id, bytes(row.wrapped_dek), version)
-        self._dek_cache[(org_id, version)] = (dek, time.monotonic() + self._ttl)
-        return dek
+        # Genuine miss from here: see _current_dek's identical comment above.
+        try:
+            row = (
+                await conn.execute(
+                    text("SELECT wrapped_dek FROM org_keys WHERE org_id = :o AND key_version = :v"),
+                    {"o": org_id, "v": version},
+                )
+            ).first()
+            if row is None:
+                raise CryptoError(f"no DEK for org {org_id} version {version} (crypto-shredded?)")
+            dek = await self._unwrap(org_id, bytes(row.wrapped_dek), version)
+            self._dek_cache[(org_id, version)] = (dek, time.monotonic() + self._ttl)
+            return dek
+        finally:
+            _record_cache_lookup(False, lookup_start)
 
     def _provisional_for(self, conn, org_id: str, version: int | None = None) -> tuple[bytes, int] | None:
         """The key this very transaction generated and has not yet committed."""

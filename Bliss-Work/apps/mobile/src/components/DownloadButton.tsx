@@ -4,7 +4,7 @@ import { Check, Download } from 'lucide-react-native';
 import { cancelDownload, useDownloadState } from '../attachments/downloadAttachment';
 import { useAttachmentDownload, type DownloadableAttachment } from '../hooks/useAttachmentDownload';
 import { percentOf } from '../lib/uploadProgress';
-import { radius, type ThemeColors } from '../constants/theme';
+import { radius } from '../constants/theme';
 import { useThemeColors } from '../theme/ThemeProvider';
 
 interface DownloadButtonProps {
@@ -27,7 +27,7 @@ interface DownloadButtonProps {
  */
 export function DownloadButton({ item, url, tint, overlay, onLongPress, style }: DownloadButtonProps) {
   const colors = useThemeColors();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(), []);
   const state = useDownloadState(item.id);
   const download = useAttachmentDownload();
   if (!url) return null;
@@ -60,7 +60,7 @@ export function DownloadButton({ item, url, tint, overlay, onLongPress, style }:
   );
 }
 
-function createStyles(colors: ThemeColors) {
+function createStyles() {
   return StyleSheet.create({
     button: { minWidth: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
     overlay: { backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 6 },

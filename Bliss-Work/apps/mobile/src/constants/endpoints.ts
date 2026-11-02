@@ -64,7 +64,7 @@ export function devHost(platformOS: 'ios' | 'android'): string {
         return match[1];
       }
     }
-  } catch (e) {
+  } catch {
     // Fallback to defaults
   }
   return DEV_HOSTS[platformOS];

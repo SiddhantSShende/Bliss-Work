@@ -25,7 +25,7 @@ export function AboutScreen({ navigation }: Props) {
           <ArrowLeft size={22} color={colors.fg} />
         </Pressable>
         <Text style={styles.headerTitle}>About BlissWork</Text>
-        <View style={{ width: 22 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.content}>
@@ -51,5 +51,6 @@ function createStyles(colors: ThemeColors) {
     content: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
     appName: { fontSize: 18, fontWeight: '700', color: colors.fg, marginTop: spacing.md },
     version: { fontSize: 13, color: colors.muted },
+    headerSpacer: { width: 22 },
   });
 }

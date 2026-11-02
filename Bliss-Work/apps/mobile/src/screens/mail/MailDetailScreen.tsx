@@ -99,7 +99,7 @@ export function MailDetailScreen({ route, navigation }: Props) {
             </Pressable>
           </View>
         ) : (
-          <View style={{ width: 22 }} />
+          <View style={styles.headerSpacer} />
         )}
       </View>
 
@@ -222,5 +222,6 @@ function createStyles(colors: ThemeColors) {
       backgroundColor: colors.accentSoft,
     },
     actionText: { fontSize: 14, fontWeight: '600', color: colors.accent },
+    headerSpacer: { width: 22 },
   });
 }
