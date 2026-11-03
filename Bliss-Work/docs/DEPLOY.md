@@ -332,6 +332,18 @@ node_modules, downloads, and backup mounts are retired. Production deployment
 still rebuilds the web bundle with `web-builder`; it no longer runs or depends
 on any desktop builder.
 
+**Fallback when CI is unavailable:** `make desktop-release-local` builds the
+Linux (AppImage+deb) and Windows (nsis, via Wine — unsigned) installers on
+whichever machine runs `make`, then publishes with `scripts/publish-desktop.sh`.
+The build runs inside a Docker image pinned by digest (Node 24 / npm 11 / Wine 11,
+the environment of every release through 0.3.24), so host Wine/Node are not
+involved. On a new host run `scripts/setup-desktop-build-env.sh` once to pull it.
+It carries no CI secrets and never builds macOS (Apple requires that on macOS
+itself). `BACKUP_RETENTION` defaults to 3; `DEST`/`BACKUP` override the
+publish/backup directories, e.g. to build into a scratch feed without touching
+the live downloads. Before publishing, `scripts/check-packaged-fuses.mjs` fails
+the build if the packaged executable has the wrong Electron fuses.
+
 That directory is owned by the release pipeline and nothing else. It deliberately
 sits **outside** any build output: it used to be `Bliss-Website/dist/downloads`,
 and because `dist/` is Vite output that `npm run build` empties, every rebuild of
