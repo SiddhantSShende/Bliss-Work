@@ -38,6 +38,15 @@ exports.default = async function afterPack(context) {
     [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
     [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
-    [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
+    // MUST stay true. The packaged renderer is loaded with win.loadFile() and
+    // its entry is `<script type="module" crossorigin>`; with this fuse off,
+    // Chromium refuses the top-level file:// navigation into app.asar
+    // (net::ERR_FILE_NOT_FOUND) and the window stays black with an empty
+    // console. That is exactly what 0.3.26 shipped. Reproduced on the real
+    // 0.3.26 binary: identical app.asar, only this one byte flipped. Going
+    // false later requires serving the renderer from a registered custom
+    // protocol first. Guarded by fuses.test.ts and
+    // scripts/check-packaged-fuses.mjs.
+    [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
   });
 };
