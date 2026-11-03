@@ -91,6 +91,7 @@ endef
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
+	desktop-release-local \
 	exec clean prune
 
 help:
@@ -160,6 +161,16 @@ help:
 	@echo "  make desktop-release  - check gh/auth/workflow, then dispatch release.yml;"
 	@echo "                          type RELEASE to confirm a normal publishing release"
 	@echo "                          build_only=true runs validation without signing/publishing"
+	@echo "  make desktop-release-local - CONFIRM, then build Linux+Windows(Wine) installers"
+	@echo "                          inside the pinned known-good build image (not whatever"
+	@echo "                          Wine/Node happen to be host-installed — portable across"
+	@echo "                          a VPS->VM move) and PUBLISH them to the live downloads"
+	@echo "                          dir (unsigned; macOS skipped — Apple requires a .dmg be"
+	@echo "                          built+signed on macOS itself). Run"
+	@echo "                          scripts/setup-desktop-build-env.sh once per host first."
+	@echo "                          BACKUP_RETENTION=n (default 3) sets backups kept;"
+	@echo "                          DESKTOP_VERSION=x.y.z overrides the auto patch bump;"
+	@echo "                          DEST/BACKUP override the publish dirs."
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make exec service=X [env=prod]   - shell inside a running container"
@@ -294,6 +305,9 @@ DEPLOY_STATE_DIR     := .deploy
 DEPLOY_LAST_GOOD     := $(DEPLOY_STATE_DIR)/last-good
 HEALTH_TIMEOUT       ?= 420
 KEEP_IMAGE_TAGS      ?= 3
+# Matches /home/ubuntu/BlissWork/downloads-backup's existing retention.
+# Override with BACKUP_RETENTION=n on the command line.
+BACKUP_RETENTION     ?= 3
 
 # Keep these sets in sync with docker-compose.prod.yml by hand. The core set
 # intentionally excludes nginx and caddy: nginx depends on web-builder, and
@@ -921,7 +935,14 @@ desktop-dev:
 desktop-build:
 	npm run package -w @taskboard/desktop
 
-# The retired VPS desktop-builder must never be used as a fallback.
+# CI (release.yml) is the normal path: it builds+signs Windows on the
+# dedicated self-hosted runner and Linux/macOS on GitHub-hosted runners, with
+# no VPS secrets anywhere in that build. desktop-release-local below is the
+# documented fallback for when that path is unavailable (no runner
+# registered, GitHub outage, secrets rotated) — it runs entirely on whatever
+# host invokes `make`, using scripts/publish-desktop.sh exactly as that
+# script's own header describes. It never builds/signs macOS (Apple requires
+# that step run on macOS itself) and never touches CI secrets.
 desktop-release:
 	@set -Eeuo pipefail
 	if ! command -v gh >/dev/null 2>&1; then
@@ -955,6 +976,50 @@ desktop-release:
 		echo "✗ build_only must be exactly 'true' or 'false'." >&2
 		exit 2
 	fi
+
+# Builds Linux (AppImage+deb) and Windows (nsis, via Wine — unsigned: signing
+# needs the SSL.com eSigner credentials that only ever live in CI) on
+# whichever machine runs `make`, then publishes to the live downloads dir
+# with scripts/publish-desktop.sh. macOS is skipped: Apple requires a .dmg be
+# produced and signed on macOS, and leaving its feed untouched leaves mac
+# users exactly where they are instead of pointing them at something that
+# doesn't exist.
+# Runs inside the EXACT image digest that produced every known-good release
+# through 0.3.24 (Node 24.15.0 / npm 11.12.1 / Wine 11.0) — pinned by digest,
+# not the floating `:wine` tag, so this cannot silently drift again. Host-
+# level Wine/Node are no longer involved at all, which is what makes this
+# portable across a VPS→VM migration: `scripts/setup-desktop-build-env.sh`
+# pulls the same image on any new host, and this target behaves identically
+# everywhere. See scripts/desktop-build-in-container.sh for the build body.
+DESKTOP_BUILD_IMAGE := electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64
+desktop-release-local:
+	@set -Eeuo pipefail
+	if ! $(SUDO) docker image inspect $(DESKTOP_BUILD_IMAGE) >/dev/null 2>&1; then
+		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2
+		exit 1
+	fi
+	export BACKUP_RETENTION="$(BACKUP_RETENTION)"
+	: "$${BACKUP_RETENTION:?set BACKUP_RETENTION to the number of publish backups to retain}"
+	printf '\nThis builds and PUBLISHES production desktop artifacts from the working tree, inside the pinned desktop-build image.\nType RELEASE to continue: '
+	read -r confirmation
+	if [ "$$confirmation" != "RELEASE" ]; then
+		echo "Aborted — nothing was built or published."; exit 1
+	fi
+	DOWNLOADS_DIR="$${DEST:-/home/ubuntu/BlissWork/downloads}"
+	BACKUP_DIR_HOST="$${BACKUP:-/home/ubuntu/BlissWork/downloads-backup}"
+	$(SUDO) docker run --rm --init \
+		-v "$(CURDIR):/workspace" \
+		-v desktop_node_modules:/workspace/node_modules \
+		-v desktop_electron_cache:/root/.cache/electron \
+		-v desktop_builder_cache:/root/.cache/electron-builder \
+		-v "$$DOWNLOADS_DIR:/downloads" \
+		-v "$$BACKUP_DIR_HOST:/downloads-backup" \
+		-e BACKUP_RETENTION="$$BACKUP_RETENTION" \
+		-e DESKTOP_VERSION="$${DESKTOP_VERSION:-}" \
+		-e TB_GOOGLE_API_KEY="$${TB_GOOGLE_API_KEY:-}" \
+		-w /workspace \
+		$(DESKTOP_BUILD_IMAGE) \
+		bash scripts/desktop-build-in-container.sh
 
 # ── Utilities (exec/clean are service-aware; env=prod switches stack) ────────
 exec:
