@@ -10,10 +10,19 @@
  * modified app.asar refuse to load instead of silently running.
  */
 const { flipFuses, FuseVersion, FuseV1Options } = require("@electron/fuses");
+const { LinuxPackager } = require("app-builder-lib");
 
 exports.default = async function afterPack(context) {
   const { electronPlatformName, appOutDir } = context;
-  const execName = context.packager.executableName;
+  // electron-builder only puts `executableName` on LinuxPackager instances;
+  // Windows/macOS packagers expose the same name via appInfo.productFilename
+  // instead (mirrors app-builder-lib's own platformPackager.js). Reading
+  // .executableName unconditionally silently resolved to `undefined` on
+  // win32, producing a request to flip fuses on a file named "undefined.exe"
+  // that was never packaged.
+  const execName = context.packager instanceof LinuxPackager
+    ? context.packager.executableName
+    : context.packager.appInfo.productFilename;
   const ext = electronPlatformName === "win32" ? ".exe" : "";
   const executablePath =
     electronPlatformName === "darwin"
