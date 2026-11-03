@@ -1,6 +1,7 @@
 import type { BrowserWindow } from "electron";
 import { createMainWindow } from "./windows";
 import { checkOnWindowFocus } from "./updater";
+import { logRendererLoadFailures } from "./renderer-load-log";
 import type { ChatStickyManager } from "./chat-sticky-manager";
 
 export interface MainWindowLifecycleDeps {
@@ -42,6 +43,8 @@ function wireMainWindow(win: BrowserWindow): void {
       win.hide();
     }
   });
+
+  logRendererLoadFailures(win.webContents);
 
   win.webContents.on("render-process-gone", (_e, details) => {
     if (details.reason !== "clean-exit") recoverMainWindow(win);
