@@ -1,4 +1,4 @@
-import type { BrowserWindow } from "electron";
+import { app, type BrowserWindow } from "electron";
 import { createMainWindow } from "./windows";
 import { checkOnWindowFocus } from "./updater";
 import { logRendererLoadFailures } from "./renderer-load-log";
@@ -18,6 +18,18 @@ let rendererRecoveries: number[] = [];
 
 let mainWindow: BrowserWindow | null = null;
 let deps: MainWindowLifecycleDeps | null = null;
+
+// macOS-only: with no visible window the app is tray-only, and a dock icon
+// (plus Cmd+Tab entry) for a window that isn't there is confusing — hide it
+// while tray-only, and restore it the moment a window becomes visible again.
+// Windows/Linux have no dock, so `app.dock` is undefined there; electron
+// types it as optional for that reason.
+function hideDockIfDarwin(): void {
+  if (process.platform === "darwin") app.dock?.hide();
+}
+function showDockIfDarwin(): void {
+  if (process.platform === "darwin") app.dock?.show();
+}
 
 /** Must be called once, before createAndWireMainWindow/focusMain are used. */
 export function initMainWindowLifecycle(d: MainWindowLifecycleDeps): void {
@@ -41,8 +53,11 @@ function wireMainWindow(win: BrowserWindow): void {
     if (!deps!.isQuitting()) {
       e.preventDefault();
       win.hide();
+      hideDockIfDarwin();
     }
   });
+
+  win.on("show", showDockIfDarwin);
 
   logRendererLoadFailures(win.webContents);
 
@@ -69,6 +84,7 @@ function wireMainWindow(win: BrowserWindow): void {
 export function createAndWireMainWindow(startHidden = false): BrowserWindow {
   mainWindow = createMainWindow(startHidden);
   wireMainWindow(mainWindow);
+  if (startHidden) hideDockIfDarwin();
   return mainWindow;
 }
 

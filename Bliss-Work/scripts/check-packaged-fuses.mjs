@@ -19,7 +19,18 @@ const FUSES = [
   "GrantFileProtocolExtraPrivileges",
 ];
 // 0x31 = enabled, 0x30 = disabled
-const REQUIRED = { RunAsNode: 0x30, GrantFileProtocolExtraPrivileges: 0x31 };
+// Mirrors apps/desktop/build/fuses.cjs exactly — a deliberate fuse change must
+// be made in BOTH places, so the release gate cannot drift from the config.
+const REQUIRED = {
+  RunAsNode: 0x30,
+  EnableCookieEncryption: 0x31,
+  EnableNodeOptionsEnvironmentVariable: 0x30,
+  EnableNodeCliInspectArguments: 0x30,
+  EnableEmbeddedAsarIntegrityValidation: 0x31,
+  OnlyLoadAppFromAsar: 0x31,
+  LoadBrowserProcessSpecificV8Snapshot: 0x30,
+  GrantFileProtocolExtraPrivileges: 0x31,
+};
 
 const dir = process.argv[2];
 if (!dir) {

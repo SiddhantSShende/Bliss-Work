@@ -12,6 +12,9 @@
 #            shows a SmartScreen warning.
 #   macOS  → NOT possible here. Apple requires a .dmg to be produced and
 #            signed on macOS. Its feed is left untouched.
+#
+# DESKTOP_PUBLISH=0 (make desktop-build-local) runs the identical build and
+# every validation but stops before publishing; nothing in $DOWNLOADS changes.
 set -Eeuo pipefail
 
 DOWNLOADS="${DOWNLOADS:-/downloads}"
@@ -54,6 +57,12 @@ cleanup() {
   cp "$PKG_SNAPSHOT" "$PKG"
   cp "$LOCK_SNAPSHOT" "$LOCK"
   rm -f "$PKG_SNAPSHOT" "$LOCK_SNAPSHOT"
+  # This container runs as root; hand what it wrote into the bind-mounted repo
+  # back to the invoking user, or later host-side npm/builds hit root-owned trees.
+  if [ -n "${HOST_UID:-}" ]; then
+    chown -R "$HOST_UID:${HOST_GID:-$HOST_UID}" apps/desktop/release apps/desktop/out \
+      apps/*/node_modules packages/*/node_modules services/*/node_modules 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT INT TERM
 
@@ -62,8 +71,25 @@ node scripts/set-desktop-version.mjs "$VER"
 npm run build -w @taskboard/desktop
 ( cd apps/desktop && npx --no-install electron-builder --linux --win --publish never )
 
+# The Windows exe is the artifact the fuse regression hit, and the fuse check
+# below passes on whichever platforms it finds — so a missing Windows build
+# must fail here rather than let a Linux-only result read as green.
+[ -f apps/desktop/release/win-unpacked/BlissWork.exe ] || {
+  echo "✗ apps/desktop/release/win-unpacked/BlissWork.exe missing — Windows build did not complete" >&2
+  exit 1
+}
+
 node scripts/check-release-artifacts.mjs apps/desktop/release
 node scripts/check-packaged-fuses.mjs apps/desktop/release
+node scripts/check-packaged-renderer.mjs apps/desktop/release
+
+echo "▶ installer sha256:"
+( cd apps/desktop/release && sha256sum BlissWork-windows-x64.exe BlissWork-linux-x64.AppImage BlissWork-linux-x64.deb )
+
+if [ "${DESKTOP_PUBLISH:-1}" = "0" ]; then
+  echo "▶ desktop $VER built and validated; NOT published (DESKTOP_PUBLISH=0). Output: apps/desktop/release"
+  exit 0
+fi
 
 DEST="$DOWNLOADS" BACKUP="$BACKUP_DIR" bash scripts/publish-desktop.sh apps/desktop/release
 

@@ -344,6 +344,11 @@ publish/backup directories, e.g. to build into a scratch feed without touching
 the live downloads. Before publishing, `scripts/check-packaged-fuses.mjs` fails
 the build if the packaged executable has the wrong Electron fuses.
 
+The full manual runbook — pre-release checks, `make desktop-build-local` (build and
+validate without publishing), `make desktop-verify-published`, rollback, the 0.3.26
+black-screen post-mortem and the known-good 0.3.27 baseline — is in
+[`DESKTOP_RELEASE.md`](DESKTOP_RELEASE.md).
+
 That directory is owned by the release pipeline and nothing else. It deliberately
 sits **outside** any build output: it used to be `Bliss-Website/dist/downloads`,
 and because `dist/` is Vite output that `npm run build` empties, every rebuild of
@@ -463,6 +468,25 @@ updates and electron-updater cannot self-install an MSIX. The manually triggered
 package artifact only; it does not submit or publish it. Upload the artifact to
 Partner Center for certification. **Store users may lag direct-download users**
 by however long review takes.
+
+## Dependency patches (`patches/`)
+
+`patch-package` applies the files in `patches/` on `npm install`/`npm ci` through the
+root `postinstall` hook. Builds that install with `--ignore-scripts` (the `web-builder`
+service, `make prod-deploy`'s web build, and `apps/web/Dockerfile`) skip that hook, so
+each of them runs `npx --no-install patch-package` explicitly right after `npm ci`. It
+applies only committed patches, offline, and executes no package code. If you add a new
+install path with `--ignore-scripts`, add the same step or the patches silently won't apply.
+
+| Patch | Why | Retire when |
+|---|---|---|
+| `zod+4.6.7.patch` | Zod 4.5.4–4.6.7 ship two descriptive comments (`regexes.js` `anchor()` doc, `util.js` `NUMBER_FORMAT_RANGES`) containing the literal text `@__PURE__`. Rollup treats any comment containing that token as a PURE annotation, cannot attach it to a call, and prints `INVALID_ANNOTATION` for each (twice per desktop build: main + renderer). The patch rewords those four comments (`.js` + `.cjs`) to "PURE-annotated"; the real `/*@__PURE__*/` annotations are untouched and bundles are byte-identical before/after. | A Zod release stops using the literal token in prose, then delete the patch. |
+| `eslint-plugin-react+7.37.5.patch` | `minimatch` named-export change (lint only). | eslint-plugin-react is upgraded past it. |
+
+When Zod is bumped, patch-package warns that the patch was made for 4.6.7. If upstream
+already fixed it the patch may fail to apply (harmless outside CI: the build just warns
+again); delete it. If not, regenerate it: copy the new `zod` to a scratch project, make the
+same four one-word edits, run `npx patch-package zod`, and rename the file to the new version.
 
 ## Repository secrets
 

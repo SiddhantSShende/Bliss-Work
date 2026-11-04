@@ -175,8 +175,13 @@ services:
     # LightningCSS's Alpine binary as an optional dependency for the same reason.
     # Skipping scripts avoids the unrelated desktop installer and arbitrary
     # install-time code.
+    # `patch-package` then applies the committed patches/ by hand, because the
+    # `postinstall` hook that normally does it is one of the skipped scripts.
+    # It runs no package code and needs no network. Without it the zod
+    # `@__PURE__` prose-comment patch is skipped and Rollup prints two
+    # INVALID_ANNOTATION warnings (the bundle is identical either way).
     command: >-
-      sh -lc "npm ci --ignore-scripts && npm run build -w @taskboard/web && rm -rf /dist/* && cp -a apps/web/dist/. /dist/"
+      sh -lc "npm ci --ignore-scripts && npx --no-install patch-package && npm run build -w @taskboard/web && rm -rf /dist/* && cp -a apps/web/dist/. /dist/"
 
   nginx:
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10

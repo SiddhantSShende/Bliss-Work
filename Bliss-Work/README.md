@@ -86,17 +86,17 @@ blocked by one being red.
 # Web app + services. Rebuilds the browser bundle and rolls the services.
 make prod-deploy
 
-# Desktop app: Linux (AppImage + deb) AND Windows (.exe, built under Wine).
-# Publishes straight into the live /downloads feed that electron-updater polls.
-sudo docker compose -f docker-compose.prod.yml --profile desktop up desktop-builder
-
-# Both in one go
-sudo docker compose -f docker-compose.prod.yml --profile desktop up -d --build
+# Desktop app: Linux (AppImage + deb) AND Windows (.exe, built under Wine) inside a
+# pinned builder image. Manual release from this VPS — full runbook, rollback and the
+# 0.3.27 baseline are in docs/DESKTOP_RELEASE.md.
+make desktop-build-local        # build + run every release check, NO publish
+make desktop-release-local      # build + check + PUBLISH to the live /downloads feed (type RELEASE)
+make desktop-verify-published   # read-only check of what the public feed serves
 ```
 
-The desktop build sits behind the `desktop` profile so a routine deploy — which
-runs `compose up -d` — doesn't pay ~10 minutes for an Electron build it didn't
-ask for.
+The compose `desktop-builder` profile has been retired. Do not use it: it bypasses the
+pinned image and the packaged-binary release checks. A routine `make prod-deploy` never
+builds the desktop app.
 
 The version is derived from the **published feed**, not `package.json`, and the
 patch is bumped automatically (`scripts/next-desktop-version.mjs`). electron-updater

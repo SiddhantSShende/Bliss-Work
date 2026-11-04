@@ -54,6 +54,8 @@ COPY apps/desktop/package.json       apps/desktop/
 # must be present or `npm ci` cannot resolve the tree — even though the web
 # bundle never imports a line of it.
 COPY services/graph-gw/package.json  services/graph-gw/
+# patches/ is applied by patch-package below (see "Why --ignore-scripts").
+COPY patches/                        patches/
 
 # ── Why --ignore-scripts ────────────────────────────────────────────────────
 # `npm ci` at the root installs every workspace, and apps/desktop depends on
@@ -66,8 +68,13 @@ COPY services/graph-gw/package.json  services/graph-gw/
 # as a postinstall download, so npm places them without running anything. Not
 # executing arbitrary install-time code in a build that produces a public bundle
 # is worth having on its own.
+#
+# That also skips the root `postinstall` (patch-package), so it is run explicitly
+# right after. It applies only the committed patches/, offline, and executes no
+# package code. patch-package exits 0 outside CI even if a patch fails to apply,
+# so a stale patch degrades to an unpatched (identical-output) build.
 RUN --mount=type=cache,target=/root/.npm,sharing=locked \
-    npm ci --ignore-scripts
+    npm ci --ignore-scripts && npx --no-install patch-package
 
 # Sources last: these change on nearly every commit, so nothing above should
 # depend on them.

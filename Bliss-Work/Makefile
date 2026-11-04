@@ -91,7 +91,7 @@ endef
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
-	desktop-release-local \
+	desktop-release-local desktop-build-local desktop-check desktop-verify-published \
 	exec clean prune
 
 help:
@@ -157,7 +157,18 @@ help:
 	@echo "                          working tree, PUBLISH it, and recreate nginx so"
 	@echo "                          it's actually served"
 	@echo "  make desktop-dev      - run the desktop app against the dev stack"
-	@echo "  make desktop-build    - package installers locally (electron-builder)"
+	@echo "  make desktop-build    - package installers with HOST tooling (NOT the release"
+	@echo "                          environment — never use its output for a release;"
+	@echo "                          use desktop-build-local)"
+	@echo "  make desktop-build-local - build Linux+Windows in the pinned image and run EVERY"
+	@echo "                          release check (artifacts, all 8 fuses, packaged renderer),"
+	@echo "                          WITHOUT publishing. No prompt; downloads mounted read-only."
+	@echo "                          Output: apps/desktop/release. DESKTOP_VERSION=x.y.z optional."
+	@echo "  make desktop-check    - read-only: re-run the release checks (artifacts, all 8"
+	@echo "                          fuses, packaged renderer) on the existing apps/desktop/release"
+	@echo "  make desktop-verify-published - read-only: confirm the PUBLIC feed serves an"
+	@echo "                          intact release (version, sha512, sha256, bytes == disk)."
+	@echo "                          DESKTOP_VERSION=x.y.z sets the expected version."
 	@echo "  make desktop-release  - check gh/auth/workflow, then dispatch release.yml;"
 	@echo "                          type RELEASE to confirm a normal publishing release"
 	@echo "                          build_only=true runs validation without signing/publishing"
@@ -503,7 +514,7 @@ deploy_web_build() {
 	fi
 	log "Building web bundle before changing production services"
 	compose run --rm --no-deps web-builder sh -lc \
-		"npm ci --ignore-scripts && npm run build -w @taskboard/web"
+		"npm ci --ignore-scripts && npx --no-install patch-package && npm run build -w @taskboard/web"
 }
 
 deploy_web_publish() {
@@ -1017,9 +1028,48 @@ desktop-release-local:
 		-e BACKUP_RETENTION="$$BACKUP_RETENTION" \
 		-e DESKTOP_VERSION="$${DESKTOP_VERSION:-}" \
 		-e TB_GOOGLE_API_KEY="$${TB_GOOGLE_API_KEY:-}" \
+		-e HOST_UID="$$(id -u)" -e HOST_GID="$$(id -g)" \
 		-w /workspace \
 		$(DESKTOP_BUILD_IMAGE) \
 		bash scripts/desktop-build-in-container.sh
+
+# Same container, same build, same checks as desktop-release-local — it stops
+# before publishing. /downloads is mounted READ-ONLY (only used to derive the
+# next version) and the backup dir is not mounted, so this target cannot change
+# the live feed even if DESKTOP_PUBLISH were ignored.
+desktop-build-local:
+	@set -Eeuo pipefail
+	if ! $(SUDO) docker image inspect $(DESKTOP_BUILD_IMAGE) >/dev/null 2>&1; then
+		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2
+		exit 1
+	fi
+	DOWNLOADS_DIR="$${DEST:-/home/ubuntu/BlissWork/downloads}"
+	$(SUDO) docker run --rm --init \
+		-v "$(CURDIR):/workspace" \
+		-v desktop_node_modules:/workspace/node_modules \
+		-v desktop_electron_cache:/root/.cache/electron \
+		-v desktop_builder_cache:/root/.cache/electron-builder \
+		-v "$$DOWNLOADS_DIR:/downloads:ro" \
+		-e BACKUP_RETENTION="$(BACKUP_RETENTION)" \
+		-e DESKTOP_PUBLISH=0 \
+		-e DESKTOP_VERSION="$${DESKTOP_VERSION:-}" \
+		-e TB_GOOGLE_API_KEY="$${TB_GOOGLE_API_KEY:-}" \
+		-e HOST_UID="$$(id -u)" -e HOST_GID="$$(id -g)" \
+		-w /workspace \
+		$(DESKTOP_BUILD_IMAGE) \
+		bash scripts/desktop-build-in-container.sh
+
+# Read-only: the same three release gates the build runs, re-run against the
+# existing apps/desktop/release output with host node. Changes nothing.
+desktop-check:
+	@set -Eeuo pipefail
+	node scripts/check-release-artifacts.mjs apps/desktop/release
+	node scripts/check-packaged-fuses.mjs apps/desktop/release
+	node scripts/check-packaged-renderer.mjs apps/desktop/release
+
+# Read-only: fetches the PUBLIC feed and checks it. Safe to run any time.
+desktop-verify-published:
+	@bash scripts/verify-published-desktop.sh
 
 # ── Utilities (exec/clean are service-aware; env=prod switches stack) ────────
 exec:
