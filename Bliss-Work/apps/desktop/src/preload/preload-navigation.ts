@@ -15,6 +15,13 @@ export const onMeetingDeepLink = (cb: (token: string) => void) => {
   return () => ipcRenderer.removeListener("deeplink:meeting", handler);
 };
 
+/** Emitted when the user picks "Preferences…" (Cmd+,) from the macOS app menu. */
+export const onOpenSettings = (cb: () => void) => {
+  const handler = () => cb();
+  ipcRenderer.on("menu:open-settings", handler);
+  return () => ipcRenderer.removeListener("menu:open-settings", handler);
+};
+
 /** Emitted when the user clicks an OS notification: which notification, and the
  *  in-app route it leads to (null when it leads nowhere). Same channel name as
  *  main/notification-open.ts's OPEN_ROUTE_CHANNEL (preload cannot import from

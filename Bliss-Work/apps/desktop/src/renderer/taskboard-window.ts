@@ -22,6 +22,8 @@ declare global {
       onMeetingDeepLink: (cb: (token: string) => void) => () => void;
       onNotificationClick: (cb: (click: { notificationId: string; path: string | null }) => void) => () => void;
       onTaskChatOpen: (cb: (open: { taskId: string }) => void) => () => void;
+      /** macOS-only: fires when the user picks "Preferences…" (Cmd+,) from the app menu. */
+      onOpenSettings: (cb: () => void) => () => void;
       showMeetingInvitePopup: (
         callId: string,
         title: string,

@@ -7,7 +7,11 @@ import { mainT } from "./i18n";
  * (press Alt to reveal) but its accelerators — copy/paste, reload, devtools,
  * zoom, quit — always work, which a "proper" desktop app is expected to honor.
  */
-export function buildAppMenu(opts: { onShow: () => void; onQuit: () => void }): Menu {
+export function buildAppMenu(opts: {
+  onShow: () => void;
+  onQuit: () => void;
+  onPreferences: () => void;
+}): Menu {
   const isMac = process.platform === "darwin";
 
   const about = () => {
@@ -26,8 +30,29 @@ export function buildAppMenu(opts: { onShow: () => void; onQuit: () => void }): 
   };
 
   const template: MenuItemConstructorOptions[] = [
+    // `role: "appMenu"` auto-fills About/Services/Hide/Quit but has no slot for
+    // Preferences, so the mac app menu is spelled out by hand here — the
+    // standard macOS pattern (see Electron's own menu docs) — to insert
+    // Cmd+, between About and Services where every native mac app puts it.
     ...(isMac
-      ? [{ role: "appMenu" as const }]
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" as const },
+              { type: "separator" as const },
+              { label: mainT("menu.preferences"), accelerator: "Cmd+,", click: opts.onPreferences },
+              { type: "separator" as const },
+              { role: "services" as const },
+              { type: "separator" as const },
+              { role: "hide" as const },
+              { role: "hideOthers" as const },
+              { role: "unhide" as const },
+              { type: "separator" as const },
+              { role: "quit" as const },
+            ],
+          },
+        ]
       : []),
     {
       label: mainT("menu.file"),

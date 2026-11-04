@@ -54,7 +54,17 @@ export function bootstrapApp(deps: BootstrapDeps): void {
   // Language first: the menu and tray below are built from it. The renderer
   // re-asserts the real choice over IPC once it has run (see "locale:set").
   initMainLocale(localePref.readStoredLocale(), app.getLocale());
-  const installMenu = () => Menu.setApplicationMenu(buildAppMenu({ onShow: focusMain, onQuit: deps.quitApp }));
+  const installMenu = () =>
+    Menu.setApplicationMenu(
+      buildAppMenu({
+        onShow: focusMain,
+        onQuit: deps.quitApp,
+        onPreferences: () => {
+          focusMain();
+          deps.sendToMain("menu:open-settings");
+        },
+      }),
+    );
   installMenu();
   onMainLocaleChange(() => {
     installMenu();

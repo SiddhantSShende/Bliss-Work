@@ -60,6 +60,11 @@ export function trayIcon(): NativeImage {
     height: 32,
     buffer: img.resize({ width: 32, height: 32, quality: "best" }).toPNG(),
   });
+  // On macOS the menu bar expects a monochrome "template" image: marking it as
+  // one tells the OS to recolor it for light/dark menu bars and apply the
+  // native click/highlight tint, instead of showing our full-color mark
+  // unchanged (which looks visibly non-native next to every other menu-bar icon).
+  if (process.platform === "darwin") base.setTemplateImage(true);
   trayCached = base;
   return trayCached;
 }

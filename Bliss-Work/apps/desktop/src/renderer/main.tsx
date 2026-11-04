@@ -117,6 +117,11 @@ bridge.onMeetingDeepLink((token) => {
   location.hash = `#/join?t=${encodeURIComponent(token)}`;
 });
 
+// macOS "Preferences…" (Cmd+,) → the same in-app settings route the sidebar uses.
+bridge.onOpenSettings(() => {
+  location.hash = "#/app/settings";
+});
+
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App config={config} />

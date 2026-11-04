@@ -91,6 +91,7 @@ endef
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
+	desktop-release-macos desktop-release-macos-smoketest \
 	desktop-release-local desktop-build-local desktop-check desktop-verify-published \
 	exec clean prune
 
@@ -181,6 +182,12 @@ help:
 	@echo "                          scripts/setup-desktop-build-env.sh once per host first."
 	@echo "                          BACKUP_RETENTION=n (default 3) sets backups kept;"
 	@echo "                          DESKTOP_VERSION=x.y.z overrides the auto patch bump;"
+	@echo "  make desktop-release-macos - build UNSIGNED macOS .app + .zip (x64+arm64) from"
+	@echo "                          this Linux host, same pinned build image. Dev/smoke-test"
+	@echo "                          only, never production (no DMG, no signing, no"
+	@echo "                          notarization). Output: release-macos-linux-build/."
+	@echo "                          See docs/macos/MACOS_LINUX_APP_PACKAGING.md."
+	@echo "  make desktop-release-macos-smoketest - same as above, smoke-test-labeled artifacts"
 	@echo "                          DEST/BACKUP override the publish dirs."
 	@echo ""
 	@echo "Utilities:"
@@ -1070,6 +1077,31 @@ desktop-check:
 # Read-only: fetches the PUBLIC feed and checks it. Safe to run any time.
 desktop-verify-published:
 	@bash scripts/verify-published-desktop.sh
+
+# UNSIGNED macOS .app + .zip packaging, built FROM this Linux host inside the
+# same pinned desktop-build image as desktop-build-local, for dev/smoke-test/
+# inspection only — never production. No DMG, no signing, no notarization.
+# Never added to desktop-release/desktop-release-local: those remain
+# Windows+Linux only, byte-for-byte unchanged. Output goes to
+# release-macos-linux-build/ at the repo root, never apps/desktop/release.
+# See docs/macos/MACOS_LINUX_APP_PACKAGING.md.
+desktop-release-macos:
+	@set -Eeuo pipefail
+	if ! $(SUDO) docker image inspect electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64 >/dev/null 2>&1; then \
+		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2; \
+		exit 1; \
+	fi
+	bash scripts/desktop-build-macos-linux.sh release
+
+# Same as desktop-release-macos but labels output artifacts as smoke-test
+# builds (filename suffix only) — same unsigned, non-production process.
+desktop-release-macos-smoketest:
+	@set -Eeuo pipefail
+	if ! $(SUDO) docker image inspect electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64 >/dev/null 2>&1; then \
+		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2; \
+		exit 1; \
+	fi
+	bash scripts/desktop-build-macos-linux.sh smoketest
 
 # ── Utilities (exec/clean are service-aware; env=prod switches stack) ────────
 exec:

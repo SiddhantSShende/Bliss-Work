@@ -13,7 +13,13 @@ import {
 } from "./preload-meeting";
 import { setToken, getRefreshToken, setRefreshToken, onTokenRequest } from "./preload-auth";
 import { onWsEvent, onWsStatus, rtc } from "./preload-realtime";
-import { onInviteDeepLink, onMeetingDeepLink, onNotificationClick, onTaskChatOpen } from "./preload-navigation";
+import {
+  onInviteDeepLink,
+  onMeetingDeepLink,
+  onNotificationClick,
+  onTaskChatOpen,
+  onOpenSettings,
+} from "./preload-navigation";
 import { windowControlsSide, setTitleBarTheme, syncTitleBarZoom } from "./preload-window-chrome";
 import { openExternal, openAttachment } from "./preload-shell";
 import {
@@ -65,6 +71,7 @@ const api = {
   onMeetingDeepLink,
   onNotificationClick,
   onTaskChatOpen,
+  onOpenSettings,
 
   windowControlsSide,
   setTitleBarTheme,
