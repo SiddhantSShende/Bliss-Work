@@ -19,6 +19,7 @@ from ..audit_forward import AuditForwardError, file_audit_event, forward_file_ev
 from ..auth import Principal, require_principal
 from ..db import session, set_org_context
 from ..ingest import SECURITY_MIRROR_ACTIONS, ActivityRow, clamp_occurred_at, insert_events, security_mirror_of
+from ..intervals import get_settings, legacy_from_counters, legacy_from_event, write_derived
 from ..logging_setup import log
 from ..rate_limit import limiter
 from ..schemas import Beacon, BeaconAck
@@ -75,7 +76,7 @@ async def beacon(
                 log.info("beacon_batch_duplicate_skipped", client_event_id=body.clientEventId)
                 active_ms, idle_ms = 0, 0
 
-        session_id = await sess.open_or_touch(
+        touched = await sess.open_or_touch_detail(
             db,
             session_id=body.sessionId,
             org_id=principal.org_id,
@@ -86,7 +87,9 @@ async def beacon(
             idle_ms=idle_ms,
             user_agent=ua,
             ip=ip,
+            device_id=body.deviceId,
         )
+        session_id = touched.session_id
 
         # The file security actions are derived below, never accepted: see
         # ingest.security_mirror_of. A client naming one is dropped, not trusted.
@@ -119,6 +122,32 @@ async def beacon(
         # ours and must not make a 1-event batch report 2.
         offered_ids = {id(r) for r in rows}
         accepted = sum(1 for i in inserted if id(i.row) in offered_ids)
+
+        # The same beacon, restated as intervals so it can be reconciled with the
+        # cursor engine's. Built from what the server CREDITED (touched), never
+        # from what the client claimed, and only from events that actually landed
+        # (a retried batch derives nothing twice). Skipped when the org has
+        # interval tracking off, so switching it off really does stop it.
+        if (await get_settings(db, principal.org_id)).enabled:
+            batch_key = body.clientEventId or f"{session_id}@{int(now.timestamp() * 1000)}"
+            derived = legacy_from_counters(
+                touched.prev_seen, now, touched.credited_active_ms, touched.credited_idle_ms, batch_key
+            )
+            derived += [
+                d
+                for i in inserted
+                if id(i.row) in offered_ids
+                and (
+                    d := legacy_from_event(
+                        i.row.client_event_id, i.id, i.row.action, i.row.target_kind,
+                        i.row.occurred_at, i.row.duration_ms,
+                    )
+                )
+            ]
+            await write_derived(
+                db, org_id=principal.org_id, user_id=principal.user_id, device_id=body.deviceId,
+                session_id=session_id, platform=None, derived=derived,
+            )
 
         if body.ended:
             # The client said goodbye (pagehide / sign-out). Close precisely

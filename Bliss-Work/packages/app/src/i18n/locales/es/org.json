@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "Solo el propietario de la organización puede eliminar este espacio de trabajo. Pídeselo al propietario si hay que eliminarlo.",
+      "pendingMessage": "Hay una eliminación programada. Solo el propietario de la organización puede cancelarla."
+    },
     "toasts": {
       "scheduledTitle": "Eliminación del espacio de trabajo programada",
       "scheduledDescription": "Se cerró la sesión de todos. Puedes cancelarla hasta la fecha límite.",

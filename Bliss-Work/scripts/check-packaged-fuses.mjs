@@ -37,7 +37,15 @@ if (!dir) {
   console.error("usage: check-packaged-fuses.mjs <release-dir>");
   process.exit(2);
 }
-const exes = [join(dir, "win-unpacked", "BlissWork.exe"), join(dir, "linux-unpacked", "BlissWork")].filter(existsSync);
+// On macOS the fuse wire lives in the Electron Framework binary, not in the
+// launcher executable, and electron-builder names the unpacked dir per arch.
+const MAC_FRAMEWORK = "BlissWork.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework";
+const exes = [
+  join(dir, "win-unpacked", "BlissWork.exe"),
+  join(dir, "linux-unpacked", "BlissWork"),
+  join(dir, "mac", MAC_FRAMEWORK),
+  join(dir, "mac-arm64", MAC_FRAMEWORK),
+].filter(existsSync);
 if (exes.length === 0) {
   console.error(`✗ no unpacked executable found under ${dir}`);
   process.exit(1);

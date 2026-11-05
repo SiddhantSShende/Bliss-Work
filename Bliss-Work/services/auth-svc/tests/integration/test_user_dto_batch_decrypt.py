@@ -6,7 +6,8 @@ peek_version/warm_dek_versions/decrypt_batch_cached batching, then measured
 it: for a 3-item batch the fixed per-call asyncio.to_thread dispatch cost
 dominates and makes it slower, both in isolation and (much more so) under
 concurrent calls contending for the thread pool — see
-docs/PERFORMANCE_PHASE_5_1_REPORT.md. The implementation was reverted to the
+docs/PERFORMANCE_REMEDIATION_STATUS.md (Appendix A, "/auth/me batching
+experiment"). The implementation was reverted to the
 original sequential decrypt() calls; this file exercises the real Cryptor
 (DevKEKProvider) against a real, migrated, RLS-scoped Postgres connection —
 the same fixtures test_mfa.py uses — to pin down user_dto's correctness

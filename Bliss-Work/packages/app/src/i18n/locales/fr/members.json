@@ -72,7 +72,61 @@
       "suspended": "Compte de {{name}} suspendu",
       "removed": "{{name}} a été retiré de l'espace de travail"
     },
-    "selfGuard": "Vous ne pouvez pas modifier votre propre rôle ni votre appartenance. Demandez à un autre administrateur — cette règle empêche le dernier administrateur de verrouiller l'accès de tout le monde, lui compris, à l'espace de travail.",
+    "selfGuard": "Les administrateurs ne peuvent ni modifier ni réduire leurs propres privilèges dans l'organisation. Contactez le propriétaire de l'organisation si un changement de rôle est nécessaire.",
+    "adminGovernance": {
+      "targetIsAdmin": "Seul le propriétaire de l'organisation peut modifier, suspendre ou supprimer un administrateur.",
+      "grantAdmin": "Seul le propriétaire de l'organisation peut attribuer le rôle d'administrateur."
+    },
+    "ownership": {
+      "ownerBadge": "Propriétaire",
+      "ownerProtected": "{{name}} est propriétaire de cette organisation. Son rôle et ses accès ne peuvent changer que s'il transfère la propriété.",
+      "section": {
+        "title": "Propriété de l'organisation",
+        "hint": "Vous êtes propriétaire de cette organisation. Pour vous retirer, transférez la propriété à un autre membre : il n'existe pas d'autre moyen de la retirer.",
+        "transferButton": "Transférer la propriété…"
+      },
+      "dialog": {
+        "title": "Transférer la propriété de l'organisation",
+        "successorLabel": "Nouveau propriétaire",
+        "successorPlaceholder": "Sélectionner un membre",
+        "noEligible": "Aucun autre membre actif ne peut recevoir la propriété. Invitez ou réactivez d'abord quelqu'un.",
+        "option": "{{name}} — actuellement {{role}}",
+        "roleLabel": "Votre rôle après le transfert",
+        "roleHint": "Le nouveau propriétaire est toujours administrateur.",
+        "continue": "Continuer",
+        "back": "Retour",
+        "confirmTitle": "Transférer la propriété de l'organisation ?",
+        "confirmIntro": "Vous êtes sur le point de transférer la propriété de cette organisation à <bold>{{name}}</bold>.",
+        "confirmAfter": "Après le transfert :",
+        "confirmNewOwner": "{{name}} deviendra le nouveau propriétaire.",
+        "confirmYourRole": "Votre compte aura le rôle : {{role}}.",
+        "confirmNoPrivileges": "Vous n'aurez plus les privilèges de propriétaire.",
+        "confirmIrreversible": "Cette action ne peut pas être annulée sans l'autorisation du nouveau propriétaire.",
+        "confirmQuestion": "Voulez-vous continuer ?",
+        "submit": "Transférer la propriété",
+        "successorMfaHint": "Le nouveau propriétaire doit avoir activé l'authentification à deux facteurs.",
+        "optionNoMfa": "{{name}} — sans authentification à deux facteurs",
+        "stepUp": {
+          "intro": "Pour confirmer votre identité, saisissez votre mot de passe et un code de votre application d'authentification.",
+          "password": "Mot de passe",
+          "code": "Code de vérification",
+          "backupCode": "Code de secours",
+          "useBackup": "Utiliser un code de secours",
+          "useTotp": "Utiliser un code de l'application d'authentification"
+        }
+      },
+      "toasts": {
+        "transferred": "Propriété transférée à {{name}}",
+        "signInAgain": "Votre rôle a changé : il vous sera bientôt demandé de vous reconnecter."
+      },
+      "errors": {
+        "invalidSuccessor": "Ce membre ne peut pas prendre la propriété pour le moment. Choisissez quelqu'un d'autre.",
+        "notOwner": "Seul le propriétaire de l'organisation peut transférer la propriété.",
+        "successorMfa": "Ce membre n'a pas encore activé l'authentification à deux facteurs. Demandez-lui de l'activer ou choisissez quelqu'un d'autre.",
+        "ownerMfa": "Activez l'authentification à deux facteurs sur votre propre compte avant de transférer la propriété.",
+        "stepUpFailed": "Votre mot de passe ou votre code n'a pas été accepté. Vérifiez-les et réessayez."
+      }
+    },
     "sections": {
       "role": {
         "title": "Rôle",

@@ -56,6 +56,7 @@ from crypto import cryptor
 from ..db import engine
 from ..events.outbox import TOPIC_AUTH, build_event, enqueue_event
 from ..logging_config import log
+from ..org_delete_notices import warn_expiring
 from .. import service
 
 
@@ -76,7 +77,7 @@ PURGE_STATEMENTS: tuple[str, ...] = (
     "DELETE FROM mfa_backup_codes WHERE user_id IN (SELECT id FROM users WHERE org_id = :org)",
     "DELETE FROM user_roles WHERE org_id = :org",
     "DELETE FROM invites WHERE org_id = :org",
-    "DELETE FROM audit_log WHERE org_id = :org",
+    "SELECT audit_purge_org(CAST(:org AS uuid))",  # the only audit_log delete path (0031)
     # Last of the user-referencing deletes: everything above reaches its rows
     # THROUGH users, so removing them first would orphan those rows permanently.
     "DELETE FROM users WHERE org_id = :org",
@@ -148,6 +149,21 @@ async def purge_one(conn, org_id: str, slug: str | None, requested_by: str | Non
         {"org": org_id},
     )
 
+    # Mark deleted BEFORE destroying anything, not after. Migration 0027's owner
+    # and audit-log guards refuse to touch a live org's owner, roles, user rows or
+    # audit entries; `deleted_at` is the state that lifts them, and the database
+    # itself only lets it be set once the requested deletion's grace period has
+    # elapsed (orgs_deleted_guard). The row stays as a stub carrying deleted_at so
+    # a stale JWT resolves to "this workspace is gone" rather than to nothing,
+    # which is the difference between a clear error and a 500.
+    await conn.execute(
+        text(
+            "UPDATE orgs SET deleted_at = now(), name = '(deleted)', "
+            "delete_requested_by = NULL WHERE id = :org"
+        ),
+        {"org": org_id},
+    )
+
     # Crypto-shred. Everything encrypted for this org is now unrecoverable,
     # everywhere, regardless of what the rest of this transaction does.
     await conn.execute(text("DELETE FROM org_keys WHERE org_id = :org"), {"org": org_id})
@@ -159,16 +175,6 @@ async def purge_one(conn, org_id: str, slug: str | None, requested_by: str | Non
     for stmt in PURGE_STATEMENTS:
         await conn.execute(text(stmt), {"org": org_id})
 
-    # Mark, don't drop. The orgs row becomes a stub carrying deleted_at so a
-    # stale JWT resolves to "this workspace is gone" rather than to nothing,
-    # which is the difference between a clear error and a 500.
-    await conn.execute(
-        text(
-            "UPDATE orgs SET deleted_at = now(), name = '(deleted)', "
-            "delete_requested_by = NULL WHERE id = :org"
-        ),
-        {"org": org_id},
-    )
 
     # Announce last, in the SAME transaction, so the event and the shred commit
     # together — no window where consumers purge an org that then rolls back.
@@ -194,6 +200,14 @@ async def run(dry_run: bool = False) -> int:
     concurrent /org/delete, /org/delete/cancel or /org/mfa request for ANY due
     org blocks until the whole run finishes rather than just its own org.
     """
+    # Tell Owners whose grace period ends soon (once each). Runs first so an
+    # unrelated purge failure below never costs anyone their warning.
+    try:
+        warned = await warn_expiring(dry_run=dry_run)
+        if warned:
+            log.info("org_delete_expiring_warned", orgs=warned, dry_run=dry_run)
+    except Exception:  # noqa: BLE001 - a notice failure must not block erasure that is due
+        log.exception("org_delete_expiring_failed")
     async with engine.begin() as conn:
         await service.set_bypass_rls(conn)
         due = await _due(conn)

@@ -25,10 +25,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	token := extractToken(r)
-	claims, err := s.verifier.Verify(r.Context(), token)
+	claims, err := s.verifier.VerifyFor(r.Context(), token, http.MethodGet)
 	if err != nil {
 		s.log.Warn("ws auth rejected", "err", err)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		http.Error(w, http.StatusText(authzStatus(err)), authzStatus(err))
 		return
 	}
 

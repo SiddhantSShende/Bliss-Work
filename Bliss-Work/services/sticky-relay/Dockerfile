@@ -34,11 +34,13 @@ FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6
 RUN apk add --no-cache wget ca-certificates
 
 # Unprivileged runtime user/group.
-RUN adduser -D -u 10001 app
+# /app is created and owned by `app` here, and each binary is copied with --chown,
+# rather than a trailing `RUN chown -R /app`: that RUN would store a second full copy
+# of every binary in its own layer (82 MB of dead weight in messaging-svc).
+RUN adduser -D -u 10001 app && mkdir -p /app && chown app:app /app
 
 WORKDIR /app
-COPY --from=build /out/sticky-relay /app/sticky-relay
-RUN chown -R app:app /app
+COPY --chown=app:app --from=build /out/sticky-relay /app/sticky-relay
 
 USER app
 

@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "このワークスペースを削除できるのは組織のオーナーのみです。削除が必要な場合はオーナーに依頼してください。",
+      "pendingMessage": "削除が予約されています。キャンセルできるのは組織のオーナーのみです。"
+    },
     "toasts": {
       "scheduledTitle": "ワークスペースの削除を予約しました",
       "scheduledDescription": "全員がログアウトされました。期限まではキャンセルできます。",

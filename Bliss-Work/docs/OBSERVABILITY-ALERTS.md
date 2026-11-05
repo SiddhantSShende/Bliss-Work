@@ -24,6 +24,10 @@ alerts. Three more rule files exist and were undocumented — 25 more alerts
 `infra/observability/prometheus.yml` and firing in production. Nothing below
 is new; this is a doc-accuracy fix.
 
+**Activation status (checked read-only on the production host, 2026-11-05; Phase 8).** The rule files in the repository now define **79 alert rules** (72 at the start of Phase 7, 75 when Phase 8 began because other sessions added rules, plus 4 added in Phase 8: `RedisRejectingConnections`, `RedisUnreachable`, `AlertmanagerDown`, `AlertmanagerNotificationsFailing`). Production Prometheus last loaded its configuration on **2026-09-29** and has **32 alert rules loaded**; the other 47 **do not exist in production until an authorized Prometheus reload** (`web.enable-lifecycle` is off, so the reload is a `SIGHUP`). Ten of the 32 loaded rules differ from the repository text; three differ in meaning (`RedisRejectingWrites`, `OutboxNotDraining`, `ContainerMemoryNearLimit` — all corrected in the repository in Phase 8 and still *defective in production*), the rest only in formatting. Treat every table below as "defined", not "firing", for rules added after 2026-09-29. Details and the reload plan: `PHASE_8_PRODUCTION_ALERTING_REMEDIATION_REPORT.md`; observed state: `operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §5.1. This document covers the 71 alerts in the tracked rule files; the **8 alerts in `authorization.yml`** (`AuthzPublisherStalled`, `AuthzPublishFailing`, `AuthzFailClosed`, `AuthzDegradedFallback`, `OwnerNoticeEmailDeadLettered`, `AuditArchiveNotConfigured`, `AuditArchiveExportStalled`, `AuditArchiveAuthdbGap`) belong to another session's untracked, in-flight work and are **not documented here yet**; that file cites a runbook, `docs/operations/OWNER_GOVERNANCE.md`, that does not exist, and **it is loaded automatically by the `/etc/prometheus/rules/*.yml` glob on the first reload**.
+
+**Phase 9 update (2026-11-05, repository only — nothing applied to production).** The tracked rule files now define **81 rules** (79 + `ContainerMemoryHighNoLimit` and `ContainerTelemetryMissing`, which split the old memory alert into the three questions it conflated). Production is unchanged: still 32 loaded, config time 2026-09-29. Of the 81, **8 are `authorization.yml` (owner decision pending; 7 of the 8 depend on 6 service metric families that do not exist in production) and 4 cannot see Docker containers** (`ContainerCPUThrottled`, `ContainerMemoryNearLimit`, `ContainerMemoryHighNoLimit`, `ContainerOOMKilled`) because production cAdvisor exports none (`PostgresDeadTuplesHigh` is blind for a different reason: the exporter only sees the `postgres` database). Predicted day-one firing set after a full reload: `HostDiskFillingUp` (real), `ConsumerDeadLettersPending` (real, after 1h), `ContainerTelemetryMissing` (real, after 15m) and `AlertmanagerNotificationsFailing` (only while Alertmanager is still the dev sink) — down from 58. Inventory, decisions and the execution plan: `PHASE_9_PRODUCTION_ALERTING_ACTIVATION_REPORT.md`.
+
 ## Running it
 
 The whole stack is opt-in behind the `observability` profile:
@@ -63,14 +67,21 @@ docker compose --profile observability exec prometheus kill -HUP 1
 | `PostgresConnectionsHigh` | pooled connections > 60% of `max_connections` for 5m | warning |
 | `PostgresConnectionsCritical` | > 85% for 2m | critical |
 | `PostgresCacheHitRatioLow` | buffer cache hit ratio < 95% for 15m (working set outgrew `shared_buffers`, or a query is scanning) | warning |
-| `PostgresDeadTuplesHigh` | a table has > 5M dead tuples for 30m (autovacuum losing to write volume) | warning |
+| `PostgresDeadTuplesHigh` | a table has > 5M dead tuples for 30m (autovacuum losing to write volume) |warning — **blind in production today:** postgres-exporter connects only to the `postgres` database, so `pg_stat_user_tables_*` never covers application tables |
+| `DbPoolNearExhaustion` | a Python service's SQLAlchemy pool (`pool_size`+`max_overflow`) is > 90% checked out for 5m — next is `TimeoutError` on every new request | warning |
+| `MessagingDbPoolNearExhaustion` | a messaging-svc pgx pool has > 90% of `MaxConns` acquired for 5m (primary pool is sized 10) | warning |
+| `MessagingDbPoolAcquireFailuresSustained` | messaging-svc callers were cancelled while waiting for a pool connection, on every 5m window for 5m — requests are failing, not just queueing | critical |
 | `RedisMemoryHigh` | Redis used memory > 75% of `maxmemory` for 10m | warning |
 | `RedisMemoryCritical` | > 90% for 2m (writes about to start failing — `noeviction`) | critical |
-| `RedisRejectingWrites` | Redis is actively rejecting connections | critical |
-| `KafkaConsumerLagHigh` | a consumer group is > 10,000 messages behind for 10m | warning |
-| `KafkaConsumerLagGrowing` | a consumer group's lag grew > 50,000 in 30m for 5m (not recovering on its own) | critical |
-| `ContainerCPUThrottled` | a container is CFS-throttled on > 25% of periods for 10m (latency without high utilization) | warning |
-| `ContainerMemoryNearLimit` | a container is within 10% of its memory limit for 5m | critical |
+| `RedisRejectingWrites` | Redis refused a write because `maxmemory` was reached under `noeviction`: `sum by (instance) (increase(redis_errors_total{err="OOM"}[5m])) > 0` for 1m. **Corrected in the repository in Phase 8** (the old expression watched `redis_rejected_connections_total`, which only counts `maxclients` refusals, so it could never fire for a full Redis); verified in an isolated Redis + exporter + Prometheus. **Production still has the old expression loaded until the reload.** `increase()` misses the *first* OOM of a series born at a non-zero value; sustained OOM (which a full Redis produces) is caught. Unit-tested in `infra/observability/tests/rules/alert_rules.test.yml` | critical |
+| `RedisRejectingConnections` | Redis refused new connections at `maxclients` (`rate(redis_rejected_connections_total[5m]) > 0`) — the expression the old `RedisRejectingWrites` carried, kept under an honest name. Added in Phase 8 | critical |
+| `RedisUnreachable` | the exporter cannot reach Redis (`redis_up == 0`) or the `redis` scrape target is down, for 2m. Added in Phase 8 | critical |
+| `KafkaConsumerLagHigh` | a consumer group is > 10,000 messages behind for 10m. Phase 9: `auth-routing-*` is excluded — that is the cross-region routing consumer, which auth-svc starts only when `SITE_ENDPOINT_MAP` is set, so on this single-site deployment it has zero members while the capacity reporter adds ~2.9k events/day (17,436 behind on 2026-11-05, benign by design since Phase 5.3). Remove the exclusion on a multi-site deployment | warning |
+| `KafkaConsumerLagGrowing` | a consumer group's lag grew > 50,000 in 30m for 5m (not recovering on its own). Same `auth-routing-*` exclusion as above | critical |
+| `ContainerCPUThrottled` | a container is CFS-throttled on > 25% of periods for 10m (latency without high utilization) |warning — **blind in production today:** cAdvisor exposes no `container_cpu_cfs_*` series on this host |
+| `ContainerMemoryNearLimit` | a container with an **enforced** memory limit (`> 0` and `< 1e15`; cgroup v2 reports 0 and v1 reports ~9.2e18 for "unlimited") is within 10% of it for 5m. Unlimited cgroups and cgroups with no `name` are excluded — dividing by 0 gave +Inf and **56 false critical alerts** on the first evaluation against production data. **Blind in production today** (see `ContainerTelemetryMissing`) | critical |
+| `ContainerMemoryHighNoLimit` | a named container with **no** enforced limit (zero, the v1 sentinel, or no limit series at all) uses more than 50% of host memory for 10m. The 50% is a judgement, not a measured baseline. Added in Phase 9 | warning |
+| `ContainerTelemetryMissing` | cAdvisor is up but exports no container series with a `name` for 15m, so every `container_*` rule is silently blind. **Fires on the first reload against production** — cAdvisor v0.49.1 on snap Docker (containerd snapshotter) exports only systemd cgroups. Added in Phase 9 | warning |
 | `ContainerOOMKilled` | any container was OOM-killed in the last 15m | critical |
 | `HostDiskFillingUp` | the root volume (shared by Postgres/Kafka/Redis/media/logs) is > 80% full for 15m | warning |
 
@@ -111,6 +122,13 @@ Six recording rules (`ws:fanout_discarded:ratio`, `ws:fanout_discarded:ratio_by_
 | `WSRoutedConsumerStuck` | delivery-svc has retried one record for over 5m; the serial consumer is blocked behind it | critical |
 | `WSRoutedLivePushAbandoned` | delivery-svc abandoned live pushes because the routing lookup kept failing (events are in the outbox) | warning |
 
+### `saturation.yml` — `observability-meta` group (added in Phase 8)
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `AlertmanagerDown` | `up{job="alertmanager"} == 0` for 5m — Prometheus cannot scrape Alertmanager; alerts are being generated and going nowhere | critical |
+| `AlertmanagerNotificationsFailing` | `sum by (integration) (rate(alertmanager_notifications_failed_total[10m])) > 0` for 10m — a notification integration is failing: the signature of a webhook secret that is not a valid URL. **A container that reports "ready" can still fail every notification**; see the Phase 8 report §3 | critical |
+
 ### `eventpipeline.yml` — the outbox, and post-fix rate-limit sanity
 
 | Alert | Fires when | Severity |
@@ -121,10 +139,13 @@ Six recording rules (`ws:fanout_discarded:ratio`, `ws:fanout_discarded:ratio_by_
 | `OutboxRowsRejectedByBroker` | rows deferred because Kafka rejects their topic/record, for 15m | warning |
 | `OutboxListenerDown` | the outbox LISTEN/NOTIFY listener is down for 10m (polling still delivers, with the tick latency) | warning |
 | `ConsumerStuckOnOneEvent` | a messaging consumer has been retrying one event for over 300s, for 5m | warning |
+| `PythonConsumerStuckOnOneEvent` | a Python consumer's oldest in-flight event is > 1800s old while its group still has lag, for 30m | warning |
+| `PythonAuthRoutingConsumerStuck` | auth-svc's routing consumer is stuck on one event for > 900s with lag, for 15m | critical |
+| `PythonServiceOutboxDeadLettered` | a Python service quarantined outbox rows it cannot publish (any increase in 15m; the user's write already returned success) — inspect that service's `outbox` table | critical |
 | `ConsumerDeadLettersPending` | unresolved rows in `consumer_dead_letters` for 1h — run `redrive-dead-letters` after fixing the cause | warning |
 | `ConsumerQuarantineSpike` | more than 5 events parked in 15m | critical |
 | `OutboxDeadLetterBacklog` | quarantined rows have sat undelivered for > 10m | warning |
-| `OutboxNotDraining` | the outbox has published nothing for 15m while writes are still arriving (broker unreachable, or topic missing) | critical |
+| `OutboxNotDraining` | the outbox has published nothing for 15m while messaging-svc is still serving `POST`s (broker unreachable, or topic missing). Phase 8: the traffic half used `messaging_http_requests_total`, which no service exports, so the rule could never fire; it now uses `http_requests_total{job="messaging-svc",method="POST"}` | critical |
 | `AuthRateLimitingSaturated` | over half of auth-svc requests are being 429'd for 10m (real attack, or `TRUSTED_PROXY_HOPS` misconfigured back into one shared global bucket) | warning |
 
 ## Metric-label reality (why the rules look the way they do)
@@ -162,7 +183,7 @@ without external credentials. It also defines an inhibit rule so a firing
 `alertmanager.prod.yml`, which delivers every alert to one webhook whose URL is
 read from a secret file (`url_file`). Set `ALERTMANAGER_WEBHOOK_URL_FILE` in
 `.env.prod` to the host path of that file (see `.env.prod.example`); compose
-refuses to run without it. `scripts/check-alertmanager-prod.mjs` guards this.
+refuses to run without it. `scripts/check-alertmanager-prod.mjs` guards this. **Observed state, 2026-11-05 (read-only): the running container predates that change — it still mounts the dev-sink `alertmanager.yml`, so production alerts currently go to a log sink, not to the webhook. The host secret file exists; the container has not been recreated.** See `operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §5.1.
 
 Further provider receivers (add to `alertmanager.prod.yml`; stubbed in
 `alertmanager.yml`):

@@ -59,8 +59,16 @@ async def pg_dsn():
             await conn.execute(sql_file.read_text())
         # Deterministic start: clear the RLS tables (bypass so cross-org deletes work).
         await conn.execute("SELECT set_config('app.bypass_rls', 'on', false)")
+        # Migration 0027's owner/audit guards refuse exactly this kind of
+        # blanket delete for a live org. Test cleanup is the one legitimate
+        # place to switch triggers off: session_replication_role is
+        # superuser-only, so it is not something the app's database role (or any
+        # ordinary session) can do — and it is reset right after.
+        await conn.execute("SET session_replication_role = replica")
         for table in _RLS_TABLES:
             await conn.execute(f"DELETE FROM {table}")
+        await conn.execute("DELETE FROM org_owner_assignments")
+        await conn.execute("SET session_replication_role = DEFAULT")
         await conn.execute("SELECT set_config('app.bypass_rls', '', false)")
         # RLS is bypassed by SUPERUSERS even with FORCE — only owners/other roles
         # are subject to it. Prod connects as a least-priv per-service role, so we
@@ -222,6 +230,7 @@ def _mint_admin_token(roles: list[str]) -> str:
         roles=roles,
         username="Test Principal",
         ttl_seconds=3600,
+        allow_super_admin="super_admin" in roles,  # the super-admin login's privilege, which this helper stands in for
     )
     return token
 

@@ -105,6 +105,25 @@ class Beacon(BaseModel):
     # "a genuinely new 30s", and a retry silently double-counted it. Optional:
     # absent from an older client, which is simply never deduped here.
     clientEventId: str | None = Field(default=None, min_length=1, max_length=64)
+    # The install / browser profile sending this beacon (the same id the cursor
+    # engine puts on /telemetry/intervals). It lets the server resolve this
+    # beacon's legacy-derived intervals against cursor intervals from the SAME
+    # device. Optional: absent from an older client, whose intervals are then
+    # resolved per session instead.
+    deviceId: str | None = Field(default=None, max_length=36)
+
+    @field_validator("deviceId")
+    @classmethod
+    def _canonical_device_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        import uuid
+
+        try:
+            return str(uuid.UUID(value))
+        except ValueError:
+            # PydanticCustomError for the reason given on _too_large.
+            raise PydanticCustomError("device_id", "deviceId must be a UUID") from None
 
     @field_validator("sessionId")
     @classmethod
@@ -187,6 +206,20 @@ class DayBucket(BaseModel):
     onlineMs: int = 0
     sessions: int = 0
     events: int = 0
+    # ── Reconciled days only (additive; 0 / "legacy" otherwise) ────────────────
+    # Time at the machine's lock screen, asleep, or on a declared break.
+    awayMs: int = 0
+    # Time in a meeting, whether or not the person was also interacting.
+    meetingMs: int = 0
+    # The part of activeMs that was spent on a declared task. The remainder is
+    # simply "active, not attributed" — never presented as unproductive.
+    taskActiveMs: int = 0
+    # Time a client was connected but nothing observed what the person was doing.
+    unknownMs: int = 0
+    # "reconciled": every figure on this day is the deduplicated cursor-primary
+    # result (see app/reconcile.py). "legacy": the pre-reconciliation counters,
+    # exactly as they were recorded.
+    measurement: str = "legacy"
 
 
 class NamedCount(BaseModel):
@@ -194,6 +227,29 @@ class NamedCount(BaseModel):
     label: str = ""
     valueMs: int = 0
     count: int = 0
+
+
+class SourceShare(BaseModel):
+    """How much of the reconciled time each source is responsible for. A
+    transparency aid for reading the numbers, not a quality score."""
+
+    source: str  # cursor_primary | legacy_os | legacy_renderer | server_derived | legacy_unreconciled
+    activeMs: int = 0
+    idleMs: int = 0
+    awayMs: int = 0
+    # Sitting in a meeting without interacting (not the same as DayBucket.meetingMs).
+    meetingRestMs: int = 0
+    unknownMs: int = 0
+
+
+class AnomalyIndicator(BaseModel):
+    """A pattern in the reported data that deserves a human look. A flag about the DATA, never a
+    finding about a person, and never a claim that anyone was or was not present: see app/anomaly.py."""
+
+    code: str
+    level: str  # 'info' | 'review'
+    days: int  # how many days in the range showed it
+    value: int  # the largest value seen (milliseconds for time-based codes, otherwise a count)
 
 
 class SummaryDTO(BaseModel):
@@ -205,6 +261,20 @@ class SummaryDTO(BaseModel):
     totalOnlineMs: int = 0
     sessions: int = 0
     events: int = 0
+    totalAwayMs: int = 0
+    totalMeetingMs: int = 0
+    totalTaskActiveMs: int = 0
+    # Active time with no task attached, over reconciled days only.
+    totalUnattributedActiveMs: int = 0
+    totalUnknownMs: int = 0
+    # "reconciled" | "mixed" | "legacy": whether the days in this range are all
+    # reconciled, some, or none. Active time is application activity — evidence
+    # that someone was interacting — not a measure of productivity.
+    measurement: str = "legacy"
+    sourceBreakdown: list[SourceShare] = Field(default_factory=list)
+    anomalies: list[AnomalyIndicator] = Field(default_factory=list)
+    # Active ms per task id (an id only: titles are encrypted in task-svc).
+    byTask: list[NamedCount] = Field(default_factory=list)
     days: list[DayBucket] = Field(default_factory=list)
     bySurface: list[NamedCount] = Field(default_factory=list)
     byAction: list[NamedCount] = Field(default_factory=list)
@@ -239,3 +309,7 @@ class ExportRow(BaseModel):
     firstSeenAt: str | None = None
     lastSeenAt: str | None = None
     topSurface: str | None = None
+    awayMs: int = 0
+    meetingMs: int = 0
+    taskActiveMs: int = 0
+    measurement: str = "legacy"

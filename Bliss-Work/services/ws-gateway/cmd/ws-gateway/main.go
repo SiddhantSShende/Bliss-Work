@@ -23,6 +23,7 @@ import (
 	"github.com/task-board/ws-gateway/internal/hydrate"
 	"github.com/task-board/ws-gateway/internal/presence"
 	"github.com/task-board/ws-gateway/internal/push"
+	wsmetrics "github.com/task-board/ws-gateway/internal/metrics"
 	"github.com/task-board/ws-gateway/internal/revoke"
 	"github.com/task-board/ws-gateway/internal/safego"
 	"github.com/task-board/ws-gateway/internal/server"
@@ -229,6 +230,19 @@ func main() {
 	// must hold the same way in both modes. See internal/revoke's doc comment
 	// for why its consumer group is per-node but NOT restart-stable, unlike the
 	// broadcast fan-out consumer's.
+	// Close sockets whose holder's authorization just changed (role, standing,
+	// ownership, security-sensitive revocation) the moment auth-svc announces it
+	// on Redis. The ping tick re-checks every socket too, so a missed
+	// announcement costs at most one tick (internal/server/writeloop.go).
+	safego.Go(log, "ws-gateway.authz-watch", func() {
+		verifier.Guard().Watch(rootCtx, func(userID string, version int64) {
+			if n := h.CloseUserBelow(userID, version); n > 0 {
+				wsmetrics.AuthzAnnouncementClosesTotal.Add(float64(n))
+				log.Info("closed socket(s): authorization changed", "user", userID, "version", version, "sockets", n)
+			}
+		})
+	})
+
 	revokeConsumer := revoke.New(cfg.KafkaBrokers, nodeID, h, log)
 	safego.Go(log, "ws-gateway.session-revoke-consumer", func() { revokeConsumer.Run(rootCtx) })
 

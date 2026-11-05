@@ -38,6 +38,9 @@ prometheus_client==0.26.0
 # services/shared/jwks_auth/jwks_auth.py.
 ../shared/jwks_auth
 
+# Rejects tokens older than the holder's latest role/standing change (needs Redis).
+../shared/authz_version
+
 # Retry + circuit-breaker helpers used by jwks_auth's refresh path, shared
 # with every other Python service. See services/shared/resilience/resilience.py.
 ../shared/resilience
@@ -51,3 +54,6 @@ prometheus_client==0.26.0
 # shared with every other Python service. See
 # services/shared/db_pool_metrics/db_pool_metrics.py.
 ../shared/db_pool_metrics
+
+# authz_version (stale-authorization check) talks to Redis.
+redis==5.2.1

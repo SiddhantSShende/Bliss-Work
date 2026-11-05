@@ -39,7 +39,6 @@ require (
 	github.com/lestrrat-go/option v1.0.1 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/pierrec/lz4/v4 v4.1.22 // indirect
-	github.com/prometheus/client_model v0.6.2 // indirect
 	github.com/prometheus/common v0.66.1 // indirect
 	github.com/prometheus/procfs v0.16.1 // indirect
 	github.com/segmentio/asm v1.2.0 // indirect
@@ -66,3 +65,9 @@ replace github.com/task-board/shared-kafkaauth => ../shared/kafkaauth
 replace github.com/task-board/shared-backoff => ../shared/backoff
 
 replace github.com/task-board/shared-internalauth => ../shared/internalauth
+
+require github.com/prometheus/client_model v0.6.2
+
+replace github.com/task-board/shared-authzver => ../shared/authzver
+
+require github.com/task-board/shared-authzver v0.0.0-00010101000000-000000000000

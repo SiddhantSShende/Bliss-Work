@@ -79,6 +79,7 @@ func (s *Server) serveConn(parent context.Context, ws *websocket.Conn, claims *a
 	defer s.activeConns.Add(-1)
 	connID := uuid.NewString()
 	conn := hub.NewConn(claims.UserID, connID, claims.SessionID)
+	conn.AuthzVersion.Store(claims.AuthzVersion)
 	sess := &session{limits: newFrameLimits(time.Now())}
 	sess.claims.Store(claims)
 

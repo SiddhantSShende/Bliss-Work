@@ -324,6 +324,11 @@ jobs:
           APPLE_ID: ${{ inputs.build_only != true && secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.build_only != true && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ inputs.build_only != true && secrets.APPLE_TEAM_ID || '' }}
+          # Real releases (not build_only) must hard-fail rather than silently
+          # ship an unsigned/unnotarized mac artifact — see build/notarize.cjs.
+          # A build_only validation dispatch leaves this unset, so it keeps
+          # producing an inspectable unsigned artifact without Apple creds.
+          MAC_NOTARIZE_REQUIRED: ${{ (runner.os == 'macOS' && inputs.build_only != true) && 'true' || '' }}
         # `--publish never` is required, not merely cautious: the `generic`
         # provider is download-only, so electron-builder has nowhere to upload.
         # It still WRITES the latest*.yml manifests into release/, which is what

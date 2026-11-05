@@ -48,6 +48,28 @@ class Settings(BaseSettings):
     auth_internal_base: str = "http://auth-svc:8001"
     auth_internal_token: str = ""
 
+    # messaging-svc's internal API: where the SERVER's record of who was in which call
+    # comes from (app/meeting_sync.py). A different callee, hence its own secret.
+    # Unset token => the sync reports "unavailable" and meeting time reads zero; it never
+    # falls back to what a client claims. Deliberately NOT a startup failure.
+    messaging_internal_base: str = "http://messaging-svc:8004"
+    messaging_internal_token: str = ""
+    meeting_sync_enabled: bool = True
+    # Re-read this far behind the stored cursor on every pull. messaging-svc stamps a stint
+    # with its transaction's now(), so a long transaction can commit a row timestamped
+    # BEFORE one the cursor has already passed; the overlap catches it (upserts are idempotent).
+    meeting_sync_overlap_s: int = 300
+    meeting_sync_page_size: int = 500
+    meeting_sync_max_pages: int = 40
+    # An open stint is counted to the last successful pull, never beyond, and never longer
+    # than this from its start (a meeting whose "left" we never learn of must not run forever).
+    meeting_stint_max_hours: int = 8
+
+    # task-svc's internal API: asked whether a person may attribute activity to a task (app/task_check.py).
+    # task-svc validates this caller with its OWN secret, TASK_INTERNAL_TOKEN.
+    task_internal_base: str = "http://task-svc:8002"
+    task_internal_token: str = ""
+
     # Redis for distributed rate limiting (honest across pods). Empty = in-process
     # fallback (per-pod, fails open). slowapi_storage_uri overrides redis_url for
     # the slowapi limiter specifically; usually set both to the same redis:// URL.
@@ -107,6 +129,41 @@ class Settings(BaseSettings):
     # recomputing rollups, so decide while the history is short.
     rollup_timezone: str = "UTC"
 
+    # ── First-beat inflation guard ──────────────────────────────────────────────
+    # A beacon for a session the server has not seen carries counters (activeMs /
+    # idleMs) the server cannot check against an earlier beat. They used to be
+    # stored as claimed — up to 24 h each, from a single request. A real client's
+    # first beat holds at most one flush interval (30 s) of accrual, so credit is
+    # capped well above that and no further. Time the client genuinely observed
+    # beyond the cap is not lost: it arrives as cursor intervals, which are
+    # validated against the wall clock rather than trusted as a counter.
+    first_beat_max_credit_ms: int = 120_000
+    # A client opening more sessions than this per minute is minting ids to get
+    # fresh first-beat credit; further first beats are credited nothing.
+    max_new_sessions_per_minute: int = 10
+    # Cap on cursor intervals ONE person may store per rolling 24 h. An honest
+    # client emits a few hundred per device per day (the engine rolls ACTIVE over
+    # every 5 minutes and rest states every 15); this leaves an order of magnitude
+    # of headroom for several devices and still stops a hostile token from turning
+    # the 60-requests-a-minute limit into millions of stored rows.
+    max_intervals_per_user_day: int = 10_000
+    # How long activity_intervals are kept. Separate from raw_retention_days because
+    # the table is not partitioned and is far denser than the events (hundreds to a
+    # couple of thousand rows per person per day), so an operator may want it shorter.
+    # Intervals are only ever the INPUT to the reconciled figures; once a day is
+    # reconciled the daily row is what is kept.
+    interval_retention_days: int = 90
+    # Rows DERIVED from the old beacon/OS counters (legacy_os, legacy_renderer, server_derived) are kept
+    # for less time than cursor rows. Measured: they run 960-1,920 rows per 8 h device-day against 57-105
+    # for the cursor engine, i.e. roughly 90% of the table, and they are only a fallback input. Once the
+    # day is reconciled the activity_daily row is what reports use; this only bounds how long the
+    # recomputable input is kept. Never longer than interval_retention_days (prune takes the smaller).
+    derived_interval_retention_days: int = 30
+    # How many distinct device ids ONE person may report from in 30 days. A device id is random and
+    # chosen by the client, so without a cap each new one is free and each is a new voice in the
+    # cross-device union. Real people have a handful (laptop, phone, a couple of browsers).
+    max_devices_per_user: int = 20
+
     # Clock-skew clamp for client-supplied timestamps. A device with a wrong
     # clock must not be able to write rows into a partition that no longer
     # exists (or does not exist yet), nor bury real activity a year in the past.
@@ -128,6 +185,18 @@ class Settings(BaseSettings):
     vault_token: str = ""
 
     tb_env: str = "development"
+
+    @model_validator(mode="after")
+    def _validate_interval_retention(self) -> "Settings":
+        if self.interval_retention_days < 1:
+            raise ValueError("INTERVAL_RETENTION_DAYS must be at least 1")
+        if self.derived_interval_retention_days < 1:
+            raise ValueError("DERIVED_INTERVAL_RETENTION_DAYS must be at least 1")
+        if self.derived_interval_retention_days > self.interval_retention_days:
+            raise ValueError(
+                "DERIVED_INTERVAL_RETENTION_DAYS must not exceed INTERVAL_RETENTION_DAYS"
+            )
+        return self
 
     @model_validator(mode="after")
     def _enforce_prod_safety(self) -> "Settings":

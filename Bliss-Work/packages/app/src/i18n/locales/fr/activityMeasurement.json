@@ -1,0 +1,74 @@
+{
+  "basis": {
+    "title": "Comment cela a été mesuré",
+    "reconciled": "Mesuré à partir de l'activité du clavier et du pointeur sur les appareils de cette personne ; les appareils qui se chevauchent ne sont comptés qu'une fois.",
+    "mixed": "Une partie de cette période a été enregistrée avant la mesure basée sur le curseur et utilise l'ancienne méthode ; les deux parties ne sont donc pas directement comparables.",
+    "legacy": "Mesuré avec l'ancienne méthode (temps dans l'application et sur les pages). La mesure basée sur le curseur s'applique aux jours enregistrés après son activation.",
+    "disclaimer": "Rapporté par un logiciel sur les appareils de la personne : quand elle était devant son clavier ou sa souris. Cela ne peut pas prouver sa présence et ne mesure ni la productivité ni la qualité du travail."
+  },
+  "states": {
+    "active": "Actif",
+    "idle": "Inactif",
+    "away": "Absent",
+    "meeting": "En réunion",
+    "unknown": "Non observé"
+  },
+  "hints": {
+    "away": "Écran verrouillé, en veille ou en pause.",
+    "meeting": "Temps en appel selon l'historique des appels, que le clavier ou la souris ait été utilisé ou non.",
+    "unknown": "Connecté, mais rien n'a pu observer ce qui se passait."
+  },
+  "task": {
+    "onTask": "Sur une tâche déclarée",
+    "unattributed": "Actif, non lié à une tâche"
+  },
+  "sources": {
+    "title": "D'où viennent les chiffres",
+    "cursor_primary": "Activité du clavier et du pointeur",
+    "legacy_os": "Ancienne méthode : inactivité du système d'exploitation",
+    "legacy_renderer": "Ancienne méthode : temps dans la fenêtre de l'application",
+    "server_derived": "Estimé d'après la durée de connexion",
+    "legacy_unreconciled": "Ancienne méthode : enregistré avant la mesure par curseur",
+    "server_meeting": "Historique des appels (du service de réunions)"
+  },
+  "status": {
+    "title": "Mesure de l'activité",
+    "loading": "Vérification…",
+    "onComputer": "Activée : l'activité du clavier et du pointeur est mesurée sur cet ordinateur. Seulement quand vous les utilisez, jamais ce que vous tapez ni où vous cliquez.",
+    "onWindow": "Activée : l'activité du clavier et du pointeur est mesurée dans cette fenêtre uniquement. Le travail dans les autres applications n'est pas vu.",
+    "off": "Désactivée : votre espace de travail a désactivé la mesure de l'activité.",
+    "neverRecorded": "Jamais enregistré : ce que vous tapez, les positions ou trajectoires du curseur, les captures d'écran, le contenu du presse-papiers, les titres de fenêtre ou les adresses web."
+  },
+  "disclosure": {
+    "input": "Quand vous utilisez le clavier ou le pointeur, sous forme d'heures uniquement, afin de distinguer le temps actif, inactif, absent et en réunion. Jamais ce que vous tapez ni où vous pointez."
+  },
+  "admin": {
+    "title": "Mesure de l'activité",
+    "description": "Détermine si l'activité du clavier et du pointeur est mesurée pour tous les membres de cet espace de travail, et au bout de combien de temps sans saisie on est considéré comme inactif.",
+    "enabled": "Mesurer l'activité du clavier et du pointeur",
+    "threshold": "Inactif après",
+    "minutesOption": "{{minutes}} min",
+    "saved": "Enregistré",
+    "saveFailed": "Échec de l'enregistrement. Réessayez.",
+    "offNote": "Lorsque la mesure est désactivée, aucune nouvelle activité n'est mesurée ni stockée pour personne dans l'espace de travail. Les enregistrements antérieurs sont conservés et affichés tels quels.",
+    "propagation": "Les changements atteignent chaque appareil en 15 minutes environ."
+  },
+  "indicators": {
+    "title": "Schémas qui méritent un second regard",
+    "note": "Ils signalent des schémas inhabituels dans ce que les appareils ont rapporté. Ce ne sont pas des conclusions sur une personne : l'activité est rapportée par un logiciel sur l'appareil et ne peut prouver la présence de quelqu'un, et chaque schéma a des explications ordinaires.",
+    "review": "À examiner",
+    "info": "Pour information",
+    "days": "Jours : {{days}}",
+    "codes": {
+      "continuous_active": "Saisie sans pause de plus de cinq minutes pendant de nombreuses heures",
+      "very_long_active_day": "Temps d'activité total exceptionnellement long sur une journée",
+      "active_without_connection": "Activité rapportée sans connexion à BlissWork enregistrée (le travail hors ligne ressemble à cela)",
+      "late_bulk_delivery": "Une grande part de l'activité est arrivée avec plus d'un jour de retard (la récupération hors ligne ressemble à cela)",
+      "many_devices": "Rapporté depuis de nombreux appareils différents en une journée",
+      "shared_device": "Un appareil que d'autres personnes de l'espace de travail utilisent aussi",
+      "many_rejected_intervals": "Le serveur a refusé de nombreux enregistrements envoyés par cet appareil",
+      "daily_quota_reached": "La limite quotidienne d'enregistrements stockés a été atteinte"
+    },
+    "unknown": "Un autre schéma inhabituel"
+  }
+}

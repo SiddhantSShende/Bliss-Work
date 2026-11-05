@@ -21,7 +21,7 @@
 
 
 // -----------------------------------------------------------------------------
-// The 10 images we build.
+// The images we build (one per deployed image, plus region-bridge and web).
 //
 //   context    = folder docker builds from
 //   dockerfile = which Dockerfile to use
@@ -43,22 +43,31 @@ def IMAGES = [
     'auth-svc': [
         context   : '.',
         dockerfile: 'services/auth-svc/Dockerfile',
-        paths     : ['services/auth-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/']
+        paths     : ['services/auth-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/db_pool_metrics/', 'services/shared/kafka_stuck_metrics/']
     ],
     'task-svc': [
         context   : '.',
         dockerfile: 'services/task-svc/Dockerfile',
-        paths     : ['services/task-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/']
+        paths     : ['services/task-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/db_pool_metrics/', 'services/shared/kafka_stuck_metrics/']
     ],
     'telemetry-svc': [
         context   : '.',
         dockerfile: 'services/telemetry-svc/Dockerfile',
-        paths     : ['services/telemetry-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/logging_setup/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/jwks_auth/']
+        paths     : ['services/telemetry-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/logging_setup/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/db_pool_metrics/', 'services/shared/kafka_stuck_metrics/']
     ],
     'integrations-svc': [
         context   : '.',
         dockerfile: 'services/integrations-svc/Dockerfile',
-        paths     : ['services/integrations-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/']
+        paths     : ['services/integrations-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/db_pool_metrics/', 'services/shared/kafka_stuck_metrics/']
+    ],
+    // Razorpay billing. Deployed (docker-compose.prod.yml, `billing-svc`) but it
+    // was missing from this map, so no pipeline build ever produced or pushed it
+    // and a registry-mode `compose pull` could not find it. `paths` mirrors the
+    // COPY lines of its Dockerfile exactly.
+    'billing-svc': [
+        context   : '.',
+        dockerfile: 'services/billing-svc/Dockerfile',
+        paths     : ['services/billing-svc/', 'services/shared/logging_setup/', 'services/shared/kafka_security/', 'services/shared/tracing/', 'services/shared/outbox_dlq/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/resilience/', 'services/shared/internal_auth/', 'services/shared/db_pool_metrics/']
     ],
     'email-worker': [
         context   : '.',
@@ -72,7 +81,7 @@ def IMAGES = [
     'messaging-svc': [
         context   : '.',
         dockerfile: 'services/messaging-svc/Dockerfile',
-        paths     : ['services/messaging-svc/', 'services/shared/kafkaauth/', 'services/shared/internalauth/', 'services/shared/jwtauth/']
+        paths     : ['services/messaging-svc/', 'services/shared/kafkaauth/', 'services/shared/internalauth/', 'services/shared/jwtauth/', 'services/shared/authzver/']
     ],
     // Office Document Sandbox (LibreOffice headless). The only image that opens
     // Office files; compose runs it on an internal-only network. No sibling
@@ -85,13 +94,13 @@ def IMAGES = [
     'notification-svc': [
         context   : '.',
         dockerfile: 'services/notification-svc/Dockerfile',
-        paths     : ['services/notification-svc/', 'services/shared/kafkaauth/', 'services/shared/jwtauth/']
+        paths     : ['services/notification-svc/', 'services/shared/kafkaauth/', 'services/shared/jwtauth/', 'services/shared/authzver/']
     ],
     // Durable record of which task notes belong on which desktop.
     'sticky-svc': [
         context   : '.',
         dockerfile: 'services/sticky-svc/Dockerfile',
-        paths     : ['services/sticky-svc/', 'services/shared/kafka_security/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/logging_setup/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/prune_events/', 'services/shared/jwks_auth/', 'services/shared/outbox_dlq/', 'services/shared/kafka_lazy_producer/']
+        paths     : ['services/sticky-svc/', 'services/shared/kafka_security/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/logging_setup/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/prune_events/', 'services/shared/jwks_auth/', 'services/shared/outbox_dlq/', 'services/shared/kafka_lazy_producer/', 'services/shared/authz_version/', 'services/shared/db_pool_metrics/', 'services/shared/kafka_stuck_metrics/']
     ],
     // Delivery watchdog for those notes. Go, so it shares kafkaauth rather than
     // the Python kafka_security package.
@@ -105,7 +114,7 @@ def IMAGES = [
     'ws-gateway': [
         context   : '.',
         dockerfile: 'services/ws-gateway/Dockerfile',
-        paths     : ['services/ws-gateway/', 'services/shared/kafkaauth/', 'services/shared/backoff/', 'services/shared/internalauth/']
+        paths     : ['services/ws-gateway/', 'services/shared/kafkaauth/', 'services/shared/backoff/', 'services/shared/internalauth/', 'services/shared/authzver/']
     ],
     // Read-composition GraphQL gateway (Node). Context is the repo root: it is
     // an npm workspace member importing @taskboard/shared, and `npm ci` needs
@@ -143,7 +152,7 @@ def IMAGES = [
         context   : '.',
         dockerfile: 'apps/web/Dockerfile',
         paths     : ['apps/web/', 'apps/desktop/package.json', 'packages/', 'services/graph-gw/package.json',
-                     'package.json', 'package-lock.json', '.npmrc', '.dockerignore']
+                     'package.json', 'package-lock.json', '.npmrc', '.dockerignore', 'patches/']
     ]
 ]
 

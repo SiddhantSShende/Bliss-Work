@@ -134,6 +134,17 @@ export interface PlatformConfig {
    */
   drainActivitySpans?: () => Promise<unknown>;
   /**
+   * Read the operating system's own "seconds since the last keyboard/pointer
+   * input" and any lock/suspend signals since the last read (see
+   * lib/cursorActivity.ts OsSampleSchema). Present only where that counter is
+   * trustworthy — Windows and macOS; NOT Linux, where it depends on the display
+   * server and is unreliable under Wayland. Absent means the cursor-activity
+   * engine measures from window events instead and reports what it can see.
+   */
+  readOsInput?: () => Promise<unknown>;
+  /** Which OS this client runs on, for labelling activity intervals. Absent: web. */
+  activityPlatform?: "windows" | "macos" | "linux";
+  /**
    * The public web app origin — what a meeting-join link (or anything else
    * meant to leave the app and be opened by anybody, with or without
    * BlissWork installed) must be built from.

@@ -38,6 +38,7 @@ COPY services/shared/tracing services/shared/tracing
 COPY services/shared/outbox_dlq services/shared/outbox_dlq
 COPY services/shared/kafka_lazy_producer services/shared/kafka_lazy_producer
 COPY services/shared/jwks_auth services/shared/jwks_auth
+COPY services/shared/authz_version services/shared/authz_version
 COPY services/shared/resilience services/shared/resilience
 COPY services/shared/internal_auth services/shared/internal_auth
 COPY services/shared/db_pool_metrics services/shared/db_pool_metrics

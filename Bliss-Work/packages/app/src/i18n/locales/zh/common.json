@@ -89,5 +89,18 @@
     "last7": "最近 7 天",
     "last30": "最近 30 天",
     "last90": "最近 90 天"
+  },
+  "connection": {
+    "unreachable": "无法连接到服务器，正在重试…",
+    "retryNow": "立即重试",
+    "slow": "服务器响应缓慢。",
+    "stillConnecting": "仍在连接服务器…",
+    "stillConnectingHint": "这最多可能需要 30 秒。",
+    "offlineTitle": "您似乎已离线",
+    "offlineHint": "未发送任何内容。请重新连接后重试。",
+    "unconfirmedTitle": "无法确认您的会话",
+    "unconfirmedHint": "我们没有从服务器收到可用的响应。为保护您的账户安全，我们不会自动重试——请重新登录以继续。",
+    "signInAgain": "重新登录",
+    "tryAgain": "重试"
   }
 }

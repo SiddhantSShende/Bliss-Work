@@ -24,6 +24,8 @@ const PRIYA: MemberDTO = {
   createdAt: "2026-01-01T00:00:00.000Z",
   removedAt: null,
   avatarUrl: null,
+  isOwner: false,
+  mfaEnrolled: false,
 };
 
 let n = 0;

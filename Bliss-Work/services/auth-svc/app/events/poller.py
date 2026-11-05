@@ -38,7 +38,7 @@ DRAIN_LOCK_KEY = "taskboard:auth:outbox-drain"
 # Kafka publish — email-worker pulls the secret back via an authenticated
 # internal call instead (see auth-svc/app/routes/internal.py's outbox-events
 # endpoint). See docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 3.
-_SECRET_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl")
+_SECRET_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail")
 
 
 def _redact_for_publish(row_id, payload):

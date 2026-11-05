@@ -186,6 +186,11 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"*"},
 		AllowCredentials: true, // browser sends the auth cookie cross-origin
+		// Retry-After (429, 202-still-converting) and the request id are not
+		// CORS-safelisted, so without this a cross-origin client — the web app and
+		// every desktop file:// renderer — cannot read them and falls back to
+		// guessing how long to wait. The Python services already expose both.
+		ExposedHeaders: []string{"X-Request-Id", "Retry-After"},
 	}))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -233,6 +238,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		// forwarded independently of CreateDirectCall's (unawaited) history
 		// write. Same shared-secret auth as the delivery endpoint.
 		g.Get("/internal/calls/blocked", s.internalCallBlocked)
+		g.Get("/internal/calls/stints", s.internalCallStints)
 		// Inbound mail from outside BlissWork. Posted by whatever terminates
 		// SMTP for the deployment, in already-parsed form — see
 		// store.InboundMailInput for why the contract is not raw RFC 5322.

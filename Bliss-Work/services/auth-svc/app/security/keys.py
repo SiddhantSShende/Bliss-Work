@@ -114,6 +114,8 @@ def mint_access_token(
     memberships: list[dict] | None = None,
     session_id: str | None = None,
     ttl_seconds: int | None = None,
+    authz_version: int | None = None,
+    allow_super_admin: bool = False,
 ) -> tuple[str, int]:
     """Return (signed JWT, expires_in_seconds).
 
@@ -144,6 +146,10 @@ def mint_access_token(
     cannot resolve it (there is none today, but the shape matches) still mints
     a valid, just less precisely revocable, token.
     """
+    if "super_admin" in roles and not allow_super_admin:
+        # Only the super-admin login may mint that role; it bypasses every
+        # per-user check downstream, so it must never be derivable from data.
+        raise ValueError("super_admin may only be minted by the super-admin login")
     now = int(time.time())
     # Overridable per-mint: routes/super_admin.py has no refresh token to rotate
     # against (no `users` row to key one on), so its tokens use a longer TTL than
@@ -168,6 +174,13 @@ def mint_access_token(
         claims["memberships"] = memberships[:MAX_PRESENCE_MEMBERSHIPS]
     if session_id:
         claims["sid"] = session_id
+    # The holder's authorization version at mint time (users.authz_version).
+    # Every service rejects a token whose `av` is older than the current value,
+    # which is how a role/standing/ownership change takes effect immediately
+    # instead of at token expiry. Absent only for super-admin tokens, which
+    # belong to no users row. See migrations/0029_authz_version.sql.
+    if authz_version is not None:
+        claims["av"] = int(authz_version)
     token = jwt.encode(
         claims,
         _private_pem(),

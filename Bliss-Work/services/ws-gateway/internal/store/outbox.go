@@ -30,8 +30,9 @@ const outboxTTL = 24 * time.Hour
 // Was 200, which exceeded maxReplayHard (100) and was therefore dead
 // configuration — the key could never hold more than 100 entries, so a
 // fresh client's request for "the most recent 200" could never return more
-// than 100 in practice. Lowered to match maxReplayHard exactly (Option A of
-// batch-7-replay-capacity-decision.md, WebSocket engineering reports): the
+// than 100 in practice. Lowered to match maxReplayHard exactly (Option A of the
+// batch 7 replay-capacity decision; its record was retired, the outcome is in
+// docs/architecture/REDIS_AND_SCALABILITY.md §1.3): the
 // read-time ceiling can never usefully exceed the write-time hard cap, so
 // the two now agree and the fresh-client contract is honest about what it
 // can actually receive. This is a doc/behavior-alignment change only — it

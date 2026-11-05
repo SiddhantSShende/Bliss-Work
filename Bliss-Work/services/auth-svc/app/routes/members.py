@@ -28,7 +28,15 @@ from ..security.auth_dep import Principal, require_org_admin
 from ..security.origin import enforce_origin
 from . import session_events
 from ..dates import iso_z
-from .members_service import change_role_tx, load_member, load_members_for_org, set_status_tx
+from .members_service import (
+    change_role_tx,
+    get_owner_id,
+    load_member,
+    load_members_for_org,
+    require_live_admin,
+    set_status_tx,
+)
+from .rbac_policy import assert_admin_governance, assert_member_mutation_allowed, insufficient_role
 from .session_presentation import device_label, ip_prefix, session_origins
 
 router = APIRouter(prefix="/auth", tags=["members"])
@@ -38,6 +46,12 @@ router = APIRouter(prefix="/auth", tags=["members"])
 # here — demote, suspend, remove — either locks them out of the workspace they
 # were administering or is better expressed as "ask another admin". Refusing all
 # three also subsumes the last-admin case with a message that says what to do.
+#
+# The role/suspend/reactivate/remove endpoints enforce that (and the Owner's
+# stricter rule) inside their locked transaction via
+# rbac_policy.assert_member_mutation_allowed, because the Owner is a database
+# fact. `_reject_self` remains for the session endpoints, which have no owner
+# rule: an admin revoking their own session has the self-service route.
 _SELF_ACTION = "you cannot do this to your own account — ask another admin"
 
 
@@ -85,7 +99,6 @@ async def change_role(
     body: ChangeRoleRequest,
     principal: Principal = Depends(require_org_admin),
 ) -> MemberDTO:
-    _reject_self(principal, user_id)
     ip, user_agent, request_id = request_context(request)
 
     # Credit commitment check BEFORE opening this service's own transaction —
@@ -95,10 +108,27 @@ async def change_role(
     old_role_name: str | None = None
     async with engine.connect() as conn:
         await service.set_org_guc(conn, principal.org_id)
+        # Early, non-authoritative copy of the checks change_role_tx repeats
+        # under the lock: refuse a stale caller or a self/owner target before
+        # billing is touched.
+        await require_live_admin(conn, principal)
+        assert_member_mutation_allowed(
+            actor_id=principal.user_id,
+            target_id=user_id,
+            owner_id=await get_owner_id(conn, principal.org_id),
+        )
         try:
             current = await load_member(conn, principal.org_id, user_id)
         except HTTPException:
             current = None
+        if current is not None:
+            # Same rule the transaction enforces, checked BEFORE billing is touched.
+            assert_admin_governance(
+                actor_id=principal.user_id,
+                owner_id=await get_owner_id(conn, principal.org_id),
+                target_is_admin="org_admin" in current.roles,
+                grants_admin=body.role == "org_admin",
+            )
     if current is not None and current.status == "active":
         current_roles = set(current.roles)
         if not (body.role in current_roles and len(current_roles) == 1):
@@ -149,7 +179,6 @@ async def deactivate_member(
 ) -> MemberDTO:
     """Suspend: the membership survives, every session dies, login is refused
     with a message that names the reason. Fully reversible."""
-    _reject_self(principal, user_id)
     ip, user_agent, request_id = request_context(request)
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
@@ -170,7 +199,6 @@ async def reactivate_member(
     request: Request,
     user_id: str, principal: Principal = Depends(require_org_admin)
 ) -> MemberDTO:
-    _reject_self(principal, user_id)
     ip, user_agent, request_id = request_context(request)
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
@@ -194,7 +222,6 @@ async def remove_member(
     """Remove from the workspace. A soft revoke, never a DELETE: their messages,
     tasks, channel rows and audit entries all reference this user_id, and the
     history has to keep rendering their name. Re-invitable afterwards."""
-    _reject_self(principal, user_id)
     ip, user_agent, request_id = request_context(request)
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
@@ -271,6 +298,11 @@ async def revoke_member_session(
     ip, user_agent, request_id = request_context(request)
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
+        # A claim-only gate used to be enough here, which let any admin (or a
+        # just-demoted one) sign the Owner out of their devices one at a time.
+        await require_live_admin(conn, principal)
+        if await get_owner_id(conn, principal.org_id) == user_id:
+            raise insufficient_role("the organization owner's sessions can only be ended by the owner")
         await load_member(conn, principal.org_id, user_id)
         revoked = await service.revoke_family_by_id(conn, user_id, family_id)
         if revoked:

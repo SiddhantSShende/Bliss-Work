@@ -11,6 +11,7 @@ import { qk } from "../../lib/queryBridge";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { RoleBadge } from "../RoleBadge";
 import { ActiveSessionsList } from "../ActiveSessionsList";
+import { TransferOwnershipDialog } from "./TransferOwnershipDialog";
 
 /**
  * Admin actions on one member: role, suspend, remove.
@@ -24,16 +25,20 @@ import { ActiveSessionsList } from "../ActiveSessionsList";
 export function MemberAdmin({
   member,
   isSelf,
+  viewerIsOwner,
   onChanged,
 }: {
   member: MemberDTO;
   isSelf: boolean;
+  /** Whether the person looking at this page is the organization's Owner. */
+  viewerIsOwner: boolean;
   onChanged: (m: MemberDTO) => void;
 }) {
   const { t } = useTranslation("members");
   const { api } = useRuntime();
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState<"suspend" | "remove" | null>(null);
+  const [transferOpen, setTransferOpen] = useState(false);
 
   const settled = (m: MemberDTO) => {
     onChanged(m);
@@ -80,16 +85,57 @@ export function MemberAdmin({
     },
   });
 
+  // Nobody — including an admin on their own page — edits their own role here.
+  // The Owner's one route out is an ownership transfer; every other admin is
+  // told to ask the Owner. The server enforces both; this is the explanation.
   if (isSelf) {
+    return member.isOwner ? (
+      <>
+        <Section
+          title={t("members:admin.ownership.section.title")}
+          hint={t("members:admin.ownership.section.hint")}
+        >
+          <div className="flex items-center gap-2">
+            <Badge tone="accent">{t("members:admin.ownership.ownerBadge")}</Badge>
+            <Button size="sm" variant="danger" onClick={() => setTransferOpen(true)}>
+              {t("members:admin.ownership.section.transferButton")}
+            </Button>
+          </div>
+        </Section>
+        <TransferOwnershipDialog open={transferOpen} onClose={() => setTransferOpen(false)} selfId={member.id} />
+      </>
+    ) : (
+      <p className="rounded-xl bg-surface-2 p-4 text-sm text-muted">{t("members:admin.selfGuard")}</p>
+    );
+  }
+
+  // The Owner's role and access change only through a transfer, so no control
+  // for them is offered to other admins (the server refuses them regardless).
+  if (member.isOwner) {
     return (
-      <p className="rounded-xl bg-surface-2 p-4 text-sm text-muted">
-        {t("members:admin.selfGuard")}
-      </p>
+      <div className="space-y-5">
+        <p className="rounded-xl bg-surface-2 p-4 text-sm text-muted">
+          <Badge tone="accent" className="mr-2">{t("members:admin.ownership.ownerBadge")}</Badge>
+          {t("members:admin.ownership.ownerProtected", { name: member.displayName })}
+        </p>
+        <MemberSessionsSection memberId={member.id} />
+      </div>
     );
   }
 
   const isAdmin = member.roles.includes("org_admin");
   const busy = role.isPending || lifecycle.isPending;
+
+  // Administrators answer to the Owner alone: another admin gets no controls for
+  // an admin (the server refuses them regardless), and cannot grant admin.
+  if (isAdmin && !viewerIsOwner) {
+    return (
+      <div className="space-y-5">
+        <p className="rounded-xl bg-surface-2 p-4 text-sm text-muted">{t("members:admin.adminGovernance.targetIsAdmin")}</p>
+        <MemberSessionsSection memberId={member.id} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -103,7 +149,7 @@ export function MemberAdmin({
             size="sm"
             variant="secondary"
             loading={role.isPending}
-            disabled={busy || member.status !== "active"}
+            disabled={busy || member.status !== "active" || (!isAdmin && !viewerIsOwner)}
             onClick={() => role.mutate(isAdmin ? "member" : "org_admin")}
           >
             {isAdmin ? <ShieldOff size={15} /> : <ShieldCheck size={15} />}
@@ -112,6 +158,9 @@ export function MemberAdmin({
         </div>
         {member.status !== "active" && (
           <p className="text-xs text-muted">{t("members:admin.reactivateFirst")}</p>
+        )}
+        {!isAdmin && !viewerIsOwner && (
+          <p className="text-xs text-muted">{t("members:admin.adminGovernance.grantAdmin")}</p>
         )}
       </Section>
 

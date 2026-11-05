@@ -157,6 +157,20 @@ func (s *Store) PurgeOrg(ctx context.Context, orgID string) (map[string]int64, e
 		deleted["message_delivery"] = n
 	}
 
+	// call_participant_stints (migration 0045): who was in which call and when. It carries
+	// BOTH the participant's org and the hosting org, so either side being purged removes
+	// the row — an organisation's meeting attendance must not outlive the organisation.
+	// Before call_participants: that table's delete trigger would otherwise touch rows
+	// this is about to remove anyway.
+	n, err = s.purgeInBatches(ctx, "call_participant_stints",
+		"org_id = $1 OR call_org_id = $1", orgID)
+	if err != nil {
+		return nil, fmt.Errorf("purge call_participant_stints: %w", err)
+	}
+	if n > 0 {
+		deleted["call_participant_stints"] = n
+	}
+
 	// call_participants: same reasoning as message_delivery above, and for
 	// the same underlying reason — org_id here is the PARTICIPANT's own
 	// org, so a purged org's OWN users' rows (in ANY org's call) need the

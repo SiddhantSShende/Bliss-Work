@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionDTO } from "@taskboard/shared";
+import { useSession } from "../store/session";
+import { refreshSession, refreshSessionDetailed } from "./refresh";
+
+const AUTH = "https://auth.example.test";
+const USER: SessionDTO["user"] = {
+  id: "0d0c1c0e-6a52-4d54-9d0b-3f6a3d3a7f11",
+  orgId: "5b7f2a4e-7c26-4a35-8f0d-0e6f0a6f9c22",
+  orgName: "Acme",
+  username: "sam",
+  displayName: "Sam",
+  email: "sam@example.test",
+  roles: ["member"],
+  plan: "free",
+  avatarUrl: null,
+  mfaEnrolled: false,
+  orgRequireMfaForAdmins: false,
+  orgMfaGracePeriodEndsAt: null,
+  themePrefs: null,
+};
+const SESSION: SessionDTO = { accessToken: "fresh", user: USER, expiresIn: 900 };
+
+const setOnline = (online: boolean) => vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+/** Re-arms the circuit breaker (it closes whenever a session becomes authed) and clears the store. */
+function freshStore() {
+  useSession.getState().setSession({ user: USER, accessToken: "old", expiresIn: 900 });
+  useSession.getState().clear();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  setOnline(true);
+  freshStore();
+});
+afterEach(() => {
+  useSession.getState().clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("refreshSessionDetailed — what the caller may safely do next", () => {
+  it("ok: a session, stored, persisted", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(SESSION), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const persist = vi.fn();
+    const r = await refreshSessionDetailed(AUTH, persist);
+    expect(r.outcome).toBe("ok");
+    expect(r.session?.accessToken).toBe("fresh");
+    expect(persist).toHaveBeenCalledWith("fresh");
+    expect(useSession.getState().status).toBe("authed");
+  });
+
+  it.each(["unknown", "expired", "reused", "deactivated"])("terminal: an invalid/expired session (%s) ends the session", async (code) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code }), { status: 401 })));
+    const persist = vi.fn();
+    const r = await refreshSessionDetailed(AUTH, persist);
+    expect(r).toEqual({ session: null, outcome: "terminal" });
+    expect(persist).toHaveBeenCalledWith(null); // the stored token is dropped
+  });
+
+  it("rejected: a server refusal that rotated nothing (no credential / 4xx) is not terminal and not ambiguous", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "missing" }), { status: 401 })));
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("rejected");
+    freshStore();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 403 })));
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("rejected");
+  });
+
+  it("offline: connection failure BEFORE transmission — no request exists, so asking again is safe", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    setOnline(false);
+    expect(await refreshSessionDetailed(AUTH)).toEqual({ session: null, outcome: "offline" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("ambiguous: a LOST RESPONSE (connection reset after sending) — and it is attempted exactly once", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await refreshSessionDetailed(AUTH);
+    expect(r).toEqual({ session: null, outcome: "ambiguous" });
+    await vi.advanceTimersByTimeAsync(120_000); // nothing schedules a second attempt
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("ambiguous: our own 30 s abort", async () => {
+    vi.stubGlobal("fetch", vi.fn((_u: string, init?: RequestInit) =>
+      new Promise((_res, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))))));
+    const pending = refreshSessionDetailed(AUTH);
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect((await pending).outcome).toBe("ambiguous");
+  });
+
+  it("ambiguous: a 5xx may have come from a gateway after the rotation committed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bad gateway", { status: 502 })));
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("ambiguous");
+  });
+
+  it("ambiguous: a 200 whose body we cannot read means a rotated token we never saw", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>proxy</html>", { status: 200 })));
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("ambiguous");
+    freshStore();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ nope: 1 }), { status: 200 })));
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("ambiguous");
+  });
+
+  it("superseded: the user signed out while it was in flight — the result is dropped, not resurrected", async () => {
+    let release!: () => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => (release = () => r(new Response(JSON.stringify(SESSION), { status: 200 }))))));
+    const pending = refreshSessionDetailed(AUTH);
+    await vi.advanceTimersByTimeAsync(5);
+    useSession.getState().clear(); // sign-out mid-flight
+    release();
+    expect(await pending).toEqual({ session: null, outcome: "superseded" });
+    expect(useSession.getState().status).toBe("anon");
+  });
+
+  it("single-flight: concurrent callers share ONE request (a rotating token is never presented twice)", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(SESSION), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const [a, b] = await Promise.all([refreshSessionDetailed(AUTH), refreshSession(AUTH)]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a.outcome).toBe("ok");
+    expect(b?.accessToken).toBe("fresh");
+  });
+});

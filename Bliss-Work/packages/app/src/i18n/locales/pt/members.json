@@ -72,7 +72,61 @@
       "suspended": "Acesso de {{name}} suspenso",
       "removed": "Removemos {{name}} do espaço de trabalho"
     },
-    "selfGuard": "Você não pode alterar a sua própria função ou participação. Peça a outro administrador — essa regra impede que o último administrador bloqueie todo mundo, inclusive a si mesmo, fora do espaço de trabalho.",
+    "selfGuard": "Os administradores não podem modificar nem reduzir os próprios privilégios na organização. Entre em contato com o proprietário da organização se for necessária uma alteração de função.",
+    "adminGovernance": {
+      "targetIsAdmin": "Somente o proprietário da organização pode alterar, suspender ou remover um administrador.",
+      "grantAdmin": "Somente o proprietário da organização pode conceder a função de administrador."
+    },
+    "ownership": {
+      "ownerBadge": "Proprietário",
+      "ownerProtected": "{{name}} é o proprietário desta organização. A função e o acesso só podem mudar quando a propriedade for transferida.",
+      "section": {
+        "title": "Propriedade da organização",
+        "hint": "Você é o proprietário desta organização. Para deixar de ser, transfira a propriedade a outro membro — não há outra forma de removê-la.",
+        "transferButton": "Transferir propriedade…"
+      },
+      "dialog": {
+        "title": "Transferir a propriedade da organização",
+        "successorLabel": "Novo proprietário",
+        "successorPlaceholder": "Selecione um membro",
+        "noEligible": "Não há outro membro ativo para receber a propriedade. Convide ou reative alguém primeiro.",
+        "option": "{{name}} — atualmente {{role}}",
+        "roleLabel": "Sua função após a transferência",
+        "roleHint": "O novo proprietário é sempre administrador.",
+        "continue": "Continuar",
+        "back": "Voltar",
+        "confirmTitle": "Transferir a propriedade da organização?",
+        "confirmIntro": "Você está prestes a transferir a propriedade desta organização para <bold>{{name}}</bold>.",
+        "confirmAfter": "Após a transferência:",
+        "confirmNewOwner": "{{name}} será o novo proprietário.",
+        "confirmYourRole": "Sua conta receberá a função: {{role}}.",
+        "confirmNoPrivileges": "Você não terá mais privilégios de proprietário.",
+        "confirmIrreversible": "Esta ação não pode ser revertida sem a autorização do novo proprietário.",
+        "confirmQuestion": "Deseja continuar?",
+        "submit": "Transferir propriedade",
+        "successorMfaHint": "O novo proprietário precisa ter a autenticação em duas etapas ativada.",
+        "optionNoMfa": "{{name}} — sem autenticação em duas etapas",
+        "stepUp": {
+          "intro": "Para confirmar que é você, digite sua senha e um código do seu aplicativo autenticador.",
+          "password": "Senha",
+          "code": "Código de verificação",
+          "backupCode": "Código de backup",
+          "useBackup": "Usar um código de backup",
+          "useTotp": "Usar um código do aplicativo autenticador"
+        }
+      },
+      "toasts": {
+        "transferred": "Propriedade transferida para {{name}}",
+        "signInAgain": "Sua função mudou, então será pedido que você entre novamente em breve."
+      },
+      "errors": {
+        "invalidSuccessor": "Esse membro não pode assumir a propriedade agora. Escolha outra pessoa.",
+        "notOwner": "Somente o proprietário da organização pode transferir a propriedade.",
+        "successorMfa": "Esse membro ainda não ativou a autenticação em duas etapas. Peça que a ative ou escolha outra pessoa.",
+        "ownerMfa": "Ative a autenticação em duas etapas na sua própria conta antes de transferir a propriedade.",
+        "stepUpFailed": "Sua senha ou o código não foi aceito. Confira e tente novamente."
+      }
+    },
     "sections": {
       "role": {
         "title": "Função",

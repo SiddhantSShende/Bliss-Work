@@ -1,0 +1,74 @@
+{
+  "basis": {
+    "title": "So wurde gemessen",
+    "reconciled": "Gemessen anhand der Tastatur- und Zeigeraktivität auf den Geräten dieser Person; sich überschneidende Geräte werden nur einmal gezählt.",
+    "mixed": "Ein Teil dieses Zeitraums wurde vor der cursorbasierten Messung erfasst und nutzt die frühere Methode; beide Teile sind daher nicht direkt vergleichbar.",
+    "legacy": "Mit der früheren Methode gemessen (Zeit in der App und auf Seiten). Die cursorbasierte Messung gilt für Tage, die nach ihrer Aktivierung erfasst wurden.",
+    "disclaimer": "Von Software auf den Geräten der Person gemeldet: wann jemand an Tastatur oder Maus war. Es kann keine Anwesenheit beweisen und misst weder Produktivität noch Arbeitsqualität."
+  },
+  "states": {
+    "active": "Aktiv",
+    "idle": "Inaktiv",
+    "away": "Abwesend",
+    "meeting": "In Meetings",
+    "unknown": "Nicht beobachtet"
+  },
+  "hints": {
+    "away": "Bildschirm gesperrt, im Ruhezustand oder in einer Pause.",
+    "meeting": "Zeit in Anrufen laut Anrufprotokoll, unabhängig davon, ob Tastatur oder Maus benutzt wurden.",
+    "unknown": "Verbunden, aber nichts konnte beobachten, was geschah."
+  },
+  "task": {
+    "onTask": "An einer angegebenen Aufgabe",
+    "unattributed": "Aktiv, keiner Aufgabe zugeordnet"
+  },
+  "sources": {
+    "title": "Woher die Zahlen stammen",
+    "cursor_primary": "Tastatur- und Zeigeraktivität",
+    "legacy_os": "Frühere Methode: Leerlaufzeit des Betriebssystems",
+    "legacy_renderer": "Frühere Methode: Zeit im App-Fenster",
+    "server_derived": "Aus der Verbindungsdauer geschätzt",
+    "legacy_unreconciled": "Frühere Methode: vor der Cursormessung erfasst",
+    "server_meeting": "Anrufprotokoll (vom Meeting-Dienst)"
+  },
+  "status": {
+    "title": "Aktivitätsmessung",
+    "loading": "Wird geprüft…",
+    "onComputer": "An: Tastatur- und Zeigeraktivität wird auf diesem Computer gemessen. Nur wann Sie sie benutzen, nie was Sie tippen oder wohin Sie klicken.",
+    "onWindow": "An: Tastatur- und Zeigeraktivität wird nur in diesem Fenster gemessen. Arbeit in anderen Anwendungen wird nicht gesehen.",
+    "off": "Aus: Ihr Arbeitsbereich hat die Aktivitätsmessung ausgeschaltet.",
+    "neverRecorded": "Nie erfasst: was Sie tippen, Cursorpositionen oder Bewegungspfade, Screenshots, Inhalte der Zwischenablage, Fenstertitel oder Webadressen."
+  },
+  "disclosure": {
+    "input": "Wann Sie Tastatur oder Zeiger benutzen, nur als Uhrzeiten, damit aktive, inaktive, abwesende und Meeting-Zeit unterschieden werden können. Nie was Sie tippen oder worauf Sie zeigen."
+  },
+  "admin": {
+    "title": "Aktivitätsmessung",
+    "description": "Legt fest, ob die Tastatur- und Zeigeraktivität aller Personen in diesem Arbeitsbereich gemessen wird und nach wie vielen Minuten ohne Eingabe man als inaktiv gilt.",
+    "enabled": "Tastatur- und Zeigeraktivität messen",
+    "threshold": "Inaktiv nach",
+    "minutesOption": "{{minutes}} Min.",
+    "saved": "Gespeichert",
+    "saveFailed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
+    "offNote": "Wenn ausgeschaltet, wird für niemanden im Arbeitsbereich neue Aktivität gemessen oder gespeichert. Frühere Aufzeichnungen bleiben erhalten und werden wie erfasst angezeigt.",
+    "propagation": "Änderungen erreichen jedes Gerät innerhalb von etwa 15 Minuten."
+  },
+  "indicators": {
+    "title": "Muster, die einen zweiten Blick verdienen",
+    "note": "Sie weisen auf ungewöhnliche Muster in dem hin, was die Geräte gemeldet haben. Es sind keine Feststellungen über eine Person: Die Aktivität wird von Software auf dem Gerät gemeldet und kann nicht beweisen, dass jemand anwesend war; jedes Muster hat auch gewöhnliche Erklärungen.",
+    "review": "Zur Prüfung",
+    "info": "Zur Information",
+    "days": "Tage: {{days}}",
+    "codes": {
+      "continuous_active": "Eingaben ohne Pause von mehr als fünf Minuten über viele Stunden",
+      "very_long_active_day": "Ungewöhnlich lange aktive Gesamtzeit an einem Tag",
+      "active_without_connection": "Aktivität gemeldet, ohne dass eine Verbindung zu BlissWork aufgezeichnet wurde (Offline-Arbeit sieht so aus)",
+      "late_bulk_delivery": "Ein großer Teil der Aktivität kam mehr als einen Tag verspätet an (Offline-Nachlieferung sieht so aus)",
+      "many_devices": "Von vielen verschiedenen Geräten an einem Tag gemeldet",
+      "shared_device": "Ein Gerät, das auch andere Personen im Arbeitsbereich nutzen",
+      "many_rejected_intervals": "Der Server hat viele der von diesem Gerät gesendeten Einträge abgelehnt",
+      "daily_quota_reached": "Das Tageslimit für gespeicherte Einträge wurde erreicht"
+    },
+    "unknown": "Ein weiteres ungewöhnliches Muster"
+  }
+}

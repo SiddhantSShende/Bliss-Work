@@ -5,6 +5,8 @@ kept, and how to operate it.
 
 Owned by `telemetry-svc` (Python/FastAPI, port 8006, database `telemetrydb`).
 
+**Last verified:** 2026-11-05 against the working tree (code and migrations only — not a running system, not a Windows desktop).
+
 ---
 
 ## 1. What is collected
@@ -15,8 +17,8 @@ Owned by `telemetry-svc` (Python/FastAPI, port 8006, database `telemetrydb`).
 | Messages sent, tasks allocated / acknowledged / completed / reviewed, forwards, blocks | `messaging.events.v1`, `task.events.v1` | **server-observed** |
 | Section visited and dwell time, focus/blur, idle, heartbeat | client beacon (`POST /telemetry/beacon`) | self-reported |
 | Refused screen-capture attempts (`screenshot.attempted`, category `security`) | client beacon, from whichever host detected it | self-reported |
-| Foreground application name, OS idle, screen lock | desktop agent (`apps/desktop/src/main/activity-agent.ts`), opt-in per machine | self-reported |
-| Sites visited | browser extension (`apps/extension`), paired per browser | self-reported |
+| Foreground application (executable name) and OS idle time — **Windows desktop only** | `apps/desktop/src/main/activity-tracker.ts` → renderer → the same beacon, as `app.focus` / `os.idle` events (§7) | self-reported |
+| Active / idle / away / in-meeting **intervals** from keyboard and pointer activity — times and state tokens only | the cursor engine in every client → `POST /telemetry/intervals` (§10) | self-reported, and **primary** wherever it exists |
 
 `source` is stored on every row and rendered distinctly in the UI and the
 export. Server-observed rows are derived from events the services emitted while
@@ -25,24 +27,16 @@ everything else is a claim made by software running on the member's machine.
 **That distinction is load-bearing the moment anyone uses this screen to make a
 decision about a person.**
 
-### Window titles — collected, with explicit consent, encrypted
+### Window titles, sites visited — not collected
 
-Window titles routinely contain document names, customer names and
-password-manager entries, so they are held to a higher bar than the rest of
-this feature:
-
-- Carried only in `detail_enc` (encrypted per-org, read one row at a time on
-  the timeline) — never in `targetId`, which stays the coarse, plaintext,
-  aggregatable application name every rollup groups by. `app_usage_daily`
-  still stores an application name only; no rollup ever sees a title.
-- Gated by the SAME explicit, versioned, per-machine consent as everything
-  else in §7 — turning on activity tracking for a device is what allows
-  titles, not a separate switch, and DeviceActivitySettings.tsx says so in the
-  disclosure list before anyone connects a device.
-- On macOS specifically, reading a title ALSO requires the OS's own Screen
-  Recording permission, independently of BlissWork's consent above. See
-  §8 for the full breakdown — application-name tracking works on macOS
-  without it; only the title half is gated.
+Earlier versions collected window titles (encrypted, behind a per-machine
+consent) and sites visited (browser extension). Both were removed on 2026-09-07
+(commit `10d17352`, "remoing external activity tracking"): the desktop hands
+over an executable name and timestamps only, and there is no extension. The
+`Source` value `extension`, the `ingest_tokens` table and the `site_usage_daily`
+rollup table are **leftovers of that design** — still in the schema (and still
+purged on org deletion), but nothing in `app/` reads or writes them. `detail_enc`
+is still in use, for the encrypted message preview.
 
 ### Not collected, deliberately
 
@@ -64,7 +58,7 @@ One function, `app/routes/subject.py::resolve_subject`, is the entire
 enforcement point:
 
 - every member may read **their own** record (`/telemetry/members/me/*`, or
-  Settings → Your activity);
+  Settings → Activity, `/app/settings/activity`);
 - only an `org_admin` may read **anyone else's**;
 - the org-wide views (`/telemetry/org/summary`, `scope=org` export) are
   admin-only via `require_admin`.
@@ -78,7 +72,7 @@ the world and corrosive everywhere else.
 
 Two different windows. Confusing them is the easiest mistake to make here.
 
-**Visibility (`TELEMETRY_VISIBLE_WINDOW_DAYS`, default 7)** is how far back the
+**Visibility (`VISIBLE_WINDOW_DAYS`, default 7)** is how far back the
 per-event detail can be *browsed*: the member timeline and the session list.
 Those are the intrusive surfaces — a minute-by-minute record of one named
 person — and there is no operational reason to scroll a quarter of them. It is
@@ -91,14 +85,37 @@ which needs the longer arc, and they expose totals rather than a play-by-play.
 
 **Retention** is how long the data is *kept*:
 
-- **Raw events: 90 days** (`TELEMETRY_RAW_RETENTION_DAYS`). `activity_events` is
+- **Raw events: 90 days** (`RAW_RETENTION_DAYS`). `activity_events` is
   partitioned by day, so expiry is a `DROP TABLE` rather than a multi-million-row
   `DELETE` competing with every other service for autovacuum.
-- **Daily rollups: kept forever.** `activity_daily`, `app_usage_daily` and
-  `site_usage_daily` are what make a year-over-year chart possible after the
+- **Daily rollups: kept forever.** `activity_daily` and `app_usage_daily` (the
+  `site_usage_daily` table is no longer populated — §1) are what make a year-over-year chart possible after the
   events behind it are gone.
 - **Sessions: 90 days** after they end.
+- **Cursor-primary intervals (`source=cursor_primary`): `INTERVAL_RETENTION_DAYS`
+  (default 90 days).** A reconciled row is eligible after that age; an
+  unreconciled row is protected until the 2x safety valve (180 days by default).
+- **Derived intervals (`legacy_os`, `legacy_renderer`, `server_derived`):
+  `DERIVED_INTERVAL_RETENTION_DAYS` (default 30 days).** This setting may not
+  exceed `INTERVAL_RETENTION_DAYS`. Reconciled rows are eligible after 30 days;
+  unreconciled rows are protected until the 2x safety valve (60 days by default).
+  `activity_daily` rollups remain after interval inputs are deleted. The table
+  is not partitioned; see §10 and the Phase 8 report.
 - **Kafka dedup keys: 7 days.**
+
+> **Setting names — verified 2026-11-05.** `telemetry-svc` reads its settings with
+> no environment prefix (`app/config.py`: `SettingsConfigDict(env_file=None,
+> extra="ignore")`), so the variables include `RAW_RETENTION_DAYS`,
+> `VISIBLE_WINDOW_DAYS`, `INTERVAL_RETENTION_DAYS`, and
+> `DERIVED_INTERVAL_RETENTION_DAYS`. Checked by instantiating the real `Settings` class:
+> `RAW_RETENTION_DAYS=7` gives 7; `TELEMETRY_RAW_RETENTION_DAYS=7` gives 90 (ignored).
+> `.env.prod.example` used to set the **prefixed** name (`TELEMETRY_RAW_RETENTION_DAYS=90`); compose does not remap it, so editing that line in `.env.prod` would have
+> **silently not changed retention**. *Verified on the production host 2026-11-05:* the live `.env.prod` and the running `telemetry-svc` carry only the prefixed name, so the
+> effective retention today is the code default, 90 days — equal to the intended value, so nothing is wrong today. **Phase 8 (2026-11-05):** the template now ships
+> `RAW_RETENTION_DAYS=90`, `INTERVAL_RETENTION_DAYS=90`, and
+> `DERIVED_INTERVAL_RETENTION_DAYS=30`; `tests/test_config_env_names.py` pins
+> the unprefixed names, defaults, and retention constraints. The live `.env.prod` was deliberately
+> not touched; to make it match, rename the key there and recreate `telemetry-svc` (an authorized operator step, Phase 8 report §9).
 
 ## 4. The nightly jobs
 
@@ -164,191 +181,47 @@ report success otherwise.
   requires recomputing every rollup, so decide while the history is short.
 - **`telemetrydb` is in the nightly backup** (`scripts/backup-db.sh`).
 
-## 7. Agents (desktop app, browser extension)
+## 7. Desktop app and idle tracking (Windows only)
 
-Both are **opt-in per machine** and both authenticate with a single-purpose
-pairing secret rather than a session — see `apps/extension/README.md` for the
-reasoning, which applies identically to the desktop sampler.
+*Verified in code 2026-11-05; not observed on a running desktop.*
 
-- Minted by the member from their own session, for themselves. An admin cannot
-  mint one on someone's behalf; that would be an admin able to write activity
-  attributed to a colleague.
-- Stored only as `sha256(raw)`, scoped to one `(org, user)`, write-only.
-- Revocable from Settings → Your activity, which works even when the device is
-  gone — a wiped laptop cannot unpair itself.
-- **Revoked automatically** when the membership ends: the telemetry consumer
-  handles `user.removed` / `user.deactivated` by revoking that person's tokens,
-  because revoking their sessions does nothing to an agent secret.
+- **Where.** `hasOsActivityTracking()` is true only on `win32`
+  (`apps/desktop/src/shared/os-activity.ts`). macOS and Linux desktops record no
+  foreground-application activity. Their active/idle time comes from the
+  cursor-activity engine in the renderer (§10): on macOS it reads the OS idle
+  counter through `main/os-input.ts`; on Linux it uses window events only, because
+  the OS counter is not trustworthy under Wayland.
+- **What.** `activity-tracker.ts` polls the foreground window (every 3 s) and the
+  OS idle counter, and closes *spans*. A span on the wire is `{kind: "app", name,
+  startedAt, endedAt, durationMs}` or `{kind: "idle", …}` — the executable name,
+  **never its path, a window title, a URL or content** (`activity-outbox.ts`
+  `toWire`).
+- **How it travels.** Main never talks to the backend. Spans wait in a bounded
+  in-memory outbox (500 spans, oldest dropped); the renderer collects them
+  (`activity:drain`) and feeds its `TelemetryQueue`, which sends them through
+  the ordinary **session-authenticated** `POST /telemetry/beacon`
+  (`packages/app/src/lib/activitySpans.ts`). Spans are tagged with their owner
+  and are discarded, not handed on, if a different user signs in.
+- **Control.** Tracking starts when a user is signed in and stops on sign-out
+  (`ipc-auth.ts`). **No per-machine consent switch exists in the code** — the
+  earlier "opt-in per machine" design went with the removed agent. Members are
+  told by `ActivityNotice` and can see their own record under My activity.
+  Whether that notice-only basis is acceptable for the markets BlissWork is sold
+  in is a legal/product decision this document cannot make: **needs owner review**.
+- **No pairing tokens.** There are no agent secrets, no pairing endpoints and no
+  token revocation on `user.removed` / `user.deactivated`: the consumer
+  deliberately ignores membership-lifecycle events (`event_map.py`).
 
-The desktop agent degrades rather than fails: `powerMonitor` idle and lock work
-everywhere with no dependency, and foreground-application sampling is a
-dynamically-loaded optional native module. Where it is unavailable — a build
-without it installed, or a Wayland session, where GNOME and KDE deliberately do
-not expose the active window — the Settings screen says so. An empty "Apps used"
-panel would otherwise read to an admin as "they did no work", which is a
-materially different claim.
+## 8. Removed: browser extension, device pairing, macOS sensor
 
-## 8. macOS desktop sensor — permissions, onboarding, degradation
-
-The desktop activity sensor (`apps/desktop/src/main/activity-agent.ts`) uses
-the SAME code path on Windows, macOS and Linux — it calls `get-windows`
-identically on every platform, and `get-windows` itself is what differs
-underneath. macOS is the one platform with an OS-level permission gate on
-part of what the sensor reads, handled in its own module,
-`apps/desktop/src/main/macos-permissions.ts`, kept isolated from the shared
-sampling logic: a platform assumption is the part that cannot be verified
-without the real operating system in front of you, so it belongs in one small
-module of its own rather than spread through the sensor.
-
-### 8.1 Required permission
-
-| Permission | Required for | NOT required for |
-|---|---|---|
-| **Screen Recording** (macOS System Settings → Privacy & Security → Screen Recording) | Window **title** ("activity.go - BlissWork") | Application **name/process** ("Switched to VS Code") — this works unconditionally |
-
-Only one macOS permission is requested by this feature. `get-windows` also
-supports an **Accessibility** permission (for browser-tab URL detection), but
-this sensor never enables that option — page-level browser context is the
-browser extension's job (see §7 and `apps/extension/README.md`), not the
-desktop sensor's, so Accessibility is never requested here at all.
-
-**Why Screen Recording, specifically:** macOS treats reading another
-application's window title as screen content, gated behind the same TCC
-permission family used for actual screen capture, regardless of whether any
-pixel is ever read. There is no narrower "just the title" permission on
-macOS. Apple's own `get-windows` dependency (`screenRecordingPermission`
-option) documents this exact behavior: with the permission absent, `title`
-comes back as an empty string — never an exception.
-
-### 8.2 First-run behavior
-
-macOS shows its OWN native Screen Recording prompt automatically, the first
-time any gated API is actually called — there is no Electron or BlissWork API
-to trigger that prompt early or suppress it (confirmed: Electron's
-`systemPreferences.askForMediaAccess` explicitly does not accept `'screen'` as
-a media type; only `'microphone' | 'camera'` are supported there). This means:
-
-1. The person clicks **"Turn on for this device"** in Settings → Activity.
-2. `DeviceActivitySettings.tsx` pairs the device, enables the agent, and — on
-   a macOS build specifically — the success toast says *"macOS may ask for
-   Screen Recording access — allow it to include window titles"*, so the
-   native OS dialog that appears moments later reads as expected rather than
-   as something going wrong.
-3. The agent's first sample runs `get-windows`' underlying window-list call,
-   which is what actually triggers the OS prompt.
-4. Whatever the person chooses, application-name tracking is unaffected
-   either way — it does not wait on this decision.
-
-### 8.3 Permission denied (at any point)
-
-`get-windows` never throws for a denied Screen Recording permission; it
-returns `title: ""` silently. `activity-agent.ts`'s `sample()` already treats
-an empty/absent title as "no `detail.title` for this row" (this was already
-true before macOS existed as a target — the same code path handles a
-Windows/Linux window that legitimately has no title). The practical effect:
-
-- **Rows keep recording.** "Switched to VS Code" / duration still appears.
-- **No second line.** The title line ("activity.go - BlissWork") is simply
-  absent — not blank, not a placeholder, not an error string.
-- **The Settings screen says so.** `capability()` returns
-  `titleTracking: false` with a `titleTrackingReason` describing WHY
-  (not-determined / denied / restricted), rendered as a narrow warning
-  distinct from the broader "app tracking isn't available at all" banner —
-  conflating the two would tell someone whose titles are merely ungranted
-  that their whole activity record is broken, which is not true.
-- **A one-click path back.** The same panel offers "Open Screen Recording
-  settings", which deep-links to the exact System Settings pane
-  (`x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture`
-  — confirmed stable across Ventura/Sonoma/Sequoia; NOT independently
-  confirmed on macOS Tahoe, which reportedly relabels the pane in its UI —
-  see §8.5).
-
-### 8.4 Permission revoked while the app is running
-
-This is the genuinely subtle case, and it is handled deliberately rather than
-assumed away:
-
-- Electron's own `systemPreferences.getMediaAccessStatus('screen')` is
-  **documented to go stale** after a change made in System Settings while the
-  app keeps running (tracked upstream as `electron/electron#36722`) — it does
-  not reliably reflect a revocation until the app restarts.
-- So `macos-permissions.ts` does not trust that status alone. Every
-  foreground sample already reads whether a title came back
-  (`recordTitleObservation`, called from `activity-agent.ts`'s existing
-  `sample()` loop — no new sampling, just an interpretation of data already
-  being read); `titleReadWorking()` combines the OS's cached status with the
-  last 5 minutes of REAL observations, and a real "no title" observation
-  overrides a stale "granted" status.
-- The Settings screen polls this every 30 seconds while open, so a
-  revocation is discoverable without needing to close and reopen Settings —
-  see `DeviceActivitySettings.tsx`'s periodic `load()`.
-- Either way — believed-granted-but-actually-revoked, or correctly-detected
-  — the agent never crashes or stops recording application names; the
-  degradation is always "titles silently absent for new rows going forward",
-  never "the whole feature breaks".
-
-### 8.5 What was — and was NOT — verified
-
-**This environment could not run Electron on macOS, sign a build, or trigger
-a real TCC prompt.** No Mac hardware, no Xcode/codesign, no Apple Developer
-identity was available. Saying this feature "supports macOS" on the strength
-of TypeScript compiling for a `darwin` target would be exactly the false
-claim this feature's own requirements warn against, so the honest state is
-recorded here rather than implied by silence.
-
-**Actually verified, in this environment:**
-
-- `apps/desktop` typechecks clean against the extended `capability()`/IPC
-  contract (`tsc --noEmit`, zero new errors).
-- `macos-permissions.ts`'s logic is unit-tested (20 tests,
-  `src/main/macos-permissions.test.ts`) against a mocked
-  `systemPreferences.getMediaAccessStatus`, covering: every documented status
-  value, the platform guard on Windows/Linux, the API-throws case, and —
-  specifically — the `#36722` staleness scenario (a stale "granted" status
-  overridden by a real recent "no title" observation).
-- `DeviceActivitySettings.tsx`'s new branches are tested (9 tests,
-  `DeviceActivitySettings.test.tsx`): the narrow vs. broad warning
-  distinction, the settings-deep-link button, the macOS-only onboarding
-  toast copy, and the 30-second re-poll actually surfacing a state change.
-- The type contract between `get-windows`' documented `MacOSResult`/
-  `MacOSOwner` shape and this codebase's `ForegroundWindow` interface was
-  checked field-by-field against the library's own `.d.ts` (`name`,
-  `processId`, `path` on `BaseOwner`; `title` on `BaseResult`) — structurally
-  compatible, not merely "TypeScript did not complain".
-- The `x-apple.systempreferences:...Privacy_ScreenCapture` deep link and the
-  Screen-Recording-vs-Accessibility permission split were checked against
-  Electron's and `get-windows`' own documentation, not assumed.
-
-**NOT verified — required before this can be called production-ready on
-macOS:**
-
-- A real Screen Recording TCC prompt has never actually been triggered or
-  observed on macOS hardware.
-- `get-windows`' real runtime behavior on macOS (title empty-string-on-denial,
-  `owner.name`/`owner.path` working unconditionally) is taken from its
-  documentation, not independently confirmed by running it.
-- Real revocation timing — whether `titleReadWorking()`'s 5-minute
-  observation window is well-tuned against ACTUAL `getMediaAccessStatus`
-  staleness on current macOS, rather than the general behavior described in
-  the upstream issue — is unverified.
-- Code-signing/notarization interaction: per Apple Developer Forum reports,
-  some Screen-Recording-adjacent preflight checks on macOS Sequoia+ reportedly
-  require a Developer ID–signed binary and can behave inconsistently under
-  ad-hoc signing. This repo's dev builds are not notarized
-  (`electron-builder.mac.notarize: false`); whether that affects THIS specific
-  permission (Screen Recording via `get-windows`, not ScreenCaptureKit
-  directly) has not been tested.
-- The Screen Recording pane's identifier on macOS Tahoe (reportedly relabeled
-  "Screen & System Audio Recording" in Apple's UI) is unconfirmed to still
-  resolve via the same deep link.
-- Universal (arm64 + x64) build behavior is unverified — the `get-windows`
-  native module's prebuilt binaries are assumed to cover both, per the
-  package's own published platform support, not independently confirmed here.
-
-**Required before shipping:** a real macOS test pass — first run (fresh TCC
-database, e.g. via `tccutil reset ScreenCapture com.blisswork.desktop`),
-explicit denial, and revocation-while-running — on an actual, at minimum
-ad-hoc-signed build, ideally on both Intel and Apple Silicon.
+Removed 2026-09-07 (`10d17352`): the browser extension (`apps/extension`), the
+pairing-token agent API (`routes/agent.py`), the desktop `activity-agent.ts`, and
+`macos-permissions.ts` with its Screen Recording onboarding. The previous text of
+this section (the macOS permission and degradation design, and its unverified
+status) is recoverable with `git show 8e2fe50a:Bliss-Work/docs/TELEMETRY.md`.
+**Nothing about macOS foreground-application tracking is implemented today**; if
+it is ever rebuilt, start from that history, and note that the macOS behaviour it
+describes was never run on a Mac.
 
 ## 9. Right to erasure
 
@@ -357,3 +230,25 @@ The per-org DEK model applies here as it does elsewhere: deleting an org's
 permanently unreadable in O(1). The timeline degrades gracefully — surrounding
 metadata still renders, and the undecryptable detail is simply absent rather
 than 500ing the page.
+
+## 10. Cursor-primary measurement
+
+*Implemented 2026-11-05; verified against a scratch Postgres and jsdom — not deployed, and never run on a real Windows, macOS or Linux desktop. Full design, evidence, platform matrix, measurements and checklist: [CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md](CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md).*
+
+Every client runs one shared engine (`packages/shared/src/activity/`) that turns keyboard and pointer activity into non-overlapping **ACTIVE / IDLE / AWAY / MEETING / FOCUS intervals** and sends them to `POST /telemetry/intervals`. It is the **primary** source of activity time; the legacy beacon counters are restated by the server as lower-ranked intervals and are consulted only for instants the cursor engine did not observe. `app/reconcile.py` is the only place that decides precedence, and it never adds durations: two sources or two devices describing the same minute produce one minute.
+
+- **Stored:** state, source, start/end, confidence, evidence *tokens* (`pointer`, `click`, `key`, `os_idle`, …), an away reason, an optional task id, a platform label. **Never:** coordinates or paths, screenshots, keystroke or clipboard contents, window titles, URLs. The schema has no column for them and the API rejects unknown fields.
+- **Where it lands:** `activity_intervals` (forced RLS, migration `0013`); reconciled day totals go in new `activity_daily.rec_*` columns. Days that were never reconciled keep reading their legacy columns unchanged, and a range containing both is labelled `mixed`.
+- **Org control:** `GET`/`PUT /telemetry/settings` (read: any member; write: org admin) — an on/off switch and the idle threshold (60–3600 s). Off stops new measurement for everyone in the org; nothing already recorded is touched. **The switch defaults to ON** (`org_tracking_settings`: no row means enabled, `interval_tracking_enabled DEFAULT true`, threshold 300 s), so every org is measured until an admin turns it off; there is no per-member or per-machine consent step (verified 2026-11-05 in migration `0013` and the code — see the open consent decision in §7). The column is `interval_tracking_enabled` (the companion document calls it `enabled`).
+- **Limits:** 60 requests/min per user, 200 intervals per request, **10,000 stored intervals per user per 24 h** (`MAX_INTERVALS_PER_USER_DAY`); `FIRST_BEAT_MAX_CREDIT_MS` (120000) and `MAX_NEW_SESSIONS_PER_MINUTE` (10) bound what a brand-new legacy session may claim.
+- **Volume and late delivery.** A seeded 8-hour device-day measured about
+  960–1,920 legacy-derived rows versus 57–105 cursor-primary rows; this is a
+  test workload, not production traffic. Derived rows now have the shorter
+  30-day default while cursor-primary rows retain 90 days. The nightly prune
+  keeps unreconciled inputs through their respective 2x safety valves, then
+  deletes them; daily rollups are retained. The late-arrival rollup does not
+  recompute a day outside the derived retention window, since its original
+  inputs may already have expired. `activity_intervals` remains unpartitioned:
+  partitioning was evaluated and deferred, and production growth and vacuum
+  behavior remain unmeasured. See [the Phase 8 report](CURSOR_PRIMARY_TELEMETRY_PHASE_8_REPORT.md).
+- **Self-reported.** A modified client can claim ACTIVE for every minute it is connected; the wall-clock bound limits the damage, it does not prove presence. Do not use these figures as the sole basis for a decision about a person.

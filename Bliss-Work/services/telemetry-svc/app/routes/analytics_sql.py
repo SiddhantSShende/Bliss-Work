@@ -5,13 +5,27 @@ DTO/date helpers live in `analytics_dto.py`.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
 
 from sqlalchemy import text
 
 from ..config import settings
+from ..reconcile_store import online_ms, reconcile_user_day
 from ..schemas import DayBucket, NamedCount, SummaryDTO
 from .analytics_dto import _day_bounds, _summary_from_rollup, _today
+
+# The rec_* columns (migration 0013) ride along on every daily-row read, so every
+# consumer of a day sees the reconciled figures when they exist.
+_REC_COLS = (
+    "rec_active_ms, rec_idle_ms, rec_away_ms, rec_meeting_ms, rec_task_active_ms, "
+    "rec_unknown_ms, rec_online_ms, rec_by_source, rec_by_hour, rec_by_task, rec_anomalies, reconciled_at"
+)
+
+# The org-wide read serves member TOTALS; per-member source and task breakdowns belong to the
+# member view, so they are not fetched (or parsed) for every person (Phase 7: ~40% of the
+# 90-day, 1,000-member org summary).
+_REC_COLS_ORG = _REC_COLS.replace("rec_by_source, rec_by_hour, rec_by_task", "NULL::jsonb AS rec_by_source, rec_by_hour, NULL::jsonb AS rec_by_task")
 
 _LIVE_SESSION_TOTALS = text(
     """
@@ -52,7 +66,7 @@ async def _summary_for(
             text(
                 """
                 SELECT day, active_ms, idle_ms, online_ms, sessions_count, events_count,
-                       by_surface, by_action, by_hour
+                       by_surface, by_action, by_hour, """+_REC_COLS+"""
                   FROM activity_daily
                  WHERE org_id = :org AND user_id = :uid AND day BETWEEN :s AND :e
                  ORDER BY day
@@ -64,9 +78,45 @@ async def _summary_for(
 
     today = _today()
     live = await _today_live(db, org_id, user_id, today) if start <= today <= end else None
+    if start <= today <= end:
+        rows, live = await _reconciled_today(db, org_id, user_id, today, list(rows), live)
     apps = await _top_apps(db, org_id, user_id, start, end)
 
     return _summary_from_rollup(user_id, start, end, rows, live, apps=apps)
+
+
+async def _reconciled_today(db, org_id: str, user_id: str, today: date, rows: list, live):
+    """Today is not rolled up yet (the roller trails by up to its interval), so for
+    ONE member it is reconciled live from the stored intervals — cheap, a single
+    person-day — and substituted as a row, so the totals, the heatmap, the source
+    breakdown and the task split all come from the same figures.
+
+    Returns (rows, live). With no intervals today (an old client, a quiet day)
+    nothing changes and today keeps reading its legacy numbers.
+    """
+    t = await reconcile_user_day(db, org_id, user_id, today)
+    if t is None:
+        return rows, live
+    stored = next((r for r in rows if r.day == today), None)
+    base = stored or SimpleNamespace(
+        active_ms=0, idle_ms=0, online_ms=0, sessions_count=0, events_count=0,
+        by_surface={}, by_action={}, by_hour={},
+    )
+    row = SimpleNamespace(
+        day=today,
+        active_ms=base.active_ms, idle_ms=base.idle_ms, online_ms=base.online_ms,
+        sessions_count=live.sessions if live else base.sessions_count,
+        events_count=live.events if live else base.events_count,
+        by_surface=base.by_surface, by_action=base.by_action, by_hour=base.by_hour,
+        rec_active_ms=t.active_ms, rec_idle_ms=t.idle_ms, rec_away_ms=t.away_ms,
+        rec_meeting_ms=t.meeting_ms, rec_task_active_ms=t.task_active_ms,
+        rec_unknown_ms=t.unknown_ms, rec_online_ms=online_ms(t),
+        rec_by_source=t.by_source,
+        rec_by_hour={str(h): ms for h, ms in enumerate(t.by_hour) if ms},
+        rec_by_task=t.by_task, rec_anomalies=t.anomalies,
+        reconciled_at=datetime.now(timezone.utc),
+    )
+    return [r for r in rows if r.day != today] + [row], None
 
 
 async def _top_apps(db, org_id: str, user_id: str, start: date, end: date) -> list[NamedCount]:
@@ -117,7 +167,7 @@ async def _daily_rows_by_user(
             text(
                 """
                 SELECT user_id, day, active_ms, idle_ms, online_ms, sessions_count,
-                       events_count, by_surface, by_action, by_hour
+                       events_count, by_surface, by_action, by_hour, """+_REC_COLS_ORG+"""
                   FROM activity_daily
                  WHERE org_id = :org AND user_id = ANY(:uids) AND day BETWEEN :s AND :e
                  ORDER BY user_id, day

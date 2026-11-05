@@ -575,7 +575,7 @@ async def workspace_detail(
         org = (
             await conn.execute(
                 text(
-                    "SELECT id, name, slug, plan, created_at, created_by FROM orgs "
+                    "SELECT id, name, slug, plan, created_at, created_by, owner_user_id FROM orgs "
                     "WHERE id = :id AND deleted_at IS NULL"
                 ),
                 {"id": workspace_id},
@@ -615,7 +615,11 @@ async def workspace_detail(
             "slug": org["slug"],
             "plan": org["plan"],
             "createdAt": org["created_at"].isoformat(),
-            "ownerId": str(org["created_by"]) if org["created_by"] else None,
+            "ownerId": (
+                str(org["owner_user_id"] or org["created_by"])
+                if (org["owner_user_id"] or org["created_by"])
+                else None
+            ),
         },
         "members": {"items": members, "total": member_total},
         "activity": activity,

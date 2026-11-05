@@ -18,6 +18,7 @@ import { useSession } from "../store/session";
 import { qk } from "../lib/queryBridge";
 import { Tabs } from "../features/Tabs";
 import { ExportActivityDialog } from "../features/ExportActivityDialog";
+import { TrackingSettingsCard } from "../features/TrackingSettingsCard";
 import { activityRanges, computeRange, parseLocalDay, type RangeKey } from "../lib/dateRange";
 
 /** Workspace-wide activity: the whole team's shape, and a table of who did what. */
@@ -75,6 +76,8 @@ export function OrgActivity() {
       </div>
 
       <div className="min-h-0 flex-1 space-y-6 overflow-auto p-5">
+        <TrackingSettingsCard />
+
         <Tabs tabs={activityRanges()} active={range} onChange={setRange} />
 
         {isLoading ? (

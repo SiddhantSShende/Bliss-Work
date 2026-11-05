@@ -101,3 +101,32 @@ async def test_an_ordinary_unhandled_exception_is_unaffected(client):
         r = await c.get("/boom/generic")
     assert r.status_code == 500
     assert r.json()["error"]["code"] == "internal_error"
+
+
+async def test_domain_error_detail_keeps_its_machine_readable_code():
+    """HTTPException(detail={"code","message",...}) -> envelope code/message,
+    extra keys as `details`; a plain string detail is unchanged."""
+    from fastapi import HTTPException
+
+    app = _make_app()
+
+    @app.get("/boom/domain")
+    async def _domain():
+        raise HTTPException(
+            409, {"code": "OWNER_TRANSFER_REQUIRED", "message": "transfer first", "transferPath": "/x"}
+        )
+
+    @app.get("/boom/plain")
+    async def _plain():
+        raise HTTPException(409, "plain text")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        domain, plain = await c.get("/boom/domain"), await c.get("/boom/plain")
+    assert domain.status_code == 409
+    assert domain.json()["error"] == {
+        "code": "OWNER_TRANSFER_REQUIRED",
+        "message": "transfer first",
+        "requestId": domain.json()["error"]["requestId"],
+        "details": {"transferPath": "/x"},
+    }
+    assert plain.json()["error"]["code"] == "conflict" and plain.json()["error"]["message"] == "plain text"

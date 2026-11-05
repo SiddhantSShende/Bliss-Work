@@ -72,7 +72,61 @@
       "suspended": "{{name}} is suspended",
       "removed": "{{name}} was removed from the workspace"
     },
-    "selfGuard": "You can't change your own role or membership. Ask another admin — that rule is what stops the last admin locking everyone, including themselves, out of the workspace.",
+    "selfGuard": "Administrators cannot modify or reduce their own organizational privileges. Contact the organization Owner if a role change is required.",
+    "adminGovernance": {
+      "targetIsAdmin": "Only the organization owner can change, suspend or remove an administrator.",
+      "grantAdmin": "Only the organization owner can grant the administrator role."
+    },
+    "ownership": {
+      "ownerBadge": "Owner",
+      "ownerProtected": "{{name}} owns this organization. Their role and access can only change when they transfer ownership.",
+      "section": {
+        "title": "Organization ownership",
+        "hint": "You own this organization. To step down, hand ownership to another member — it can't be removed any other way.",
+        "transferButton": "Transfer ownership…"
+      },
+      "dialog": {
+        "title": "Transfer organization ownership",
+        "successorLabel": "New owner",
+        "successorPlaceholder": "Select a member",
+        "noEligible": "There is no other active member to transfer ownership to. Invite or reactivate someone first.",
+        "option": "{{name}} — currently {{role}}",
+        "roleLabel": "Your role after the transfer",
+        "roleHint": "The new owner is always an admin.",
+        "continue": "Continue",
+        "back": "Back",
+        "confirmTitle": "Transfer Organization Ownership?",
+        "confirmIntro": "You are about to transfer ownership of this organization to <bold>{{name}}</bold>.",
+        "confirmAfter": "After the transfer:",
+        "confirmNewOwner": "{{name}} will become the new Owner.",
+        "confirmYourRole": "Your account will be assigned the role: {{role}}.",
+        "confirmNoPrivileges": "You will no longer have Owner privileges.",
+        "confirmIrreversible": "This action cannot be reversed without authorization from the new Owner.",
+        "confirmQuestion": "Do you want to continue?",
+        "submit": "Transfer ownership",
+        "successorMfaHint": "The new owner must have two-factor authentication turned on.",
+        "optionNoMfa": "{{name}} — no two-factor authentication",
+        "stepUp": {
+          "intro": "To confirm it's you, enter your password and a code from your authenticator app.",
+          "password": "Password",
+          "code": "Verification code",
+          "backupCode": "Backup code",
+          "useBackup": "Use a backup code instead",
+          "useTotp": "Use an authenticator code instead"
+        }
+      },
+      "toasts": {
+        "transferred": "Ownership transferred to {{name}}",
+        "signInAgain": "Your role changed, so you'll be asked to sign in again shortly."
+      },
+      "errors": {
+        "invalidSuccessor": "That member can't take ownership right now. Choose someone else.",
+        "notOwner": "Only the organization owner can transfer ownership.",
+        "successorMfa": "That member hasn't turned on two-factor authentication yet. Ask them to enable it, or choose someone else.",
+        "ownerMfa": "Turn on two-factor authentication on your own account before transferring ownership.",
+        "stepUpFailed": "Your password or code was not accepted. Check them and try again."
+      }
+    },
     "sections": {
       "role": {
         "title": "Role",
@@ -172,8 +226,12 @@
   },
   "auditLog": {
     "labels": {
-      "org": { "created": "created the workspace" },
-      "user": { "profile_updated": "updated their profile" },
+      "org": {
+        "created": "created the workspace"
+      },
+      "user": {
+        "profile_updated": "updated their profile"
+      },
       "invite": {
         "created": "invited someone",
         "accepted": "accepted an invite",
@@ -183,7 +241,9 @@
         "reset_requested": "requested a password reset",
         "reset_completed": "completed a password reset"
       },
-      "email": { "verified": "verified their email" },
+      "email": {
+        "verified": "verified their email"
+      },
       "file": {
         "opened": "opened a file",
         "downloaded": "downloaded a file"
@@ -255,14 +315,37 @@
     "actions": {
       "login": "Signed in",
       "logout": "Signed out",
-      "org": { "switched": "Switched workspace" },
-      "message": { "sent": "Sent a message" },
-      "mail": { "attachment": { "downloaded": "Downloaded a mail attachment" } },
-      "attachment": { "opened": "Opened a file", "downloaded": "Downloaded a file" },
-      "file": { "opened": "Opened a file", "downloaded": "Downloaded a file" },
-      "channel": { "message": { "sent": "Posted in a channel" } },
-      "conversation": { "ignored": "Ignored a conversation" },
-      "user": { "blocked": "Blocked someone", "unblocked": "Unblocked someone" },
+      "org": {
+        "switched": "Switched workspace"
+      },
+      "message": {
+        "sent": "Sent a message"
+      },
+      "mail": {
+        "attachment": {
+          "downloaded": "Downloaded a mail attachment"
+        }
+      },
+      "attachment": {
+        "opened": "Opened a file",
+        "downloaded": "Downloaded a file"
+      },
+      "file": {
+        "opened": "Opened a file",
+        "downloaded": "Downloaded a file"
+      },
+      "channel": {
+        "message": {
+          "sent": "Posted in a channel"
+        }
+      },
+      "conversation": {
+        "ignored": "Ignored a conversation"
+      },
+      "user": {
+        "blocked": "Blocked someone",
+        "unblocked": "Unblocked someone"
+      },
       "task": {
         "allocated": "Allocated a task",
         "acknowledged": "Acknowledged a task",
@@ -271,13 +354,25 @@
         "left": "Left a task",
         "reviewed": "Reviewed a task"
       },
-      "route": { "enter": "Opened", "dwell": "Spent time in" },
+      "route": {
+        "enter": "Opened",
+        "dwell": "Spent time in"
+      },
       "focus": "Came back to {{brand}}",
       "blur": "Switched away from {{brand}}",
-      "idle": { "start": "Went idle", "end": "Became active" },
-      "screenshot": { "attempted": "Screenshot attempt blocked" },
-      "app": { "focus": "Used" },
-      "os": { "idle": "Away from keyboard" }
+      "idle": {
+        "start": "Went idle",
+        "end": "Became active"
+      },
+      "screenshot": {
+        "attempted": "Screenshot attempt blocked"
+      },
+      "app": {
+        "focus": "Used"
+      },
+      "os": {
+        "idle": "Away from keyboard"
+      }
     },
     "surfaces": {
       "mail": "Mail",

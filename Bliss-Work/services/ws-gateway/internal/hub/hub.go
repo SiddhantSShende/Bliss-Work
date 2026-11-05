@@ -2,6 +2,7 @@ package hub
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/task-board/ws-gateway/internal/metrics"
 )
@@ -42,7 +43,11 @@ type Conn struct {
 	// existed — such a connection is simply unreachable by a session-scoped
 	// revoke (see internal/revoke) and relies on its own token's expiry.
 	SessionID string
-	Send      chan []byte
+	// AuthzVersion is the authorization version the connection's current token
+	// carried; CloseUserBelow closes the connection when an announcement says
+	// the user's authorization moved past it. Updated on token renewal.
+	AuthzVersion atomic.Int64
+	Send         chan []byte
 	// closeOnce guards Done so it is only closed a single time.
 	closeOnce sync.Once
 	Done      chan struct{}
@@ -205,6 +210,26 @@ func (h *Hub) CloseSession(userID, sessionID string) int {
 
 	for _, c := range targets {
 		c.CloseWithReason("session revoked")
+	}
+	return len(targets)
+}
+
+// CloseUserBelow force-closes this node's sockets of userID whose token carries
+// an authorization version older than `version` (auth-svc announced a role,
+// standing or ownership change). Like CloseSession it only touches THIS node;
+// every node receives the announcement independently. Returns how many it closed.
+func (h *Hub) CloseUserBelow(userID string, version int64) int {
+	h.mu.RLock()
+	conns := h.users[userID]
+	targets := make([]*Conn, 0, len(conns))
+	for _, c := range conns {
+		if c.AuthzVersion.Load() < version {
+			targets = append(targets, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range targets {
+		c.CloseWithReason("authorization changed")
 	}
 	return len(targets)
 }

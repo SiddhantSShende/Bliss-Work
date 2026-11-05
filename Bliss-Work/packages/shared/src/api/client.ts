@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { logger } from "../logging";
+import { IntervalAckSchema, TrackingSettingsSchema, type IntervalBatch } from "../activity/wire";
 import {
   MAX_AUTH_DIRECTORY_ROWS,
   MAX_GRAPHQL_INBOX_RESPONSE_BYTES,
@@ -73,6 +74,7 @@ import {
   LoginResult,
   MemberActivityDTO,
   MemberDTO,
+  TransferOwnershipResult,
   MessageDTO,
   type MessageKind,
   MfaBackupCodesResult,
@@ -225,6 +227,9 @@ function uuid(): string {
  */
 export const MESSAGE_PAGE_SIZE = 50;
 
+/** Deadline for the optional static-map thumbnail (see ApiClient.staticMap). */
+export const STATIC_MAP_TIMEOUT_MS = 8_000;
+
 /** The GraphQL over-HTTP response envelope. `data` is validated by the CALLER's
  *  schema, not here — this only pins the envelope's own shape. */
 const GraphqlEnvelope = z.object({
@@ -334,7 +339,7 @@ async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown
   const contentLength = Number(res.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     await res.body?.cancel();
-    throw new ApiError(502, "response exceeded configured size limit");
+    throw new ApiError(502, "response exceeded configured size limit", { local: true });
   }
 
   const reader = res.body?.getReader();
@@ -349,7 +354,7 @@ async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown
       byteLength += value.byteLength;
       if (byteLength > maxBytes) {
         await reader.cancel();
-        throw new ApiError(502, "response exceeded configured size limit");
+        throw new ApiError(502, "response exceeded configured size limit", { local: true });
       }
       chunks.push(value);
     }
@@ -384,7 +389,7 @@ function enforceArrayLimit(value: unknown, path: readonly string[], maxItems: nu
   }
   for (const target of targets) {
     if (Array.isArray(target) && target.length > maxItems) {
-      throw new ApiError(502, "response exceeded configured collection limit");
+      throw new ApiError(502, "response exceeded configured collection limit", { local: true });
     }
   }
 }
@@ -440,7 +445,7 @@ export class ApiClient {
         });
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") {
-          throw new ApiError(408, `request timed out after ${timeoutMs}ms`);
+          throw new ApiError(408, `request timed out after ${timeoutMs}ms`, { clientTimeout: true });
         }
         throw e; // network / DNS failure — surface as-is
       }
@@ -481,14 +486,14 @@ export class ApiClient {
         const parsed = schema.safeParse(body);
         if (!parsed.success) {
           logger.warn("response validation failed", { issueCount: parsed.error.issues.length });
-          throw new ApiError(502, "invalid response from server", { code: undefined });
+          throw new ApiError(502, "invalid response from server", { code: undefined, local: true });
         }
         return parsed.data;
       }
       return (await res.json()) as T;
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
-        throw new ApiError(408, `request timed out after ${timeoutMs}ms`);
+        throw new ApiError(408, `request timed out after ${timeoutMs}ms`, { clientTimeout: true });
       }
       throw e;
     } finally {
@@ -567,7 +572,7 @@ export class ApiClient {
         operationName,
         issueCount: parsed.error.issues.length,
       });
-      throw new ApiError(502, "invalid response from the GraphQL gateway");
+      throw new ApiError(502, "invalid response from the GraphQL gateway", { local: true });
     }
     return parsed.data;
   }
@@ -772,6 +777,23 @@ export class ApiClient {
       method: "DELETE",
     }, MemberDTO);
   }
+  /** Hand the organization to another active member (Owner only). Atomic on the
+   *  server: the successor becomes Owner and the caller takes `formerOwnerRole`
+   *  in one transaction. Failures carry `ApiError.domainCode`
+   *  (OWNER_TRANSFER_REQUIRED, INVALID_OWNERSHIP_SUCCESSOR, …). Generate
+   *  `operationId` once per user intent and reuse it when retrying. */
+  transferOwnership(input: {
+    successorUserId: string;
+    formerOwnerRole: Role;
+    operationId: string;
+    /** The current Owner's step-up: password + a TOTP or backup code. Required. */
+    stepUp?: { password: string; totpCode?: string; backupCode?: string };
+  }) {
+    return this.req(this.cfg.authBase, "/auth/org/ownership/transfer", {
+      method: "POST",
+      body: JSON.stringify({ ...input, confirm: true }),
+    }, TransferOwnershipResult);
+  }
   /** A member's active sessions — org_admin only. No `isCurrent`: this is
    *  never the admin's own session (self-revoking here is refused server-side
    *  — use `revokeSession` instead). */
@@ -857,6 +879,34 @@ export class ApiClient {
       this.cfg.telemetryBase, "/telemetry/beacon",
       { method: "POST", body: JSON.stringify(body), keepalive: true },
       z.object({ sessionId: z.string(), accepted: z.number() }),
+    );
+  }
+
+  /**
+   * Deliver cursor-engine activity intervals (see activity/). keepalive for the
+   * same reason as sendBeacon. A 200 means every interval in the batch is
+   * settled — stored, already stored, or permanently refused (`rejected`); only
+   * a non-2xx means "send again".
+   */
+  sendIntervals(batch: IntervalBatch) {
+    return this.req(
+      this.cfg.telemetryBase, "/telemetry/intervals",
+      { method: "POST", body: JSON.stringify(batch), keepalive: true },
+      IntervalAckSchema,
+    );
+  }
+
+  /** The org's activity-tracking switch and idle threshold. Readable by any member. */
+  trackingSettings() {
+    return this.req(this.cfg.telemetryBase, "/telemetry/settings", {}, TrackingSettingsSchema);
+  }
+
+  /** Admin only. */
+  updateTrackingSettings(body: { enabled: boolean; idleThresholdSeconds: number }) {
+    return this.req(
+      this.cfg.telemetryBase, "/telemetry/settings",
+      { method: "PUT", body: JSON.stringify(body) },
+      TrackingSettingsSchema,
     );
   }
 
@@ -1757,11 +1807,11 @@ export class ApiClient {
         };
         xhr.ontimeout = () => {
           cleanup();
-          reject(new ApiError(408, "upload timed out"));
+          reject(new ApiError(408, "upload timed out", { clientTimeout: true }));
         };
         xhr.onabort = () => {
           cleanup();
-          reject(timedOut ? new ApiError(408, "upload timed out") : new ApiError(0, "upload cancelled"));
+          reject(timedOut ? new ApiError(408, "upload timed out", { clientTimeout: true }) : new ApiError(0, "upload cancelled"));
         };
 
         if (opts.signal) {
@@ -1793,7 +1843,7 @@ export class ApiClient {
     const parsed = AttachmentDTO.safeParse(res.body);
     if (!parsed.success) {
       logger.warn("upload response validation failed", { issueCount: parsed.error.issues.length });
-      throw new ApiError(502, "invalid response from server");
+      throw new ApiError(502, "invalid response from server", { local: true });
     }
     return parsed.data;
   }
@@ -1843,10 +1893,28 @@ export class ApiClient {
    * provider, and the provider key stays server-side.
    *
    * Resolves to null whenever no thumbnail is available — no API key
-   * configured, provider down, request timed out. That is a supported state,
+   * configured, provider down, a non-image reply. That is a supported state,
    * not an error: the bubble renders a coordinates card instead.
+   *
+   * ── Bounded, and cancellable ──────────────────────────────────────────────
+   * It is optional decoration, so it gets a short deadline (STATIC_MAP_TIMEOUT_MS)
+   * rather than the 30 s every other request gets; the old code had none, and the
+   * mobile share sheet awaits it before showing its preview. The deadline covers
+   * the body read too, not just the headers.
+   *
+   *  - Deadline passed → throws a `TimeoutError` DOMException. NOT null: null is
+   *    cached as a final answer by useStaticMap (staleTime: Infinity), and a slow
+   *    moment must not turn a pin into a coordinates card until the cache expires.
+   *    A rejection leaves the query in `error`, which refetches on remount/focus.
+   *  - `opts.signal` aborted (the query was unmounted) → rethrows that abort, so a
+   *    cancelled request is never mistaken for "no thumbnail".
    */
-  async staticMap(lat: number, lng: number, zoom = 15): Promise<Blob | null> {
+  async staticMap(
+    lat: number,
+    lng: number,
+    zoom = 15,
+    opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<Blob | null> {
     const qs = new URLSearchParams({
       lat: lat.toFixed(5),
       lng: lng.toFixed(5),
@@ -1855,17 +1923,33 @@ export class ApiClient {
     const token = await this.cfg.getToken();
     const headers: Record<string, string> = {};
     if (token) headers["authorization"] = `Bearer ${token}`;
+
+    const controller = new AbortController();
+    const timeoutMs = opts.timeoutMs ?? STATIC_MAP_TIMEOUT_MS;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    const onCallerAbort = () => controller.abort();
+    if (opts.signal?.aborted) onCallerAbort();
+    opts.signal?.addEventListener("abort", onCallerAbort, { once: true });
     try {
       const res = await fetch(
         `${this.cfg.messagingBase}/api/v1/maps/static?${qs.toString()}`,
-        { headers, credentials: "include" },
+        { headers, credentials: "include", signal: controller.signal },
       );
       if (res.status === 204 || !res.ok) return null;
       const blob = await res.blob();
       // Guard the render path: only an image may become an object URL for <img>.
       return blob.type.startsWith("image/") ? blob : null;
-    } catch {
+    } catch (e) {
+      if (timedOut) throw new DOMException("static map request timed out", "TimeoutError");
+      if (opts.signal?.aborted) throw e;
       return null;
+    } finally {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onCallerAbort);
     }
   }
 
@@ -3923,26 +4007,59 @@ export class ApiClient {
 
 export class ApiError extends Error {
   public readonly code: ErrorCode;
+  /** A service's own machine-readable code when it is outside the platform
+   *  `ErrorCode` vocabulary (e.g. auth-svc's OWNER_TRANSFER_REQUIRED). `code`
+   *  then falls back to the HTTP-status default. */
+  public readonly domainCode?: string;
   public readonly requestId: string;
   public readonly details?: Record<string, unknown>;
+  /**
+   * Raised by THIS client, not by the server: a response that failed local
+   * validation or a size/collection bound. The status (502) only says "the reply
+   * was unusable"; asking again returns the same reply, so retry policy must not
+   * treat it as a transient gateway error.
+   */
+  public readonly local: boolean;
+  /** The server's `Retry-After`, in milliseconds, when it sent a usable one. */
+  public readonly retryAfterMs?: number;
+  /**
+   * THIS client gave up waiting (its own abort timer), as opposed to a 408 the
+   * server sent. The status is 408 either way; only this flag says no response
+   * ever arrived, which is what makes it a symptom of a slow or silent server
+   * rather than a verdict from one.
+   */
+  public readonly clientTimeout: boolean;
 
   constructor(
     public readonly status: number,
     message: string,
-    opts: { code?: ErrorCode; requestId?: string; details?: Record<string, unknown> } = {},
+    opts: {
+      code?: ErrorCode;
+      domainCode?: string;
+      requestId?: string;
+      details?: Record<string, unknown>;
+      local?: boolean;
+      retryAfterMs?: number;
+      clientTimeout?: boolean;
+    } = {},
   ) {
     super(message);
     this.name = "ApiError";
     this.code = opts.code ?? httpStatusToCode(status);
+    this.domainCode = opts.domainCode;
     this.requestId = opts.requestId ?? "";
     this.details = opts.details;
+    this.local = opts.local ?? false;
+    this.retryAfterMs = opts.retryAfterMs;
+    this.clientTimeout = opts.clientTimeout ?? false;
   }
 
   static async fromResponse(res: Response): Promise<ApiError> {
     const requestId = res.headers.get("x-request-id") ?? "";
+    const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
     const text = await res.text().catch(() => "");
     if (!text) {
-      return new ApiError(res.status, res.statusText || "request failed", { requestId });
+      return new ApiError(res.status, res.statusText || "request failed", { requestId, retryAfterMs });
     }
     try {
       const body = JSON.parse(text) as Partial<ApiErrorBody>;
@@ -3950,13 +4067,24 @@ export class ApiError extends Error {
       if (err && typeof err === "object") {
         return new ApiError(res.status, err.message ?? res.statusText, {
           code: asErrorCode(err.code),
+          domainCode: asErrorCode(err.code) === undefined && typeof err.code === "string" ? err.code : undefined,
           requestId: err.requestId || requestId,
           details: err.details,
+          retryAfterMs,
         });
       }
     } catch {
       // body wasn't JSON — fall through with the raw text
     }
-    return new ApiError(res.status, text, { requestId });
+    return new ApiError(res.status, text, { requestId, retryAfterMs });
   }
+}
+
+/** `Retry-After` is either delta-seconds or an HTTP date. Anything else, or a
+ *  negative/NaN result, is "no usable hint". */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  const ms = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - now;
+  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
 }

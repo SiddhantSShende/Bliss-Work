@@ -237,11 +237,31 @@ async def test_role_change_blocked_when_billing_denies_and_db_role_unchanged(sa_
         org_id = await _seed_org(conn, _id()[:8])
         admin_id = await _seed_active_member(conn, org_id, "org_admin")
         target_id = await _seed_active_member(conn, org_id, "member")
+        await conn.execute(text("SELECT set_config('app.org_id', :o, true)"), {"o": org_id})
+        await conn.execute(text("UPDATE users SET mfa_enrolled = true, mfa_totp_secret_enc = '\\x01' WHERE id = :u"), {"u": admin_id})
+        await conn.execute(text("UPDATE orgs SET owner_user_id = :u WHERE id = :o"), {"u": admin_id, "o": org_id})  # only the Owner grants admin (F-11)
 
     principal = Principal(user_id=admin_id, org_id=org_id, roles=["org_admin"], username="admin")
     with pytest.raises(HTTPException) as exc_info:
         await members_routes.change_role(_FakeRequest(), target_id, ChangeRoleRequest(role="org_admin"), principal)
     assert exc_info.value.status_code == 402
+
+
+async def test_a_refused_admin_grant_never_reaches_billing(sa_engine, monkeypatch):
+    """F-11 is checked BEFORE billing-svc is called, so a non-Owner admin's attempt to
+    promote cannot reserve (or fail to restore) a seat."""
+    monkeypatch.setattr(members_routes, "engine", sa_engine)
+    reserve = AsyncMock(return_value=None)
+    monkeypatch.setattr(billing_client, "check_and_reserve_membership", reserve)
+    async with sa_engine.begin() as conn:
+        org_id = await _seed_org(conn, _id()[:8])
+        admin_id = await _seed_active_member(conn, org_id, "org_admin")  # an admin, not the Owner (no owner set)
+        target_id = await _seed_active_member(conn, org_id, "member")
+    principal = Principal(user_id=admin_id, org_id=org_id, roles=["org_admin"], username="admin")
+    with pytest.raises(HTTPException) as exc_info:
+        await members_routes.change_role(_FakeRequest(), target_id, ChangeRoleRequest(role="org_admin"), principal)
+    assert exc_info.value.status_code == 403
+    reserve.assert_not_awaited()
 
     async with sa_engine.begin() as conn:
         await conn.execute(text("SELECT set_config('app.org_id', :o, true)"), {"o": org_id})
@@ -282,6 +302,12 @@ async def test_role_change_restores_previous_cost_when_tx_refuses_to_apply(sa_en
         actor_id = await _seed_active_member(conn, org_id, "org_admin")
         target_id = await _seed_active_member(conn, org_id, "member")
         await conn.execute(text("SELECT set_config('app.org_id', :o, true)"), {"o": org_id})
+        # The actor is the Owner: only the Owner may grant org_admin (F-11), and this
+        # test is about the suspended target, not about who may promote.
+        await conn.execute(
+            text("UPDATE users SET mfa_enrolled = true, mfa_totp_secret_enc = '\\x01' WHERE id = :u"), {"u": actor_id}
+        )  # an owner needs verified MFA (0028)
+        await conn.execute(text("UPDATE orgs SET owner_user_id = :u WHERE id = :o"), {"u": actor_id, "o": org_id})
         await conn.execute(text("UPDATE users SET status = 'suspended' WHERE id = :u"), {"u": target_id})
 
     stale_snapshot = MemberDTO(

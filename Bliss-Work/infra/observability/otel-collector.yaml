@@ -146,6 +146,14 @@ exporters:
 
 service:
   extensions: [headers_setter]
+  # The Collector's own counters. Since v0.104 they bind to localhost:8888 by
+  # default, so Prometheus (another container) got `connection refused` and the
+  # `otel-collector-self` scrape job in prometheus.yml could never be up
+  # (observed against the running 0.115.1 container, 2026-11-05). The port is
+  # not published and the network is private, like :8889 above.
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888
   pipelines:
     traces:
       receivers: [otlp]

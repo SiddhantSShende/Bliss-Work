@@ -11,6 +11,7 @@ import { findDeepLink } from "../shared/deeplink";
 import { createAndWireMainWindow, focusMain, getMainWindow } from "./main-window-lifecycle";
 import { initAutoUpdate } from "./updater";
 import { initWindowStateGuard } from "./window-state-guard";
+import { hasRegisteredLoginItem, rememberLoginItemRegistered, shouldRegisterLoginItem, wasStartedAtLogin } from "./login-item";
 import { initScreenshotGuard } from "./screenshot-guard";
 import type { StickyManager } from "./sticky-manager";
 import type { ChatStickyManager } from "./chat-sticky-manager";
@@ -43,13 +44,23 @@ export function bootstrapApp(deps: BootstrapDeps): void {
     // Only configure in packaged builds — in dev (`npm run desktop`), Electron
     // is launched from node_modules and registering its path as a login item
     // would be wrong.
-    app.setLoginItemSettings({
-      openAtLogin: true,
-      openAsHidden: true,
-      args: ["--auto-start"],
-    });
+    // macOS registers once and then respects the user removing the item in
+    // System Settings (login-item.ts); Windows still registers on every launch.
+    if (shouldRegisterLoginItem(process.platform, hasRegisteredLoginItem())) {
+      app.setLoginItemSettings({
+        openAtLogin: true,
+        openAsHidden: true,
+        args: ["--auto-start"],
+      });
+      if (process.platform === "darwin") rememberLoginItemRegistered();
+    }
   }
-  const startedAtLogin = process.argv.includes("--auto-start");
+  // macOS 13+ cannot pass `--auto-start`; it reports the login-item launch itself.
+  const startedAtLogin = wasStartedAtLogin(
+    process.argv,
+    process.platform,
+    process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin,
+  );
 
   // Language first: the menu and tray below are built from it. The renderer
   // re-asserts the real choice over IPC once it has run (see "locale:set").

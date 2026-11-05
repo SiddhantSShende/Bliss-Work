@@ -2,8 +2,14 @@
 
 How code gets from a commit to production and to users' desktops.
 
-For connecting external platforms see [`INTEGRATIONS-SETUP.md`](INTEGRATIONS-SETUP.md);
-for backups, key rotation and the WAF see [`OPERATIONS.md`](OPERATIONS.md).
+The standalone integrations setup guide (`INTEGRATIONS-SETUP.md`) no longer exists; the integration OAuth/webhook
+settings are documented inline in `.env.prod.example` (search for `outlook`).
+For backups, key rotation and the WAF see [`OPERATIONS.md`](OPERATIONS.md).
+
+**Before the first deploy of a service that owns a new database** (as `billing-svc` did): the Postgres data volume only
+runs its init SQL when empty, so the database and role will not exist on an existing host, and the service will crash-loop
+until the 420 s health gate rolls the deploy back. Run `scripts/create-billing-db.sh`-style provisioning first and check
+with `scripts/preflight-db-roles.sh`. The incident that taught this is recorded under *Troubleshooting* below.
 
 ## The pipeline
 
@@ -34,7 +40,7 @@ only `deploy-prod.yml` additionally waits on CI.
  │prod-deploy   │
  └──────┬───────┘       │
         ▼               ▼
- web app + 7 services   installed apps self-update
+ web app + backend       installed apps self-update
  live at communication  on next launch
  .rnrtechs.com
 ```
@@ -572,6 +578,16 @@ not bypass `npm ci` or substitute `npm install` in production.
 **`Cannot fast-forward to origin/Prod-Sid`.** The host has commits `origin/Prod-Sid`
 does not. Someone committed on the box. Resolve by hand — `prod-deploy` will not
 rewrite history under a live build context.
+
+### Incident record: rollback of `99f39326` (2026-11-02)
+
+Merged here from the former `DEPLOYMENT_ROLLBACK_99f39326_ANALYSIS.md` (`git show 8e2fe50a:Bliss-Work/docs/DEPLOYMENT_ROLLBACK_99f39326_ANALYSIS.md`). The investigation changed nothing in production; it reproduced the failure on scratch Postgres 17 containers.
+
+- **What happened.** `make prod-deploy` rolled `99f39326` back to `6117c7b9` automatically because both `billing-svc` replicas never passed `/readyz` inside the 420 s health gate (`billing-svc` is in `DEPLOY_CORE_HEALTH_SERVICES`, so its health is mandatory). The rollback logic behaved correctly. `99f39326` itself did not touch billing configuration.
+- **Root cause.** `billingdb` and the `billing_user` role **did not exist** on that host: the Postgres data volume predates `billing-svc`, and `infra/postgres/init/*` only runs on an empty volume. Postgres reports a missing role and a wrong password identically (`asyncpg InvalidPasswordError`), so the crash-loop looked like a credential mismatch. Rolling the image back cannot fix a missing database, so `billing-svc` kept crash-looping on the old tag. Fix: run `scripts/create-billing-db.sh` once (using the password already in `.env.prod`; no rotation) — see the pre-deploy rule at the top of this file.
+- **Unrelated drift found at the same time.** The compose file pins `postgres-exporter` to `v0.17.1` (v0.16.0 predates Postgres 17 and logs `column "checkpoints_timed" does not exist` on every scrape), but the running container was still on v0.16.0 because `postgres-exporter` is in none of the Makefile's `DEPLOY_*_SERVICES` lists, so no deploy or rollback ever recreates it. Effect: lost `pg_stat_bgwriter_checkpoints_*` metrics only; nothing alerts on them. Applying it means recreating that one container, a production change that was not made. ****Checked 2026-11-05: not recreated** — the running container is still `postgres-exporter:v0.16.0` (created 2026-09-08) while compose pins `v0.17.1`, so the checkpoint-metric errors persist. Still a one-container recreate (a production change needing authorization).**
+- **Still-open proposals (none wired into `make prod-deploy`; changing the Makefile needs review):** run `scripts/preflight-db-roles.sh` early in `prod-deploy` for every DB-owning core service, so a missing database fails in seconds with `MISSING: database=… role=…` instead of after 420 s; distinguish "never became ready" from "exited immediately" in the health-gate output; remind the operator to run `create-<service>-db.sh` when a new DB-owning service is added.
+- **Not investigated:** the `task-board-prod_media_blobs` volume-ownership warning (a named volume, no evidence tied to the failure) and the frontend bundle-size warnings.
 
 ## Notes for the next deploy
 

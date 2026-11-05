@@ -123,7 +123,7 @@ var (
 
 	// ConsumerQuarantinedTotal counts events parked in consumer_dead_letters and
 	// committed past. Every increment is an event that was NOT applied and now
-	// needs an operator (re-drive or resolve) — see docs/WEBSOCKET_PHASE1_REMEDIATION.md.
+	// needs an operator (re-drive or resolve) — see docs/WEBSOCKET_DEPLOYMENT_RUNBOOK.md §10.
 	ConsumerQuarantinedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "messaging_consumer_quarantined_total",
 		Help: "Kafka events parked in consumer_dead_letters instead of being applied.",

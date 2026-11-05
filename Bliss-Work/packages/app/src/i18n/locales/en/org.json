@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "Only the organization owner can delete this workspace. Ask the owner if it needs to go.",
+      "pendingMessage": "A deletion is scheduled. Only the organization owner can cancel it."
+    },
     "toasts": {
       "scheduledTitle": "Workspace scheduled for deletion",
       "scheduledDescription": "Everyone has been signed out. You can cancel until the deadline.",

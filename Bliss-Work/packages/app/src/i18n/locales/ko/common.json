@@ -89,5 +89,18 @@
     "last7": "최근 7일",
     "last30": "최근 30일",
     "last90": "최근 90일"
+  },
+  "connection": {
+    "unreachable": "서버에 연결할 수 없습니다. 다시 시도하는 중…",
+    "retryNow": "지금 다시 시도",
+    "slow": "서버 응답이 느립니다.",
+    "stillConnecting": "서버에 계속 연결하는 중…",
+    "stillConnectingHint": "최대 30초가 걸릴 수 있습니다.",
+    "offlineTitle": "오프라인 상태인 것 같습니다",
+    "offlineHint": "아무것도 전송되지 않았습니다. 다시 연결한 후 다시 시도하세요.",
+    "unconfirmedTitle": "세션을 확인할 수 없습니다",
+    "unconfirmedHint": "서버로부터 올바른 응답을 받지 못했습니다. 계정 보호를 위해 자동으로 다시 시도하지 않습니다. 계속하려면 다시 로그인하세요.",
+    "signInAgain": "다시 로그인",
+    "tryAgain": "다시 시도"
   }
 }

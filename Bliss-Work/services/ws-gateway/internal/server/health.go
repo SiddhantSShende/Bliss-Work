@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/task-board/shared-authzver"
 )
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -34,4 +37,14 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ready"))
+}
+
+// authzStatus maps a verification error to the status a caller should see:
+// 503 when authorization freshness could not be established for a privileged
+// token (fail closed), 401 for everything else (bad signature, expired, stale).
+func authzStatus(err error) int {
+	if errors.Is(err, authzver.ErrUnavailable) {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusUnauthorized
 }

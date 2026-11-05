@@ -136,7 +136,7 @@ class PrincipalMiddleware(BaseHTTPMiddleware):
             from .auth import verify_bearer
 
             try:
-                request.state.principal = await verify_bearer(auth)
+                request.state.principal = await verify_bearer(auth, request.method)
             except Exception:  # noqa: BLE001 — identity is best-effort here
                 request.state.principal = None
         else:

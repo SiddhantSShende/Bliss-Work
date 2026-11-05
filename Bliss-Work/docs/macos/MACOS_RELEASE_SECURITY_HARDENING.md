@@ -1,7 +1,7 @@
 # macOS Release Security Hardening — 2026-11-03
 
 This records a focused fix for one confirmed finding from
-`MACOS_RELEASE_READINESS_AUDIT.md`: the mac release path could report success
+`MACOS_RELEASE_DECISION.md` Appendix B: the mac release path could report success
 while shipping an unsigned/unnotarized artifact. It also adds the one
 confirmed functional gap from that audit (no Dock hide/show for tray-only
 mode). No other findings in the prior audits were touched.

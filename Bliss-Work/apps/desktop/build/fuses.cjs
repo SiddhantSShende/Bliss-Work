@@ -12,6 +12,29 @@
 const { flipFuses, FuseVersion, FuseV1Options } = require("@electron/fuses");
 const { LinuxPackager } = require("app-builder-lib");
 
+/**
+ * macOS arm64 only. Apple Silicon kills a Mach-O whose page hashes no longer
+ * match its embedded signature. Electron ships its arm64 binaries ad-hoc
+ * (linker) signed, and flipping a fuse rewrites a page of the Electron
+ * Framework, so that signature is stale the moment this hook finishes. A
+ * Developer ID signing pass runs after this hook and re-seals the whole bundle,
+ * but a build with no signing identity has no such pass and would ship an app
+ * that dies at launch (verified on a real macos-26-arm64 CI artifact: one
+ * mismatched page, exactly where the fuse wire sits).
+ *
+ * @electron/fuses can re-apply the ad-hoc signature itself, but only through
+ * `codesign`, which exists on macOS alone.
+ *
+ *   "reset"            → ask @electron/fuses to re-sign ad hoc (macOS host)
+ *   "unsupported-host" → arm64 mac target built off a Mac: cannot be repaired here
+ *   "none"             → every other target; behaviour is exactly what it was
+ */
+function adHocResetDecision(isDarwinArm64, hostPlatform) {
+  if (!isDarwinArm64) return "none";
+  return hostPlatform === "darwin" ? "reset" : "unsupported-host";
+}
+exports.adHocResetDecision = adHocResetDecision;
+
 exports.default = async function afterPack(context) {
   const { electronPlatformName, appOutDir } = context;
   // electron-builder only puts `executableName` on LinuxPackager instances;
@@ -29,8 +52,22 @@ exports.default = async function afterPack(context) {
       ? require("path").join(appOutDir, `${execName}.app`, "Contents", "MacOS", execName)
       : require("path").join(appOutDir, `${execName}${ext}`);
 
+  // Lazy: builder-util is only needed to name the arm64 arch, and only a mac
+  // target asks the question, so win32/linux packaging never loads it here.
+  const isDarwinArm64 =
+    electronPlatformName === "darwin" && context.arch === require("builder-util").Arch.arm64;
+  const adHoc = adHocResetDecision(isDarwinArm64, process.platform);
+  if (adHoc === "unsupported-host") {
+    console.warn(
+      "[fuses] WARNING: macOS arm64 package built on a non-macOS host — flipping fuses invalidates " +
+        "the Electron Framework's ad-hoc signature and it cannot be re-signed here. This build will " +
+        "NOT launch on Apple Silicon unless it is Developer ID signed on a Mac afterwards.",
+    );
+  }
+
   await flipFuses(executablePath, {
     version: FuseVersion.V1,
+    resetAdHocDarwinSignature: adHoc === "reset",
     [FuseV1Options.RunAsNode]: false,
     [FuseV1Options.EnableCookieEncryption]: true,
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,

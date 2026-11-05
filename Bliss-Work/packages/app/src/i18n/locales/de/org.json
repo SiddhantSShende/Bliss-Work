@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "Nur der Inhaber der Organisation kann diesen Arbeitsbereich löschen. Wenden Sie sich an den Inhaber, wenn er entfernt werden soll.",
+      "pendingMessage": "Eine Löschung ist geplant. Nur der Inhaber der Organisation kann sie abbrechen."
+    },
     "toasts": {
       "scheduledTitle": "Löschung des Arbeitsbereichs geplant",
       "scheduledDescription": "Alle wurden abgemeldet. Sie können bis zur Frist abbrechen.",

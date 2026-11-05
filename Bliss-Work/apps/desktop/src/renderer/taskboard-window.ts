@@ -43,6 +43,9 @@ declare global {
       /** The main process owns idle/active accounting on this platform. */
       osActivityTracking: boolean;
       drainActivitySpans: () => Promise<unknown>;
+      /** Absent where the OS idle counter is not trustworthy (Linux). */
+      readOsInput?: () => Promise<unknown>;
+      activityPlatform: "windows" | "macos" | "linux";
       /** Absent on platforms with no OS location-privacy page (Linux). */
       openLocationSettings?: () => Promise<boolean>;
       /** Absent on platforms with no OS camera/microphone-privacy page (Linux). */

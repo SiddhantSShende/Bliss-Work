@@ -252,9 +252,47 @@ async def run(dry_run: bool = False) -> int:
                 ),
                 {"d": settings.raw_retention_days},
             )
+            # Cursor-engine / derived intervals (migration 0013). Kept until their
+            # day has been reconciled into activity_daily, the same rule the raw
+            # events follow — dropping them first would lose the only input the
+            # reconciled numbers can be recomputed from. The second arm is a
+            # valve, not the rule: a day that never reconciled (the rollup was
+            # broken for months) must not hold personal activity data forever.
+            intervals_gone = await db.execute(
+                text(
+                    "DELETE FROM activity_intervals i "
+                    "WHERE (i.ended_at < now() - make_interval(days => :d) AND EXISTS ("
+                    "        SELECT 1 FROM activity_daily a "
+                    "         WHERE a.org_id = i.org_id AND a.user_id = i.user_id "
+                    "           AND a.day = (i.started_at AT TIME ZONE :tz)::date "
+                    "           AND a.reconciled_at IS NOT NULL)) "
+                    "   OR i.ended_at < now() - make_interval(days => :d2)"
+                ),
+                {"d": settings.interval_retention_days, "d2": settings.interval_retention_days * 2,
+                 "tz": settings.rollup_timezone},
+            )
+            # Derived rows dominate the table (~90%: one or two rows per 30 s beacon against ~90 per
+            # cursor device-day) and are only a fallback input, so they leave sooner than cursor
+            # rows — under the same reconciled-day guard, and with the same never-forever valve.
+            derived_days = min(settings.derived_interval_retention_days, settings.interval_retention_days)
+            derived_gone = await db.execute(
+                text(
+                    "DELETE FROM activity_intervals i "
+                    "WHERE i.source <> 'cursor_primary' "
+                    "  AND ((i.ended_at < now() - make_interval(days => :d) AND EXISTS ("
+                    "        SELECT 1 FROM activity_daily a "
+                    "         WHERE a.org_id = i.org_id AND a.user_id = i.user_id "
+                    "           AND a.day = (i.started_at AT TIME ZONE :tz)::date "
+                    "           AND a.reconciled_at IS NOT NULL)) "
+                    "   OR i.ended_at < now() - make_interval(days => :d2))"
+                ),
+                {"d": derived_days, "d2": derived_days * 2, "tz": settings.rollup_timezone},
+            )
             await db.commit()
             log.info(
                 "prune_complete",
+                activity_intervals_deleted=intervals_gone.rowcount + derived_gone.rowcount,
+                derived_intervals_deleted=derived_gone.rowcount,
                 partitions_dropped=dropped,
                 sessions_deleted=sessions_gone.rowcount,
                 consumed_deleted=consumed_gone.rowcount,

@@ -10,3 +10,4 @@ export * from "./lib/jwt";
 export * from "./graphql/operations";
 export * from "./api/client";
 export * from "./api/responseLimits";
+export * from "./activity";

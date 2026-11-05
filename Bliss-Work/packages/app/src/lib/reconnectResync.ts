@@ -4,9 +4,11 @@ import type { WsStatus } from "@taskboard/shared";
 /**
  * Cache resync after the WebSocket comes back.
  *
- * The gateway replays at most the last 200 events on reconnect. A laptop that
- * slept overnight, a long network loss or a gateway deploy can miss more than
- * that (or events older than the outbox), and `refetchOnWindowFocus` is off, so
+ * The gateway replays at most the last 100 events on reconnect (maxReplayHard
+ * and maxReplayDefault in ws-gateway's store/outbox.go; the per-user outbox is
+ * also trimmed to 100 entries and expires after 24 h). A laptop that slept
+ * overnight, a long network loss or a gateway deploy can miss more than that
+ * (or events older than the outbox), and `refetchOnWindowFocus` is off, so
  * without this the open screens would keep showing stale messages, inbox and
  * tasks until something else happened to refetch them.
  *

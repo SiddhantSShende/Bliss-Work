@@ -44,7 +44,8 @@ BACKUP="${BACKUP:-/home/ubuntu/BlissWork/downloads-backup}"
 installers=()
 while IFS= read -r f; do installers+=("$f"); done < <(
   find "$SRC" -maxdepth 1 -type f \( -name 'BlissWork-*.exe' -o -name 'BlissWork-*.dmg' \
-    -o -name 'BlissWork-*.AppImage' -o -name 'BlissWork-*.deb' -o -name 'BlissWork-*.blockmap' \) | sort
+    -o -name 'BlissWork-*.AppImage' -o -name 'BlissWork-*.deb' -o -name 'BlissWork-*.blockmap' \
+    -o -name 'BlissWork-mac-*.zip' \) | sort
 )
 manifests=()
 while IFS= read -r f; do manifests+=("$f"); done < <(
@@ -73,6 +74,9 @@ for f in "${installers[@]}"; do
     *.exe)      [ "${magic:0:4}" = "4d5a" ] || { echo "  ✗ $name is not a PE binary" >&2; exit 1; } ;;
     *.deb)      [ "${magic:0:8}" = "213c6172" ] || { echo "  ✗ $name is not a .deb archive" >&2; exit 1; } ;;
     *.AppImage) [ "${magic:0:4}" = "7f45" ] || { echo "  ✗ $name is not an ELF binary" >&2; exit 1; } ;;
+    # macOS auto-update installs from the .zip (never the .dmg), so latest-mac.yml
+    # points at it; publishing the manifest without the zip makes every update 404.
+    *.zip)      [ "${magic:0:8}" = "504b0304" ] || { echo "  ✗ $name is not a zip archive" >&2; exit 1; } ;;
   esac
   printf '  ✓ %-40s %s bytes\n' "$name" "$size"
 done

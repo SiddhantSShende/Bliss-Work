@@ -278,7 +278,7 @@ async def accept_invite_tx(
         await conn.execute(
             text(
                 """
-                SELECT id, org_id, email, role_id, status, expires_at
+                SELECT id, org_id, email, role_id, status, expires_at, invited_by
                 FROM invites
                 WHERE token_hash = :hash
                 FOR UPDATE
@@ -295,6 +295,29 @@ async def accept_invite_tx(
     # Bind RLS to the invite's org and drop the bypass before any write/crypto.
     await conn.execute(text("SELECT set_config('app.bypass_rls', 'off', true)"))
     await service.set_org_guc(conn, org_id)
+    # An administrator invitation is only honoured while the person who issued it
+    # is STILL the org's Owner (F-11: only the Owner creates administrators). An
+    # invite minted before that rule existed, or by someone who has since been
+    # demoted, suspended, removed or replaced as Owner, is dead. The answer is the
+    # same generic one as for an expired invite.
+    if (
+        await conn.execute(text("SELECT name FROM roles WHERE id = :r"), {"r": int(invite.role_id)})
+    ).scalar() == "org_admin":
+        from .members_service import _lock_org_admins
+
+        await _lock_org_admins(conn, org_id)
+        still_owner = (
+            await conn.execute(
+                text(
+                    "SELECT 1 FROM orgs o JOIN users u ON u.id = o.owner_user_id AND u.status = 'active' "
+                    "WHERE o.id = :o AND o.owner_user_id = :by AND o.deleted_at IS NULL"
+                ),
+                {"o": org_id, "by": invite.invited_by},
+            )
+        ).first()
+        if still_owner is None:
+            log.warning("admin_invite_refused_issuer_not_owner", invite_id=str(invite.id), org_id=org_id)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired invite")
     c = cryptor()
     email_enc = await c.encrypt(conn, org_id, str(invite.email))
     email_bidx = c.blind_index(str(invite.email))

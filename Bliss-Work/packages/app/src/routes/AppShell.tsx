@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MailWarning, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -13,11 +13,15 @@ import { listSectionOf, railSectionOf } from "../lib/section";
 import { useSelectedChat } from "../lib/selectedChat";
 import { useSyncUnreadCounts } from "../lib/useSyncUnreadCounts";
 import { TelemetryBridge } from "../lib/telemetry";
+import { CursorActivityBridge } from "../lib/CursorActivityBridge";
 import { CallProvider } from "../lib/useCall";
 import { CallUI } from "../features/CallUI";
 import { NotificationsPanel } from "../features/NotificationsPanel";
 import { MobileNavDrawer } from "../features/MobileNavDrawer";
 import { TopNavbar } from "../features/TopNavbar";
+import { RouteOutlet } from "../features/RouteOutlet";
+import { ConnectionNotice } from "../features/ConnectionNotice";
+import { prefetchRoutes } from "../lib/lazyRoute";
 import { Rail } from "./Rail";
 import { ChatsList } from "./ChatsList";
 import { TasksList } from "./TasksList";
@@ -64,9 +68,25 @@ const PANE_WIDTHS = {
   },
 } as const;
 
+/** The chunks behind the rail, most-visited first. Names are lazyRoute()'s export
+ *  names (App.tsx); a name no route registered is skipped. The landing page
+ *  (Analytics) is already loading by the time this runs. */
+const WARM_ROUTES = [
+  "Tasks",
+  "MailLayout",
+  "MeetingsLayout",
+  "MeetingsCalendar",
+  "DMView",
+  "ChannelView",
+  "MemberDetail",
+  "Settings",
+  "Org",
+] as const;
+
 export function AppShell() {
   const { api, config } = useRuntime();
   const loc = useLocation();
+  useEffect(() => prefetchRoutes(WARM_ROUTES), []);
   const [notifOpen, setNotifOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -153,9 +173,11 @@ export function AppShell() {
       <NotificationClickBridge />
       <TaskChatOpenBridge />
       <TelemetryBridge />
+      <CursorActivityBridge />
       <CallUI />
       <VerifyEmailBanner />
       <MfaRequiredBanner />
+      <ConnectionNotice />
       <TopNavbar unread={unread} onOpenNotifs={() => setNotifOpen(true)} onOpenDrawer={() => setDrawerOpen(true)} />
 
       <div className="flex min-h-0 flex-1 gap-2 overflow-hidden p-2">
@@ -195,7 +217,7 @@ export function AppShell() {
             showMainOnMobile ? "block" : "hidden"
           } md:block`}
         >
-          <Outlet />
+          <RouteOutlet />
         </main>
       </div>
 

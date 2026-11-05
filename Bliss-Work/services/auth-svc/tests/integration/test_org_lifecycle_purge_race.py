@@ -55,7 +55,10 @@ async def _seed_org_and_admin(conn, **org_fields) -> tuple[str, str, str]:
          "drb": fields["delete_requested_by"], "pa": fields["purge_after"]},
     )
     await conn.execute(
-        text("INSERT INTO users (id, org_id, username, password_hash) VALUES (:id, :org, :un, 'x')"),
+        text(
+            "INSERT INTO users (id, org_id, username, password_hash, mfa_enrolled, mfa_totp_secret_enc) "
+            "VALUES (:id, :org, :un, 'x', true, '\\x01')"  # MFA-enrolled: required of an assigned owner (0028)
+        ),
         {"id": admin_id, "org": org_id, "un": f"admin-{admin_id[:8]}"},
     )
     role_id = (await conn.execute(text("SELECT id FROM roles WHERE name = 'org_admin'"))).scalar()
@@ -63,18 +66,27 @@ async def _seed_org_and_admin(conn, **org_fields) -> tuple[str, str, str]:
         text("INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:u, :r, :o)"),
         {"u": admin_id, "r": role_id, "o": org_id},
     )
+    # The admin is the org's Owner (deletion is Owner-only); assigned after the
+    # grant exists because 0027's orgs trigger validates it.
+    await conn.execute(
+        text("UPDATE orgs SET owner_user_id = :u WHERE id = :o"), {"u": admin_id, "o": org_id}
+    )
     return org_id, slug, admin_id
 
 
 async def _mark_purged(sa_engine, org_id: str) -> None:
-    """What the purge job's own final UPDATE does to the row (app/jobs/
+    """What the purge job's own UPDATE does to the row (app/jobs/
     purge_orgs.py::purge_one) — run in its OWN transaction, committed
-    independently, exactly as the real job would."""
+    independently, exactly as the real job would. The job only ever purges an org
+    whose grace period has elapsed, and migration 0027's orgs_deleted_guard
+    enforces that, so the row is made due in the same statement."""
     async with sa_engine.begin() as conn:
         await service.set_bypass_rls(conn)
         await conn.execute(
             text(
                 "UPDATE orgs SET deleted_at = now(), name = '(deleted)', "
+                "delete_requested_at = now() - interval '8 days', "
+                "purge_after = now() - interval '1 day', "
                 "delete_requested_by = NULL WHERE id = :id"
             ),
             {"id": org_id},
@@ -144,14 +156,15 @@ async def test_request_delete_does_not_resurrect_an_already_purged_org(
     monkeypatch.setattr(org_lifecycle, "_load", _race_after_load(sa_engine, org_id))
 
     with pytest.raises(HTTPException) as exc:
-        await org_lifecycle.request_delete(DeleteOrgRequest(slug=slug), principal)
+        await org_lifecycle._request_delete(DeleteOrgRequest(slug=slug), principal)
     assert exc.value.status_code == 409
 
     row = await _org_row(sa_engine, org_id)
     assert row.deleted_at is not None, "the org must still be purged"
     # The bug: delete-scheduling fields resurrected on an already-purged org.
-    assert row.delete_requested_at is None, "request_delete resurrected delete_requested_at"
-    assert row.purge_after is None, "request_delete resurrected purge_after"
+    # The purge had already made the row due; a resurrected request would have
+    # pushed purge_after back into the future.
+    assert row.purge_after < datetime.now(timezone.utc), "request_delete resurrected purge_after"
 
     audit_n, event_n = await _audit_and_events(sa_engine, org_id, "org.delete_requested")
     assert audit_n == 0, "a misleading org.delete_requested audit entry was written"
@@ -175,7 +188,7 @@ async def test_cancel_delete_does_not_write_a_misleading_event_for_a_purged_org(
     monkeypatch.setattr(org_lifecycle, "_load", _race_after_load(sa_engine, org_id))
 
     with pytest.raises(HTTPException) as exc:
-        await org_lifecycle.cancel_delete(principal)
+        await org_lifecycle._cancel_delete(principal)
     assert exc.value.status_code == 409
 
     row = await _org_row(sa_engine, org_id)
@@ -193,7 +206,7 @@ async def test_request_delete_still_works_when_nothing_races_it(monkeypatch, sa_
     principal = Principal(user_id=admin_id, org_id=org_id, roles=["org_admin"], username="admin")
     monkeypatch.setattr(org_lifecycle, "engine", sa_engine)
 
-    result = await org_lifecycle.request_delete(DeleteOrgRequest(slug=slug), principal)
+    result = await org_lifecycle._request_delete(DeleteOrgRequest(slug=slug), principal)
     assert result.purgeAfter is not None
 
     row = await _org_row(sa_engine, org_id)
@@ -217,7 +230,7 @@ async def test_cancel_delete_still_works_when_nothing_races_it(monkeypatch, sa_e
     principal = Principal(user_id=admin_id, org_id=org_id, roles=["org_admin"], username="admin")
     monkeypatch.setattr(org_lifecycle, "engine", sa_engine)
 
-    result = await org_lifecycle.cancel_delete(principal)
+    result = await org_lifecycle._cancel_delete(principal)
     assert result.purgeAfter is None
 
     row = await _org_row(sa_engine, org_id)

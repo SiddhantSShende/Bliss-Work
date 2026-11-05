@@ -3,8 +3,20 @@ name: task-board
 # Full local stack. Bring up with `make up` (or `docker compose up -d --build`).
 # The Electron desktop app runs on the HOST via `npm run desktop`, not in compose.
 
+# Docker's default json-file driver has no size cap, so container logs grow until the
+# disk fills (this dev stack's integrations-svc log reached 1.8 GB). 10 MB x 3 files
+# bounds each container at 30 MB. Applied to the app and observability containers
+# only; stateful infra (postgres, redis, kafka, vault, nats) is left untouched so a
+# log setting never forces their recreation. See docker-compose.prod.yml.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-svc-defaults: &svc-defaults
   restart: unless-stopped
+  logging: *default-logging
   env_file: .env
   networks: [taskboard]
 
@@ -131,7 +143,13 @@ services:
       postgres: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8001/readyz').status==200 else 1)\""]
+      # Plain-socket probe, exec form. The previous `CMD-SHELL python -c "import
+      # urllib.request ..."` spawned a shell plus a Python that imported the whole
+      # http/ssl/email stack every 10 s: measured 410 ms CPU per probe vs 191 ms
+      # for this (43 ms of both is docker-exec overhead), and across 14 replicas it
+      # was ~4x the CPU of the application processes themselves. Same contract:
+      # exit 0 only on an HTTP 200 from /readyz; refused/timeout/non-200 fail.
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8001),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -168,7 +186,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8002/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8002),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -222,6 +240,7 @@ services:
   # Same isolation as production (docker-compose.prod.yml documents why): its own
   # internal-only network, no env_file, no published port, read-only, no caps.
   doc-converter:
+    logging: *default-logging
     build:
       context: .
       dockerfile: services/doc-converter/Dockerfile
@@ -255,7 +274,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy } # warm JWKS cache after the signer is up
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8005/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8005),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -273,7 +292,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy } # warm JWKS cache after the signer is up
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8006/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8006),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -297,7 +316,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy } # warm JWKS cache after the signer is up
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8008/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8008),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -451,6 +470,7 @@ services:
   # Tempo (traces), Prometheus (metrics, scraped at :8889), and Loki (logs).
   # Grafana (http://localhost:3000, anonymous admin) visualises all three.
   otel-collector:
+    logging: *default-logging
     image: otel/opentelemetry-collector-contrib:0.115.1
     profiles: ["observability"]
     restart: unless-stopped
@@ -460,6 +480,7 @@ services:
     networks: [taskboard]
 
   prometheus:
+    logging: *default-logging
     image: prom/prometheus:v3.1.0
     profiles: ["observability"]
     restart: unless-stopped
@@ -480,6 +501,7 @@ services:
   # finishes, and Prometheus scrapes THIS gateway on its normal interval,
   # seeing whatever was last pushed until the next run overwrites it.
   pushgateway:
+    logging: *default-logging
     image: prom/pushgateway:v1.9.0
     profiles: ["observability"]
     restart: unless-stopped
@@ -496,6 +518,7 @@ services:
   # alert to a webhook sink; prod options (Slack/PagerDuty/email) are documented
   # in docs/OBSERVABILITY-ALERTS.md and stubbed in alertmanager.yml.
   alertmanager:
+    logging: *default-logging
     image: prom/alertmanager:v0.27.0
     profiles: ["observability"]
     restart: unless-stopped
@@ -507,6 +530,7 @@ services:
     networks: [taskboard]
 
   tempo:
+    logging: *default-logging
     image: grafana/tempo:2.6.1
     profiles: ["observability"]
     restart: unless-stopped
@@ -517,6 +541,7 @@ services:
     networks: [taskboard]
 
   loki:
+    logging: *default-logging
     image: grafana/loki:3.3.2
     profiles: ["observability"]
     restart: unless-stopped
@@ -526,6 +551,7 @@ services:
     networks: [taskboard]
 
   grafana:
+    logging: *default-logging
     image: grafana/grafana:11.4.0
     profiles: ["observability"]
     restart: unless-stopped

@@ -31,8 +31,8 @@ npm run preview    # preview the production build → http://localhost:4173
 
 ## Deploy
 
-Pushing to `main` deploys automatically:
-[`.github/workflows/deploy-site.yml`](.github/workflows/deploy-site.yml) SSHes to
+A push to `Prod-Sid` triggers the deploy workflow (it does not trigger on `main`):
+[`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) SSHes to
 the VPS and runs [`scripts/deploy-site.sh`](scripts/deploy-site.sh), which pulls,
 `npm ci`, typechecks, builds into a staging directory, and rsyncs the result into
 `dist/`. Caddy bind-mounts that `dist/` read-only at `/srv/blisswork` and serves

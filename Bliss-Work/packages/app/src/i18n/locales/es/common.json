@@ -95,5 +95,18 @@
     "last7": "Últimos 7 días",
     "last30": "Últimos 30 días",
     "last90": "Últimos 90 días"
+  },
+  "connection": {
+    "unreachable": "No se puede conectar con el servidor. Reintentando…",
+    "retryNow": "Reintentar ahora",
+    "slow": "El servidor tarda en responder.",
+    "stillConnecting": "Todavía conectando con el servidor…",
+    "stillConnectingHint": "Esto puede tardar hasta 30 segundos.",
+    "offlineTitle": "Parece que no tienes conexión",
+    "offlineHint": "No se ha enviado nada. Vuelve a conectarte e inténtalo de nuevo.",
+    "unconfirmedTitle": "No pudimos confirmar tu sesión",
+    "unconfirmedHint": "No recibimos una respuesta utilizable del servidor. Para proteger tu cuenta no lo reintentaremos automáticamente: inicia sesión de nuevo para continuar.",
+    "signInAgain": "Iniciar sesión de nuevo",
+    "tryAgain": "Reintentar"
   }
 }

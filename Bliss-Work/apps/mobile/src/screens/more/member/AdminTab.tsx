@@ -20,7 +20,7 @@ type Lifecycle = 'suspend' | 'reactivate' | 'remove';
  * are rare, consequential actions and a wrong flash that rolls back is worse
  * than waiting for the server. Per-session sign-out lives on the Sessions tab.
  */
-export function AdminTab({ member, isSelf }: { member: MemberDTO; isSelf: boolean }) {
+export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO; isSelf: boolean; viewerIsOwner: boolean }) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { api } = useRuntime();
@@ -43,13 +43,30 @@ export function AdminTab({ member, isSelf }: { member: MemberDTO; isSelf: boolea
   });
   const busy = role.isPending || lifecycle.isPending;
 
+  // Nobody edits their own role. The Owner steps down only through an ownership
+  // transfer (picker + confirmation, in the web and desktop apps); every other
+  // admin is told to ask the Owner. The server enforces both regardless.
   if (isSelf) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
         <Card>
           <Text style={styles.hint}>
-            You can't change your own role or membership. Ask another admin — that rule is what stops the last admin locking everyone,
-            including themselves, out of the workspace.
+            {member.isOwner
+              ? 'You own this organization, so your role cannot be changed here. To step down, transfer ownership to another member from the web or desktop app.'
+              : 'Administrators cannot modify or reduce their own organizational privileges. Contact the organization Owner if a role change is required.'}
+          </Text>
+        </Card>
+      </ScrollView>
+    );
+  }
+
+  // The Owner's role and access change only through a transfer.
+  if (member.isOwner) {
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <Card>
+          <Text style={styles.hint}>
+            {member.displayName} owns this organization. Their role and access can only change when they transfer ownership.
           </Text>
         </Card>
       </ScrollView>
@@ -58,6 +75,18 @@ export function AdminTab({ member, isSelf }: { member: MemberDTO; isSelf: boolea
 
   const isAdmin = member.roles.includes('org_admin');
   const name = member.displayName;
+
+  // Administrators answer to the Owner alone: no controls for another admin, and
+  // no way to grant admin. The server refuses both regardless.
+  if (isAdmin && !viewerIsOwner) {
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <Card>
+          <Text style={styles.hint}>Only the organization owner can change, suspend or remove an administrator.</Text>
+        </Card>
+      </ScrollView>
+    );
+  }
 
   const confirmRole = () =>
     Alert.alert(
@@ -88,11 +117,12 @@ export function AdminTab({ member, isSelf }: { member: MemberDTO; isSelf: boolea
           <Pill label={roleLabel(member.roles)} tone={isAdmin ? 'accent' : 'neutral'} />
           <ActionButton
             title={role.isPending ? 'Working...' : isAdmin ? 'Demote to member' : 'Make admin'}
-            disabled={busy || member.status !== 'active'}
+            disabled={busy || member.status !== 'active' || (!isAdmin && !viewerIsOwner)}
             onPress={confirmRole}
           />
         </View>
         {member.status !== 'active' ? <Text style={styles.hint}>Reactivate this member before changing their role.</Text> : null}
+        {!isAdmin && !viewerIsOwner ? <Text style={styles.hint}>Only the organization owner can grant the administrator role.</Text> : null}
       </Section>
 
       <Section

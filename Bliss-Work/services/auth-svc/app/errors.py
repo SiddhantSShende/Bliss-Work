@@ -57,11 +57,23 @@ def _code_for_status(status: int) -> str:
 async def _http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
     rid = _request_id(request)
     msg = exc.detail if isinstance(exc.detail, str) else "request failed"
+    code = _code_for_status(exc.status_code)
     details = None
-    if not isinstance(exc.detail, str) and exc.detail is not None:
+    if (
+        isinstance(exc.detail, dict)
+        and isinstance(exc.detail.get("code"), str)
+        and isinstance(exc.detail.get("message"), str)
+    ):
+        # A domain error that names its own machine-readable code (see
+        # routes/rbac_policy.py). Any other keys ride along as `details`.
+        code = exc.detail["code"]
+        msg = exc.detail["message"]
+        extra = {k: v for k, v in exc.detail.items() if k not in ("code", "message")}
+        details = extra or None
+    elif not isinstance(exc.detail, str) and exc.detail is not None:
         # FastAPI sometimes carries dict detail (e.g. validation breakdowns).
         details = {"detail": exc.detail}
-    body = _error_body(_code_for_status(exc.status_code), msg, rid, details)
+    body = _error_body(code, msg, rid, details)
     response = JSONResponse(status_code=exc.status_code, content=body)
     response.headers["X-Request-Id"] = rid
     if exc.headers:

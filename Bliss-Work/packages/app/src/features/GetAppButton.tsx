@@ -115,22 +115,41 @@ export function GetAppButton({
           </p>
           {PLATFORM_ORDER.map((id) => {
             const p = PLATFORMS[id];
+            // macOS has extra unsigned/unnotarized testing-build assets (see
+            // lib/downloads.ts) alongside the signed .dmg — list every asset
+            // for it instead of just the primary one. Windows/Linux still
+            // have a single asset each, so this renders the same as before
+            // for them.
+            const rows = id === "mac" ? p.assets : [p.primary];
             return (
-              <a
-                key={id}
-                href={p.primary.url}
-                download
-                onClick={() => setOpen(false)}
-                role="menuitem"
-                className={cn(
-                  "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-2",
-                  detected === id && "text-accent",
-                )}
-              >
-                <OsIcon id={id} />
-                <span className="flex-1 font-medium">{p.name}</span>
-                <span className="text-xs text-muted">{p.primary.ext}</span>
-              </a>
+              <div key={id}>
+                {rows.map((a, i) => (
+                  <a
+                    key={a.url}
+                    href={a.url}
+                    download
+                    onClick={() => setOpen(false)}
+                    role="menuitem"
+                    title={a.experimental ? "Unsigned testing build — not notarized, experimental" : undefined}
+                    className={cn(
+                      "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-surface-2",
+                      a.experimental ? "text-warning" : "text-fg",
+                      i === 0 && detected === id && !a.experimental && "text-accent",
+                    )}
+                  >
+                    <OsIcon id={id} />
+                    <span className="flex-1 font-medium">
+                      {i === 0 ? p.name : a.label}
+                      {a.experimental && (
+                        <span className="ml-1.5 rounded-full border border-dashed border-warning/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                          Experimental
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-xs text-muted">{a.ext}</span>
+                  </a>
+                ))}
+              </div>
             );
           })}
         </AnchoredPopover>

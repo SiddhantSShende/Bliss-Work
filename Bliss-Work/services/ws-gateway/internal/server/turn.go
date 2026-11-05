@@ -43,9 +43,9 @@ func splitList(s string) []string {
 // authenticated users can mint TURN credentials. When TURN is unconfigured it
 // returns STUN-only (or an empty list) so calls degrade gracefully.
 func (s *Server) handleTurnCredentials(w http.ResponseWriter, r *http.Request) {
-	claims, err := s.verifier.Verify(r.Context(), extractToken(r))
+	claims, err := s.verifier.VerifyFor(r.Context(), extractToken(r), r.Method)
 	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		http.Error(w, http.StatusText(authzStatus(err)), authzStatus(err))
 		return
 	}
 	type iceServer struct {

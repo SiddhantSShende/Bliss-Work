@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   BarChart3,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 import { ProfileMenu } from "../features/ProfileMenu";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useTrackedNavigate } from "../lib/navPending";
 import { AnchoredPopover } from "../features/AnchoredPopover";
 
 // Labels are resolved at render time via t(`nav.${key}`) — see buttons()
@@ -72,7 +72,7 @@ export function Rail({
   onSelect?: () => void;
 }) {
   const { t } = useTranslation("shell");
-  const nav = useNavigate();
+  const nav = useTrackedNavigate();
   const bottom = variant === "bottom";
   const drawer = variant === "drawer";
   const go = (to: string) => {

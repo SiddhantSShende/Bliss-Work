@@ -51,7 +51,23 @@ async def member_summary(
         return await _summary_for(db, principal.org_id, subject, start, end)
 
 
-@router.get("/org/summary", response_model=OrgSummaryDTO)
+# The org grid reads each member's TOTALS and the org-wide `days`, never a member's own
+# per-day buckets, so the cursor-primary additions to those buckets (and the per-member
+# source/task breakdowns, which the member view serves) are left out here. Serialising them
+# for every member-day roughly doubled this response (Phase 7: 1,000 members, 30 days:
+# 3.2 MB -> 6.8 MB, 1.35 s -> 2.59 s). Member totals and the aggregate `days` still carry them.
+_ORG_MEMBER_SLIM = {
+    "members": {
+        "__all__": {
+            "days": {"__all__": {"awayMs", "meetingMs", "taskActiveMs", "unknownMs", "measurement"}},
+            "sourceBreakdown": True,
+            "byTask": True,
+        }
+    }
+}
+
+
+@router.get("/org/summary", response_model=OrgSummaryDTO, response_model_exclude=_ORG_MEMBER_SLIM)
 async def org_summary(
     from_: str | None = Query(default=None, alias="from"),
     to: str | None = Query(default=None),
@@ -146,7 +162,8 @@ async def export(
                     """
                     SELECT d.user_id, d.day, d.active_ms, d.idle_ms, d.online_ms,
                            d.sessions_count, d.events_count, d.first_seen_at, d.last_seen_at,
-                           d.by_surface
+                           d.by_surface, d.rec_active_ms, d.rec_idle_ms, d.rec_away_ms,
+                           d.rec_meeting_ms, d.rec_task_active_ms, d.rec_online_ms, d.reconciled_at
                       FROM activity_daily d
                      WHERE d.org_id = :org AND d.day BETWEEN :s AND :e
                        AND (CAST(:uid AS uuid) IS NULL OR d.user_id = CAST(:uid AS uuid))
@@ -159,18 +176,26 @@ async def export(
             )
         ).all()
 
-    return [
-        ExportRow(
-            userId=str(r.user_id),
-            day=r.day.isoformat(),
-            activeMs=int(r.active_ms or 0),
-            idleMs=int(r.idle_ms or 0),
-            onlineMs=int(r.online_ms or 0),
-            sessions=int(r.sessions_count or 0),
-            events=int(r.events_count or 0),
-            firstSeenAt=_iso(r.first_seen_at),
-            lastSeenAt=_iso(r.last_seen_at),
-            topSurface=_top_key(r.by_surface),
-        )
-        for r in rows
-    ]
+    return [_export_row(r) for r in rows]
+
+
+def _export_row(r) -> ExportRow:
+    """A reconciled day exports its deduplicated figures; any other day exports
+    the legacy counters exactly as recorded. `measurement` says which."""
+    rec = r.reconciled_at is not None
+    return ExportRow(
+        userId=str(r.user_id),
+        day=r.day.isoformat(),
+        activeMs=int((r.rec_active_ms if rec else r.active_ms) or 0),
+        idleMs=int((r.rec_idle_ms if rec else r.idle_ms) or 0),
+        onlineMs=int((r.rec_online_ms if rec else r.online_ms) or 0),
+        sessions=int(r.sessions_count or 0),
+        events=int(r.events_count or 0),
+        firstSeenAt=_iso(r.first_seen_at),
+        lastSeenAt=_iso(r.last_seen_at),
+        topSurface=_top_key(r.by_surface),
+        awayMs=int(r.rec_away_ms or 0) if rec else 0,
+        meetingMs=int(r.rec_meeting_ms or 0) if rec else 0,
+        taskActiveMs=int(r.rec_task_active_ms or 0) if rec else 0,
+        measurement="reconciled" if rec else "legacy",
+    )

@@ -49,8 +49,16 @@ COPY services/graph-gw/package.json  services/graph-gw/
 # and esbuild (under tsx) ships its binary as a platform package rather than a
 # postinstall download. Not running arbitrary install-time code is worth having
 # on a network-facing service regardless.
+#
+# ── Why --workspace=@taskboard/graph-gw ─────────────────────────────────────
+# Without it `npm ci` installs the dependencies of EVERY workspace, so this image
+# shipped ~300 MB of React, emoji-picker-react, lucide-react, exceljs, koffi and
+# livekit-client — packages that belong to apps/web, apps/desktop and
+# packages/{app,ui} and are never loaded by the gateway. Scoping the install to
+# this workspace keeps the root lockfile authoritative (versions are unchanged)
+# and still links the @taskboard/shared workspace dependency.
 RUN --mount=type=cache,target=/root/.npm,sharing=locked \
-    npm ci --omit=dev --ignore-scripts
+    npm ci --omit=dev --ignore-scripts --workspace=@taskboard/graph-gw
 
 COPY packages/shared/       packages/shared/
 COPY services/graph-gw/     services/graph-gw/
@@ -62,7 +70,11 @@ ENV NODE_ENV=production \
     npm_config_update_notifier=false
 
 # Non-root, matching the uid the other service images run as.
-RUN addgroup -g 10001 -S appuser && adduser -u 10001 -S appuser -G appuser
+# /workspace is created and owned by appuser here and every COPY below uses
+# --chown, instead of a trailing `RUN chown -R /workspace`: that RUN stored a
+# second full copy of node_modules (344 MB) in its own layer.
+RUN addgroup -g 10001 -S appuser && adduser -u 10001 -S appuser -G appuser \
+    && mkdir -p /workspace && chown appuser:appuser /workspace
 
 WORKDIR /workspace
 
@@ -72,12 +84,10 @@ WORKDIR /workspace
 # pipeline for one service would make it the only workspace that needs one, and
 # would put a second copy of the DTOs on disk to drift from the first. tsx is a
 # pinned dependency, not a dev convenience, for exactly that reason.
-COPY --from=build /workspace/node_modules      ./node_modules
-COPY --from=build /workspace/package.json      ./package.json
-COPY --from=build /workspace/packages/shared   ./packages/shared
-COPY --from=build /workspace/services/graph-gw ./services/graph-gw
-
-RUN chown -R appuser:appuser /workspace
+COPY --chown=appuser:appuser --from=build /workspace/node_modules      ./node_modules
+COPY --chown=appuser:appuser --from=build /workspace/package.json      ./package.json
+COPY --chown=appuser:appuser --from=build /workspace/packages/shared   ./packages/shared
+COPY --chown=appuser:appuser --from=build /workspace/services/graph-gw ./services/graph-gw
 
 USER appuser
 

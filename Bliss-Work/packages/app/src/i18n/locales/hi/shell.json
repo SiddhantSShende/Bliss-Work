@@ -76,7 +76,7 @@
     "downloadHeading": "{{brand}} डाउनलोड करें",
     "requirement": {
       "windows": "Windows 10 और 11 · 64-बिट",
-      "mac": "macOS 11 Big Sur या उसके बाद का",
+      "mac": "macOS 12 Monterey या उसके बाद का",
       "linux": "AppImage (यूनिवर्सल) या .deb"
     }
   },

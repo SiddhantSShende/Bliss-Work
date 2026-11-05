@@ -17,6 +17,8 @@ import (
 
 	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/lestrrat-go/jwx/v2/jwt"
+
+	"github.com/task-board/shared-authzver"
 )
 
 type ctxKey int
@@ -29,6 +31,9 @@ type Claims struct {
 	OrgID    string
 	Username string
 	Roles    []string
+	// AuthzVersion is the `av` claim: the holder's authorization version when the
+	// token was minted. Checked against Redis by Verifier.guard.
+	AuthzVersion int64
 }
 
 // Verifier holds a refreshing JWKS cache and validates tokens against it.
@@ -36,6 +41,10 @@ type Verifier struct {
 	cache   *jwk.Cache
 	jwksURL string
 	issuer  string
+	// guard rejects tokens older than the holder's last authorization change
+	// (see shared/authzver). Built from AUTHZ_REDIS_URL/REDIS_URL/TB_ENV; in
+	// production a missing Redis URL makes NewVerifier fail.
+	guard *authzver.Guard
 }
 
 // NewVerifier builds a Verifier that fetches and caches the JWKS (~5 min refresh).
@@ -46,7 +55,11 @@ func NewVerifier(ctx context.Context, jwksURL, issuer string) (*Verifier, error)
 	}
 	// Best-effort warm-up; not fatal if the signer is not up yet.
 	_, _ = cache.Refresh(ctx, jwksURL)
-	return &Verifier{cache: cache, jwksURL: jwksURL, issuer: issuer}, nil
+	guard, err := authzver.FromEnv("go-http")
+	if err != nil {
+		return nil, err
+	}
+	return &Verifier{cache: cache, jwksURL: jwksURL, issuer: issuer, guard: guard}, nil
 }
 
 func (v *Verifier) parse(ctx context.Context, raw string) (*Claims, error) {
@@ -86,6 +99,12 @@ func (v *Verifier) parse(ctx context.Context, raw string) (*Claims, error) {
 					c.Roles = append(c.Roles, s)
 				}
 			}
+		}
+	}
+	if av, ok := tok.Get("av"); ok {
+		// JSON numbers decode as float64; anything else is "no usable version".
+		if f, ok := av.(float64); ok && f >= 1 && f == float64(int64(f)) {
+			c.AuthzVersion = int64(f)
 		}
 	}
 	if c.UserID == "" || c.OrgID == "" {
@@ -131,6 +150,15 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 				"bearer_present", true, "status", http.StatusUnauthorized, "parse_error", true,
 			)
 			http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+			return
+		}
+		if err := v.guard.Check(r.Context(), authzver.Claims{Sub: claims.UserID, AV: claims.AuthzVersion, Roles: claims.Roles}, r.Method); err != nil {
+			slog.Info("authdiag",
+				"method", r.Method, "path", r.URL.Path,
+				"request_id", r.Header.Get(authDiagHeader),
+				"bearer_present", true, "authz_rejected", err.Error(), "status", authzver.StatusCode(err),
+			)
+			http.Error(w, `{"error":"`+err.Error()+`"}`, authzver.StatusCode(err))
 			return
 		}
 		// "status" here is deliberately omitted: auth PASSED, but the handler

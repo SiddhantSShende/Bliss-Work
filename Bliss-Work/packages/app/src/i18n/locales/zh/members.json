@@ -72,7 +72,61 @@
       "suspended": "{{name}} 已被停用",
       "removed": "{{name}} 已被移出工作区"
     },
-    "selfGuard": "你不能更改自己的角色或成员资格，请联系其他管理员。这条规则可以防止最后一位管理员把包括自己在内的所有人锁在工作区之外。",
+    "selfGuard": "管理员不能修改或降低自己在组织中的权限。如需更改角色，请联系组织所有者。",
+    "adminGovernance": {
+      "targetIsAdmin": "只有组织所有者才能更改、停用或移除管理员。",
+      "grantAdmin": "只有组织所有者才能授予管理员角色。"
+    },
+    "ownership": {
+      "ownerBadge": "所有者",
+      "ownerProtected": "{{name}} 是此组织的所有者。只有转让所有权后，其角色和访问权限才能更改。",
+      "section": {
+        "title": "组织所有权",
+        "hint": "你是此组织的所有者。若要卸任，请将所有权转让给其他成员，没有其他方式可以移除所有权。",
+        "transferButton": "转让所有权…"
+      },
+      "dialog": {
+        "title": "转让组织所有权",
+        "successorLabel": "新所有者",
+        "successorPlaceholder": "选择成员",
+        "noEligible": "没有其他可接收所有权的活跃成员。请先邀请或重新启用某位成员。",
+        "option": "{{name}} — 当前为{{role}}",
+        "roleLabel": "转让后你的角色",
+        "roleHint": "新所有者始终是管理员。",
+        "continue": "继续",
+        "back": "返回",
+        "confirmTitle": "转让组织所有权？",
+        "confirmIntro": "你即将把此组织的所有权转让给 <bold>{{name}}</bold>。",
+        "confirmAfter": "转让之后：",
+        "confirmNewOwner": "{{name}} 将成为新的所有者。",
+        "confirmYourRole": "你的账户将被分配角色：{{role}}。",
+        "confirmNoPrivileges": "你将不再拥有所有者权限。",
+        "confirmIrreversible": "未经新所有者授权，此操作无法撤销。",
+        "confirmQuestion": "是否继续？",
+        "submit": "转让所有权",
+        "successorMfaHint": "新所有者必须已开启双重身份验证。",
+        "optionNoMfa": "{{name}} — 未开启双重身份验证",
+        "stepUp": {
+          "intro": "为确认是您本人，请输入密码和验证器应用中的验证码。",
+          "password": "密码",
+          "code": "验证码",
+          "backupCode": "备用码",
+          "useBackup": "改用备用码",
+          "useTotp": "改用验证器验证码"
+        }
+      },
+      "toasts": {
+        "transferred": "已将所有权转让给 {{name}}",
+        "signInAgain": "你的角色已更改，稍后需要重新登录。"
+      },
+      "errors": {
+        "invalidSuccessor": "该成员目前无法接收所有权，请选择其他人。",
+        "notOwner": "只有组织所有者才能转让所有权。",
+        "successorMfa": "该成员尚未开启双重身份验证。请让对方开启，或选择其他人。",
+        "ownerMfa": "转让所有权之前，请先在您自己的账户上开启双重身份验证。",
+        "stepUpFailed": "密码或验证码未被接受。请检查后重试。"
+      }
+    },
     "sections": {
       "role": {
         "title": "角色",

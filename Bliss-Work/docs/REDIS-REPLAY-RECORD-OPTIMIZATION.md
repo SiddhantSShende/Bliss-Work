@@ -1,5 +1,13 @@
 # Redis Replay Optimization — Cap 100 + Smallest Possible Replay Record
 
+> **Status (2026-11-04) — the "analysis only / nothing implemented" wording below is out of date.** Since this was written (same
+> day, commit `6e2b324e`): `maxReplayHard` and `maxReplayDefault` were lowered to **100**; routing-only fields are stripped from stored/delivered
+> payloads (`contract.DeliveryPayload`); and the **minimal-reference record was built** for `message.created` (`contract.TryCompact`,
+> `ws-gateway/internal/hydrate`, messaging-svc `POST /internal/messages/hydrate`) — section V recommended against that, but it shipped.
+> "Current" below means the pre-change state. **Sections H, R and S are cited from source code by letter and stay normative.**
+> Capacity figures and the implemented/proposed/rejected status of every option are in
+> [`architecture/REDIS_AND_SCALABILITY.md`](architecture/REDIS_AND_SCALABILITY.md).
+
 **Analysis & design only. Nothing in this report was implemented.** No
 application code, Redis configuration, `maxReplayHard`, replay semantics,
 serialization, or data structure was changed to produce it. Every number is
@@ -478,7 +486,7 @@ looks like the most "generated, throwaway" field**: it is **not a database
 column anywhere** — `messages` has no `event_id` column (confirmed against
 the full schema dump in section D/J), and the Postgres `outbox` table's own
 `id` (a UUIDv7 minted at `insertOutbox` time,
-`services/messaging-svc/internal/store/outbox.go:25-34`) is a **different
+`services/messaging-svc/internal/store/outbox.go:25-34` when this was written; the function is now `insertOutbox` in `outbox_write.go`, same behaviour — verified 2026-11-05) is a **different
 value**, generated for the outbox row, not preserved as the event's own
 `eventId`. Since client-side dedup (`WsClient.ts:386-391`) is a `Set` of
 exact `eventId` strings, a reconstruction that **regenerated** a fresh

@@ -11,6 +11,7 @@ from fastapi import Depends, HTTPException, Header, Request, status
 from .config import settings
 from .logging_setup import log
 from jwks_auth import JwksCache
+from authz_version import AuthzError, guard_from_env
 from resilience import CircuitOpenError
 
 _JWKS_TTL = 300  # cache JWKS ~5 minutes
@@ -40,6 +41,11 @@ class Principal:
     org_id: str
     roles: list[str]
     username: str
+
+
+# Rejects tokens older than the holder's latest role/standing change (see
+# shared/authz_version). Reads AUTHZ_REDIS_URL / REDIS_URL / TB_ENV from the environment.
+_authz_guard = guard_from_env("sticky-svc")
 
 
 _jwks_cache = JwksCache(
@@ -81,7 +87,7 @@ async def get_key(kid: str | None) -> Ed25519PublicKey:
     return key
 
 
-async def verify_bearer(authorization: str | None) -> Principal:
+async def verify_bearer(authorization: str | None, method: str = "POST") -> Principal:
     """Verify the Bearer JWT; identity comes from VERIFIED claims only.
 
     Split out of the dependency so PrincipalMiddleware can call it before
@@ -121,6 +127,12 @@ async def verify_bearer(authorization: str | None) -> Principal:
     if not sub or not org_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing claims")
 
+    try:
+        await _authz_guard.check(claims, method)
+    except AuthzError as exc:
+        log.warning("authz_rejected", reason=exc.reason, status=exc.status_code)
+        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+
     roles = claims.get("roles") or []
     if not isinstance(roles, list):
         roles = [roles]
@@ -148,7 +160,7 @@ async def require_principal(
     cached = getattr(request.state, "principal", None)
     if isinstance(cached, Principal):
         return cached
-    return await verify_bearer(authorization)
+    return await verify_bearer(authorization, request.method)
 
 
 PrincipalDep = Depends(require_principal)

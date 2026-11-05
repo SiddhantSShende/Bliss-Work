@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
@@ -83,6 +84,18 @@ func (s *Server) writeLoop(ctx context.Context, cancel context.CancelFunc, ws *w
 				s.log.Info("ws closing: token expired", "user", claims.UserID, "conn", conn.ConnID)
 				wsmetrics.TokenExpiryClosesTotal.Inc()
 				_ = ws.Close(websocket.StatusPolicyViolation, "token expired")
+				return
+			}
+			// The token may be unexpired and still stale: the holder's role,
+			// standing or ownership can have changed since it was minted.
+			// The authz:changed announcement closes the socket at once; this is
+			// the backstop for an announcement missed during a Redis blip, and
+			// the place an administrator's socket is dropped (fail closed) when
+			// Redis cannot vouch for it.
+			if aerr := s.verifier.CheckAuthz(ctx, claims, http.MethodGet); aerr != nil {
+				s.log.Info("ws closing: authorization", "user", claims.UserID, "conn", conn.ConnID, "reason", aerr.Error())
+				wsmetrics.AuthzClosesTotal.WithLabelValues(aerr.Error()).Inc()
+				_ = ws.Close(websocket.StatusPolicyViolation, "authorization changed")
 				return
 			}
 			// Ask the client to renew BEFORE the expiry above can fire (see

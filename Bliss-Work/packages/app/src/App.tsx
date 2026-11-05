@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Suspense, useEffect, useState } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { NOTIFICATION_MESSAGE_PARAM, validUuid } from "./lib/notificationDestination";
 import { Toaster } from "sonner";
@@ -8,15 +8,16 @@ import type { PlatformConfig } from "./platform";
 import { RuntimeProvider, useRuntime } from "./lib/runtime";
 import { ThemeSync, publishThemePrefs } from "./lib/themeSync";
 import { LanguageProvider } from "./i18n/LanguageProvider";
-import { queryRetryDelay, shouldRetryQuery } from "./lib/retryPolicy";
+import { createAppQueryClient } from "./lib/appQueryClient";
+import { installQueryPerf } from "./lib/queryPerf";
+import { installConnectionHealth } from "./lib/connectionHealth";
 import { FileTransferProvider } from "./lib/fileTransfer";
 import { useSession } from "./store/session";
-import { refreshSession } from "./lib/refresh";
 import { installGlobalErrorHandlers } from "./lib/globalErrorHandlers";
-import { installAuthChannel, requestSession } from "./lib/authChannel";
+import { installAuthChannel } from "./lib/authChannel";
+import { SessionBootstrap } from "./lib/SessionBootstrap";
 import { clearCacheOnIdentityChange } from "./lib/clearCacheOnIdentityChange";
-import { withLoadTimeout } from "./lib/withLoadTimeout";
-import { reloadForStaleChunk } from "./lib/chunkReloadRecovery";
+import { lazyRoute } from "./lib/lazyRoute";
 import { legacyInboxTarget } from "./lib/mailView";
 import { SelectedChatProvider, useSelectedChat } from "./lib/selectedChat";
 import { useTranslation } from "react-i18next";
@@ -75,19 +76,7 @@ const MemberDetail = lazyRoute(() => import("./routes/MemberDetail"), "MemberDet
 const MyActivity = lazyRoute(() => import("./routes/MyActivity"), "MyActivity");
 const OrgActivity = lazyRoute(() => import("./routes/OrgActivity"), "OrgActivity");
 const Tasks = lazyRoute(() => import("./routes/Tasks"), "Tasks");
-const ProjectWorkspacePage = lazy(async () => {
-  try {
-    const module = await withLoadTimeout(
-      import("./routes/ProjectWorkspace"),
-      ROUTE_CHUNK_TIMEOUT_MS,
-      "Timed out loading ProjectWorkspace",
-    );
-    return { default: module.ProjectWorkspace };
-  } catch (error) {
-    reloadForStaleChunk();
-    throw error;
-  }
-});
+const ProjectWorkspacePage = lazyRoute(() => import("./routes/ProjectWorkspace"), "ProjectWorkspace");
 
 const Search = lazyRoute(() => import("./routes/Search"), "Search");
 const InvitePage = lazyRoute(() => import("./routes/InvitePage"), "InvitePage");
@@ -115,56 +104,6 @@ const JoinCallView = lazyRoute(() => import("./routes/JoinCallView"), "JoinCallV
 const CallWindow = lazyRoute(() => import("./routes/CallWindow"), "CallWindow");
 
 /**
- * `React.lazy` for a NAMED export.
- *
- * Every route in this app is a named export, and React.lazy resolves a module's
- * `default` — so each one needs the same `.then(m => ({ default: m.X }))`
- * adapter. Writing it eighteen times invites exactly one typo, and a typo here
- * fails at RUNTIME on navigation ("Element type is invalid") rather than at
- * build time, because the module shape is only inspected once the chunk loads.
- *
- * Taking the export name as a string keeps that adapter in one place. It is
- * still checked: the `Record<string, ComponentType<P>>` constraint means a name
- * that is not a component export of that module is a type error.
- *
- * Chunk naming is left to Rollup, which derives it from the module path — so
- * `Settings.tsx` becomes `Settings-<hash>.js` and a waterfall is readable
- * without a source map.
- */
-/**
- * How long a route chunk gets before this gives up waiting and self-heals,
- * same budget as CallRoomLazy.tsx's identical constant for the meeting room's
- * own chunk. See withLoadTimeout's doc for why a hard refresh is exactly the
- * moment a chunk fetch is most likely to stall rather than merely take a
- * while.
- */
-const ROUTE_CHUNK_TIMEOUT_MS = 15_000;
-
-function lazyRoute<P extends object, K extends string>(
-  load: () => Promise<Record<K, ComponentType<P>>>,
-  name: K,
-) {
-  return lazy(async () => {
-    try {
-      const mod = await withLoadTimeout(load(), ROUTE_CHUNK_TIMEOUT_MS, `Timed out loading ${name}`);
-      return { default: mod[name] };
-    } catch (e) {
-      // A route chunk that stalls or fails gets the SAME recovery as a stale
-      // deploy (chunkReloadRecovery.ts's vite:preloadError handler): reload
-      // once, then stop — there is no active call/session on this surface to
-      // disrupt (nothing has rendered yet), unlike CallRoomLazy, which offers
-      // a manual button instead precisely because it can be catching a
-      // runtime error from an ALREADY-CONNECTED call. Still throws either
-      // way, so RouteErrorBoundary has something to show for the moment
-      // before a triggered reload actually takes effect, and for the
-      // loop-guarded case where reloadForStaleChunk did nothing.
-      reloadForStaleChunk();
-      throw e;
-    }
-  });
-}
-
-/**
  * Shown while a route chunk is in flight.
  *
  * Deliberately blank rather than a spinner. These chunks are small and served
@@ -182,22 +121,9 @@ function RouteFallback() {
 installGlobalErrorHandlers();
 installAuthChannel();
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 10_000,
-      refetchOnWindowFocus: false,
-      // Transport failures get a ~15s budget, HTTP failures a short one — see
-      // lib/retryPolicy for why the two differ.
-      retry: shouldRetryQuery,
-      retryDelay: queryRetryDelay,
-    },
-    mutations: {
-      // Idempotency is server-side; never auto-retry a write blindly.
-      retry: 0,
-    },
-  },
-});
+const queryClient = createAppQueryClient();
+installQueryPerf(queryClient);
+installConnectionHealth(queryClient);
 
 // The cache is keyed by nothing that says whose it is — see the module.
 clearCacheOnIdentityChange(queryClient);
@@ -466,63 +392,6 @@ function ThemedTree({ children }: { children: React.ReactNode }) {
       {children}
     </ThemeProvider>
   );
-}
-
-/** On load, try to restore a session via the refresh cookie. */
-function SessionBootstrap({
-  config,
-  children,
-}: {
-  config: PlatformConfig;
-  children: React.ReactNode;
-}) {
-  const { t } = useTranslation("common");
-  const status = useSession((s) => s.status);
-  // The Admin Panel surface (routes/AdminLogin.tsx, AdminDashboard.tsx) has no
-  // org, no `users` row, and no refresh-token cookie to rotate — it is a
-  // wholly separate credential (see auth-svc/app/routes/super_admin.py). Before
-  // this check, EVERY load of an admin route sat behind this component's own
-  // refreshSession() call below (an attempt to refresh a session that was
-  // never going to exist on this path), showing a blocking "Loading…" screen
-  // ahead of anything that route renders.
-  const { pathname } = useLocation();
-  const isAdminRoute =
-    pathname === "/admin" || pathname.startsWith("/admin/") || pathname.startsWith("/super-admin");
-  const [ready, setReady] = useState(isAdminRoute);
-
-  useEffect(() => {
-    if (isAdminRoute) return;
-    let alive = true;
-    (async () => {
-      // The Electron meeting window's own credential IPC is deliberately
-      // gated to the main window only (see fromMainWindow in
-      // apps/desktop/src/main/index.ts) — so before asking the server for
-      // anything, wait for the main window to mirror its already-live
-      // session over the BroadcastChannel. This settles BEFORE
-      // refreshSession runs, which is what lets its own getRecentSession()
-      // check (lib/refresh.ts) find it instead of racing it and rotating
-      // the shared refresh token a second time.
-      if (config.bootstrapFromPeerSession) await requestSession();
-      // Single-flight: dedupes the StrictMode double-invoke so the rotating
-      // refresh token isn't consumed twice (which would revoke the session).
-      const s = await refreshSession(config.authBase, config.persistToken, config.getRefreshToken);
-      if (!s) useSession.getState().clear();
-      if (alive) setReady(true);
-    })();
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  if (isAdminRoute) return <>{children}</>;
-  if (!ready || status === "loading")
-    return (
-      <div className="flex h-full items-center justify-center text-[var(--color-muted)]">
-        {t("loading")}
-      </div>
-    );
-  return <>{children}</>;
 }
 
 /**

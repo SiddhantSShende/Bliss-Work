@@ -70,6 +70,9 @@ opentelemetry-instrumentation-asyncpg==0.65b0
 # services/shared/jwks_auth/jwks_auth.py.
 ../shared/jwks_auth
 
+# Rejects tokens older than the holder's latest role/standing change (needs Redis).
+../shared/authz_version
+
 # Connection-pool observability gauges (checked-out/idle/max-capacity),
 # shared with every other Python service. See
 # services/shared/db_pool_metrics/db_pool_metrics.py.

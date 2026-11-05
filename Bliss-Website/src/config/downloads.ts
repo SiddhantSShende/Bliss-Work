@@ -39,6 +39,9 @@ export interface DownloadAsset {
   ext: string;
   /** Direct download URL. */
   url: string;
+  /** Unsigned/unnotarized testing build — not a production release artifact.
+   *  Rendered with a distinct style and warning copy. */
+  experimental?: boolean;
 }
 
 export interface Platform {
@@ -69,7 +72,7 @@ export const PLATFORMS: Record<PlatformId, Platform> = {
   mac: {
     id: "mac",
     name: "macOS",
-    requirement: "macOS 11 Big Sur or later",
+    requirement: "macOS 12 Monterey or later",
     primary: {
       label: "Apple Silicon (.dmg)",
       ext: ".dmg",
@@ -78,6 +81,22 @@ export const PLATFORMS: Record<PlatformId, Platform> = {
     assets: [
       { label: "Apple Silicon (.dmg)", ext: ".dmg", url: `${RELEASE_BASE}/BlissWork-mac-arm64.dmg` },
       { label: "Intel (.dmg)", ext: ".dmg", url: `${RELEASE_BASE}/BlissWork-mac-x64.dmg` },
+      // Unsigned, unnotarized testing builds cross-compiled from Linux (no
+      // Mac in CI yet). Separate filenames so they never collide with, or
+      // overwrite, the signed/notarized .dmg artifacts above. See
+      // Bliss-Work/docs/macos/MACOS_LINUX_APP_PACKAGING.md.
+      {
+        label: "Apple Silicon — Unsigned Test Build (.zip)",
+        ext: ".zip",
+        url: `${RELEASE_BASE}/BlissWork-mac-arm64-unsigned-test.zip`,
+        experimental: true,
+      },
+      {
+        label: "Intel — Unsigned Test Build (.zip)",
+        ext: ".zip",
+        url: `${RELEASE_BASE}/BlissWork-mac-x64-unsigned-test.zip`,
+        experimental: true,
+      },
     ],
   },
   linux: {

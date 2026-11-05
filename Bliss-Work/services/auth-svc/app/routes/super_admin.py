@@ -75,6 +75,7 @@ async def super_admin_login(body: SuperAdminLoginRequest) -> SuperAdminSessionDT
         user_id=_SENTINEL_USER_ID,
         org_id=_SENTINEL_ORG_ID,
         roles=["super_admin"],
+        allow_super_admin=True,
         username="Super Admin",
         ttl_seconds=settings.super_admin_session_ttl_seconds,
     )

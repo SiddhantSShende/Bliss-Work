@@ -11,6 +11,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from ..config import settings
 from ..logging_config import log
 from jwks_auth import JwksCache
+from authz_version import AuthzError, guard_from_env
 from resilience import CircuitOpenError
 
 _JWKS_CACHE_TTL = 300  # ~5 minutes
@@ -39,6 +40,16 @@ class Principal:
     org_id: str
     roles: list[str]
     username: str
+    # The access token's `sid` claim: the refresh-token family (session) it was
+    # minted for. None for tokens that carry no session (older tokens). Used by
+    # members_service.require_live_admin to refuse a token whose session has been
+    # revoked, which the JWT itself cannot know.
+    sid: str | None = None
+
+
+# Rejects tokens older than the holder's latest role/standing change (shared/
+# authz_version); reads AUTHZ_REDIS_URL / REDIS_URL / TB_ENV from the environment.
+_authz_guard = guard_from_env("auth-svc")
 
 
 # kid rotation is documented in docs/KEY-ROTATION.md: publish the new key
@@ -82,7 +93,7 @@ async def _get_jwks_key(kid: str):
         ) from exc
 
 
-async def verify_bearer(authorization: str | None) -> Principal:
+async def verify_bearer(authorization: str | None, method: str = "POST") -> Principal:
     """Verify the Bearer JWT; derive identity from VERIFIED claims only.
 
     Never trusts x-org-id / x-user-id headers. Forged/missing token -> 401.
@@ -122,11 +133,18 @@ async def verify_bearer(authorization: str | None) -> Principal:
     if not org_id or not sub:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "incomplete claims")
 
+    try:
+        await _authz_guard.check(claims, method)
+    except AuthzError as exc:
+        log.warning("authz_rejected", reason=exc.reason, status=exc.status_code)
+        raise HTTPException(exc.status_code, exc.code) from exc
+
     return Principal(
         user_id=sub,
         org_id=org_id,
         roles=list(claims.get("roles", [])),
         username=claims.get("username", ""),
+        sid=claims.get("sid") or None,
     )
 
 
@@ -146,7 +164,7 @@ async def get_principal(
     cached = getattr(request.state, "principal", None)
     if isinstance(cached, Principal):
         return cached
-    return await verify_bearer(authorization)
+    return await verify_bearer(authorization, request.method)
 
 
 def require_org_admin(principal: Principal = Depends(get_principal)) -> Principal:

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 
 from .. import service
@@ -37,10 +37,14 @@ from ..db import engine
 from ..events.outbox import TOPIC_AUTH, build_event, enqueue_event
 from ..logging_config import log
 from ..schemas import DeleteOrgRequest, OrgLifecycleDTO, OrgMfaSettingsDTO, OrgMfaSettingsRequest
-from ..security.auth_dep import Principal, require_org_admin
+from ..net import request_context
+from ..security.auth_dep import Principal, get_principal, require_org_admin
 from ..security.origin import enforce_origin
 from ..dates import iso_z
-from .members_service import require_live_admin
+from ..org_delete_notices import owner_notice_fields
+from .members_service import require_live_admin, require_live_owner
+from . import session_events
+from .rbac_policy import INSUFFICIENT_ROLE_PERMISSIONS, OWNER_REQUIRED
 
 router = APIRouter(prefix="/auth", tags=["org"])
 
@@ -49,7 +53,7 @@ async def _load(conn, org_id: str) -> OrgLifecycleDTO:
     row = (
         await conn.execute(
             text(
-                "SELECT id, name, slug, delete_requested_at, purge_after, deleted_at "
+                "SELECT id, name, slug, delete_requested_at, purge_after, deleted_at, owner_user_id "
                 "FROM orgs WHERE id = :org"
             ),
             {"org": org_id},
@@ -64,6 +68,7 @@ async def _load(conn, org_id: str) -> OrgLifecycleDTO:
         deleteRequestedAt=iso_z(row.delete_requested_at) if row.delete_requested_at else None,
         purgeAfter=iso_z(row.purge_after) if row.purge_after else None,
         deletedAt=iso_z(row.deleted_at) if row.deleted_at else None,
+        ownerUserId=str(row.owner_user_id) if row.owner_user_id else None,
     )
 
 
@@ -75,37 +80,79 @@ async def get_org(principal: Principal = Depends(require_org_admin)) -> OrgLifec
         return await _load(conn, principal.org_id)
 
 
+_DENIAL_CODES = {OWNER_REQUIRED, INSUFFICIENT_ROLE_PERMISSIONS}
+
+
+async def _audit_denied(principal: Principal, action: str, exc: HTTPException, request: Request) -> None:
+    """Record a refused lifecycle attempt in its own transaction. Best effort by
+    necessity (the refused transaction rolled back), but never silent: a failure
+    to record is logged at error level. Ids and the machine code only."""
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    if detail.get("code") not in _DENIAL_CODES:
+        return
+    ip, user_agent, request_id = request_context(request)
+    try:
+        async with engine.begin() as conn:
+            await service.set_org_guc(conn, principal.org_id)
+            await service.write_audit(
+                conn,
+                org_id=principal.org_id,
+                actor_id=principal.user_id,
+                action=action,
+                target=principal.org_id,
+                meta=session_events.context_meta(
+                    ip=ip, user_agent=user_agent, request_id=request_id,
+                    status="denied", code=detail.get("code"), tokenRole=sorted(principal.roles),
+                ),
+            )
+    except Exception:
+        log.error("org_lifecycle_denial_audit_failed", org_id=principal.org_id, action=action)
+
+
 @router.post(
     "/org/delete",
     response_model=OrgLifecycleDTO,
     dependencies=[Depends(enforce_origin)],
 )
 async def request_delete(
+    request: Request,
     body: DeleteOrgRequest,
-    principal: Principal = Depends(require_org_admin),
+    principal: Principal = Depends(get_principal),
 ) -> OrgLifecycleDTO:
+    """Owner-only. Any other caller — admin, member, former Owner, stale or
+    forged claim — gets 403 and an `org.delete_denied` audit entry."""
+    try:
+        return await _request_delete(body, principal)
+    except HTTPException as exc:
+        await _audit_denied(principal, "org.delete_denied", exc, request)
+        raise
+
+
+async def _request_delete(body: DeleteOrgRequest, principal: Principal) -> OrgLifecycleDTO:
     """Schedule this organization for destruction after a grace period.
 
-    Three guards, and each earns its place:
+    Guards, and each earns its place:
 
-    `require_live_admin` re-reads the role from the DATABASE. The JWT claim
-    survives a demotion for a full JWT_ACCESS_TTL_SECONDS — an hour, since that
-    was raised from 900 to 3600 to cut auth-svc's refresh write rate — which is
-    tolerable for ordinary reads and not tolerable for the single most
-    consequential endpoint in the product. Raising the TTL made this guard
-    matter four times as much, not less.
+    `require_live_owner` re-reads, from the DATABASE and under the org lock, that
+    the caller is the Owner. The token is only used to say who is asking: claims
+    survive a demotion or transfer for JWT_ACCESS_TTL_SECONDS (300 s), which is
+    not tolerable for the single most consequential endpoint in the product. It
+    used to need only a live admin, which let one admin lock out the Owner and
+    everyone else.
 
     The body must echo the org's slug. Typed confirmation is friction on
     purpose; an action with no undo after the grace period should not be one
     click from a misplaced cursor.
 
-    Every token in the org is revoked immediately, so the workspace stops being
-    usable the moment deletion is requested rather than appearing to work right
-    up until the data vanishes.
+    Every OTHER member's tokens are revoked immediately, so the workspace stops
+    being usable the moment deletion is requested rather than appearing to work
+    right up until the data vanishes. The Owner's own sessions are kept, and only
+    the Owner may sign in while deletion is pending (service.org_pending_deletion)
+    — that, not a 5-minute access token, is how deletion stays cancellable.
     """
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
-        await require_live_admin(conn, principal)
+        await require_live_owner(conn, principal)
         org = await _load(conn, principal.org_id)
 
         if org.deletedAt:
@@ -146,10 +193,22 @@ async def request_delete(
         await conn.execute(
             text(
                 "UPDATE refresh_tokens SET revoked = true "
-                "WHERE NOT revoked AND user_id IN "
+                "WHERE NOT revoked AND user_id <> :owner AND user_id IN "
                 "(SELECT id FROM users WHERE org_id = :org)"
             ),
-            {"org": principal.org_id},
+            {"org": principal.org_id, "owner": principal.user_id},
+        )
+        await service.bump_authz(
+            conn,
+            [
+                str(r)
+                for r in (
+                    await conn.execute(
+                        text("SELECT id FROM users WHERE org_id = :org AND id <> :owner"),
+                        {"org": principal.org_id, "owner": principal.user_id},
+                    )
+                ).scalars()
+            ],
         )
 
         await enqueue_event(
@@ -161,6 +220,7 @@ async def request_delete(
                 principal.org_id,
                 actorId=principal.user_id,
                 purgeAfter=iso_z(purge_after),
+                **await owner_notice_fields(conn, principal.org_id, principal.user_id),
             ),
         )
         await service.write_audit(
@@ -186,8 +246,18 @@ async def request_delete(
     dependencies=[Depends(enforce_origin)],
 )
 async def cancel_delete(
-    principal: Principal = Depends(require_org_admin),
+    request: Request,
+    principal: Principal = Depends(get_principal),
 ) -> OrgLifecycleDTO:
+    """Owner-only, like the request."""
+    try:
+        return await _cancel_delete(principal)
+    except HTTPException as exc:
+        await _audit_denied(principal, "org.delete_cancel_denied", exc, request)
+        raise
+
+
+async def _cancel_delete(principal: Principal) -> OrgLifecycleDTO:
     """Call off a scheduled deletion. Valid right up until the purge runs.
 
     Note the ordering problem this cannot solve: the purge job and this endpoint
@@ -199,7 +269,7 @@ async def cancel_delete(
     """
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
-        await require_live_admin(conn, principal)
+        await require_live_owner(conn, principal)
         org = await _load(conn, principal.org_id)
 
         if org.deletedAt:
@@ -210,7 +280,7 @@ async def cancel_delete(
         result = await conn.execute(
             text(
                 "UPDATE orgs SET delete_requested_at = NULL, delete_requested_by = NULL, "
-                "purge_after = NULL WHERE id = :org AND deleted_at IS NULL"
+                "purge_after = NULL, delete_warned_at = NULL WHERE id = :org AND deleted_at IS NULL"
             ),
             {"org": principal.org_id},
         )
@@ -225,7 +295,10 @@ async def cancel_delete(
             topic=TOPIC_AUTH,
             kafka_key=principal.org_id,
             event=build_event(
-                "org.delete_cancelled", principal.org_id, actorId=principal.user_id
+                "org.delete_cancelled",
+                principal.org_id,
+                actorId=principal.user_id,
+                **await owner_notice_fields(conn, principal.org_id, principal.user_id),
             ),
         )
         await service.write_audit(

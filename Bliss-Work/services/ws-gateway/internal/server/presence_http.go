@@ -20,9 +20,9 @@ func extractToken(r *http.Request) string {
 // handlePresence returns the IDs of users currently connected within the
 // caller's org (derived from the verified Bearer token).
 func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
-	claims, err := s.verifier.Verify(r.Context(), extractToken(r))
+	claims, err := s.verifier.VerifyFor(r.Context(), extractToken(r), r.Method)
 	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		http.Error(w, http.StatusText(authzStatus(err)), authzStatus(err))
 		return
 	}
 	ids, err := s.store.OnlineUserIDs(r.Context(), claims.OrgID)
@@ -61,9 +61,9 @@ func (s *Server) handlePresenceQuery(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	claims, err := s.verifier.Verify(r.Context(), extractToken(r))
+	claims, err := s.verifier.VerifyFor(r.Context(), extractToken(r), r.Method)
 	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		http.Error(w, http.StatusText(authzStatus(err)), authzStatus(err))
 		return
 	}
 	var body struct {

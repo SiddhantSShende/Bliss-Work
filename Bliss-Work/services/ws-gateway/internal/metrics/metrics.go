@@ -462,6 +462,21 @@ var (
 		Name: "ws_token_expiry_closes_total",
 		Help: "Sockets closed by the gateway because the access token expired un-renewed.",
 	})
+
+	// AuthzClosesTotal counts sockets closed because the holder's authorization
+	// changed (stale_authorization) or could not be vouched for with Redis down
+	// (authorization_unavailable) — see internal/auth.CheckAuthz.
+	AuthzClosesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ws_authz_closes_total",
+		Help: "Sockets closed by the gateway because of a stale or unverifiable authorization version.",
+	}, []string{"reason"})
+
+	// AuthzAnnouncementClosesTotal counts sockets closed at once by an
+	// authz:changed announcement (the fast path), as opposed to the ping-tick backstop.
+	AuthzAnnouncementClosesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ws_authz_announcement_closes_total",
+		Help: "Sockets closed immediately by an authz:changed announcement.",
+	})
 )
 
 // ── Delivery latency, stage errors and persistence backlog ───────────────────
@@ -803,6 +818,8 @@ func init() {
 		TokenRenewRequestsTotal,
 		TokenRenewalsTotal,
 		TokenExpiryClosesTotal,
+		AuthzClosesTotal,
+		AuthzAnnouncementClosesTotal,
 		ConnectionsRejectedTotal,
 		ConnectionsShedTotal,
 		SendBufferDepth,

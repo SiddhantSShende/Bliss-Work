@@ -2,7 +2,7 @@
 
 All rows are **TO BE EXECUTED**. Nothing in this document has been run; no claim of pass/fail is
 made anywhere below. This requires a real signed+notarized build (see
-`MACOS_SIGNING_CREDENTIALS_CHECKLIST.md`) and real Apple hardware — it cannot be executed from
+`MACOS_RELEASE_DECISION.md` Appendix C) and real Apple hardware — it cannot be executed from
 this Linux environment.
 
 ## Gatekeeper / notarization procedural checks (run once a real artifact exists)

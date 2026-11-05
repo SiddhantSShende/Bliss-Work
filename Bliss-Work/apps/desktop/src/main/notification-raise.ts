@@ -28,6 +28,12 @@ export function raise(popup: Popup, onClick: () => void): void {
     onClick();
   });
   n.on("close", release);
-  n.on("failed", release);
+  // On macOS, Electron 42 delivers through UNNotification: an unsigned build, or
+  // a user who denied notifications in System Settings, ends up here with the
+  // reason. The popup is simply not shown, so the reason is all there is to go on.
+  n.on("failed", (_event, error) => {
+    console.warn("[notifier] OS notification failed:", error);
+    release();
+  });
   n.show();
 }

@@ -18,6 +18,10 @@ export function InvitePage() {
   const qc = useQueryClient();
   const goBack = useGoBack();
   const isAdmin = useSession((s) => s.user?.roles.includes("org_admin") ?? false);
+  const meId = useSession((s) => s.user?.id);
+  // Only the Owner may invite an administrator (the server enforces it).
+  const { data: org } = useQuery({ queryKey: qk.org, queryFn: () => api.org(), enabled: isAdmin });
+  const isOwner = !!meId && org?.ownerUserId === meId;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
 
@@ -80,7 +84,7 @@ export function InvitePage() {
                   onChange={(e) => setRole(e.target.value as Role)}
                 >
                   <option value="member">{t("invitePage.roleMember")}</option>
-                  <option value="org_admin">{t("invitePage.roleAdmin")}</option>
+                  <option value="org_admin" disabled={!isOwner}>{t("invitePage.roleAdmin")}</option>
                 </select>
               </Field>
               <Button type="submit" loading={send.isPending} className="h-11">

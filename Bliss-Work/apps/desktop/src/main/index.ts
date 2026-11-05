@@ -2,7 +2,8 @@ import { app, ipcMain, powerMonitor, session } from "electron";
 import { isPermissionGranted, requesterUrl } from "./permissions";
 import { findDeepLink, parseDeepLink } from "../shared/deeplink";
 import { resolveEndpointsFromEnv } from "../shared/endpoints";
-import { hasOsActivityTracking } from "../shared/os-activity";
+import { hasOsActivityTracking, hasOsInputCounter } from "../shared/os-activity";
+import { createOsInputSampler } from "./os-input";
 import { createActivityOutbox } from "./activity-outbox";
 import { DEFAULT_MAX_APP_SPAN_MS } from "./activity-spans";
 import { createActivityTracker } from "./activity-tracker";
@@ -86,6 +87,11 @@ const activityTracker =
         maxAppSpanMs: DEFAULT_MAX_APP_SPAN_MS,
       })
     : null;
+// The OS idle counter + lock/suspend signals the renderer's cursor-activity engine
+// reads ("activity:os-input"). Windows and macOS only: see hasOsInputCounter.
+const osInput = hasOsInputCounter()
+  ? createOsInputSampler({ power: powerMonitor, readIdleSeconds: () => powerMonitor.getSystemIdleTime(), now: Date.now })
+  : null;
 const sticky = new StickyManager();
 const chatSticky = new ChatStickyManager((threadId) => {
   postToWsProcess({ type: "sticky-chat-unsubscribe", threadId });
@@ -309,6 +315,7 @@ registerAuthIpc({
   fromMainWindow,
   activityOutbox,
   activityTracker,
+  osInput,
   getSessionUserId: () => sessionUserId,
   setSessionUserId: (id) => {
     sessionUserId = id;

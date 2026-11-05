@@ -1,0 +1,74 @@
+{
+  "basis": {
+    "title": "Cómo se midió",
+    "reconciled": "Medido a partir de la actividad de teclado y puntero en los dispositivos de esta persona; los dispositivos que se solapan se cuentan una sola vez.",
+    "mixed": "Parte de este periodo se registró antes de la medición basada en el cursor y usa el método anterior, por lo que ambas partes no son directamente comparables.",
+    "legacy": "Medido con el método anterior (tiempo en la aplicación y en las páginas). La medición basada en el cursor se aplica a los días registrados después de activarla.",
+    "disclaimer": "Informado por software en los dispositivos de la persona: cuándo estuvo ante su teclado o ratón. No puede demostrar presencia ni mide la productividad ni la calidad del trabajo."
+  },
+  "states": {
+    "active": "Activo",
+    "idle": "Inactivo",
+    "away": "Ausente",
+    "meeting": "En reuniones",
+    "unknown": "No observado"
+  },
+  "hints": {
+    "away": "Pantalla bloqueada, en suspensión o en una pausa.",
+    "meeting": "Tiempo en llamadas según el registro de llamadas, se usara o no el teclado o el ratón.",
+    "unknown": "Conectado, pero nada pudo observar lo que ocurría."
+  },
+  "task": {
+    "onTask": "En una tarea declarada",
+    "unattributed": "Activo, sin vincular a una tarea"
+  },
+  "sources": {
+    "title": "De dónde salen las cifras",
+    "cursor_primary": "Actividad de teclado y puntero",
+    "legacy_os": "Método anterior: tiempo de inactividad del sistema operativo",
+    "legacy_renderer": "Método anterior: tiempo en la ventana de la aplicación",
+    "server_derived": "Estimado a partir del tiempo de conexión",
+    "legacy_unreconciled": "Método anterior: registrado antes de la medición por cursor",
+    "server_meeting": "Registros de llamadas (del servicio de reuniones)"
+  },
+  "status": {
+    "title": "Medición de actividad",
+    "loading": "Comprobando…",
+    "onComputer": "Activada: se mide la actividad de teclado y puntero en este equipo. Solo cuándo los usas, nunca lo que escribes ni dónde haces clic.",
+    "onWindow": "Activada: se mide la actividad de teclado y puntero solo en esta ventana. No se ve el trabajo en otras aplicaciones.",
+    "off": "Desactivada: tu espacio de trabajo ha desactivado la medición de actividad.",
+    "neverRecorded": "Nunca se registra: lo que escribes, posiciones o trayectorias del cursor, capturas de pantalla, contenido del portapapeles, títulos de ventana ni direcciones web."
+  },
+  "disclosure": {
+    "input": "Cuándo usas el teclado o el puntero, solo como horas, para distinguir el tiempo activo, inactivo, ausente y de reuniones. Nunca lo que escribes ni dónde apuntas."
+  },
+  "admin": {
+    "title": "Medición de actividad",
+    "description": "Controla si se mide la actividad de teclado y puntero de todas las personas de este espacio de trabajo y cuánto tiempo sin entrada cuenta como inactividad.",
+    "enabled": "Medir la actividad de teclado y puntero",
+    "threshold": "Inactivo tras",
+    "minutesOption": "{{minutes}} min",
+    "saved": "Guardado",
+    "saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
+    "offNote": "Si está desactivada, no se mide ni se almacena actividad nueva de nadie en el espacio de trabajo. Los registros anteriores se conservan y se muestran tal como se registraron.",
+    "propagation": "Los cambios llegan a cada dispositivo en unos 15 minutos."
+  },
+  "indicators": {
+    "title": "Patrones que merecen una segunda mirada",
+    "note": "Señalan patrones inusuales en lo que informaron los dispositivos. No son conclusiones sobre una persona: la actividad la informa software del dispositivo y no puede demostrar que alguien estuviera presente, y cada patrón tiene explicaciones habituales.",
+    "review": "Para revisar",
+    "info": "Informativo",
+    "days": "Días: {{days}}",
+    "codes": {
+      "continuous_active": "Entrada sin pausas de más de cinco minutos durante muchas horas",
+      "very_long_active_day": "Tiempo activo total inusualmente largo en un día",
+      "active_without_connection": "Actividad informada sin que se registrara conexión con BlissWork (el trabajo sin conexión se ve así)",
+      "late_bulk_delivery": "Gran parte de la actividad llegó con más de un día de retraso (la recuperación sin conexión se ve así)",
+      "many_devices": "Informado desde muchos dispositivos distintos en un día",
+      "shared_device": "Un dispositivo que también usan otras personas del espacio de trabajo",
+      "many_rejected_intervals": "El servidor rechazó muchos de los registros enviados por este dispositivo",
+      "daily_quota_reached": "Se alcanzó el límite diario de registros almacenados"
+    },
+    "unknown": "Otro patrón inusual"
+  }
+}

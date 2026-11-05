@@ -256,3 +256,7 @@ class OrgLifecycleDTO(BaseModel):
     deleteRequestedAt: str | None = None
     purgeAfter: str | None = None
     deletedAt: str | None = None
+    # Who may delete/cancel (orgs.owner_user_id) — so a client can say "ask the
+    # owner" instead of offering a form the server would refuse. Admin-only
+    # endpoint; None for an org with no owner on record.
+    ownerUserId: str | None = None

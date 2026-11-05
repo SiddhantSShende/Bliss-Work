@@ -75,7 +75,7 @@
     "downloadHeading": "{{brand}}をダウンロード",
     "requirement": {
       "windows": "Windows 10・11 · 64ビット",
-      "mac": "macOS 11 Big Sur以降",
+      "mac": "macOS 12 Monterey以降",
       "linux": "AppImage(汎用)または.deb"
     }
   },

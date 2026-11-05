@@ -1,6 +1,7 @@
 """auth-svc — identity keystone. FastAPI app, lifespan, CORS, routing."""
 from __future__ import annotations
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,8 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from . import audit_archive
+from .authz_publish import AuthzPublishMiddleware, publisher as authz_publisher
 from .config import settings
 from crypto import init_cryptor
 from .db import engine, run_migrations
@@ -31,12 +34,14 @@ from .routes import captcha as captcha_routes
 from .routes import email_verify as email_verify_routes
 from .routes import internal as internal_routes
 from .routes import internal_file_audit as internal_file_audit_routes
+from .routes import internal_setting_audit as internal_setting_audit_routes
 from .routes import invites as invite_routes
 from .routes import jwks as jwks_routes
 from .routes import members as member_routes
 from .routes import mfa_challenge as mfa_challenge_routes
 from .routes import mfa_totp as mfa_totp_routes
 from .routes import org_lifecycle as org_routes
+from .routes import ownership as ownership_routes
 from .routes import password_reset as password_reset_routes
 from .routes import sessions as sessions_routes
 from .routes import super_admin as super_admin_routes
@@ -66,6 +71,9 @@ _routing_consumer = RoutingConsumer()
 _capacity_reporter = CapacityReporter()
 
 
+_authz_stop = asyncio.Event()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("auth_svc_starting")
@@ -89,10 +97,16 @@ async def lifespan(app: FastAPI):
     else:
         log.info("routing_consumer_skipped", detail="no site_endpoints configured")
     await _capacity_reporter.start()
+    _authz_task = asyncio.create_task(authz_publisher.run(_authz_stop)) if authz_publisher.enabled else None
+    _archive_task = asyncio.create_task(audit_archive.run(_authz_stop))
     log.info("auth_svc_ready")
     try:
         yield
     finally:
+        _authz_stop.set()
+        if _authz_task is not None:
+            await _authz_task
+        await _archive_task
         await _capacity_reporter.stop()
         if _routing_consumer_started:
             await _routing_consumer.stop()
@@ -128,6 +142,9 @@ def _configure_middleware(app: FastAPI, prod: bool) -> None:
     # call is the outermost wrapper. We want CORS outermost (so CORS headers land
     # even on 429/500 responses), then security headers, then request-id (innermost
     # so it tags structlog before any handler runs and is visible to nested logs).
+    # Innermost: publishes changed authorization versions to Redis before any
+    # successful mutating response leaves (app/authz_publish.py).
+    app.add_middleware(AuthzPublishMiddleware)
     app.add_middleware(SlowAPIMiddleware)
     # Verifies the bearer token and caches the Principal on request.state, so
     # SlowAPI (added above, therefore INNER, therefore runs after this) can bucket
@@ -170,6 +187,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(invite_routes.router)
     app.include_router(member_routes.router)
     app.include_router(org_routes.router)
+    app.include_router(ownership_routes.router)
     app.include_router(password_reset_routes.router)
     app.include_router(email_verify_routes.router)
     app.include_router(mfa_totp_routes.router)
@@ -181,6 +199,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(admin_internal_router)
     app.include_router(internal_routes.router)
     app.include_router(internal_file_audit_routes.router)
+    app.include_router(internal_setting_audit_routes.router)
 
 
 _configure_middleware(app, _prod)

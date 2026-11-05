@@ -83,7 +83,8 @@ func TestReplay_SignalsTruncationWhenBacklogExceedsCap(t *testing.T) {
 // write-time trim meant a key could never hold more than maxReplayHard
 // members for the cursorless read to draw from. Lowered to match
 // maxReplayHard exactly (see outbox.go's doc comment and
-// batch-7-replay-capacity-decision.md / batch-8-replay-default-alignment.md).
+// docs/architecture/REDIS_AND_SCALABILITY.md §1.3; the batch 7/8 decision
+// records were retired).
 // This test pins both: the constants agree, and a cursorless replay request
 // against a backlog larger than either cap returns at most maxReplayDefault
 // (== maxReplayHard == 100) entries.

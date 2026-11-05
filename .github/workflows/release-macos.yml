@@ -1,0 +1,201 @@
+name: Release macOS (Apple Silicon)
+
+# ── What this is ─────────────────────────────────────────────────────────────
+# The Apple Silicon (arm64) macOS build: Developer-ID signed, notarized, stapled
+# and verified, on a hosted macOS arm64 runner. It is deliberately a SEPARATE
+# workflow from release.yml:
+#
+#   * release.yml's `release` (publish) job needs `build-windows`, which waits on a
+#     self-hosted Windows runner. With no such runner registered the whole run sits
+#     queued, and `concurrency: release-desktop` (cancel-in-progress: false) then
+#     blocks every later run. A Mac release must not wait on that.
+#   * Windows/Linux are untouched: this file shares no job, concurrency group,
+#     secret or artifact with release.yml, so neither can fail or block the other.
+#
+# release.yml still builds an UNSIGNED mac leg (both arches). Once this workflow has
+# produced a notarized build you have validated on hardware, remove that leg from
+# release.yml (build → test → verify → migrate → remove).
+#
+# ── Nothing here publishes ───────────────────────────────────────────────────
+# There is no deploy step. The job uploads the verified artifacts to the run; a
+# person downloads them and publishes with the existing script, after reviewing the
+# verification summary:
+#     bash Bliss-Work/scripts/publish-desktop.sh <dir-with-installers>
+# Publishing a release stays an explicit human action.
+#
+# ── Modes ────────────────────────────────────────────────────────────────────
+#   validate (default)  No secrets are read. Builds an UNSIGNED arm64 app whose
+#                       ad-hoc signature is re-applied after the fuse flip (see
+#                       apps/desktop/build/fuses.cjs) and verifies it. For checking
+#                       the pipeline; never ship its output.
+#   release             Requires all five Apple secrets and a version; any missing
+#                       credential FAILS the run (apps/desktop/build/notarize.cjs,
+#                       MAC_NOTARIZE_REQUIRED). Signs, notarizes, staples, then
+#                       verifies with codesign / spctl / stapler / hdiutil.
+#
+# ── Repository secrets (release mode only) ───────────────────────────────────
+#   MAC_CSC_LINK (base64 of the Developer ID Application .p12)   MAC_CSC_KEY_PASSWORD
+#   APPLE_ID     APPLE_APP_SPECIFIC_PASSWORD     APPLE_TEAM_ID
+#   Optional: TB_GOOGLE_API_KEY (baked into the bundle, as in release.yml)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: validate = unsigned, no secrets; release = sign + notarize + staple (fails closed without credentials)
+        required: true
+        type: choice
+        options:
+          - validate
+          - release
+        default: validate
+      version:
+        description: "Version to stamp, X.Y.Z. Required for release; it must match the Windows/Linux release it ships alongside (one update feed per platform, but one version line)."
+        required: false
+        type: string
+
+# One macOS release at a time; never cancel one mid-notarization.
+concurrency:
+  group: release-macos-desktop
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22.13.0"
+
+jobs:
+  build-macos-arm64:
+    name: Build, sign & verify (${{ inputs.mode }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: Bliss-Work
+    env:
+      MODE: ${{ inputs.mode }}
+      # Secrets enter the job ONLY in release mode, so a validate run cannot read them.
+      MAC_CSC_LINK: ${{ inputs.mode == 'release' && secrets.MAC_CSC_LINK || '' }}
+      MAC_CSC_KEY_PASSWORD: ${{ inputs.mode == 'release' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+      APPLE_ID: ${{ inputs.mode == 'release' && secrets.APPLE_ID || '' }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.mode == 'release' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ inputs.mode == 'release' && secrets.APPLE_TEAM_ID || '' }}
+
+    steps:
+      # The first two steps run before checkout, when Bliss-Work/ (the job default
+      # working directory) does not exist yet.
+      - name: Require an Apple Silicon host
+        working-directory: ${{ github.workspace }}
+        run: |
+          # The app is packaged natively and its ad-hoc signature is re-applied with
+          # this machine's codesign; an Intel runner would quietly build the wrong thing.
+          [ "$(uname -m)" = "arm64" ] || { echo "::error::runner is $(uname -m), expected arm64"; exit 1; }
+          sw_vers
+
+      - name: Resolve version and check credentials
+        id: v
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          # Presence only — values are never printed.
+          if [ "$MODE" = "release" ]; then
+            VERSION="$INPUT_VERSION"
+            echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+              || { echo "::error::release mode needs version=X.Y.Z (got '$VERSION')"; exit 1; }
+            missing=""
+            for k in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+              [ -z "${!k}" ] && missing="$missing $k"
+            done
+            if [ -n "$missing" ]; then
+              echo "::error::release mode needs these repository secrets, which are missing:$missing"
+              exit 1
+            fi
+          else
+            VERSION="0.0.0-validation.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building $VERSION ($MODE)"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Bliss-Work/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Build-time only; never committed back (a version commit would retrigger CI).
+      - name: Stamp version ${{ steps.v.outputs.version }}
+        run: node scripts/set-desktop-version.mjs "${{ steps.v.outputs.version }}"
+
+      - name: Build desktop bundle
+        env:
+          TB_GOOGLE_API_KEY: ${{ inputs.mode == 'release' && secrets.TB_GOOGLE_API_KEY || '' }}
+        run: npm run build -w @taskboard/desktop
+
+      # electron-builder treats a SET-but-empty CSC_LINK as "a cert was provided" and
+      # crashes reading it as a path, so these must be genuinely unset when there is
+      # no cert: export them only in a step that does not run at all in validate mode
+      # (same reasoning as release.yml's "Configure macOS signing credentials").
+      - name: Configure macOS signing credentials
+        if: inputs.mode == 'release'
+        env:
+          CSC_LINK_VALUE: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD_VALUE: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+        run: |
+          {
+            echo "CSC_LINK<<CSC_LINK_EOF"
+            echo "$CSC_LINK_VALUE"
+            echo "CSC_LINK_EOF"
+            echo "CSC_KEY_PASSWORD<<CSC_KEY_PASSWORD_EOF"
+            echo "$CSC_KEY_PASSWORD_VALUE"
+            echo "CSC_KEY_PASSWORD_EOF"
+          } >> "$GITHUB_ENV"
+
+      # Order matters and electron-builder enforces it: afterPack (flip fuses, then
+      # re-seal ad hoc on arm64) → Developer ID signing of every nested binary →
+      # afterSign (notarize + staple) → zip/dmg. Nothing modifies a binary after it
+      # is signed.
+      - name: Package arm64 (signed + notarized in release mode)
+        working-directory: Bliss-Work/apps/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ inputs.mode == 'release' && 'true' || 'false' }}
+          MAC_NOTARIZE_REQUIRED: ${{ inputs.mode == 'release' && 'true' || '' }}
+        # --publish never: the generic provider is download-only; the latest-mac.yml
+        # manifest is still written to release/.
+        run: npx --no-install electron-builder --config electron-builder.mac-arm64.cjs --mac --publish never
+
+      - name: Verify release artifacts (update feed, magic bytes)
+        run: node scripts/check-release-artifacts.mjs apps/desktop/release
+
+      - name: Verify the macOS build (architecture, fuses, signature, notarization, Gatekeeper)
+        run: |
+          set -o pipefail
+          node scripts/verify-macos-release.mjs apps/desktop/release \
+            --mode "$MODE" --version "${{ steps.v.outputs.version }}" | tee "$RUNNER_TEMP/verify.txt"
+          {
+            echo "### macOS arm64 verification (${MODE})"
+            echo '```'
+            cat "$RUNNER_TEMP/verify.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload macOS arm64 artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installers-macos-arm64-${{ inputs.mode }}
+          path: |
+            Bliss-Work/apps/desktop/release/BlissWork-mac-arm64.dmg
+            Bliss-Work/apps/desktop/release/BlissWork-mac-arm64.zip
+            Bliss-Work/apps/desktop/release/BlissWork-mac-arm64.*.blockmap
+            Bliss-Work/apps/desktop/release/latest-mac.yml
+          if-no-files-found: error
+          # Long enough for a person to review and publish; a validate build is for inspection only.
+          retention-days: ${{ inputs.mode == 'release' && 7 || 2 }}

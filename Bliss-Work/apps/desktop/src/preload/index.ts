@@ -27,6 +27,8 @@ import {
   openLocationSettings,
   osActivityTracking,
   drainActivitySpans,
+  readOsInput,
+  activityPlatform,
   openCameraSettings,
   openMicrophoneSettings,
 } from "./preload-permissions";
@@ -85,6 +87,8 @@ const api = {
 
   osActivityTracking,
   drainActivitySpans,
+  readOsInput,
+  activityPlatform,
 
   openCameraSettings,
   openMicrophoneSettings,

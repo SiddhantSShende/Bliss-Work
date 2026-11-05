@@ -9,9 +9,39 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from ..config import settings
-from ..schemas import DayBucket, NamedCount, SummaryDTO
+from ..schemas import AnomalyIndicator, DayBucket, NamedCount, SourceShare, SummaryDTO
 
 MAX_RANGE_DAYS = 400
+
+
+def _is_reconciled(r) -> bool:
+    return getattr(r, "reconciled_at", None) is not None
+
+
+def _bucket_from_row(r) -> DayBucket:
+    """One stored day. A reconciled day reads its rec_* columns — the deduplicated
+    cursor-primary figures; any other day reads the legacy counters exactly as they
+    were recorded (we never reinterpret history)."""
+    if _is_reconciled(r):
+        return DayBucket(
+            day=r.day.isoformat(), activeMs=int(r.rec_active_ms or 0), idleMs=int(r.rec_idle_ms or 0),
+            onlineMs=int(r.rec_online_ms or 0), sessions=int(r.sessions_count or 0),
+            events=int(r.events_count or 0), awayMs=int(r.rec_away_ms or 0),
+            meetingMs=int(r.rec_meeting_ms or 0), taskActiveMs=int(r.rec_task_active_ms or 0),
+            unknownMs=int(r.rec_unknown_ms or 0), measurement="reconciled",
+        )
+    return DayBucket(
+        day=r.day.isoformat(), activeMs=int(r.active_ms or 0), idleMs=int(r.idle_ms or 0),
+        onlineMs=int(r.online_ms or 0), sessions=int(r.sessions_count or 0),
+        events=int(r.events_count or 0),
+    )
+
+
+# reconcile.py state → SourceShare field
+_SHARE_FIELD = {
+    "ACTIVE": "activeMs", "IDLE": "idleMs", "AWAY": "awayMs", "MEETING": "meetingRestMs",
+    "UNKNOWN": "unknownMs", "DISCONNECTED": "unknownMs",
+}
 
 
 def _summary_from_rollup(
@@ -26,29 +56,59 @@ def _summary_from_rollup(
     _daily_rows_by_user/_today_live_batch) so the two call sites can never
     compute a member's totals differently.
     """
-    days = [
-        DayBucket(
-            day=r.day.isoformat(), activeMs=int(r.active_ms or 0), idleMs=int(r.idle_ms or 0),
-            onlineMs=int(r.online_ms or 0), sessions=int(r.sessions_count or 0),
-            events=int(r.events_count or 0),
-        )
-        for r in rows
-    ]
+    days = [_bucket_from_row(r) for r in rows]
     by_surface: dict[str, int] = {}
     by_action: dict[str, int] = {}
+    by_task: dict[str, int] = {}
+    shares: dict[str, SourceShare] = {}
+    flags: dict[str, dict] = {}
     hourly = [[0] * 24 for _ in range(7)]
     for r in rows:
         _accumulate(by_surface, r.by_surface)
         _accumulate(by_action, r.by_action)
         weekday = r.day.weekday()  # Monday = 0, matching the grid's first row
-        for hour, ms in (r.by_hour or {}).items():
+        reconciled = _is_reconciled(r)
+        # A reconciled day's heatmap is ACTIVE time by hour; a legacy day's is the
+        # sum of every span's duration (which mixes idle and overlapping spans).
+        for hour, ms in ((r.rec_by_hour if reconciled else r.by_hour) or {}).items():
             if str(hour).isdigit() and 0 <= int(hour) < 24:
                 hourly[weekday][int(hour)] += int(ms or 0)
+        if reconciled:
+            for a in r.rec_anomalies or []:
+                f = flags.setdefault(a["code"], {"level": "info", "days": 0, "value": 0})
+                f["days"] += 1
+                f["value"] = max(f["value"], int(a.get("value", 0)))
+                if a.get("level") == "review":
+                    f["level"] = "review"
+            _accumulate(by_task, r.rec_by_task)
+            for source, per_state in (r.rec_by_source or {}).items():
+                share = shares.setdefault(source, SourceShare(source=source))
+                for state, ms in per_state.items():
+                    field = _SHARE_FIELD.get(state)
+                    if field:
+                        setattr(share, field, getattr(share, field) + int(ms or 0))
+        else:
+            share = shares.setdefault("legacy_unreconciled", SourceShare(source="legacy_unreconciled"))
+            share.activeMs += int(r.active_ms or 0)
+            share.idleMs += int(r.idle_ms or 0)
 
     if live is not None:
-        days = [d for d in days if d.day != live.day] + [live]
-        days.sort(key=lambda d: d.day)
+        existing = next((d for d in days if d.day == live.day), None)
+        if existing is not None and existing.measurement == "reconciled" and live.measurement != "reconciled":
+            # Today already has a reconciled row (the roller refreshes it every
+            # few minutes). The live bucket is the LEGACY computation: it must not
+            # replace the better number, but its fresher session/event counts may.
+            existing.sessions, existing.events = live.sessions, live.events
+        else:
+            days = [d for d in days if d.day != live.day] + [live]
+            days.sort(key=lambda d: d.day)
 
+    reconciled_days = [d for d in days if d.measurement == "reconciled"]
+    measurement = (
+        "legacy" if not reconciled_days
+        else "reconciled" if len(reconciled_days) == len(days)
+        else "mixed"
+    )
     return SummaryDTO(
         **{"from": start.isoformat(), "to": end.isoformat()},
         userId=user_id,
@@ -57,6 +117,21 @@ def _summary_from_rollup(
         totalOnlineMs=sum(d.onlineMs for d in days),
         sessions=sum(d.sessions for d in days),
         events=sum(d.events for d in days),
+        totalAwayMs=sum(d.awayMs for d in days),
+        totalMeetingMs=sum(d.meetingMs for d in days),
+        totalTaskActiveMs=sum(d.taskActiveMs for d in days),
+        totalUnattributedActiveMs=sum(max(0, d.activeMs - d.taskActiveMs) for d in reconciled_days),
+        totalUnknownMs=sum(d.unknownMs for d in days),
+        measurement=measurement,
+        sourceBreakdown=sorted(shares.values(), key=lambda s: -(s.activeMs + s.idleMs + s.awayMs)),
+        anomalies=[
+            AnomalyIndicator(code=c, **f)
+            for c, f in sorted(flags.items(), key=lambda kv: (kv[1]["level"] != "review", -kv[1]["days"]))
+        ],
+        byTask=[
+            NamedCount(key=k, label="", valueMs=v, count=v)
+            for k, v in sorted(by_task.items(), key=lambda kv: -kv[1])[:12]
+        ],
         days=days,
         bySurface=_named(by_surface),
         byAction=_named(by_action),
@@ -77,17 +152,28 @@ def _named(counts: dict[str, int]) -> list[NamedCount]:
     ]
 
 
+_SUMMED = ("activeMs", "idleMs", "onlineMs", "sessions", "events", "awayMs", "meetingMs", "taskActiveMs", "unknownMs")
+
+
 def _merge_days(members: list[SummaryDTO]) -> list[DayBucket]:
-    merged: dict[str, DayBucket] = {}
+    # Plain dicts, then one DayBucket per day. Adding into DayBucket attributes did
+    # ~10 pydantic __setattr__ calls per member-day (300k for 1,000 members x 30 days,
+    # ~2.5 s of the org summary); this does the same sums on ints.
+    sums: dict[str, dict[str, int]] = {}
+    kinds: dict[str, set[str]] = {}
     for m in members:
         for d in m.days:
-            cur = merged.setdefault(d.day, DayBucket(day=d.day))
-            cur.activeMs += d.activeMs
-            cur.idleMs += d.idleMs
-            cur.onlineMs += d.onlineMs
-            cur.sessions += d.sessions
-            cur.events += d.events
-    return [merged[k] for k in sorted(merged)]
+            acc = sums.setdefault(d.day, dict.fromkeys(_SUMMED, 0))
+            for f in _SUMMED:
+                acc[f] += getattr(d, f)
+            kinds.setdefault(d.day, set()).add(d.measurement)
+    out = []
+    for day in sorted(sums):
+        k = kinds[day]
+        # A day summed across members is only "reconciled" if every member's was;
+        # one legacy member means the total mixes two different bases.
+        out.append(DayBucket(day=day, **sums[day], measurement=next(iter(k)) if len(k) == 1 else "mixed"))
+    return out
 
 
 def _top_key(blob) -> str | None:

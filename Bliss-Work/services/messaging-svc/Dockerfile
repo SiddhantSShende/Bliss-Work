@@ -20,6 +20,7 @@ WORKDIR /src
 # dependency actually changes.
 COPY services/messaging-svc/go.mod services/messaging-svc/go.sum services/messaging-svc/
 COPY services/shared/kafkaauth/go.mod services/shared/kafkaauth/
+COPY services/shared/authzver/go.mod services/shared/authzver/
 COPY services/shared/internalauth/go.mod services/shared/internalauth/
 COPY services/shared/jwtauth/go.mod services/shared/jwtauth/
 WORKDIR /src/services/messaging-svc
@@ -28,6 +29,7 @@ RUN go mod download
 WORKDIR /src
 COPY services/messaging-svc services/messaging-svc
 COPY services/shared/kafkaauth services/shared/kafkaauth
+COPY services/shared/authzver services/shared/authzver
 COPY services/shared/internalauth services/shared/internalauth
 COPY services/shared/jwtauth services/shared/jwtauth
 WORKDIR /src/services/messaging-svc
@@ -48,14 +50,16 @@ FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6
 RUN apk add --no-cache wget ca-certificates
 
 # Unprivileged runtime user/group.
-RUN adduser -D -u 10001 app
+# /app is created and owned by `app` here, and each binary is copied with --chown,
+# rather than a trailing `RUN chown -R /app`: that RUN would store a second full copy
+# of every binary in its own layer (82 MB of dead weight in messaging-svc).
+RUN adduser -D -u 10001 app && mkdir -p /app && chown app:app /app
 
 WORKDIR /app
-COPY --from=build /out/messaging-svc /app/messaging-svc
-COPY --from=build /out/gc-attachments /app/gc-attachments
-COPY --from=build /out/prune-event-tables /app/prune-event-tables
-COPY --from=build /out/redrive-dead-letters /app/redrive-dead-letters
-RUN chown -R app:app /app
+COPY --chown=app:app --from=build /out/messaging-svc /app/messaging-svc
+COPY --chown=app:app --from=build /out/gc-attachments /app/gc-attachments
+COPY --chown=app:app --from=build /out/prune-event-tables /app/prune-event-tables
+COPY --chown=app:app --from=build /out/redrive-dead-letters /app/redrive-dead-letters
 
 # Attachment blob volume. Creating and chowning the MOUNTPOINT here is what
 # makes the volume writable as uid 10001: Docker copies the mountpoint's

@@ -1,0 +1,54 @@
+{
+ "call": "01a1aad5-b306-7069-88bd-924c2c52e05f",
+ "orgs": {
+  "guest": "01a1aad5-b306-7065-8cc4-0d8d08581620",
+  "host": "01a1aad5-b306-7063-a94d-2cc459c717ce"
+ },
+ "page": {
+  "stints": [
+   {
+    "id": "836ccca5-812a-4d54-ac3c-9b456ccea681",
+    "callId": "01a1aad5-b306-7069-88bd-924c2c52e05f",
+    "userId": "01a1aad5-b306-7066-a487-eec9b9f5d050",
+    "orgId": "01a1aad5-b306-7063-a94d-2cc459c717ce",
+    "callOrgId": "01a1aad5-b306-7063-a94d-2cc459c717ce",
+    "joinedAt": "2026-11-05T08:31:34.170449Z",
+    "leftAt": "2026-11-05T08:31:34.209369Z",
+    "updatedAt": "2026-11-05T08:31:34.209369Z",
+    "origin": "trigger"
+   },
+   {
+    "id": "775a4c77-2a65-41fe-949b-63b0ec7e1bdd",
+    "callId": "01a1aad5-b306-7069-88bd-924c2c52e05f",
+    "userId": "01a1aad5-b306-7066-a487-eec9b9f5d050",
+    "orgId": "01a1aad5-b306-7063-a94d-2cc459c717ce",
+    "callOrgId": "01a1aad5-b306-7063-a94d-2cc459c717ce",
+    "joinedAt": "2026-11-05T08:31:34.245205Z",
+    "leftAt": null,
+    "updatedAt": "2026-11-05T08:31:34.245205Z",
+    "origin": "trigger"
+   },
+   {
+    "id": "e6510a70-fbb0-4b12-bae8-757674ea59a0",
+    "callId": "01a1aad5-b306-7069-88bd-924c2c52e05f",
+    "userId": "01a1aad5-b306-7068-945f-2aa959863fd1",
+    "orgId": "01a1aad5-b306-7065-8cc4-0d8d08581620",
+    "callOrgId": "01a1aad5-b306-7063-a94d-2cc459c717ce",
+    "joinedAt": "2026-11-05T08:31:34.249708Z",
+    "leftAt": null,
+    "updatedAt": "2026-11-05T08:31:34.249708Z",
+    "origin": "trigger"
+   }
+  ],
+  "hasMore": false,
+  "nextUpdatedAt": "2026-11-05T08:31:34.249708Z",
+  "nextId": "e6510a70-fbb0-4b12-bae8-757674ea59a0",
+  "serverNow": "2026-11-05T08:31:34.265237291Z"
+ },
+ "users": {
+  "alice": "01a1aad5-b306-7066-a487-eec9b9f5d050",
+  "bob": "01a1aad5-b306-7068-945f-2aa959863fd1",
+  "host": "01a1aad5-b306-705d-b699-739b7f16c290"
+ },
+ "_note": "Recorded from messaging-svc's REAL internalCallStints handler over the trigger-maintained ledger (internal/api/internal_call_stints_db_test.go, STINTS_GOLDEN_OUT), trimmed to one call. alice: a closed stint then an open one (a rejoin). bob: a cross-org guest, open."
+}

@@ -8,7 +8,7 @@ package server
 //
 // What this does NOT cover is the business database and its outbox poller
 // (messaging-svc, Postgres): those are exercised by that service's own tests and
-// by the staging checklist in docs/WEBSOCKET_PHASE4_REMEDIATION.md.
+// by the staging checklist in docs/WEBSOCKET_DEPLOYMENT_RUNBOOK.md §8.
 
 import (
 	"context"

@@ -17,7 +17,17 @@ TOPIC_AUTH = "auth.events"  # key = userId
 # same allow-list to restrict which rows it will ever hand back — see
 # docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 3.
 SECRET_EVENT_TYPES = frozenset(
-    {"password.reset.requested", "email.verification.requested", "invite.created"}
+    {
+        "password.reset.requested",
+        "email.verification.requested",
+        "invite.created",
+        # Owner deletion notices carry the Owner's email address (PII, not a
+        # secret URL): handled exactly like the secrets — stripped before Kafka,
+        # pulled by email-worker over the authenticated internal call.
+        "org.delete_requested",
+        "org.delete_cancelled",
+        "org.delete_expiring",
+    }
 )
 
 

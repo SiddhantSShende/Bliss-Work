@@ -31,8 +31,12 @@ receivers:
       - url_file: /etc/alertmanager/secrets/webhook_url
         send_resolved: true
 
-# Silence a warning when its critical sibling is already firing for the same
-# service, so on-call isn't double-paged.
+# Silence a warning when a critical alert with the SAME alertname and job is
+# already firing, so on-call isn't double-paged by a rule's two severity tiers.
+# Every alertname in infra/observability/prometheus/rules is unique today, so this
+# matches nothing yet; it is a guard for a future two-tier rule. It does NOT
+# suppress an unrelated warning on the same job - that is deliberate, because a
+# job-wide inhibit would hide a distinct problem behind an unrelated page.
 inhibit_rules:
   - source_matchers: [severity="critical"]
     target_matchers: [severity="warning"]

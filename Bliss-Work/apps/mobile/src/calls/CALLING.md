@@ -85,7 +85,7 @@ CallKit) can be added without changing the controllers.
 
 Not implemented: an Android foreground service for keeping the microphone live
 when the app is backgrounded mid-call *without* Picture-in-Picture (PiP keeps
-it live; see `../meetings/MEETINGS.md`), iOS screen sharing (needs a ReplayKit
+it live; see the *In-app meetings* section of `../../README.md`), iOS screen sharing (needs a ReplayKit
 broadcast extension), Bluetooth headset routing beyond what the OS does by
 default.
 

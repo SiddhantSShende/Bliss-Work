@@ -44,6 +44,8 @@ export interface DownloadAsset {
   ext: string;
   /** Direct download URL. */
   url: string;
+  /** Unsigned/unnotarized testing build — render with an explicit warning. */
+  experimental?: boolean;
 }
 
 export interface Platform {
@@ -77,6 +79,21 @@ export const PLATFORMS: Record<PlatformId, Platform> = {
     assets: [
       { label: "Apple Silicon (.dmg)", ext: ".dmg", url: `${RELEASE_BASE}/BlissWork-mac-arm64.dmg` },
       { label: "Intel (.dmg)", ext: ".dmg", url: `${RELEASE_BASE}/BlissWork-mac-x64.dmg` },
+      // Unsigned, unnotarized testing builds — see the KEEP IN SYNC header
+      // comment above; mirrors Bliss-Website/src/config/downloads.ts. Separate
+      // filenames so they never collide with the signed/notarized .dmg assets.
+      {
+        label: "Apple Silicon — Unsigned Test Build (.zip)",
+        ext: ".zip",
+        url: `${RELEASE_BASE}/BlissWork-mac-arm64-unsigned-test.zip`,
+        experimental: true,
+      },
+      {
+        label: "Intel — Unsigned Test Build (.zip)",
+        ext: ".zip",
+        url: `${RELEASE_BASE}/BlissWork-mac-x64-unsigned-test.zip`,
+        experimental: true,
+      },
     ],
   },
   linux: {

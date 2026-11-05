@@ -3,6 +3,7 @@ import type { PlatformConfig } from "../platform";
 import { useSession } from "../store/session";
 import { broadcastLogout } from "./authChannel";
 import { endTelemetrySession } from "./telemetry";
+import { endCursorActivity } from "./CursorActivityBridge";
 
 /**
  * Sign out, in the order that actually makes the person go offline.
@@ -39,6 +40,7 @@ export async function signOut(
 ): Promise<void> {
   // 1. Say goodbye while we can still prove who we are.
   await endTelemetrySession();
+  await endCursorActivity();
 
   // 2. Hang up. `disconnect` is the desktop host dropping the utilityProcess
   //    socket; `ws.close()` is the web build closing its own.

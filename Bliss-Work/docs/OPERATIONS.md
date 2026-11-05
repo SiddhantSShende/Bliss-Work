@@ -100,7 +100,7 @@ Three limits to know before turning the dial:
   per-replica advertise address. Cross-node pushes are authenticated with signed
   credentials: a fleet (or `delivery-svc`) needs `WS_GATEWAY_PUSH_SIGNING_KEY` on
   each caller and the matching `WS_GATEWAY_PUSH_VERIFY_KEY_*` on the gateways, or
-  the gateways reject every push — see `docs/WEBSOCKET_PHASE2_REMEDIATION.md` §1.
+  the gateways reject every push — see `docs/KEY-ROTATION.md` §5 (*Generating the push signing keys*).
 - **Health checking at the edge is passive**, because Caddy does not actively
   probe dynamically-resolved upstreams. A replica is ejected after two failures
   and retried 30s later, and a request that hits a refused connection is

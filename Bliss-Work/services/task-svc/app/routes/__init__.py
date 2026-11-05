@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from . import (
     availability,
+    internal_attribution,
     participants,
     projects_read,
     projects_write,
@@ -32,5 +33,6 @@ router.include_router(availability.router)
 router.include_router(schedules.router)
 router.include_router(tasks_analytics.router)
 router.include_router(tasks_comments.router)
+router.include_router(internal_attribution.router)
 
 __all__ = ["router"]

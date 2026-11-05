@@ -96,6 +96,9 @@ _SENSITIVE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     # lockout backstop like /auth/login has, so this per-IP budget is the
     # only throttle on guessing it. Tighter than /auth/login on purpose.
     ("POST", "/auth/super-admin/login"): (5, 60),
+    ("POST", "/auth/org/ownership/transfer"): (5, 60),
+    ("POST", "/auth/org/delete"): (5, 60),
+    ("POST", "/auth/org/delete/cancel"): (10, 60),
     ("POST", "/auth/orgs"): (5, 60),
     ("POST", "/auth/refresh"): (30, 60),
     # Email-secret flows: tight per-IP budgets so an attacker can't spray reset

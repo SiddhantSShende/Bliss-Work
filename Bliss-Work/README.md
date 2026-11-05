@@ -35,7 +35,7 @@ browser web app and an Electron desktop app from one shared codebase.
 | `messaging-svc` | Go | 8004 | conversations, channels, messages, ignore/block, forward-tracking |
 | `integrations-svc` | Python/FastAPI | 8005 | external platform connections, OAuth, webhooks, Hub mentions |
 | `telemetry-svc` | Python/FastAPI | 8006 | member activity record: sessions, activity timeline, rollups, .xlsx export |
-| `graph-gw` | Node/TS | 8007 | **optional** read-composition GraphQL gateway over the REST services — see [`docs/GRAPH-GATEWAY.md`](docs/GRAPH-GATEWAY.md) |
+| `graph-gw` | Node/TS | 8007 | **optional** read-composition GraphQL gateway over the REST services — see [`docs/architecture/SERVICE_ARCHITECTURE.md`](docs/architecture/SERVICE_ARCHITECTURE.md) §5 |
 | `sticky-svc` | Python/FastAPI | 8008 | durable record of which task notes belong on a desktop (reads `task.events.v1`) |
 | `billing-svc` | Python/FastAPI | 8010 | subscriptions and billing, Razorpay webhooks |
 | `sticky-relay` | Go | — | desktop-note delivery watchdog; nudges clients to re-fetch a dropped `task.assigned` frame |
@@ -70,8 +70,8 @@ make up            # generates keys + .env, builds & starts the stack, seeds dem
 npm run web        # browser app at http://localhost:5173
 npm run desktop    # Electron app with desktop sticky widgets
 
-make demo          # scripted end-to-end: message-ignore + task ack/complete
-#   (no make? → npm run demo)
+# `make demo` / `npm run demo` (a scripted message-ignore + task ack/complete run) no longer work:
+#   the root `demo` script was removed in commit 3bcc7778, but the Makefile `demo` target still calls it.
 ```
 
 Demo org `acme` with users **alice / bob / carol** (password `Passw0rd!`) is seeded.
@@ -121,13 +121,18 @@ and publish with `bash scripts/publish-desktop.sh <dir>`.
 
 ## Docs
 
+The full index — deploy/operate, architecture, security, performance, macOS, user manual and per-component notes — is
+[`docs/README.md`](docs/README.md). The ones you will reach for first:
+
 | Doc | What it covers |
 |---|---|
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | The CI/CD pipeline, required secrets, manual deploy + rollback |
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Backups, key rotation, WAF rollout |
-| [`docs/GRAPH-GATEWAY.md`](docs/GRAPH-GATEWAY.md) | The GraphQL gateway: what it fronts, what it must never front, trusted documents |
+| [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Security and data protection; threat model |
+| [`docs/architecture/SERVICE_ARCHITECTURE.md`](docs/architecture/SERVICE_ARCHITECTURE.md) §5 | Service communication and request paths; the GraphQL gateway (what it fronts, what it must never front, trusted documents) |
 | [`docs/TELEMETRY.md`](docs/TELEMETRY.md) | What the activity record collects, retention, the nightly jobs |
-| [`apps/desktop/STORE.md`](apps/desktop/STORE.md) | Microsoft Store submission |
+| [`docs/DESKTOP_RELEASE.md`](docs/DESKTOP_RELEASE.md) · [`apps/desktop/STORE.md`](apps/desktop/STORE.md) | Desktop release; Microsoft Store submission |
+| [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) · [`docs/FEATURE_INVENTORY.md`](docs/FEATURE_INVENTORY.md) | User manual; feature inventory, open questions, screenshot checklist |
 
 ## Layout
 

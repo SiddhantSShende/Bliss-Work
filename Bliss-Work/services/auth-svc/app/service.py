@@ -114,6 +114,7 @@ async def roles_for_user(conn: AsyncConnection, user_id: str) -> list[str]:
                 FROM user_roles ur
                 JOIN roles r ON r.id = ur.role_id
                 WHERE ur.user_id = :uid
+                  AND r.name <> 'super_admin'   -- a platform role minted only by routes/super_admin.py, never granted via the database
                 ORDER BY r.name
                 """
             ),
@@ -156,7 +157,8 @@ async def user_dto(
     # slower in isolation and, under concurrent calls contending for the
     # thread pool, far worse (p50 ~6.9ms / p99 ~11.9ms vs ~0.01ms / ~0.07ms
     # for the sequential form here, and it stalled unrelated coroutines on
-    # the same event loop too). See docs/PERFORMANCE_PHASE_5_1_REPORT.md.
+    # the same event loop too). See docs/PERFORMANCE_REMEDIATION_STATUS.md
+    # (Appendix A, "/auth/me batching experiment").
     # Kept as the original 3 sequential awaits, which on a warm cache (the
     # common case — the DEK was already fetched by an earlier request) never
     # actually suspend and cost microseconds, not milliseconds.
@@ -687,6 +689,29 @@ async def presence_memberships(conn: AsyncConnection, user_id: str) -> list[dict
     return [{"o": str(r.org_id), "u": str(r.id)} for r in rows]
 
 
+async def authz_version_of(conn: AsyncConnection, user_id: str) -> int:
+    """The user's current authorization version. Read BEFORE the roles that are
+    stamped next to it (see migrations/0029_authz_version.sql): a change that
+    commits in between then yields old-version/new-roles, which is rejected as
+    stale, never old-roles/new-version, which would pass."""
+    v = (
+        await conn.execute(text("SELECT authz_version FROM users WHERE id = :u"), {"u": user_id})
+    ).scalar()
+    if v is None:
+        raise ValueError("user not found")
+    return int(v)
+
+
+async def bump_authz(conn: AsyncConnection, user_ids: list[str]) -> None:
+    """Invalidate every outstanding access token of these users (security-
+    sensitive session revocation). Role/standing/ownership changes are bumped by
+    database triggers; this is for revocations the triggers cannot see."""
+    if user_ids:
+        await conn.execute(
+            text("SELECT authz_bump(CAST(:ids AS uuid[]))"), {"ids": list(user_ids)}
+        )
+
+
 async def build_session(
     conn: AsyncConnection, user_id: str
 ) -> tuple[SessionDTO, str, str]:
@@ -695,6 +720,7 @@ async def build_session(
     identifier (see docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 9) — every
     refresh issued from this login shares it, and it's what refresh-token
     reuse detection already keys theft-tracking on."""
+    av = await authz_version_of(conn, user_id)
     dto = await user_dto(conn, user_id)
     if dto is None:
         raise RuntimeError("user not found while building session")
@@ -715,6 +741,7 @@ async def build_session(
         plan=dto.plan,
         memberships=await presence_memberships(conn, user_id),
         session_id=family_id,
+        authz_version=av,
     )
     raw_refresh, _ = await issue_refresh_token(conn, user_id=user_id, family_id=family_id)
     return SessionDTO(accessToken=token, user=dto, expiresIn=ttl), raw_refresh, family_id
@@ -886,6 +913,7 @@ async def rotate_refresh_token(
         {"to": new_id, "id": str(row.id)},
     )
 
+    av = await authz_version_of(conn, user_id)  # BEFORE user_dto's roles; see authz_version_of
     dto = await user_dto(conn, user_id)
     if dto is None:
         raise ValueError("user not found")
@@ -901,6 +929,7 @@ async def rotate_refresh_token(
         # Unchanged by rotation — the family_id IS the session, before and
         # after this rotation swaps which raw secret represents it.
         session_id=family_id,
+        authz_version=av,
     )
     return SessionDTO(accessToken=token, user=dto, expiresIn=ttl), new_raw
 
@@ -974,6 +1003,8 @@ async def revoke_family_by_id(conn: AsyncConnection, user_id: str, family_id: st
         ),
         {"fam": family_id, "uid": user_id},
     )
+    if result.rowcount > 0:
+        await bump_authz(conn, [user_id])  # an ended session's access token must die too
     return result.rowcount > 0
 
 
@@ -1010,6 +1041,8 @@ async def revoke_other_sessions(
             {"uid": user_id, "keep": keep_family_id},
         )
     ).all()
+    if rows:
+        await bump_authz(conn, [user_id])
     return [str(r.family_id) for r in rows]
 
 
@@ -1021,6 +1054,7 @@ async def revoke_all_user_tokens(conn: AsyncConnection, user_id: str) -> None:
         text("UPDATE refresh_tokens SET revoked = true WHERE user_id = :uid"),
         {"uid": user_id},
     )
+    await bump_authz(conn, [user_id])
 
 
 async def update_password(conn: AsyncConnection, user_id: str, new_hash: str) -> None:
@@ -1365,12 +1399,20 @@ async def resolve_or_create_identity(
 
 
 async def org_pending_deletion(conn: AsyncConnection, user_id: str) -> bool:
-    """Fail closed when a membership's organization is being deleted."""
+    """Fail closed when a membership's organization is being deleted.
+
+    A requested-but-not-yet-purged deletion closes the org to everyone EXCEPT its
+    Owner, who must be able to sign in (same password + MFA as ever) to cancel it
+    during the grace period; before this, cancelling needed an access token that
+    lived five minutes, after which nobody could authenticate at all. A purged
+    org (`deleted_at`) is closed to everyone.
+    """
     row = (
         await conn.execute(
             text(
                 """
-                SELECT o.delete_requested_at, o.purge_after, o.deleted_at
+                SELECT o.delete_requested_at, o.purge_after, o.deleted_at,
+                       (o.owner_user_id = u.id) AS is_owner
                 FROM users u JOIN orgs o ON o.id = u.org_id
                 WHERE u.id = :uid
                 """
@@ -1378,10 +1420,10 @@ async def org_pending_deletion(conn: AsyncConnection, user_id: str) -> bool:
             {"uid": user_id},
         )
     ).first()
-    return row is None or any(
-        value is not None
-        for value in (row.delete_requested_at, row.purge_after, row.deleted_at)
-    )
+    if row is None or row.deleted_at is not None:
+        return True
+    pending = row.delete_requested_at is not None or row.purge_after is not None
+    return pending and not row.is_owner
 
 
 async def reset_identity_lockout(conn: AsyncConnection, identity_id: str) -> None:
@@ -1423,6 +1465,12 @@ async def revoke_all_identity_tokens(conn: AsyncConnection, identity_id: str) ->
         ),
         {"iid": identity_id},
     )
+    await conn.execute(
+        text(
+            "SELECT authz_bump(ARRAY(SELECT id FROM users WHERE identity_id = :iid))"
+        ),
+        {"iid": identity_id},
+    )
 
 
 # ── Tamper-evident audit log (hash chain) ─────────────────────────────────────
@@ -1451,11 +1499,15 @@ def _audit_entry_hash(
     target: str | None,
     meta_json: str | None,
     at: datetime,
+    seq: int | None = None,
 ) -> bytes:
-    payload = "\x1f".join(
-        [org_id, actor_id or "", action, target or "", meta_json or "", at.isoformat()]
-    ).encode("utf-8")
-    return hashlib.sha256(prev_hash + payload).digest()
+    """`seq` is None for legacy (version 1) entries, whose hash is unchanged. A
+    sequenced (version 2) entry also hashes its per-org sequence number, so it
+    cannot be renumbered, dropped or moved without breaking the chain."""
+    fields = [org_id, actor_id or "", action, target or "", meta_json or "", at.isoformat()]
+    if seq is not None:
+        fields.append(str(seq))
+    return hashlib.sha256(prev_hash + "\x1f".join(fields).encode("utf-8")).digest()
 
 
 async def write_audit(
@@ -1473,25 +1525,26 @@ async def write_audit(
         text("SELECT pg_advisory_xact_lock(hashtext(:k)::bigint)"),
         {"k": f"audit:{org_id}"},
     )
-    prev = (
+    last = (
         await conn.execute(
             text(
-                "SELECT entry_hash FROM audit_log WHERE org_id = :o "
-                "ORDER BY id DESC LIMIT 1"
+                "SELECT seq, entry_hash FROM audit_log WHERE org_id = :o "
+                "ORDER BY seq DESC NULLS LAST, id DESC LIMIT 1"
             ),
             {"o": org_id},
         )
-    ).scalar()
-    prev_hash = bytes(prev) if prev is not None else _AUDIT_GENESIS
+    ).first()
+    prev_hash = bytes(last.entry_hash) if last is not None and last.entry_hash is not None else _AUDIT_GENESIS
+    seq = int(last.seq or 0) + 1 if last is not None else 1
     at = datetime.now(timezone.utc)
     meta_json = _canonical_meta(meta)
-    entry_hash = _audit_entry_hash(prev_hash, org_id, actor_id, action, target, meta_json, at)
+    entry_hash = _audit_entry_hash(prev_hash, org_id, actor_id, action, target, meta_json, at, seq)
+    # The single write path: audit_append() (migration 0031). The chain trigger
+    # refuses anything that does not continue the sequence and the previous hash.
     await conn.execute(
         text(
-            """
-            INSERT INTO audit_log (id, org_id, actor_id, action, target, meta, at, prev_hash, entry_hash)
-            VALUES (:id, :org, :actor, :action, :target, CAST(:meta AS jsonb), :at, :prev_hash, :entry_hash)
-            """
+            "SELECT audit_append(CAST(:id AS uuid), CAST(:org AS uuid), CAST(:actor AS uuid), :action, "
+            ":target, CAST(:meta AS jsonb), :at, :seq, :prev_hash, :entry_hash)"
         ),
         {
             # App-generated UUIDv7 (id has no DB-side default — same
@@ -1503,6 +1556,7 @@ async def write_audit(
             "target": target,
             "meta": meta_json,
             "at": at,
+            "seq": seq,
             "prev_hash": prev_hash,
             "entry_hash": entry_hash,
         },
@@ -1511,21 +1565,37 @@ async def write_audit(
 
 async def verify_audit_chain(conn: AsyncConnection, org_id: str) -> dict:
     """Re-walk an org's audit chain and confirm every link. Returns
-    {ok, count, broken_at, reason}. broken_at is the id of the first bad row."""
+    {ok, count, broken_at, reason}. broken_at is the id of the first bad row.
+
+    Legacy (version 1) rows are checked as before. Sequenced (version 2) rows
+    must also run 1, 2, 3, … with no hole, and their hash covers the number, so
+    a deleted, reordered or renumbered row is reported rather than silently
+    skipped. (A deleted TAIL cannot be seen from here at all — only a witness
+    outside this database can; see app/audit_archive.py.)"""
     rows = (
         await conn.execute(
             text(
-                "SELECT id, actor_id, action, target, meta, at, prev_hash, entry_hash "
-                "FROM audit_log WHERE org_id = :o ORDER BY id ASC"
+                "SELECT id, actor_id, action, target, meta, at, prev_hash, entry_hash, seq, hash_version "
+                "FROM audit_log WHERE org_id = :o ORDER BY seq ASC NULLS FIRST, id ASC"
             ),
             {"o": org_id},
         )
     ).all()
     expected_prev = _AUDIT_GENESIS
+    expected_seq = 1
     for r in rows:
+        def bad(reason: str) -> dict:
+            return {"ok": False, "count": len(rows), "broken_at": str(r.id), "reason": reason}
+
+        sequenced = int(r.hash_version or 1) >= 2
+        if sequenced:
+            if r.seq is None or int(r.seq) != expected_seq:
+                return bad("sequence gap or reorder")
+        elif r.seq is not None:
+            return bad("sequence on a legacy entry")
         stored_prev = bytes(r.prev_hash) if r.prev_hash is not None else None
         if stored_prev != expected_prev:
-            return {"ok": False, "count": len(rows), "broken_at": str(r.id), "reason": "prev_hash mismatch"}
+            return bad("prev_hash mismatch")
         meta_json = _canonical_meta(r.meta) if r.meta is not None else None
         recomputed = _audit_entry_hash(
             expected_prev,
@@ -1535,8 +1605,11 @@ async def verify_audit_chain(conn: AsyncConnection, org_id: str) -> dict:
             r.target,
             meta_json,
             r.at,
+            int(r.seq) if sequenced else None,
         )
         if r.entry_hash is None or bytes(r.entry_hash) != recomputed:
-            return {"ok": False, "count": len(rows), "broken_at": str(r.id), "reason": "entry_hash mismatch"}
+            return bad("entry_hash mismatch")
         expected_prev = bytes(r.entry_hash)
+        if sequenced:
+            expected_seq += 1
     return {"ok": True, "count": len(rows), "broken_at": None, "reason": None}

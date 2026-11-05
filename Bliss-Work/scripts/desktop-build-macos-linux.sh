@@ -14,7 +14,7 @@
 #     DMG path shells out to macOS-only `sips`, and even routed around that,
 #     the vendor `dmgbuild-bundle` tool it downloads is a macOS Mach-O
 #     binary, not Linux-executable. See
-#     docs/macos/MACOS_LINUX_DMG_EXPERIMENT.md for the full investigation.
+#     docs/macos/MACOS_LINUX_APP_PACKAGING.md §9.1 for the full investigation.
 #   - Never represents its output as production-ready. Real, signed,
 #     notarized macOS releases still require macOS/CI hardware — see
 #     docs/macos/MACOS_LINUX_APP_PACKAGING.md.

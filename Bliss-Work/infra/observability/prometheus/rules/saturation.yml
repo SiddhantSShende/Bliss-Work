@@ -151,12 +151,54 @@ groups:
             Replay, presence and RTC signaling all degrade together.
 
       # noeviction means rejected writes, which is the loud failure we chose.
+      # A write refused at maxmemory is answered `-OOM command not allowed ...`,
+      # which Redis counts in INFO errorstats and redis_exporter exposes as
+      # redis_errors_total{err="OOM"}. It is NOT redis_rejected_connections_total
+      # (connections refused at maxclients) — the metric this alert used to read,
+      # which stays at 0 while every write fails. Verified on Redis 7.4 with
+      # redis_exporter v1.67.0 (docs/PHASE_8_PRODUCTION_ALERTING_REMEDIATION_REPORT.md).
+      # The err="OOM" series does not exist until the first rejection, so the
+      # very first rejected write is not seen; a sustained condition is.
       - alert: RedisRejectingWrites
+        expr: sum by (instance) (increase(redis_errors_total{err="OOM"}[5m])) > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis is rejecting writes (OOM under noeviction)"
+          description: >-
+            Redis is at maxmemory with maxmemory-policy noeviction and is refusing
+            write commands. Replay, presence and RTC signalling degrade together;
+            the ws-gateway outbox park/redrive path is what holds the data. Free
+            memory or raise maxmemory (see RedisMemoryHigh / RedisMemoryCritical),
+            then redrive parked records (docs/WEBSOCKET_DEPLOYMENT_RUNBOOK.md §10).
+
+      # Redis, or the path to it, is gone. Needed in its own right and because the
+      # alerts above all go silent when it is: at maxclients the exporter is itself
+      # refused (verified in an isolated run), so redis_rejected_connections_total
+      # vanishes exactly when it matters and only redis_up shows the problem.
+      - alert: RedisUnreachable
+        expr: redis_up == 0 or up{job="redis"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis (or its exporter) is unreachable"
+          description: >-
+            redis_exporter cannot talk to Redis, or Prometheus cannot scrape the
+            exporter. Replay, presence, rate limits and captcha are affected. If
+            Redis is up, check whether it is at maxclients (connection leak) and
+            whether the exporter container is healthy.
+
+      # Connections refused at maxclients: a different failure from the one above.
+      - alert: RedisRejectingConnections
         expr: rate(redis_rejected_connections_total[5m]) > 0
         for: 1m
         labels: { severity: critical }
         annotations:
-          summary: "Redis is rejecting connections"
+          summary: "Redis is rejecting connections (maxclients)"
+          description: >-
+            New client connections are being refused because Redis is at its
+            maxclients limit. Look for a connection leak in a recently deployed
+            service before raising the limit.
 
   - name: saturation-kafka
     rules:
@@ -168,8 +210,19 @@ groups:
       # second. It now hands the whole claimed batch over in one call, like
       # notification-svc always did. If this fires now, suspect the CONSUMER
       # rather than the producer.
+      #
+      # `auth-routing-*` is excluded from both lag alerts: that group is the
+      # cross-region routing-directory consumer, which auth-svc starts only when
+      # SITE_ENDPOINT_MAP is set (app/main.py `_routing_consumer_started`). This
+      # single-site deployment leaves it unset, so the group has zero members
+      # while the capacity reporter keeps producing ~2.9k events/day onto
+      # routing.events.v1 - lag that is expected and unbounded, and would page
+      # every repeat_interval forever (found 2026-11-05, 17,436 behind; first
+      # classified benign in Phase 5.3, docs/PERFORMANCE_REMEDIATION_STATUS.md
+      # §4.9). Remove the matcher when a multi-site deployment sets
+      # SITE_ENDPOINT_MAP, because then a stalled consumer IS an incident.
       - alert: KafkaConsumerLagHigh
-        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 10000
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag{consumergroup!~"auth-routing-.*"}) > 10000
         for: 10m
         labels: { severity: warning }
         annotations:
@@ -179,7 +232,7 @@ groups:
             notifications are all falling behind real time.
 
       - alert: KafkaConsumerLagGrowing
-        expr: sum by (consumergroup) (delta(kafka_consumergroup_lag[30m])) > 50000
+        expr: sum by (consumergroup) (delta(kafka_consumergroup_lag{consumergroup!~"auth-routing-.*"}[30m])) > 50000
         for: 5m
         labels: { severity: critical }
         annotations:
@@ -203,8 +256,17 @@ groups:
             Raise the cpus limit or reduce the work. Throttling shows up as
             latency, not as high utilisation, so it is easy to misread.
 
+      # Memory is three separate questions, each with its own alert:
+      #   1. near an ENFORCED limit            -> ContainerMemoryNearLimit
+      #   2. high with NO enforced limit       -> ContainerMemoryHighNoLimit
+      #   3. no per-container data at all      -> ContainerTelemetryMissing
+      # A cgroup with no limit reports 0 (cgroup v2) or ~2^63 (v1). Dividing by 0
+      # yields +Inf, which is "> 0.9": every unlimited cgroup fired the old form of
+      # this alert (56 false criticals in production, 2026-11-05).
       - alert: ContainerMemoryNearLimit
-        expr: container_memory_working_set_bytes / container_spec_memory_limit_bytes > 0.9
+        # `> 0 < 1e15` keeps only an enforced limit (excludes 0 and the ~9.2e18
+        # "unlimited" sentinel); `name!=""` keeps it to containers.
+        expr: container_memory_working_set_bytes{name!=""} / (container_spec_memory_limit_bytes{name!=""} > 0 < 1e15) > 0.9
         for: 5m
         labels: { severity: critical }
         annotations:
@@ -213,11 +275,51 @@ groups:
             The cgroup OOM killer is next. For ws-gateway this drops every
             socket on the node at once and the fleet reconnects into a cold pod.
 
+      - alert: ContainerMemoryHighNoLimit
+        # `unless` (not `and`) so a container whose limit series is missing
+        # entirely is still evaluated: only an enforced limit exempts it.
+        expr: >-
+          (container_memory_working_set_bytes{name!=""}
+           / on(instance) group_left() machine_memory_bytes > 0.5)
+          unless on(id, name, instance, job)
+          (container_spec_memory_limit_bytes{name!=""} > 0 < 1e15)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.name }} uses over half the host's memory and has no memory limit"
+          description: >-
+            Nothing bounds this container, so growth is stopped only by the
+            kernel OOM killer choosing a victim anywhere on the host. Set a
+            memory limit in the compose file. The 50% threshold is a judgement
+            (one container holding half the RAM), not a measured baseline.
+
+      - alert: ContainerTelemetryMissing
+        # Fires while cAdvisor is up but exports no named container series, which
+        # makes every container_* rule above and below silently blind. Seen in
+        # production with cAdvisor v0.49.1 on snap Docker (containerd snapshotter):
+        # it exports only systemd cgroups and logs "failed to identify the
+        # read-write layer ID" for every container.
+        expr: up{job="cadvisor"} == 1 and on() absent(container_memory_working_set_bytes{job="cadvisor",name!=""})
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "cAdvisor is up but reports no named containers"
+          description: >-
+            ContainerMemoryNearLimit, ContainerMemoryHighNoLimit,
+            ContainerCPUThrottled and ContainerOOMKilled cannot fire. See
+            docs/PERFORMANCE_REMEDIATION_STATUS.md, Appendix A, Gate D. Do not
+            treat the absence of container alerts as health while this is firing.
+
       - alert: ContainerOOMKilled
         expr: increase(container_oom_events_total[15m]) > 0
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.name }} was OOM-killed"
+          description: >-
+            The kernel OOM-killed a process in this container's cgroup in the last 15
+            minutes. If `name` renders empty, cAdvisor could not map the cgroup to a
+            container (snap Docker; see docs/PERFORMANCE_REMEDIATION_STATUS.md,
+            Appendix A, Gate D) - use the `id` label (the cgroup path) instead.
 
   - name: saturation-host
     rules:
@@ -235,3 +337,32 @@ groups:
           description: >-
             Postgres, Kafka, Redis, media blobs and container logs share this
             volume. Check log rotation first — it is the usual growth.
+
+  # Meta-monitoring: the alerting path itself. Prometheus cannot deliver an
+  # alert about a dead Alertmanager through that Alertmanager, so these are for
+  # the Prometheus /alerts page, Grafana and an external heartbeat — and they
+  # catch the failure mode found on 2026-11-05 (a receiver that cannot deliver).
+  - name: observability-meta
+    rules:
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Alertmanager is down"
+          description: >-
+            Prometheus cannot scrape Alertmanager, so firing alerts are not being
+            delivered to anyone. Check the container and its mounted configuration.
+
+      - alert: AlertmanagerNotificationsFailing
+        expr: sum by (integration) (rate(alertmanager_notifications_failed_total[10m])) > 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Alertmanager cannot deliver {{ $labels.integration }} notifications"
+          description: >-
+            Alertmanager accepted alerts but the receiver rejected or could not be
+            reached (a bad or placeholder webhook URL, DNS, TLS or the provider is
+            down). Alerts are firing and nobody is being told. Check the container
+            log for the receiver error; see docs/OBSERVABILITY-ALERTS.md.
+

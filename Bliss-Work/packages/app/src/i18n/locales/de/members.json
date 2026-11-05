@@ -72,7 +72,61 @@
       "suspended": "{{name}} ist deaktiviert",
       "removed": "{{name}} wurde aus dem Arbeitsbereich entfernt"
     },
-    "selfGuard": "Sie können Ihre eigene Rolle oder Mitgliedschaft nicht ändern. Bitten Sie einen anderen Admin – diese Regel verhindert, dass der letzte Admin alle, auch sich selbst, aus dem Arbeitsbereich aussperrt.",
+    "selfGuard": "Administratoren können ihre eigenen organisatorischen Berechtigungen weder ändern noch verringern. Wenden Sie sich an den Inhaber der Organisation, wenn eine Rollenänderung erforderlich ist.",
+    "adminGovernance": {
+      "targetIsAdmin": "Nur der Eigentümer der Organisation kann einen Administrator ändern, sperren oder entfernen.",
+      "grantAdmin": "Nur der Eigentümer der Organisation kann die Administratorrolle vergeben."
+    },
+    "ownership": {
+      "ownerBadge": "Inhaber",
+      "ownerProtected": "{{name}} ist Inhaber dieser Organisation. Rolle und Zugriff können sich nur ändern, wenn die Inhaberschaft übertragen wird.",
+      "section": {
+        "title": "Inhaberschaft der Organisation",
+        "hint": "Sie sind Inhaber dieser Organisation. Um zurückzutreten, übertragen Sie die Inhaberschaft an ein anderes Mitglied – anders lässt sie sich nicht entfernen.",
+        "transferButton": "Inhaberschaft übertragen …"
+      },
+      "dialog": {
+        "title": "Inhaberschaft der Organisation übertragen",
+        "successorLabel": "Neuer Inhaber",
+        "successorPlaceholder": "Mitglied auswählen",
+        "noEligible": "Es gibt kein anderes aktives Mitglied, an das die Inhaberschaft übertragen werden könnte. Laden Sie zuerst jemanden ein oder reaktivieren Sie ein Mitglied.",
+        "option": "{{name}} – derzeit {{role}}",
+        "roleLabel": "Ihre Rolle nach der Übertragung",
+        "roleHint": "Der neue Inhaber ist immer Admin.",
+        "continue": "Weiter",
+        "back": "Zurück",
+        "confirmTitle": "Inhaberschaft der Organisation übertragen?",
+        "confirmIntro": "Sie sind dabei, die Inhaberschaft dieser Organisation an <bold>{{name}}</bold> zu übertragen.",
+        "confirmAfter": "Nach der Übertragung:",
+        "confirmNewOwner": "{{name}} wird neuer Inhaber.",
+        "confirmYourRole": "Ihrem Konto wird die Rolle „{{role}}“ zugewiesen.",
+        "confirmNoPrivileges": "Sie haben keine Inhaberrechte mehr.",
+        "confirmIrreversible": "Diese Aktion kann nur mit Genehmigung des neuen Inhabers rückgängig gemacht werden.",
+        "confirmQuestion": "Möchten Sie fortfahren?",
+        "submit": "Inhaberschaft übertragen",
+        "successorMfaHint": "Der neue Eigentümer muss die Zwei-Faktor-Authentifizierung aktiviert haben.",
+        "optionNoMfa": "{{name}} — keine Zwei-Faktor-Authentifizierung",
+        "stepUp": {
+          "intro": "Gib zur Bestätigung dein Passwort und einen Code aus deiner Authenticator-App ein.",
+          "password": "Passwort",
+          "code": "Bestätigungscode",
+          "backupCode": "Backup-Code",
+          "useBackup": "Stattdessen einen Backup-Code verwenden",
+          "useTotp": "Stattdessen einen Code aus der Authenticator-App verwenden"
+        }
+      },
+      "toasts": {
+        "transferred": "Inhaberschaft an {{name}} übertragen",
+        "signInAgain": "Ihre Rolle hat sich geändert, daher müssen Sie sich in Kürze erneut anmelden."
+      },
+      "errors": {
+        "invalidSuccessor": "Dieses Mitglied kann die Inhaberschaft derzeit nicht übernehmen. Wählen Sie jemand anderen.",
+        "notOwner": "Nur der Inhaber der Organisation kann die Inhaberschaft übertragen.",
+        "successorMfa": "Dieses Mitglied hat die Zwei-Faktor-Authentifizierung noch nicht aktiviert. Bitte es, sie zu aktivieren, oder wähle jemand anderen.",
+        "ownerMfa": "Aktiviere die Zwei-Faktor-Authentifizierung für dein eigenes Konto, bevor du das Eigentum überträgst.",
+        "stepUpFailed": "Passwort oder Code wurde nicht akzeptiert. Prüfe beides und versuche es erneut."
+      }
+    },
     "sections": {
       "role": {
         "title": "Rolle",
@@ -172,8 +226,12 @@
   },
   "auditLog": {
     "labels": {
-      "org": { "created": "hat den Arbeitsbereich erstellt" },
-      "user": { "profile_updated": "hat das eigene Profil aktualisiert" },
+      "org": {
+        "created": "hat den Arbeitsbereich erstellt"
+      },
+      "user": {
+        "profile_updated": "hat das eigene Profil aktualisiert"
+      },
       "invite": {
         "created": "hat jemanden eingeladen",
         "accepted": "hat eine Einladung angenommen",
@@ -183,7 +241,9 @@
         "reset_requested": "hat ein Zurücksetzen des Passworts angefordert",
         "reset_completed": "hat das Passwort zurückgesetzt"
       },
-      "email": { "verified": "hat die eigene E-Mail-Adresse bestätigt" },
+      "email": {
+        "verified": "hat die eigene E-Mail-Adresse bestätigt"
+      },
       "file": {
         "opened": "hat eine Datei geöffnet",
         "downloaded": "hat eine Datei heruntergeladen"
@@ -255,14 +315,37 @@
     "actions": {
       "login": "Angemeldet",
       "logout": "Abgemeldet",
-      "org": { "switched": "Arbeitsbereich gewechselt" },
-      "message": { "sent": "Nachricht gesendet" },
-      "mail": { "attachment": { "downloaded": "Mail-Anhang heruntergeladen" } },
-      "attachment": { "opened": "Datei geöffnet", "downloaded": "Datei heruntergeladen" },
-      "file": { "opened": "Datei geöffnet", "downloaded": "Datei heruntergeladen" },
-      "channel": { "message": { "sent": "In einem Kanal gepostet" } },
-      "conversation": { "ignored": "Unterhaltung ignoriert" },
-      "user": { "blocked": "Jemanden gesperrt", "unblocked": "Jemanden entsperrt" },
+      "org": {
+        "switched": "Arbeitsbereich gewechselt"
+      },
+      "message": {
+        "sent": "Nachricht gesendet"
+      },
+      "mail": {
+        "attachment": {
+          "downloaded": "Mail-Anhang heruntergeladen"
+        }
+      },
+      "attachment": {
+        "opened": "Datei geöffnet",
+        "downloaded": "Datei heruntergeladen"
+      },
+      "file": {
+        "opened": "Datei geöffnet",
+        "downloaded": "Datei heruntergeladen"
+      },
+      "channel": {
+        "message": {
+          "sent": "In einem Kanal gepostet"
+        }
+      },
+      "conversation": {
+        "ignored": "Unterhaltung ignoriert"
+      },
+      "user": {
+        "blocked": "Jemanden gesperrt",
+        "unblocked": "Jemanden entsperrt"
+      },
       "task": {
         "allocated": "Aufgabe zugewiesen",
         "acknowledged": "Aufgabe bestätigt",
@@ -271,13 +354,25 @@
         "left": "Aufgabe verlassen",
         "reviewed": "Aufgabe bewertet"
       },
-      "route": { "enter": "Geöffnet:", "dwell": "Verweildauer:" },
+      "route": {
+        "enter": "Geöffnet:",
+        "dwell": "Verweildauer:"
+      },
       "focus": "Zu {{brand}} zurückgekehrt",
       "blur": "Von {{brand}} weggewechselt",
-      "idle": { "start": "Inaktiv geworden", "end": "Wieder aktiv geworden" },
-      "screenshot": { "attempted": "Screenshot-Versuch blockiert" },
-      "app": { "focus": "Genutzt:" },
-      "os": { "idle": "Nicht an der Tastatur" }
+      "idle": {
+        "start": "Inaktiv geworden",
+        "end": "Wieder aktiv geworden"
+      },
+      "screenshot": {
+        "attempted": "Screenshot-Versuch blockiert"
+      },
+      "app": {
+        "focus": "Genutzt:"
+      },
+      "os": {
+        "idle": "Nicht an der Tastatur"
+      }
     },
     "surfaces": {
       "mail": "Mail",

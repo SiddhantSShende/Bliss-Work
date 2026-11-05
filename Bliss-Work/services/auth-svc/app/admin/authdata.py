@@ -283,12 +283,12 @@ async def list_workspaces(
     rows = (
         await conn.execute(
             text(
-                "SELECT o.id, o.name, o.slug, o.plan, o.created_at, o.created_by, "
+                "SELECT o.id, o.name, o.slug, o.plan, o.created_at, o.created_by, o.owner_user_id, "
                 "count(DISTINCT u.id) FILTER (WHERE u.removed_at IS NULL) AS members, "
                 "count(DISTINCT u.id) FILTER (WHERE u.removed_at IS NULL AND u.status = 'active') AS active_members "
                 "FROM orgs o LEFT JOIN users u ON u.org_id = o.id"
                 + where
-                + " GROUP BY o.id, o.name, o.slug, o.plan, o.created_at, o.created_by "
+                + " GROUP BY o.id, o.name, o.slug, o.plan, o.created_at, o.created_by, o.owner_user_id "
                 "ORDER BY o.created_at DESC LIMIT :limit OFFSET :offset"
             ),
             params,
@@ -303,7 +303,7 @@ async def list_workspaces(
                 "plan": row["plan"],
                 "members": int(row["members"] or 0),
                 "activeMembers": int(row["active_members"] or 0),
-                "ownerId": str(row["created_by"]) if row["created_by"] else None,
+                "ownerId": str(row["owner_user_id"] or row["created_by"]) if (row["owner_user_id"] or row["created_by"]) else None,
                 "createdAt": row["created_at"].isoformat(),
             }
             for row in rows

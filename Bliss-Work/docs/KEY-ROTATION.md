@@ -78,7 +78,7 @@ Ed25519 keypairs `WS_GATEWAY_PUSH_SIGNING_KEY` (private, only on the calling
 process) and `WS_GATEWAY_PUSH_VERIFY_KEY_DELIVERY_SVC` /
 `WS_GATEWAY_PUSH_VERIFY_KEY_GATEWAY_PEER` (public, on the gateway). Only needed
 for a routed or multi-gateway deployment; see
-`docs/WEBSOCKET_PHASE2_REMEDIATION.md` §1 for generation and rotation. There is one
+*Generating the keys* below for generation and this section for rotation. There is one
 key per role (no overlap window is supported), so a rotation is a short outage of
 that role's pushes, and what is lost differs by role:
 
@@ -113,6 +113,25 @@ unset, and uses constant-time comparison (`internal_token_matches` in
 `services/shared/internalauth` for the Go ones), so a brief mismatch window
 during rotation only rejects internal calls (safe to retry) — never accepts
 an attacker.
+
+### Generating the push signing keys
+
+Moved here from the former `WEBSOCKET_PHASE2_REMEDIATION.md` §1.5 (`git show 8e2fe50a:Bliss-Work/docs/WEBSOCKET_PHASE2_REMEDIATION.md`). Nothing here has been run against production; the recipe was checked against the gateway's real key parsers. One Ed25519 keypair per calling role; the **public** half goes to the gateways, the **private** 32-byte seed only to the signing process:
+
+```
+openssl genpkey -algorithm ed25519 -out role.pem
+openssl pkey -in role.pem -outform DER | tail -c 32 | base64          # seed   -> WS_GATEWAY_PUSH_SIGNING_KEY
+openssl pkey -in role.pem -pubout -outform DER | tail -c 32 | base64  # public -> WS_GATEWAY_PUSH_VERIFY_KEY_<ROLE>
+```
+
+| Variable | Set on | Value |
+|---|---|---|
+| `WS_GATEWAY_PUSH_VERIFY_KEY_DELIVERY_SVC` | every gateway | public key of the delivery-svc keypair |
+| `WS_GATEWAY_PUSH_VERIFY_KEY_GATEWAY_PEER` | every gateway | public key of the gateway-peer keypair |
+| `WS_GATEWAY_PUSH_SIGNING_KEY` | `delivery-svc` (delivery-svc keypair) and each gateway node (gateway-peer keypair) | **private seed** |
+| `WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH` | gateways, only while migrating | leave unset |
+
+Compose injects `.env.prod` into every application service, so **the private seeds must not go in that shared file** — use an env file or secret mounted only into `delivery-svc` and the gateway nodes (`.env.prod.example` says so). The public keys are safe in the shared file. `docker-compose.prod.yml` has no per-service scaffold for this yet; add it before enabling routed mode.
 
 ## 6. Database passwords (`*_DB_PASSWORD`)
 

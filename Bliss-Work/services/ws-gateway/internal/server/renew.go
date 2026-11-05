@@ -2,10 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/task-board/shared-authzver"
 	"github.com/task-board/ws-gateway/internal/auth"
 	"github.com/task-board/ws-gateway/internal/hub"
 	wsmetrics "github.com/task-board/ws-gateway/internal/metrics"
@@ -43,6 +46,7 @@ const (
 	renewInvalid          = "invalid"
 	renewIdentityMismatch = "identity_mismatch"
 	renewSessionMismatch  = "session_mismatch"
+	renewAuthz            = "authorization_changed"
 )
 
 // renewNudge tracks the renewal requests sent for one token expiry. It is owned
@@ -119,9 +123,16 @@ func requestRenewal(ctx context.Context, ws *websocket.Conn) error {
 // also close the socket; the client's ordinary reconnect then authenticates from
 // scratch.
 func (s *Server) handleAuthRenew(ctx context.Context, conn *hub.Conn, sess *session, token string) {
-	newClaims, err := s.verifier.Verify(ctx, token)
+	newClaims, err := s.verifier.VerifyFor(ctx, token, http.MethodGet)
 	if err != nil {
 		s.log.Warn("auth.renew rejected", "err", err)
+		if errors.Is(err, authzver.ErrStale) || errors.Is(err, authzver.ErrUnavailable) {
+			// The holder's authorization changed (or cannot be vouched for): this
+			// socket must not continue under the old claims. Close it; the
+			// client's reconnect authenticates from scratch with a fresh token.
+			s.rejectRenewAndClose(conn, renewAuthz, "authorization changed")
+			return
+		}
 		wsmetrics.TokenRenewalsTotal.WithLabelValues(renewInvalid).Inc()
 		s.enqueueJSON(conn, renewFailedFrame(renewInvalid))
 		return
@@ -152,6 +163,7 @@ func (s *Server) handleAuthRenew(ctx context.Context, conn *hub.Conn, sess *sess
 	// pointer swap that every other goroutine reads claims through.
 	s.reconcilePresence(ctx, conn, oldClaims.Memberships, newClaims.Memberships)
 	sess.claims.Store(newClaims)
+	conn.AuthzVersion.Store(newClaims.AuthzVersion)
 	wsmetrics.TokenRenewalsTotal.WithLabelValues("success").Inc()
 	s.log.Debug("auth.renew accepted", "user", newClaims.UserID)
 	s.enqueueJSON(conn, map[string]any{"type": "auth.renewed", "expiresAt": newClaims.Expiry.Unix()})

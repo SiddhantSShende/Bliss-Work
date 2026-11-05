@@ -89,5 +89,18 @@
     "last7": "過去7日間",
     "last30": "過去30日間",
     "last90": "過去90日間"
+  },
+  "connection": {
+    "unreachable": "サーバーに接続できません。再試行しています…",
+    "retryNow": "今すぐ再試行",
+    "slow": "サーバーの応答が遅くなっています。",
+    "stillConnecting": "サーバーに接続しています…",
+    "stillConnectingHint": "最大30秒かかることがあります。",
+    "offlineTitle": "オフラインのようです",
+    "offlineHint": "何も送信されていません。再接続してからもう一度お試しください。",
+    "unconfirmedTitle": "セッションを確認できませんでした",
+    "unconfirmedHint": "サーバーから有効な応答を受け取れませんでした。アカウント保護のため自動での再試行は行いません。続行するには、もう一度サインインしてください。",
+    "signInAgain": "もう一度サインイン",
+    "tryAgain": "再試行"
   }
 }

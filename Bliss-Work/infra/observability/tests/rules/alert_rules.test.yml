@@ -1,0 +1,489 @@
+rule_files:
+- ../../prometheus/rules/saturation.yml
+- ../../prometheus/rules/eventpipeline.yml
+evaluation_interval: 15s
+tests:
+- name: RedisRejectingWrites fires on sustained OOM rejections
+  interval: 15s
+  input_series:
+  - series: redis_errors_total{instance="redis-exporter:9121",err="OOM"}
+    values: 0+3x40
+  alert_rule_test:
+  - alertname: RedisRejectingWrites
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        instance: redis-exporter:9121
+      exp_annotations:
+        summary: Redis is rejecting writes (OOM under noeviction)
+        description: "Redis is at maxmemory with maxmemory-policy noeviction and is refusing write commands. Replay, presence and RTC signalling degrade together; the ws-gateway outbox park/redrive path\
+          \ is what holds the data. Free memory or raise maxmemory (see RedisMemoryHigh / RedisMemoryCritical), then redrive parked records (docs/WEBSOCKET_DEPLOYMENT_RUNBOOK.md \xA710)."
+  - alertname: RedisRejectingConnections
+    eval_time: 6m
+    exp_alerts: []
+- name: RedisRejectingWrites does NOT fire on rejected connections alone (the old defect), RedisRejectingConnections does
+  interval: 15s
+  input_series:
+  - series: redis_rejected_connections_total{instance="redis-exporter:9121"}
+    values: 0+2x40
+  - series: redis_errors_total{instance="redis-exporter:9121",err="OOM"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: RedisRejectingWrites
+    eval_time: 6m
+    exp_alerts: []
+  - alertname: RedisRejectingConnections
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        instance: redis-exporter:9121
+      exp_annotations:
+        summary: Redis is rejecting connections (maxclients)
+        description: New client connections are being refused because Redis is at its maxclients limit. Look for a connection leak in a recently deployed service before raising the limit.
+- name: RedisRejectingWrites ignores other error classes (NOAUTH, LOADING, NOSCRIPT)
+  interval: 15s
+  input_series:
+  - series: redis_errors_total{instance="redis-exporter:9121",err="NOAUTH"}
+    values: 0+5x40
+  - series: redis_errors_total{instance="redis-exporter:9121",err="LOADING"}
+    values: 0+5x40
+  - series: redis_commands_rejected_calls_total{instance="redis-exporter:9121",cmd="get"}
+    values: 0+5x40
+  alert_rule_test:
+  - alertname: RedisRejectingWrites
+    eval_time: 6m
+    exp_alerts: []
+- name: RedisRejectingWrites is quiet on a healthy instance
+  interval: 15s
+  input_series:
+  - series: redis_errors_total{instance="redis-exporter:9121",err="OOM"}
+    values: '0x40'
+  - series: redis_rejected_connections_total{instance="redis-exporter:9121"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: RedisRejectingWrites
+    eval_time: 6m
+    exp_alerts: []
+  - alertname: RedisRejectingConnections
+    eval_time: 6m
+    exp_alerts: []
+- name: 'Documented limitation: an err=OOM series BORN at a non-zero value is not seen until it increases again'
+  interval: 15s
+  input_series:
+  - series: redis_errors_total{instance="redis-exporter:9121",err="OOM"}
+    values: _x8 7x32
+  alert_rule_test:
+  - alertname: RedisRejectingWrites
+    eval_time: 6m
+    exp_alerts: []
+- name: ContainerMemoryNearLimit fires for a named container at 95% of its limit
+  interval: 15s
+  input_series:
+  - series: container_memory_working_set_bytes{name="ws-gateway",id="/docker/x",instance="cadvisor:8080",job="cadvisor"}
+    values: 950x60
+  - series: container_spec_memory_limit_bytes{name="ws-gateway",id="/docker/x",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x60
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        name: ws-gateway
+        id: /docker/x
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: ws-gateway within 10% of its memory limit
+        description: The cgroup OOM killer is next. For ws-gateway this drops every socket on the node at once and the fleet reconnects into a cold pod.
+- name: ContainerMemoryNearLimit does NOT fire for unlimited cgroups (limit 0 -> +Inf) or unnamed series (56 false criticals in production)
+  interval: 15s
+  input_series:
+  - series: container_memory_working_set_bytes{id="/system.slice",instance="cadvisor:8080",job="cadvisor"}
+    values: 5000x60
+  - series: container_spec_memory_limit_bytes{id="/system.slice",instance="cadvisor:8080",job="cadvisor"}
+    values: '0x60'
+  - series: container_memory_working_set_bytes{name="unlimited",id="/docker/y",instance="cadvisor:8080",job="cadvisor"}
+    values: 5000x60
+  - series: container_spec_memory_limit_bytes{name="unlimited",id="/docker/y",instance="cadvisor:8080",job="cadvisor"}
+    values: '0x60'
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 10m
+    exp_alerts: []
+- name: OutboxNotDraining fires when POSTs arrive and nothing is published
+  interval: 1m
+  input_series:
+  - series: messaging_outbox_published_total{job="messaging-svc",instance="messaging-svc:8003"}
+    values: 5x60
+  - series: http_requests_total{job="messaging-svc",instance="messaging-svc:8003",method="POST",path="/api/v1/conversations/messages",status="200"}
+    values: 0+10x60
+  alert_rule_test:
+  - alertname: OutboxNotDraining
+    eval_time: 40m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: messaging-svc
+        instance: messaging-svc:8003
+      exp_annotations:
+        summary: Outbox has published nothing for 15m while writes are still arriving
+        description: 'messaging-svc is accepting writes but producing no events, so every message, notification and task event is queuing in Postgres. Check the broker first (kafka_exporter), then the poller''s
+          logs for outbox_publish_failed. Backlog: SELECT count(*) FROM outbox WHERE published_at IS NULL AND dead_lettered_at IS NULL;'
+- name: OutboxNotDraining stays quiet with no writes, with a flowing outbox, and with GET-only traffic
+  interval: 1m
+  input_series:
+  - series: messaging_outbox_published_total{job="messaging-svc",instance="messaging-svc:8003"}
+    values: 5x60
+  - series: http_requests_total{job="messaging-svc",instance="messaging-svc:8003",method="GET",path="/api/v1/x",status="200"}
+    values: 0+10x60
+  - series: http_requests_total{job="messaging-svc",instance="messaging-svc:8003",method="POST",path="/api/v1/x",status="200"}
+    values: 3x60
+  alert_rule_test:
+  - alertname: OutboxNotDraining
+    eval_time: 40m
+    exp_alerts: []
+- name: OutboxNotDraining stays quiet while the outbox is publishing
+  interval: 1m
+  input_series:
+  - series: messaging_outbox_published_total{job="messaging-svc",instance="messaging-svc:8003"}
+    values: 0+5x60
+  - series: http_requests_total{job="messaging-svc",instance="messaging-svc:8003",method="POST",path="/api/v1/x",status="200"}
+    values: 0+10x60
+  alert_rule_test:
+  - alertname: OutboxNotDraining
+    eval_time: 40m
+    exp_alerts: []
+- name: AlertmanagerDown fires when the scrape fails and not when it succeeds
+  interval: 15s
+  input_series:
+  - series: up{job="alertmanager",instance="alertmanager:9093"}
+    values: '0x60'
+  - series: up{job="prometheus",instance="localhost:9090"}
+    values: 1x60
+  alert_rule_test:
+  - alertname: AlertmanagerDown
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: alertmanager
+        instance: alertmanager:9093
+      exp_annotations:
+        summary: Alertmanager is down
+        description: Prometheus cannot scrape Alertmanager, so firing alerts are not being delivered to anyone. Check the container and its mounted configuration.
+- name: AlertmanagerNotificationsFailing fires when a receiver keeps failing (the 2026-11-05 situation) and not when notifications succeed
+  interval: 15s
+  input_series:
+  - series: alertmanager_notifications_failed_total{integration="webhook",reason="clientError",job="alertmanager",instance="alertmanager:9093"}
+    values: 0+3x120
+  - series: alertmanager_notifications_failed_total{integration="slack",reason="clientError",job="alertmanager",instance="alertmanager:9093"}
+    values: '0x120'
+  alert_rule_test:
+  - alertname: AlertmanagerNotificationsFailing
+    eval_time: 25m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        integration: webhook
+      exp_annotations:
+        summary: Alertmanager cannot deliver webhook notifications
+        description: Alertmanager accepted alerts but the receiver rejected or could not be reached (a bad or placeholder webhook URL, DNS, TLS or the provider is down). Alerts are firing and nobody is
+          being told. Check the container log for the receiver error; see docs/OBSERVABILITY-ALERTS.md.
+- name: RedisUnreachable fires when redis_up is 0, and when the exporter target itself is down, and is quiet when healthy
+  interval: 15s
+  input_series:
+  - series: redis_up{instance="redis-exporter:9121",job="redis"}
+    values: '0x40'
+  - series: up{instance="redis-exporter:9121",job="redis"}
+    values: 1x40
+  alert_rule_test:
+  - alertname: RedisUnreachable
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        instance: redis-exporter:9121
+        job: redis
+      exp_annotations:
+        summary: Redis (or its exporter) is unreachable
+        description: redis_exporter cannot talk to Redis, or Prometheus cannot scrape the exporter. Replay, presence, rate limits and captcha are affected. If Redis is up, check whether it is at maxclients
+          (connection leak) and whether the exporter container is healthy.
+- name: RedisUnreachable fires on a dead exporter target
+  interval: 15s
+  input_series:
+  - series: up{instance="redis-exporter:9121",job="redis"}
+    values: '0x40'
+  alert_rule_test:
+  - alertname: RedisUnreachable
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        instance: redis-exporter:9121
+        job: redis
+      exp_annotations:
+        summary: Redis (or its exporter) is unreachable
+        description: redis_exporter cannot talk to Redis, or Prometheus cannot scrape the exporter. Replay, presence, rate limits and captcha are affected. If Redis is up, check whether it is at maxclients
+          (connection leak) and whether the exporter container is healthy.
+- name: RedisUnreachable is quiet on a healthy instance
+  interval: 15s
+  input_series:
+  - series: redis_up{instance="redis-exporter:9121",job="redis"}
+    values: 1x40
+  - series: up{instance="redis-exporter:9121",job="redis"}
+    values: 1x40
+  alert_rule_test:
+  - alertname: RedisUnreachable
+    eval_time: 6m
+    exp_alerts: []
+- name: 'ContainerMemory: normal usage (50% of an enforced limit) fires nothing'
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="task-svc",id="/docker/a",instance="cadvisor:8080",job="cadvisor"}
+    values: 500x60
+  - series: container_spec_memory_limit_bytes{name="task-svc",id="/docker/a",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x60
+  - &id001
+    series: machine_memory_bytes{instance="cadvisor:8080",job="cadvisor"}
+    values: 1000000x60
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 30m
+    exp_alerts: []
+  - alertname: ContainerMemoryHighNoLimit
+    eval_time: 30m
+    exp_alerts: []
+- name: 'ContainerMemory: zero limit with high usage is ''no limit'' pressure, not ''near limit'''
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="media",id="/docker/b",instance="cadvisor:8080",job="cadvisor"}
+    values: 600000x60
+  - series: container_spec_memory_limit_bytes{name="media",id="/docker/b",instance="cadvisor:8080",job="cadvisor"}
+    values: '0x60'
+  - *id001
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 30m
+    exp_alerts: []
+  - alertname: ContainerMemoryHighNoLimit
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        name: media
+        id: /docker/b
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: media uses over half the host's memory and has no memory limit
+        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
+          a judgement (one container holding half the RAM), not a measured baseline.
+- name: 'ContainerMemory: cgroup-v1 ''unlimited'' sentinel (9.2e18) counts as no limit'
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="media",id="/docker/b",instance="cadvisor:8080",job="cadvisor"}
+    values: 600000x60
+  - series: container_spec_memory_limit_bytes{name="media",id="/docker/b",instance="cadvisor:8080",job="cadvisor"}
+    values: 9223372036854771712x60
+  - *id001
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 30m
+    exp_alerts: []
+  - alertname: ContainerMemoryHighNoLimit
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        name: media
+        id: /docker/b
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: media uses over half the host's memory and has no memory limit
+        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
+          a judgement (one container holding half the RAM), not a measured baseline.
+- name: 'ContainerMemory: missing limit series is still evaluated as ''no limit'' (not silently dropped)'
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="nolimit",id="/docker/c",instance="cadvisor:8080",job="cadvisor"}
+    values: 700000x60
+  - *id001
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 30m
+    exp_alerts: []
+  - alertname: ContainerMemoryHighNoLimit
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        name: nolimit
+        id: /docker/c
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: nolimit uses over half the host's memory and has no memory limit
+        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
+          a judgement (one container holding half the RAM), not a measured baseline.
+- name: 'ContainerTelemetryMissing: cAdvisor up with only unnamed cgroups fires (the production state)'
+  interval: 1m
+  input_series:
+  - series: up{instance="cadvisor:8080",job="cadvisor"}
+    values: 1x60
+  - series: container_memory_working_set_bytes{id="/system.slice",instance="cadvisor:8080",job="cadvisor"}
+    values: 5000x60
+  - series: container_spec_memory_limit_bytes{id="/system.slice",instance="cadvisor:8080",job="cadvisor"}
+    values: '0x60'
+  alert_rule_test:
+  - alertname: ContainerTelemetryMissing
+    eval_time: 10m
+    exp_alerts: []
+  - alertname: ContainerTelemetryMissing
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: cAdvisor is up but reports no named containers
+        description: ContainerMemoryNearLimit, ContainerMemoryHighNoLimit, ContainerCPUThrottled and ContainerOOMKilled cannot fire. See docs/PERFORMANCE_REMEDIATION_STATUS.md, Appendix A, Gate D. Do not
+          treat the absence of container alerts as health while this is firing.
+- name: 'ContainerTelemetryMissing: quiet when named containers exist'
+  interval: 1m
+  input_series:
+  - series: up{instance="cadvisor:8080",job="cadvisor"}
+    values: 1x60
+  - series: container_memory_working_set_bytes{name="task-svc",id="/docker/a",instance="cadvisor:8080",job="cadvisor"}
+    values: 500x60
+  alert_rule_test:
+  - alertname: ContainerTelemetryMissing
+    eval_time: 30m
+    exp_alerts: []
+- name: 'ContainerTelemetryMissing: quiet when cAdvisor is down'
+  interval: 1m
+  input_series:
+  - series: up{instance="cadvisor:8080",job="cadvisor"}
+    values: '0x60'
+  alert_rule_test:
+  - alertname: ContainerTelemetryMissing
+    eval_time: 30m
+    exp_alerts: []
+- name: 'ContainerMemory: container restart - the old id goes stale, only the new id alerts'
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="ws-gateway",id="/docker/old",instance="cadvisor:8080",job="cadvisor"}
+    values: 950x10 _x50
+  - series: container_spec_memory_limit_bytes{name="ws-gateway",id="/docker/old",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x10 _x50
+  - series: container_memory_working_set_bytes{name="ws-gateway",id="/docker/new",instance="cadvisor:8080",job="cadvisor"}
+    values: _x10 950x50
+  - series: container_spec_memory_limit_bytes{name="ws-gateway",id="/docker/new",instance="cadvisor:8080",job="cadvisor"}
+    values: _x10 1000x50
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 20m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        name: ws-gateway
+        id: /docker/new
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: ws-gateway within 10% of its memory limit
+        description: The cgroup OOM killer is next. For ws-gateway this drops every socket on the node at once and the fleet reconnects into a cold pod.
+- name: 'ContainerMemory: several containers - only the right one fires per alert'
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="a-near",id="/docker/1",instance="cadvisor:8080",job="cadvisor"}
+    values: 950x60
+  - series: container_spec_memory_limit_bytes{name="a-near",id="/docker/1",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x60
+  - series: container_memory_working_set_bytes{name="b-fine",id="/docker/2",instance="cadvisor:8080",job="cadvisor"}
+    values: 400x60
+  - series: container_spec_memory_limit_bytes{name="b-fine",id="/docker/2",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x60
+  - series: container_memory_working_set_bytes{name="c-unbounded",id="/docker/3",instance="cadvisor:8080",job="cadvisor"}
+    values: 600000x60
+  - series: container_spec_memory_limit_bytes{name="c-unbounded",id="/docker/3",instance="cadvisor:8080",job="cadvisor"}
+    values: '0x60'
+  - *id001
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        name: a-near
+        id: /docker/1
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: a-near within 10% of its memory limit
+        description: The cgroup OOM killer is next. For ws-gateway this drops every socket on the node at once and the fleet reconnects into a cold pod.
+  - alertname: ContainerMemoryHighNoLimit
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        name: c-unbounded
+        id: /docker/3
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: c-unbounded uses over half the host's memory and has no memory limit
+        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
+          a judgement (one container holding half the RAM), not a measured baseline.
+- name: 'ContainerMemory: label changes - a renamed container alerts under its new name; an empty name label never alerts'
+  interval: 1m
+  input_series:
+  - series: container_memory_working_set_bytes{name="old-name",id="/docker/x",instance="cadvisor:8080",job="cadvisor"}
+    values: 950x30 _x30
+  - series: container_spec_memory_limit_bytes{name="old-name",id="/docker/x",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x30 _x30
+  - series: container_memory_working_set_bytes{name="new-name",id="/docker/x",instance="cadvisor:8080",job="cadvisor"}
+    values: _x30 950x30
+  - series: container_spec_memory_limit_bytes{name="new-name",id="/docker/x",instance="cadvisor:8080",job="cadvisor"}
+    values: _x30 1000x30
+  - series: container_memory_working_set_bytes{name="",id="/system.slice/foo.service",instance="cadvisor:8080",job="cadvisor"}
+    values: 990x60
+  - series: container_spec_memory_limit_bytes{name="",id="/system.slice/foo.service",instance="cadvisor:8080",job="cadvisor"}
+    values: 1000x60
+  alert_rule_test:
+  - alertname: ContainerMemoryNearLimit
+    eval_time: 50m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        name: new-name
+        id: /docker/x
+        instance: cadvisor:8080
+        job: cadvisor
+      exp_annotations:
+        summary: new-name within 10% of its memory limit
+        description: The cgroup OOM killer is next. For ws-gateway this drops every socket on the node at once and the fleet reconnects into a cold pod.
+- name: 'KafkaConsumerLagHigh: the dormant auth-routing group (zero members by design) is excluded; a real group at the same lag still fires'
+  interval: 1m
+  input_series:
+  - series: kafka_consumergroup_lag{consumergroup="auth-routing-site-a",topic="routing.events.v1",partition="11"}
+    values: 17436x60
+  - series: kafka_consumergroup_lag{consumergroup="auth-routing-site-a",topic="routing.events.v1",partition="0"}
+    values: '0x60'
+  - series: kafka_consumergroup_lag{consumergroup="messaging-svc",topic="chat.events.v1",partition="0"}
+    values: 17436x60
+  alert_rule_test:
+  - alertname: KafkaConsumerLagHigh
+    eval_time: 30m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        consumergroup: messaging-svc
+        topic: chat.events.v1
+      exp_annotations:
+        summary: Consumer group messaging-svc lagging on chat.events.v1
+        description: 17436 messages behind. Delivery, read receipts and notifications are all falling behind real time.

@@ -4,7 +4,7 @@ Query/time helpers live in `timeline_helpers.py`.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
@@ -21,6 +21,7 @@ from ..schemas import (
     TimelineEntry,
     TimelinePage,
 )
+from .analytics_dto import _today
 from .subject import require_admin, resolve_subject
 from .timeline_helpers import (
     _detail,
@@ -90,10 +91,20 @@ async def roster(principal: Principal = Depends(require_principal)) -> list[Memb
         ).all()
 
         logins = await _last_auth_actions(db, principal.org_id)
+        reconciled = await _reconciled_active(db, principal.org_id)
 
     out: list[MemberActivityDTO] = []
     for r in rows:
         last_login, last_logout = logins.get(str(r.user_id), (None, None))
+        today_active, week_active = int(r.today_active or 0), int(r.week_active or 0)
+        rec = reconciled.get(str(r.user_id))
+        if rec is not None:
+            # Reconciled figures replace the summed session counters, which count
+            # a second open device twice. A member with no reconciled day keeps
+            # the legacy numbers, as they always were.
+            week_active = rec[1]
+            if rec[0] is not None:
+                today_active = rec[0]
         out.append(
             MemberActivityDTO(
                 userId=str(r.user_id),
@@ -101,12 +112,42 @@ async def roster(principal: Principal = Depends(require_principal)) -> list[Memb
                 lastSeenAt=iso_z(r.last_seen_at),
                 lastLoginAt=iso_z(last_login),
                 lastLogoutAt=iso_z(last_logout),
-                todayActiveMs=int(r.today_active or 0),
-                last7dActiveMs=int(r.week_active or 0),
+                todayActiveMs=today_active,
+                last7dActiveMs=week_active,
                 sessionsToday=int(r.sessions_today or 0),
             )
         )
     return out
+
+
+async def _reconciled_active(db, org_id: str) -> dict[str, tuple[int | None, int]]:
+    """Per member: (today's reconciled active ms or None, the last 7 days' active
+    ms with each reconciled day read from its reconciled figure). Only members
+    with at least one reconciled day in the window appear."""
+    today = _today()
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT user_id,
+                       SUM(CASE WHEN reconciled_at IS NOT NULL THEN rec_active_ms ELSE active_ms END)
+                           AS week_active,
+                       SUM(rec_active_ms) FILTER (WHERE day = :today AND reconciled_at IS NOT NULL)
+                           AS today_active,
+                       BOOL_OR(reconciled_at IS NOT NULL) AS any_rec
+                  FROM activity_daily
+                 WHERE org_id = :org AND day BETWEEN :week AND :today
+                 GROUP BY user_id
+                """
+            ),
+            {"org": org_id, "today": today, "week": today - timedelta(days=settings.visible_window_days - 1)},
+        )
+    ).all()
+    return {
+        str(r.user_id): (None if r.today_active is None else int(r.today_active), int(r.week_active or 0))
+        for r in rows
+        if r.any_rec
+    }
 
 
 @router.get("/members/{user_id}/timeline", response_model=TimelinePage)

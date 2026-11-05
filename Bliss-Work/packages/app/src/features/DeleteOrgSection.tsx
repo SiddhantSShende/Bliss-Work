@@ -6,6 +6,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Button, Input } from "@taskboard/ui";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
+import { useSession } from "../store/session";
 
 /**
  * Delete this workspace — the destructive end of the Organizations screen.
@@ -17,7 +18,8 @@ import { qk } from "../lib/queryBridge";
  *
  * Three things make this hard to do by accident, and each is here on purpose:
  * the slug has to be typed exactly, the deletion does not take effect for a
- * grace period, and while it is pending anyone with admin can call it off.
+ * grace period, and only the Owner can start or cancel it (the server decides;
+ * this component just doesn't offer a form it would refuse).
  */
 export function DeleteOrgSection() {
   const { t, i18n } = useTranslation("org");
@@ -26,6 +28,7 @@ export function DeleteOrgSection() {
   const [confirm, setConfirm] = useState("");
   const [open, setOpen] = useState(false);
 
+  const me = useSession((st) => st.user);
   const { data: org, isLoading } = useQuery({ queryKey: qk.org, queryFn: () => api.org() });
 
   const request = useMutation({
@@ -54,6 +57,18 @@ export function DeleteOrgSection() {
   });
 
   if (isLoading || !org) return null;
+
+  // `ownerUserId` is absent on a server that predates Owner governance; only a
+  // server that SAYS who the owner is lets us conclude "not you".
+  if (org.ownerUserId !== undefined && org.ownerUserId !== me?.id) {
+    return (
+      <section className="rounded-2xl border border-border/60 p-5">
+        <p className="text-sm text-muted">
+          {org.purgeAfter ? t("org:deleteOrgSection.ownerOnly.pendingMessage") : t("org:deleteOrgSection.ownerOnly.message")}
+        </p>
+      </section>
+    );
+  }
 
   if (org.purgeAfter) {
     const when = new Date(org.purgeAfter);

@@ -5,16 +5,20 @@ Every function here assumes the caller has ALREADY scoped the transaction with
 all RLS ENABLE+FORCE, so an unscoped call reads nothing and writes nothing. The
 sole exception is `leave_org_tx`, which is cross-org by nature and says so.
 
-Two invariants are enforced here rather than in the route layer, because both
-need to hold across the read-then-write window inside one transaction:
+Invariants enforced here rather than in the route layer, because they need to
+hold across the read-then-write window inside one transaction:
 
   1. An org can never be left with zero active admins.
-  2. The caller is still an org_admin *right now*, not merely according to a
-     15-minute-old JWT claim.
+  2. The caller is an active org_admin *right now* with a live session, not
+     merely according to a JWT claim up to JWT_ACCESS_TTL_SECONDS (300 s) old.
+  3. Nobody changes the Owner's role or standing (rbac_policy.py). Migration 0027
+     makes the database refuse it too, so this layer is the friendly first line,
+     not the only one.
 """
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import text
@@ -25,6 +29,15 @@ from crypto import cryptor
 from ..events.outbox import TOPIC_AUTH, build_event, enqueue_event
 from ..schemas import MemberDTO
 from . import session_events
+from .rbac_policy import (
+    OWNER_REQUIRED,
+    OWNER_TRANSFER_REQUIRED,
+    TRANSFER_PATH,
+    assert_admin_governance,
+    assert_member_mutation_allowed,
+    insufficient_role,
+    rbac_error,
+)
 from ..dates import iso_z
 
 
@@ -95,18 +108,116 @@ async def _active_admin_ids(conn: AsyncConnection, org_id: str) -> set[str]:
     return {str(r.id) for r in rows}
 
 
-async def require_live_admin(conn: AsyncConnection, principal) -> None:
-    """Re-verify the caller's admin role against the DATABASE, not the token.
+async def _live_state(conn: AsyncConnection, principal):
+    """One query answering every liveness question about the caller. See
+    `require_live_admin` for what each column rules out."""
+    sid = getattr(principal, "sid", None)
+    if sid is not None:
+        try:
+            sid = str(UUID(str(sid)))
+        except ValueError:
+            raise insufficient_role("session is no longer valid") from None
+    return (
+        await conn.execute(
+            text(
+                """
+                SELECT u.status,
+                       o.deleted_at IS NOT NULL AS org_deleted,
+                       EXISTS (
+                           SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                           WHERE ur.user_id = u.id AND r.name = 'org_admin'
+                       ) AS is_admin,
+                       (CAST(:sid AS uuid) IS NULL OR EXISTS (
+                           SELECT 1 FROM refresh_tokens t
+                           WHERE t.family_id = CAST(:sid AS uuid) AND t.user_id = u.id
+                             AND NOT t.revoked AND t.expires_at > now()
+                       )) AS session_live
+                FROM users u JOIN orgs o ON o.id = u.org_id
+                WHERE u.id = :uid AND u.org_id = :org
+                """
+            ),
+            {"uid": principal.user_id, "org": principal.org_id, "sid": sid},
+        )
+    ).first()
 
-    `require_org_admin` reads the JWT claim, which is minted for ~15 minutes and
-    therefore survives a demotion. That staleness is documented and acceptable
-    for ordinary reads; it is not acceptable for the endpoints that grant and
-    revoke power, where a just-demoted admin would otherwise get one last
-    quarter-hour of authority.
+
+async def require_live_member(conn: AsyncConnection, principal) -> None:
+    """The caller is an active member of the token's org, with a live session —
+    but not necessarily an admin (a stepped-down Owner replaying their own
+    transfer, for instance)."""
+    row = await _live_state(conn, principal)
+    if row is None or row.org_deleted or row.status != "active":
+        raise insufficient_role("account is not active in this organization")
+    if not row.session_live:
+        raise insufficient_role("session is no longer valid")
+
+
+async def require_live_admin(conn: AsyncConnection, principal) -> None:
+    """Re-verify the caller against the DATABASE, not the token.
+
+    The single definition of "this caller is, right now, an administrator of this
+    org". `require_org_admin` reads the JWT claim, which is minted for
+    JWT_ACCESS_TTL_SECONDS (300 s) and survives a demotion, suspension or
+    sign-out. That is acceptable for ordinary reads; it is not for the endpoints
+    that grant, revoke or destroy, which is why they call this.
+
+    Every dimension, in one query so it cannot drift between endpoints:
+      * the user row exists in the token's org (a cross-org token fails);
+      * it is `active` (suspended and removed admins fail — their `user_roles`
+        rows survive suspension, so the role alone proves nothing);
+      * the org is not deleted;
+      * it still holds `org_admin`;
+      * the session the token was minted for has not been revoked (when the
+        token carries a `sid`).
     """
-    roles = await service.roles_for_user(conn, principal.user_id)
-    if "org_admin" not in roles:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "org_admin role required")
+    row = await _live_state(conn, principal)
+    if row is None or row.org_deleted or row.status != "active" or not row.is_admin:
+        raise insufficient_role("org_admin role required")
+    if not row.session_live:
+        raise insufficient_role("session is no longer valid")
+
+
+async def get_owner_id(conn: AsyncConnection, org_id: str) -> str | None:
+    """The org's Owner, read from the database — or None for an org with no
+    owner on record (see migrations/0026_org_owner.sql). Callers that go on to
+    mutate must already hold `_lock_org_admins`; every path that can change the
+    owner or the owner's standing takes it, so the answer cannot go stale
+    inside the transaction."""
+    owner = (
+        await conn.execute(
+            text("SELECT owner_user_id FROM orgs WHERE id = :org"), {"org": org_id}
+        )
+    ).scalar()
+    return str(owner) if owner is not None else None
+
+
+async def require_live_owner(conn: AsyncConnection, principal, *, lock: bool = True) -> None:
+    """The caller must be the org's Owner, per the database, right now.
+
+    Takes the org-admins lock first, so this decision and any concurrent
+    transfer, demotion or suspension are totally ordered: a former Owner whose
+    transfer committed a moment ago finds themselves refused here, and a stale
+    or forged token cannot help (the token is only ever used to say WHO is
+    asking). For operations reserved to the Owner (org deletion); an org with no
+    Owner on record has nobody who can do them in-product. `lock=False` is for a
+    read-only pre-check made before a transaction that takes the lock itself.
+    """
+    if lock:
+        await _lock_org_admins(conn, principal.org_id)
+    await require_live_admin(conn, principal)
+    owner_id = await get_owner_id(conn, principal.org_id)
+    if owner_id is None:
+        raise rbac_error(
+            status.HTTP_403_FORBIDDEN,
+            OWNER_REQUIRED,
+            "this organization has no owner on record; an owner must be assigned first",
+        )
+    if owner_id != principal.user_id:
+        raise rbac_error(
+            status.HTTP_403_FORBIDDEN,
+            OWNER_REQUIRED,
+            "only the organization owner can do this",
+        )
 
 
 async def load_member(conn: AsyncConnection, org_id: str, user_id: str) -> MemberDTO:
@@ -116,7 +227,8 @@ async def load_member(conn: AsyncConnection, org_id: str, user_id: str) -> Membe
     row = (
         await conn.execute(
             text(
-                "SELECT id, username, status, email_verified, created_at, removed_at "
+                "SELECT id, username, status, email_verified, created_at, removed_at, "
+                "       (mfa_enrolled AND mfa_totp_secret_enc IS NOT NULL) AS mfa_verified "
                 "FROM users WHERE id = :id AND org_id = :org"
             ),
             {"id": user_id, "org": org_id},
@@ -127,6 +239,7 @@ async def load_member(conn: AsyncConnection, org_id: str, user_id: str) -> Membe
     dto = await service.user_dto(conn, user_id)
     if dto is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "member not found")
+    owner_id = await get_owner_id(conn, org_id)
     return MemberDTO(
         id=dto.id,
         username=dto.username,
@@ -138,6 +251,8 @@ async def load_member(conn: AsyncConnection, org_id: str, user_id: str) -> Membe
         createdAt=iso_z(row.created_at),
         removedAt=_iso_or_none(row.removed_at),
         avatarUrl=dto.avatarUrl,
+        isOwner=owner_id == user_id,
+        mfaEnrolled=bool(row.mfa_verified),
     )
 
 
@@ -163,7 +278,11 @@ async def load_members_for_org(
     """
     query = (
         "SELECT id, username, status, email_verified, created_at, removed_at, "
-        "       display_name_enc, email_enc, avatar_enc "
+        "       display_name_enc, email_enc, avatar_enc, "
+        "       (mfa_enrolled AND mfa_totp_secret_enc IS NOT NULL) AS mfa_verified, "
+        # Scalar subquery, not a second round trip: this listing is held to a
+        # fixed query count (tests/integration/test_list_members_query_count.py).
+        "       (SELECT owner_user_id FROM orgs WHERE id = :org) AS owner_id "
         "FROM users WHERE org_id = :org "
         "ORDER BY (status = 'active') DESC, username"
     )
@@ -191,6 +310,8 @@ async def load_members_for_org(
             createdAt=iso_z(r.created_at),
             removedAt=_iso_or_none(r.removed_at),
             avatarUrl=(await c.decrypt(conn, org_id, r.avatar_enc)) or None,
+            isOwner=r.owner_id is not None and str(r.owner_id) == str(r.id),
+            mfaEnrolled=bool(r.mfa_verified),
         )
         for r in rows
     ]
@@ -208,7 +329,18 @@ async def change_role_tx(
 ) -> MemberDTO:
     await _lock_org_admins(conn, principal.org_id)
     await require_live_admin(conn, principal)
+    assert_member_mutation_allowed(
+        actor_id=principal.user_id,
+        target_id=user_id,
+        owner_id=await get_owner_id(conn, principal.org_id),
+    )
     member = await load_member(conn, principal.org_id, user_id)
+    assert_admin_governance(
+        actor_id=principal.user_id,
+        owner_id=await get_owner_id(conn, principal.org_id),
+        target_is_admin="org_admin" in member.roles,
+        grants_admin=role == "org_admin",
+    )
     if member.status != "active":
         raise HTTPException(
             status.HTTP_409_CONFLICT, "reactivate this member before changing their role"
@@ -322,7 +454,17 @@ async def set_status_tx(
     `users.status`, kill every live session, emit, audit."""
     await _lock_org_admins(conn, principal.org_id)
     await require_live_admin(conn, principal)
+    assert_member_mutation_allowed(
+        actor_id=principal.user_id,
+        target_id=user_id,
+        owner_id=await get_owner_id(conn, principal.org_id),
+    )
     member = await load_member(conn, principal.org_id, user_id)
+    assert_admin_governance(
+        actor_id=principal.user_id,
+        owner_id=await get_owner_id(conn, principal.org_id),
+        target_is_admin="org_admin" in member.roles,
+    )
     if member.status == new_status:
         return member  # idempotent
 
@@ -401,6 +543,14 @@ async def leave_org_tx(
         )
 
     user_id = str(leaving["userId"])
+    if await get_owner_id(conn, org_id) == user_id:
+        raise rbac_error(
+            status.HTTP_409_CONFLICT,
+            OWNER_TRANSFER_REQUIRED,
+            "you own this organization — transfer ownership to another member "
+            "before leaving",
+            transferPath=TRANSFER_PATH,
+        )
     admins = await _active_admin_ids(conn, org_id)
     if would_orphan_org(admins, user_id):
         raise HTTPException(

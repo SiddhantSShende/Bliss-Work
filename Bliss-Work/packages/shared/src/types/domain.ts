@@ -77,8 +77,26 @@ export const MemberDTO = z.object({
   createdAt: z.string(),
   removedAt: z.string().nullable().default(null),
   avatarUrl: z.string().nullable().default(null),
+  /** The org's single Owner (auth-svc `orgs.owner_user_id`). Informational — the
+   *  server re-derives it on every mutation. Older servers omit it. */
+  isOwner: z.boolean().default(false),
+  /** Completed MFA enrolment (admin roster only). A successor must have it. */
+  mfaEnrolled: z.boolean().default(false),
 });
 export type MemberDTO = z.infer<typeof MemberDTO>;
+
+/** POST /auth/org/ownership/transfer. `operationId` is minted once per user
+ *  intent: re-sending the same one after a timeout replays the original result
+ *  instead of transferring twice. */
+export const TransferOwnershipResult = z.object({
+  operationId: z.string(),
+  organizationId: z.string(),
+  previousOwnerId: z.string(),
+  newOwnerId: z.string(),
+  formerOwnerRole: Role,
+  alreadyApplied: z.boolean().default(false),
+});
+export type TransferOwnershipResult = z.infer<typeof TransferOwnershipResult>;
 
 /** One entry of the tamper-evident audit chain (auth-svc `audit_log`).
  *  `id` is the audit_log UUIDv7 (time-ordered) as of
@@ -228,6 +246,11 @@ export const ConnectIntegrationResultDTO = z.object({
 });
 export type ConnectIntegrationResultDTO = z.infer<typeof ConnectIntegrationResultDTO>;
 
+/** How a figure was measured: `reconciled` is the deduplicated cursor-primary result,
+ *  `legacy` the pre-reconciliation counters as recorded, `mixed` a range containing both. */
+export const MeasurementBasis = z.enum(["legacy", "reconciled", "mixed"]).catch("legacy");
+export type MeasurementBasis = z.infer<typeof MeasurementBasis>;
+
 export const DayBucket = z.object({
   day: z.string(),
   activeMs: z.number().default(0),
@@ -235,6 +258,13 @@ export const DayBucket = z.object({
   onlineMs: z.number().default(0),
   sessions: z.number().default(0),
   events: z.number().default(0),
+  // Reconciled days only. Optional (not defaulted) so code that builds a DayBucket
+  // by hand, and servers that predate these fields, stay valid.
+  awayMs: z.number().optional(),
+  meetingMs: z.number().optional(),
+  taskActiveMs: z.number().optional(),
+  unknownMs: z.number().optional(),
+  measurement: MeasurementBasis.optional(),
 });
 export type DayBucket = z.infer<typeof DayBucket>;
 
@@ -245,6 +275,29 @@ export const NamedCount = z.object({
   count: z.number().default(0),
 });
 export type NamedCount = z.infer<typeof NamedCount>;
+
+/** What each measurement source is responsible for. A transparency aid, not a quality score. */
+export const SourceShare = z.object({
+  /** cursor_primary | legacy_os | legacy_renderer | server_derived | legacy_unreconciled */
+  source: z.string(),
+  activeMs: z.number().default(0),
+  idleMs: z.number().default(0),
+  awayMs: z.number().default(0),
+  /** Sitting in a meeting without interacting. */
+  meetingRestMs: z.number().default(0),
+  unknownMs: z.number().default(0),
+});
+export type SourceShare = z.infer<typeof SourceShare>;
+
+/** A pattern in the reported data that deserves a human look. A flag about the DATA, never a finding
+ *  about a person and never a claim that anyone was or was not present. */
+export const AnomalyIndicator = z.object({
+  code: z.string(),
+  level: z.enum(["info", "review"]).catch("info"),
+  days: z.number().default(0),
+  value: z.number().default(0),
+});
+export type AnomalyIndicator = z.infer<typeof AnomalyIndicator>;
 
 export const ActivitySummaryDTO = z.object({
   userId: z.string(),
@@ -262,6 +315,18 @@ export const ActivitySummaryDTO = z.object({
   topSites: z.array(NamedCount).default([]),
   /** 7 x 24 grid of active ms, Monday-first, in the server's rollup timezone. */
   hourly: z.array(z.array(z.number())).default([]),
+  // Cursor-primary measurement. Additive and optional: a server without it omits
+  // them, and anything that builds a summary by hand stays valid.
+  totalAwayMs: z.number().optional(),
+  totalMeetingMs: z.number().optional(),
+  totalTaskActiveMs: z.number().optional(),
+  /** Active time not attributed to a declared task. Never presented as unproductive. */
+  totalUnattributedActiveMs: z.number().optional(),
+  totalUnknownMs: z.number().optional(),
+  measurement: MeasurementBasis.optional(),
+  sourceBreakdown: z.array(SourceShare).optional(),
+  byTask: z.array(NamedCount).optional(),
+  anomalies: z.array(AnomalyIndicator).optional(),
 });
 export type ActivitySummaryDTO = z.infer<typeof ActivitySummaryDTO>;
 
@@ -285,6 +350,10 @@ export const ActivityExportRow = z.object({
   events: z.number().default(0),
   firstSeenAt: z.string().nullable().default(null),
   lastSeenAt: z.string().nullable().default(null),
+  awayMs: z.number().optional(),
+  meetingMs: z.number().optional(),
+  taskActiveMs: z.number().optional(),
+  measurement: MeasurementBasis.optional(),
   topSurface: z.string().nullable().default(null),
   topApp: z.string().nullable().default(null),
   topSite: z.string().nullable().default(null),
@@ -328,6 +397,9 @@ export const OrgLifecycleDTO = z.object({
   deleteRequestedAt: z.string().nullish(),
   purgeAfter: z.string().nullish(),
   deletedAt: z.string().nullish(),
+  /** The org's Owner — the only person who may delete it or cancel a deletion.
+   *  Absent on older servers (treat as unknown, not as "nobody"). */
+  ownerUserId: z.string().nullish(),
 });
 export type OrgLifecycleDTO = z.infer<typeof OrgLifecycleDTO>;
 
@@ -1305,6 +1377,9 @@ export const NOTIFICATION_KINDS = [
   "MEMBERSHIP_GRACE_STARTED",
   "MEMBERSHIP_SUSPENDED",
   "MEMBERSHIP_LOW_BALANCE",
+  "ORG_DELETE_REQUESTED",
+  "ORG_DELETE_CANCELLED",
+  "ORG_DELETE_EXPIRING",
 ] as const;
 export type KnownNotificationKind = (typeof NOTIFICATION_KINDS)[number];
 

@@ -1,8 +1,8 @@
 # WebSocket reliability work — deployment runbook (Phases 1–4 + consolidated review)
 
-**Status: written, NOT executed.** Nothing here has been run against production. Do the whole
+**Status (2026-11-05): the code this runbook describes has been running in production since 2026-11-03** (commit `99244974`, normal deploy), but there is **no record that this runbook was followed** and **Prometheus has not been reloaded** (last load 2026-09-29), so the new alerts named in §10 do not exist in production yet. Observed state: `operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §5.1. The sequence below remains the procedure for any further rollout; the original warning follows. Nothing in this paragraph was verified by following the runbook. Do the whole
 sequence on staging first; staging evidence is what turns the "risks" in
-`WEBSOCKET_CONSOLIDATED_REVIEW.md` into facts. Commands that change state are marked **[WRITE]**.
+the conditions in [`architecture/WEBSOCKET_ARCHITECTURE.md`](architecture/WEBSOCKET_ARCHITECTURE.md) §4 into facts. Commands that change state are marked **[WRITE]**.
 Names such as `task-board-prod-kafka-1` come from the audit-time `docker ps`; re-read them.
 
 Docker needs `sudo -n` on this host. Never print `docker compose config` or `.env.prod` (real secrets).
@@ -113,7 +113,7 @@ Prefer a quiet window.
 ## 6. Signing keys — only if routed or multi-gateway mode is enabled
 
 Not needed for the single-gateway broadcast deployment (prod has no `/internal/push` callers). Before
-enabling routed mode: generate Ed25519 keypairs per `WEBSOCKET_PHASE2_REMEDIATION.md` §1; the **private** seeds go
+enabling routed mode: generate Ed25519 keypairs per `KEY-ROTATION.md` §5 (*Generating the push signing keys*); the **private** seeds go
 only to the process that signs (never the shared `.env.prod`, which every service reads) and the public keys to the
 gateways; the same variable name needs a *different* value on `delivery-svc` and on each gateway, and
 `docker-compose.prod.yml` has no per-service scaffold for that — add it first. Rotation: `docs/KEY-ROTATION.md`
@@ -157,6 +157,8 @@ precedent). Verify afterwards, not before:
 | Mobile | check gateway logs for `ws origin rejected origin=…` from mobile | none (else extend the allowlist/headers — unverified) |
 | Shutdown | restart the gateway | users not shown online afterwards; consumer log shows clean stop |
 
+**Not covered by the in-process end-to-end test (`lifecycle_e2e_test.go` — the staging checklist it points to):** (1) the business-database transaction → outbox row → poller → Kafka stage in messaging-svc (covered by that service's own tests, not re-run); (2) a multi-broker cluster, real network partitions, and broker restarts during a park; (3) Redis Cluster slot failure (the cluster path is classified by error type only); (4) real web, Electron and mobile clients against the new gateway, and a rolling deploy; (5) a soak of the retrier at the 5 000-outstanding bound with real latency. Carried from the former `WEBSOCKET_PHASE4_REMEDIATION.md` §7.
+
 ## 9. Rollback
 
 * **ws-gateway:** redeploy the previous image with **the same `WS_BROADCAST_GROUP_ID`**. Do not delete the group,
@@ -171,6 +173,8 @@ precedent). Verify afterwards, not before:
 * Schema is never rolled back by this procedure.
 
 ## 10. Recovery procedures
+
+> **Alerts named below are not all loaded in production** (checked 2026-11-05, Phase 8): Prometheus last loaded its rules on 2026-09-29 and holds 8 of the 28 `WSGateway*`/`WSRouted*` alerts — the cross-node, capacity and TURN ones. The parking, backlog, dead-letter, consumer-paused and routed alerts below do not exist in production until an authorized reload. All 28 reference metrics that exist in the gateway code and are scraped from `ws-gateway:8080`; the coverage table is in `PHASE_8_PRODUCTION_ALERTING_REMEDIATION_REPORT.md` §6.
 
 **Parked replay-outbox writes** (`WSGatewayRecipientsParked`): find the cause in the gateway log
 (`replay-outbox write parked …` has eventId, reason, offset — never payloads). `reason=rejected` → inspect the
@@ -192,6 +196,10 @@ A gateway restart during the outage re-reads from the committed offset (duplicat
 
 **messaging dead letters** (`ConsumerDeadLettersPending`): `docker exec <messaging-svc> /app/redrive-dead-letters`
 (dry run), fix the cause, then with `-apply`. Only the task projector parks; `-limit` is oldest-first.
+
+**Task events stuck because assignees have no email** (the case behind the first `ConsumerDeadLettersPending`; carried from the former `WEBSOCKET_PHASE1_REMEDIATION.md` §6.3, *as of 2026-10-23: 21 of 52 projected users had none — re-count before relying on that*). On first boot the new messaging-svc retries each stuck event ≈ 90 s and **parks** it, then moves on; the inbox rows already exist. Repair the cause, then replay: (1) per org, from inside the compose network (`/internal` is 404 at the edge), `curl -fsS -X POST -H "X-Internal-Token: $AUTH_INTERNAL_TOKEN" http://auth-svc:8001/internal/users/reproject/<orgId>` **[WRITE]**; (2) `docker exec task-board-prod-messaging-svc-1 /app/redrive-dead-letters` (dry run, prints coordinates only); (3) the same with `-apply` **[WRITE]**. Rows that still fail stay parked (exit status 1). If auth-svc has no address for a user, no mail-history record can be built for them: close those rows deliberately with `UPDATE consumer_dead_letters SET resolved_at = now(), resolution = 'no_address' WHERE consumer='task_…' AND …` (take the exact consumer name and predicate from the parked rows). Until `reproject` runs, each new assignment to such a user costs ≈ 90 s of delay for that partition and one dead-letter row. Migration `0040_outbox_retry_recovery.sql` (un-quarantines non-oversized dead-lettered `outbox` rows; idempotent) was **not applied in prod** when written (ledger ended at 0039; prod had 0 such rows, so a no-op) — pre-flight with `SELECT filename FROM schema_migrations ORDER BY 1 DESC LIMIT 3;`.
+
+**Legacy clients** (no `caps`) get no explicit signal on a failed Redis replay read; only updated clients benefit from `replay.failed`. `timeout` parking needs evidence that Redis serves other writes, so on a quiet deployment with a single-recipient event and a dead shard it keeps retrying (the safe direction); refused writes park regardless.
 
 **Outbox rows rejected by the broker** (`OutboxRowsRejectedByBroker`): create the missing topic / fix the policy;
 deferred rows retry with backoff and no longer block other rows.

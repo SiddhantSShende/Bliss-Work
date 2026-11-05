@@ -76,7 +76,7 @@
     "downloadHeading": "Download {{brand}}",
     "requirement": {
       "windows": "Windows 10 & 11 · 64-bit",
-      "mac": "macOS 11 Big Sur or later",
+      "mac": "macOS 12 Monterey or later",
       "linux": "AppImage (universal) or .deb"
     }
   },

@@ -70,7 +70,7 @@ async def _role_id(conn, name: str) -> int:
     return int(row.id)
 
 
-async def _seed_pending_invite(conn, org_id: str, email: str, role: str, token: str) -> None:
+async def _seed_pending_invite(conn, org_id: str, email: str, role: str, token: str, invited_by: str | None = None) -> None:
     role_id = await _role_id(conn, role)
     expires_at = datetime.now(timezone.utc) + timedelta(days=1)
     token_hash = service.sha256_bytes(token)
@@ -98,9 +98,27 @@ async def _seed_pending_invite(conn, org_id: str, email: str, role: str, token: 
             "email": email,
             "rid": role_id,
             "hash": service.sha256_bytes(token),
-            "by": str(uuid.uuid4()),
+            "by": invited_by or str(uuid.uuid4()),
         },
     )
+
+
+async def _seed_owner(conn, org_id: str, *, make_owner: bool = True) -> str:
+    """An active, MFA-verified org_admin who is the org's Owner: the only kind of issuer an
+    administrator invitation is honoured for (F-11)."""
+    uid = str(uuid.uuid4())
+    await conn.execute(text("SELECT set_config('app.org_id', :o, true)"), {"o": org_id})
+    await conn.execute(
+        text("INSERT INTO users (id, org_id, username, password_hash, mfa_enrolled, mfa_totp_secret_enc) VALUES (:i, :o, :u, 'x', true, '\\x01')"),
+        {"i": uid, "o": org_id, "u": f"owner-{uid[:8]}"},
+    )
+    await conn.execute(
+        text("INSERT INTO user_roles (user_id, role_id, org_id) SELECT :i, id, :o FROM roles WHERE name = 'org_admin'"),
+        {"i": uid, "o": org_id},
+    )
+    if make_owner:
+        await conn.execute(text("UPDATE orgs SET owner_user_id = :i WHERE id = :o"), {"i": uid, "o": org_id})
+    return uid
 
 
 class _FakeRequest:
@@ -140,7 +158,8 @@ async def test_accepting_an_invite_for_a_removed_member_reactivates_instead_of_5
     )
 
     token = service.new_refresh_secret()
-    await _seed_pending_invite(sa_conn, org_id, email, "org_admin", token)
+    owner = await _seed_owner(sa_conn, org_id)
+    await _seed_pending_invite(sa_conn, org_id, email, "org_admin", token, invited_by=owner)
     await sa_conn.commit()
 
     body = AcceptInviteRequest(
@@ -279,3 +298,43 @@ async def test_create_invite_rejects_a_demoted_admins_stale_jwt_claim(sa_engine)
     with pytest.raises(HTTPException) as exc_info:
         await invites_routes.create_invite(_FakeRequest(), body, principal)
     assert exc_info.value.status_code == 403
+
+
+# ── F-11 at accept time: an admin invitation needs a CURRENT Owner behind it ─────
+async def _accept(sa_conn, token: str):
+    body = AcceptInviteRequest(token=token, password="Correct-Horse-9-Battery!", username="newbie", displayName="New Bie")
+    return await accept_invite_tx(sa_conn, body, _FakeRequest())
+
+
+async def test_an_admin_invite_from_someone_who_is_not_the_owner_is_refused(sa_conn):
+    org_id = await _seed_org(sa_conn, uuid.uuid4().hex[:8])
+    await _seed_owner(sa_conn, org_id)
+    token = service.new_refresh_secret()
+    await _seed_pending_invite(sa_conn, org_id, f"x-{uuid.uuid4().hex[:6]}@example.com", "org_admin", token)  # issuer: a stranger
+    await sa_conn.commit()
+    with pytest.raises(HTTPException) as e:
+        await _accept(sa_conn, token)
+    assert e.value.status_code == 400
+
+
+async def test_an_admin_invite_dies_when_its_issuer_stops_being_owner(sa_conn):
+    org_id = await _seed_org(sa_conn, uuid.uuid4().hex[:8])
+    issuer = await _seed_owner(sa_conn, org_id)
+    successor = await _seed_owner(sa_conn, org_id, make_owner=False)
+    token = service.new_refresh_secret()
+    await _seed_pending_invite(sa_conn, org_id, f"y-{uuid.uuid4().hex[:6]}@example.com", "org_admin", token, invited_by=issuer)
+    await sa_conn.execute(text("SELECT set_config('app.org_id', :o, true)"), {"o": org_id})
+    await sa_conn.execute(text("UPDATE orgs SET owner_user_id = :s WHERE id = :o"), {"s": successor, "o": org_id})  # ownership moved on
+    await sa_conn.commit()
+    with pytest.raises(HTTPException) as e:
+        await _accept(sa_conn, token)
+    assert e.value.status_code == 400
+
+
+async def test_a_member_invite_is_unaffected_by_who_issued_it(sa_conn):
+    org_id = await _seed_org(sa_conn, uuid.uuid4().hex[:8])
+    token = service.new_refresh_secret()
+    await _seed_pending_invite(sa_conn, org_id, f"z-{uuid.uuid4().hex[:6]}@example.com", "member", token)
+    await sa_conn.commit()
+    session, _r, _u = await _accept(sa_conn, token)
+    assert session.user.orgId == org_id

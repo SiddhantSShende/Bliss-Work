@@ -1,9 +1,7 @@
 # macOS App Packaging From Linux (Unsigned, Dev/Smoke-Test Only)
 
-This documents the **implemented** feature, following up on the read-only
-analysis in `MACOS_LINUX_CROSS_BUILD_FEASIBILITY.md` and the proof-of-concept
-build in `MACOS_LINUX_DMG_EXPERIMENT.md`. Those two documents are left
-unmodified; this one is the user-facing "how to run it" reference.
+This documents the **implemented** feature, following up on a read-only feasibility study (retired; its still-valid constraints are in §9) and the
+proof-of-concept build recorded in §9.1 below. This is the user-facing "how to run it" reference.
 
 ## 1. What this is
 
@@ -28,7 +26,7 @@ at all.
   `MAC_NOTARIZE_REQUIRED` set (this script never sets it), it logs
   `[notarize] Apple credentials not set — skipping notarization` and exits
   0, exactly as it already does for any other local/dev build.
-- **Not a DMG.** DMG creation is not attempted. `MACOS_LINUX_DMG_EXPERIMENT.md`
+- **Not a DMG.** DMG creation is not attempted. The experiment in §9.1
   proved it fails for two independent, unfixable-on-Linux reasons:
   1. electron-builder's default DMG path (no custom
      `background`/`backgroundColor` configured) calls the macOS-only `sips`
@@ -183,7 +181,7 @@ modified.
 ## 8. Production distribution — unchanged, still real-Mac/CI only
 
 Nothing here changes how BlissWork actually ships to macOS users. Per
-`MACOS_LINUX_CROSS_BUILD_FEASIBILITY.md` and `MACOS_LINUX_DMG_EXPERIMENT.md`,
+§9 and §9.1,
 and confirmed again here: a production macOS release still requires
 building, signing, notarizing, and DMG-packaging on real macOS hardware or
 macOS CI runners (as `.github/workflows/release.yml`'s existing macOS
@@ -192,3 +190,30 @@ fail-closed gate enforcing that signing/notarization actually happened). This
 feature does not add, replace, or bypass any part of that pipeline — it adds
 a Linux-only side channel for building/inspecting unsigned `.app`/`.zip`
 output for development and smoke-testing purposes, nothing more.
+
+## 9. Platform constraints (merged from the retired `MACOS_LINUX_CROSS_BUILD_FEASIBILITY.md`)
+
+That study (2026-11-04, static analysis of electron-builder / dmg-builder / `@electron/notarize` **26.18.0**, no build run) concluded "partially possible on Linux". The experiment then confirmed `.app`/`.zip` and **refuted its optimistic reading of DMG** (§9.1: `sips` is absent on Linux, and the downloaded `dmgbuild-bundle` is a macOS Mach-O). What remains true and still matters:
+
+| Capability on a Linux host | Verdict | Why |
+|---|---|---|
+| Unsigned `.app` + `.zip`, x64 and arm64 | **Works** (experiment) | Electron darwin binaries are downloaded by architecture, independent of the host OS — the same mechanism the existing Windows cross-build uses |
+| `.dmg` | **Does not work** (experiment) | `sips` missing; vendor DMG tool is macOS-only |
+| Developer ID code signing | **Blocked** | electron-builder's `macCodeSign.js` returns early when `process.platform !== "darwin"` ("skipped macOS application code signing"), and signing shells out to `/usr/bin/security` and `/usr/bin/codesign`, which exist only on macOS |
+| Notarization and stapling | **Blocked** | `@electron/notarize` drives `xcrun notarytool` / `xcrun stapler` (Xcode CLT, macOS only; Apple's licence limits them to Apple hardware). Third-party `rcodesign` could call Apple's APIs from Linux but is not in this dependency tree and is not what `notarize.cjs` invokes |
+| Native dependency `koffi` | **Not an obstacle** | It has no package-level `os`/`cpu` gate and ships darwin prebuilds in the asar, but is only `import()`ed in Windows-only code paths; nothing is compiled at install |
+| Universal (fat) binary | **Unverified** | not configured; `@electron/universal` merges in JS so it is not inherently Mac-only, but there is no evidence from this repo |
+| Any signed, notarized, Gatekeeper-clean release | **Requires macOS** | every production release |
+
+`build/notarize.cjs`'s `MAC_NOTARIZE_REQUIRED` gate is a credential-presence gate, orthogonal to the host: it makes a real release hard-fail rather than silently ship unsigned; it cannot make signing work on Linux. Re-verify these against the installed tool versions after any electron-builder upgrade: the platform gates are upstream code and can change.
+A packaging detail that bit in practice: flipping Electron fuses (`build/fuses.cjs`, `afterPack`) rewrites a page of the Electron Framework and invalidates its ad-hoc signature; Apple silicon refuses to launch such a binary, so a **Linux cross-built arm64 zip is not launchable** (x64 has no signature to break). `fuses.cjs` re-seals with `codesign` only on a darwin host.
+
+### 9.1 DMG-on-Linux experiment record (2026-11-04; the former `MACOS_LINUX_DMG_EXPERIMENT.md`, recover with `git show 8e2fe50a:Bliss-Work/docs/macos/MACOS_LINUX_DMG_EXPERIMENT.md`)
+
+Method: a scratch copy of the repository (about 1.1–1.2 GB, outside the repo, deleted afterwards; no `npm install` was run) built with `electron-builder --mac` inside the pinned `electronuserland/builder:wine` container, with zero source changes, no Apple credentials, and `notarize.cjs` taking its existing graceful-skip path. The static study that preceded it had hypothesised, from reading `dmg-builder@26.18.0` alone, that the macOS requirement for DMG creation had been engineered away. **Verdict: partially confirmed.** `.app` and `.zip` for x64 and arm64 build and are structurally correct; `.dmg` is **rejected**, for two independent reasons:
+
+1. **`sips` is missing (`sips process failed ENOENT`).** The repo's `dmg: { title: "BlissWork ${version}" }` sets no `background` or `backgroundColor`, so `dmg-builder/out/dmg.js` falls back to its bundled template `background.tiff` and measures it with macOS-only `sips`. No package, bundled fallback or shim for `sips` exists in the dependency tree.
+2. **Even routed around (a `backgroundColor` override), the vendor tool is macOS-only.** The downloaded `dmgbuild-bundle` is keyed only by architecture in its release name, but its binary is a macOS Mach-O executable, not runnable on Linux.
+
+Classification: not an explicit electron-builder platform gate (unlike code signing, which logs `process.platform !== "darwin"`); not a `koffi` failure; not a repo config error (the DMG config is ordinary); not missing infrastructure on the host. Remaining limitations are those in the table above.
+

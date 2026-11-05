@@ -79,3 +79,7 @@ replace github.com/task-board/shared-kafkaauth => ../shared/kafkaauth
 replace github.com/task-board/shared-internalauth => ../shared/internalauth
 
 replace github.com/task-board/shared-jwtauth => ../shared/jwtauth
+
+require github.com/task-board/shared-authzver v0.0.0-00010101000000-000000000000 // indirect
+
+replace github.com/task-board/shared-authzver => ../shared/authzver

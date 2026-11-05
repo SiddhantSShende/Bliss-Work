@@ -6,7 +6,14 @@ modules, split by domain. Kept so every existing `from app.schemas import X`
 """
 from __future__ import annotations
 
-from .schemas_admin import AuditEntryDTO, AuditPage, MemberDTO, MemberStatus
+from .schemas_admin import (
+    AuditEntryDTO,
+    AuditPage,
+    MemberDTO,
+    MemberStatus,
+    TransferOwnershipRequest,
+    TransferOwnershipResponse,
+)
 from .schemas_core import (
     CaptchaChallengeDTO,
     ChangePasswordRequest,
@@ -73,6 +80,8 @@ __all__ = [
     "MemberDTO",
     "MemberStatus",
     "MessageResponse",
+    "TransferOwnershipRequest",
+    "TransferOwnershipResponse",
     "MfaChallengeRequest",
     "MfaPendingDTO",
     "MfaStepUpRequest",

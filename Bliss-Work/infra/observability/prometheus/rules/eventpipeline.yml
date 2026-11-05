@@ -100,8 +100,11 @@ groups:
       # above because the rows are still publishable — the fix is the broker,
       # not the payload.
       - alert: OutboxNotDraining
+        # messaging-svc's request counter is http_requests_total{job="messaging-svc"}
+        # (labels method/path/status). This used to read messaging_http_requests_total,
+        # which no service exports, so the alert could never fire.
         expr: rate(messaging_outbox_published_total[10m]) == 0
-          and on() rate(messaging_http_requests_total{method="POST"}[10m]) > 0
+          and on() sum(rate(http_requests_total{job="messaging-svc",method="POST"}[10m])) > 0
         for: 15m
         labels:
           severity: critical
@@ -244,7 +247,7 @@ groups:
 
       # Parked events are NOT applied. This is the standing count, read from the
       # database, so it survives restarts. Re-drive with /app/redrive-dead-letters
-      # once the cause is fixed (docs/WEBSOCKET_PHASE1_REMEDIATION.md).
+      # once the cause is fixed (docs/WEBSOCKET_DEPLOYMENT_RUNBOOK.md §10).
       - alert: ConsumerDeadLettersPending
         expr: messaging_consumer_dead_letters > 0
         for: 1h

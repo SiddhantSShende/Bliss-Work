@@ -1,6 +1,29 @@
 const GUARD_KEY = "tb:chunk-reload";
 const LOOP_GUARD_MS = 10_000;
 
+/** Loads nobody is waiting on (route prefetch) currently in flight. */
+let backgroundLoads = 0;
+
+/**
+ * Run a load that no user is waiting for — route prefetch — without it being
+ * able to reload the app.
+ *
+ * `vite:preloadError` fires for ANY failed `import()`, and cannot say which one.
+ * A reload is the right answer when a visible navigation hit a stale chunk and
+ * the wrong one when a speculative warm-up did: the user would lose the page for
+ * a module they never asked for. While one of these is in flight the listener
+ * below stands down and leaves the error to reach the caller, who swallows it.
+ * The cost is that a FOREGROUND failure overlapping a prefetch is not caught by
+ * the listener; `lazyRoute` also calls {@link reloadForStaleChunk} itself for
+ * that reason.
+ */
+export function runInBackground<T>(load: () => Promise<T>): Promise<T> {
+  backgroundLoads += 1;
+  return load().finally(() => {
+    backgroundLoads -= 1;
+  });
+}
+
 /**
  * Reload the page once to recover from a stale/unreachable chunk, guarded by
  * `GUARD_KEY` against a reload loop when the chunk is genuinely unreachable
@@ -15,6 +38,11 @@ const LOOP_GUARD_MS = 10_000;
  * the identical recovery. From the user's point of view a chunk that never
  * settles and a chunk that 404s are the same failure; only Vite tells the two
  * apart, and only for the second one.
+ *
+ * (Superseded for timeouts: a stalled chunk is no longer reloaded — the import
+ * is still alive and may complete, and the loop guard below is shorter than the
+ * 15 s deadline, so a deterministic stall reloaded forever. Only a chunk that
+ * actually FAILED comes through here now. See lib/lazyRoute.)
  */
 export function reloadForStaleChunk(): boolean {
   let last = 0;
@@ -56,6 +84,7 @@ export function installChunkReloadRecovery(): void {
   if (typeof window === "undefined") return;
 
   window.addEventListener("vite:preloadError", (event) => {
+    if (backgroundLoads > 0) return;
     // Only suppress the error when we're actually about to reload — the same
     // failure hitting the loop guard is left unhandled on purpose, so a
     // genuinely-unreachable chunk (offline) still surfaces as a visible

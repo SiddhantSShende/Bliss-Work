@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "Somente o proprietário da organização pode excluir este espaço de trabalho. Peça ao proprietário se ele precisar ser removido.",
+      "pendingMessage": "Há uma exclusão agendada. Somente o proprietário da organização pode cancelá-la."
+    },
     "toasts": {
       "scheduledTitle": "Exclusão do espaço de trabalho agendada",
       "scheduledDescription": "Todas as pessoas foram desconectadas. Você pode cancelar até o prazo final.",

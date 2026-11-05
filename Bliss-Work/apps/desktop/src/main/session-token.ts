@@ -14,7 +14,8 @@ import { refreshTokenFromSetCookie } from "../shared/refresh-cookie";
  * a Lax cookie to a cross-site fetch. The cookie is stored fine — it just never
  * goes back out. The symptom is nasty because it isn't a crash: the bootstrap
  * refresh 401s with "missing refresh token", so every launch lands on /login,
- * and ~15 minutes after login (JWT_ACCESS_TTL_SECONDS=900) the access token ages
+ * and ~5 minutes after login (JWT_ACCESS_TTL_SECONDS, 300 s; 900 s before the
+ * auth hardening pass) the access token ages
  * out, refresh keeps failing, and the app half-dies — refresh.ts deliberately
  * does NOT clear the session on a failed refresh, so the UI stays put while
  * every action quietly fails. Dev never sees it: there the renderer is

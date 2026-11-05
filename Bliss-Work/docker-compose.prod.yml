@@ -108,8 +108,40 @@ name: task-board-prod
 # received that callee's secret. See the dated addendum in
 # docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 2, for why that per-service
 # isolation was traded for a single merged file.
+# ── Log rotation ─────────────────────────────────────────────────────────────
+# Docker's default json-file driver has NO size cap, and nothing here sets one
+# daemon-wide, so container logs grow until the disk fills. Measured 2026-11-04:
+# 4.6 GB of logs on a 97%-full root disk, one container alone at 1.8 GB. 10 MB x
+# 3 files bounds each container at 30 MB. Nothing reads the raw json files (no
+# promtail/filelog), so rotation loses no pipeline input; `docker logs` still
+# serves the retained window.
+#
+# A changed `logging:` block makes `compose up` recreate the container, so this
+# is applied only where a recreate already happens or is harmless:
+#   - the application services (via x-svc-defaults below) and caddy/nginx:
+#     `make prod-deploy` recreates all of them every time (IMAGE_TAG changes;
+#     nginx and caddy are --force-recreate'd), so rotation arrives with the next
+#     deploy at no extra cost;
+#   - the stateless observability containers: `prod-deploy` deliberately leaves
+#     that stack alone (see DEPLOY_CORE_SERVICES in the Makefile), so rotation
+#     reaches them only when each is recreated by hand
+#     (`compose up -d <service>`). cadvisor, which logs ~60 errors a minute,
+#     is the one worth doing first.
+# It is deliberately NOT set on postgres, redis, kafka, livekit or coturn:
+# `prod-deploy` runs `compose up -d` over them, so a changed block would
+# recreate the stateful tier as a side effect of a log setting. That is a
+# decision for a maintenance window (see the postgres cert-owner note). For
+# those, `log-opts` in the Docker daemon config (max-size/max-file) applies as
+# they are next recreated for any other reason.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-svc-defaults: &svc-defaults
   restart: unless-stopped
+  logging: *default-logging
   env_file:
     # Copy .env.prod.example → .env.prod and fill in REAL secrets before `up`.
     # required:false so tooling (e.g. `config -q`, CI lint) works before the
@@ -186,6 +218,7 @@ services:
   nginx:
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       web-builder:
         condition: service_completed_successfully
@@ -235,6 +268,7 @@ services:
     build: ./infra/caddy
     image: ${REGISTRY_PREFIX:-task-board}/caddy-waf:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "80:80"     # ACME HTTP-01 challenge + HTTP→HTTPS redirect
       - "443:443"   # HTTPS
@@ -788,7 +822,13 @@ services:
       postgres: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8001/readyz').status==200 else 1)\""]
+      # Plain-socket probe, exec form. The previous `CMD-SHELL python -c "import
+      # urllib.request ..."` spawned a shell plus a Python that imported the whole
+      # http/ssl/email stack every 10 s: measured 410 ms CPU per probe vs 191 ms
+      # for this (43 ms of both is docker-exec overhead), and across 14 replicas it
+      # was ~4x the CPU of the application processes themselves. Same contract:
+      # exit 0 only on an HTTP 200 from /readyz; refused/timeout/non-200 fail.
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8001),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 10s
       timeout: 5s
       retries: 20
@@ -845,7 +885,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8002/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8002),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 10s
       timeout: 5s
       retries: 20
@@ -958,6 +998,7 @@ services:
   # two run at once (CONVERT_CONCURRENCY=2); /tmp is a tmpfs that counts against the
   # memory limit, so memory covers 2 jobs of that size plus their files.
   doc-converter:
+    logging: *default-logging
     build:
       context: .
       dockerfile: services/doc-converter/Dockerfile
@@ -997,7 +1038,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8005/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8005),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 10s
       timeout: 5s
       retries: 20
@@ -1031,7 +1072,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8010/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8010),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 10s
       timeout: 5s
       retries: 20
@@ -1057,7 +1098,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8006/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8006),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 10s
       timeout: 5s
       retries: 20
@@ -1094,7 +1135,7 @@ services:
       kafka-init: { condition: service_completed_successfully }
       auth-svc: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8008/readyz').status==200 else 1)\""]
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8008),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
       interval: 10s
       timeout: 5s
       retries: 20
@@ -1311,6 +1352,7 @@ services:
         limits: { cpus: "1.00", memory: 512M }
 
   otel-collector:
+    logging: *default-logging
     image: otel/opentelemetry-collector-contrib:0.115.1
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
@@ -1322,6 +1364,7 @@ services:
         limits: { cpus: "0.50", memory: 256M }
 
   prometheus:
+    logging: *default-logging
     image: prom/prometheus:v3.1.0
     restart: unless-stopped
     command:
@@ -1356,6 +1399,7 @@ services:
   # actually page someone) needs somewhere to scrape a synthetic-call result
   # from at all times, not only when the observability profile is opted into.
   pushgateway:
+    logging: *default-logging
     image: prom/pushgateway:v1.9.0
     restart: unless-stopped
     # Container keeps its native port 9091 — that's what prometheus.yml's
@@ -1380,12 +1424,16 @@ services:
   #
   # All are read-only and stay on the private network — none publish a port.
   postgres-exporter:
+    logging: *default-logging
     # v0.16.0 predates PG17 (its bgwriter collector still queries
     # pg_stat_bgwriter.checkpoints_timed/checkpoints_req, which PG17 moved to
     # pg_stat_checkpointer) and logs "column ... does not exist" on every
     # scrape against this Postgres 17 instance. v0.17.1+ added PG17-aware
     # collectors that query pg_stat_checkpointer when the server is >=17.
-    image: prometheuscommunity/postgres-exporter:v0.17.1
+    # Pinned by digest (verified 2026-11-05 against the image pulled on the prod
+    # host; its /metrics reports pg_scrape_collector_success{collector=
+    # "stat_bgwriter"}=1 on PG 17.10, which v0.16.0 does not).
+    image: prometheuscommunity/postgres-exporter:v0.17.1@sha256:38606faa38c54787525fb0ff2fd6b41b4cfb75d455c1df294927c5f611699b17
     restart: unless-stopped
     environment:
       # Superuser DSN: pg_stat_activity must be visible across ALL seven
@@ -1400,6 +1448,7 @@ services:
         limits: { cpus: "0.25", memory: 128M }
 
   redis-exporter:
+    logging: *default-logging
     image: oliver006/redis_exporter:v1.67.0
     restart: unless-stopped
     environment:
@@ -1413,6 +1462,7 @@ services:
         limits: { cpus: "0.25", memory: 128M }
 
   kafka-exporter:
+    logging: *default-logging
     image: danielqsj/kafka-exporter:v1.8.0
     restart: unless-stopped
     command: ["--kafka.server=kafka:9092"]
@@ -1424,6 +1474,7 @@ services:
         limits: { cpus: "0.25", memory: 128M }
 
   cadvisor:
+    logging: *default-logging
     # v0.49.1 cannot see any container on this host: Docker 29.8.0 defaults to
     # the containerd snapshotter, which stores images/layers outside the
     # classic graphdriver layerdb path v0.49.1's Docker factory expects
@@ -1443,7 +1494,7 @@ services:
     # registry API (OCI image index, both amd64 and arm64 manifests) in
     # Phase 5.9 — not copied from a third party. NOT upgraded on the running
     # container; this is a repository-side change only (see
-    # docs/PERFORMANCE_PHASE_5_9_REPORT.md).
+    # docs/PERFORMANCE_REMEDIATION_STATUS.md, Appendix A, "Gate D (cAdvisor)").
     image: ghcr.io/google/cadvisor:v0.60.5@sha256:763aecf1c32c2be8a1a75f9abfc2fc461005c9dbbaa39cb356b354aac1296dbe
     restart: unless-stopped
     # Keep the source and destination identical so cAdvisor can correlate
@@ -1464,6 +1515,7 @@ services:
         limits: { cpus: "0.50", memory: 256M }
 
   alertmanager:
+    logging: *default-logging
     image: prom/alertmanager:v0.27.0
     restart: unless-stopped
     command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
@@ -1490,6 +1542,7 @@ services:
         limits: { cpus: "0.25", memory: 128M }
 
   tempo:
+    logging: *default-logging
     image: grafana/tempo:2.6.1
     restart: unless-stopped
     command: ["-config.file=/etc/tempo/tempo.yaml"]
@@ -1502,6 +1555,7 @@ services:
         limits: { cpus: "0.50", memory: 512M }
 
   loki:
+    logging: *default-logging
     image: grafana/loki:3.3.2
     restart: unless-stopped
     command: ["-config.file=/etc/loki/local-config.yaml"]
@@ -1513,6 +1567,7 @@ services:
         limits: { cpus: "0.50", memory: 512M }
 
   grafana:
+    logging: *default-logging
     image: grafana/grafana:11.4.0
     restart: unless-stopped
     depends_on: [prometheus, loki, tempo]

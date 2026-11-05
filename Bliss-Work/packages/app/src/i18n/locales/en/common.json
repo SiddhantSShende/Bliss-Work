@@ -92,5 +92,18 @@
     "last7": "Last 7 days",
     "last30": "Last 30 days",
     "last90": "Last 90 days"
+  },
+  "connection": {
+    "unreachable": "Can't reach the server. Retrying…",
+    "retryNow": "Retry now",
+    "slow": "The server is slow to respond.",
+    "stillConnecting": "Still connecting to the server…",
+    "stillConnectingHint": "This can take up to 30 seconds.",
+    "offlineTitle": "You appear to be offline",
+    "offlineHint": "Nothing has been sent. Reconnect, then try again.",
+    "unconfirmedTitle": "We couldn't confirm your session",
+    "unconfirmedHint": "We didn't get a usable answer from the server. To keep your account safe we won't retry this automatically — sign in again to continue.",
+    "signInAgain": "Sign in again",
+    "tryAgain": "Try again"
   }
 }

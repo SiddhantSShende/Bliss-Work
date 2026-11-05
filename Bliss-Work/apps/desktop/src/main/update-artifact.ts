@@ -43,3 +43,40 @@ export function pickDownloadedFile<T extends { url: string }>(
   const universal = candidates.filter((f) => archOf(f.url) === null);
   return universal.length === 1 ? universal[0]! : null;
 }
+
+/** What the running process reports about the machine it is on. */
+export interface UpdateTarget {
+  platform: NodeJS.Platform;
+  /** `process.arch` — the architecture of this PROCESS, not necessarily of the Mac. */
+  arch: string;
+  /** `app.runningUnderARM64Translation`: an x64 process on an Apple Silicon Mac (Rosetta). */
+  underArm64Translation: boolean;
+}
+
+/**
+ * `pickDownloadedFile` for the machine we are really on.
+ *
+ * Under Rosetta `process.arch` is "x64" even though the Mac is arm64, and
+ * electron-updater's MacUpdater downloads the arm64 zip there whenever the
+ * manifest has one (it asks `sysctl proc_translated` / `uname`, see
+ * MacUpdater.filterFilesForArch). Picking by `process.arch` alone would compare
+ * the integrity hash of the x64 zip while the arm64 zip is what installs — and
+ * is also what migrates a Rosetta user to a native build.
+ *
+ * macOS only: on Windows the same flag means x64-on-ARM64, but electron-updater
+ * keeps installing the x64 build there, so the pick must stay on `process.arch`.
+ */
+export function pickDownloadedFileFor<T extends { url: string }>(
+  files: readonly T[],
+  target: UpdateTarget,
+): T | null {
+  if (target.platform === "darwin" && target.arch === "x64" && target.underArm64Translation) {
+    const hasArm64 = files.some(
+      (f) => archOf(f.url) === "arm64" && f.url.toLowerCase().split(/[?#]/)[0]!.endsWith(EXTENSION.darwin!),
+    );
+    // An arm64 zip exists, so that is what electron-updater installs: use it, or
+    // (if the manifest is ambiguous about it) fail closed — never fall back to x64.
+    if (hasArm64) return pickDownloadedFile(files, target.platform, "arm64");
+  }
+  return pickDownloadedFile(files, target.platform, target.arch);
+}

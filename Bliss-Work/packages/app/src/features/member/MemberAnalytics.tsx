@@ -29,6 +29,7 @@ import {
   TopAppsBody,
 } from "./MemberAnalyticsParts";
 import { percentChange, previousRange, weekdayAverages } from "./memberAnalyticsData";
+import { MeasurementBasisCard } from "./MeasurementBasis";
 
 /** Analytics for one member. `userId` may be "me" — the server resolves it.
  *  `onViewAllActivity` lets the host switch to its Activity tab. */
@@ -145,6 +146,8 @@ export function MemberAnalytics({
           sparkline={<MiniSparkline values={activeDaySeries} color="var(--color-chart-context)" title={t("members:analytics.summary.lastActive")} />}
         />
       </div>
+
+      <MeasurementBasisCard data={data} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
         <SectionCard

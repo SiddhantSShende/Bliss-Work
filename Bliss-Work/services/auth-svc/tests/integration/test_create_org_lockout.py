@@ -186,3 +186,39 @@ async def test_duplicate_slug_insert_race_returns_conflict(real_engine, monkeypa
         )
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "organization name is unavailable; try another name"
+
+
+async def test_creating_an_org_names_its_founder_as_owner(real_engine, tmp_path, monkeypatch):
+    """Org creation must keep working AND leave the new org with an Owner: the
+    founder, who is an org_admin (orgs_owner_guard's eligibility rule)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from app.security import keys
+
+    # Org creation ends in a real session build (JWT mint): throwaway key.
+    key_path = tmp_path / "ed25519_private.pem"
+    key_path.write_bytes(
+        Ed25519PrivateKey.generate().private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    )
+    monkeypatch.setattr(settings, "jwt_private_key_path", str(key_path))
+    keys._load_private_key.cache_clear()
+    keys._private_pem.cache_clear()
+    email = f"founder-{uuid.uuid4().hex[:8]}@example.com"
+    session = await auth_routes.create_org(
+        await _fresh_captcha_body(email, "Correct-Horse-9-Battery!"), Response()
+    )
+    founder_id, org_id = session.user.id, session.user.orgId
+    async with real_engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        row = (
+            await conn.execute(
+                text("SELECT owner_user_id, created_by FROM orgs WHERE id = :o"), {"o": org_id}
+            )
+        ).one()
+    assert str(row.owner_user_id) == founder_id == str(row.created_by)
+    assert "org_admin" in session.user.roles

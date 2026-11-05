@@ -30,7 +30,7 @@ claim.
 | Per-org isolation (DB backstop) | Postgres **RLS ENABLE + FORCE** on every org-bearing table; fail-closed on unset GUC | `services/auth-svc/migrations/0003_rls.sql`, `services/task-svc/migrations/003_rls.sql`, `services/messaging-svc/migrations/0007_rls.sql` |
 | Least-privilege DB roles | One login role per database, `CONNECT` revoked from `PUBLIC`, superuser for init only | `infra/postgres/init/02-create-roles.sh`; [`OPERATIONS.md`](./OPERATIONS.md) §3 |
 | IDOR / cross-org regression test | Two real orgs; user-lookup, directory, tasks, inbox asserted isolated — one entry in a broader CI coverage table, not the sole authz proof | `scripts/security-authz.ts`; CI test jobs; full property → test mapping in `docs/AUTH_AUTHZ_REMEDIATION_PLAN.md`'s Phase 0 |
-| Multi-factor authentication | TOTP + WebAuthn, opt-in per member; org-admin-mandatory policy with a grace-period rollout before login blocks an unenrolled admin | `services/auth-svc/app/routes/mfa_totp.py`, `mfa_webauthn.py`, `mfa_challenge.py`; `mfa_service.mfa_gate` |
+| Multi-factor authentication | TOTP + single-use backup codes, opt-in per member (WebAuthn/passkeys were built and removed — migration `0020_remove_webauthn.sql`); org-admin-mandatory policy with a grace-period rollout before login blocks an unenrolled admin | `services/auth-svc/app/routes/mfa_totp.py`, `mfa_challenge.py`; `mfa_service.mfa_gate` |
 
 ## 2. Encryption — at rest & in transit (SOC 2 CC6.7 / ISO A.8.24, A.5.33)
 
@@ -67,7 +67,7 @@ claim.
 | CI gate: lint | ruff (Py), golangci-lint (Go), eslint + tsc (JS/TS) | `.github/workflows/ci.yml` (Lint jobs) |
 | CI gate: tests | pytest, `go test -race`, vitest across workspaces | `.github/workflows/ci.yml` (Test jobs) |
 | CI gate: build | web + desktop build | `.github/workflows/ci.yml` (Build job) |
-| Image build provenance | container images built in CI | `.github/workflows/build-images.yml` |
+| Image build provenance | **Not provided by CI.** No image-build workflow exists (`build-images.yml` was a stale, never-run copy that was deleted — see `DEPLOY.md`). `ci.yml` builds 9 service images (`security-trivy-image`, `load: true`, never pushed or stored) only to scan them with Trivy, plus the doc-converter image for its own tests; telemetry-svc, sticky-svc, sticky-relay, delivery-svc and graph-gw are not built in CI at all. Production images are built on the deploy host by `make prod-deploy` (invoked over SSH by `deploy-prod.yml`) or by the `Jenkinsfile` when `REGISTRY` is set, and tagged with the git commit; no image signing or attestation was found | `Makefile` (`prod-build`, `prod-deploy`), `Bliss-Work/Jenkinsfile`, `.github/workflows/deploy-prod.yml` |
 | Idempotent, reviewable migrations | RLS/migrations guarded by existence checks, safe to re-run | `services/*/migrations/*.sql` |
 
 ## 5. Vulnerability & supply-chain management (SOC 2 CC7.1 / ISO A.8.8, A.8.28)
@@ -115,7 +115,7 @@ claim.
 | Subject access / export | records retrievable by `user_id`/`org_id`; server decrypts on read | [`SECURITY.md`](./SECURITY.md) §4; `crypto.py::decrypt` |
 | Right-to-erasure (crypto-shred) | delete the org's `org_keys` row → all `*_enc` columns unreadable in O(1) | [`SECURITY.md`](./SECURITY.md) §4; `org_keys` + `crypto.py` (no DEK ⇒ `CryptoError`) |
 | Org erasure is self-service, delayed and reversible | admin-initiated with typed slug confirmation, a configurable grace period and a cancel path; the purge is a scheduled job ordered after the nightly backup, never an HTTP request | `services/auth-svc/app/routes/org_lifecycle.py`, `app/jobs/purge_orgs.py`, `infra/systemd/blisswork-org-purge.timer` |
-| Org erasure reaches every store | crypto-shred first (immediate, consumer-independent), then `org.deleted` fans out to task/messaging/notification/telemetry/integrations; messaging also removes attachment BYTES, which are not application-encrypted | `internal/kafka/consumer.go::purgeOrg`, `internal/blob/blob.go::RemoveOrg`, each service's `org_purge` module |
+| Org erasure reaches every store | crypto-shred first (immediate, consumer-independent), then `org.deleted` fans out to task/messaging/notification/telemetry/integrations; messaging also removes attachment BYTES, which are not application-encrypted | `internal/kafka/consumer.go::purgeOrg`, `internal/blob/s3.go::RemoveOrg`, each service's `org_purge` module |
 | Erasure survives its own audit trail | `audit_log` is inside the org's RLS scope and is destroyed with it, so a tombstone outside that boundary records the deletion | `deleted_orgs` table (`migrations/0009_org_deletion.sql`, never purged) + the `org.*` Kafka events |
 | Per-user erasure | null/overwrite that user's `*_enc` columns | [`SECURITY.md`](./SECURITY.md) §4 |
 | Retention | policy-driven; expired data crypto-shredded rather than bulk-deleted | [`SECURITY.md`](./SECURITY.md) §4 |

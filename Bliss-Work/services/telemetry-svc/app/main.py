@@ -13,6 +13,8 @@ from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import text
 
 from .audit_forward import close_client as close_audit_client
+from .meeting_sync import close_client as close_meeting_client
+from .task_check import close_client as close_task_client
 from .config import settings
 from .consumer import consumer
 from crypto import init_cryptor
@@ -24,6 +26,7 @@ from .middleware import BodySizeLimitMiddleware, PrincipalMiddleware, RequestIDM
 from .rate_limit import limiter, rate_limit_handler
 from .routes.analytics import router as analytics_router
 from .routes.ingest import router as ingest_router
+from .routes.intervals import router as intervals_router
 from .routes.timeline import router as timeline_router
 from .sweeper import sweeper
 from .tracing import setup_tracing
@@ -54,6 +57,8 @@ async def lifespan(app: FastAPI):
         await sweeper.stop()
         await consumer.stop()
         await close_audit_client()
+        await close_meeting_client()
+        await close_task_client()
         await dispose_engine()
         shutdown_tracing(log=log)  # flush any buffered spans (no-op when disabled)
         log.info("telemetry_svc_stopped")
@@ -131,5 +136,6 @@ async def readyz() -> JSONResponse:
 
 
 app.include_router(ingest_router)
+app.include_router(intervals_router)
 app.include_router(timeline_router)
 app.include_router(analytics_router)

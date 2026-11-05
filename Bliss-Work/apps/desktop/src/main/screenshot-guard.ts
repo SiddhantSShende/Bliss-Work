@@ -15,8 +15,12 @@ import { getProtectionEnabled } from "./screenshot-protection-prefs";
  * What IS enforceable:
  *
  *   • `setContentProtection(true)` asks the OS to exclude the window from
- *     capture. Windows honours it (WDA_EXCLUDEFROMCAPTURE) and macOS honours it
- *     (NSWindowSharingNone): the captured region comes out black. On Linux/X11
+ *     capture. Windows honours it (WDA_EXCLUDEFROMCAPTURE): the captured region
+ *     comes out black. macOS sets NSWindowSharingNone, which only the older
+ *     capture paths respect — Electron documents that, by an intentional macOS
+ *     change, newer apps using ScreenCaptureKit (the system screenshot tool and
+ *     modern screen recorders among them) capture the window regardless. So on
+ *     macOS this is best-effort deterrence, not enforcement. On Linux/X11
  *     it is a documented NO-OP, and Linux is what the AppImage and .deb builds
  *     run on — so on the platform this repo builds natively, this is deterrence
  *     and detection only. The user can turn this off in Settings (default: on)

@@ -91,7 +91,7 @@ endef
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
-	desktop-release-macos desktop-release-macos-smoketest \
+	desktop-release-macos desktop-release-macos-smoketest desktop-publish-macos-testing \
 	desktop-release-local desktop-build-local desktop-check desktop-verify-published \
 	exec clean prune
 
@@ -183,12 +183,17 @@ help:
 	@echo "                          BACKUP_RETENTION=n (default 3) sets backups kept;"
 	@echo "                          DESKTOP_VERSION=x.y.z overrides the auto patch bump;"
 	@echo "  make desktop-release-macos - build UNSIGNED macOS .app + .zip (x64+arm64) from"
-	@echo "                          this Linux host, same pinned build image. Dev/smoke-test"
-	@echo "                          only, never production (no DMG, no signing, no"
-	@echo "                          notarization). Output: release-macos-linux-build/."
-	@echo "                          See docs/macos/MACOS_LINUX_APP_PACKAGING.md."
-	@echo "  make desktop-release-macos-smoketest - same as above, smoke-test-labeled artifacts"
-	@echo "                          DEST/BACKUP override the publish dirs."
+	@echo "                          this Linux host, same pinned build image, THEN validate"
+	@echo "                          and publish both testing zips live and verify them over"
+	@echo "                          HTTPS. Dev/smoke-test only, never production (no DMG, no"
+	@echo "                          signing, no notarization). Build output:"
+	@echo "                          release-macos-linux-build/. See"
+	@echo "                          docs/macos/MACOS_LINUX_APP_PACKAGING.md."
+	@echo "  make desktop-release-macos-smoketest - build only (no publish), smoke-test-labeled"
+	@echo "                          artifacts."
+	@echo "  make desktop-publish-macos-testing - (re-)publish an already-built"
+	@echo "                          release-macos-linux-build/ output without rebuilding."
+	@echo "                          DEST/BUILD_DIR/DOMAINS override the publish/verify dirs."
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make exec service=X [env=prod]   - shell inside a running container"
@@ -1085,13 +1090,42 @@ desktop-verify-published:
 # Windows+Linux only, byte-for-byte unchanged. Output goes to
 # release-macos-linux-build/ at the repo root, never apps/desktop/release.
 # See docs/macos/MACOS_LINUX_APP_PACKAGING.md.
+#
+# Builds AND publishes in one command: (1) build both archs via the existing
+# build script unchanged, (2) validate + atomically publish both zips to the
+# live /downloads directory under their fixed testing filenames (both-or-
+# neither — see scripts/publish-macos-testing-builds.sh), (3) verify both
+# public domains actually serve the new bytes. Any stage failing stops the
+# ones after it and exits non-zero; nothing partial is ever published.
 desktop-release-macos:
 	@set -Eeuo pipefail
 	if ! $(SUDO) docker image inspect electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64 >/dev/null 2>&1; then \
 		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2; \
 		exit 1; \
 	fi
+	echo "[1/3] Building macOS arm64 + x64 (unsigned, from Linux)..."
 	bash scripts/desktop-build-macos-linux.sh release
+	echo "[1/3] SUCCESS"
+	echo
+	echo "[2/3] Validating and publishing unsigned testing builds..."
+	bash scripts/publish-macos-testing-builds.sh
+	echo "[2/3] SUCCESS"
+	echo
+	echo "[3/3] Verifying public downloads..."
+	bash scripts/verify-macos-testing-publish.sh
+	echo "[3/3] SUCCESS"
+	echo
+	echo "Both macOS testing builds successfully built and published."
+
+# Publish-only: (re-)validate and publish an already-built
+# release-macos-linux-build/ output without rebuilding. Not part of the
+# normal desktop-release-macos flow — for retrying a publish after a
+# transient failure (e.g. the live-verification stage) without paying for
+# another full container build.
+desktop-publish-macos-testing:
+	@set -Eeuo pipefail
+	bash scripts/publish-macos-testing-builds.sh
+	bash scripts/verify-macos-testing-publish.sh
 
 # Same as desktop-release-macos but labels output artifacts as smoke-test
 # builds (filename suffix only) — same unsigned, non-production process.

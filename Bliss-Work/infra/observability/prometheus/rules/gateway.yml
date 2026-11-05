@@ -354,7 +354,8 @@ groups:
             affected. A redrive restores the replay copy for recipients whose cursor is
             older than the event; recipients who reconnected meanwhile and moved on get
             their state from the reconnect REST resync instead. See
-            docs/WEBSOCKET_PHASE4_REMEDIATION.md.
+            docs/architecture/WEBSOCKET_ARCHITECTURE.md §1.7 and
+            docs/WEBSOCKET_DEPLOYMENT_RUNBOOK.md §10.
 
       # The escape hatch itself. While this fires, an unwritable recipient is
       # holding the consumer's commit point again.

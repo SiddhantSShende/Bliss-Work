@@ -33,6 +33,12 @@ const (
 	TypeNotificationCreated   = "notification.created"
 	TypeNotificationRead      = "notification.read"
 	TypeOrgDeleted            = "org.deleted"
+	// The Owner is told about their organization's scheduled deletion (auth-svc
+	// app/org_delete_notices.py). Read-only here: these events never change
+	// ownership or the deletion itself.
+	TypeOrgDeleteRequested = "org.delete_requested"
+	TypeOrgDeleteCancelled = "org.delete_cancelled"
+	TypeOrgDeleteExpiring  = "org.delete_expiring"
 	TypeChannelMemberJoined   = "channel.member.joined"
 	TypeChannelRenamed        = "channel.renamed"
 	TypeMessageCreated        = "message.created"
@@ -86,6 +92,11 @@ const (
 	// below its configured threshold. Admin-only: there is no "affected
 	// member" for an org-wide balance.
 	KindMembershipLowBalance = "MEMBERSHIP_LOW_BALANCE"
+
+	// Organization deletion notices, addressed to the Owner.
+	KindOrgDeleteRequested = "ORG_DELETE_REQUESTED"
+	KindOrgDeleteCancelled = "ORG_DELETE_CANCELLED"
+	KindOrgDeleteExpiring  = "ORG_DELETE_EXPIRING"
 )
 
 // Billing event kind discriminants (billing-svc's outbox payload `kind`

@@ -45,6 +45,12 @@ def leaving(monkeypatch):
     async def _emit(_conn, org_id, actor_id, event_type, user_id, **_extra):
         written["event"] = (org_id, actor_id, event_type, user_id)
 
+    owner: dict = {"id": None}
+
+    async def _owner(_conn, _org_id):
+        return owner["id"]
+
+    monkeypatch.setattr(members_service, "get_owner_id", _owner)
     monkeypatch.setattr(members_service, "_lock_identity", _noop)
     monkeypatch.setattr(members_service, "_lock_org_admins", _noop)
     monkeypatch.setattr(members_service, "_apply_status", _apply_status)
@@ -67,6 +73,7 @@ def leaving(monkeypatch):
 
     # Exposed so a test can assert on what a REFUSED leave wrote (nothing).
     _call.written = written
+    _call.owner = owner
     return _call
 
 
@@ -136,3 +143,24 @@ async def test_a_refused_leave_writes_nothing(leaving):
     # Every guard runs before the first write, so a refusal is a no-op rather
     # than a half-applied removal that only the caller's rollback undoes.
     assert leaving.written == {}
+
+
+async def test_the_owner_cannot_leave_without_transferring_ownership(leaving):
+    leaving.owner["id"] = ME_IN_A
+    with pytest.raises(HTTPException) as exc:
+        await leaving(
+            [_membership(ORG_A, ME_IN_A, "org_admin"), _membership(ORG_B, ME_IN_B, "member")],
+            admins={ME_IN_A, COLLEAGUE},  # another admin exists: the last-admin rule is NOT what stops this
+        )
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == "OWNER_TRANSFER_REQUIRED"
+    assert "status" not in leaving.written  # nothing was written
+
+
+async def test_a_non_owner_admin_can_still_leave_when_another_admin_remains(leaving):
+    leaving.owner["id"] = COLLEAGUE
+    user_id = await leaving(
+        [_membership(ORG_A, ME_IN_A, "org_admin"), _membership(ORG_B, ME_IN_B, "member")],
+        admins={ME_IN_A, COLLEAGUE},
+    )
+    assert user_id == ME_IN_A

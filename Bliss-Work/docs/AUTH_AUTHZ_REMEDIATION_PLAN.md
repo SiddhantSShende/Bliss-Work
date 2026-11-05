@@ -1,5 +1,12 @@
 # Auth/Authz Remediation Plan
 
+> **Status banner (2026-11-04 deep cleanup).** The current description of authentication, sessions, authorization and tenant isolation is
+> [`architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md). This plan is kept at its path because CI, config and
+> frontend code cite it. Verified against the tree today: Phase 2 (per-callee internal secrets), Phase 8 (300 s access TTL), Phase 11 (session list/revoke, `sid`,
+> `session.revoked`, logout by body token). **Phase 7 is partly out of date: TOTP + backup codes shipped, but WebAuthn/passkeys were built and then removed
+> (`migrations/0020_remove_webauthn.sql`) and do not exist.** Phases 0, 1, 4, 5, 6, 9, 10 were not re-verified. An explicit org Owner
+> (`0026_org_owner.sql`, `rbac_policy.py`) is uncommitted work by another session and is not described here.
+
 Status: **partially implemented.** Written 2026-08-25 as a fully "planned, not
 yet implemented" document. As of 2026-09-07, direct code inspection confirms
 **Phase 2** (per-service internal secrets), **Phase 3** (Kafka/outbox
@@ -1055,7 +1062,7 @@ now removable).
 
 ### Tests
 
-`services/auth-svc/tests/integration/test_active_sessions.py` covers
+`services/auth-svc/tests/integration/test_active_sessions.py` *(this file does not exist in the tree as of 2026-11-05; the only integration test found that calls `revoke_family_by_id` is `test_authz_version.py`, so coverage of the properties listed here is unverified)* covers
 `list_active_sessions` ordering/exclusion of revoked and expired families,
 `revoke_family_by_id` scoping and its effect on further refreshes, both
 routes' `isCurrent`/cookie behavior, and the IDOR cases directly: another

@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "只有组织所有者才能删除此工作区。如需删除，请联系所有者。",
+      "pendingMessage": "已安排删除。只有组织所有者才能取消。"
+    },
     "toasts": {
       "scheduledTitle": "工作区已安排删除",
       "scheduledDescription": "所有人都已退出登录。截止时间前你可以取消删除。",

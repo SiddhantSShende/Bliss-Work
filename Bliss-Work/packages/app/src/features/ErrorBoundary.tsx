@@ -25,6 +25,9 @@ interface Props {
   resetKey?: string;
   /** Optional reporter for telemetry (Sentry, etc.). */
   onError?: (error: Error, info: ErrorInfo) => void;
+  /** Called just before the error is cleared — by Retry or by `resetKey` changing —
+   *  and so before the children render again. */
+  onReset?: () => void;
   /** Optional custom fallback render. */
   fallback?: (args: { error: Error; reset: () => void; requestId: string }) => ReactNode;
 }
@@ -40,20 +43,41 @@ export class ErrorBoundary extends Component<Props, State> {
     return { error };
   }
 
+  /** The `resetKey` in force when the error was caught — the render that threw
+   *  may itself be the one that changed the key (a navigation whose page failed
+   *  to load), and that error must survive its own commit. Recorded in
+   *  componentDidMount/Update rather than componentDidCatch because React runs
+   *  componentDidUpdate FIRST within a commit, so by the time componentDidCatch
+   *  fired the reset check below would already have run without it. */
+  private keyAtError: string | undefined;
+
+  override componentDidMount(): void {
+    if (this.state.error) this.keyAtError = this.props.resetKey;
+  }
+
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     logger.error("[ErrorBoundary]", error);
     if (isDevelopmentBuild) logger.debug("[ErrorBoundary] component stack", info.componentStack);
     this.props.onError?.(error, info);
   }
 
-  override componentDidUpdate(prevProps: Props): void {
+  override componentDidUpdate(_prev: Props, prevState: State): void {
+    if (!this.state.error) return;
+    if (!prevState.error) {
+      this.keyAtError = this.props.resetKey; // caught in THIS commit: it belongs to this key
+      return;
+    }
     // Reset when the parent supplies a new resetKey (e.g. on route change).
-    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+    if (this.keyAtError !== this.props.resetKey) {
+      this.props.onReset?.();
       this.setState({ error: null });
     }
   }
 
-  reset = () => this.setState({ error: null });
+  reset = () => {
+    this.props.onReset?.();
+    this.setState({ error: null });
+  };
 
   override render(): ReactNode {
     const { error } = this.state;

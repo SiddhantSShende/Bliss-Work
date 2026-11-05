@@ -75,7 +75,7 @@
     "downloadHeading": "{{brand}} 다운로드",
     "requirement": {
       "windows": "Windows 10 및 11 · 64비트",
-      "mac": "macOS 11 Big Sur 이상",
+      "mac": "macOS 12 Monterey 이상",
       "linux": "AppImage(범용) 또는 .deb"
     }
   },

@@ -1,7 +1,7 @@
 package crypto
 
 // metrics.go: Phase 5.6 observability for the DEK cache — see
-// docs/PERFORMANCE_PHASE_5_4_REPORT.md / PERFORMANCE_PHASE_5_5_REPORT.md for
+// docs/PERFORMANCE_REMEDIATION_STATUS.md (Appendix A, "/auth/me" sections) for
 // why this exists (no cache hit/miss telemetry existed anywhere, which
 // blocked ruling a cache-expiry thundering herd in or out).
 //

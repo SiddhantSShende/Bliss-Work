@@ -92,5 +92,18 @@
     "last7": "Letzte 7 Tage",
     "last30": "Letzte 30 Tage",
     "last90": "Letzte 90 Tage"
+  },
+  "connection": {
+    "unreachable": "Server nicht erreichbar. Neuer Versuch läuft …",
+    "retryNow": "Jetzt erneut versuchen",
+    "slow": "Der Server antwortet langsam.",
+    "stillConnecting": "Verbindung zum Server wird noch hergestellt …",
+    "stillConnectingHint": "Das kann bis zu 30 Sekunden dauern.",
+    "offlineTitle": "Sie scheinen offline zu sein",
+    "offlineHint": "Es wurde nichts gesendet. Stellen Sie die Verbindung wieder her und versuchen Sie es erneut.",
+    "unconfirmedTitle": "Wir konnten Ihre Sitzung nicht bestätigen",
+    "unconfirmedHint": "Wir haben keine verwertbare Antwort vom Server erhalten. Zum Schutz Ihres Kontos wiederholen wir dies nicht automatisch – melden Sie sich erneut an, um fortzufahren.",
+    "signInAgain": "Erneut anmelden",
+    "tryAgain": "Erneut versuchen"
   }
 }

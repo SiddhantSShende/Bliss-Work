@@ -84,6 +84,10 @@ export function MemberDetail() {
     queryFn: () => api.conversations(),
   });
 
+  // Whether the viewer is the Owner comes from the admin roster (the directory
+  // does not carry it); the server decides what they may do, this decides what
+  // to offer.
+  const viewerIsOwner = members?.some((m) => m.isOwner && m.id === me.id) ?? false;
   const fromRoster = members?.find((m) => m.id === userId);
   const fromDirectory = directory.find((u) => u.id === userId);
   // `patched` holds the DTO a just-completed mutation returned, so the header
@@ -104,6 +108,8 @@ export function MemberDetail() {
           createdAt: "",
           removedAt: null,
           avatarUrl: fromDirectory.avatarUrl,
+          isOwner: false, // the directory does not carry it; only the admin roster does
+          mfaEnrolled: false,
         }
       : null);
 
@@ -260,7 +266,7 @@ export function MemberDetail() {
         )}
 
         {tab === "admin" && isAdmin && (
-          <MemberAdmin member={member} isSelf={isSelf} onChanged={setPatched} />
+          <MemberAdmin member={member} isSelf={isSelf} viewerIsOwner={viewerIsOwner} onChanged={setPatched} />
         )}
 
         {tab === "security" && isAdmin && (

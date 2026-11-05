@@ -33,6 +33,7 @@ from .log_safety import recipient_ref, redact_email_addresses
 from .mailer import Mailer, PermanentSMTPError, is_valid_email
 from .templates import (
     render_email_verification_email,
+    render_org_delete_notice_email,
     render_invite_email,
     render_password_reset_email,
     render_support_request_email,
@@ -43,16 +44,23 @@ INVITE_CREATED = "invite.created"
 PASSWORD_RESET_REQUESTED = "password.reset.requested"
 EMAIL_VERIFICATION_REQUESTED = "email.verification.requested"
 SUPPORT_REQUESTED = "support.requested"
+# Tells the Owner their organization was scheduled for deletion / the deletion was
+# cancelled / the grace period is about to end (auth-svc app/org_delete_notices.py).
+# The Owner's address is not on the Kafka event: it is fetched like the secrets.
+ORG_DELETE_REQUESTED = "org.delete_requested"
+ORG_DELETE_CANCELLED = "org.delete_cancelled"
+ORG_DELETE_EXPIRING = "org.delete_expiring"
+_ORG_NOTICE_TYPES = frozenset({ORG_DELETE_REQUESTED, ORG_DELETE_CANCELLED, ORG_DELETE_EXPIRING})
 _HANDLED_TYPES = frozenset(
     {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED, SUPPORT_REQUESTED}
-)
+) | _ORG_NOTICE_TYPES
 # Fallback only — auth-svc always sets `recipient` on the event itself; this
 # exists so a malformed/old event can't silently lose the destination.
 SUPPORT_REQUEST_RECIPIENT = "siddhant.shende@consultrnr.com"
 # Raw single-use secrets that must never reach Kafka in any form — not the
 # normal event payload (see _fetch_outbox_event), and not a DLQ envelope
 # either (see _to_dlq).
-_SECRET_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl")
+_SECRET_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail")
 
 _tracer = trace.get_tracer(__name__)
 
@@ -233,7 +241,7 @@ class EmailWorker:
         # marked sent under the right recipient key. Also the CLAIM key
         # right below: any event lacking both falls back to event_id itself,
         # matching _mark_sent's own fallback.
-        recipient_key = event.get("inviteId") or event.get("userId")
+        recipient_key = event.get("inviteId") or event.get("userId") or event.get("ownerUserId")
         claim_recipient_id = recipient_key or str(event_id)
 
         # Atomic claim BEFORE anything externally visible: a plain "already
@@ -279,6 +287,8 @@ class EmailWorker:
                 await self._send_password_reset(event)
             elif event_type == SUPPORT_REQUESTED:
                 await self._send_support_request(event)
+            elif event_type in _ORG_NOTICE_TYPES:
+                await self._send_org_delete_notice(event, str(event_type))
             else:  # EMAIL_VERIFICATION_REQUESTED
                 await self._send_email_verification(event)
         except Exception as exc:  # noqa: BLE001 - poison-message handling below
@@ -494,6 +504,66 @@ class EmailWorker:
         await self._mark_sent(str(event_id), user_id)
         self._log.info("support_request_email_sent", event_id=event_id)
 
+    async def _send_org_delete_notice(self, event: dict, event_type: str) -> None:
+        """Email the Owner about their organization's scheduled deletion.
+
+        Raises on a transient SMTP failure (offset not committed, redelivered).
+        An event with no usable address — an org whose Owner is gone, or an
+        address that fails validation — is permanent: nothing to retry, so it is
+        marked handled and logged (the in-app notice still reaches the admins).
+        """
+        email = event.get("ownerEmail")
+        event_id = event.get("eventId")
+        owner_id = event.get("ownerUserId")
+        if not email or not is_valid_email(str(email)):
+            self._log.warning(
+                "org_notice_no_recipient", event_id=event_id, type=event_type, has_owner=bool(owner_id)
+            )
+            await self._mark_sent(str(event_id), owner_id)
+            return
+        text_body, html_body = render_org_delete_notice_email(
+            kind=event_type,
+            org_name=str(event.get("orgName") or "your organization"),
+            purge_after=str(event.get("purgeAfter") or ""),
+            web_origin=self._settings.web_origin,
+        )
+        subject = {
+            ORG_DELETE_REQUESTED: "Your BlissWork organization is scheduled for deletion",
+            ORG_DELETE_CANCELLED: "Your BlissWork organization will not be deleted",
+            ORG_DELETE_EXPIRING: "Your BlissWork organization will be deleted soon",
+        }[event_type]
+        await self._mailer.send(to=email, subject=subject, text_body=text_body, html_body=html_body)
+        await self._mark_sent(str(event_id), owner_id)
+        self._log.info(
+            "org_notice_email_sent", event_id=event_id, type=event_type, recipient_ref=recipient_ref(str(email))
+        )
+
+    async def _record_notice_outcome(self, event: dict, error: str | None, *, failed: bool) -> None:
+        """Delivery status for deletion notices: count the attempt, remember the
+        error class, and mark the row 'failed' once it is dead-lettered. Best
+        effort — bookkeeping must never mask the failure it describes."""
+        if event.get("type") not in _ORG_NOTICE_TYPES or self._db is None:
+            return
+        event_id = event.get("eventId")
+        recipient = event.get("ownerUserId") or event_id
+        scrubbed = redact_email_addresses(error)[:200] if error else None
+        try:
+            async with self._db.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO email_consumed (event_id, recipient_id, state, owner, attempts, last_error)
+                    VALUES ($1, $2, $3, 'email_worker', 1, $4)
+                    ON CONFLICT (event_id, recipient_id) DO UPDATE
+                        SET attempts = email_consumed.attempts + 1,
+                            last_error = EXCLUDED.last_error,
+                            state = CASE WHEN EXCLUDED.state = 'failed' THEN 'failed' ELSE email_consumed.state END
+                        WHERE email_consumed.state <> 'sent'
+                    """,
+                    event_id, recipient, "failed" if failed else "pending", scrubbed,
+                )
+        except Exception as exc:  # noqa: BLE001
+            self._log.error("notice_status_write_failed", event_id=event_id, error=type(exc).__name__)
+
     async def _on_failure(
         self,
         event_id: str,
@@ -516,7 +586,11 @@ class EmailWorker:
             attempt=n,
             error=redact_email_addresses(error),
         )
-        if n >= (max_failures or self._settings.poison_max_failures):
+        dead = n >= (max_failures or self._settings.poison_max_failures)
+        await self._record_notice_outcome(event, error, failed=dead)
+        if dead:
+            if event.get("type") in _ORG_NOTICE_TYPES:
+                self._log.error("org_notice_dead_lettered", event_id=event_id, type=event.get("type"))
             await self._to_dlq(event, error)
             self._failures.pop(event_id, None)
             return True
@@ -599,8 +673,8 @@ class EmailWorker:
                     INSERT INTO email_consumed (event_id, recipient_id, state, owner)
                     VALUES ($1, $2, 'pending', 'email_worker')
                     ON CONFLICT (event_id, recipient_id) DO UPDATE
-                        SET consumed_at = now()
-                        WHERE email_consumed.state = 'pending'
+                        SET consumed_at = now(), state = 'pending'
+                        WHERE email_consumed.state IN ('pending', 'failed')
                     RETURNING 1
                     """,
                     event_id, recipient_id,

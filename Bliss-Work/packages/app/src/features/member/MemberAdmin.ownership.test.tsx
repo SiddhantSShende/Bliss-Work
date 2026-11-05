@@ -1,0 +1,244 @@
+/**
+ * Role-governance UI: nobody edits their own role from the member page, the
+ * Owner's only way out is a confirmed ownership transfer, and nobody is offered
+ * controls over the Owner. (The server enforces all of it; these pin that the
+ * UI never invites a request the server must refuse.)
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError, type MemberDTO } from "@taskboard/shared";
+
+const h = vi.hoisted(() => ({
+  api: {
+    listMembers: vi.fn(),
+    transferOwnership: vi.fn(),
+    listMemberSessions: vi.fn(),
+    changeMemberRole: vi.fn(),
+  },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+vi.mock("../../lib/runtime", () => ({ useRuntime: () => ({ api: h.api, config: {} }) }));
+vi.mock("sonner", () => ({ toast: h.toast }));
+
+import { MemberAdmin } from "./MemberAdmin";
+
+const person = (id: string, over: Partial<MemberDTO> = {}): MemberDTO => ({
+  id,
+  username: id,
+  displayName: `Name ${id}`,
+  email: `${id}@example.com`,
+  roles: ["member"],
+  status: "active",
+  emailVerified: true,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  removedAt: null,
+  avatarUrl: null,
+  isOwner: false,
+  mfaEnrolled: true,
+  ...over,
+});
+const OWNER = person("owner", { roles: ["org_admin"], isOwner: true });
+const ADMIN = person("admin", { roles: ["org_admin"] });
+const MEMBER = person("member");
+const SUSPENDED = person("suspended", { status: "suspended" });
+const NO_MFA = person("nomfa", { mfaEnrolled: false });
+
+function mount(member: MemberDTO, isSelf: boolean, viewerIsOwner = false) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemberAdmin member={member} isSelf={isSelf} viewerIsOwner={viewerIsOwner} onChanged={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  return { user: userEvent.setup() };
+}
+
+beforeEach(() => {
+  Object.values(h.api).forEach((f) => f.mockReset());
+  Object.values(h.toast).forEach((f) => f.mockReset());
+  h.api.listMembers.mockResolvedValue([OWNER, ADMIN, MEMBER, SUSPENDED, NO_MFA]);
+  h.api.listMemberSessions.mockResolvedValue([]);
+});
+
+describe("self", () => {
+  it("an admin on their own page gets the explanation and no role control", () => {
+    mount(ADMIN, true);
+    expect(screen.getByText(/cannot modify or reduce their own organizational privileges/i)).toBeInTheDocument();
+    expect(screen.getByText(/contact the organization owner/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("the owner is offered a transfer, not a role change", () => {
+    mount(OWNER, true);
+    expect(screen.getByRole("button", { name: /transfer ownership/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /demote|make admin|suspend|remove/i })).toBeNull();
+  });
+});
+
+describe("another admin looking at the owner", () => {
+  it("offers no role, suspend or remove control", async () => {
+    mount(OWNER, false);
+    expect(screen.getByText(/can only change when they transfer ownership/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /demote|make admin|suspend|remove/i })).toBeNull();
+  });
+});
+
+describe("ordinary members are unchanged", () => {
+  it("the owner can promote a member", () => {
+    mount(MEMBER, false, true);
+    expect(screen.getByRole("button", { name: /make admin/i })).toBeEnabled();
+  });
+
+  it("an admin can still suspend and remove a member, but not grant admin", () => {
+    mount(MEMBER, false, false);
+    expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /make admin/i })).toBeDisabled();
+    expect(screen.getByText(/only the organization owner can grant the administrator role/i)).toBeInTheDocument();
+  });
+});
+
+describe("admin versus admin (F-11)", () => {
+  it("a non-owner admin sees no role, suspend or remove control for another admin", () => {
+    mount(ADMIN, false, false);
+    expect(screen.getByText(/only the organization owner can change, suspend or remove an administrator/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /demote|make admin|suspend|remove|reactivate/i })).toBeNull();
+  });
+
+  it("the owner keeps every control over another admin", () => {
+    mount(ADMIN, false, true);
+    expect(screen.getByRole("button", { name: /demote/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
+  });
+});
+
+describe("transfer dialog", () => {
+  async function stepUp(user: ReturnType<typeof userEvent.setup>, pw = "correct horse", code = "123456") {
+    await user.type(screen.getByLabelText(/^password$/i), pw);
+    await user.type(screen.getByLabelText(/verification code/i), code);
+  }
+
+  async function openAndPick(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: /transfer ownership/i }));
+    const [successor] = await screen.findAllByRole("combobox");
+    return successor!;
+  }
+
+  it("lists only active members other than the owner, and cannot continue without a pick", async () => {
+    const { user } = mount(OWNER, true);
+    const successor = await openAndPick(user);
+    const options = Array.from(successor.querySelectorAll("option")).map((o) => o.textContent);
+    expect(options.join("|")).toContain("Name admin");
+    expect(options.join("|")).toContain("Name member");
+    expect(options.join("|")).not.toContain("Name owner");
+    expect(options.join("|")).not.toContain("Name suspended");
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeDisabled();
+  });
+
+  it("sends nothing until the confirmation step is accepted, then sends the chosen successor and role", async () => {
+    h.api.transferOwnership.mockResolvedValue({
+      operationId: "op", organizationId: "o", previousOwnerId: "owner", newOwnerId: "admin",
+      formerOwnerRole: "org_admin", alreadyApplied: false,
+    });
+    const { user } = mount(OWNER, true);
+    const successor = await openAndPick(user);
+    await user.selectOptions(successor, "admin");
+    await user.selectOptions(screen.getAllByRole("combobox")[1]!, "org_admin");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+
+    expect(screen.getByText(/cannot be reversed without authorization from the new owner/i)).toBeInTheDocument();
+    expect(h.api.transferOwnership).not.toHaveBeenCalled();
+
+    // Nothing can be sent until the Owner has supplied their password and a code.
+    expect(screen.getByRole("button", { name: /^transfer ownership$/i })).toBeDisabled();
+    await stepUp(user);
+    await user.click(screen.getByRole("button", { name: /^transfer ownership$/i }));
+    await waitFor(() => expect(h.api.transferOwnership).toHaveBeenCalledTimes(1));
+    expect(h.api.transferOwnership).toHaveBeenCalledWith({
+      successorUserId: "admin",
+      formerOwnerRole: "org_admin",
+      operationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      stepUp: { password: "correct horse", totpCode: "123456" },
+    });
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    expect(h.toast.info).not.toHaveBeenCalled(); // role kept -> no re-login notice
+  });
+
+  it("warns that a sign-in is coming when the owner steps down to member", async () => {
+    h.api.transferOwnership.mockResolvedValue({
+      operationId: "op", organizationId: "o", previousOwnerId: "owner", newOwnerId: "admin",
+      formerOwnerRole: "member", alreadyApplied: false,
+    });
+    const { user } = mount(OWNER, true);
+    await user.selectOptions(await openAndPick(user), "admin");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await stepUp(user);
+    await user.click(screen.getByRole("button", { name: /^transfer ownership$/i }));
+    await waitFor(() => expect(h.toast.info).toHaveBeenCalled());
+  });
+
+  it("returns to the picker when the server rejects the successor", async () => {
+    h.api.transferOwnership.mockRejectedValue(
+      new ApiError(422, "x", { domainCode: "INVALID_OWNERSHIP_SUCCESSOR" }),
+    );
+    const { user } = mount(OWNER, true);
+    await user.selectOptions(await openAndPick(user), "member");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await stepUp(user);
+    await user.click(screen.getByRole("button", { name: /^transfer ownership$/i }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: /^continue$/i })).toBeInTheDocument();
+  });
+
+  it("does not let the owner pick a member who has not turned on two-factor authentication", async () => {
+    const { user } = mount(OWNER, true);
+    const successor = await openAndPick(user);
+    const option = Array.from(successor.querySelectorAll("option")).find((o) => o.value === "nomfa")!;
+    expect(option.disabled).toBe(true);
+    expect(option.textContent).toMatch(/no two-factor authentication/i);
+    expect(screen.getByText(/new owner must have two-factor authentication turned on/i)).toBeInTheDocument();
+  });
+
+  it("sends a backup code instead when the owner chooses to", async () => {
+    h.api.transferOwnership.mockResolvedValue({
+      operationId: "op", organizationId: "o", previousOwnerId: "owner", newOwnerId: "admin",
+      formerOwnerRole: "org_admin", alreadyApplied: false,
+    });
+    const { user } = mount(OWNER, true);
+    await user.selectOptions(await openAndPick(user), "admin");
+    await user.selectOptions(screen.getAllByRole("combobox")[1]!, "org_admin");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await user.click(screen.getByRole("button", { name: /use a backup code instead/i }));
+    await user.type(screen.getByLabelText(/^password$/i), "pw");
+    await user.type(screen.getByLabelText(/backup code/i), "ABCD-EFGH");
+    await user.click(screen.getByRole("button", { name: /^transfer ownership$/i }));
+    await waitFor(() => expect(h.api.transferOwnership).toHaveBeenCalled());
+    expect(h.api.transferOwnership.mock.calls[0]![0].stepUp).toEqual({ password: "pw", backupCode: "ABCD-EFGH" });
+  });
+
+  it("keeps the owner on the confirm step when the password or code is refused, and clears the spent code", async () => {
+    h.api.transferOwnership.mockRejectedValue(new ApiError(401, "re-authentication failed"));
+    const { user } = mount(OWNER, true);
+    await user.selectOptions(await openAndPick(user), "admin");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await stepUp(user);
+    await user.click(screen.getByRole("button", { name: /^transfer ownership$/i }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
+    expect(screen.getByLabelText(/verification code/i)).toHaveValue("");
+    expect(screen.getByLabelText(/^password$/i)).toHaveValue("correct horse");
+  });
+
+  it("sends the owner back to the picker when the server says the successor has no two-factor authentication", async () => {
+    h.api.transferOwnership.mockRejectedValue(new ApiError(422, "x", { domainCode: "SUCCESSOR_MFA_REQUIRED" }));
+    const { user } = mount(OWNER, true);
+    await user.selectOptions(await openAndPick(user), "admin");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await stepUp(user);
+    await user.click(screen.getByRole("button", { name: /^transfer ownership$/i }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith(expect.stringMatching(/two-factor/i)));
+    expect(await screen.findByRole("button", { name: /^continue$/i })).toBeInTheDocument();
+  });
+});

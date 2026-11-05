@@ -72,7 +72,61 @@
       "suspended": "{{name}}님이 정지되었어요",
       "removed": "{{name}}님이 워크스페이스에서 제거되었어요"
     },
-    "selfGuard": "내 역할이나 멤버십은 직접 변경할 수 없어요. 다른 관리자에게 요청하세요. 마지막 관리자가 자신을 포함한 모두를 워크스페이스에서 잠그는 일을 막기 위한 규칙이에요.",
+    "selfGuard": "관리자는 자신의 조직 내 권한을 변경하거나 낮출 수 없어요. 역할 변경이 필요하면 조직 소유자에게 문의하세요.",
+    "adminGovernance": {
+      "targetIsAdmin": "관리자를 변경, 정지 또는 제거할 수 있는 사람은 조직 소유자뿐입니다.",
+      "grantAdmin": "관리자 역할을 부여할 수 있는 사람은 조직 소유자뿐입니다."
+    },
+    "ownership": {
+      "ownerBadge": "소유자",
+      "ownerProtected": "{{name}}님은 이 조직의 소유자예요. 역할과 접근 권한은 소유권을 이전할 때만 바뀔 수 있어요.",
+      "section": {
+        "title": "조직 소유권",
+        "hint": "회원님은 이 조직의 소유자예요. 소유자에서 물러나려면 다른 멤버에게 소유권을 이전해야 해요. 다른 방법으로는 해제할 수 없어요.",
+        "transferButton": "소유권 이전…"
+      },
+      "dialog": {
+        "title": "조직 소유권 이전",
+        "successorLabel": "새 소유자",
+        "successorPlaceholder": "멤버 선택",
+        "noEligible": "소유권을 이전할 수 있는 다른 활성 멤버가 없어요. 먼저 누군가를 초대하거나 다시 활성화하세요.",
+        "option": "{{name}} — 현재 {{role}}",
+        "roleLabel": "이전 후 내 역할",
+        "roleHint": "새 소유자는 항상 관리자예요.",
+        "continue": "계속",
+        "back": "뒤로",
+        "confirmTitle": "조직 소유권을 이전할까요?",
+        "confirmIntro": "이 조직의 소유권을 <bold>{{name}}</bold>님에게 이전하려고 해요.",
+        "confirmAfter": "이전 후:",
+        "confirmNewOwner": "{{name}}님이 새 소유자가 돼요.",
+        "confirmYourRole": "내 계정에는 다음 역할이 지정돼요: {{role}}.",
+        "confirmNoPrivileges": "더 이상 소유자 권한이 없어요.",
+        "confirmIrreversible": "이 작업은 새 소유자의 승인 없이는 되돌릴 수 없어요.",
+        "confirmQuestion": "계속하시겠어요?",
+        "submit": "소유권 이전",
+        "successorMfaHint": "새 소유자는 2단계 인증을 켜 두어야 합니다.",
+        "optionNoMfa": "{{name}} — 2단계 인증 없음",
+        "stepUp": {
+          "intro": "본인 확인을 위해 비밀번호와 인증 앱의 코드를 입력하세요.",
+          "password": "비밀번호",
+          "code": "인증 코드",
+          "backupCode": "백업 코드",
+          "useBackup": "대신 백업 코드 사용",
+          "useTotp": "대신 인증 앱 코드 사용"
+        }
+      },
+      "toasts": {
+        "transferred": "소유권을 {{name}}님에게 이전했어요",
+        "signInAgain": "역할이 바뀌어서 곧 다시 로그인해야 해요."
+      },
+      "errors": {
+        "invalidSuccessor": "이 멤버는 지금 소유권을 받을 수 없어요. 다른 사람을 선택하세요.",
+        "notOwner": "조직 소유자만 소유권을 이전할 수 있어요.",
+        "successorMfa": "이 멤버는 아직 2단계 인증을 켜지 않았습니다. 켜 달라고 요청하거나 다른 사람을 선택하세요.",
+        "ownerMfa": "소유권을 이전하기 전에 본인 계정에서 2단계 인증을 켜세요.",
+        "stepUpFailed": "비밀번호 또는 코드가 승인되지 않았습니다. 확인한 뒤 다시 시도하세요."
+      }
+    },
     "sections": {
       "role": {
         "title": "역할",
@@ -171,8 +225,12 @@
   },
   "auditLog": {
     "labels": {
-      "org": { "created": "워크스페이스를 만들었어요" },
-      "user": { "profile_updated": "프로필을 수정했어요" },
+      "org": {
+        "created": "워크스페이스를 만들었어요"
+      },
+      "user": {
+        "profile_updated": "프로필을 수정했어요"
+      },
       "invite": {
         "created": "누군가를 초대했어요",
         "accepted": "초대를 수락했어요",
@@ -182,7 +240,9 @@
         "reset_requested": "비밀번호 재설정을 요청했어요",
         "reset_completed": "비밀번호 재설정을 완료했어요"
       },
-      "email": { "verified": "이메일을 인증했어요" },
+      "email": {
+        "verified": "이메일을 인증했어요"
+      },
       "file": {
         "opened": "파일을 열었어요",
         "downloaded": "파일을 다운로드했어요"
@@ -254,14 +314,37 @@
     "actions": {
       "login": "로그인",
       "logout": "로그아웃",
-      "org": { "switched": "워크스페이스 전환" },
-      "message": { "sent": "메시지 전송" },
-      "mail": { "attachment": { "downloaded": "메일 첨부 파일 다운로드" } },
-      "attachment": { "opened": "파일 열기", "downloaded": "파일 다운로드" },
-      "file": { "opened": "파일 열기", "downloaded": "파일 다운로드" },
-      "channel": { "message": { "sent": "채널에 게시" } },
-      "conversation": { "ignored": "대화 무시" },
-      "user": { "blocked": "사용자 차단", "unblocked": "사용자 차단 해제" },
+      "org": {
+        "switched": "워크스페이스 전환"
+      },
+      "message": {
+        "sent": "메시지 전송"
+      },
+      "mail": {
+        "attachment": {
+          "downloaded": "메일 첨부 파일 다운로드"
+        }
+      },
+      "attachment": {
+        "opened": "파일 열기",
+        "downloaded": "파일 다운로드"
+      },
+      "file": {
+        "opened": "파일 열기",
+        "downloaded": "파일 다운로드"
+      },
+      "channel": {
+        "message": {
+          "sent": "채널에 게시"
+        }
+      },
+      "conversation": {
+        "ignored": "대화 무시"
+      },
+      "user": {
+        "blocked": "사용자 차단",
+        "unblocked": "사용자 차단 해제"
+      },
       "task": {
         "allocated": "태스크 할당",
         "acknowledged": "태스크 확인",
@@ -270,13 +353,25 @@
         "left": "태스크 나가기",
         "reviewed": "태스크 리뷰"
       },
-      "route": { "enter": "이동:", "dwell": "머문 곳:" },
+      "route": {
+        "enter": "이동:",
+        "dwell": "머문 곳:"
+      },
       "focus": "{{brand}}로 돌아옴",
       "blur": "{{brand}}에서 벗어남",
-      "idle": { "start": "유휴 시작", "end": "활동 재개" },
-      "screenshot": { "attempted": "스크린샷 시도 차단됨" },
-      "app": { "focus": "사용한 앱:" },
-      "os": { "idle": "자리 비움" }
+      "idle": {
+        "start": "유휴 시작",
+        "end": "활동 재개"
+      },
+      "screenshot": {
+        "attempted": "스크린샷 시도 차단됨"
+      },
+      "app": {
+        "focus": "사용한 앱:"
+      },
+      "os": {
+        "idle": "자리 비움"
+      }
     },
     "surfaces": {
       "mail": "메일",

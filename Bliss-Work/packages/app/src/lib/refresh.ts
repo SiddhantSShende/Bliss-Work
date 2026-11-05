@@ -22,7 +22,38 @@ import i18n from "../i18n";
  * Where Web Locks is unavailable (old Safari, non-secure context) it degrades to
  * just #1 + #3 — correctness for the common single-tab case is unaffected.
  */
-let inFlight: Promise<SessionDTO | null> | null = null;
+let inFlight: Promise<RefreshResult> | null = null;
+
+/**
+ * How a refresh attempt ended — more than "got a session or not", because what
+ * the caller may safely do next depends on whether the request could have been
+ * processed:
+ *
+ *   ok          a session.
+ *   terminal    the server ended this session (reused / expired / deactivated).
+ *   rejected    the server answered and refused (e.g. no credential, 4xx). Nothing
+ *               was rotated.
+ *   offline     NO REQUEST WAS SENT: the browser reported itself offline, so
+ *               nothing can have been rotated. The only outcome where asking again
+ *               is provably safe.
+ *   ambiguous   the request may have reached the server and been processed, but
+ *               its answer is unusable or never arrived (connection reset, our 30 s
+ *               abort, a 5xx, a 200 we could not read). The refresh token ROTATES,
+ *               so the server may already hold a new one this client never saw.
+ *               Replaying the old token is exactly what reuse detection treats as
+ *               theft; the backend forgives ONE replay within 30 s of the original
+ *               rotation (REFRESH_REPLAY_GRACE) and revokes the whole family on a
+ *               second or a later one. There is no idempotency key, and our own
+ *               abort fires at that 30 s edge, so no automatic or manual replay is
+ *               offered: the safe way forward is a fresh sign-in.
+ *   superseded  the user signed in/out while it was in flight; the result was dropped.
+ */
+export type RefreshOutcome = "ok" | "terminal" | "rejected" | "offline" | "ambiguous" | "superseded";
+export interface RefreshResult {
+  session: SessionDTO | null;
+  outcome: RefreshOutcome;
+}
+const done = (session: SessionDTO | null, outcome: RefreshOutcome): RefreshResult => ({ session, outcome });
 
 /**
  * Set once the server says this session is over for good ('reused' — the token
@@ -112,7 +143,7 @@ async function performRefresh(
   authBase: string,
   persist?: (token: string | null) => void,
   getRefreshToken?: () => Promise<string | null>,
-): Promise<SessionDTO | null> {
+): Promise<RefreshResult> {
   // Captured before anything that can yield to other code (the lock wait, the
   // fetch). If the user signs out — or signs in as someone else — while this
   // refresh is in flight, `epoch` moves and the stale result below is
@@ -129,7 +160,7 @@ async function performRefresh(
       accessToken: recent.accessToken,
       expiresIn: recent.expiresIn,
     });
-    return recent;
+    return done(recent, "ok");
   }
 
   try {
@@ -175,6 +206,7 @@ async function performRefresh(
     // mid-session callers (the API 401-retry, the WS re-auth) just let the one
     // request fail and keep the session so the user isn't bounced on a hiccup.
     if (!res.ok) {
+      let terminal = false;
       // A 401 that names a terminal reason means the refresh family is gone:
       // no amount of retrying brings it back, and every later request will 401.
       // Clear the session so the router sends the user to /login instead of
@@ -186,6 +218,7 @@ async function performRefresh(
           .catch(() => undefined);
         if (code && TERMINAL_CODES.has(code)) {
           const hadActiveSession = useSession.getState().status === "authed";
+          terminal = true;
           sessionDead = true;
           persist?.(null);
           useSession.getState().clear();
@@ -205,13 +238,16 @@ async function performRefresh(
           }
         }
       }
-      return null;
+      // A 5xx may have come from a gateway AFTER the rotation committed.
+      return done(null, terminal ? "terminal" : res.status >= 500 ? "ambiguous" : "rejected");
     }
     // Validate the session payload at the trust boundary rather than trusting a
     // bare cast — a malformed body fails the refresh cleanly (→ login) instead of
     // writing corrupt user/token state into the session store.
+    // (A 200 with an unreadable body is AMBIGUOUS: the server processed it, so a
+    // rotated token exists that this client never saw.)
     const parsed = SessionDTO.safeParse(await res.json());
-    if (!parsed.success) return null;
+    if (!parsed.success) return done(null, "ambiguous");
     const s = parsed.data;
     // The session store moved while this request was on the wire (sign-out,
     // or a sign-in as someone else) — this result is for a session that no
@@ -219,28 +255,30 @@ async function performRefresh(
     // middle of signing out must not watch the UI flip back to signed-in a
     // moment later, and a caller mid-login must not have their new session
     // overwritten by a rotation that started before it.
-    if (epoch !== startEpoch) return null;
+    if (epoch !== startEpoch) return done(null, "superseded");
     useSession.getState().setSession({ user: s.user, accessToken: s.accessToken, expiresIn: s.expiresIn });
     persist?.(s.accessToken);
     // Tell sibling tabs so they adopt this session instead of rotating again.
     broadcastSession(s);
-    return s;
+    return done(s, "ok");
   } catch {
-    return null;
+    // fetch rejected, our 30 s abort fired, or the 200 body would not parse.
+    return done(null, "ambiguous");
   }
 }
 
-export function refreshSession(
+export function refreshSessionDetailed(
   authBase: string,
   persist?: (token: string | null) => void,
   getRefreshToken?: () => Promise<string | null>,
-): Promise<SessionDTO | null> {
+): Promise<RefreshResult> {
   // Circuit breaker: the family is revoked, so asking again can only produce
   // another 401. Answer locally until the user signs in again.
-  if (sessionDead) return Promise.resolve(null);
+  if (sessionDead) return Promise.resolve(done(null, "terminal"));
   // Definitely offline: the request could only fail, and every failed fetch is
-  // logged to the console once per attempt. Same answer, no request.
-  if (isOffline()) return Promise.resolve(null);
+  // logged to the console once per attempt. Same answer, no request — which is
+  // also what makes "offline" the one outcome where trying again is provably safe.
+  if (isOffline()) return Promise.resolve(done(null, "offline"));
   if (inFlight) return inFlight;
   inFlight = (async () => {
     try {
@@ -266,4 +304,15 @@ export function refreshSession(
     }
   })();
   return inFlight;
+}
+
+/** The session, or null. Callers that only need that (the API client's 401 replay,
+ *  the WS re-auth, the proactive timer) use this; the app's bootstrap, which must
+ *  decide what to SHOW, uses {@link refreshSessionDetailed}. */
+export function refreshSession(
+  authBase: string,
+  persist?: (token: string | null) => void,
+  getRefreshToken?: () => Promise<string | null>,
+): Promise<SessionDTO | null> {
+  return refreshSessionDetailed(authBase, persist, getRefreshToken).then((r) => r.session);
 }

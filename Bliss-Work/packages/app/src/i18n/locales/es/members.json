@@ -72,7 +72,61 @@
       "suspended": "{{name}} está suspendido",
       "removed": "{{name}} fue eliminado del espacio de trabajo"
     },
-    "selfGuard": "No puedes cambiar tu propio rol ni tu pertenencia. Pídeselo a otro administrador: esa regla evita que el último administrador deje a todos, incluido él mismo, fuera del espacio de trabajo.",
+    "selfGuard": "Los administradores no pueden modificar ni reducir sus propios privilegios en la organización. Contacta con el propietario de la organización si necesitas un cambio de rol.",
+    "adminGovernance": {
+      "targetIsAdmin": "Solo el propietario de la organización puede modificar, suspender o eliminar a un administrador.",
+      "grantAdmin": "Solo el propietario de la organización puede conceder el rol de administrador."
+    },
+    "ownership": {
+      "ownerBadge": "Propietario",
+      "ownerProtected": "{{name}} es el propietario de esta organización. Su rol y acceso solo pueden cambiar cuando transfiera la propiedad.",
+      "section": {
+        "title": "Propiedad de la organización",
+        "hint": "Eres el propietario de esta organización. Para dejar de serlo, transfiere la propiedad a otro miembro; no hay otra forma de quitarla.",
+        "transferButton": "Transferir propiedad…"
+      },
+      "dialog": {
+        "title": "Transferir la propiedad de la organización",
+        "successorLabel": "Nuevo propietario",
+        "successorPlaceholder": "Selecciona un miembro",
+        "noEligible": "No hay otro miembro activo al que transferir la propiedad. Invita o reactiva a alguien primero.",
+        "option": "{{name}} — actualmente {{role}}",
+        "roleLabel": "Tu rol tras la transferencia",
+        "roleHint": "El nuevo propietario siempre es administrador.",
+        "continue": "Continuar",
+        "back": "Atrás",
+        "confirmTitle": "¿Transferir la propiedad de la organización?",
+        "confirmIntro": "Estás a punto de transferir la propiedad de esta organización a <bold>{{name}}</bold>.",
+        "confirmAfter": "Después de la transferencia:",
+        "confirmNewOwner": "{{name}} será el nuevo propietario.",
+        "confirmYourRole": "Tu cuenta tendrá el rol: {{role}}.",
+        "confirmNoPrivileges": "Ya no tendrás privilegios de propietario.",
+        "confirmIrreversible": "Esta acción no se puede revertir sin la autorización del nuevo propietario.",
+        "confirmQuestion": "¿Quieres continuar?",
+        "submit": "Transferir propiedad",
+        "successorMfaHint": "El nuevo propietario debe tener activada la autenticación en dos pasos.",
+        "optionNoMfa": "{{name}} — sin autenticación en dos pasos",
+        "stepUp": {
+          "intro": "Para confirmar que eres tú, introduce tu contraseña y un código de tu aplicación de autenticación.",
+          "password": "Contraseña",
+          "code": "Código de verificación",
+          "backupCode": "Código de respaldo",
+          "useBackup": "Usar un código de respaldo",
+          "useTotp": "Usar un código de la aplicación de autenticación"
+        }
+      },
+      "toasts": {
+        "transferred": "Propiedad transferida a {{name}}",
+        "signInAgain": "Tu rol ha cambiado, así que se te pedirá iniciar sesión de nuevo en breve."
+      },
+      "errors": {
+        "invalidSuccessor": "Ese miembro no puede asumir la propiedad ahora. Elige a otra persona.",
+        "notOwner": "Solo el propietario de la organización puede transferir la propiedad.",
+        "successorMfa": "Ese miembro aún no ha activado la autenticación en dos pasos. Pídele que la active o elige a otra persona.",
+        "ownerMfa": "Activa la autenticación en dos pasos en tu propia cuenta antes de transferir la propiedad.",
+        "stepUpFailed": "No se aceptó tu contraseña o el código. Compruébalos e inténtalo de nuevo."
+      }
+    },
     "sections": {
       "role": {
         "title": "Rol",
@@ -173,8 +227,12 @@
   },
   "auditLog": {
     "labels": {
-      "org": { "created": "creó el espacio de trabajo" },
-      "user": { "profile_updated": "actualizó su perfil" },
+      "org": {
+        "created": "creó el espacio de trabajo"
+      },
+      "user": {
+        "profile_updated": "actualizó su perfil"
+      },
       "invite": {
         "created": "invitó a alguien",
         "accepted": "aceptó una invitación",
@@ -184,7 +242,9 @@
         "reset_requested": "solicitó restablecer la contraseña",
         "reset_completed": "completó el restablecimiento de la contraseña"
       },
-      "email": { "verified": "verificó su correo electrónico" },
+      "email": {
+        "verified": "verificó su correo electrónico"
+      },
       "file": {
         "opened": "abrió un archivo",
         "downloaded": "descargó un archivo"
@@ -256,14 +316,37 @@
     "actions": {
       "login": "Inició sesión",
       "logout": "Cerró sesión",
-      "org": { "switched": "Cambió de espacio de trabajo" },
-      "message": { "sent": "Envió un mensaje" },
-      "mail": { "attachment": { "downloaded": "Descargó un archivo adjunto de correo" } },
-      "attachment": { "opened": "Abrió un archivo", "downloaded": "Descargó un archivo" },
-      "file": { "opened": "Abrió un archivo", "downloaded": "Descargó un archivo" },
-      "channel": { "message": { "sent": "Publicó en un canal" } },
-      "conversation": { "ignored": "Ignoró una conversación" },
-      "user": { "blocked": "Bloqueó a alguien", "unblocked": "Desbloqueó a alguien" },
+      "org": {
+        "switched": "Cambió de espacio de trabajo"
+      },
+      "message": {
+        "sent": "Envió un mensaje"
+      },
+      "mail": {
+        "attachment": {
+          "downloaded": "Descargó un archivo adjunto de correo"
+        }
+      },
+      "attachment": {
+        "opened": "Abrió un archivo",
+        "downloaded": "Descargó un archivo"
+      },
+      "file": {
+        "opened": "Abrió un archivo",
+        "downloaded": "Descargó un archivo"
+      },
+      "channel": {
+        "message": {
+          "sent": "Publicó en un canal"
+        }
+      },
+      "conversation": {
+        "ignored": "Ignoró una conversación"
+      },
+      "user": {
+        "blocked": "Bloqueó a alguien",
+        "unblocked": "Desbloqueó a alguien"
+      },
       "task": {
         "allocated": "Asignó una tarea",
         "acknowledged": "Confirmó una tarea",
@@ -272,13 +355,25 @@
         "left": "Salió de una tarea",
         "reviewed": "Revisó una tarea"
       },
-      "route": { "enter": "Abrió", "dwell": "Pasó tiempo en" },
+      "route": {
+        "enter": "Abrió",
+        "dwell": "Pasó tiempo en"
+      },
       "focus": "Volvió a {{brand}}",
       "blur": "Salió de {{brand}}",
-      "idle": { "start": "Quedó inactivo", "end": "Volvió a estar activo" },
-      "screenshot": { "attempted": "Intento de captura de pantalla bloqueado" },
-      "app": { "focus": "Usó" },
-      "os": { "idle": "Lejos del teclado" }
+      "idle": {
+        "start": "Quedó inactivo",
+        "end": "Volvió a estar activo"
+      },
+      "screenshot": {
+        "attempted": "Intento de captura de pantalla bloqueado"
+      },
+      "app": {
+        "focus": "Usó"
+      },
+      "os": {
+        "idle": "Lejos del teclado"
+      }
     },
     "surfaces": {
       "mail": "Correo",

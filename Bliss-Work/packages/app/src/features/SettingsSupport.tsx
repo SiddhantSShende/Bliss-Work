@@ -478,18 +478,18 @@ function SupportPanel({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <section className="glass overflow-hidden rounded-2xl border border-border/60">
+    <section className="glass overflow-hidden rounded-2xl">
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex w-full items-start gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
+        className="flex w-full items-center gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
       >
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent">{icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-fg">{title}</span>
           <span className="mt-0.5 block text-xs text-muted">{description}</span>
         </span>
-        <ChevronRight size={18} className="mt-1 shrink-0 text-muted" />
+        <ChevronRight size={18} className="shrink-0 text-muted" />
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={title} showClose wide>
         <p className="mb-4 text-sm text-muted">{description}</p>

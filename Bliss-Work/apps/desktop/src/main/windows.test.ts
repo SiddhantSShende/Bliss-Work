@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The pinned task popup is a persistent desktop widget: on Windows it lives on
- * the desktop layer (never topmost), on macOS/Linux it is an always-on-top
- * overlay. These pin the window's construction — the part that regressed before
+ * The pinned task popup is a persistent desktop widget: on Windows and macOS it
+ * lives on the desktop layer (never floating over other applications), on Linux
+ * it is an always-on-top overlay. These pin the window's construction — the part that regressed before
  * — on every platform we ship to. What the OS then does with those flags (real
  * stacking against another application) is covered by running the built app.
  */
@@ -22,6 +22,9 @@ vi.mock("electron", () => {
     constructor(options: Record<string, unknown>) {
       this.rec.options = options;
       h.last = this.rec;
+    }
+    isDestroyed() {
+      return false;
     }
     setAlwaysOnTop(...a: unknown[]) {
       this.rec.calls.push(["setAlwaysOnTop", ...a]);
@@ -95,9 +98,37 @@ describe("pinned popup on Windows", () => {
   });
 });
 
-describe.each<NodeJS.Platform>(["darwin", "linux"])("pinned popup on %s", (platform) => {
+describe("pinned popup on macOS", () => {
+  it("is NOT screen-saver / floating — it must never cover other applications", async () => {
+    const rec = await createFor("darwin");
+
+    expect(rec.options.alwaysOnTop).toBe(false);
+    expect(rec.calls).not.toContainEqual(["setAlwaysOnTop", true, "screen-saver"]);
+    expect(rec.calls).not.toContainEqual(["setAlwaysOnTop", true]); // default level is "floating"
+    expect(h.attach).not.toHaveBeenCalled(); // the Win32 path is Windows-only
+  });
+
+  it("sits one level above the desktop icons, far below the normal window level", async () => {
+    const rec = await createFor("darwin");
+
+    // "normal" is level 0, so the offset IS the absolute level: kCGDesktopIconWindowLevel + 1.
+    expect(rec.calls).toContainEqual(["setAlwaysOnTop", true, "normal", -2_147_483_602]);
+  });
+
+  it("stays visible across workspaces (existing workspace policy)", async () => {
+    const rec = await createFor("darwin");
+
+    expect(rec.calls).toContainEqual([
+      "setVisibleOnAllWorkspaces",
+      true,
+      { visibleOnFullScreen: true, skipTransformProcessType: true },
+    ]);
+  });
+});
+
+describe("pinned popup on Linux", () => {
   it("is always-on-top at the highest window level", async () => {
-    const rec = await createFor(platform);
+    const rec = await createFor("linux");
 
     expect(rec.options.alwaysOnTop).toBe(true);
     expect(rec.calls).toContainEqual(["setAlwaysOnTop", true, "screen-saver"]);
@@ -105,7 +136,7 @@ describe.each<NodeJS.Platform>(["darwin", "linux"])("pinned popup on %s", (platf
   });
 
   it("stays visible across workspaces and over fullscreen apps", async () => {
-    const rec = await createFor(platform);
+    const rec = await createFor("linux");
 
     expect(rec.calls).toContainEqual([
       "setVisibleOnAllWorkspaces",

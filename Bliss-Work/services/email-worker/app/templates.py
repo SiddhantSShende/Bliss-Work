@@ -465,6 +465,48 @@ def render_email_verification_email(*, verify_url: str, expires_at: str) -> tupl
     )
 
 
+def _format_when(iso: str) -> str:
+    """'2026-11-12T05:00:00.000Z' -> '12 November 2026 at 05:00 UTC' (unchanged if unparseable)."""
+    from datetime import datetime, timezone
+
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        return iso
+    return f"{dt.day} {dt:%B %Y} at {dt:%H:%M} UTC"
+
+
+def render_org_delete_notice_email(
+    *, kind: str, org_name: str, purge_after: str, web_origin: str
+) -> tuple[str, str]:
+    """Return (text_body, html_body) for an Owner's deletion notice.
+
+    `kind` is the auth-svc event type. The button opens the app, where the Owner
+    cancels from Settings; the email carries no cancel link of its own, so a
+    forwarded or intercepted message cannot undo (or confirm) anything.
+    """
+    when = _format_when(purge_after) if purge_after else "the end of the grace period"
+    if kind == "org.delete_cancelled":
+        title = "Organization deletion cancelled"
+        lead = f"The scheduled deletion of {org_name} was cancelled. Nothing will be deleted."
+        note = "If you did not cancel it, sign in, review who has access, and change your password."
+    elif kind == "org.delete_expiring":
+        title = "Your organization will be deleted soon"
+        lead = (
+            f"{org_name} is scheduled for permanent deletion on {when} — less than 48 hours from now. "
+            "To keep it, sign in and cancel the deletion before then."
+        )
+        note = "After that time the organization and everything in it cannot be recovered."
+    else:
+        title = "Your organization is scheduled for deletion"
+        lead = (
+            f"{org_name} will be permanently deleted on {when} unless you cancel. "
+            "You can cancel at any time before then in Settings → Organization."
+        )
+        note = "If you did not request this, sign in now, cancel the deletion, and change your password."
+    return _action_email(title=title, lead=lead, button="Open BlissWork", url=web_origin, note=note)
+
+
 def render_support_request_email(
     *, username: str, org_id: str, message: str
 ) -> tuple[str, str]:

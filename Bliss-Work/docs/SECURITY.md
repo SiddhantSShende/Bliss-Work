@@ -9,7 +9,7 @@ covers the security architecture, data protection, and compliance mapping.
 
 | Layer | Control | Where |
 |---|---|---|
-| Identity | Argon2id password hashing (constant-time dummy verify), Ed25519/JWKS access tokens, rotating refresh tokens with family reuse-detection, optional TOTP/WebAuthn as a second factor (org-admin-mandatory available, with a grace-period rollout) | `auth-svc` |
+| Identity | Argon2id password hashing (constant-time dummy verify), Ed25519/JWKS access tokens, rotating refresh tokens with family reuse-detection, optional TOTP (with single-use backup codes) as a second factor — WebAuthn/passkeys were built and then removed, migration `0020_remove_webauthn.sql` (org-admin-mandatory available, with a grace-period rollout) | `auth-svc` |
 | Authorization | Org-scoped claims from verified JWT only (never trusts headers); per-endpoint authz; **Postgres Row-Level Security per org** as a DB-enforced second gate | all services |
 | **Data at rest** | **AES-256-GCM column encryption, per-org DEK** (envelope) for PII + message bodies + task content; per-org keys enable crypto-shredding | auth/messaging/task |
 | Data in transit | TLS at the edge (Caddy / cert-manager), Postgres `sslmode`, Redis auth, internal network isolation (k8s NetworkPolicy) | infra |
@@ -24,7 +24,7 @@ family. Access tokens may remain valid until they expire, even after
 logout** — never state that logout revokes the access JWT, because it
 doesn't; the short TTL is what bounds that residual window instead of a
 Redis denylist every JWT-verifying service would otherwise need. MFA
-(TOTP/WebAuthn) is opt-in per member, and an org can additionally require it
+(TOTP only; WebAuthn was removed) is opt-in per member, and an org can additionally require it
 for `org_admin` roles: turning that policy on starts a grace period
 (`orgs.mfa_grace_period_ends_at`, `MFA_GRACE_PERIOD_DAYS`, default 14 days)
 during which a non-enrolled admin sees a warning banner but can still sign
@@ -76,7 +76,7 @@ route the admin into enrollment.
 | Change management (CC8.1) | CI (lint/test/SAST/scan) gating; PR review |
 | Vulnerability mgmt (CC7.1) | CodeQL (manual dispatch)/Semgrep/Trivy/govulncheck/pip-audit/npm-audit + SBOM |
 | Audit logging (CC7.2) | tamper-evident (hash-chained) `audit_log`; security events to the log pipeline |
-| Incident response (CC7.4) | runbooks below; alerting on the security-event stream |
+| Incident response (CC7.4) | runbooks below; alert rules on the security-event stream (`security.yml`). **Delivery caveat, checked 2026-11-05:** the running production Alertmanager still routes every alert to a dev log sink, not to a human, until its container is recreated with the prod config (`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §5.1) |
 | Secrets management | KMS / Vault / sealed-secrets; rotation procedures in `OPERATIONS.md` |
 
 ## 6. Incident response runbooks
@@ -120,7 +120,7 @@ What the DESKTOP app actually does, in
 
 | Control | Windows | macOS | Linux/X11 |
 |---|---|---|---|
-| `setContentProtection(true)` — window excluded from capture | Yes (`WDA_EXCLUDEFROMCAPTURE`) | Yes (`NSWindowSharingNone`) | **No — documented no-op** |
+| `setContentProtection(true)` — window excluded from capture | Yes (`WDA_EXCLUDEFROMCAPTURE`) | **Partial** — sets `NSWindowSharingNone`, which `ScreenCaptureKit`-based capture ignores (Electron documents this as an intentional macOS change); honoured only by older capture paths | **No — documented no-op** |
 | `PrintScreen` intercepted while we hold focus | Yes | n/a | Yes |
 | macOS `Cmd+Shift+3/4/5` intercepted | n/a | Detected, **not prevented** (OS-reserved chords) | n/a |
 | Warning toast to the user | Yes | Yes | Yes |
@@ -148,16 +148,13 @@ practice: the AppImage and `.deb` are the builds produced natively by this repo.
 1. Content protection blacks the window out in *all* capture, including
    legitimate screen shares. Demoing BlissWork over Zoom, Teams or Meet shows a
    black rectangle, and so does a support call. This is currently always-on.
-2. `screenshot.attempted` reaches the record by one of two routes, and never
-   both. For a user who consented to the activity agent and paired a device it
-   goes through the agent (`main/activity-state.ts`, category `system`).
-   For everyone else — including every web user — the client reports it through
-   the ordinary session beacon it already sends (category `security`), which is
-   session telemetry rather than monitoring. Declining the activity agent
-   therefore costs a member their app-usage record, not the security record of a
-   refused capture. Both routes are `source`-tagged as self-reported, because
-   they are: the client is saying what it saw and refused, which is not the same
-   as proving nothing was captured.
+2. `screenshot.attempted` reaches the record by **one** route: the client
+   reports it through the ordinary session beacon it already sends (category
+   `security`), which is session telemetry rather than monitoring. (An earlier
+   second route through the paired desktop activity agent was removed with that
+   agent on 2026-09-07 — `screenshot-guard.ts`.) It is `source`-tagged as
+   self-reported, because it is: the client is saying what it saw and refused,
+   which is not the same as proving nothing was captured.
 
    Admins read it under **Security** in a member's activity timeline.
 
@@ -165,7 +162,7 @@ practice: the AppImage and `.deb` are the builds produced natively by this repo.
    detected event ALSO posts an ordinary system message into it — "X tried to
    take a screenshot" (`kind: "screenshot_attempt"`, rendered the
    same way a missed-call pill is). This is independent of the telemetry route
-   above: it fires whether or not the activity agent already recorded the
+   above: it fires whether or not the telemetry beacon recorded the
    attempt, and it does nothing when no chat/channel is open. It makes the
    refusal visible to the people IN the conversation, not just to an admin
    later — the audience for "someone here just tried to screenshot this" is the

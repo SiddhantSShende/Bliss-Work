@@ -1,0 +1,74 @@
+{
+  "basis": {
+    "title": "Como foi medido",
+    "reconciled": "Medido a partir da atividade de teclado e ponteiro nos dispositivos desta pessoa; dispositivos sobrepostos são contados uma só vez.",
+    "mixed": "Parte deste período foi registada antes da medição baseada no cursor e usa o método anterior, pelo que as duas partes não são diretamente comparáveis.",
+    "legacy": "Medido com o método anterior (tempo na aplicação e nas páginas). A medição baseada no cursor aplica-se aos dias registados depois de ativada.",
+    "disclaimer": "Comunicado por software nos dispositivos da pessoa: quando esteve ao teclado ou ao rato. Não pode provar presença e não mede a produtividade nem a qualidade do trabalho."
+  },
+  "states": {
+    "active": "Ativo",
+    "idle": "Inativo",
+    "away": "Ausente",
+    "meeting": "Em reuniões",
+    "unknown": "Não observado"
+  },
+  "hints": {
+    "away": "Ecrã bloqueado, em suspensão ou numa pausa.",
+    "meeting": "Tempo em chamadas segundo o registo de chamadas, quer o teclado ou o rato estivessem a ser usados ou não.",
+    "unknown": "Ligado, mas nada conseguiu observar o que se passava."
+  },
+  "task": {
+    "onTask": "Numa tarefa declarada",
+    "unattributed": "Ativo, sem ligação a uma tarefa"
+  },
+  "sources": {
+    "title": "De onde vêm os números",
+    "cursor_primary": "Atividade de teclado e ponteiro",
+    "legacy_os": "Método anterior: tempo de inatividade do sistema operativo",
+    "legacy_renderer": "Método anterior: tempo na janela da aplicação",
+    "server_derived": "Estimado a partir do tempo de ligação",
+    "legacy_unreconciled": "Método anterior: registado antes da medição por cursor",
+    "server_meeting": "Registos de chamadas (do serviço de reuniões)"
+  },
+  "status": {
+    "title": "Medição de atividade",
+    "loading": "A verificar…",
+    "onComputer": "Ativada: a atividade de teclado e ponteiro é medida neste computador. Apenas quando os usa, nunca o que escreve nem onde clica.",
+    "onWindow": "Ativada: a atividade de teclado e ponteiro é medida apenas nesta janela. O trabalho noutras aplicações não é visto.",
+    "off": "Desativada: o seu espaço de trabalho desativou a medição de atividade.",
+    "neverRecorded": "Nunca registado: o que escreve, posições ou trajetos do cursor, capturas de ecrã, conteúdo da área de transferência, títulos de janelas ou endereços web."
+  },
+  "disclosure": {
+    "input": "Quando usa o teclado ou o ponteiro, apenas como horas, para distinguir o tempo ativo, inativo, ausente e em reuniões. Nunca o que escreve nem onde aponta."
+  },
+  "admin": {
+    "title": "Medição de atividade",
+    "description": "Controla se a atividade de teclado e ponteiro de todas as pessoas deste espaço de trabalho é medida e quanto tempo sem entrada conta como inatividade.",
+    "enabled": "Medir a atividade de teclado e ponteiro",
+    "threshold": "Inativo após",
+    "minutesOption": "{{minutes}} min",
+    "saved": "Guardado",
+    "saveFailed": "Não foi possível guardar. Tente novamente.",
+    "offNote": "Quando desativada, nenhuma atividade nova é medida ou guardada para ninguém no espaço de trabalho. Os registos anteriores são mantidos e mostrados tal como foram registados.",
+    "propagation": "As alterações chegam a cada dispositivo em cerca de 15 minutos."
+  },
+  "indicators": {
+    "title": "Padrões que merecem uma segunda olhadela",
+    "note": "Assinalam padrões invulgares no que os dispositivos comunicaram. Não são conclusões sobre uma pessoa: a atividade é comunicada por software no dispositivo e não pode provar que alguém estava presente, e cada padrão tem explicações comuns.",
+    "review": "Para revisão",
+    "info": "Informativo",
+    "days": "Dias: {{days}}",
+    "codes": {
+      "continuous_active": "Entrada sem pausas superiores a cinco minutos durante muitas horas",
+      "very_long_active_day": "Tempo ativo total invulgarmente longo num dia",
+      "active_without_connection": "Atividade comunicada sem ligação ao BlissWork registada (o trabalho offline tem este aspeto)",
+      "late_bulk_delivery": "Grande parte da atividade chegou com mais de um dia de atraso (a recuperação offline tem este aspeto)",
+      "many_devices": "Comunicado a partir de muitos dispositivos diferentes num dia",
+      "shared_device": "Um dispositivo que outras pessoas do espaço de trabalho também usam",
+      "many_rejected_intervals": "O servidor recusou muitos dos registos enviados por este dispositivo",
+      "daily_quota_reached": "Foi atingido o limite diário de registos guardados"
+    },
+    "unknown": "Outro padrão invulgar"
+  }
+}

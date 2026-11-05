@@ -20,6 +20,7 @@ WORKDIR /src
 # until a dependency actually changes.
 COPY services/ws-gateway/go.mod services/ws-gateway/go.sum services/ws-gateway/
 COPY services/shared/kafkaauth/go.mod services/shared/kafkaauth/
+COPY services/shared/authzver/go.mod services/shared/authzver/
 COPY services/shared/backoff/go.mod services/shared/backoff/
 COPY services/shared/internalauth/go.mod services/shared/internalauth/
 WORKDIR /src/services/ws-gateway
@@ -28,6 +29,7 @@ RUN go mod download
 WORKDIR /src
 COPY services/ws-gateway services/ws-gateway
 COPY services/shared/kafkaauth services/shared/kafkaauth
+COPY services/shared/authzver services/shared/authzver
 COPY services/shared/backoff services/shared/backoff
 COPY services/shared/internalauth services/shared/internalauth
 WORKDIR /src/services/ws-gateway

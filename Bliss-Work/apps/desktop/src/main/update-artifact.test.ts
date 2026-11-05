@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickDownloadedFile } from "./update-artifact";
+import { pickDownloadedFile, pickDownloadedFileFor } from "./update-artifact";
 
 const f = (url: string) => ({ url, sha512: url });
 const MAC = [
@@ -46,5 +46,61 @@ describe("pickDownloadedFile", () => {
     ["an empty list", [], "win32", "x64"],
   ] as const)("returns null for %s, so the caller fails closed", (_n, files, platform, arch) => {
     expect(pickDownloadedFile(files, platform as NodeJS.Platform, arch)).toBeNull();
+  });
+});
+
+describe("pickDownloadedFileFor", () => {
+  const nativeArm = { platform: "darwin", arch: "arm64", underArm64Translation: false } as const;
+  const nativeIntel = { platform: "darwin", arch: "x64", underArm64Translation: false } as const;
+  const rosetta = { platform: "darwin", arch: "x64", underArm64Translation: true } as const;
+
+  it("native arm64 Mac gets the arm64 zip", () => {
+    expect(pickDownloadedFileFor(MAC, nativeArm)?.url).toBe("BlissWork-mac-arm64.zip");
+  });
+
+  it("native Intel Mac gets the x64 zip", () => {
+    expect(pickDownloadedFileFor(MAC, nativeIntel)?.url).toBe("BlissWork-mac-x64.zip");
+  });
+
+  // electron-updater's MacUpdater installs the arm64 zip here, so that is the
+  // hash the second-source check must compare — process.arch says "x64".
+  it("an x64 app under Rosetta is checked against the arm64 zip electron-updater will install", () => {
+    expect(pickDownloadedFileFor(MAC, rosetta)?.url).toBe("BlissWork-mac-arm64.zip");
+  });
+
+  it("Rosetta falls back to x64 only when the manifest has no arm64 zip at all", () => {
+    const x64Only = [f("BlissWork-mac-x64.dmg"), f("BlissWork-mac-x64.zip")];
+    expect(pickDownloadedFileFor(x64Only, rosetta)?.url).toBe("BlissWork-mac-x64.zip");
+  });
+
+  it("fails closed rather than falling back to x64 when the arm64 zip is ambiguous", () => {
+    const ambiguous = [f("a-mac-arm64.zip"), f("b-mac-arm64.zip"), f("BlissWork-mac-x64.zip")];
+    expect(pickDownloadedFileFor(ambiguous, rosetta)).toBeNull();
+  });
+
+  it("an arm64 dmg alone does not count as an arm64 update (the updater installs the zip)", () => {
+    const dmgOnly = [f("BlissWork-mac-arm64.dmg"), f("BlissWork-mac-x64.zip")];
+    expect(pickDownloadedFileFor(dmgOnly, rosetta)?.url).toBe("BlissWork-mac-x64.zip");
+  });
+
+  // On Windows the same flag means x64-on-ARM64, but electron-updater keeps
+  // installing the x64 build there: the pick must not move.
+  it("does not change Windows or Linux, even when the translation flag is set", () => {
+    const win = [f("BlissWork-windows-x64.exe")];
+    expect(pickDownloadedFileFor(win, { platform: "win32", arch: "x64", underArm64Translation: true })?.url).toBe(
+      "BlissWork-windows-x64.exe",
+    );
+    const linux = [f("BlissWork-linux-x64.AppImage")];
+    expect(pickDownloadedFileFor(linux, { platform: "linux", arch: "x64", underArm64Translation: true })?.url).toBe(
+      "BlissWork-linux-x64.AppImage",
+    );
+  });
+
+  it("agrees with pickDownloadedFile whenever the process is not under translation", () => {
+    for (const arch of ["arm64", "x64"]) {
+      expect(pickDownloadedFileFor(MAC, { platform: "darwin", arch, underArm64Translation: false })).toEqual(
+        pickDownloadedFile(MAC, "darwin", arch),
+      );
+    }
   });
 });

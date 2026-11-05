@@ -24,6 +24,8 @@ from ..config import settings
 from ..db import dispose_engine, init_engine, session, set_bypass_rls
 from ..ingest import SECURITY_MIRROR_ACTIONS
 from ..logging_setup import configure_logging, log
+from ..meeting_sync import sync_meeting_stints
+from ..reconcile_store import rollup_late, rollup_reconciled
 
 # `day` is a date, and a date only means something once you name a zone. The tz
 # is applied identically here and in the UI's label ("days counted in UTC"), so
@@ -175,8 +177,11 @@ async def rollup_day(day: date) -> None:
         # rather than inserting and immediately updating.
         await db.execute(_SESSION_ROLLUP, {"day": day})
         await db.execute(_EVENT_ROLLUP, {"day": day, "mirror": sorted(SECURITY_MIRROR_ACTIONS)})
+        # Last: reconciliation upserts onto the row the two above just wrote (or
+        # creates it), filling only the rec_* columns and leaving the legacy ones alone.
+        reconciled = await rollup_reconciled(db, day)
         await db.commit()
-    log.info("rollup_complete", day=day.isoformat(), timezone=_TZ)
+    log.info("rollup_complete", day=day.isoformat(), timezone=_TZ, reconciled=reconciled)
 
 
 # Advisory-lock key for the in-process roller, analogous to sessions._SWEEP_LOCK
@@ -223,6 +228,10 @@ class Roller:
 
     async def roll_once(self) -> None:
         today = datetime.now(timezone.utc).date()
+        # Pull the server's meeting record first, in its own short transactions: the
+        # reconcile below uses it, and the HTTP read must not hold the roll's advisory lock.
+        # Never raises; a failure leaves meeting time where it was and says so in the state row.
+        await sync_meeting_stints()
         async with session() as db:
             await set_bypass_rls(db)
             # Held for the whole tick (XACT-scoped, released on commit/rollback
@@ -235,6 +244,9 @@ class Roller:
             for day in (today - timedelta(days=1), today):
                 await db.execute(_SESSION_ROLLUP, {"day": day})
                 await db.execute(_EVENT_ROLLUP, {"day": day, "mirror": sorted(SECURITY_MIRROR_ACTIONS)})
+                await rollup_reconciled(db, day)
+            # Older days that received late intervals (offline devices flushing).
+            await rollup_late(db, datetime.now(timezone.utc) - timedelta(hours=3))
             await db.commit()
 
 

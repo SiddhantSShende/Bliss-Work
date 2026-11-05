@@ -78,9 +78,28 @@ const GRANDFATHERED_VERSIONS = {
     // tables), both are fully idempotent, and filename-sort order between
     // them carries no dependency either way.
     "0029": "0029_call_recordings_one_active_per_call.sql + 0029_call_transcript.sql",
+    // Both are in 99244974, the commit every prod messaging-svc replica runs
+    // (`git merge-base --is-ancestor 7f8b89de 99244974` and `... 7fdcf29b
+    // 99244974` both hold), and that image only serves after Store.Migrate has
+    // succeeded, so both are in prod's ledger. Same reasoning as 0029: the
+    // pair touch disjoint objects (columns on idempotency_keys vs. the new
+    // message_stars table), both are fully idempotent, and nothing in 0035+
+    // depends on their relative order. Renaming either would strand its ledger
+    // row and re-run the file under the new name — the next free version for
+    // new work is 0046.
+    "0034": "0034_idempotency_state.sql + 0034_message_stars.sql",
   },
   "services/task-svc/migrations": {
     "003": "003_column_encryption.sql + 003_rls.sql",
+    // Both are in 99244974 and applied in prod: task-svc's boot there logged
+    // `migrations_complete total=22 applied=0`, i.e. all 22 files, both of
+    // these included, were already in the ledger. The pair touch unrelated
+    // tables (idempotency_keys vs. task_assignees). Renaming the fingerprint
+    // file would re-run its DELETE/UPDATE backfill against prod's
+    // idempotency_keys under the new name, and
+    // tests/integration/test_idempotency_migration_compat.py pins its filename.
+    // Next free version for new work is 021.
+    "014": "014_idempotency_actor_fingerprint.sql + 014_task_reassignment.sql",
   },
 };
 

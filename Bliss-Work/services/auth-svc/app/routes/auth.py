@@ -174,6 +174,13 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO |
             ),
             {"uid": user_id, "rid": admin_role, "org": org_id},
         )
+        # The founder is the Owner. Assigned here, after the user and the admin
+        # grant exist, because orgs_owner_insert_guard (0027) forbids naming an
+        # owner at INSERT and orgs_owner_guard validates eligibility on UPDATE.
+        await conn.execute(
+            text("UPDATE orgs SET owner_user_id = :uid WHERE id = :org"),
+            {"uid": user_id, "org": org_id},
+        )
 
         dto = await service.user_dto(conn, user_id)
         assert dto is not None

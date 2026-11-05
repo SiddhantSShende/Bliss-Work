@@ -66,6 +66,8 @@ export function buildPlatformConfig(bridge: Bridge, endpoints: Endpoints, queues
     hasPreciseLocation: () => bridge.hasPreciseLocation(),
     osActivityTracking: bridge.osActivityTracking,
     drainActivitySpans: bridge.osActivityTracking ? () => bridge.drainActivitySpans() : undefined,
+    readOsInput: bridge.readOsInput ? () => bridge.readOsInput!() : undefined,
+    activityPlatform: bridge.activityPlatform,
     // Forwarded only when the host actually has one, so `config.openLocationSettings`
     // stays a truthful capability check in the shared app code.
     openLocationSettings: bridge.openLocationSettings

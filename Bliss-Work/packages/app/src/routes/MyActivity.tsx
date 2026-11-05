@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronLeft, Eye } from "lucide-react";
 import { PageHeader } from "@taskboard/ui";
 import { MemberTimeline } from "../features/member/MemberTimeline";
+import { TrackingStatus } from "../features/member/TrackingStatus";
 
 /**
  * A member's own activity record.
@@ -15,6 +16,7 @@ import { MemberTimeline } from "../features/member/MemberTimeline";
  */
 export function MyActivity() {
   const { t } = useTranslation("members");
+  const { t: tm } = useTranslation("activityMeasurement");
   const nav = useNavigate();
 
   return (
@@ -39,6 +41,7 @@ export function MyActivity() {
         <ul className="list-disc space-y-1 pl-5 leading-relaxed">
           <li>{t("myActivity.bullets.signInOut")}</li>
           <li>{t("myActivity.bullets.appUsage", { brand: "BlissWork" })}</li>
+          <li>{tm("disclosure.input")}</li>
           <li>{t("myActivity.bullets.messagesAndTasks")}</li>
           <li>{t("myActivity.bullets.deviceAndLocation")}</li>
         </ul>
@@ -49,6 +52,8 @@ export function MyActivity() {
             would imply the rest had been deleted, and it has not been. */}
         <p className="leading-relaxed">{t("myActivity.retentionNote")}</p>
       </section>
+
+      <TrackingStatus />
 
       <MemberTimeline userId="me" />
     </div>

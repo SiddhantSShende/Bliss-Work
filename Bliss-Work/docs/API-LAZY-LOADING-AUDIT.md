@@ -1,5 +1,10 @@
 # Service API Lazy Loading & On-Demand Fetching — Repository Audit
 
+> **Status banner (2026-11-04 deep cleanup).** Written as audit-only; since then, per direct inspection: **D1/S3 and S4 are implemented** (`AppShell` fetches the lightweight
+> `unread-counts` and `notifications/unread-count` endpoints instead of four full lists), and **S1 is done** (`AvailablePeople` no longer calls the org-wide presence endpoint).
+> **S2 (gating Search's three cross-domain queries) is not implemented** — it was a product decision. D2/D3 were not re-verified. This file stays at its path because `AppShell.tsx`,
+> `client.ts`, `messaging-svc` and `notification-svc` cite sections D1/S3. Frontend request behaviour today: [`architecture/FRONTEND_LOADING_AND_NAVIGATION.md`](architecture/FRONTEND_LOADING_AND_NAVIGATION.md).
+
 **Audit only. Nothing in this document was implemented.** No frontend, backend,
 or Electron code was modified to produce it, nothing was committed, and no
 concurrent/uncommitted work was touched. Every claim below is either

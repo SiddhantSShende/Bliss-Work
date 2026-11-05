@@ -325,6 +325,13 @@ func (c *Consumer) handle(ctx context.Context, tx pgx.Tx, value []byte) error {
 		return c.purgeOrg(ctx, tx, ev.OrgID)
 	}
 
+	// The Owner's deletion notices (requested / cancelled / expiring). Same
+	// topic, different shape: re-reads the raw bytes.
+	switch ev.Type {
+	case events.TypeOrgDeleteRequested, events.TypeOrgDeleteCancelled, events.TypeOrgDeleteExpiring:
+		return c.orgDeleteNotice(ctx, tx, value)
+	}
+
 	// Same reasoning: a different topic and a different shape, so it re-reads
 	// the raw bytes rather than pretending to be a task event.
 	if ev.Type == events.TypeChannelMemberJoined {

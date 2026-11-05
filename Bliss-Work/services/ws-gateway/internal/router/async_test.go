@@ -19,7 +19,7 @@ import (
 
 // The routed path's isolated fixes: chunked/parallel outbox writes and pushes that
 // do not hold the consumer. (How it differs from broadcast mode, and what is left
-// alone, is in docs/WEBSOCKET_PHASE3_REMEDIATION.md §5.)
+// alone, is in docs/architecture/WEBSOCKET_ARCHITECTURE.md §1.9.)
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 

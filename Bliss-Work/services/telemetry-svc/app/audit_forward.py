@@ -134,3 +134,40 @@ async def forward_file_events(
         # A permanent answer (the actor is not a member of the org): retrying
         # cannot change it, so it is logged, not raised.
         log.warning("file_audit_events_rejected", rejected=result["rejected"], events=len(batch))
+
+
+# ── Organisation-setting changes ─────────────────────────────────────────────
+class AuditRefused(AuditForwardError):
+    """auth-svc answered, and refused: the actor is not (or no longer) an admin of this org."""
+
+
+async def forward_setting_events(org_id: str, events: list[dict], client: httpx.AsyncClient | None = None) -> None:
+    """Record a change to the workspace's activity-tracking settings in auth-svc's audit log.
+
+    Unlike file events this FAILS CLOSED, in every way: no secret configured, auth-svc unreachable, any
+    answer but 200, or an actor auth-svc does not accept as an admin. The caller changes the setting and
+    reports it in ONE transaction and commits only after this returns, so a change to what is recorded
+    about people is never made without being on the audit log, and never audited if it was refused.
+    Redelivery is harmless: auth-svc writes one row per eventId."""
+    if not events:
+        return
+    if not settings.auth_internal_token:
+        log.error("setting_audit_no_token", events=len(events))
+        raise AuditForwardError("no auth-svc secret configured")
+    url = f"{settings.auth_internal_base.rstrip('/')}/internal/audit/org-setting-events"
+    try:
+        resp = await (client or _shared_client()).post(
+            url, json={"orgId": org_id, "events": events}, headers={"X-Internal-Token": settings.auth_internal_token}
+        )
+    except httpx.HTTPError as exc:
+        log.warning("setting_audit_forward_failed", error=type(exc).__name__)
+        raise AuditForwardError("auth-svc unreachable") from exc
+    if resp.status_code != 200:
+        log.warning("setting_audit_forward_rejected", status=resp.status_code)
+        raise AuditForwardError(f"auth-svc answered {resp.status_code}")
+    result = resp.json()
+    if result.get("rejected"):
+        log.warning("setting_audit_actor_refused", rejected=result["rejected"])
+        raise AuditRefused("auth-svc does not recognise the actor as an admin of this organisation")
+    if result.get("written", 0) + result.get("duplicates", 0) != len(events):
+        raise AuditForwardError("auth-svc did not confirm every event")

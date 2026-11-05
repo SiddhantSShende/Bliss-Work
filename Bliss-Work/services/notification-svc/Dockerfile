@@ -18,6 +18,7 @@ WORKDIR /src
 # dependency actually changes.
 COPY services/notification-svc/go.mod services/notification-svc/go.sum services/notification-svc/
 COPY services/shared/kafkaauth/go.mod services/shared/kafkaauth/
+COPY services/shared/authzver/go.mod services/shared/authzver/
 COPY services/shared/jwtauth/go.mod services/shared/jwtauth/
 WORKDIR /src/services/notification-svc
 RUN go mod download
@@ -26,6 +27,7 @@ RUN go mod download
 WORKDIR /src
 COPY services/notification-svc services/notification-svc
 COPY services/shared/kafkaauth services/shared/kafkaauth
+COPY services/shared/authzver services/shared/authzver
 COPY services/shared/jwtauth services/shared/jwtauth
 WORKDIR /src/services/notification-svc
 
@@ -42,12 +44,14 @@ FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6
 RUN apk add --no-cache wget ca-certificates
 
 # Unprivileged runtime user/group.
-RUN adduser -D -u 10001 app
+# /app is created and owned by `app` here, and each binary is copied with --chown,
+# rather than a trailing `RUN chown -R /app`: that RUN would store a second full copy
+# of every binary in its own layer (82 MB of dead weight in messaging-svc).
+RUN adduser -D -u 10001 app && mkdir -p /app && chown app:app /app
 
 WORKDIR /app
-COPY --from=build /out/notification-svc /app/notification-svc
-COPY --from=build /out/prune-event-tables /app/prune-event-tables
-RUN chown -R app:app /app
+COPY --chown=app:app --from=build /out/notification-svc /app/notification-svc
+COPY --chown=app:app --from=build /out/prune-event-tables /app/prune-event-tables
 
 USER app
 

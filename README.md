@@ -12,3 +12,5 @@ BlissWork is a comprehensive enterprise communication and collaboration platform
 See the respective directories for detailed setup instructions:
 - [Bliss-Work README](./Bliss-Work/README.md)
 - [Bliss-Website README](./Bliss-Website/README.md)
+
+Documentation index: [Bliss-Work/docs/README.md](./Bliss-Work/docs/README.md)

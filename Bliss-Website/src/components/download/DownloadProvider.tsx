@@ -245,11 +245,14 @@ function PlatformCard({ id, recommended }: { id: PlatformId; recommended: boolea
             key={a.url}
             href={a.url}
             download
+            title={a.experimental ? "Unsigned testing build — not notarized" : undefined}
             className={cn(
               "group inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all",
-              i === 0
-                ? "bg-gradient-to-br from-brand-from to-brand-to text-accent-fg shadow-[0_6px_18px_-8px_var(--color-accent)] hover:-translate-y-0.5 hover:brightness-105"
-                : "border border-border text-fg hover:bg-surface-2",
+              a.experimental
+                ? "border border-dashed border-warning/50 text-warning hover:bg-warning/10"
+                : i === 0
+                  ? "bg-gradient-to-br from-brand-from to-brand-to text-accent-fg shadow-[0_6px_18px_-8px_var(--color-accent)] hover:-translate-y-0.5 hover:brightness-105"
+                  : "border border-border text-fg hover:bg-surface-2",
             )}
           >
             <Download size={14} />
@@ -257,6 +260,13 @@ function PlatformCard({ id, recommended }: { id: PlatformId; recommended: boolea
           </a>
         ))}
       </div>
+      {p.assets.some((a) => a.experimental) && (
+        <p className="mt-3 text-[11px] leading-snug text-muted">
+          <span className="font-semibold text-warning">Experimental macOS Testing Build — Unsigned.</span>{" "}
+          This macOS testing build is not signed or notarized. macOS Gatekeeper may require manual
+          approval before the application can be opened.
+        </p>
+      )}
     </div>
   );
 }

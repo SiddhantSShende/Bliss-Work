@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "Seul le propriétaire de l'organisation peut supprimer cet espace de travail. Demandez-le au propriétaire si nécessaire.",
+      "pendingMessage": "Une suppression est programmée. Seul le propriétaire de l'organisation peut l'annuler."
+    },
     "toasts": {
       "scheduledTitle": "Suppression de l'espace de travail planifiée",
       "scheduledDescription": "Tout le monde a été déconnecté. Vous pouvez annuler jusqu'à l'échéance.",

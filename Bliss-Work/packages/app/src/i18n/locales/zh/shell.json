@@ -75,7 +75,7 @@
     "downloadHeading": "下载 {{brand}}",
     "requirement": {
       "windows": "Windows 10 和 11 · 64 位",
-      "mac": "macOS 11 Big Sur 或更高版本",
+      "mac": "macOS 12 Monterey 或更高版本",
       "linux": "AppImage（通用）或 .deb"
     }
   },

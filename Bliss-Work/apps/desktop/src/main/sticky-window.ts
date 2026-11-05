@@ -2,6 +2,7 @@ import { BrowserWindow } from "electron";
 import { join } from "node:path";
 import { appIcon } from "./assets";
 import { attachToDesktopLayer } from "./desktop-layer";
+import { attachToMacDesktopLevel } from "./desktop-level-mac";
 import { hardenWindow } from "./harden";
 import { getStickyMaxSize, setNoteResizable, STICKY_MIN_SIZE } from "./sticky-resize";
 import { DEV_URL, preloadSticky, rendererDir } from "./window-paths";
@@ -17,8 +18,12 @@ export function createStickyWindow(collapsed = false): BrowserWindow {
   //     no click on the desktop to reappear. Electron cannot express that, so
   //     desktop-layer.ts places the window with a Win32 call; if that is
   //     unavailable the note is still an ordinary non-topmost window.
-  //   • macOS / Linux — alwaysOnTop at the "screen-saver" level (the highest
-  //     Electron offers), visible on all workspaces and over fullscreen apps.
+  //   • macOS — on the DESKTOP level, the same intent as Windows: above the
+  //     wallpaper and Finder icons, below every normal window, on every Space.
+  //     desktop-level-mac.ts sets the NSWindow level through Electron's
+  //     setAlwaysOnTop; it is not floating, so it never covers another app.
+  //   • Linux — alwaysOnTop at the "screen-saver" level (the highest Electron
+  //     offers), visible on all workspaces and over fullscreen apps.
   //     `type: "desktop"` is deliberately not used: it parked the note behind
   //     every window on Linux.
   //
@@ -40,6 +45,7 @@ export function createStickyWindow(collapsed = false): BrowserWindow {
   //
   // The StickyManager confines its position to the primary display.
   const onDesktopLayer = process.platform === "win32";
+  const onMacDesktopLevel = process.platform === "darwin";
   const maxSize = getStickyMaxSize();
   const win = new BrowserWindow({
     // Wide enough for "Acknowledge" and "Ignore" to sit side by side with their
@@ -85,8 +91,9 @@ export function createStickyWindow(collapsed = false): BrowserWindow {
     resizable: true,
     movable: true,
     skipTaskbar: true,
-    // Topmost from the first frame off Windows; on Windows the note is NOT topmost.
-    alwaysOnTop: !onDesktopLayer,
+    // Topmost from the first frame on Linux only; on Windows and macOS the note is
+    // NOT floating — it lives on the desktop layer (see above).
+    alwaysOnTop: !onDesktopLayer && !onMacDesktopLevel,
     focusable: true,
     hasShadow: true,
     maximizable: false,
@@ -110,6 +117,8 @@ export function createStickyWindow(collapsed = false): BrowserWindow {
 
   if (onDesktopLayer) {
     attachToDesktopLayer(win);
+  } else if (onMacDesktopLevel) {
+    attachToMacDesktopLevel(win);
   } else {
     // Highest priority in the window stack. The constructor flag alone puts the
     // note at the ordinary "floating" level, which a fullscreen app or another

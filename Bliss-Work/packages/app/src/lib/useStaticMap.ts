@@ -14,7 +14,10 @@ import { useRuntime } from "./runtime";
  *
  * Resolves to null whenever no thumbnail is available (no provider key, upstream
  * down, request failed). That is a supported state: LocationBubble renders the
- * coordinates card, which is fully functional on its own.
+ * coordinates card, which is fully functional on its own. A request that outlives
+ * its (short) deadline REJECTS instead, so the slow moment is not cached as "no
+ * map" — it shows the same card, and tries again when the bubble next mounts or
+ * the window regains focus. Nothing waits on this: the bubble never gates on it.
  */
 export function useStaticMap(lat: number, lng: number, zoom = 15) {
   const { api } = useRuntime();
@@ -25,12 +28,13 @@ export function useStaticMap(lat: number, lng: number, zoom = 15) {
 
   const { data: blob, isLoading } = useQuery({
     queryKey: ["staticMap", key],
-    queryFn: () => api.staticMap(lat, lng, zoom),
+    // `signal`: scrolling the bubble away cancels the download instead of finishing it unseen.
+    queryFn: ({ signal }) => api.staticMap(lat, lng, zoom, { signal }),
     // Map tiles for fixed coordinates never change.
     staleTime: Infinity,
     gcTime: 30 * 60_000,
     // The endpoint already answers 204 rather than failing, so a rejection here
-    // means the network is down — retrying would just spin.
+    // means the network is down or the deadline passed — retrying would just spin.
     retry: false,
   });
 

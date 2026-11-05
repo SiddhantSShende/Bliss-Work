@@ -9,6 +9,8 @@ import (
 
 	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/lestrrat-go/jwx/v2/jwt"
+
+	"github.com/task-board/shared-authzver"
 )
 
 // Membership is one organization this person belongs to, and the user id they
@@ -46,6 +48,11 @@ type Claims struct {
 	// claim existed — such a connection simply cannot be targeted by a
 	// session-scoped revoke and is only reached by its own token expiry.
 	SessionID string
+	// AuthzVersion is the `av` claim: the holder's authorization version when
+	// the token was minted. A token older than the holder's latest role,
+	// standing or ownership change is refused (CheckAuthz) at the handshake, on
+	// renewal, on every ping tick, and by authz:changed announcements.
+	AuthzVersion int64
 }
 
 // Verifier validates EdDSA JWTs against a cached JWKS.
@@ -53,6 +60,7 @@ type Verifier struct {
 	cache  *jwk.Cache
 	url    string
 	issuer string
+	guard  *authzver.Guard
 }
 
 // NewVerifier builds a Verifier that fetches the JWKS at jwksURL and refreshes
@@ -64,7 +72,35 @@ func NewVerifier(ctx context.Context, jwksURL, issuer string) (*Verifier, error)
 	}
 	// Best-effort warm-up; do not fail startup if auth-svc is not yet ready.
 	_, _ = cache.Refresh(ctx, jwksURL)
-	return &Verifier{cache: cache, url: jwksURL, issuer: issuer}, nil
+	guard, err := authzver.FromEnv("ws-gateway")
+	if err != nil {
+		return nil, err
+	}
+	return &Verifier{cache: cache, url: jwksURL, issuer: issuer, guard: guard}, nil
+}
+
+// Guard exposes the authorization-version guard (for the authz:changed watcher).
+func (v *Verifier) Guard() *authzver.Guard { return v.guard }
+
+// CheckAuthz refuses claims older than the holder's last authorization change.
+// It returns authzver.ErrStale (401) or authzver.ErrUnavailable (503: Redis
+// cannot vouch for an administrator's token, so it fails closed). A socket is a
+// GET, so only administrators are refused when Redis is down; an ordinary
+// member's socket falls back exactly like an ordinary member's read.
+func (v *Verifier) CheckAuthz(ctx context.Context, c *Claims, method string) error {
+	return v.guard.Check(ctx, authzver.Claims{Sub: c.UserID, AV: c.AuthzVersion, Roles: c.Roles}, method)
+}
+
+// VerifyFor is Verify followed by CheckAuthz for the given HTTP method.
+func (v *Verifier) VerifyFor(ctx context.Context, token, method string) (*Claims, error) {
+	c, err := v.Verify(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if err := v.CheckAuthz(ctx, c, method); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // Verify parses and validates a Bearer token, returning the derived claims.
@@ -117,6 +153,12 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 
 	if claims.UserID == "" || claims.OrgID == "" {
 		return nil, errors.New("token missing sub/org_id")
+	}
+
+	if av, ok := parsed.Get("av"); ok {
+		if f, ok := av.(float64); ok && f >= 1 && f == float64(int64(f)) {
+			claims.AuthzVersion = int64(f)
+		}
 	}
 
 	if sid, ok := parsed.Get("sid"); ok {

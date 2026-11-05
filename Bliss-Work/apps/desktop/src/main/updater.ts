@@ -1,7 +1,7 @@
 import { app, dialog, type BrowserWindow } from "electron";
 import electronUpdater, { type UpdateInfo } from "electron-updater";
 import { checkSecondSource } from "./update-integrity";
-import { pickDownloadedFile } from "./update-artifact";
+import { pickDownloadedFileFor } from "./update-artifact";
 import { mainT } from "./i18n";
 
 // electron-updater ships CommonJS; under ESM interop the named exports live on the
@@ -213,7 +213,11 @@ async function verifyAndDownload(info: UpdateInfo): Promise<void> {
   let artifactFileName = info.path;
   let expectedSha512 = info.sha512;
   if (info.files?.length) {
-    const artifact = pickDownloadedFile(info.files, process.platform, process.arch);
+    const artifact = pickDownloadedFileFor(info.files, {
+      platform: process.platform,
+      arch: process.arch,
+      underArm64Translation: app.runningUnderARM64Translation === true,
+    });
     if (!artifact) {
       refuse(`no ${process.platform}/${process.arch} installer in the update manifest`);
       return;

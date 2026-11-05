@@ -1,6 +1,7 @@
 import { ipcMain } from "electron";
 import type { ActivityOutbox } from "./activity-outbox";
 import type { ActivityTracker } from "./activity-tracker";
+import type { OsInputSampler } from "./os-input";
 import type { StickyManager } from "./sticky-manager";
 import type { ChatStickyManager } from "./chat-sticky-manager";
 import { userIdFromToken } from "./notifier";
@@ -12,6 +13,7 @@ export interface AuthIpcDeps {
   fromMainWindow(e: { sender: Electron.WebContents }): boolean;
   activityOutbox: ActivityOutbox;
   activityTracker: ActivityTracker | null;
+  osInput: OsInputSampler | null;
   getSessionUserId(): string | null;
   setSessionUserId(id: string | null): void;
   setActivityOwner(id: string | null): void;
@@ -49,6 +51,15 @@ export function registerAuthIpc(deps: AuthIpcDeps): void {
   ipcMain.handle("activity:drain", (e) => {
     if (!deps.fromMainWindow(e)) return [];
     return deps.activityOutbox.drain(deps.getSessionUserId());
+  });
+
+  // The cursor-activity engine's OS source: seconds since the last input, whether
+  // the screen is locked, and lock/suspend transitions since the last read. Null
+  // sampler (Linux) answers null, which the renderer reads as "measure from window
+  // events instead" — the preload does not even expose the channel there.
+  ipcMain.handle("activity:os-input", (e) => {
+    if (!deps.fromMainWindow(e)) return null;
+    return deps.osInput?.sample() ?? null;
   });
 
   // See src/main/session-token.ts: the packaged renderer is on file://, so it

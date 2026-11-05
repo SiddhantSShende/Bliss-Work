@@ -92,13 +92,14 @@ export function notificationRoute(notification: NotificationTarget): string | nu
 }
 
 /** The family a notification belongs to — what its icon and grouping are drawn from. */
-export type NotificationCategory = "task" | "chat" | "channel" | "meeting" | "call" | "billing" | "other";
+export type NotificationCategory = "task" | "chat" | "channel" | "meeting" | "call" | "billing" | "organization" | "other";
 
 /**
  * Task → task, DM / channel message → chat, channel added / created → channel,
  * meeting scheduled / updated / started / cancelled / invitation → meeting; being added to
  * an ad-hoc call (CALL_ADDED) → call; a membership's billing lapsing, being suspended, or
- * an org's credit balance running low → billing. Anything else is "other": shown, with a
+ * an org's credit balance running low → billing; the Owner's organization-deletion notices
+ * (ORG_DELETE_*) → organization. Anything else is "other": shown, with a
  * generic presentation, never dropped.
  * The kind families (TASK_, MEETING_, CHANNEL_, MEMBERSHIP_) are matched by prefix so a
  * sibling a newer server adds lands in the right family; CHANNEL_MESSAGE is the one exception.
@@ -111,6 +112,7 @@ export function notificationCategory(kind: string): NotificationCategory {
   // A call somebody was added to (CALL_ADDED) is a call, not a calendar entry.
   if (kind.startsWith("CALL_")) return "call";
   if (kind.startsWith("MEMBERSHIP_")) return "billing";
+  if (kind.startsWith("ORG_")) return "organization";
   return "other";
 }
 

@@ -1,0 +1,98 @@
+# Authorization freshness: the stale-claim revocation path (migrations/0029,
+# services/shared/authz_version, services/shared/authzver, auth-svc
+# app/authz_publish.py). See docs/operations/OWNER_GOVERNANCE.md.
+#
+# What these protect: an administrator whose role was removed must stop being an
+# administrator everywhere immediately. That depends on auth-svc publishing the
+# new authorization version to Redis and on every service being able to read it.
+# If either half is broken the system FAILS CLOSED for administrators (503) —
+# safe, but an outage for them — so these page early.
+groups:
+  - name: authorization-freshness
+    rules:
+      # auth-svc has not completed a reconcile pass for 90 s: the Redis sentinel
+      # (TTL 90 s) is about to expire or already has, and every administrator
+      # token in every service starts failing closed.
+      - alert: AuthzPublisherStalled
+        expr: time() - authz_publisher_last_success_timestamp_seconds > 90
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "auth-svc is not publishing authorization versions to Redis"
+          description: "No complete reconcile pass for {{ $value | humanizeDuration }}. Administrator requests will fail closed (503) once the Redis sentinel expires. Check auth-svc logs for authz_reconcile_failed and Redis health."
+
+      # A publish failed (reconcile loop or after a mutating request). A mutation
+      # answered 503 AUTHZ_PROPAGATION_PENDING is committed but not yet enforced.
+      - alert: AuthzPublishFailing
+        expr: increase(authz_publish_failures_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Authorization versions could not be written to Redis"
+          description: "Role/standing changes are committed in the database but may not be enforced in other services until Redis recovers. Check Redis memory (noeviction) and connectivity."
+
+      # Services are refusing requests because they cannot establish freshness.
+      - alert: AuthzFailClosed
+        expr: sum by (service) (rate(authz_check_total{result=~"fail_closed_.*"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is failing closed on authorization checks"
+          description: "Administrator/write requests are being rejected (503) because Redis is unreachable or its authorization state is missing. This is the designed safe behaviour; restore Redis / the auth-svc publisher."
+
+      # Members reading under the documented fallback means Redis is degraded,
+      # even though nothing is being refused.
+      - alert: AuthzDegradedFallback
+        expr: sum by (service) (rate(authz_check_total{result=~"degraded_allow_.*"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} is serving member reads without a freshness check"
+          description: "Redis authorization state is unavailable; ordinary member reads are allowed for at most their token's remaining lifetime."
+
+  # Owner deletion notices (auth-svc app/org_delete_notices.py -> email-worker).
+  # email-worker exposes no /metrics, so its dead-letters are watched where they
+  # land: the DLQ topic's offset (kafka-exporter). `email_consumed.state = 'failed'`
+  # holds the per-notice status (see docs/operations/OWNER_GOVERNANCE.md).
+  - name: owner-deletion-notices
+    rules:
+      - alert: OwnerNoticeEmailDeadLettered
+        expr: increase(kafka_topic_partition_current_offset{topic="email-worker-dlq"}[15m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An email (possibly an Owner deletion notice) was dead-lettered"
+          description: "email-worker gave up on a message. Check `SELECT * FROM email_consumed WHERE state = 'failed'` in emaildb and the org_notice_dead_lettered log line, then re-drive."
+
+  # External audit archive (auth-svc app/audit_archive.py, infra/postgres/audit/).
+  - name: audit-archive
+    rules:
+      # No archive configured = audit entries have no independent copy.
+      - alert: AuditArchiveNotConfigured
+        expr: audit_archive_enabled == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "auth-svc has no external audit archive configured"
+          description: "AUDIT_ARCHIVE_DATABASE_URL is unset, so tampering with authdb's audit_log would go undetected. See docs/operations/OWNER_GOVERNANCE.md."
+      - alert: AuditArchiveExportStalled
+        expr: audit_archive_enabled == 1 and time() - audit_archive_last_success_timestamp_seconds > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Audit entries are not reaching the external archive"
+          description: "No complete export pass for over 5 minutes (archive unreachable, or authdb is missing history the archive holds — check audit_archive_authdb_gap in the auth-svc logs)."
+      - alert: AuditArchiveAuthdbGap
+        expr: increase(audit_archive_authdb_gaps_total[15m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "authdb is missing audit history that the archive holds"
+          description: "Treat as tampering until proven otherwise: run `python -m app.jobs.audit_reconcile` and preserve both databases."

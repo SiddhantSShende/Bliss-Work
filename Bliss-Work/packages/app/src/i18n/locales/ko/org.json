@@ -127,6 +127,10 @@
     }
   },
   "deleteOrgSection": {
+    "ownerOnly": {
+      "message": "이 워크스페이스는 조직 소유자만 삭제할 수 있어요. 삭제가 필요하면 소유자에게 요청하세요.",
+      "pendingMessage": "삭제가 예약되어 있어요. 조직 소유자만 취소할 수 있어요."
+    },
     "toasts": {
       "scheduledTitle": "워크스페이스 삭제가 예약되었어요",
       "scheduledDescription": "모든 사용자가 로그아웃되었어요. 기한 전까지는 취소할 수 있어요.",

@@ -1,3 +1,11 @@
+/** The rejection {@link withLoadTimeout} raises, so a caller can tell a deadline from a real failure. */
+export class LoadTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LoadTimeoutError";
+  }
+}
+
 /**
  * Turn a STALLED (never resolves, never rejects) promise into a genuine
  * rejection after `timeoutMs`.
@@ -14,7 +22,7 @@
  */
 export function withLoadTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    const timer = setTimeout(() => reject(new LoadTimeoutError(message)), timeoutMs);
     promise.then(
       (v) => {
         clearTimeout(timer);

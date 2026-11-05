@@ -28,6 +28,8 @@ from ..security.auth_dep import Principal, get_principal
 from ..security.origin import enforce_origin
 from crypto import cryptor
 from . import mfa_service, session_events
+from .members_service import _lock_org_admins, get_owner_id
+from .rbac_policy import OWNER_MFA_REQUIRED, rbac_error
 from .cookies import set_refresh_cookie
 
 router = APIRouter(prefix="/auth/mfa", tags=["mfa"])
@@ -130,6 +132,18 @@ async def disable_mfa(
         )
         if not ok:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "re-authentication failed")
+
+        # The Owner must keep verified MFA (it is what lets them transfer ownership,
+        # and a successor is required to have it). They may transfer first, or
+        # re-enrol; they cannot be left Owner without it. The users trigger
+        # (migration 0028) refuses the same thing for any other writer.
+        await _lock_org_admins(conn, principal.org_id)
+        if await get_owner_id(conn, principal.org_id) == principal.user_id:
+            raise rbac_error(
+                status.HTTP_409_CONFLICT,
+                OWNER_MFA_REQUIRED,
+                "the organization owner cannot turn off two-factor authentication; transfer ownership first",
+            )
 
         await conn.execute(
             text(

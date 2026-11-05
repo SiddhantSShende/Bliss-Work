@@ -54,7 +54,7 @@ hitting Caddy on 443.
   opaque, stored only as `sha256` hashes, rotate on every use, and **reuse of a
   rotated token revokes the whole family**
   (`auth-svc/app/service.py::rotate_refresh_token`).
-- *Residual:* MFA (TOTP/WebAuthn) is available — opt-in per member, and an org
+- *Residual:* MFA (TOTP only — WebAuthn was removed, migration `0020`) is available — opt-in per member, and an org
   can require it for `org_admin` roles with a grace-period rollout
   (`auth-svc/app/routes/mfa_*.py`; `mfa_service.mfa_gate`) — but phishing of a
   live password + cookie for a member who has NOT enrolled a second factor is
@@ -372,7 +372,7 @@ server-side rate limits and audit log once IPC actions hit the API.
    `DATA_KEK_PROVIDER=kms` in prod (B4).
 3. **Audit chain truncation is detectable but not prevented** — externally anchor
    the latest `entry_hash` (B4).
-4. **MFA is not mandatory platform-wide** — TOTP/WebAuthn exists (opt-in, plus
+4. **MFA is not mandatory platform-wide** — TOTP exists (WebAuthn was removed; opt-in, plus
    an org-admin-mandatory policy with a grace period), but a member who never
    enrolls and whose org never turns the policy on has no second factor (B1).
 5. **East-west traffic is unauthenticated/plaintext inside the cluster** — add

@@ -42,6 +42,7 @@ COPY services/shared/client_ip services/shared/client_ip
 COPY services/shared/resilience services/shared/resilience
 COPY services/shared/prune_events services/shared/prune_events
 COPY services/shared/jwks_auth services/shared/jwks_auth
+COPY services/shared/authz_version services/shared/authz_version
 COPY services/shared/outbox_dlq services/shared/outbox_dlq
 COPY services/shared/kafka_lazy_producer services/shared/kafka_lazy_producer
 COPY services/shared/db_pool_metrics services/shared/db_pool_metrics

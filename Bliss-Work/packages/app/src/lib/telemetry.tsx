@@ -43,6 +43,7 @@ import { useSession } from "../store/session";
 import { surfaceOf } from "./section";
 import { TelemetryQueue, type QueuedEvent } from "./telemetryQueue";
 import { ingestActivitySpans } from "./activitySpans";
+import { getActivityDeviceId } from "./activityDevice";
 
 /** Every field but the id `TelemetryQueue.push()` assigns itself. */
 type UnstampedEvent = Omit<QueuedEvent, "clientEventId">;
@@ -139,7 +140,8 @@ export function TelemetryBridge() {
     if (!authed) return;
 
     const queue = new TelemetryQueue(
-      (payload) => api.sendBeacon(payload),
+      // deviceId lets the server resolve this beacon against cursor intervals from the same device.
+      (payload) => api.sendBeacon({ ...payload, deviceId: getActivityDeviceId() }),
       // Desktop rows are distinguishable from web rows in the record, which
       // matters once the desktop agent starts contributing app usage too.
       typeof window !== "undefined" && "taskboard" in window ? "desktop" : "web",

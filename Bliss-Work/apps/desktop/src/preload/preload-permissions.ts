@@ -1,7 +1,7 @@
 import { ipcRenderer } from "electron";
 import { hasLocationSettingsPage } from "../shared/location-settings";
 import { hasMediaSettingsPage } from "../shared/media-settings";
-import { hasOsActivityTracking } from "../shared/os-activity";
+import { activityPlatformOf, hasOsActivityTracking, hasOsInputCounter } from "../shared/os-activity";
 
 /** Whether this build can resolve a PRECISE location. False means location
  *  sharing still works but resolves to a city-level IP fix. */
@@ -28,6 +28,17 @@ export const osActivityTracking = hasOsActivityTracking();
  *  name, never a path). Resolves to an empty array where main has no tracker.
  *  Untyped on purpose: the renderer validates what crosses this boundary. */
 export const drainActivitySpans = (): Promise<unknown> => ipcRenderer.invoke("activity:drain");
+
+/** The OS's seconds-since-last-input plus lock/suspend signals since the last
+ *  read (main/os-input.ts). UNDEFINED where that counter is not trustworthy
+ *  (Linux) — absent, not a stub, so the renderer measures from window events
+ *  there instead. The renderer validates what crosses this boundary. */
+export const readOsInput = hasOsInputCounter()
+  ? (): Promise<unknown> => ipcRenderer.invoke("activity:os-input")
+  : undefined;
+
+/** Which OS this is, for labelling cursor-activity intervals. */
+export const activityPlatform = activityPlatformOf();
 
 /** Open the OS page where camera/microphone access for desktop apps is
  *  granted, one per media kind. Same "absent, not a no-op" contract as

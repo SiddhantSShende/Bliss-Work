@@ -1,0 +1,74 @@
+{
+  "basis": {
+    "title": "How this was measured",
+    "reconciled": "Measured from keyboard and pointer activity on this person's devices, with overlapping devices counted once.",
+    "mixed": "Part of this range was recorded before cursor-based measurement and uses the earlier method, so the two parts are not directly comparable.",
+    "legacy": "Measured with the earlier method (time in the app and on pages). Cursor-based measurement applies to days recorded after it was switched on.",
+    "disclaimer": "Reported by software on the person's devices: when someone was at their keyboard or mouse. It cannot prove presence, and it does not measure productivity or the quality of work."
+  },
+  "states": {
+    "active": "Active",
+    "idle": "Idle",
+    "away": "Away",
+    "meeting": "In meetings",
+    "unknown": "Not observed"
+  },
+  "hints": {
+    "away": "Screen locked, asleep, or on a break.",
+    "meeting": "Time in calls according to the call record, whether or not the keyboard or mouse was in use.",
+    "unknown": "Connected, but nothing could observe what was happening."
+  },
+  "task": {
+    "onTask": "On a declared task",
+    "unattributed": "Active, not tied to a task"
+  },
+  "sources": {
+    "title": "Where the numbers come from",
+    "cursor_primary": "Keyboard and pointer activity",
+    "legacy_os": "Earlier method: operating system idle time",
+    "legacy_renderer": "Earlier method: time in the app window",
+    "server_derived": "Estimated from connection time",
+    "legacy_unreconciled": "Earlier method: recorded before cursor measurement",
+    "server_meeting": "Call records (from the meeting service)"
+  },
+  "status": {
+    "title": "Activity measurement",
+    "loading": "Checking…",
+    "onComputer": "On: measuring keyboard and pointer activity on this computer. Only when you use them, never what you type or where you click.",
+    "onWindow": "On: measuring keyboard and pointer activity in this window only. Work in other applications is not seen.",
+    "off": "Off: your workspace has turned activity measurement off.",
+    "neverRecorded": "Never recorded: what you type, cursor positions or movement paths, screenshots, clipboard contents, window titles or web addresses."
+  },
+  "disclosure": {
+    "input": "When you use the keyboard or pointer, as times only, so that active, idle, away and meeting time can be told apart. Never what you type or where you point."
+  },
+  "admin": {
+    "title": "Activity measurement",
+    "description": "Controls whether keyboard and pointer activity is measured for everyone in this workspace, and how long without input counts as idle.",
+    "enabled": "Measure keyboard and pointer activity",
+    "threshold": "Idle after",
+    "minutesOption": "{{minutes}} min",
+    "saved": "Saved",
+    "saveFailed": "Could not save. Try again.",
+    "offNote": "When off, no new activity is measured or stored for anyone in the workspace. Earlier records are kept and shown as recorded.",
+    "propagation": "Changes reach each device within about 15 minutes."
+  },
+  "indicators": {
+    "title": "Patterns worth a second look",
+    "note": "These flag unusual patterns in what the devices reported. They are not findings about a person: activity is reported by software on the device and cannot prove someone was present, and each pattern has ordinary explanations.",
+    "review": "For review",
+    "info": "For information",
+    "days": "Days: {{days}}",
+    "codes": {
+      "continuous_active": "Input with no break longer than five minutes for many hours",
+      "very_long_active_day": "Unusually long total active time in a day",
+      "active_without_connection": "Activity reported while no connection to BlissWork was recorded (work done offline looks like this)",
+      "late_bulk_delivery": "A large share of activity arrived more than a day late (offline recovery looks like this)",
+      "many_devices": "Reported from many different devices in one day",
+      "shared_device": "A device that other people in the workspace also use",
+      "many_rejected_intervals": "The server refused many of the records this device sent",
+      "daily_quota_reached": "The daily limit on stored records was reached"
+    },
+    "unknown": "Another unusual pattern"
+  }
+}
