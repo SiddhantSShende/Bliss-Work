@@ -13,7 +13,7 @@
 #
 # .dockerignore at the repo root keeps that context to roughly source size.
 
-FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS build
+FROM node:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS build
 
 ENV npm_config_update_notifier=false \
     # The root devDependencies include electron and playwright, whose postinstall
@@ -64,7 +64,7 @@ COPY packages/shared/       packages/shared/
 COPY services/graph-gw/     services/graph-gw/
 
 # ── Runtime stage ───────────────────────────────────────────────────────────
-FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS final
+FROM node:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS final
 
 ENV NODE_ENV=production \
     npm_config_update_notifier=false
