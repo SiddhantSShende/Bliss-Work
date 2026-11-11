@@ -122,11 +122,13 @@ function PeopleList({
   const { t } = useTranslation("tasks");
   const { api } = useRuntime();
   const me = useSession((s) => s.user);
+  const authed = useSession((s) => s.status === "authed");
   const list = usePagedPicker<UserDTO>({
     cacheKey: "filter-people",
     query: useDebouncedValue(query, SEARCH_DEBOUNCE_MS),
     fetchPage: ({ q, offset, limit }) => api.directoryPage({ q, offset, limit }),
     matches: matchUser,
+    enabled: authed,
   });
   return (
     <PagedListBox
@@ -165,11 +167,13 @@ function ChannelList({
 }) {
   const { t } = useTranslation("tasks");
   const { api } = useRuntime();
+  const authed = useSession((s) => s.status === "authed");
   const list = usePagedPicker<ChannelDTO>({
     cacheKey: "filter-channels",
     query: useDebouncedValue(query, SEARCH_DEBOUNCE_MS),
     fetchPage: ({ q, offset, limit }) => api.channelsPage({ q, offset, limit }),
     matches: matchesChannel,
+    enabled: authed,
   });
   return (
     <PagedListBox

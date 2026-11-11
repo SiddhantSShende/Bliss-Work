@@ -129,6 +129,15 @@ _SENSITIVE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     # email-verify peek above. See docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 5.
     ("POST", "/auth/invites/accept"): (10, 60),
     ("GET", "/auth/invites/verify"): (10, 60),
+    # Bulk invite: up to MAX_BATCH_EMAILS invites fan out from ONE call, so the
+    # global 120/min default (sized for single-item requests) is far too loose
+    # here — an admin account sending a few hundred invites per batch has no
+    # legitimate reason to submit more than a handful of batches in 5 minutes.
+    ("POST", "/auth/invites/batch"): (5, 300),
+    # Parse-only (no invite is created here), but it drives a LibreOffice
+    # conversion in the doc-converter sandbox per call — bounded tighter than
+    # the batch-send endpoint itself.
+    ("POST", "/auth/invites/import/parse"): (10, 60),
     # MFA (Phase 7). challenge/verify is the highest-value target — a 6-digit
     # TOTP code or a backup code is exactly the kind of low-entropy secret a
     # per-IP budget exists for — so it gets the same budget as /auth/login,

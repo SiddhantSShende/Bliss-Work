@@ -64,7 +64,7 @@ let members: UserDTO[];
 let chans: ChannelDTO[];
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   members = manyUsers(250, ADA);
   chans = manyChannels(130, GENERAL);
   h.api.scheduleMeeting.mockReset().mockResolvedValue({ id: "call-1" });

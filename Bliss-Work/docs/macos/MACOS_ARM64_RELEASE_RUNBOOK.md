@@ -4,6 +4,12 @@ One Electron codebase; the arm64 Mac build is a separate workflow and a separate
 electron-builder config. Windows/Linux (`release.yml`, `package.json` `build`) are not
 touched by any of it.
 
+This is the GitHub Actions path. For running the identical sign+notarize+publish sequence
+locally on a real Mac — no Actions, no VPS build step — see `docs/DESKTOP_RELEASE.md` section
+F ("macOS — local Mac release", `make desktop-release-macos-local`). Both paths share
+`apps/desktop/build/notarize.cjs`, `electron-builder.mac-arm64.cjs` and
+`scripts/verify-macos-release.mjs`, so a fix to one applies to both.
+
 | Piece | File |
 |---|---|
 | Workflow (manual dispatch, nothing publishes) | `.github/workflows/release-macos.yml` |

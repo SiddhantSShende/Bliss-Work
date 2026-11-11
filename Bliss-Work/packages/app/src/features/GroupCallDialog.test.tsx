@@ -34,7 +34,7 @@ function renderDialog() {
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);
   h.api.startConferenceCall.mockReset().mockResolvedValue(CONFERENCE);
   h.toast.error.mockReset();

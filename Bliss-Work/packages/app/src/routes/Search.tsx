@@ -29,12 +29,13 @@ export function Search() {
   const { api } = useRuntime();
   const goBack = useGoBack();
   const me = useSession((s) => s.user)!;
+  const authed = useSession((s) => s.status === "authed");
   const { openChat } = useSelectedChat();
   const [params] = useSearchParams();
   const q = (params.get("q") ?? "").trim();
   const ql = q.toLowerCase();
 
-  const { data: people = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory() });
+  const { data: people = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory(), enabled: authed });
   const { data: channels = [] } = useQuery({ queryKey: qk.channels, queryFn: () => api.channels() });
   const { data: chats = [] } = useQuery({ queryKey: qk.conversations, queryFn: () => api.conversations() });
   const { data: assigned = [] } = useQuery({ queryKey: qk.assigned, queryFn: () => api.taskAssigned() });

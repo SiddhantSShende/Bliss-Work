@@ -48,7 +48,7 @@ async function submitMeeting(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.scheduleMeeting.mockReset().mockResolvedValue({ id: "call-1" });
   h.api.createCallInvite
     .mockReset()

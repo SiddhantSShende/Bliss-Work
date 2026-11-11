@@ -27,9 +27,11 @@ import { matchUser } from "./matchUser";
 export function usePeopleCandidates(q: string, exclude?: Set<string>, includeSelf = false) {
   const { api } = useRuntime();
   const me = useSession((s) => s.user)!;
+  const authed = useSession((s) => s.status === "authed");
   const { data: users = [], isLoading } = useQuery({
     queryKey: qk.directory,
     queryFn: () => api.directory(),
+    enabled: authed,
   });
   // Self/exclude-filtered but NOT search-filtered — the pool a "select
   // everyone" action targets, since a search term shouldn't silently shrink

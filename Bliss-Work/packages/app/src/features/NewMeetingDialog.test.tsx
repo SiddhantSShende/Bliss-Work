@@ -60,7 +60,7 @@ beforeEach(() => {
   h.api.createCallInvite
     .mockReset()
     .mockResolvedValue({ id: "invite-1", callId: "call-1", token: "tok_abc", expiresAt: "2026-09-16T10:00:00.000Z" });
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directoryPage.mockReset().mockImplementation(directoryPageOf(DIRECTORY));
   h.api.channelsPage.mockReset().mockImplementation(channelsPageOf(CHANNELS));
   onStarted.mockReset();

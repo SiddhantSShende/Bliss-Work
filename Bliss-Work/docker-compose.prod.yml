@@ -1576,7 +1576,7 @@ services:
       # box reachable by more than one person should still not hand an admin
       # console to whoever tunnels in first.
       GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env.prod — an empty value leaves Grafana on its own default admin password (see .env.prod.example)}"
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./infra/observability/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro

@@ -65,8 +65,19 @@ afterEach(() => {
   if (originalSize.h) Object.defineProperty(sizedProto, "clientHeight", originalSize.h);
 });
 
+// A real MediaStreamTrack is an EventTarget (ended/mute/unmute, per the
+// mediacapture-streams spec) — CallTile's own effect relies on that to blank
+// a tile when a remote track pauses or ends. A bare `{ id }` object does not
+// implement it, so the effect's addEventListener call throws the moment a
+// tile using this track mounts. Reuse jsdom's real EventTarget instead of
+// stubbing no-op functions, so a test can still fire an actual event if ever
+// needed, rather than a mock that merely accepts the calls silently.
 function fakeTrack(id: string) {
-  return { attach: vi.fn(), detach: vi.fn(), mediaStreamTrack: { id } } as unknown as Track & {
+  return {
+    attach: vi.fn(),
+    detach: vi.fn(),
+    mediaStreamTrack: Object.assign(new EventTarget(), { id }),
+  } as unknown as Track & {
     attach: ReturnType<typeof vi.fn>;
     detach: ReturnType<typeof vi.fn>;
   };
@@ -199,7 +210,7 @@ describe("CallRoom — stable video identity across layout transitions", () => {
       // rather than special-casing the mechanism in this test.
       const speakingA = { ...a, speaking: true };
       rerenderWith([speakingA, b]);
-      await vi.advanceTimersByTimeAsync(600);
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
 
       expect(screen.getByText(/speaking/i)).toBeInTheDocument(); // now on stage
       // Once on stage, useMeetingPiP (real, unmocked, unrelated to this fix)
@@ -213,7 +224,7 @@ describe("CallRoom — stable video identity across layout transitions", () => {
       // A stops speaking. Demotion after DEMOTE_AFTER_MS (2000ms).
       const silentA = { ...a, speaking: false };
       rerenderWith([silentA, b]);
-      await vi.advanceTimersByTimeAsync(2200);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
 
       expect(screen.queryByText(/speaking/i)).toBeNull(); // back in the grid
       expect(everAttachedTo(a.videoTrack)).toContain(elInGrid);

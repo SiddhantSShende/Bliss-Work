@@ -3,6 +3,102 @@
     "title": "Configuración",
     "subtitle": "Preferencias sobre cómo se comporta la aplicación en este dispositivo."
   },
+  "contact": {
+    "title": "Contáctanos"
+  },
+  "support": {
+    "donate": {
+      "title": "Dona a BlissWork",
+      "description": "Apoya el desarrollo continuo de BlissWork.",
+      "form": {
+        "amountLabel": "Elige un importe de donación (USD)",
+        "custom": "Personalizado",
+        "customAmountLabel": "Importe personalizado en USD",
+        "customAmountAriaLabel": "Importe de donación personalizado en USD",
+        "amountHelp": "Mínimo 1,00 $; máximo 1.000.000,00 $.",
+        "unavailable": "Las donaciones en línea no están disponibles temporalmente.",
+        "invalidAmount": "Introduce un importe en USD válido de 1,00 $ a 1.000.000,00 $, con hasta dos decimales.",
+        "checkoutUnavailable": "El proceso de pago de la donación no está disponible en este momento. Inténtalo de nuevo más tarde.",
+        "paymentConfirmationPending": "La confirmación del pago está pendiente. {{error}}",
+        "checkoutOpenFailed": "No se pudo abrir el proceso de pago. Inténtalo de nuevo.",
+        "startFailed": "No se pudo iniciar tu donación. {{error}}",
+        "refreshFailed": "No se pudo actualizar el estado de la donación.",
+        "checkAgain": "Comprobar de nuevo",
+        "thankYou": "Gracias. Tu donación de {{amount}} está confirmada.",
+        "paymentFailed": "El pago no se completó. Puedes intentarlo de nuevo.",
+        "checkoutClosed": "Proceso de pago cerrado. El estado del pago se está verificando.",
+        "waitingConfirmation": "Esperando la confirmación del pago…",
+        "resumePayment": "Reanudar el pago",
+        "startingCheckout": "Iniciando el proceso de pago…",
+        "donateButton": "Donar {{amount}}",
+        "checkoutNote": "El proceso de pago mostrará el importe convertido a INR."
+      }
+    },
+    "onPrem": {
+      "title": "Solicitar implementación en infraestructura propia",
+      "description": "Habla sobre una implementación de pago en la infraestructura gestionada por tu organización.",
+      "form": {
+        "companySize": "Tamaño de la empresa",
+        "industry": "Sector",
+        "expectedUsers": "Número esperado de usuarios",
+        "deploymentEnvironment": "Entorno de implementación preferido",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "En las instalaciones propias",
+          "privateCloud": "Nube privada",
+          "other": "Otro"
+        },
+        "technicalRequirements": "Requisitos de infraestructura y técnicos",
+        "securityRequirements": "Requisitos de seguridad o cumplimiento (opcional)",
+        "additionalDetails": "Detalles adicionales (opcional)",
+        "pricingNote": "El precio depende de los requisitos de la implementación y se tratará después de la revisión."
+      }
+    },
+    "customization": {
+      "title": "Soporte personalizable",
+      "description": "Solicita desarrollo personalizado, integraciones o modificaciones de funciones. El trabajo puede tener costo.",
+      "form": {
+        "requestType": "Tipo de solicitud",
+        "requestTypeOptions": {
+          "customFeature": "Función personalizada",
+          "uiUxModification": "Modificación de interfaz/UX",
+          "integration": "Integración",
+          "workflowCustomization": "Personalización de flujo de trabajo",
+          "other": "Otro"
+        },
+        "subject": "Asunto",
+        "requirements": "Requisitos detallados",
+        "timeline": "Plazo previsto (opcional)",
+        "budget": "Rango de presupuesto en USD (opcional)",
+        "budgetPlaceholder": "p. ej., 1.000–5.000 $",
+        "additionalInformation": "Información adicional (opcional)",
+        "reviewNote": "Las solicitudes se revisan antes de confirmar cualquier implementación, plazo o precio."
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "Nombre de la organización",
+        "workEmail": "Correo electrónico de trabajo",
+        "contactName": "Nombre de la persona de contacto"
+      },
+      "selectPlaceholder": "Seleccionar…",
+      "submitting": "Enviando…",
+      "submitted": "Enviado",
+      "retrySubmission": "Reintentar el envío",
+      "submitRequest": "Enviar solicitud",
+      "submitError": "No pudimos enviar esta solicitud. {{error}}",
+      "submittedStatus": "Solicitud enviada y en cola para su entrega por correo electrónico."
+    },
+    "validation": {
+      "organizationNameRequired": "El nombre de la organización es obligatorio.",
+      "invalidWorkEmail": "Introduce una dirección de correo electrónico de trabajo válida.",
+      "contactNameRequired": "El nombre de la persona de contacto es obligatorio.",
+      "expectedUsersInvalid": "El número esperado de usuarios debe ser un número entero positivo.",
+      "technicalRequirementsRequired": "Los requisitos de infraestructura y técnicos son obligatorios.",
+      "requestTypeRequired": "Elige un tipo de solicitud.",
+      "subjectRequired": "El asunto es obligatorio.",
+      "requirementsRequired": "Los requisitos detallados son obligatorios."
+    }
+  },
   "theme": {
     "title": "Tema",
     "description": "Usando actualmente: {{theme}}.",

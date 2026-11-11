@@ -31,12 +31,14 @@ export type AvailablePerson = {
 export function useAvailability() {
   const { api } = useRuntime();
   const me = useSession((s) => s.user)!;
-  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory() });
+  const authed = useSession((s) => s.status === "authed");
+  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory(), enabled: authed });
   const { data, isLoading } = useQuery({
     queryKey: qk.availability,
     queryFn: () => api.taskAvailability(),
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
+    enabled: authed,
   });
 
   const byUser = new Map((data?.counts ?? []).map((c) => [c.userId, c]));

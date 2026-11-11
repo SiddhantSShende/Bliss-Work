@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChannelAnalyticsDTO } from "@taskboard/shared";
+import { useSession } from "../store/session";
 
 const h = vi.hoisted(() => ({ channelAnalytics: vi.fn(), directory: vi.fn() }));
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
@@ -15,6 +16,7 @@ vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) })
 import { ChannelAnalyticsPanel } from "./ChannelAnalyticsPanel";
 
 beforeEach(() => {
+  useSession.setState({ status: "authed" } as never);
   // No directory entries by default — falls back to the DTO's own username,
   // same as before `useUserLabels` was wired into the workload bars.
   h.directory.mockResolvedValue([]);

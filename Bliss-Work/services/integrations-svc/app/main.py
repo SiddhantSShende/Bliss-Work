@@ -111,6 +111,7 @@ app.add_middleware(
     allow_headers=["*"],
     allow_credentials=True,
     expose_headers=["X-Request-Id", "Retry-After"],
+    max_age=600,  # let the browser cache preflight OPTIONS responses
 )
 
 Instrumentator(should_group_status_codes=False).instrument(app).expose(app, include_in_schema=False)

@@ -43,16 +43,29 @@ afterEach(() => {
 
 describe("useWhatsAppMediaForward download fallback", () => {
   it("does not revoke the object URL until the download has had time to start", async () => {
-    // Capture only the long (revoke-delay) timer; everything else runs normally.
-    const longTimers: Array<() => void> = [];
+    // Capture only the long (revoke-delay) timer; everything else runs
+    // normally. The hook also sets its own long (30s) abort timer per fetch
+    // (useWhatsAppMediaForward.ts's AbortController guard) — cleared, in
+    // real life, the moment that fetch resolves. A fake setTimeout alone
+    // cannot tell "still pending" apart from "already cancelled", so it has
+    // to honor clearTimeout too, or a cancelled-but-captured abort timer
+    // sits here forever and gets miscounted as a second revoke-delay timer.
+    const longTimers = new Map<number, () => void>();
+    let nextId = 1;
     const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
       if (ms !== undefined && ms >= 5_000) {
-        longTimers.push(fn);
-        return 0 as unknown as ReturnType<typeof setTimeout>;
+        const id = nextId++;
+        longTimers.set(id, fn);
+        return id as unknown as ReturnType<typeof setTimeout>;
       }
       return realSetTimeout(fn, ms);
     }) as typeof setTimeout);
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation(((id?: Parameters<typeof clearTimeout>[0]) => {
+      if (typeof id === "number" && longTimers.delete(id)) return;
+      realClearTimeout(id);
+    }) as typeof clearTimeout);
 
     const { result } = renderHook(() => useWhatsAppMediaForward());
     act(() => result.current([{ id: "a1", name: "pic.png", mime: "image/png" }]));
@@ -61,9 +74,10 @@ describe("useWhatsAppMediaForward download fallback", () => {
     // click() has happened; the browser has not necessarily started reading yet.
     expect(revoked).toEqual([]);
 
-    // Later, it is released.
-    expect(longTimers).toHaveLength(1);
-    longTimers[0]!();
+    // Later, it is released. The abort timer above was already cleared by
+    // the time the fetch resolved, so only the revoke-delay timer remains.
+    expect(longTimers.size).toBe(1);
+    [...longTimers.values()][0]!();
     expect(revoked).toEqual(created);
   });
 });

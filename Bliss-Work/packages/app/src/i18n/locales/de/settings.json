@@ -3,6 +3,102 @@
     "title": "Einstellungen",
     "subtitle": "Einstellungen dafür, wie sich die App auf diesem Gerät verhält."
   },
+  "contact": {
+    "title": "Kontakt"
+  },
+  "support": {
+    "donate": {
+      "title": "An BlissWork spenden",
+      "description": "Unterstützen Sie die kontinuierliche Weiterentwicklung von BlissWork.",
+      "form": {
+        "amountLabel": "Spendenbetrag wählen (USD)",
+        "custom": "Benutzerdefiniert",
+        "customAmountLabel": "Benutzerdefinierter Betrag in USD",
+        "customAmountAriaLabel": "Benutzerdefinierter Spendenbetrag in USD",
+        "amountHelp": "Mindestens 1,00 $; höchstens 1.000.000,00 $.",
+        "unavailable": "Online-Spenden sind vorübergehend nicht verfügbar.",
+        "invalidAmount": "Geben Sie einen gültigen USD-Betrag von 1,00 $ bis 1.000.000,00 $ mit bis zu zwei Dezimalstellen ein.",
+        "checkoutUnavailable": "Die Spenden-Kasse ist momentan nicht verfügbar. Bitte versuchen Sie es später erneut.",
+        "paymentConfirmationPending": "Die Zahlungsbestätigung steht noch aus. {{error}}",
+        "checkoutOpenFailed": "Die Zahlungs-Kasse konnte nicht geöffnet werden. Bitte versuchen Sie es erneut.",
+        "startFailed": "Ihre Spende konnte nicht gestartet werden. {{error}}",
+        "refreshFailed": "Der Spendenstatus konnte nicht aktualisiert werden.",
+        "checkAgain": "Erneut prüfen",
+        "thankYou": "Danke. Ihre Spende über {{amount}} ist bestätigt.",
+        "paymentFailed": "Die Zahlung wurde nicht abgeschlossen. Sie können es erneut versuchen.",
+        "checkoutClosed": "Kasse geschlossen. Der Zahlungsstatus wird überprüft.",
+        "waitingConfirmation": "Warten auf Zahlungsbestätigung…",
+        "resumePayment": "Zahlung fortsetzen",
+        "startingCheckout": "Kasse wird gestartet…",
+        "donateButton": "{{amount}} spenden",
+        "checkoutNote": "In der Kasse wird der umgerechnete INR-Zahlungsbetrag angezeigt."
+      }
+    },
+    "onPrem": {
+      "title": "On-Premises-Bereitstellung anfragen",
+      "description": "Besprechen Sie eine kostenpflichtige Bereitstellung auf von Ihrer Organisation verwalteter Infrastruktur.",
+      "form": {
+        "companySize": "Unternehmensgröße",
+        "industry": "Branche",
+        "expectedUsers": "Erwartete Nutzerzahl",
+        "deploymentEnvironment": "Bevorzugte Bereitstellungsumgebung",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "On-Premises",
+          "privateCloud": "Private Cloud",
+          "other": "Sonstiges"
+        },
+        "technicalRequirements": "Infrastruktur- und technische Anforderungen",
+        "securityRequirements": "Sicherheits- oder Compliance-Anforderungen (optional)",
+        "additionalDetails": "Zusätzliche Details (optional)",
+        "pricingNote": "Der Preis hängt von den Bereitstellungsanforderungen ab und wird nach der Prüfung besprochen."
+      }
+    },
+    "customization": {
+      "title": "Individueller Support",
+      "description": "Fordern Sie individuelle Entwicklung, Integrationen oder Funktionsänderungen an. Die Arbeit kann kostenpflichtig sein.",
+      "form": {
+        "requestType": "Anfragetyp",
+        "requestTypeOptions": {
+          "customFeature": "Individuelle Funktion",
+          "uiUxModification": "UI/UX-Änderung",
+          "integration": "Integration",
+          "workflowCustomization": "Workflow-Anpassung",
+          "other": "Sonstiges"
+        },
+        "subject": "Betreff",
+        "requirements": "Detaillierte Anforderungen",
+        "timeline": "Erwarteter Zeitrahmen (optional)",
+        "budget": "Budgetrahmen in USD (optional)",
+        "budgetPlaceholder": "z. B. 1.000–5.000 $",
+        "additionalInformation": "Zusätzliche Informationen (optional)",
+        "reviewNote": "Anfragen werden geprüft, bevor Umsetzung, Zeitrahmen oder Preis bestätigt werden."
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "Name der Organisation",
+        "workEmail": "Geschäftliche E-Mail-Adresse",
+        "contactName": "Name der Kontaktperson"
+      },
+      "selectPlaceholder": "Auswählen…",
+      "submitting": "Wird gesendet…",
+      "submitted": "Gesendet",
+      "retrySubmission": "Senden erneut versuchen",
+      "submitRequest": "Anfrage senden",
+      "submitError": "Diese Anfrage konnte nicht gesendet werden. {{error}}",
+      "submittedStatus": "Anfrage gesendet und zur E-Mail-Zustellung eingereiht."
+    },
+    "validation": {
+      "organizationNameRequired": "Der Name der Organisation ist erforderlich.",
+      "invalidWorkEmail": "Geben Sie eine gültige geschäftliche E-Mail-Adresse ein.",
+      "contactNameRequired": "Der Name der Kontaktperson ist erforderlich.",
+      "expectedUsersInvalid": "Die erwartete Nutzerzahl muss eine positive ganze Zahl sein.",
+      "technicalRequirementsRequired": "Infrastruktur- und technische Anforderungen sind erforderlich.",
+      "requestTypeRequired": "Wählen Sie einen Anfragetyp.",
+      "subjectRequired": "Betreff ist erforderlich.",
+      "requirementsRequired": "Detaillierte Anforderungen sind erforderlich."
+    }
+  },
   "theme": {
     "title": "Design",
     "description": "Aktuell: {{theme}}.",

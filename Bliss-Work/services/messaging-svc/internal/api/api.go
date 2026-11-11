@@ -191,6 +191,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		// every desktop file:// renderer — cannot read them and falls back to
 		// guessing how long to wait. The Python services already expose both.
 		ExposedHeaders: []string{"X-Request-Id", "Retry-After"},
+		MaxAge:         600, // let the browser cache preflight OPTIONS responses
 	}))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {

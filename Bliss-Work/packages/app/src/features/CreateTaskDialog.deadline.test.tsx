@@ -59,7 +59,7 @@ async function recurringFrom(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(OPENED_AT);
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.createTask.mockReset().mockResolvedValue({ taskId: "task-1" });
   h.api.projects.mockReset().mockResolvedValue([]);
   h.api.directoryPage.mockReset().mockImplementation(pagedDirectory(DIRECTORY));

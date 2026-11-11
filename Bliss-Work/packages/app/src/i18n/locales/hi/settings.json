@@ -3,6 +3,102 @@
     "title": "सेटिंग",
     "subtitle": "इस डिवाइस पर ऐप के व्यवहार की प्राथमिकताएँ।"
   },
+  "contact": {
+    "title": "हमसे संपर्क करें"
+  },
+  "support": {
+    "donate": {
+      "title": "BlissWork को दान करें",
+      "description": "BlissWork के निरंतर विकास का समर्थन करें।",
+      "form": {
+        "amountLabel": "दान राशि चुनें (USD)",
+        "custom": "कस्टम",
+        "customAmountLabel": "USD में कस्टम राशि",
+        "customAmountAriaLabel": "USD में कस्टम दान राशि",
+        "amountHelp": "न्यूनतम $1.00; अधिकतम $1,000,000.00।",
+        "unavailable": "ऑनलाइन दान अभी अस्थायी रूप से उपलब्ध नहीं हैं।",
+        "invalidAmount": "$1.00 से $1,000,000.00 तक की मान्य USD राशि डालें, अधिकतम दो दशमलव स्थानों के साथ।",
+        "checkoutUnavailable": "दान चेकआउट अभी उपलब्ध नहीं है। कृपया बाद में पुनः प्रयास करें।",
+        "paymentConfirmationPending": "पेमेंट कन्फर्मेशन अभी बाकी है। {{error}}",
+        "checkoutOpenFailed": "पेमेंट चेकआउट नहीं खुल सका। कृपया पुनः प्रयास करें।",
+        "startFailed": "आपका दान शुरू नहीं हो सका। {{error}}",
+        "refreshFailed": "दान की स्थिति रीफ़्रेश नहीं हो सकी।",
+        "checkAgain": "फिर से जाँचें",
+        "thankYou": "धन्यवाद। आपका {{amount}} का दान कन्फर्म हो गया है।",
+        "paymentFailed": "पेमेंट पूरा नहीं हुआ। आप फिर से प्रयास कर सकते हैं।",
+        "checkoutClosed": "चेकआउट बंद हो गया है। पेमेंट स्टेटस सत्यापित किया जा रहा है।",
+        "waitingConfirmation": "पेमेंट कन्फर्मेशन का इंतज़ार हो रहा है…",
+        "resumePayment": "पेमेंट फिर से शुरू करें",
+        "startingCheckout": "चेकआउट शुरू हो रहा है…",
+        "donateButton": "{{amount}} दान करें",
+        "checkoutNote": "चेकआउट में बदला हुआ INR पेमेंट राशि दिखाई देगी।"
+      }
+    },
+    "onPrem": {
+      "title": "ऑन-प्रेम डिप्लॉयमेंट का अनुरोध करें",
+      "description": "अपने संगठन द्वारा प्रबंधित इंफ्रास्ट्रक्चर पर एक सशुल्क डिप्लॉयमेंट पर चर्चा करें।",
+      "form": {
+        "companySize": "कंपनी का आकार",
+        "industry": "उद्योग",
+        "expectedUsers": "अनुमानित उपयोगकर्ताओं की संख्या",
+        "deploymentEnvironment": "पसंदीदा डिप्लॉयमेंट एनवायरनमेंट",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "ऑन-प्रेम",
+          "privateCloud": "प्राइवेट क्लाउड",
+          "other": "अन्य"
+        },
+        "technicalRequirements": "इंफ्रास्ट्रक्चर और तकनीकी आवश्यकताएँ",
+        "securityRequirements": "सुरक्षा या अनुपालन आवश्यकताएँ (वैकल्पिक)",
+        "additionalDetails": "अतिरिक्त विवरण (वैकल्पिक)",
+        "pricingNote": "कीमत डिप्लॉयमेंट आवश्यकताओं पर निर्भर करती है और रिव्यू के बाद चर्चा की जाएगी।"
+      }
+    },
+    "customization": {
+      "title": "कस्टमाइज़ेबल सपोर्ट",
+      "description": "कस्टम डेवलपमेंट, इंटीग्रेशन या फ़ीचर में बदलाव का अनुरोध करें। काम के लिए शुल्क लग सकता है।",
+      "form": {
+        "requestType": "अनुरोध का प्रकार",
+        "requestTypeOptions": {
+          "customFeature": "कस्टम फ़ीचर",
+          "uiUxModification": "UI/UX में बदलाव",
+          "integration": "इंटीग्रेशन",
+          "workflowCustomization": "वर्कफ़्लो कस्टमाइज़ेशन",
+          "other": "अन्य"
+        },
+        "subject": "विषय",
+        "requirements": "विस्तृत आवश्यकताएँ",
+        "timeline": "अनुमानित समय-सीमा (वैकल्पिक)",
+        "budget": "USD में बजट रेंज (वैकल्पिक)",
+        "budgetPlaceholder": "उदाहरण: $1,000–$5,000",
+        "additionalInformation": "अतिरिक्त जानकारी (वैकल्पिक)",
+        "reviewNote": "किसी भी इम्प्लीमेंटेशन, समय-सीमा या कीमत की पुष्टि से पहले अनुरोधों की समीक्षा की जाती है।"
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "संगठन का नाम",
+        "workEmail": "कार्य ईमेल",
+        "contactName": "संपर्क व्यक्ति का नाम"
+      },
+      "selectPlaceholder": "चुनें…",
+      "submitting": "सबमिट हो रहा है…",
+      "submitted": "सबमिट हो गया",
+      "retrySubmission": "पुनः सबमिट करें",
+      "submitRequest": "अनुरोध सबमिट करें",
+      "submitError": "हम यह अनुरोध सबमिट नहीं कर सके। {{error}}",
+      "submittedStatus": "अनुरोध सबमिट हो गया है और ईमेल डिलिवरी के लिए क़तार में है।"
+    },
+    "validation": {
+      "organizationNameRequired": "संगठन का नाम आवश्यक है।",
+      "invalidWorkEmail": "मान्य कार्य ईमेल पता दर्ज करें।",
+      "contactNameRequired": "संपर्क व्यक्ति का नाम आवश्यक है।",
+      "expectedUsersInvalid": "अनुमानित उपयोगकर्ताओं की संख्या एक सकारात्मक पूर्ण संख्या होनी चाहिए।",
+      "technicalRequirementsRequired": "इंफ्रास्ट्रक्चर और तकनीकी आवश्यकताएँ आवश्यक हैं।",
+      "requestTypeRequired": "अनुरोध का प्रकार चुनें।",
+      "subjectRequired": "विषय आवश्यक है।",
+      "requirementsRequired": "विस्तृत आवश्यकताएँ आवश्यक हैं।"
+    }
+  },
   "theme": {
     "title": "थीम",
     "description": "अभी उपयोग में: {{theme}}।",

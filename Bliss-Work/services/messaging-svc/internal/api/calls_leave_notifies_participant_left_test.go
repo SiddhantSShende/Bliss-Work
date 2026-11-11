@@ -53,9 +53,9 @@ func funcBody(t *testing.T, filename, fnName string) string {
 }
 
 func TestLeaveCall_NotifiesParticipantLeft_OnTheOrdinaryLeavePath(t *testing.T) {
-	body := funcBody(t, "calls.go", "leaveCall")
+	body := funcBody(t, "calls_actions.go", "leaveCall")
 	if body == "" {
-		t.Fatal("leaveCall is gone from calls.go; if it moved, update this test rather than deleting the case")
+		t.Fatal("leaveCall is gone from calls_actions.go; if it moved, update this test rather than deleting the case")
 	}
 	if !strings.Contains(body, "s.notifyParticipantLeft(") {
 		t.Error("leaveCall no longer calls notifyParticipantLeft — an ordinary participant leaving a " +

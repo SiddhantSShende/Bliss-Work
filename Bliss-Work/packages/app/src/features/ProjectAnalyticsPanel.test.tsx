@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ProjectAnalyticsDTO, ProjectTaskSummaryDTO } from "@taskboard/shared";
+import { useSession } from "../store/session";
 
 const h = vi.hoisted(() => ({ projectAnalytics: vi.fn(), directory: vi.fn() }));
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
@@ -15,6 +16,7 @@ vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) })
 import { ProjectAnalyticsPanel } from "./ProjectAnalyticsPanel";
 
 beforeEach(() => {
+  useSession.setState({ status: "authed" } as never);
   // No directory entries by default — surfaces fall back to the DTO's own
   // username field, same as before `useUserLabels` was wired in.
   h.directory.mockResolvedValue([]);

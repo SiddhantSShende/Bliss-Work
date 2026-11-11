@@ -710,6 +710,7 @@ describe("useCallRoom — scheduled token refresh (scheduleRefresh)", () => {
   it("does not attempt to reconnect at all when the re-minted token has been revoked — preserves the existing security behavior", async () => {
     const { fakeRoom } = await joinedRoom();
     fakeRoom.connectCalls.length = 0; // join()'s own connect() isn't part of this
+    h.api.leaveCall.mockClear();
     h.api.callToken.mockReset().mockImplementation(async () => ({
       state: "WAITING" as const,
       canStart: false,
@@ -721,16 +722,73 @@ describe("useCallRoom — scheduled token refresh (scheduleRefresh)", () => {
     // never calls connect() again — no reconnect loop, no lingering room.
     expect(fakeRoom.connectCalls.length).toBe(0);
     expect(fakeRoom.disconnectCalls).toEqual([{ stopTracks: undefined }]);
+    // BUG-001 regression: leaving the LiveKit room is not enough — the server
+    // must be told too, or this participant stays on its roster forever.
+    expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
+    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
   });
 
   it("disconnects for real, without attempting a reconnect, when re-minting the token throws (call ended / access withdrawn)", async () => {
     const { fakeRoom } = await joinedRoom();
     fakeRoom.connectCalls.length = 0; // join()'s own connect() isn't part of this
+    h.api.leaveCall.mockClear();
     h.api.callToken.mockReset().mockRejectedValue(new Error("410 gone"));
 
     await advancePastRefresh();
 
     expect(fakeRoom.connectCalls.length).toBe(0);
     expect(fakeRoom.disconnectCalls).toEqual([{ stopTracks: undefined }]);
+    // BUG-001 regression: same server-notification requirement as the
+    // revoked-token (WAITING) path above, for the refresh-request-throws case.
+    expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
+    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
+  });
+
+  it("does not throw or produce an unhandled rejection when the leave-call report itself fails after a revoked-token refresh", async () => {
+    const { fakeRoom } = await joinedRoom();
+    fakeRoom.connectCalls.length = 0;
+    h.api.leaveCall.mockClear().mockRejectedValueOnce(new Error("network error"));
+    h.api.callToken.mockReset().mockImplementation(async () => ({
+      state: "WAITING" as const,
+      canStart: false,
+    }));
+
+    await advancePastRefresh();
+
+    // The room is still left for real even though the server-side report
+    // rejected — the rejection is swallowed (.catch), not surfaced as an
+    // unhandled rejection or a thrown error out of the timer callback.
+    expect(fakeRoom.disconnectCalls).toEqual([{ stopTracks: undefined }]);
+    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
+  });
+
+  it("does not send a duplicate leave-call report if a Disconnected(CLIENT_INITIATED) event follows the revoked-token disconnect", async () => {
+    const { fakeRoom } = await joinedRoom();
+    fakeRoom.connectCalls.length = 0;
+    h.api.leaveCall.mockClear();
+    h.api.callToken.mockReset().mockRejectedValue(new Error("410 gone"));
+
+    await advancePastRefresh();
+    expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
+
+    // A real Room would emit this once the disconnect scheduleRefresh asked
+    // for actually completes — the Disconnected handler's own
+    // CLIENT_INITIATED branch must not report a second departure for the
+    // same leave the refresh path already reported.
+    act(() => fakeRoom.fire(RoomEvent.Disconnected, DisconnectReason.CLIENT_INITIATED));
+
+    expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("still reports a normal, user-initiated leave exactly once — unaffected by the revoked-refresh fix", async () => {
+    const { result } = await joinedRoom();
+    h.api.leaveCall.mockClear();
+
+    await act(async () => {
+      await result.current.leave();
+    });
+
+    expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
+    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
   });
 });

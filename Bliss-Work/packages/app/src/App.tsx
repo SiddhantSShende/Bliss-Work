@@ -303,10 +303,7 @@ export function App({ config }: { config: PlatformConfig }) {
                     <Route path="tasks/projects/:projectId" element={<ProjectWorkspacePage />} />
                     <Route path="tasks/:view" element={<Tasks />} />
                     <Route path="search" element={<Search />} />
-                    <Route
-                      path="invite"
-                      element={config.kind === "electron" ? <Navigate to="/app/mail" replace /> : <InvitePage />}
-                    />
+                    <Route path="invite" element={<InvitePage />} />
                     <Route path="profile" element={<Profile />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="settings/activity" element={<MyActivity />} />

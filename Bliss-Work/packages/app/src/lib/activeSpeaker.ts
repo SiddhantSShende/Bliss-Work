@@ -60,6 +60,12 @@ export const initialSpeakerState: SpeakerState = {
 /**
  * Fold one sample of "who is speaking right now" into the filter.
  *
+ * Returns the SAME object when nothing render-relevant changed, same as
+ * `pruneSpeakers` below — the periodic tick in CallRoom calls this 4×/sec for
+ * the full duration of every call, so a steady state (nobody's speaking run
+ * changed since the last sample) must not allocate a new object, or every
+ * tick forces React to re-render the whole call surface for no reason.
+ *
  * @param prev     the previous state
  * @param speaking every identity the SFU currently reports as speaking
  * @param now      caller's clock, so tests do not need timers
@@ -81,42 +87,64 @@ export function reduceActiveSpeaker(
   const activeIsSpeaking = prev.active !== null && live.has(prev.active);
   const silentSince = activeIsSpeaking ? null : (prev.silentSince ?? now);
 
+  let active: string | null;
+  let finalSilentSince: number | null;
+
   // The floor is held: nothing else can take it while its holder is talking.
   if (activeIsSpeaking) {
-    return { active: prev.active, startedAt, silentSince: null };
-  }
+    active = prev.active;
+    finalSilentSince = null;
+  } else {
+    // The longest-running qualifying voice that is not already on stage. Longest
+    // rather than first so that when two people start together the one who has
+    // actually been going longer wins, instead of whichever the SFU listed first.
+    let challenger: string | null = null;
+    let challengerSince = Infinity;
+    for (const id of live) {
+      if (id === prev.active) continue;
+      const since = startedAt[id]!;
+      if (now - since < PROMOTE_AFTER_MS) continue;
+      if (since < challengerSince) {
+        challenger = id;
+        challengerSince = since;
+      }
+    }
 
-  // The longest-running qualifying voice that is not already on stage. Longest
-  // rather than first so that when two people start together the one who has
-  // actually been going longer wins, instead of whichever the SFU listed first.
-  let challenger: string | null = null;
-  let challengerSince = Infinity;
-  for (const id of live) {
-    if (id === prev.active) continue;
-    const since = startedAt[id]!;
-    if (now - since < PROMOTE_AFTER_MS) continue;
-    if (since < challengerSince) {
-      challenger = id;
-      challengerSince = since;
+    if (prev.active === null) {
+      // Nobody holds the stage yet — the first qualifying voice simply takes
+      // it. Without one, the stage stays empty (there is nothing to release).
+      active = challenger;
+      finalSilentSince = challenger ? null : silentSince;
+    } else if (now - silentSince! < DEMOTE_AFTER_MS) {
+      // Someone does hold it, and is quiet. They keep it until the pause is
+      // long enough to be a handover rather than a breath.
+      active = prev.active;
+      finalSilentSince = silentSince;
+    } else {
+      // The pause has run past the handover window. A sustained challenger
+      // takes the stage; with none, the room has gone quiet and the stage
+      // releases to the grid rather than holding a speaker who stopped
+      // talking a while ago.
+      active = challenger;
+      finalSilentSince = challenger ? null : null;
     }
   }
 
-  // Nobody holds the stage yet — the first qualifying voice simply takes it.
-  // Without one, the stage stays empty (there is nothing to release).
-  if (prev.active === null) {
-    return { active: challenger, startedAt, silentSince: challenger ? null : silentSince };
+  if (
+    active === prev.active &&
+    finalSilentSince === prev.silentSince &&
+    sameRuns(startedAt, prev.startedAt)
+  ) {
+    return prev;
   }
+  return { active, startedAt, silentSince: finalSilentSince };
+}
 
-  // Someone does hold it, and is quiet. They keep it until the pause is long
-  // enough to be a handover rather than a breath.
-  if (now - silentSince! < DEMOTE_AFTER_MS) {
-    return { active: prev.active, startedAt, silentSince };
-  }
-
-  // The pause has run past the handover window. A sustained challenger takes
-  // the stage; with none, the room has gone quiet and the stage releases to
-  // the grid rather than holding a speaker who stopped talking a while ago.
-  return { active: challenger, startedAt, silentSince: challenger ? null : null };
+/** Shallow key/value equality for `startedAt` — rebuilt fresh every sample. */
+function sameRuns(a: Record<string, number>, b: Record<string, number>): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((id) => a[id] === b[id]);
 }
 
 /**

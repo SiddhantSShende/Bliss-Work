@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   // 22:00 on 15 Sep in Los Angeles is already 05:00 on 16 Sep UTC.
   vi.setSystemTime(new Date("2026-09-16T05:00:00Z"));
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directoryPage.mockReset().mockImplementation(pagedDirectory(DIRECTORY));
   h.api.channelsPage.mockReset().mockImplementation(pagedChannels(CHANNELS));
   h.api.projectByName.mockReset().mockResolvedValue(null);

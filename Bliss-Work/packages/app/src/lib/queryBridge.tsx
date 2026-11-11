@@ -773,10 +773,6 @@ function handleTaskEvent(e: ServerEvent, ctx: EventHandlerContext) {
             description: i18n.t("tasks:liveEvents.newTaskFrom", { sender: e.senderUsername }),
           });
       }
-          invalidate(qk.assigned);
-          invalidate(qk.sticky);
-          invalidate(qk.inbox);
-          invalidate(qk.unifiedInbox);
       // Availability roster: task.* events reach only the sender + assignee
       // (ws-gateway contract.RecipientsOf), so this invalidation is instant
       // feedback for THOSE TWO only. Every other member of the org converges

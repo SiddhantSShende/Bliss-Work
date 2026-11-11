@@ -77,7 +77,7 @@ const scroll = (box: HTMLElement) => scrollToEnd(box, (el) => fireEvent.scroll(e
 
 beforeEach(() => {
   restoreGeometry = stubScrollGeometry();
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   onPeople = vi.fn<(u: UserDTO) => void>();
   onChannels = vi.fn<(c: ChannelPickLike) => void>();
   onProjects = vi.fn<(p: ProjectDTO) => void>();

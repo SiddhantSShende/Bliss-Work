@@ -93,6 +93,7 @@ endef
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
 	desktop-release-macos desktop-release-macos-smoketest desktop-publish-macos-testing \
 	desktop-release-local desktop-build-local desktop-check desktop-verify-published \
+	desktop-release-macos-local desktop-build-macos-local \
 	exec clean prune
 
 help:
@@ -194,6 +195,17 @@ help:
 	@echo "  make desktop-publish-macos-testing - (re-)publish an already-built"
 	@echo "                          release-macos-linux-build/ output without rebuilding."
 	@echo "                          DEST/BUILD_DIR/DOMAINS override the publish/verify dirs."
+	@echo "  make desktop-release-macos-local - REAL production macOS release. Must run ON"
+	@echo "                          an Apple Silicon Mac (fails fast otherwise) — builds,"
+	@echo "                          signs and notarizes natively, no GitHub Actions, no VPS"
+	@echo "                          build step. CONFIRM, then publishes to the live downloads"
+	@echo "                          dir (reused scripts/publish-desktop.sh — DEST must already"
+	@echo "                          be reachable as a real local path, e.g. sshfs-mounted)."
+	@echo "                          Needs MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD, APPLE_ID,"
+	@echo "                          APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID in the local"
+	@echo "                          shell env. See docs/DESKTOP_RELEASE.md."
+	@echo "  make desktop-build-macos-local - same build+sign+notarize+verify, on a Mac,"
+	@echo "                          WITHOUT publishing. No prompt. Output: apps/desktop/release."
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make exec service=X [env=prod]   - shell inside a running container"
@@ -1015,12 +1027,45 @@ desktop-release:
 # pulls the same image on any new host, and this target behaves identically
 # everywhere. See scripts/desktop-build-in-container.sh for the build body.
 DESKTOP_BUILD_IMAGE := electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64
-desktop-release-local:
-	@set -Eeuo pipefail
+
+# Shared by every target that runs the pinned desktop-build image
+# (desktop-release-local, desktop-build-local, desktop-release-macos,
+# desktop-release-macos-smoketest): verifies the EXACT pinned digest is
+# present and, if not, runs scripts/setup-desktop-build-env.sh automatically
+# instead of making the user do it by hand first. A `define` block (like
+# DEPLOY_LIB above) so there is one copy of the logic, textually inlined into
+# each target's own recipe. Idempotent: re-checks the digest after
+# provisioning and only pulls when it's actually missing; a provisioning
+# failure (bad pull, no docker daemon, etc.) aborts the target with the
+# script's own exit status instead of falling back to any other image.
+define DESKTOP_BUILD_ENV_CHECK
+ensure_desktop_build_image() {
+	echo "▶ Checking pinned desktop-build environment..."
+	if $(SUDO) docker image inspect $(DESKTOP_BUILD_IMAGE) >/dev/null 2>&1; then
+		return 0
+	fi
+	echo "⚠ Pinned desktop-build image not found."
+	echo "▶ Automatically provisioning desktop-build environment..."
+	set +e
+	bash scripts/setup-desktop-build-env.sh
+	local status=$$?
+	set -e
+	if [ "$$status" -ne 0 ]; then
+		echo "✗ scripts/setup-desktop-build-env.sh failed (exit $$status)." >&2
+		exit "$$status"
+	fi
 	if ! $(SUDO) docker image inspect $(DESKTOP_BUILD_IMAGE) >/dev/null 2>&1; then
-		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2
+		echo "✗ Provisioning ran but the pinned desktop-build image is still not present." >&2
 		exit 1
 	fi
+	echo "✓ Desktop-build environment successfully provisioned."
+}
+endef
+
+desktop-release-local:
+	@set -Eeuo pipefail
+	$(DESKTOP_BUILD_ENV_CHECK)
+	ensure_desktop_build_image
 	export BACKUP_RETENTION="$(BACKUP_RETENTION)"
 	: "$${BACKUP_RETENTION:?set BACKUP_RETENTION to the number of publish backups to retain}"
 	printf '\nThis builds and PUBLISHES production desktop artifacts from the working tree, inside the pinned desktop-build image.\nType RELEASE to continue: '
@@ -1051,10 +1096,8 @@ desktop-release-local:
 # the live feed even if DESKTOP_PUBLISH were ignored.
 desktop-build-local:
 	@set -Eeuo pipefail
-	if ! $(SUDO) docker image inspect $(DESKTOP_BUILD_IMAGE) >/dev/null 2>&1; then
-		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2
-		exit 1
-	fi
+	$(DESKTOP_BUILD_ENV_CHECK)
+	ensure_desktop_build_image
 	DOWNLOADS_DIR="$${DEST:-/home/ubuntu/BlissWork/downloads}"
 	$(SUDO) docker run --rm --init \
 		-v "$(CURDIR):/workspace" \
@@ -1099,10 +1142,8 @@ desktop-verify-published:
 # ones after it and exits non-zero; nothing partial is ever published.
 desktop-release-macos:
 	@set -Eeuo pipefail
-	if ! $(SUDO) docker image inspect electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64 >/dev/null 2>&1; then \
-		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2; \
-		exit 1; \
-	fi
+	$(DESKTOP_BUILD_ENV_CHECK)
+	ensure_desktop_build_image
 	echo "[1/3] Building macOS arm64 + x64 (unsigned, from Linux)..."
 	bash scripts/desktop-build-macos-linux.sh release
 	echo "[1/3] SUCCESS"
@@ -1131,11 +1172,33 @@ desktop-publish-macos-testing:
 # builds (filename suffix only) — same unsigned, non-production process.
 desktop-release-macos-smoketest:
 	@set -Eeuo pipefail
-	if ! $(SUDO) docker image inspect electronuserland/builder@sha256:41ae540902461b6cbc988987db79547fcc10cda04d2a6c6367504f59d4b37c64 >/dev/null 2>&1; then \
-		echo "✗ Pinned desktop-build image not present. Run: bash scripts/setup-desktop-build-env.sh" >&2; \
-		exit 1; \
-	fi
+	$(DESKTOP_BUILD_ENV_CHECK)
+	ensure_desktop_build_image
 	bash scripts/desktop-build-macos-linux.sh smoketest
+
+# The REAL macOS release: signed, notarized, run on an Apple Silicon Mac, no
+# GitHub Actions and no VPS build step (desktop-release-macos above is a
+# separate, permanently-unsigned dev/smoke-test path and is untouched by
+# this). Mirrors desktop-release-local's shape exactly — same confirmation
+# prompt, same scripts/publish-desktop.sh at the end — just native instead of
+# containerized, because signing+notarizing a macOS app can only happen on
+# macOS. See scripts/desktop-release-macos-local.sh and docs/DESKTOP_RELEASE.md.
+desktop-release-macos-local:
+	@set -Eeuo pipefail
+	export BACKUP_RETENTION="$(BACKUP_RETENTION)"
+	: "$${BACKUP_RETENTION:?set BACKUP_RETENTION to the number of publish backups to retain}"
+	printf '\nThis builds and PUBLISHES the signed, notarized production macOS artifact from the working tree, natively on this Mac.\nType RELEASE to continue: '
+	read -r confirmation
+	if [ "$$confirmation" != "RELEASE" ]; then
+		echo "Aborted — nothing was built or published."; exit 1
+	fi
+	bash scripts/desktop-release-macos-local.sh
+
+# Same build+sign+notarize+verify as desktop-release-macos-local, on a Mac,
+# WITHOUT publishing. No prompt. Output: apps/desktop/release.
+desktop-build-macos-local:
+	@set -Eeuo pipefail
+	DESKTOP_PUBLISH=0 bash scripts/desktop-release-macos-local.sh
 
 # ── Utilities (exec/clean are service-aware; env=prod switches stack) ────────
 exec:

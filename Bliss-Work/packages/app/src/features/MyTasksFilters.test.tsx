@@ -13,6 +13,7 @@ import { vi } from "vitest";
 import { UserDTO, ChannelDTO } from "@taskboard/shared";
 import { stubScrollGeometry, pagedDirectory, pagedChannels } from "../test/pagedPickerApi";
 import { NO_SENT_FILTER, type ChannelMembers, type SentTaskFilter } from "../lib/sentTaskFilter";
+import { useSession } from "../store/session";
 
 const h = vi.hoisted(() => ({ api: { directoryPage: vi.fn(), channelsPage: vi.fn() } }));
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h.api, config: {} }) }));
@@ -84,6 +85,7 @@ const openChannelsTab = (user: ReturnType<typeof userEvent.setup>) => user.click
 
 beforeEach(() => {
   restoreGeometry = stubScrollGeometry();
+  useSession.setState({ status: "authed" } as never);
   h.api.directoryPage.mockReset().mockImplementation(pagedDirectory(PEOPLE));
   h.api.channelsPage.mockReset().mockImplementation(pagedChannels(CHANNELS));
 });

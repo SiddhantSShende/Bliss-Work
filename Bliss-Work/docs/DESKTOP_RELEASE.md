@@ -225,6 +225,137 @@ Then publish the forward fix with an explicit, higher `DESKTOP_VERSION`.
 
 `make prod-rollback` is for backend services only and has nothing to do with the desktop feed.
 
+### F. macOS — local Mac release
+
+The same "one local command, publish at the end" shape as Windows/Linux above (`make
+desktop-release-local`), but macOS cannot be cross-built: Apple requires a signed, notarized
+`.dmg`/`.zip` to be produced ON macOS. So this step runs on a real Apple Silicon Mac, never on
+this VPS and never via GitHub Actions. (`.github/workflows/release-macos.yml` is a separate,
+still-usable path for when you'd rather let a GitHub-hosted macOS runner do it — see
+`docs/macos/MACOS_ARM64_RELEASE_RUNBOOK.md` — but it is not required.)
+
+Everything else is identical in spirit: `scripts/desktop-release-macos-local.sh` resolves the
+next version the same way (`scripts/next-desktop-version.mjs`), stamps it the same way
+(`scripts/set-desktop-version.mjs`, restored on exit, never committed), and publishes with the
+exact same `scripts/publish-desktop.sh` — same downgrade refusal, same backup-then-copy-then-
+manifests-last ordering, same `SHA256SUMS.txt`. The only new things are native signing +
+notarization and reaching the downloads directory from a different machine.
+
+#### One-time setup on the Mac
+
+1. **This repository**, checked out and `npm ci`-able (Node 22.x, matching `.github/workflows`'s
+   `NODE_VERSION`).
+2. **A Developer ID Application certificate**, exported as a base64 `.p12` — the same artifact
+   used by `.github/workflows/release-macos.yml`'s `MAC_CSC_LINK` secret. Export it once, keep it
+   somewhere you control; never commit it.
+3. **The downloads directory reachable as a real local path.** The publish target is
+   `/home/ubuntu/BlissWork/downloads` on the VPS; this script reuses `scripts/publish-desktop.sh`
+   unmodified, which only ever writes to a local path, so mount it:
+
+   ```bash
+   brew install macfuse gromgit/fuse/sshfs-mac   # one-time
+   mkdir -p ~/blisswork-downloads ~/blisswork-downloads-backup
+   sshfs -o ServerAliveInterval=5,ServerAliveCountMax=1 \
+     ubuntu@<VPS_HOST>:/home/ubuntu/BlissWork/downloads        ~/blisswork-downloads
+   sshfs -o ServerAliveInterval=5,ServerAliveCountMax=1 \
+     ubuntu@<VPS_HOST>:/home/ubuntu/BlissWork/downloads-backup ~/blisswork-downloads-backup
+   ```
+
+   The `ServerAliveInterval`/`ServerAliveCountMax` options are not cosmetic — **tested against a
+   real loopback sshfs↔OpenSSH mount**: killing the underlying ssh process makes the FUSE mount
+   vanish entirely, and the mountpoint silently reverts to being an ordinary **empty local
+   directory** — not an error, not "stale," just gone, with writes against it then "succeeding"
+   straight to local disk instead of reaching the VPS. `scripts/desktop-release-macos-local.sh`
+   now checks for exactly this (see below) and refuses to proceed, but a *frozen* (not dead)
+   connection can leave a filesystem call in an uninterruptible kernel wait that not even
+   `timeout` can reliably cut short — also reproduced for real, a `timeout`-wrapped check stayed
+   blocked for minutes against a connection that was alive but unresponsive. These two mount
+   options make the ssh client itself give up within seconds on an unresponsive connection
+   (collapsing a "frozen" connection into the clean "dead" case above) rather than leaving the
+   script to discover a hang on its own. Unmount with `umount ~/blisswork-downloads` when done.
+
+   For a genuinely local rehearsal (no VPS involved), set `ALLOW_LOCAL_DEST_FOR_TESTING=1` so the
+   script's remote-mount check doesn't reject a real local directory.
+
+#### Running it
+
+```bash
+cd Bliss-Work
+export MAC_CSC_LINK="$(base64 < /path/to/DeveloperIDApplication.p12)"
+export MAC_CSC_KEY_PASSWORD='...'
+export APPLE_ID='you@example.com'
+export APPLE_APP_SPECIFIC_PASSWORD='...'            # appleid.apple.com → App-Specific Passwords
+export APPLE_TEAM_ID='XXXXXXXXXX'
+
+DEST=~/blisswork-downloads BACKUP=~/blisswork-downloads-backup \
+  make desktop-release-macos-local
+```
+
+- Fails immediately, before touching anything, if run on anything other than Darwin/arm64, if the
+  `$DEST` mount fails a live write/read/delete probe, or if any of the five credential variables
+  is unset, malformed, or doesn't decode to a matching Developer ID Application certificate —
+  checked locally with `openssl`, before the several-minutes-long build starts, not deep inside
+  `electron-builder`/`notarize.cjs`.
+- Prompts `Type RELEASE to continue:`, exactly like `desktop-release-local`.
+- `DESKTOP_VERSION=x.y.z` overrides the auto patch bump; `BACKUP_RETENTION=n` (default 3) as above.
+- `make desktop-build-macos-local` runs the identical build/sign/notarize/verify sequence
+  without publishing (no prompt) — the macOS analogue of `desktop-build-local`.
+- Order inside: verify the `$DEST` mount is live → validate Apple credentials → `npm ci` → stamp
+  version → `electron-vite build` → `electron-builder --mac` (arm64-only,
+  `electron-builder.mac-arm64.cjs` — the same config the CI workflow uses) → sign (Keychain-free;
+  electron-builder imports `MAC_CSC_LINK`/`MAC_CSC_KEY_PASSWORD` itself) → notarize + staple
+  (`apps/desktop/build/notarize.cjs`, `MAC_NOTARIZE_REQUIRED=true`) →
+  `scripts/check-release-artifacts.mjs` → `scripts/verify-macos-release.mjs --mode release` →
+  sha256 → re-verify the mount is still live → `scripts/publish-desktop.sh`.
+- Publishes `BlissWork-mac-arm64.dmg`, `BlissWork-mac-arm64.zip` and `latest-mac.yml` only.
+  Windows/Linux feeds are untouched, exactly as `desktop-release-local` leaves macOS untouched.
+- Intel Macs: out of scope here, same as the GitHub Actions path — `latest-mac.yml` is arm64-only
+  until dropping Intel is decided (see `MACOS_ARM64_RELEASE_RUNBOOK.md` "Decisions that are yours").
+- **Interrupted mid-run (Ctrl-C, or a crash):** the version stamp in `apps/desktop/package.json`
+  and `package-lock.json` is restored from a sidecar snapshot (`<file>.release-local.bak`) on any
+  clean exit, INT or TERM — tested by sending SIGINT mid-build and confirming both files were
+  byte-identical to before and the sidecars were gone afterward. A SIGKILL or a Mac crash can skip
+  that trap entirely; the **next** run then refuses to proceed if a `.release-local.bak` sidecar
+  is still there (also tested) rather than guess whether it's safe to overwrite — restore it by
+  hand (`cp apps/desktop/package.json.release-local.bak apps/desktop/package.json` etc.) and
+  delete the `.bak` files before retrying. The published version itself can't double-increment
+  from a retry either way: it's derived fresh from the live feed each run, and nothing is ever
+  published until the very last step.
+
+#### What was actually tested, and how
+
+Everything below was exercised for real — against a loopback sshfs mount (sshfs client ↔ this
+VPS's own OpenSSH `sftp-server`, the same server software the real `<VPS_HOST>` runs) and
+generated test Apple-style certificates — not assumed. Still open: an actual signed+notarized
+build, a real publish+update cycle, and macFUSE's exact behavior on real macOS (this was all
+exercised through Linux's FUSE/sshfs instead) — those need the real Mac and Apple credentials,
+the same gap already recorded in `MACOS_ARM64_RELEASE_RUNBOOK.md`'s "Hardware checklist".
+
+- **Dead mount → caught, not silently "succeeded."** Killing the sshfs connection mid-test made
+  the mountpoint revert to a local directory, exactly as described above; the script's mount
+  probe correctly refused to proceed instead of writing to it. Confirmed no stray files were left
+  behind on the (now-local) path either.
+- **Atomic publish rename, verified, not assumed.** A background reader polled a manifest file
+  thousands of times per second while a writer replaced it via the exact `mktemp` + `mv` sequence
+  `scripts/publish-desktop.sh` uses, over the loopback mount: zero torn/partial reads. This is
+  real evidence for an OpenSSH-backed SFTP destination specifically (its `sftp-server` implements
+  rename via the host's own `rename(2)`, which is atomic) — not a general claim about every
+  possible SFTP server. No change was needed to `publish-desktop.sh` as a result.
+  `scripts/publish-desktop.sh` itself is otherwise unmodified by any of this.
+- **Credential validation, all four required cases, against generated test certificates:** a
+  valid Developer-ID-shaped cert + correct password + matching team ID passes; invalid base64,
+  wrong password, and a mismatched `APPLE_TEAM_ID` are each rejected with a specific, correct
+  message. Also confirmed real Apple/Keychain-exported `.p12` files need OpenSSL's `-legacy` flag
+  to even read (they use RC2/3DES, which OpenSSL 3.x's default providers reject) — the check tries
+  both rather than assume one.
+- **Crash-recovery sidecar check**, both arms: a normal run leaves no `.bak` files; a simulated
+  leftover from a killed prior run is detected and blocks the new run with instructions, without
+  touching the real `package.json`.
+- **Found and fixed a real bug while testing the interrupt path:** trapping `INT`/`TERM`
+  explicitly (needed to restore the version stamp) also overrides their normal "stop the script"
+  behavior in bash — before the fix, Ctrl-C mid-build correctly restored the files but then the
+  script kept going anyway. The trap now clears itself and exits explicitly.
+
 ## Known limitations
 
 - **Windows runtime is only verified by hand.** Nothing on the VPS can launch the Windows build.

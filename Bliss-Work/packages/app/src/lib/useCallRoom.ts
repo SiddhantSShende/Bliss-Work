@@ -348,7 +348,15 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           } catch {
             // Access was withdrawn (removed from the channel, call ended, or
             // the meeting link revoked). Leaving is the correct response.
+            // The disconnect this triggers reports CLIENT_INITIATED, which
+            // the Disconnected handler below treats as already reported —
+            // so report it here, same guard and call as every other
+            // self-initiated leave in this hook.
             toast.error(tr("errors.accessRevoked"));
+            if (!leftRef.current) {
+              leftRef.current = true;
+              apiRef.current.leaveCall(id).catch(() => {});
+            }
             void room.disconnect();
             return;
           }
@@ -357,6 +365,10 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           // means the room we are in is no longer one we hold a grant for.
           // Treat it exactly like a refusal rather than assuming a token.
           if (t.state !== "JOINED") {
+            if (!leftRef.current) {
+              leftRef.current = true;
+              apiRef.current.leaveCall(id).catch(() => {});
+            }
             void room.disconnect();
             return;
           }

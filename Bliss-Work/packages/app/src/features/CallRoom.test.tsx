@@ -63,8 +63,19 @@ afterEach(() => {
   if (originalSize.h) Object.defineProperty(sizedProto, "clientHeight", originalSize.h);
 });
 
+// A real MediaStreamTrack is an EventTarget (ended/mute/unmute, per the
+// mediacapture-streams spec) — CallTile's own effect relies on that to blank
+// a tile when a remote track pauses or ends. A bare `{ id }` object does not
+// implement it, so the effect's addEventListener call throws the moment a
+// tile using this track mounts. Reuse jsdom's real EventTarget instead of
+// stubbing no-op functions, so a test can still fire an actual event if ever
+// needed, rather than a mock that merely accepts the calls silently.
 function fakeTrack(id: string) {
-  return { attach: vi.fn(), detach: vi.fn(), mediaStreamTrack: { id } } as unknown as Track & {
+  return {
+    attach: vi.fn(),
+    detach: vi.fn(),
+    mediaStreamTrack: Object.assign(new EventTarget(), { id }),
+  } as unknown as Track & {
     attach: ReturnType<typeof vi.fn>;
   };
 }

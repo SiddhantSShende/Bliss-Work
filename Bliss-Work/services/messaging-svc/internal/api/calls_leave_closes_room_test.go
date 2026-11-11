@@ -35,14 +35,14 @@ import (
 )
 
 func TestLeaveCall_EndsTheCall_ViaEndedCallSideEffects(t *testing.T) {
-	src, err := os.ReadFile("calls.go")
+	src, err := os.ReadFile("calls_actions.go")
 	if err != nil {
-		t.Fatalf("read calls.go: %v", err)
+		t.Fatalf("read calls_actions.go: %v", err)
 	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "calls.go", src, 0)
+	f, err := parser.ParseFile(fset, "calls_actions.go", src, 0)
 	if err != nil {
-		t.Fatalf("parse calls.go: %v", err)
+		t.Fatalf("parse calls_actions.go: %v", err)
 	}
 
 	var body string
@@ -56,7 +56,7 @@ func TestLeaveCall_EndsTheCall_ViaEndedCallSideEffects(t *testing.T) {
 		body = string(src[start:end])
 	}
 	if body == "" {
-		t.Fatal("leaveCall is gone from calls.go; if it moved, update this test rather than deleting the case")
+		t.Fatal("leaveCall is gone from calls_actions.go; if it moved, update this test rather than deleting the case")
 	}
 
 	if !strings.Contains(body, "s.endedCallSideEffects(") {

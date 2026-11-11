@@ -138,3 +138,10 @@ infra/livekit/livekit.recording.yaml
 # public client config and is deliberately NOT ignored.
 *firebase-adminsdk*.json
 fcm-service-account*.json
+
+# scripts/desktop-release-macos-local.sh's version-stamp snapshots. Normally
+# removed by its own cleanup trap; left behind only if a run was killed
+# non-gracefully (SIGKILL, crash) before it could restore the originals —
+# see that script's "leftover snapshot" check.
+apps/desktop/package.json.release-local.bak
+package-lock.json.release-local.bak

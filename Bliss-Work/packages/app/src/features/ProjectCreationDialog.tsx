@@ -14,6 +14,7 @@ import { Button, Input } from "@taskboard/ui";
 import { toast } from "sonner";
 import type { ChannelDTO, ProjectDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
+import { useSession } from "../store/session";
 import { qk } from "../lib/queryBridge";
 import { useDebouncedValue } from "../lib/useDebouncedValue";
 import { usePagedPicker } from "../lib/usePagedPicker";
@@ -41,6 +42,7 @@ export function ProjectCreationDialog({
   const { t } = useTranslation("tasks");
   const { api } = useRuntime();
   const qc = useQueryClient();
+  const authed = useSession((s) => s.status === "authed");
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
   const [selectedChannels, setSelectedChannels] = useState<Map<string, ChannelPickLike>>(new Map());
@@ -58,7 +60,7 @@ export function ProjectCreationDialog({
   const list = usePagedPicker<ChannelDTO>({
     cacheKey: "new-project-channels",
     query: useDebouncedValue(query, SEARCH_DEBOUNCE_MS),
-    enabled: open,
+    enabled: open && authed,
     fetchPage: ({ q, offset, limit }) => api.channelsPage({ q, offset, limit }),
     matches: matchesChannel,
   });

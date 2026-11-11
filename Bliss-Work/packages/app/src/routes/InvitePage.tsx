@@ -10,6 +10,7 @@ import { useSession } from "../store/session";
 import { qk } from "../lib/queryBridge";
 import { Field } from "./Onboarding";
 import { InviteList } from "../features/InviteList";
+import { InviteImportDialog } from "../features/InviteImportDialog";
 import { useGoBack } from "../lib/useGoBack";
 
 export function InvitePage() {
@@ -24,10 +25,19 @@ export function InvitePage() {
   const isOwner = !!meId && org?.ownerUserId === meId;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
+  const [importOpen, setImportOpen] = useState(false);
 
   const { data: invites = [] } = useQuery({
     queryKey: qk.invites,
     queryFn: () => api.listInvites(),
+    enabled: isAdmin,
+  });
+  // Already fetched for the admin members screen elsewhere; queried here too
+  // so the bulk-import preview can classify "already a member" WITHOUT a
+  // dedicated backend round trip per file upload.
+  const { data: members = [] } = useQuery({
+    queryKey: qk.members,
+    queryFn: () => api.listMembers(),
     enabled: isAdmin,
   });
 
@@ -93,6 +103,10 @@ export function InvitePage() {
             </div>
           </form>
 
+          <Button variant="subtle" size="sm" onClick={() => setImportOpen(true)}>
+            {t("invitePage.import.button")}
+          </Button>
+
           <section>
             <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-muted">{t("invitePage.pendingInvites")}</h2>
             <InviteList
@@ -103,6 +117,14 @@ export function InvitePage() {
           </section>
         </div>
       </div>
+      <InviteImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        isOwner={isOwner}
+        existingInviteEmails={invites.map((i) => i.email)}
+        existingMemberEmails={members.map((m) => m.email)}
+        onSent={() => qc.invalidateQueries({ queryKey: qk.invites })}
+      />
     </div>
   );
 }

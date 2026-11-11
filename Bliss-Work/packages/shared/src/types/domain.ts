@@ -518,6 +518,39 @@ export const InviteDTO = z.object({
 });
 export type InviteDTO = z.infer<typeof InviteDTO>;
 
+/** POST /auth/invites/batch — see services/auth-svc/app/routes/invites_batch.py.
+ *  A partial failure is always reported as partial: `invited.length +
+ *  resentExistingInvite.length + skippedExistingMember.length +
+ *  skippedDuplicateInBatch.length + failed.length === total`. */
+export const InviteBatchItemFailure = z.object({
+  email: z.string(),
+  reason: z.string(),
+});
+export type InviteBatchItemFailure = z.infer<typeof InviteBatchItemFailure>;
+
+export const CreateInviteBatchResponse = z.object({
+  batchId: z.string(),
+  total: z.number(),
+  invited: z.array(z.string()),
+  resentExistingInvite: z.array(z.string()),
+  skippedExistingMember: z.array(z.string()),
+  skippedDuplicateInBatch: z.array(z.string()),
+  failed: z.array(InviteBatchItemFailure),
+});
+export type CreateInviteBatchResponse = z.infer<typeof CreateInviteBatchResponse>;
+
+/** POST /auth/invites/import/parse — preview-only extraction, creates nothing.
+ *  `ambiguousColumns` is set instead of `emails` when a spreadsheet has more
+ *  than one column and no recognized email-header, so the caller can re-POST
+ *  with an explicit `column` index. */
+export const ParseInviteImportResponse = z.object({
+  emails: z.array(z.string()),
+  ambiguousColumns: z.array(z.string()).nullable().default(null),
+  totalRowsSeen: z.number(),
+  truncated: z.boolean(),
+});
+export type ParseInviteImportResponse = z.infer<typeof ParseInviteImportResponse>;
+
 // ── Communication ─────────────────────────────────────────────────────────────
 /**
  * MessageStatus is the sender-side per-message state shown next to a bubble:

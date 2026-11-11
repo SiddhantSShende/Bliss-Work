@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     billing_internal_base: str = ""
     billing_internal_token: str = Field(default="", validation_alias="BILLING_INTERNAL_TOKEN")
 
+    # ── doc-converter (Office Document Sandbox) ───────────────────────────────
+    # OPTIONAL, same "feature unavailable" posture as billing_internal_base:
+    # unset disables .xlsx/.xls bulk-invite import (TXT/CSV import is unaffected,
+    # it never touches this). Reached over the `converter` internal-only Docker
+    # network, the same way messaging-svc already does for chat-attachment
+    # previews — see services/messaging-svc/internal/convert/client.go.
+    doc_converter_base: str = Field(default="", validation_alias="AUTH_SVC_DOC_CONVERTER_URL")
+
     # ── Observability (admin monitoring page, /admin/v1/monitoring/*) ────────
     # OPTIONAL, same posture as billing_internal_base: unset means the
     # monitoring endpoints report `available: false` instead of erroring, so a

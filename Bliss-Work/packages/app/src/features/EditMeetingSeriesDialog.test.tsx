@@ -49,7 +49,7 @@ const pressed = () =>
 const save = () => screen.getByRole("button", { name: "Save changes" });
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.meetingSeries.mockReset().mockResolvedValue(SERIES);
   h.api.updateMeetingSeries.mockReset().mockResolvedValue(SERIES);
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);

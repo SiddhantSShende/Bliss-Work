@@ -52,7 +52,7 @@ async function openDialog() {
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directoryPage.mockReset().mockImplementation(directoryPageOf(DIRECTORY));
   h.api.channelsPage.mockReset().mockImplementation(channelsPageOf(CHANNELS));
 });

@@ -37,6 +37,7 @@ export function ChannelMembersSheet({
   const { api } = useRuntime();
   const qc = useQueryClient();
   const me = useSession((s) => s.user)!;
+  const authed = useSession((s) => s.status === "authed");
   const isOrgAdmin = me.roles.includes("org_admin");
   const [adding, setAdding] = useState(false);
   const [tab, setTab] = useState<"members" | "analytics">("members");
@@ -56,7 +57,7 @@ export function ChannelMembersSheet({
   const { data: directory = [] } = useQuery({
     queryKey: qk.directory,
     queryFn: () => api.directory(),
-    enabled: open,
+    enabled: open && authed,
   });
 
   const byId = new Map(directory.map((u: UserDTO) => [u.id, u]));

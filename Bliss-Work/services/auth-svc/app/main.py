@@ -36,6 +36,7 @@ from .routes import internal as internal_routes
 from .routes import internal_file_audit as internal_file_audit_routes
 from .routes import internal_setting_audit as internal_setting_audit_routes
 from .routes import invites as invite_routes
+from .routes import invites_batch as invite_batch_routes
 from .routes import jwks as jwks_routes
 from .routes import members as member_routes
 from .routes import mfa_challenge as mfa_challenge_routes
@@ -177,6 +178,7 @@ def _configure_middleware(app: FastAPI, prod: bool) -> None:
         allow_headers=["*"],
         allow_credentials=True,  # auth-svc needs the refresh cookie
         expose_headers=["X-Request-Id", "Retry-After"],
+        max_age=600,  # let the browser cache preflight OPTIONS responses
     )
 
 
@@ -185,6 +187,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(captcha_routes.router)
     app.include_router(auth_routes.router)
     app.include_router(invite_routes.router)
+    app.include_router(invite_batch_routes.router)
     app.include_router(member_routes.router)
     app.include_router(org_routes.router)
     app.include_router(ownership_routes.router)

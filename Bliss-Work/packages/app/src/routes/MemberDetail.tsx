@@ -30,6 +30,7 @@ export function MemberDetail() {
   const nav = useNavigate();
   const { open: openDm, opening } = useOpenDirectMessage();
   const me = useSession((s) => s.user)!;
+  const authed = useSession((s) => s.status === "authed");
   const isAdmin = me.roles.includes("org_admin");
   const isSelf = userId === me.id;
   const [tab, setTab] = useState<TabKey>("overview");
@@ -59,6 +60,7 @@ export function MemberDetail() {
   const { data: directory = [], isLoading: loadingDir } = useQuery({
     queryKey: qk.directory,
     queryFn: () => api.directory(),
+    enabled: authed,
   });
   // Last seen, NOT presence.
   //

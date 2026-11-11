@@ -78,6 +78,13 @@ describe("TelemetryQueue readiness gate", () => {
 
 describe("TelemetryQueue backoff", () => {
   it("does not retry inside the backoff window, then retries the same batch", async () => {
+    // backOff() (see its own comment) subtracts up to 20% jitter so clients
+    // that failed together don't retry in lockstep — so a real random draw
+    // makes the exact BASE-1/+1 boundary this test checks non-deterministic.
+    // Pin the draw to 0 to test the un-jittered boundary the constant itself
+    // promises, same as every other test in this block already gets for
+    // free by advancing the FULL (never-jittered-up) base instead.
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
     let fail = true;
     const { queue, send } = queueWith({
       send: async () => {
@@ -99,9 +106,13 @@ describe("TelemetryQueue backoff", () => {
     expect(send).toHaveBeenCalledTimes(2);
     // The retry is the frozen original, so the server can still dedupe it.
     expect(send.mock.calls[1]![0].clientEventId).toBe(firstAttempt.clientEventId);
+    randomSpy.mockRestore();
   });
 
   it("doubles per consecutive failure and stops at the cap", async () => {
+    // Same jitter-determinism note as the test above — pin the draw to 0 to
+    // test the un-jittered MAX boundary.
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
     const { queue, send } = queueWith({
       send: async () => {
         throw new Error("down");
@@ -120,6 +131,7 @@ describe("TelemetryQueue backoff", () => {
     vi.advanceTimersByTime(1);
     await queue.flush();
     expect(send).toHaveBeenCalledTimes(3);
+    randomSpy.mockRestore();
   });
 
   it("backs off after a not-ready answer too", async () => {

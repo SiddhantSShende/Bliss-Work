@@ -48,7 +48,7 @@ const addSection = () => screen.getByTestId("meeting-add-section");
 const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.scheduleMeeting.mockReset().mockResolvedValue({ id: "call-1" });
   h.api.createCallInvite.mockReset().mockResolvedValue({ id: "i", callId: "call-1", token: "t", expiresAt: "2099-01-01T00:00:00.000Z" });
   h.api.directoryPage.mockReset().mockImplementation(directoryPageOf(DIRECTORY));

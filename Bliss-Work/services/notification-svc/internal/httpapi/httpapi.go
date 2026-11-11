@@ -114,6 +114,9 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
 		}
 		if r.Method == http.MethodOptions {
+			// Let the browser cache this preflight response instead of
+			// repeating it on every cross-origin request.
+			w.Header().Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

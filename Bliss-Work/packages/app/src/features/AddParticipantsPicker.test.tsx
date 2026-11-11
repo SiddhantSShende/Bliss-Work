@@ -24,7 +24,7 @@ function renderPicker(props: Partial<React.ComponentProps<typeof AddParticipants
 const selected = () => screen.getByRole("list", { name: "Selected participants" });
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);
   h.api.channels.mockReset().mockResolvedValue(CHANNELS);
 });

@@ -100,6 +100,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   restoreGeometry = stubScrollGeometry();
   api.tasksSent.mockResolvedValue(sentTasks);
+  useSession.setState({ status: "authed" } as never);
 });
 afterEach(() => {
   vi.useRealTimers();

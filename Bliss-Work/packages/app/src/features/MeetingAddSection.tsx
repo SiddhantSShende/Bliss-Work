@@ -154,6 +154,7 @@ function PeopleList({
   const { t: tOrg } = useTranslation("org");
   const { api } = useRuntime();
   const me = useSession((s) => s.user);
+  const authed = useSession((s) => s.status === "authed");
   const [q, setQ] = useState("");
   const query = useDebouncedValue(q, SEARCH_DEBOUNCE_MS);
   const c = PICKER_TONES[tone];
@@ -161,7 +162,7 @@ function PeopleList({
   const list = usePagedPicker<UserDTO>({
     cacheKey: "meeting-people",
     query,
-    enabled: active,
+    enabled: active && authed,
     fetchPage: ({ q: search, offset, limit }) => api.directoryPage({ q: search, offset, limit }),
     matches: matchUser,
   });
@@ -229,6 +230,7 @@ function ChannelsList({
 }) {
   const { t } = useTranslation("meetings");
   const { api } = useRuntime();
+  const authed = useSession((s) => s.status === "authed");
   const [q, setQ] = useState("");
   const query = useDebouncedValue(q, SEARCH_DEBOUNCE_MS);
   const c = PICKER_TONES[tone];
@@ -236,7 +238,7 @@ function ChannelsList({
   const list = usePagedPicker<ChannelDTO>({
     cacheKey: "meeting-channels",
     query,
-    enabled: active,
+    enabled: active && authed,
     fetchPage: ({ q: search, offset, limit }) => api.channelsPage({ q: search, offset, limit }),
     matches: matchChannel,
   });

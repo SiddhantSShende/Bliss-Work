@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, CheckCircle2, ChevronRight, CreditCard, HeartHandshake, LoaderCircle, Send } from "lucide-react";
 import { Button } from "@taskboard/ui";
@@ -15,6 +16,7 @@ import {
   validateCustomizationRequest,
   type OnPremRequest,
   type CustomizationRequest,
+  type SupportValidationErrorCode,
 } from "./settingsSupportValidation";
 
 export {
@@ -39,6 +41,10 @@ type SettingsSupportProps = {
   billingConfigured: boolean;
 };
 
+/** `key` names a `settings:support.donate.form.*` key; `detail` is the raw,
+ *  untranslatable backend/network message interpolated into it as `{{error}}`. */
+type DonationCheckoutError = { key: string; detail?: string };
+
 export function SettingsSupport({ api, billingConfigured }: SettingsSupportProps) {
   return (
     <div className="space-y-4">
@@ -60,7 +66,7 @@ function DonationOption({
   const [customAmount, setCustomAmount] = useState("");
   const [donation, setDonation] = useState<BillingDonationDTO | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<DonationCheckoutError | null>(null);
   const [checkoutDismissed, setCheckoutDismissed] = useState(false);
   const idempotencyKey = useRef<string | null>(null);
   const submissionInFlight = useRef(false);
@@ -71,13 +77,14 @@ function DonationOption({
     enabled: Boolean(donation?.id),
     refetchInterval: (query) => (query.state.data?.status === "pending" ? 4000 : false),
   });
+  const { t } = useTranslation("settings");
   const currentDonation = donationQuery.data ?? donation;
   const amount = choice === "custom" ? parseDonationAmount(customAmount) : parseDonationAmount(choice);
   const pendingDonation = currentDonation?.status === "pending" ? currentDonation : null;
 
   async function launchCheckout(target: BillingDonationDTO) {
     if (!target.gatewayOrderId || !target.razorpayKeyId) {
-      setCheckoutError("Donation checkout is unavailable right now. Please try again later.");
+      setCheckoutError({ key: "checkoutUnavailable" });
       return;
     }
     setCheckoutError(null);
@@ -98,13 +105,13 @@ function DonationOption({
             setDonation(confirmed);
             queryClient.setQueryData(["settingsDonation", target.id], confirmed);
           }).catch((error: unknown) => {
-            setCheckoutError(`Payment confirmation is pending. ${errorText(error)}`);
+            setCheckoutError({ key: "paymentConfirmationPending", detail: errorText(error) });
           });
         },
         modal: { ondismiss: () => setCheckoutDismissed(true) },
       });
     } catch {
-      setCheckoutError("Could not open payment checkout. Please try again.");
+      setCheckoutError({ key: "checkoutOpenFailed" });
     }
   }
 
@@ -121,7 +128,7 @@ function DonationOption({
       if (created.status === "pending") await launchCheckout(created);
       else idempotencyKey.current = null;
     } catch (error) {
-      setCheckoutError(`Could not start your donation. ${errorText(error)}`);
+      setCheckoutError({ key: "startFailed", detail: errorText(error) });
     } finally {
       submissionInFlight.current = false;
       setSubmitting(false);
@@ -137,12 +144,12 @@ function DonationOption({
   return (
     <SupportPanel
       icon={<HeartHandshake size={18} />}
-      title="Donate to BlissWork"
-      description="Support the continued development of BlissWork."
+      title={t("settings:support.donate.title")}
+      description={t("settings:support.donate.description")}
     >
       <form onSubmit={submitDonation} className="space-y-4">
         <fieldset disabled={!billingConfigured || Boolean(pendingDonation) || submitting}>
-          <legend className="mb-2 text-sm font-medium text-fg">Choose a donation amount (USD)</legend>
+          <legend className="mb-2 text-sm font-medium text-fg">{t("settings:support.donate.form.amountLabel")}</legend>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {DONATION_AMOUNTS_USD.map((suggestion) => (
               <label
@@ -179,12 +186,12 @@ function DonationOption({
                 checked={choice === "custom"}
                 onChange={() => setChoice("custom")}
               />
-              Custom
+              {t("settings:support.donate.form.custom")}
             </label>
           </div>
           {choice === "custom" && (
             <label className="mt-3 block max-w-xs text-sm font-medium text-fg">
-              Custom amount in USD
+              {t("settings:support.donate.form.customAmountLabel")}
               <span className="mt-1 flex items-center rounded-lg border border-border bg-surface px-3 focus-within:border-accent">
                 <span aria-hidden="true" className="text-muted">$</span>
                 <input
@@ -195,59 +202,65 @@ function DonationOption({
                   inputMode="decimal"
                   value={customAmount}
                   onChange={(event) => setCustomAmount(event.target.value)}
-                  aria-label="Custom donation amount in USD"
+                  aria-label={t("settings:support.donate.form.customAmountAriaLabel")}
                   aria-invalid={Boolean(customAmount) && amount === null}
                   className="w-full bg-transparent px-2 py-2 text-fg outline-none"
                 />
               </span>
-              <span className="mt-1 block text-xs font-normal text-muted">Minimum $1.00; maximum $1,000,000.00.</span>
+              <span className="mt-1 block text-xs font-normal text-muted">{t("settings:support.donate.form.amountHelp")}</span>
             </label>
           )}
         </fieldset>
         {!billingConfigured && (
           <p role="status" className="text-sm text-amber-600">
-            Online donations are temporarily unavailable.
+            {t("settings:support.donate.form.unavailable")}
           </p>
         )}
         {choice === "custom" && customAmount && amount === null && (
           <p role="alert" className="text-sm text-red-500">
-            Enter a valid USD amount from $1.00 to $1,000,000.00, using up to two decimal places.
+            {t("settings:support.donate.form.invalidAmount")}
           </p>
         )}
-        {checkoutError && <p role="alert" className="text-sm text-red-500">{checkoutError}</p>}
+        {checkoutError && (
+          <p role="alert" className="text-sm text-red-500">
+            {t(`settings:support.donate.form.${checkoutError.key}`, checkoutError.detail !== undefined ? { error: checkoutError.detail } : undefined)}
+          </p>
+        )}
         {donationQuery.isError && pendingDonation && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <p role="alert" className="text-red-500">Unable to refresh donation status.</p>
+            <p role="alert" className="text-red-500">{t("settings:support.donate.form.refreshFailed")}</p>
             <Button type="button" variant="subtle" size="sm" onClick={() => void donationQuery.refetch()}>
-              Check again
+              {t("settings:support.donate.form.checkAgain")}
             </Button>
           </div>
         )}
         {currentDonation?.status === "completed" && (
           <p role="status" className="flex items-center gap-2 text-sm text-emerald-500">
-            <CheckCircle2 size={16} /> Thank you. Your {formatUsd(currentDonation.amountUsd)} donation is confirmed.
+            <CheckCircle2 size={16} /> {t("settings:support.donate.form.thankYou", { amount: formatUsd(currentDonation.amountUsd) })}
           </p>
         )}
         {currentDonation?.status === "failed" && (
-          <p role="alert" className="text-sm text-red-500">The payment was not completed. You can try again.</p>
+          <p role="alert" className="text-sm text-red-500">{t("settings:support.donate.form.paymentFailed")}</p>
         )}
         {pendingDonation && (
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span role="status" className="text-muted">
               {checkoutDismissed
-                ? "Checkout closed. Payment status is being verified."
-                : "Waiting for payment confirmation…"}
+                ? t("settings:support.donate.form.checkoutClosed")
+                : t("settings:support.donate.form.waitingConfirmation")}
             </span>
             <Button type="button" variant="subtle" size="sm" onClick={() => void launchCheckout(pendingDonation)}>
-              Resume payment
+              {t("settings:support.donate.form.resumePayment")}
             </Button>
           </div>
         )}
         <Button type="submit" disabled={!billingConfigured || !amount || submitting || Boolean(pendingDonation)}>
           {submitting ? <LoaderCircle size={16} className="animate-spin" /> : <CreditCard size={16} />}
-          {submitting ? "Starting checkout…" : `Donate ${amount ? formatUsd(amount) : ""}`}
+          {submitting
+            ? t("settings:support.donate.form.startingCheckout")
+            : t("settings:support.donate.form.donateButton", { amount: amount ? formatUsd(amount) : "" })}
         </Button>
-        <p className="text-xs text-muted">Checkout will show the converted INR payment amount.</p>
+        <p className="text-xs text-muted">{t("settings:support.donate.form.checkoutNote")}</p>
       </form>
     </SupportPanel>
   );
@@ -267,8 +280,9 @@ const INITIAL_ON_PREM: OnPremRequest = {
 };
 
 function OnPremOption({ api }: { api: SettingsApi }) {
+  const { t } = useTranslation("settings");
   const [values, setValues] = useState(INITIAL_ON_PREM);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<SupportValidationErrorCode | null>(null);
   const email = useSupportEmail(api);
   const locked = email.isSending || email.retryPending || email.sent;
 
@@ -301,26 +315,35 @@ function OnPremOption({ api }: { api: SettingsApi }) {
   return (
     <SupportPanel
       icon={<Building2 size={18} />}
-      title="Request On-Prem Deployment"
-      description="Discuss a paid deployment on infrastructure managed by your organization."
+      title={t("settings:support.onPrem.title")}
+      description={t("settings:support.onPrem.description")}
     >
       <form onSubmit={submit} className="space-y-4" noValidate>
         <fieldset disabled={locked} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <TextField label="Organization name" required value={values.organizationName} onChange={(organizationName) => setValues({ ...values, organizationName })} />
-          <TextField label="Work email" type="email" required value={values.workEmail} onChange={(workEmail) => setValues({ ...values, workEmail })} />
-          <TextField label="Contact person's name" required value={values.contactName} onChange={(contactName) => setValues({ ...values, contactName })} />
-          <SelectField label="Company size" value={values.companySize} onChange={(companySize) => setValues({ ...values, companySize })} options={["1-10", "11-50", "51-200", "201-1,000", "1,001+"]} />
-          <TextField label="Industry" value={values.industry} onChange={(industry) => setValues({ ...values, industry })} />
-          <TextField label="Expected number of users" type="number" min="1" step="1" value={values.expectedUsers} onChange={(expectedUsers) => setValues({ ...values, expectedUsers })} />
-          <SelectField label="Preferred deployment environment" value={values.deploymentEnvironment} onChange={(deploymentEnvironment) => setValues({ ...values, deploymentEnvironment })} options={["On-premises", "Private cloud", "Other"]} />
-          <TextAreaField label="Infrastructure and technical requirements" required rows={4} value={values.technicalRequirements} onChange={(technicalRequirements) => setValues({ ...values, technicalRequirements })} className="sm:col-span-2" />
-          <TextAreaField label="Security or compliance requirements (optional)" rows={3} value={values.securityRequirements} onChange={(securityRequirements) => setValues({ ...values, securityRequirements })} className="sm:col-span-2" />
-          <TextAreaField label="Additional details (optional)" rows={3} value={values.additionalDetails} onChange={(additionalDetails) => setValues({ ...values, additionalDetails })} className="sm:col-span-2" />
+          <TextField label={t("settings:support.common.fields.organizationName")} required value={values.organizationName} onChange={(organizationName) => setValues({ ...values, organizationName })} />
+          <TextField label={t("settings:support.common.fields.workEmail")} type="email" required value={values.workEmail} onChange={(workEmail) => setValues({ ...values, workEmail })} />
+          <TextField label={t("settings:support.common.fields.contactName")} required value={values.contactName} onChange={(contactName) => setValues({ ...values, contactName })} />
+          <SelectField label={t("settings:support.onPrem.form.companySize")} value={values.companySize} onChange={(companySize) => setValues({ ...values, companySize })} options={["1-10", "11-50", "51-200", "201-1,000", "1,001+"].map((value) => ({ value, label: value }))} />
+          <TextField label={t("settings:support.onPrem.form.industry")} value={values.industry} onChange={(industry) => setValues({ ...values, industry })} />
+          <TextField label={t("settings:support.onPrem.form.expectedUsers")} type="number" min="1" step="1" value={values.expectedUsers} onChange={(expectedUsers) => setValues({ ...values, expectedUsers })} />
+          <SelectField
+            label={t("settings:support.onPrem.form.deploymentEnvironment")}
+            value={values.deploymentEnvironment}
+            onChange={(deploymentEnvironment) => setValues({ ...values, deploymentEnvironment })}
+            options={[
+              { value: "On-premises", label: t("settings:support.onPrem.form.deploymentEnvironmentOptions.onPremises") },
+              { value: "Private cloud", label: t("settings:support.onPrem.form.deploymentEnvironmentOptions.privateCloud") },
+              { value: "Other", label: t("settings:support.onPrem.form.deploymentEnvironmentOptions.other") },
+            ]}
+          />
+          <TextAreaField label={t("settings:support.onPrem.form.technicalRequirements")} required rows={4} value={values.technicalRequirements} onChange={(technicalRequirements) => setValues({ ...values, technicalRequirements })} className="sm:col-span-2" />
+          <TextAreaField label={t("settings:support.onPrem.form.securityRequirements")} rows={3} value={values.securityRequirements} onChange={(securityRequirements) => setValues({ ...values, securityRequirements })} className="sm:col-span-2" />
+          <TextAreaField label={t("settings:support.onPrem.form.additionalDetails")} rows={3} value={values.additionalDetails} onChange={(additionalDetails) => setValues({ ...values, additionalDetails })} className="sm:col-span-2" />
         </fieldset>
-        {validationError && <p role="alert" className="text-sm text-red-500">{validationError}</p>}
+        {validationError && <p role="alert" className="text-sm text-red-500">{t(`settings:support.validation.${validationError}`)}</p>}
         <EmailFeedback email={email} />
         <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} />
-        <p className="text-xs text-muted">Pricing depends on deployment requirements and will be discussed after review.</p>
+        <p className="text-xs text-muted">{t("settings:support.onPrem.form.pricingNote")}</p>
       </form>
     </SupportPanel>
   );
@@ -339,8 +362,9 @@ const INITIAL_CUSTOMIZATION: CustomizationRequest = {
 };
 
 function CustomizationOption({ api }: { api: SettingsApi }) {
+  const { t } = useTranslation("settings");
   const [values, setValues] = useState(INITIAL_CUSTOMIZATION);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<SupportValidationErrorCode | null>(null);
   const email = useSupportEmail(api);
   const locked = email.isSending || email.retryPending || email.sent;
 
@@ -372,25 +396,37 @@ function CustomizationOption({ api }: { api: SettingsApi }) {
   return (
     <SupportPanel
       icon={<HeartHandshake size={18} />}
-      title="Customizable Support"
-      description="Request custom development, integrations, or feature modifications. Work may be chargeable."
+      title={t("settings:support.customization.title")}
+      description={t("settings:support.customization.description")}
     >
       <form onSubmit={submit} className="space-y-4" noValidate>
         <fieldset disabled={locked} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <TextField label="Organization name" required value={values.organizationName} onChange={(organizationName) => setValues({ ...values, organizationName })} />
-          <TextField label="Work email" type="email" required value={values.workEmail} onChange={(workEmail) => setValues({ ...values, workEmail })} />
-          <TextField label="Contact person's name" required value={values.contactName} onChange={(contactName) => setValues({ ...values, contactName })} />
-          <SelectField label="Request type" required value={values.requestType} onChange={(requestType) => setValues({ ...values, requestType })} options={["Custom feature", "UI/UX modification", "Integration", "Workflow customization", "Other"]} />
-          <TextField label="Subject" required value={values.subject} onChange={(subject) => setValues({ ...values, subject })} className="sm:col-span-2" />
-          <TextAreaField label="Detailed requirements" required rows={5} value={values.requirements} onChange={(requirements) => setValues({ ...values, requirements })} className="sm:col-span-2" />
-          <TextField label="Expected timeline (optional)" value={values.timeline} onChange={(timeline) => setValues({ ...values, timeline })} />
-          <TextField label="Budget range in USD (optional)" value={values.budgetUsd} onChange={(budgetUsd) => setValues({ ...values, budgetUsd })} placeholder="e.g. $1,000–$5,000" />
-          <TextAreaField label="Additional information (optional)" rows={3} value={values.additionalInformation} onChange={(additionalInformation) => setValues({ ...values, additionalInformation })} className="sm:col-span-2" />
+          <TextField label={t("settings:support.common.fields.organizationName")} required value={values.organizationName} onChange={(organizationName) => setValues({ ...values, organizationName })} />
+          <TextField label={t("settings:support.common.fields.workEmail")} type="email" required value={values.workEmail} onChange={(workEmail) => setValues({ ...values, workEmail })} />
+          <TextField label={t("settings:support.common.fields.contactName")} required value={values.contactName} onChange={(contactName) => setValues({ ...values, contactName })} />
+          <SelectField
+            label={t("settings:support.customization.form.requestType")}
+            required
+            value={values.requestType}
+            onChange={(requestType) => setValues({ ...values, requestType })}
+            options={[
+              { value: "Custom feature", label: t("settings:support.customization.form.requestTypeOptions.customFeature") },
+              { value: "UI/UX modification", label: t("settings:support.customization.form.requestTypeOptions.uiUxModification") },
+              { value: "Integration", label: t("settings:support.customization.form.requestTypeOptions.integration") },
+              { value: "Workflow customization", label: t("settings:support.customization.form.requestTypeOptions.workflowCustomization") },
+              { value: "Other", label: t("settings:support.customization.form.requestTypeOptions.other") },
+            ]}
+          />
+          <TextField label={t("settings:support.customization.form.subject")} required value={values.subject} onChange={(subject) => setValues({ ...values, subject })} className="sm:col-span-2" />
+          <TextAreaField label={t("settings:support.customization.form.requirements")} required rows={5} value={values.requirements} onChange={(requirements) => setValues({ ...values, requirements })} className="sm:col-span-2" />
+          <TextField label={t("settings:support.customization.form.timeline")} value={values.timeline} onChange={(timeline) => setValues({ ...values, timeline })} />
+          <TextField label={t("settings:support.customization.form.budget")} value={values.budgetUsd} onChange={(budgetUsd) => setValues({ ...values, budgetUsd })} placeholder={t("settings:support.customization.form.budgetPlaceholder")} />
+          <TextAreaField label={t("settings:support.customization.form.additionalInformation")} rows={3} value={values.additionalInformation} onChange={(additionalInformation) => setValues({ ...values, additionalInformation })} className="sm:col-span-2" />
         </fieldset>
-        {validationError && <p role="alert" className="text-sm text-red-500">{validationError}</p>}
+        {validationError && <p role="alert" className="text-sm text-red-500">{t(`settings:support.validation.${validationError}`)}</p>}
         <EmailFeedback email={email} />
         <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} />
-        <p className="text-xs text-muted">Requests are reviewed before any implementation, timeline, or pricing is confirmed.</p>
+        <p className="text-xs text-muted">{t("settings:support.customization.form.reviewNote")}</p>
       </form>
     </SupportPanel>
   );
@@ -419,7 +455,7 @@ function useSupportEmail(api: SupportApi) {
       // into the transactional pipeline. There is no success path that
       // reaches this catch, so it is always safe to offer a retry.
       setRetryPending(true);
-      setError(`We couldn't submit this request. ${errorText(sendError)}`);
+      setError(errorText(sendError));
     } finally {
       submissionInFlight.current = false;
       setIsSending(false);
@@ -430,12 +466,17 @@ function useSupportEmail(api: SupportApi) {
 }
 
 function EmailFeedback({ email }: { email: ReturnType<typeof useSupportEmail> }) {
+  const { t } = useTranslation("settings");
   return (
     <>
-      {email.error && <p role="alert" className="text-sm text-red-500">{email.error}</p>}
+      {email.error && (
+        <p role="alert" className="text-sm text-red-500">
+          {t("settings:support.common.submitError", { error: email.error })}
+        </p>
+      )}
       {email.sent && (
         <p role="status" className="flex items-center gap-2 text-sm text-emerald-500">
-          <CheckCircle2 size={16} /> Request submitted and queued for email delivery.
+          <CheckCircle2 size={16} /> {t("settings:support.common.submittedStatus")}
         </p>
       )}
     </>
@@ -451,16 +492,17 @@ function SubmitButton({
   retry: boolean;
   sent: boolean;
 }) {
+  const { t } = useTranslation("settings");
   return (
     <Button type="submit" disabled={pending || sent}>
       {pending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />}
       {pending
-        ? "Submitting…"
+        ? t("settings:support.common.submitting")
         : sent
-          ? "Submitted"
+          ? t("settings:support.common.submitted")
           : retry
-            ? "Retry submission"
-            : "Submit request"}
+            ? t("settings:support.common.retrySubmission")
+            : t("settings:support.common.submitRequest")}
     </Button>
   );
 }
@@ -550,9 +592,10 @@ function SelectField({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: string[];
+  options: { value: string; label: string }[];
   required?: boolean;
 }) {
+  const { t } = useTranslation("settings");
   const id = useId();
   return (
     <label htmlFor={id} className="block text-sm font-medium text-fg">
@@ -564,8 +607,8 @@ function SelectField({
         onChange={(event) => onChange(event.target.value)}
         className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
       >
-        <option value="">Select…</option>
-        {options.map((option) => <option key={option} value={option}>{option}</option>)}
+        <option value="">{t("settings:support.common.selectPlaceholder")}</option>
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </label>
   );

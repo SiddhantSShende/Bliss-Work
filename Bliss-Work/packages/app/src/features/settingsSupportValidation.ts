@@ -2,7 +2,22 @@
  * Pure validation helpers for the Settings > Support forms (donation, on-prem
  * deployment, customization request). Split out of SettingsSupport.tsx so the
  * validation logic can be read and tested independently of the form UI.
+ *
+ * validateOnPremRequest/validateCustomizationRequest return a stable error
+ * CODE rather than an English sentence, so this module stays i18n-independent
+ * (no useTranslation here) and testable without a React/i18next context. The
+ * caller — which already has `t` — renders the code via
+ * `t(\`settings:support.validation.${code}\`)`.
  */
+export type SupportValidationErrorCode =
+  | "organizationNameRequired"
+  | "invalidWorkEmail"
+  | "contactNameRequired"
+  | "expectedUsersInvalid"
+  | "technicalRequirementsRequired"
+  | "requestTypeRequired"
+  | "subjectRequired"
+  | "requirementsRequired";
 export const DONATION_AMOUNTS_USD = [1, 5, 10, 25] as const;
 export const MAX_DONATION_USD = 1_000_000;
 
@@ -43,23 +58,23 @@ export type CustomizationRequest = {
   additionalInformation: string;
 };
 
-export function validateOnPremRequest(value: OnPremRequest): string | null {
-  if (!value.organizationName.trim()) return "Organization name is required.";
-  if (!isValidWorkEmail(value.workEmail)) return "Enter a valid work email address.";
-  if (!value.contactName.trim()) return "Contact person's name is required.";
+export function validateOnPremRequest(value: OnPremRequest): SupportValidationErrorCode | null {
+  if (!value.organizationName.trim()) return "organizationNameRequired";
+  if (!isValidWorkEmail(value.workEmail)) return "invalidWorkEmail";
+  if (!value.contactName.trim()) return "contactNameRequired";
   if (value.expectedUsers.trim() && (!/^\d+$/.test(value.expectedUsers) || Number(value.expectedUsers) < 1)) {
-    return "Expected number of users must be a positive whole number.";
+    return "expectedUsersInvalid";
   }
-  if (!value.technicalRequirements.trim()) return "Infrastructure and technical requirements are required.";
+  if (!value.technicalRequirements.trim()) return "technicalRequirementsRequired";
   return null;
 }
 
-export function validateCustomizationRequest(value: CustomizationRequest): string | null {
-  if (!value.organizationName.trim()) return "Organization name is required.";
-  if (!isValidWorkEmail(value.workEmail)) return "Enter a valid work email address.";
-  if (!value.contactName.trim()) return "Contact person's name is required.";
-  if (!value.requestType.trim()) return "Choose a request type.";
-  if (!value.subject.trim()) return "Subject is required.";
-  if (!value.requirements.trim()) return "Detailed requirements are required.";
+export function validateCustomizationRequest(value: CustomizationRequest): SupportValidationErrorCode | null {
+  if (!value.organizationName.trim()) return "organizationNameRequired";
+  if (!isValidWorkEmail(value.workEmail)) return "invalidWorkEmail";
+  if (!value.contactName.trim()) return "contactNameRequired";
+  if (!value.requestType.trim()) return "requestTypeRequired";
+  if (!value.subject.trim()) return "subjectRequired";
+  if (!value.requirements.trim()) return "requirementsRequired";
   return null;
 }

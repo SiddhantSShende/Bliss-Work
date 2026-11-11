@@ -14,6 +14,17 @@ import {
   MAX_USER_ROLES,
 } from "./responseLimits";
 import {
+  ApiConfig,
+  ApiError,
+  asErrorCode,
+  CoreTransport,
+  enforceArrayLimit,
+  type JsonResponseLimits,
+  parseRetryAfter,
+} from "./core";
+import { BillingClient } from "./billingClient";
+import { StickyClient, type StickyPinStateResult } from "./stickyClient";
+import {
   AttachmentDTO,
   AttachmentLinkDTO,
   type AttachmentScope,
@@ -25,14 +36,6 @@ import {
   ConnectIntegrationResultDTO,
   IntegrationConnectionDTO,
   AvailabilityDTO,
-  BillingBalanceDTO,
-  BillingDonationDTO,
-  BillingLedgerEntryDTO,
-  BillingPackageDTO,
-  BillingPricingEntryDTO,
-  BillingPurchaseDTO,
-  BillingQuoteDTO,
-  BillingReconcileDTO,
   BulkDeleteResultDTO,
   BulkForwardResultDTO,
   CaptchaChallengeDTO,
@@ -50,6 +53,8 @@ import {
   CallRecordingStatus,
   CallShareDTO,
   type CallShareSource,
+  CreateInviteBatchResponse,
+  ParseInviteImportResponse,
   ChannelDTO,
   ChannelMemberDTO,
   type ChannelRole,
@@ -112,82 +117,18 @@ import {
   SessionDTO,
 } from "../types/domain";
 import {
-  ApiErrorBody,
   ErrorCode,
-  httpStatusToCode,
 } from "../types/errors";
 import type { GraphqlOperationName } from "../graphql/operations";
 import type { ClientPlatform } from "../policy/clientPlatform";
 
-export interface ApiConfig {
-  authBase: string; // e.g. http://localhost:8001
-  taskBase: string; // e.g. http://localhost:8002
-  messagingBase: string; // e.g. http://localhost:8004
-  telemetryBase: string; // member activity record, e.g. http://localhost:8006
-  notificationBase: string; // notifications are served by task/notification svc
-  presenceBase: string; // ws-gateway HTTP, e.g. http://localhost:8090
-  /**
-   * integrations-svc — connected-account OAuth (Settings > Microsoft 365).
-   *
-   * OPTIONAL, same reasoning as stickyBase/graphBase below: mobile has no
-   * Settings surface for this yet, so its platform config simply omits it.
-   * Every method that needs it treats an absent base as "feature
-   * unavailable on this platform" rather than throwing.
-   */
-  integrationsBase?: string; // e.g. http://localhost:8005
-  /**
-   * sticky-svc, e.g. http://localhost:8008 — the durable record of which task
-   * notes belong on this user's desktop.
-   *
-   * OPTIONAL, and deliberately so. Everything about the desktop notes works
-   * without it, exactly as it did before this service existed: task-svc's
-   * /api/v1/tasks/sticky is still the content source and still decides which
-   * tasks are actionable. This adds durability (a pin survives a reinstall and
-   * follows the user to a second machine) and delivery tracking. A build with
-   * this unset — including every desktop installer already in the field — takes
-   * the old path and is unaffected.
-   */
-  stickyBase?: string;
-  /**
-   * Read-composition GraphQL gateway, e.g. http://localhost:8007.
-   *
-   * OPTIONAL, and deliberately so. The gateway fronts a handful of read paths;
-   * everything else — writes, uploads, exports, realtime, auth — talks to the
-   * REST services directly and always will. A build with this unset simply
-   * takes the REST path on those screens too, which is what makes the rollout
-   * reversible by configuration rather than by deploy.
-   */
-  graphBase?: string;
-  /**
-   * billing-svc — org credit balance/ledger/catalog, and operator-only
-   * pricing & package management. OPTIONAL, same "feature unavailable"
-   * posture as stickyBase/integrationsBase: every billing method below
-   * treats an absent base as the feature not existing on this platform
-   * rather than throwing from deep inside a render.
-   */
-  billingBase?: string;
-  getToken: () => string | null | Promise<string | null>;
-  /**
-   * Mint a fresh access token when an authed request 401s (the short-lived
-   * access token expired). Returns the new token, or null if refresh failed.
-   * Called at most once per request, then the request is retried. MUST be
-   * single-flight (the refresh token rotates; concurrent refreshes revoke the
-   * session) — callers wire this to the shared `refreshSession`.
-   */
-  refreshToken?: () => Promise<string | null>;
-  /** Abort an in-flight request after this many ms (default 30000) so a stalled
-   *  connection can't pin a request — and the UI state waiting on it — open
-   *  forever. Each attempt (including the post-refresh retry) gets a fresh timer. */
-  timeoutMs?: number;
-  /**
-   * Which process constructed this client ("web", "electron", "electron-utility",
-   * …) — surfaced only in the temporary authDiag log below, to tell apart the
-   * renderer's own ApiClient from the Electron utility process's separate one
-   * (apps/desktop/src/main/ws-process.ts) when correlating a failing request.
-   * Omit outside that investigation; it has no effect on requests themselves.
-   */
-  clientId?: string;
-}
+// Re-exported for backward compatibility: these used to be defined in this
+// file (ARCH-01 remediation moved them to ./core and ./stickyClient), and
+// both internal tests (`import { ApiError } from "./client"`) and external
+// consumers (`import { ApiError } from "@taskboard/shared"`, via this
+// package's index.ts barrel) still reach them through this module.
+export type { ApiConfig, StickyPinStateResult };
+export { ApiError, parseRetryAfter };
 
 /**
  * TEMPORARY diagnostic for the "missing bearer token" investigation (messaging
@@ -244,27 +185,6 @@ const GraphqlEnvelope = z.object({
     .optional(),
 });
 
-/** The gateway echoes the platform's own ErrorCode vocabulary in
- *  `extensions.code`. Anything else is treated as absent rather than trusted —
- *  the UI switches on these values. */
-function asErrorCode(code: string | undefined): ErrorCode | undefined {
-  const known: ErrorCode[] = [
-    "bad_request",
-    "unauthorized",
-    "forbidden",
-    "not_found",
-    "conflict",
-    "call_session_active",
-    "call_ended",
-    "validation_error",
-    "rate_limited",
-    "internal_error",
-    "service_unavailable",
-    "gateway_timeout",
-  ];
-  return known.find((c) => c === code);
-}
-
 /**
  * How many message ids one channel-receipts request may carry.
  *
@@ -275,49 +195,10 @@ function asErrorCode(code: string | undefined): ErrorCode | undefined {
  */
 const CHANNEL_RECEIPT_IDS_MAX = 100;
 
-const StickyPinStateSchema = z.enum(["PINNED", "UNPINNED"]);
-/** sticky-svc's answer to PUT/DELETE /sticky/pins/{taskId}. `state` is CLOSED
- *  once the task has finished — the lifecycle's doing, never an Unpin. */
-const StickyPinStateResult = z.object({
-  taskId: z.string(),
-  state: z.enum(["PINNED", "UNPINNED", "CLOSED"]),
-  updatedAt: z.string(),
-});
-export type StickyPinStateResult = z.infer<typeof StickyPinStateResult>;
 /** Mirrors the largest page task-svc will serve (_MAX_LIMIT in tasks_read.py). */
 const TASK_LIST_PAGE_SIZE = 100;
 /** 2,000 tasks; past that the list is truncated rather than fetched without end. */
 const TASK_LIST_MAX_PAGES = 20;
-
-/**
- * Ids get spliced straight into request paths (`/auth/members/${userId}`,
- * `/api/v1/calls/${callId}`, ...). A crafted id containing a dot-segment —
- * raw, percent-encoded, or backslash-separated (http(s) URL parsing treats a
- * backslash as "/") — must not be able to redirect the request to a
- * different endpoint on the same origin. `req()` checks every outgoing path
- * here rather than trusting each of the ~100 id-interpolated methods above
- * to sanitize its own argument.
- *
- * Only the path portion (before `?`/`#`) is checked, and only whole segments
- * are rejected — a legitimate id containing dots (`a..b`) or a query string
- * with dots is untouched.
- */
-function assertSafeRequestPath(path: string): void {
-  const pathname = path.split(/[?#]/, 1)[0] ?? path;
-  for (const segment of pathname.split(/[/\\]/)) {
-    if (segment === "") continue;
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(segment);
-    } catch {
-      // Malformed percent-encoding is itself untrusted-looking input.
-      throw new ApiError(400, "invalid request path segment");
-    }
-    if (decoded === "." || decoded === "..") {
-      throw new ApiError(400, "invalid request path segment");
-    }
-  }
-}
 
 /** Client-side equivalent of what a paging auth-svc does server-side for
  *  `GET /auth/orgs/mine`: name sort, then a case-insensitive substring
@@ -329,176 +210,32 @@ function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembers
   return needle ? sorted.filter((o) => o.orgName.toLowerCase().includes(needle)) : sorted;
 }
 
-interface JsonResponseLimits {
-  readonly maxBytes?: number;
-  readonly array?: { readonly path: readonly string[]; readonly maxItems: number };
-  readonly nestedArrays?: readonly { readonly path: readonly string[]; readonly maxItems: number }[];
-}
-
-async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
-  const contentLength = Number(res.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    await res.body?.cancel();
-    throw new ApiError(502, "response exceeded configured size limit", { local: true });
-  }
-
-  const reader = res.body?.getReader();
-  if (!reader) return res.json();
-
-  const chunks: Uint8Array[] = [];
-  let byteLength = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      byteLength += value.byteLength;
-      if (byteLength > maxBytes) {
-        await reader.cancel();
-        throw new ApiError(502, "response exceeded configured size limit", { local: true });
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(byteLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-}
-
-function enforceArrayLimit(value: unknown, path: readonly string[], maxItems: number): void {
-  let targets = [value];
-  for (const key of path) {
-    const next: unknown[] = [];
-    for (const target of targets) {
-      if (!target || typeof target !== "object") continue;
-      if (key === "*") {
-        if (Array.isArray(target)) {
-          for (const item of target) next.push(item);
-        }
-      } else {
-        next.push((target as Record<string, unknown>)[key]);
-      }
-    }
-    targets = next;
-  }
-  for (const target of targets) {
-    if (Array.isArray(target) && target.length > maxItems) {
-      throw new ApiError(502, "response exceeded configured collection limit", { local: true });
-    }
-  }
-}
-
 export class ApiClient {
-  constructor(private readonly cfg: ApiConfig) {}
+  private readonly core: CoreTransport;
+  private readonly billing: BillingClient;
+  private readonly sticky: StickyClient;
 
+  constructor(private readonly cfg: ApiConfig) {
+    this.core = new CoreTransport(cfg);
+    this.billing = new BillingClient(this.core, cfg);
+    this.sticky = new StickyClient(this.core, cfg);
+  }
+
+  // Thin forwarding shim (ARCH-01 remediation): the actual request/response
+  // pipeline — auth-header injection, 401-retry, timeout/abort, bounded JSON
+  // parsing, zod validation — now lives in CoreTransport (./core.ts), shared
+  // with BillingClient/StickyClient. Every one of this class's own ~225
+  // remaining methods still calls `this.req(...)` exactly as before; keeping
+  // this shim (rather than mechanically rewriting every call site to
+  // `this.core.req(...)`) makes the rest of this file's diff zero.
   private async req<T>(
     base: string,
     path: string,
     init: RequestInit = {},
-    // Bind T to the schema's OUTPUT type. Pinning the Input param to `unknown`
-    // (rather than the bare `z.ZodType<T>`) is what makes inference pick the
-    // output side for schemas carrying `.default()` (e.g. ChannelDTO's
-    // isLocked/iAmMember) — otherwise T would resolve to the looser input type
-    // where those fields are optional, leaking `boolean | undefined` downstream.
     schema?: z.ZodType<T, unknown>,
     responseLimits?: JsonResponseLimits,
-    retried = false,
   ): Promise<T> {
-    assertSafeRequestPath(path);
-    const token = await this.cfg.getToken();
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-      ...(init.headers as Record<string, string>),
-    };
-    if (token) headers["authorization"] = `Bearer ${token}`;
-
-    // Preserve the support-correlation id across auth retries without logging
-    // request metadata or payloads in the browser console.
-    const requestId =
-      (init.headers as Record<string, string> | undefined)?.["x-request-id"] ??
-      (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
-    headers["x-request-id"] = requestId;
-
-    // Abort a hung request after timeoutMs (default 30s). Without this a stalled
-    // TCP connection, OR a response whose headers arrive but whose body then
-    // stalls (res.json() never settles), blocks the promise — and any UI
-    // waiting on it — indefinitely. The timer stays armed across the body
-    // read too, not just the initial fetch() call, and is cleared only once
-    // in one `finally` covering the whole attempt.
-    const controller = new AbortController();
-    const timeoutMs = this.cfg.timeoutMs ?? 30_000;
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      let res: Response;
-      try {
-        res = await fetch(`${base}${path}`, {
-          ...init,
-          headers,
-          credentials: "include",
-          signal: controller.signal,
-        });
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") {
-          throw new ApiError(408, `request timed out after ${timeoutMs}ms`, { clientTimeout: true });
-        }
-        throw e; // network / DNS failure — surface as-is
-      }
-      // Access tokens expire after ~15 min. When an AUTHED request 401s, silently
-      // refresh once and retry so an expired token self-heals instead of
-      // cascading 401s across every screen. Guard on `token` so a genuinely
-      // unauthenticated 401 (e.g. a bad login) stays a real error, and on
-      // `retried` so a still-401 after refresh fails out instead of looping.
-      // The retry re-reads getToken(), which now returns the refreshed token.
-      // NOTE: this fires once per 401'd request, and the presence poll alone runs
-      // every 20s on three screens. When the refresh token itself is dead that
-      // adds up to an endless drip of doomed refreshes, so `refreshSession` keeps
-      // a circuit breaker (see packages/app/src/lib/refresh.ts) and answers null
-      // locally once the session is terminal. Retrying here stays correct.
-      if (res.status === 401 && token && !retried && this.cfg.refreshToken) {
-        const fresh = await this.cfg.refreshToken();
-        if (fresh) {
-          // Carry the same support-correlation id into the retry.
-          const retryInit = { ...init, headers: { ...(init.headers as Record<string, string>), "x-request-id": requestId } };
-          return await this.req<T>(base, path, retryInit, schema, responseLimits, true);
-        }
-      }
-      if (!res.ok) {
-        throw await ApiError.fromResponse(res);
-      }
-      if (res.status === 204) return undefined as T;
-      if (schema) {
-        const body =
-          responseLimits?.maxBytes !== undefined
-            ? await readBoundedJson(res, responseLimits.maxBytes)
-            : await res.json();
-        if (responseLimits?.array) {
-          enforceArrayLimit(body, responseLimits.array.path, responseLimits.array.maxItems);
-        }
-        for (const limit of responseLimits?.nestedArrays ?? []) {
-          enforceArrayLimit(body, limit.path, limit.maxItems);
-        }
-        const parsed = schema.safeParse(body);
-        if (!parsed.success) {
-          logger.warn("response validation failed", { issueCount: parsed.error.issues.length });
-          throw new ApiError(502, "invalid response from server", { code: undefined, local: true });
-        }
-        return parsed.data;
-      }
-      return (await res.json()) as T;
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") {
-        throw new ApiError(408, `request timed out after ${timeoutMs}ms`, { clientTimeout: true });
-      }
-      throw e;
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.core.req<T>(base, path, init, schema, responseLimits);
   }
 
   /**
@@ -651,6 +388,50 @@ export class ApiClient {
   }
   revokeInvite(id: string) {
     return this.req<void>(this.cfg.authBase, `/auth/invites/${id}`, { method: "DELETE" });
+  }
+  /** Bulk invite: up to MAX_BATCH_EMAILS (server-enforced) addresses, one role
+   *  for all of them. `batchId` should be a fresh UUID per user-initiated send
+   *  — a retry with the SAME id replays the original result instead of
+   *  re-inviting everyone a second time (see routes/invites_batch.py). A
+   *  partial failure is always reported as partial, never coerced to success. */
+  createInvitesBatch(body: { batchId: string; emails: string[]; role: Role }) {
+    return this.req(this.cfg.authBase, "/auth/invites/batch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }, CreateInviteBatchResponse);
+  }
+  /**
+   * Preview-only: extracts candidate email addresses from an uploaded
+   * .txt/.csv/.xlsx/.xls file for the bulk-invite import dialog. Creates
+   * nothing — review the result and call `createInvitesBatch` with the
+   * addresses the user kept.
+   *
+   * Bypasses `req()` like `uploadAttachment` does, for the same reason: a
+   * multipart body needs the browser's own boundary in `content-type`,
+   * which `req()` always overwrites with `application/json`.
+   */
+  async parseInviteImport(file: Blob, filename: string, column?: number, retried = false): Promise<ParseInviteImportResponse> {
+    const qs = column !== undefined ? `?column=${column}` : "";
+    const token = await this.cfg.getToken();
+    const form = new FormData();
+    form.append("file", file, filename);
+    const res = await fetch(`${this.cfg.authBase}/auth/invites/import/parse${qs}`, {
+      method: "POST",
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
+      credentials: "include",
+      body: form,
+    });
+    if (res.status === 401 && token && !retried && this.cfg.refreshToken) {
+      const fresh = await this.cfg.refreshToken();
+      if (fresh) return this.parseInviteImport(file, filename, column, true);
+    }
+    if (!res.ok) throw await ApiError.fromResponse(res);
+    const parsed = ParseInviteImportResponse.safeParse(await res.json());
+    if (!parsed.success) {
+      logger.warn("parseInviteImport response validation failed", { issueCount: parsed.error.issues.length });
+      throw new ApiError(502, "invalid response from server", { local: true });
+    }
+    return parsed.data;
   }
   /** Everyone in the org. Suspended/removed members are excluded unless
    *  `includeInactive` is set, which the server honours for org_admins only —
@@ -2546,14 +2327,7 @@ export class ApiClient {
    * task-svc-only behaviour rather than treating "not deployed" as "no pins".
    */
   async stickyPins(): Promise<string[] | null> {
-    if (!this.cfg.stickyBase) return null;
-    const rows = await this.req(
-      this.cfg.stickyBase,
-      "/api/v1/sticky/pins",
-      {},
-      z.array(z.object({ taskId: z.string() })),
-    );
-    return rows.map((r) => r.taskId);
+    return this.sticky.stickyPins();
   }
   /**
    * The caller's open pins WITH the user's own choice on each: the ids the user
@@ -2566,21 +2340,7 @@ export class ApiClient {
    * configured, so a caller can tell "not deployed" from "no pins".
    */
   async stickyPinStates(): Promise<{ pinned: string[]; unpinned: string[] } | null> {
-    const base = this.cfg.stickyBase;
-    if (!base) return null;
-    const pinned: string[] = [];
-    const unpinned: string[] = [];
-    for (let page = 0; page < TASK_LIST_MAX_PAGES; page++) {
-      const batch = await this.req(
-        base,
-        `/api/v1/sticky/pins?includeUnpinned=true&limit=${TASK_LIST_PAGE_SIZE}&offset=${page * TASK_LIST_PAGE_SIZE}`,
-        {},
-        z.array(z.object({ taskId: z.string(), pinState: StickyPinStateSchema.default("PINNED") })),
-      );
-      for (const r of batch) (r.pinState === "UNPINNED" ? unpinned : pinned).push(r.taskId);
-      if (batch.length < TASK_LIST_PAGE_SIZE) break;
-    }
-    return { pinned, unpinned };
+    return this.sticky.stickyPinStates();
   }
   /**
    * Pin — or RE-pin — a task: the user's explicit choice, stored server-side and
@@ -2591,20 +2351,11 @@ export class ApiClient {
    * about is the bug this exists to fix.
    */
   stickyPin(taskId: string) {
-    return this.stickyPinWrite(taskId, "PUT");
+    return this.sticky.stickyPin(taskId);
   }
   /** Unpin a task. The commitment is untouched; `stickyPin` brings the note back. */
   stickyUnpin(taskId: string) {
-    return this.stickyPinWrite(taskId, "DELETE");
-  }
-  private stickyPinWrite(taskId: string, method: "PUT" | "DELETE") {
-    if (!this.cfg.stickyBase) return Promise.reject(new Error("sticky service is not configured"));
-    return this.req(
-      this.cfg.stickyBase,
-      `/api/v1/sticky/pins/${encodeURIComponent(taskId)}`,
-      { method },
-      StickyPinStateResult,
-    );
+    return this.sticky.stickyUnpin(taskId);
   }
   /**
    * Confirm a note actually reached this user's screen.
@@ -2615,13 +2366,7 @@ export class ApiClient {
    * than letting it break the note that was just shown.
    */
   async stickyAckDelivery(taskId: string): Promise<void> {
-    if (!this.cfg.stickyBase) return;
-    await this.req(
-      this.cfg.stickyBase,
-      `/api/v1/sticky/pins/${encodeURIComponent(taskId)}/ack-delivery`,
-      { method: "POST" },
-      z.unknown(),
-    );
+    return this.sticky.stickyAckDelivery(taskId);
   }
   // ── integrations (connected external accounts — Settings > Integrations) ──
   /** Every connection visible to the caller (their own, plus any org-wide
@@ -2667,60 +2412,30 @@ export class ApiClient {
   }
 
   // ── billing (org credit balance/ledger/catalog; operator-only pricing & ──
-  // package management). All rejections throw rather than fail silently —
-  // unlike listIntegrations()'s empty-array fallback, a billing screen with
-  // no base configured should show its error state, not render as if the
-  // org simply has no balance.
+  // package management). Implementation lives in BillingClient (ARCH-01
+  // remediation pilot) — these are thin delegations preserving every
+  // existing method name/signature for callers.
   billingBalance() {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(this.cfg.billingBase, "/api/v1/billing/balance", {}, BillingBalanceDTO);
+    return this.billing.billingBalance();
   }
   /** Most-recent-first page of the caller's org ledger. `before` is a ledger
    *  entry id — the server paginates by its created_at, not an offset. */
   billingLedger(params?: { limit?: number; before?: string }) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    const q = new URLSearchParams();
-    if (params?.limit) q.set("limit", String(params.limit));
-    if (params?.before) q.set("before", params.before);
-    const qs = q.toString();
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/ledger${qs ? `?${qs}` : ""}`,
-      {},
-      z.array(BillingLedgerEntryDTO),
-    );
+    return this.billing.billingLedger(params);
   }
   /** org_admin-only diagnostic — see billing-svc/app/routes/balance.py. */
   billingReconcile() {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(this.cfg.billingBase, "/api/v1/billing/balance/reconcile", {}, BillingReconcileDTO);
+    return this.billing.billingReconcile();
   }
   /** Active packages only — the purchase catalog, not an audit view. */
   billingPackages() {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(this.cfg.billingBase, "/api/v1/billing/packages", {}, z.array(BillingPackageDTO));
+    return this.billing.billingPackages();
   }
   /** Platform-operator only. Authorization is enforced server-side against
    *  platform_operators — this call is simply refused (403) for anyone else;
    *  the UI showing it only to operators is a convenience, not the gate. */
   billingCreatePackage(body: { name: string; credits: number; priceCents: number; currency?: string }) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      "/api/v1/billing/packages",
-      { method: "POST", body: JSON.stringify(body) },
-      BillingPackageDTO,
-    );
+    return this.billing.billingCreatePackage(body);
   }
   /** Platform-operator only — see billingCreatePackage. Deactivating/repricing
    *  a package never touches historical purchases (they snapshot credits and
@@ -2729,50 +2444,23 @@ export class ApiClient {
     packageId: string,
     body: { name?: string; credits?: number; priceCents?: number; active?: boolean },
   ) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/packages/${encodeURIComponent(packageId)}`,
-      { method: "PATCH", body: JSON.stringify(body) },
-      BillingPackageDTO,
-    );
+    return this.billing.billingUpdatePackage(packageId, body);
   }
   /** Readable by any authenticated caller (pricing isn't sensitive, and the
    *  org billing view needs it to show monthly cost) — only the write below
    *  is operator-gated. */
   billingPricing() {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(this.cfg.billingBase, "/api/v1/billing/pricing", {}, z.array(BillingPricingEntryDTO));
+    return this.billing.billingPricing();
   }
   /** Platform-operator only — see billingCreatePackage. */
   billingUpdatePricing(key: string, value: unknown) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/pricing/${encodeURIComponent(key)}`,
-      { method: "PUT", body: JSON.stringify({ value }) },
-      BillingPricingEntryDTO,
-    );
+    return this.billing.billingUpdatePricing(key, value);
   }
   /** Server-computed price quote for a credit purchase — org_admin only.
    *  credits/rate/tax are never client-supplied for the actual purchase;
    *  this is purely a preview the UI shows before the org_admin confirms. */
   billingPurchaseQuote(body: { credits: number; displayCurrency?: string }) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      "/api/v1/billing/purchases/quote",
-      { method: "POST", body: JSON.stringify(body) },
-      BillingQuoteDTO,
-    );
+    return this.billing.billingPurchaseQuote(body);
   }
   /** Creates (or, with the same idempotencyKey, re-returns) a pending credit
    *  purchase and — if Razorpay is enabled server-side — the Razorpay order
@@ -2781,46 +2469,18 @@ export class ApiClient {
     body: { credits: number; displayCurrency?: string },
     idempotencyKey: string,
   ) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      "/api/v1/billing/purchases",
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-        headers: { "idempotency-key": idempotencyKey },
-      },
-      BillingPurchaseDTO,
-    );
+    return this.billing.billingInitiatePurchase(body, idempotencyKey);
   }
   /** Poll a purchase's status (e.g. while Checkout is open, or after it
    *  closes) — never used to optimistically credit the balance client-side. */
   billingGetPurchase(purchaseId: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}`,
-      {},
-      BillingPurchaseDTO,
-    );
+    return this.billing.billingGetPurchase(purchaseId);
   }
   /** Creates a NEW Razorpay order for a purchase whose current attempt the
    *  backend has authoritatively confirmed failed — refused (409) otherwise
    *  (e.g. a mere Checkout dismissal is never sufficient). org_admin only. */
   billingRetryPurchase(purchaseId: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/retry`,
-      { method: "POST" },
-      BillingPurchaseDTO,
-    );
+    return this.billing.billingRetryPurchase(purchaseId);
   }
   /** Reports a Checkout success callback to the backend. This NEVER grants
    *  credits by itself — the backend independently re-verifies the payment
@@ -2831,58 +2491,22 @@ export class ApiClient {
     purchaseId: string,
     body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
   ) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/confirm`,
-      { method: "POST", body: JSON.stringify(body) },
-      BillingPurchaseDTO,
-    );
+    return this.billing.billingConfirmPurchase(purchaseId, body);
   }
 
   /** Starts a one-time USD donation through the existing Razorpay billing
    *  gateway. Any authenticated user may donate; no org credits are granted. */
   billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      "/api/v1/billing/donations",
-      {
-        method: "POST",
-        body: JSON.stringify({ amountUsd }),
-        headers: { "idempotency-key": idempotencyKey },
-      },
-      BillingDonationDTO,
-    );
+    return this.billing.billingInitiateDonation(amountUsd, idempotencyKey);
   }
   billingGetDonation(donationId: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations/${encodeURIComponent(donationId)}`,
-      {},
-      BillingDonationDTO,
-    );
+    return this.billing.billingGetDonation(donationId);
   }
   billingConfirmDonation(
     donationId: string,
     body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
   ) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations/${encodeURIComponent(donationId)}/confirm`,
-      { method: "POST", body: JSON.stringify(body) },
-      BillingDonationDTO,
-    );
+    return this.billing.billingConfirmDonation(donationId, body);
   }
 
   /** Single task assigned to me at ANY status — used by the inbox detail view so
@@ -4005,86 +3629,5 @@ export class ApiClient {
 
 }
 
-export class ApiError extends Error {
-  public readonly code: ErrorCode;
-  /** A service's own machine-readable code when it is outside the platform
-   *  `ErrorCode` vocabulary (e.g. auth-svc's OWNER_TRANSFER_REQUIRED). `code`
-   *  then falls back to the HTTP-status default. */
-  public readonly domainCode?: string;
-  public readonly requestId: string;
-  public readonly details?: Record<string, unknown>;
-  /**
-   * Raised by THIS client, not by the server: a response that failed local
-   * validation or a size/collection bound. The status (502) only says "the reply
-   * was unusable"; asking again returns the same reply, so retry policy must not
-   * treat it as a transient gateway error.
-   */
-  public readonly local: boolean;
-  /** The server's `Retry-After`, in milliseconds, when it sent a usable one. */
-  public readonly retryAfterMs?: number;
-  /**
-   * THIS client gave up waiting (its own abort timer), as opposed to a 408 the
-   * server sent. The status is 408 either way; only this flag says no response
-   * ever arrived, which is what makes it a symptom of a slow or silent server
-   * rather than a verdict from one.
-   */
-  public readonly clientTimeout: boolean;
-
-  constructor(
-    public readonly status: number,
-    message: string,
-    opts: {
-      code?: ErrorCode;
-      domainCode?: string;
-      requestId?: string;
-      details?: Record<string, unknown>;
-      local?: boolean;
-      retryAfterMs?: number;
-      clientTimeout?: boolean;
-    } = {},
-  ) {
-    super(message);
-    this.name = "ApiError";
-    this.code = opts.code ?? httpStatusToCode(status);
-    this.domainCode = opts.domainCode;
-    this.requestId = opts.requestId ?? "";
-    this.details = opts.details;
-    this.local = opts.local ?? false;
-    this.retryAfterMs = opts.retryAfterMs;
-    this.clientTimeout = opts.clientTimeout ?? false;
-  }
-
-  static async fromResponse(res: Response): Promise<ApiError> {
-    const requestId = res.headers.get("x-request-id") ?? "";
-    const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
-    const text = await res.text().catch(() => "");
-    if (!text) {
-      return new ApiError(res.status, res.statusText || "request failed", { requestId, retryAfterMs });
-    }
-    try {
-      const body = JSON.parse(text) as Partial<ApiErrorBody>;
-      const err = body.error;
-      if (err && typeof err === "object") {
-        return new ApiError(res.status, err.message ?? res.statusText, {
-          code: asErrorCode(err.code),
-          domainCode: asErrorCode(err.code) === undefined && typeof err.code === "string" ? err.code : undefined,
-          requestId: err.requestId || requestId,
-          details: err.details,
-          retryAfterMs,
-        });
-      }
-    } catch {
-      // body wasn't JSON — fall through with the raw text
-    }
-    return new ApiError(res.status, text, { requestId, retryAfterMs });
-  }
-}
-
-/** `Retry-After` is either delta-seconds or an HTTP date. Anything else, or a
- *  negative/NaN result, is "no usable hint". */
-export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  const ms = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - now;
-  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
-}
+// ApiError and parseRetryAfter moved to ./core (ARCH-01 remediation) and are
+// re-exported near the top of this file for backward compatibility.

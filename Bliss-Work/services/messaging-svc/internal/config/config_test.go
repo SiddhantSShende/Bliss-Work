@@ -16,26 +16,48 @@ func setRequiredEnv(t *testing.T) {
 }
 
 // The dev KEK passphrase/salt are public, committed-to-source values (see the
-// doc comment in Load()). If TB_ENV=production and they're still in place,
+// doc comment in Load()). If TB_ENV=production and either is still in place,
 // startup must fail loudly rather than silently encrypting every org's data
-// with a key anyone can read in the repo.
-func TestLoad_ProductionRefusesDevMasterPassphrase(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATA_MASTER_PASSPHRASE") {
-		t.Fatalf("Load() with dev passphrase in production = %v; want an error naming DATA_MASTER_PASSPHRASE", err)
+// with a key anyone can read in the repo; with real values for both (plus a
+// valid KMS config), it must succeed.
+func TestLoad_ProductionMasterSecretValidation(t *testing.T) {
+	const realPassphrase = "a-real-passphrase-not-the-dev-default"
+	const realSalt = "a-real-salt-thats-at-least-16-bytes"
+	cases := []struct {
+		name             string
+		passphrase       string // "" leaves DATA_MASTER_PASSPHRASE unset (the dev default)
+		salt             string // "" leaves DATA_MASTER_SALT unset (the dev default)
+		wantErrSubstring string // "" means Load() must succeed
+	}{
+		{name: "dev passphrase is refused", salt: realSalt, wantErrSubstring: "DATA_MASTER_PASSPHRASE"},
+		{name: "dev salt is refused", passphrase: realPassphrase, wantErrSubstring: "DATA_MASTER_SALT"},
+		{name: "real secrets are accepted", passphrase: realPassphrase, salt: realSalt},
 	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("TB_ENV", "production")
+			if tc.passphrase != "" {
+				t.Setenv("DATA_MASTER_PASSPHRASE", tc.passphrase)
+			}
+			if tc.salt != "" {
+				t.Setenv("DATA_MASTER_SALT", tc.salt)
+			}
+			if tc.wantErrSubstring == "" {
+				setValidKMSEnv(t)
+			}
 
-func TestLoad_ProductionRefusesDevMasterSalt(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATA_MASTER_SALT") {
-		t.Fatalf("Load() with dev salt in production = %v; want an error naming DATA_MASTER_SALT", err)
+			_, err := Load()
+			if tc.wantErrSubstring == "" {
+				if err != nil {
+					t.Fatalf("Load() = %v; want no error", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrSubstring) {
+				t.Fatalf("Load() = %v; want an error naming %s", err, tc.wantErrSubstring)
+			}
+		})
 	}
 }
 
@@ -48,18 +70,6 @@ func setValidKMSEnv(t *testing.T) {
 	t.Setenv("DATA_KMS_KEY_ID", "taskboard-dek")
 	t.Setenv("VAULT_ADDR", "https://vault:8200")
 	t.Setenv("VAULT_TOKEN", "s.xxxx")
-}
-
-func TestLoad_ProductionAcceptsRealSecrets(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	setValidKMSEnv(t)
-
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load() with real secrets in production = %v; want no error", err)
-	}
 }
 
 // Outside production the convenient dev defaults must keep working untouched
@@ -76,106 +86,75 @@ func TestLoad_DevelopmentAllowsDevDefaults(t *testing.T) {
 // provider; "kms" is opt-in and validated strictly when selected; only an
 // unrecognized value is rejected outright. ─────────────────────────────────
 
-func TestLoad_ProductionAcceptsDevKEKProvider(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	t.Setenv("DATA_KEK_PROVIDER", "dev")
+// DATA_KEK_PROVIDER's full production validation matrix: "dev" is an
+// accepted provider, as is leaving it unset (it defaults to "dev" -- see
+// config.go:176, the accepted historical default, not a startup failure);
+// "kms" is opt-in and validated strictly when selected -- a valid key id +
+// HTTPS vault address must pass, a missing key id must be rejected by name
+// (confirming the KEK-provider-enforcement check does not bypass the
+// existing key-id/vault-address/token validation), and a plaintext (http://)
+// vault address must be rejected too, since the DEK and the Vault token both
+// cross it in cleartext otherwise -- see KMSKEKProvider.transit in
+// internal/crypto/crypto.go, which relies entirely on the URL scheme for
+// transport security; only an unrecognized provider value is rejected
+// outright.
+func TestLoad_ProductionKEKProviderValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		// kekProvider == nil leaves DATA_KEK_PROVIDER unset entirely.
+		kekProvider      *string
+		kmsKeyID         string // only set when kekProvider names "kms"
+		vaultAddr        string // only set when kekProvider names "kms"
+		wantErrSubstring string // "" means Load() must succeed
+	}{
+		{name: "dev KEK provider", kekProvider: strPtr("dev")},
+		{name: "unset KEK provider defaults to dev", kekProvider: nil},
+		{name: "invalid KEK provider", kekProvider: strPtr("not-a-real-provider"), wantErrSubstring: "DATA_KEK_PROVIDER"},
+		{name: "kms provider with valid config", kekProvider: strPtr("kms"), kmsKeyID: "taskboard-dek", vaultAddr: "https://vault:8200"},
+		{name: "kms provider missing key id", kekProvider: strPtr("kms"), vaultAddr: "https://vault:8200", wantErrSubstring: "DATA_KMS_KEY_ID"},
+		{name: "kms provider with plaintext vault address", kekProvider: strPtr("kms"), kmsKeyID: "taskboard-dek", vaultAddr: "http://vault:8200", wantErrSubstring: "https://"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("TB_ENV", "production")
+			t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
+			t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
+			if tc.kekProvider != nil {
+				t.Setenv("DATA_KEK_PROVIDER", *tc.kekProvider)
+			}
+			if tc.kekProvider != nil && *tc.kekProvider == "kms" {
+				t.Setenv("DATA_KMS_BACKEND", "vault-transit")
+				if tc.kmsKeyID != "" {
+					t.Setenv("DATA_KMS_KEY_ID", tc.kmsKeyID)
+				}
+				t.Setenv("VAULT_ADDR", tc.vaultAddr)
+				t.Setenv("VAULT_TOKEN", "s.xxxx")
+			}
 
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load() with dev KEK provider in production = %v; want no error", err)
+			_, err := Load()
+			if tc.wantErrSubstring == "" {
+				if err != nil {
+					t.Fatalf("Load() = %v; want no error", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrSubstring) {
+				t.Fatalf("Load() = %v; want an error naming %s", err, tc.wantErrSubstring)
+			}
+		})
 	}
 }
 
-// DATA_KEK_PROVIDER unset defaults to "dev" (config.go:176) -- the accepted
-// historical default, not a startup failure.
-func TestLoad_ProductionAcceptsMissingKEKProvider(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	// DATA_KEK_PROVIDER deliberately left unset -- defaults to "dev".
+func strPtr(s string) *string { return &s }
 
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load() with unset DATA_KEK_PROVIDER in production = %v; want no error", err)
-	}
-}
-
-func TestLoad_ProductionRejectsInvalidKEKProvider(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	t.Setenv("DATA_KEK_PROVIDER", "not-a-real-provider")
-
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATA_KEK_PROVIDER") {
-		t.Fatalf("Load() with invalid DATA_KEK_PROVIDER in production = %v; want an error naming DATA_KEK_PROVIDER", err)
-	}
-}
-
-// TestLoad_ProductionAcceptsKMSProviderWithValidConfig -- NOT YET EXECUTED
-// (see above). kms + valid key-id/vault fields must still pass.
-func TestLoad_ProductionAcceptsKMSProviderWithValidConfig(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	setValidKMSEnv(t)
-
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load() with kms provider + valid config in production = %v; want no error", err)
-	}
-}
-
-// TestLoad_ProductionKMSStillRejectsMissingKeyID -- NOT YET EXECUTED (see
-// above). Confirms the new provider-enforcement check does not bypass the
-// existing (newly added alongside it, since none existed in Go before this
-// change -- see this task's report) key-id/vault-address/token validation.
-func TestLoad_ProductionKMSStillRejectsMissingKeyID(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	t.Setenv("DATA_KEK_PROVIDER", "kms")
-	t.Setenv("DATA_KMS_BACKEND", "vault-transit")
-	// DATA_KMS_KEY_ID deliberately left unset.
-	t.Setenv("VAULT_ADDR", "https://vault:8200")
-	t.Setenv("VAULT_TOKEN", "s.xxxx")
-
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DATA_KMS_KEY_ID") {
-		t.Fatalf("Load() with kms provider and no key id in production = %v; want an error naming DATA_KMS_KEY_ID", err)
-	}
-}
-
-// TestLoad_DevelopmentStillAllowsDevKEKProvider -- NOT YET EXECUTED (see
-// above). Non-production behavior must remain exactly as it was.
+// Non-production behavior must remain exactly as it was: the dev KEK
+// provider is still allowed outside production.
 func TestLoad_DevelopmentStillAllowsDevKEKProvider(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("DATA_KEK_PROVIDER", "dev")
 
 	if _, err := Load(); err != nil {
 		t.Fatalf("Load() with dev KEK provider outside production = %v; want no error", err)
-	}
-}
-
-// TestLoad_ProductionRejectsPlaintextVaultAddr -- NOT YET EXECUTED (see above,
-// no Go toolchain available in this environment). The DEK and the Vault token
-// both cross VaultAddr in cleartext over plain HTTP -- see KMSKEKProvider.transit
-// in internal/crypto/crypto.go, which uses an *http.Client with no TLS
-// configuration of its own and therefore relies entirely on the URL scheme.
-func TestLoad_ProductionRejectsPlaintextVaultAddr(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("TB_ENV", "production")
-	t.Setenv("DATA_MASTER_PASSPHRASE", "a-real-passphrase-not-the-dev-default")
-	t.Setenv("DATA_MASTER_SALT", "a-real-salt-thats-at-least-16-bytes")
-	t.Setenv("DATA_KEK_PROVIDER", "kms")
-	t.Setenv("DATA_KMS_BACKEND", "vault-transit")
-	t.Setenv("DATA_KMS_KEY_ID", "taskboard-dek")
-	t.Setenv("VAULT_ADDR", "http://vault:8200")
-	t.Setenv("VAULT_TOKEN", "s.xxxx")
-
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "https://") {
-		t.Fatalf("Load() with plaintext VAULT_ADDR in production = %v; want an error requiring https://", err)
 	}
 }

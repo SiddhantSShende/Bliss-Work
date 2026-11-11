@@ -85,7 +85,7 @@ export function Settings() {
         <div className="mx-auto max-w-xl space-y-4">
           <SettingRow
             icon={<Mail size={18} />}
-            title="Contact us"
+            title={t("settings:contact.title")}
             action={null}
             description={
               <a

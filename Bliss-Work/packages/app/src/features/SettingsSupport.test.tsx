@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BillingDonationDTO } from "@taskboard/shared";
+import i18n from "../i18n";
+import { ensureLocaleLoaded } from "../i18n/catalogs";
 import {
   isValidWorkEmail,
   parseDonationAmount,
@@ -79,7 +81,7 @@ describe("service request validation", () => {
       technicalRequirements: " ",
       securityRequirements: "",
       additionalDetails: "",
-    })).toContain("Organization name");
+    })).toBe("organizationNameRequired");
     expect(validateOnPremRequest({
       organizationName: "Org",
       workEmail: "person@work.example",
@@ -91,7 +93,7 @@ describe("service request validation", () => {
       technicalRequirements: "Linux servers",
       securityRequirements: "",
       additionalDetails: "",
-    })).toContain("positive whole number");
+    })).toBe("expectedUsersInvalid");
   });
 
   it("requires request type, subject, and detailed customization requirements", async () => {
@@ -105,7 +107,7 @@ describe("service request validation", () => {
       timeline: "",
       budgetUsd: "",
       additionalInformation: "",
-    })).toContain("Choose a request type");
+    })).toBe("requestTypeRequired");
   });
 });
 
@@ -285,5 +287,43 @@ describe("donation and request submissions", () => {
     await user.click(screen.getByRole("button", { name: "Retry submission" }));
     await waitFor(() => expect(submitSupportRequest).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/queued for email delivery/)).toBeInTheDocument();
+  });
+});
+
+describe("support cards follow the active language", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("re-translates an already-open donation panel and form the instant the language changes", async () => {
+    const { user } = renderSupport();
+    await openPanel(user, /Donate to BlissWork/);
+    expect(screen.getByText("Choose a donation amount (USD)")).toBeInTheDocument();
+    expect(screen.getByText("Custom")).toBeInTheDocument();
+
+    await ensureLocaleLoaded(i18n, "fr");
+    await act(async () => {
+      await i18n.changeLanguage("fr");
+    });
+
+    expect(screen.getByRole("heading", { name: "Faire un don à BlissWork" })).toBeInTheDocument();
+    expect(screen.getByText("Choisissez un montant de don (USD)")).toBeInTheDocument();
+    expect(screen.getByText("Personnalisé")).toBeInTheDocument();
+    expect(screen.queryByText("Choose a donation amount (USD)")).not.toBeInTheDocument();
+  });
+
+  it("re-translates validation messages for an open on-prem form without losing entered values", async () => {
+    const { user } = renderSupport();
+    await openPanel(user, /Request On-Prem Deployment/);
+    await user.click(screen.getByRole("button", { name: "Submit request" }));
+    expect(await screen.findByText("Organization name is required.")).toBeInTheDocument();
+
+    await ensureLocaleLoaded(i18n, "de");
+    await act(async () => {
+      await i18n.changeLanguage("de");
+    });
+
+    expect(screen.getByText("Der Name der Organisation ist erforderlich.")).toBeInTheDocument();
+    expect(screen.queryByText("Organization name is required.")).not.toBeInTheDocument();
   });
 });

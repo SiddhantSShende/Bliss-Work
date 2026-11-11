@@ -3,6 +3,102 @@
     "title": "설정",
     "subtitle": "이 기기에서 앱이 동작하는 방식을 설정해요."
   },
+  "contact": {
+    "title": "문의하기"
+  },
+  "support": {
+    "donate": {
+      "title": "BlissWork에 기부하기",
+      "description": "BlissWork의 지속적인 개발을 지원해 주세요.",
+      "form": {
+        "amountLabel": "기부 금액 선택(USD)",
+        "custom": "직접 입력",
+        "customAmountLabel": "USD로 직접 입력한 금액",
+        "customAmountAriaLabel": "USD로 직접 입력한 기부 금액",
+        "amountHelp": "최소 $1.00, 최대 $1,000,000.00이에요.",
+        "unavailable": "온라인 기부는 현재 일시적으로 이용할 수 없어요.",
+        "invalidAmount": "$1.00에서 $1,000,000.00 사이의 유효한 USD 금액을 소수점 이하 두 자리까지 입력해 주세요.",
+        "checkoutUnavailable": "기부 결제가 지금은 이용할 수 없어요. 나중에 다시 시도해 주세요.",
+        "paymentConfirmationPending": "결제 확인이 진행 중이에요. {{error}}",
+        "checkoutOpenFailed": "결제 창을 열 수 없었어요. 다시 시도해 주세요.",
+        "startFailed": "기부를 시작할 수 없었어요. {{error}}",
+        "refreshFailed": "기부 상태를 새로고침할 수 없었어요.",
+        "checkAgain": "다시 확인",
+        "thankYou": "감사합니다. {{amount}} 기부가 확인되었어요.",
+        "paymentFailed": "결제가 완료되지 않았어요. 다시 시도할 수 있어요.",
+        "checkoutClosed": "결제 창이 닫혔어요. 결제 상태를 확인하는 중이에요.",
+        "waitingConfirmation": "결제 확인을 기다리는 중…",
+        "resumePayment": "결제 다시 진행",
+        "startingCheckout": "결제를 시작하는 중…",
+        "donateButton": "{{amount}} 기부하기",
+        "checkoutNote": "결제 화면에는 환산된 INR 결제 금액이 표시돼요."
+      }
+    },
+    "onPrem": {
+      "title": "온프레미스 배포 요청",
+      "description": "조직에서 관리하는 인프라에 유료로 배포하는 방안을 논의하세요.",
+      "form": {
+        "companySize": "회사 규모",
+        "industry": "업종",
+        "expectedUsers": "예상 사용자 수",
+        "deploymentEnvironment": "선호하는 배포 환경",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "온프레미스",
+          "privateCloud": "프라이빗 클라우드",
+          "other": "기타"
+        },
+        "technicalRequirements": "인프라 및 기술 요구 사항",
+        "securityRequirements": "보안 또는 규정 준수 요구 사항(선택)",
+        "additionalDetails": "추가 세부 정보(선택)",
+        "pricingNote": "가격은 배포 요구 사항에 따라 달라지며 검토 후 논의돼요."
+      }
+    },
+    "customization": {
+      "title": "맞춤형 지원",
+      "description": "맞춤 개발, 통합 또는 기능 수정을 요청하세요. 작업에 비용이 발생할 수 있어요.",
+      "form": {
+        "requestType": "요청 유형",
+        "requestTypeOptions": {
+          "customFeature": "맞춤 기능",
+          "uiUxModification": "UI/UX 수정",
+          "integration": "통합",
+          "workflowCustomization": "워크플로 맞춤화",
+          "other": "기타"
+        },
+        "subject": "제목",
+        "requirements": "상세 요구 사항",
+        "timeline": "예상 일정(선택)",
+        "budget": "USD 예산 범위(선택)",
+        "budgetPlaceholder": "예: $1,000–$5,000",
+        "additionalInformation": "추가 정보(선택)",
+        "reviewNote": "요청은 구현, 일정 또는 가격이 확정되기 전에 먼저 검토돼요."
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "조직 이름",
+        "workEmail": "업무용 이메일",
+        "contactName": "담당자 이름"
+      },
+      "selectPlaceholder": "선택…",
+      "submitting": "제출 중…",
+      "submitted": "제출됨",
+      "retrySubmission": "다시 제출",
+      "submitRequest": "요청 제출",
+      "submitError": "이 요청을 제출할 수 없었어요. {{error}}",
+      "submittedStatus": "요청이 제출되어 이메일 발송 대기열에 있어요."
+    },
+    "validation": {
+      "organizationNameRequired": "조직 이름을 입력해야 해요.",
+      "invalidWorkEmail": "유효한 업무용 이메일 주소를 입력해 주세요.",
+      "contactNameRequired": "담당자 이름을 입력해야 해요.",
+      "expectedUsersInvalid": "예상 사용자 수는 양의 정수여야 해요.",
+      "technicalRequirementsRequired": "인프라 및 기술 요구 사항을 입력해야 해요.",
+      "requestTypeRequired": "요청 유형을 선택해 주세요.",
+      "subjectRequired": "제목을 입력해야 해요.",
+      "requirementsRequired": "상세 요구 사항을 입력해야 해요."
+    }
+  },
   "theme": {
     "title": "테마",
     "description": "현재 {{theme}} 테마를 사용 중이에요.",

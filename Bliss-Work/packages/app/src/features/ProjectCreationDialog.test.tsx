@@ -10,6 +10,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { makeChannels, pagedChannels, stubScrollGeometry } from "../test/pagedPickerApi";
+import { useSession } from "../store/session";
 
 const h = vi.hoisted(() => ({ api: { channelsPage: vi.fn(), createProject: vi.fn() } }));
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h.api, config: {} }) }));
@@ -34,6 +35,7 @@ function mount(open = true) {
 
 beforeEach(() => {
   restoreGeometry = stubScrollGeometry();
+  useSession.setState({ status: "authed" } as never);
   h.api.channelsPage.mockReset().mockImplementation(pagedChannels(makeChannels(10, 1)));
   h.api.createProject.mockReset().mockResolvedValue({
     id: "proj-1",

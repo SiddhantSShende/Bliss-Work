@@ -3,6 +3,102 @@
     "title": "设置",
     "subtitle": "设置应用在此设备上的行为。"
   },
+  "contact": {
+    "title": "联系我们"
+  },
+  "support": {
+    "donate": {
+      "title": "向 BlissWork 捐款",
+      "description": "支持 BlissWork 的持续开发。",
+      "form": {
+        "amountLabel": "选择捐款金额(美元)",
+        "custom": "自定义",
+        "customAmountLabel": "自定义金额(美元)",
+        "customAmountAriaLabel": "自定义捐款金额(美元)",
+        "amountHelp": "最低 1.00 美元；最高 1,000,000.00 美元。",
+        "unavailable": "在线捐款暂时不可用。",
+        "invalidAmount": "请输入 1.00 美元到 1,000,000.00 美元之间的有效金额，最多保留两位小数。",
+        "checkoutUnavailable": "捐款结账目前不可用，请稍后再试。",
+        "paymentConfirmationPending": "付款确认尚待处理。{{error}}",
+        "checkoutOpenFailed": "无法打开付款结账，请重试。",
+        "startFailed": "无法开始您的捐款。{{error}}",
+        "refreshFailed": "无法刷新捐款状态。",
+        "checkAgain": "再次检查",
+        "thankYou": "谢谢。您的 {{amount}} 捐款已确认。",
+        "paymentFailed": "付款未完成，您可以重试。",
+        "checkoutClosed": "结账已关闭，付款状态正在核实中。",
+        "waitingConfirmation": "正在等待付款确认…",
+        "resumePayment": "继续付款",
+        "startingCheckout": "正在启动结账…",
+        "donateButton": "捐款 {{amount}}",
+        "checkoutNote": "结账页面会显示换算后的印度卢比付款金额。"
+      }
+    },
+    "onPrem": {
+      "title": "申请本地部署",
+      "description": "讨论在您组织管理的基础设施上进行的付费部署。",
+      "form": {
+        "companySize": "公司规模",
+        "industry": "行业",
+        "expectedUsers": "预计用户数",
+        "deploymentEnvironment": "首选部署环境",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "本地部署",
+          "privateCloud": "私有云",
+          "other": "其他"
+        },
+        "technicalRequirements": "基础设施和技术要求",
+        "securityRequirements": "安全或合规要求(可选)",
+        "additionalDetails": "补充说明(可选)",
+        "pricingNote": "价格取决于部署要求，将在审核后商议。"
+      }
+    },
+    "customization": {
+      "title": "可定制支持",
+      "description": "申请定制开发、集成或功能修改。相关工作可能需要付费。",
+      "form": {
+        "requestType": "请求类型",
+        "requestTypeOptions": {
+          "customFeature": "定制功能",
+          "uiUxModification": "界面/体验修改",
+          "integration": "集成",
+          "workflowCustomization": "工作流定制",
+          "other": "其他"
+        },
+        "subject": "主题",
+        "requirements": "详细需求",
+        "timeline": "预计时间表(可选)",
+        "budget": "预算范围(美元，可选)",
+        "budgetPlaceholder": "例如：1,000–5,000 美元",
+        "additionalInformation": "补充信息(可选)",
+        "reviewNote": "在确认任何实施方案、时间表或价格之前，我们会先审核请求。"
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "组织名称",
+        "workEmail": "工作邮箱",
+        "contactName": "联系人姓名"
+      },
+      "selectPlaceholder": "请选择…",
+      "submitting": "正在提交…",
+      "submitted": "已提交",
+      "retrySubmission": "重新提交",
+      "submitRequest": "提交请求",
+      "submitError": "我们无法提交此请求。{{error}}",
+      "submittedStatus": "请求已提交，正在排队通过邮件发送。"
+    },
+    "validation": {
+      "organizationNameRequired": "组织名称为必填项。",
+      "invalidWorkEmail": "请输入有效的工作邮箱地址。",
+      "contactNameRequired": "联系人姓名为必填项。",
+      "expectedUsersInvalid": "预计用户数必须为正整数。",
+      "technicalRequirementsRequired": "基础设施和技术要求为必填项。",
+      "requestTypeRequired": "请选择请求类型。",
+      "subjectRequired": "主题为必填项。",
+      "requirementsRequired": "详细需求为必填项。"
+    }
+  },
   "theme": {
     "title": "主题",
     "description": "当前使用：{{theme}}。",

@@ -137,6 +137,13 @@ services:
       context: .
       dockerfile: services/auth-svc/Dockerfile
     ports: ["127.0.0.1:${AUTH_PORT}:8001"]
+    # The Office Document Sandbox (see doc-converter below), for parsing a
+    # bulk-invite .xlsx upload. Joins the sandbox's internal-only network IN
+    # ADDITION to taskboard; this replaces the anchor's `networks:`, so
+    # taskboard must be re-listed.
+    networks: [taskboard, converter]
+    environment:
+      AUTH_SVC_DOC_CONVERTER_URL: http://doc-converter:9000
     volumes:
       - ./keys:/keys:ro
     depends_on:
@@ -588,7 +595,8 @@ volumes:
 networks:
   taskboard:
     driver: bridge
-  # internal: true = no route out. Only doc-converter and messaging-svc attach.
+  # internal: true = no route out. Only doc-converter, messaging-svc, and
+  # auth-svc attach.
   converter:
     driver: bridge
     internal: true

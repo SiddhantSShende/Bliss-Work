@@ -96,7 +96,16 @@ describe("the real views hand the chat/channel name to file activity", () => {
     h.channel = { ...h.channel, name: "GRC Development", isLocked: false };
     mount(<ChannelView />, "/channels/ch-1", "/channels/:channelId");
 
-    await userEvent.click(await screen.findByRole("button", { name: `Open ${FILE.name}` }));
+    // The default findBy timeout (1s) races the full mount chain this test
+    // drives for real — QueryClientProvider + MemoryRouter + ChannelView's own
+    // channel/messages fetches, THEN ChatThread rendering the attachment
+    // bubble. All mocked to resolve near-instantly, but under heavy parallel
+    // test-suite load (many worker processes contending for the CPU) that
+    // chain can genuinely take longer than 1s to settle — not a hang, just a
+    // slower real render. Reproduced by running this suite under deliberate
+    // CPU contention: the button was still correctly in the DOM, just not yet
+    // by the 1s mark.
+    await userEvent.click(await screen.findByRole("button", { name: `Open ${FILE.name}` }, { timeout: 5000 }));
 
     expect(events()).toEqual([
       expect.objectContaining({
@@ -115,7 +124,9 @@ describe("the real views hand the chat/channel name to file activity", () => {
     h.conversation = { id: "cv-1", peerId: "peer", peerUsername: "d.bhamri", peerDisplayName: "Divya Bhamri" };
     mount(<DMView />, "/chats/cv-1", "/chats/:conversationId");
 
-    await userEvent.click(await screen.findByRole("button", { name: `Open ${FILE.name}` }));
+    // Same reasoning as the ChannelView test above: a longer timeout for the
+    // same heavy mount-and-fetch chain under load, not a weaker assertion.
+    await userEvent.click(await screen.findByRole("button", { name: `Open ${FILE.name}` }, { timeout: 5000 }));
 
     expect(events()).toEqual([
       expect.objectContaining({

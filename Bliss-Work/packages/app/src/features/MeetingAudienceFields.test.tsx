@@ -38,7 +38,7 @@ function Harness() {
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);
   h.api.channels.mockReset().mockResolvedValue(CHANNELS);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

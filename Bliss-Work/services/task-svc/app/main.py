@@ -102,6 +102,7 @@ app.add_middleware(
     allow_headers=["*"],
     allow_credentials=True,  # browser sends the auth cookie cross-origin
     expose_headers=["X-Request-Id", "Retry-After"],
+    max_age=600,  # let the browser cache preflight OPTIONS responses
 )
 
 # Prometheus /metrics — HTTP RED metrics (request count, latency, in-progress).

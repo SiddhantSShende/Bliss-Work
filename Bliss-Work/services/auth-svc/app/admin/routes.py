@@ -73,6 +73,22 @@ ExemptionDep = Annotated[Principal, Depends(require_permission("exemptions:manag
 ExportDep = Annotated[Principal, Depends(require_permission("exports:create"))]
 AlertsDep = Annotated[Principal, Depends(require_permission("alerts:manage"))]
 IntegrationsDep = Annotated[Principal, Depends(require_permission("integrations:manage"))]
+# ADMIN-002: analytics:view / billing:view / ip:view were declared in
+# PERMISSIONS but never attached to a dependency anywhere in this file, so a
+# narrower admin role would silently inherit full access to them instead of
+# being refused. Today ROLE_PERMISSIONS grants super_admin every permission,
+# so this is a no-op for the one role that exists — it only starts mattering
+# once a second, narrower role is introduced, which is the point of closing
+# it now rather than after that role exists.
+#
+# admins:manage and credits:manage remain intentionally unattached: no
+# handler in this file performs either action (admin-role management and
+# direct credit grants/revokes are not implemented here), so there is
+# nothing to wire them to without inventing an endpoint that doesn't exist.
+AnalyticsDep = Annotated[Principal, Depends(require_permission("analytics:view"))]
+BillingViewDep = Annotated[Principal, Depends(require_permission("billing:view"))]
+IpViewDep = Annotated[Principal, Depends(require_permission("ip:view"))]
+AuditViewDep = Annotated[Principal, Depends(require_permission("audit:view"))]
 
 
 @asynccontextmanager
@@ -188,7 +204,7 @@ async def monitoring_links(principal: AdminDep) -> dict[str, object]:
 
 @router.get("/overview")
 async def overview(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     platform: str | None = None,
@@ -473,7 +489,7 @@ async def overview(
 
 @router.get("/users")
 async def users(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     q: str | None = None,
     workspace: str | None = None,
     status_filter: str | None = Query(default=None, alias="status"),
@@ -517,7 +533,7 @@ async def users(
 
 @router.get("/workspaces")
 async def workspaces(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     q: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
@@ -565,7 +581,7 @@ async def workspaces(
 @router.get("/workspaces/{workspace_id}")
 async def workspace_detail(
     workspace_id: str,
-    principal: AdminDep,
+    principal: AnalyticsDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
 ) -> dict[str, object]:
@@ -632,7 +648,7 @@ async def workspace_detail(
 
 @router.get("/platforms")
 async def platforms(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -722,7 +738,7 @@ async def platforms(
 
 @router.get("/credits")
 async def credits(
-    principal: AdminDep,
+    principal: BillingViewDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -773,7 +789,7 @@ async def credits(
 
 @router.get("/ledger")
 async def ledger(
-    principal: AdminDep,
+    principal: BillingViewDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -985,7 +1001,7 @@ async def exemption_audit(exemption_id: str, principal: ExemptionDep) -> dict[st
 
 @router.get("/modules")
 async def modules(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -1051,7 +1067,7 @@ async def modules(
 
 @router.get("/geo")
 async def geo(
-    principal: AdminDep,
+    principal: IpViewDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -1102,7 +1118,7 @@ async def geo(
 
 
 @router.get("/visitors")
-async def visitors(principal: AdminDep) -> dict[str, object]:
+async def visitors(principal: AnalyticsDep) -> dict[str, object]:
     return {
         "available": False,
         "reason": (
@@ -1131,7 +1147,7 @@ async def visitors(principal: AdminDep) -> dict[str, object]:
 
 
 @router.get("/downloads")
-async def downloads(principal: AdminDep) -> dict[str, object]:
+async def downloads(principal: AnalyticsDep) -> dict[str, object]:
     return {
         "available": False,
         "reason": (
@@ -1155,7 +1171,7 @@ async def downloads(principal: AdminDep) -> dict[str, object]:
 
 @router.get("/trials")
 async def trials(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -1197,7 +1213,7 @@ async def trials(
 
 @router.get("/currency")
 async def currency(
-    principal: AdminDep,
+    principal: AnalyticsDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     workspace: str | None = None,
@@ -1226,7 +1242,7 @@ async def currency(
 
 
 @router.get("/social")
-async def social(principal: AdminDep) -> dict[str, object]:
+async def social(principal: AnalyticsDep) -> dict[str, object]:
     async with auth_db() as conn:
         rows = (
             await conn.execute(
@@ -1384,7 +1400,7 @@ async def resolve_alert(
 
 @router.get("/audit")
 async def audit_log(
-    principal: AdminDep,
+    principal: AuditViewDep,
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
     action: str | None = None,
@@ -1445,7 +1461,7 @@ async def audit_log(
 
 
 @router.get("/audit/verify")
-async def audit_verify(principal: AdminDep) -> dict[str, object]:
+async def audit_verify(principal: AuditViewDep) -> dict[str, object]:
     async with auth_db() as conn:
         return await verify_chain(conn)
 
@@ -1568,6 +1584,16 @@ async def update_admin_settings(
         if not 30 <= days <= 3650:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "retention_days must be between 30 and 3650")
         body.values["retention_days"] = days
+    if "attribution_note" in body.values:
+        note = body.values["attribution_note"]
+        # ADMIN-003: this field previously accepted any JSON-serializable
+        # value of any size. Treated as free text, same cap as this
+        # service's other single-field free-text input (schemas_support.py's
+        # support-message field) rather than an arbitrary new number.
+        if not isinstance(note, str):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "attribution_note must be a string")
+        if len(note) > 4000:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "attribution_note must be at most 4000 characters")
     async with auth_db() as conn:
         for key, value in body.values.items():
             await conn.execute(
@@ -1596,16 +1622,25 @@ def _csv_safe(value: object) -> str:
     return text_value
 
 
-def _csv_response(filename: str, header: list[str], rows: list[list[object]]) -> Response:
+def _csv_response(filename: str, header: list[str], rows: list[list[object]], total: int | None = None) -> Response:
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(header)
     for row in rows:
         writer.writerow([_csv_safe(v) for v in row])
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if total is not None:
+        headers["X-Total-Count"] = str(total)
+        # The export handlers all cap at 5000 rows for one request. Without
+        # this, a platform with more rows than that gets a CSV that LOOKS
+        # complete (valid header, valid rows, no error) but silently drops
+        # everything past the cap — an admin has no way to tell the export
+        # ended short of the real total.
+        headers["X-Export-Truncated"] = "true" if total > len(rows) else "false"
     return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=headers,
     )
 
 
@@ -1637,6 +1672,7 @@ async def export_users(
             ]
             for i in items
         ],
+        total=total,
     )
 
 
@@ -1661,6 +1697,7 @@ async def export_workspaces(principal: ExportDep) -> Response:
             ]
             for i in items
         ],
+        total=total,
     )
 
 
@@ -1699,6 +1736,7 @@ async def export_ledger(
             ]
             for i in items
         ],
+        total=total,
     )
 
 
@@ -1710,6 +1748,13 @@ async def export_audit(
 ) -> Response:
     rng = _range(from_date, to_date)
     async with auth_db() as conn:
+        params = {"start": rng.start, "end": rng.end}
+        total = int(
+            await conn.scalar(
+                text("SELECT count(*) FROM admin_audit_log WHERE at >= :start AND at < :end"), params
+            )
+            or 0
+        )
         rows = (
             await conn.execute(
                 text(
@@ -1717,7 +1762,7 @@ async def export_audit(
                     "FROM admin_audit_log WHERE at >= :start AND at < :end "
                     "ORDER BY at DESC LIMIT 5000"
                 ),
-                {"start": rng.start, "end": rng.end},
+                params,
             )
         ).mappings().all()
         await write_audit(
@@ -1725,7 +1770,7 @@ async def export_audit(
             principal,
             action="export.admin_audit",
             target_type="export",
-            meta={"rows": len(rows), "format": "csv"},
+            meta={"rows": len(rows), "total": total, "format": "csv"},
         )
     return _csv_response(
         "blisswork-admin-audit.csv",
@@ -1734,6 +1779,7 @@ async def export_audit(
             [row["id"], row["actor_email"], row["action"], row["target_type"], row["target_id"], row["outcome"], row["at"].isoformat()]
             for row in rows
         ],
+        total=total,
     )
 
 

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Avatar } from "@taskboard/ui";
 import { isValidMailAddress, normalizeMailAddress, splitMailAddresses } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
+import { useSession } from "../store/session";
 import { qk } from "../lib/queryBridge";
 import { matchUser } from "../lib/matchUser";
 
@@ -36,11 +37,12 @@ export function MailAddressField({
 }) {
   const { t } = useTranslation("mail");
   const { api } = useRuntime();
+  const authed = useSession((s) => s.status === "authed");
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory() });
+  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory(), enabled: authed });
 
   const add = (raw: string) => {
     const parts = splitMailAddresses(raw);

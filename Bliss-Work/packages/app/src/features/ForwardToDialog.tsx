@@ -73,6 +73,7 @@ export function ForwardToDialog({
   const navigate = useNavigate();
   const { openChat } = useSelectedChat();
   const me = useSession((s) => s.user);
+  const authed = useSession((s) => s.status === "authed");
   const [query, setQuery] = useState("");
   const { selected, setSelected, toggle } = useToggleSet();
   // Minted on first submit, reused across a retry of the SAME submission so
@@ -94,7 +95,7 @@ export function ForwardToDialog({
   const { data: people = [] } = useQuery({
     queryKey: qk.directory,
     queryFn: () => api.directory(),
-    enabled: open,
+    enabled: open && authed,
   });
   const { data: channels = [] } = useQuery({
     queryKey: qk.channels,

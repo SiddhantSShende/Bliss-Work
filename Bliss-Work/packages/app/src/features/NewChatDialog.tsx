@@ -18,12 +18,17 @@ export function NewChatDialog({ open, onClose }: { open: boolean; onClose: () =>
   const { api } = useRuntime();
   const qc = useQueryClient();
   const me = useSession((s) => s.user)!;
+  const authed = useSession((s) => s.status === "authed");
   const nav = useNavigate();
   const { openChat } = useSelectedChat();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory() });
+  const { data: users = [] } = useQuery({
+    queryKey: qk.directory,
+    queryFn: () => api.directory(),
+    enabled: open && authed,
+  });
   useEffect(() => {
     if (open) setQ("");
   }, [open]);

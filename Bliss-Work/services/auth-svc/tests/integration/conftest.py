@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 MIGRATIONS = pathlib.Path(__file__).resolve().parents[2] / "migrations"
 _RLS_TABLES = (
     "audit_log",
+    "invite_batches",
     "invites",
     "user_roles",
     # Both FK-reference users(id) with default (blocking) ON DELETE — must be

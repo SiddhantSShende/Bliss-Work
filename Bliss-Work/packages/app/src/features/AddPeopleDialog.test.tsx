@@ -34,7 +34,7 @@ function renderDialog(props: Partial<React.ComponentProps<typeof AddPeopleDialog
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);
   h.api.createCallInvite.mockReset().mockResolvedValue({ token: "tok" });
   h.api.sendMessage.mockReset().mockResolvedValue({});

@@ -3,6 +3,102 @@
     "title": "設定",
     "subtitle": "このデバイスでのアプリの動作に関する設定です。"
   },
+  "contact": {
+    "title": "お問い合わせ"
+  },
+  "support": {
+    "donate": {
+      "title": "BlissWorkに寄付する",
+      "description": "BlissWorkの継続的な開発を支援します。",
+      "form": {
+        "amountLabel": "寄付金額を選択(USD)",
+        "custom": "カスタム",
+        "customAmountLabel": "USDでのカスタム金額",
+        "customAmountAriaLabel": "USDでのカスタム寄付金額",
+        "amountHelp": "最小$1.00、最大$1,000,000.00。",
+        "unavailable": "オンライン寄付は現在一時的にご利用いただけません。",
+        "invalidAmount": "$1.00から$1,000,000.00までの有効なUSD金額を、小数点以下2桁まで入力してください。",
+        "checkoutUnavailable": "寄付のチェックアウトは現在ご利用いただけません。しばらくしてから再度お試しください。",
+        "paymentConfirmationPending": "お支払いの確認待ちです。{{error}}",
+        "checkoutOpenFailed": "お支払いのチェックアウトを開けませんでした。再度お試しください。",
+        "startFailed": "寄付を開始できませんでした。{{error}}",
+        "refreshFailed": "寄付のステータスを更新できませんでした。",
+        "checkAgain": "再確認",
+        "thankYou": "ありがとうございます。{{amount}}の寄付が確定しました。",
+        "paymentFailed": "お支払いが完了しませんでした。再度お試しいただけます。",
+        "checkoutClosed": "チェックアウトが閉じられました。お支払いのステータスを確認中です。",
+        "waitingConfirmation": "お支払いの確認を待っています…",
+        "resumePayment": "お支払いを再開",
+        "startingCheckout": "チェックアウトを開始しています…",
+        "donateButton": "{{amount}}を寄付する",
+        "checkoutNote": "チェックアウトでは、INRに換算されたお支払い金額が表示されます。"
+      }
+    },
+    "onPrem": {
+      "title": "オンプレミス導入をリクエスト",
+      "description": "お客様の組織が管理するインフラ上への有料導入についてご相談ください。",
+      "form": {
+        "companySize": "会社の規模",
+        "industry": "業種",
+        "expectedUsers": "想定利用者数",
+        "deploymentEnvironment": "希望する導入環境",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "オンプレミス",
+          "privateCloud": "プライベートクラウド",
+          "other": "その他"
+        },
+        "technicalRequirements": "インフラおよび技術要件",
+        "securityRequirements": "セキュリティまたはコンプライアンス要件(任意)",
+        "additionalDetails": "追加の詳細(任意)",
+        "pricingNote": "価格は導入要件によって異なり、レビュー後にご相談します。"
+      }
+    },
+    "customization": {
+      "title": "カスタマイズ対応サポート",
+      "description": "カスタム開発、連携、機能変更をリクエストします。作業には料金が発生する場合があります。",
+      "form": {
+        "requestType": "リクエストの種類",
+        "requestTypeOptions": {
+          "customFeature": "カスタム機能",
+          "uiUxModification": "UI/UXの変更",
+          "integration": "連携",
+          "workflowCustomization": "ワークフローのカスタマイズ",
+          "other": "その他"
+        },
+        "subject": "件名",
+        "requirements": "詳細な要件",
+        "timeline": "希望のタイムライン(任意)",
+        "budget": "USDでの予算範囲(任意)",
+        "budgetPlaceholder": "例: $1,000~$5,000",
+        "additionalInformation": "追加情報(任意)",
+        "reviewNote": "リクエストは、実装、タイムライン、価格が確定する前にレビューされます。"
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "組織名",
+        "workEmail": "業務用メールアドレス",
+        "contactName": "担当者名"
+      },
+      "selectPlaceholder": "選択…",
+      "submitting": "送信中…",
+      "submitted": "送信済み",
+      "retrySubmission": "再送信",
+      "submitRequest": "リクエストを送信",
+      "submitError": "このリクエストを送信できませんでした。{{error}}",
+      "submittedStatus": "リクエストが送信され、メール配信の順番待ちです。"
+    },
+    "validation": {
+      "organizationNameRequired": "組織名を入力してください。",
+      "invalidWorkEmail": "有効な業務用メールアドレスを入力してください。",
+      "contactNameRequired": "担当者名を入力してください。",
+      "expectedUsersInvalid": "想定利用者数は正の整数で入力してください。",
+      "technicalRequirementsRequired": "インフラおよび技術要件を入力してください。",
+      "requestTypeRequired": "リクエストの種類を選択してください。",
+      "subjectRequired": "件名を入力してください。",
+      "requirementsRequired": "詳細な要件を入力してください。"
+    }
+  },
   "theme": {
     "title": "テーマ",
     "description": "現在のテーマ:{{theme}}",

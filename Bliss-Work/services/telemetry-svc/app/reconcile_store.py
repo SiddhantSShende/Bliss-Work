@@ -89,35 +89,59 @@ def _rows_to_intervals(
     return out
 
 
-# `org_id = :org AND user_id = ANY(:uids)`, not a join against a jsonb list of pairs:
-# the planner cannot see how many rows a jsonb_array_elements subquery yields, guessed
-# "one", and walked the whole org's intervals for the day by started_at (measured:
-# ~270 ms for ONE member of a 1,000-person org, growing with the org). With plain
-# equality on the leading columns it uses idx_intervals_user_time and touches only
-# the requested people's rows.
+# Each query JOINs the real table against a derived pairs row-set built from
+# `unnest(:orgs, :uids)` (multi-array unnest zips the two arrays positionally
+# into (org_id, user_id) rows), instead of filtering with
+# `org_id = ANY(:orgs) AND user_id = ANY(:uids)`. The JOIN form is a genuine
+# DB-enforced pairwise match: a row comes back only if its own (org_id,
+# user_id) is literally one of the requested pairs. The ANY()/ANY() form used
+# here previously was two INDEPENDENT array filters, not a pair match — safe
+# in practice only because every `user_id` in this schema is already a single
+# org membership, an upstream invariant the query itself could not see or
+# enforce. Confirmed on a scratch DB with that invariant deliberately broken
+# (the same literal user_id inserted under two different org_ids): the old
+# ANY()/ANY() form returned the other org's row for the colliding id; this
+# JOIN form does not (see `test_reconcile_store_batching.py::test_*cross_org*`).
+#
+# Not a plain `org_id = ANY(:orgs) AND user_id = ANY(:uids)` filter on a jsonb
+# list of pairs: the planner cannot see how many rows a jsonb_array_elements
+# subquery yields, guessed "one", and walked the whole org's intervals for the
+# day by started_at (measured: ~270 ms for ONE member of a 1,000-person org,
+# growing with the org).
+#
+# Checked on a scratch Postgres via the real asyncpg/SQLAlchemy binding path,
+# at a seeded 250k-row scale, both a fresh "custom" plan and a
+# `force_generic_plan` one simulating a reused cached statement: this JOIN
+# form plans as a Nested Loop over the small (~25-row) pairs function-scan,
+# index-scanning the existing (org_id, user_id, ...) compound index once per
+# pair — never a sequential scan, and no slower than the ANY()/ANY() form it
+# replaces (sub-millisecond either way at this scale). One round trip still
+# covers every org in the chunk, not one round trip per distinct org.
 _INTERVALS_FOR_USERS = text(
     """
-    SELECT org_id, user_id, device_id, session_id, source, state, started_at, ended_at,
-           confidence, evidence, reason, task_id, received_at
-      FROM activity_intervals
-     WHERE org_id = :org AND user_id = ANY(CAST(:uids AS uuid[]))
-       AND started_at >= :lo AND started_at < :hi AND ended_at > :s
+    SELECT t.org_id, t.user_id, t.device_id, t.session_id, t.source, t.state, t.started_at,
+           t.ended_at, t.confidence, t.evidence, t.reason, t.task_id, t.received_at
+      FROM unnest(CAST(:orgs AS uuid[]), CAST(:uids AS uuid[])) AS p(org_id, user_id)
+      JOIN activity_intervals t ON t.org_id = p.org_id AND t.user_id = p.user_id
+     WHERE t.started_at >= :lo AND t.started_at < :hi AND t.ended_at > :s
     """
 )
 
 _STINTS_FOR_USERS = text(
     """
-    SELECT org_id, user_id, joined_at, left_at
-      FROM meeting_stints
-     WHERE org_id = :org AND user_id = ANY(CAST(:uids AS uuid[]))
-       AND joined_at < :hi AND COALESCE(left_at, :open_until) > :s
+    SELECT t.org_id, t.user_id, t.joined_at, t.left_at
+      FROM unnest(CAST(:orgs AS uuid[]), CAST(:uids AS uuid[])) AS p(org_id, user_id)
+      JOIN meeting_stints t ON t.org_id = p.org_id AND t.user_id = p.user_id
+     WHERE t.joined_at < :hi AND COALESCE(t.left_at, :open_until) > :s
     """
 )
 
 _COUNTERS_FOR_USERS = text(
     """
-    SELECT org_id, user_id, accepted, rejected, quota_hits FROM activity_ingest_counters
-     WHERE org_id = :org AND user_id = ANY(CAST(:uids AS uuid[])) AND day = :day
+    SELECT t.org_id, t.user_id, t.accepted, t.rejected, t.quota_hits
+      FROM unnest(CAST(:orgs AS uuid[]), CAST(:uids AS uuid[])) AS p(org_id, user_id)
+      JOIN activity_ingest_counters t ON t.org_id = p.org_id AND t.user_id = p.user_id
+     WHERE t.day = :day
     """
 )
 
@@ -125,9 +149,9 @@ _COUNTERS_FOR_USERS = text(
 _SHARED_DEVICES = text(
     """
     SELECT d.org_id, d.user_id, count(*) AS n
-      FROM activity_devices d
-     WHERE d.org_id = :org AND d.user_id = ANY(CAST(:uids AS uuid[]))
-       AND EXISTS (SELECT 1 FROM activity_devices o
+      FROM unnest(CAST(:orgs AS uuid[]), CAST(:uids AS uuid[])) AS p(org_id, user_id)
+      JOIN activity_devices d ON d.org_id = p.org_id AND d.user_id = p.user_id
+     WHERE EXISTS (SELECT 1 FROM activity_devices o
                     WHERE o.org_id = d.org_id AND o.device_id = d.device_id AND o.user_id <> d.user_id)
      GROUP BY d.org_id, d.user_id
     """
@@ -135,36 +159,42 @@ _SHARED_DEVICES = text(
 
 _SESSIONS_FOR_USERS = text(
     """
-    SELECT org_id, user_id, id, device_id, started_at, COALESCE(ended_at, last_seen_at) AS stop
-      FROM user_sessions
-     WHERE org_id = :org AND user_id = ANY(CAST(:uids AS uuid[]))
-       AND started_at < :hi AND COALESCE(ended_at, last_seen_at) > :s
+    SELECT t.org_id, t.user_id, t.id, t.device_id, t.started_at,
+           COALESCE(t.ended_at, t.last_seen_at) AS stop
+      FROM unnest(CAST(:orgs AS uuid[]), CAST(:uids AS uuid[])) AS p(org_id, user_id)
+      JOIN user_sessions t ON t.org_id = p.org_id AND t.user_id = p.user_id
+     WHERE t.started_at < :hi AND COALESCE(t.ended_at, t.last_seen_at) > :s
     """
 )
 
 
 async def _fetch(db: AsyncSession, pairs: list[tuple[str, str]], w0: int, w1: int, day: date):
-    by_org: dict[str, list[str]] = {}
-    for org, user in pairs:
-        by_org.setdefault(org, []).append(user)
-    intervals, sessions, stints, counters, shared = [], [], [], [], []
+    """One query per table, across every org in `pairs` at once — not one set of
+    queries per distinct org. `pairs` is already bounded by the caller's chunk size,
+    so the arrays stay small; batching here only removes network round trips, it
+    does not change which rows are read or how many (see the comment above
+    `_INTERVALS_FOR_USERS` for the JOIN-against-unnest-pairs form that makes this a
+    genuine pairwise match, not an independent-array-filter approximation)."""
+    if not pairs:
+        return [], [], [], None, [], []
+    orgs = [org for org, _ in pairs]
+    uids = [user for _, user in pairs]
     open_until = (await db.execute(text("SELECT last_ok_at FROM meeting_sync_state WHERE id = 1"))).scalar()
-    for org, uids in by_org.items():
-        params = {
-            "org": org, "uids": uids, "s": _dt(w0), "hi": _dt(w1),
-            # An interval overlapping the window started at most MAX_DURATION before it.
-            "lo": _dt(w0 - MAX_DURATION_MS),
-        }
-        intervals += (await db.execute(_INTERVALS_FOR_USERS, params)).all()
-        sessions += (
-            await db.execute(_SESSIONS_FOR_USERS, {k: params[k] for k in ("org", "uids", "s", "hi")})
-        ).all()
-        stints += (
-            await db.execute(_STINTS_FOR_USERS, {**{k: params[k] for k in ("org", "uids", "s", "hi")},
-                                                 "open_until": open_until or params["s"]})
-        ).all()
-        counters += (await db.execute(_COUNTERS_FOR_USERS, {"org": org, "uids": uids, "day": day})).all()
-        shared += (await db.execute(_SHARED_DEVICES, {"org": org, "uids": uids})).all()
+    params = {
+        "orgs": orgs, "uids": uids, "s": _dt(w0), "hi": _dt(w1),
+        # An interval overlapping the window started at most MAX_DURATION before it.
+        "lo": _dt(w0 - MAX_DURATION_MS),
+    }
+    intervals = (await db.execute(_INTERVALS_FOR_USERS, params)).all()
+    sessions = (
+        await db.execute(_SESSIONS_FOR_USERS, {k: params[k] for k in ("orgs", "uids", "s", "hi")})
+    ).all()
+    stints = (
+        await db.execute(_STINTS_FOR_USERS, {**{k: params[k] for k in ("orgs", "uids", "s", "hi")},
+                                             "open_until": open_until or params["s"]})
+    ).all()
+    counters = (await db.execute(_COUNTERS_FOR_USERS, {"orgs": orgs, "uids": uids, "day": day})).all()
+    shared = (await db.execute(_SHARED_DEVICES, {"orgs": orgs, "uids": uids})).all()
     return intervals, sessions, stints, open_until, counters, shared
 
 

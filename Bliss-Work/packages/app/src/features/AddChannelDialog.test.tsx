@@ -23,7 +23,8 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h.api, config: {} }) }));
 vi.mock("../store/session", () => ({
-  useSession: (sel: (s: { user: { id: string } }) => unknown) => sel({ user: { id: "me" } }),
+  useSession: (sel: (s: { user: { id: string }; status: string }) => unknown) =>
+    sel({ user: { id: "me" }, status: "authed" }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 

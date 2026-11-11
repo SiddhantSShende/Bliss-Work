@@ -123,7 +123,11 @@ function renderRoom(
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  // usePeopleCandidates (behind the Add People picker) gates its directory
+  // query on an authed session — see every other suite in this package that
+  // opens a people picker. Without it, this file's one test that actually
+  // opens the picker never sees a populated directory.
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);
   h.api.createCallInvite.mockClear();
   h.api.endCall.mockReset().mockResolvedValue(undefined);

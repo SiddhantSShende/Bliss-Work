@@ -3,6 +3,102 @@
     "title": "Settings",
     "subtitle": "Preferences for how the app behaves on this device."
   },
+  "contact": {
+    "title": "Contact us"
+  },
+  "support": {
+    "donate": {
+      "title": "Donate to BlissWork",
+      "description": "Support the continued development of BlissWork.",
+      "form": {
+        "amountLabel": "Choose a donation amount (USD)",
+        "custom": "Custom",
+        "customAmountLabel": "Custom amount in USD",
+        "customAmountAriaLabel": "Custom donation amount in USD",
+        "amountHelp": "Minimum $1.00; maximum $1,000,000.00.",
+        "unavailable": "Online donations are temporarily unavailable.",
+        "invalidAmount": "Enter a valid USD amount from $1.00 to $1,000,000.00, using up to two decimal places.",
+        "checkoutUnavailable": "Donation checkout is unavailable right now. Please try again later.",
+        "paymentConfirmationPending": "Payment confirmation is pending. {{error}}",
+        "checkoutOpenFailed": "Could not open payment checkout. Please try again.",
+        "startFailed": "Could not start your donation. {{error}}",
+        "refreshFailed": "Unable to refresh donation status.",
+        "checkAgain": "Check again",
+        "thankYou": "Thank you. Your {{amount}} donation is confirmed.",
+        "paymentFailed": "The payment was not completed. You can try again.",
+        "checkoutClosed": "Checkout closed. Payment status is being verified.",
+        "waitingConfirmation": "Waiting for payment confirmation…",
+        "resumePayment": "Resume payment",
+        "startingCheckout": "Starting checkout…",
+        "donateButton": "Donate {{amount}}",
+        "checkoutNote": "Checkout will show the converted INR payment amount."
+      }
+    },
+    "onPrem": {
+      "title": "Request On-Prem Deployment",
+      "description": "Discuss a paid deployment on infrastructure managed by your organization.",
+      "form": {
+        "companySize": "Company size",
+        "industry": "Industry",
+        "expectedUsers": "Expected number of users",
+        "deploymentEnvironment": "Preferred deployment environment",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "On-premises",
+          "privateCloud": "Private cloud",
+          "other": "Other"
+        },
+        "technicalRequirements": "Infrastructure and technical requirements",
+        "securityRequirements": "Security or compliance requirements (optional)",
+        "additionalDetails": "Additional details (optional)",
+        "pricingNote": "Pricing depends on deployment requirements and will be discussed after review."
+      }
+    },
+    "customization": {
+      "title": "Customizable Support",
+      "description": "Request custom development, integrations, or feature modifications. Work may be chargeable.",
+      "form": {
+        "requestType": "Request type",
+        "requestTypeOptions": {
+          "customFeature": "Custom feature",
+          "uiUxModification": "UI/UX modification",
+          "integration": "Integration",
+          "workflowCustomization": "Workflow customization",
+          "other": "Other"
+        },
+        "subject": "Subject",
+        "requirements": "Detailed requirements",
+        "timeline": "Expected timeline (optional)",
+        "budget": "Budget range in USD (optional)",
+        "budgetPlaceholder": "e.g. $1,000–$5,000",
+        "additionalInformation": "Additional information (optional)",
+        "reviewNote": "Requests are reviewed before any implementation, timeline, or pricing is confirmed."
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "Organization name",
+        "workEmail": "Work email",
+        "contactName": "Contact person's name"
+      },
+      "selectPlaceholder": "Select…",
+      "submitting": "Submitting…",
+      "submitted": "Submitted",
+      "retrySubmission": "Retry submission",
+      "submitRequest": "Submit request",
+      "submitError": "We couldn't submit this request. {{error}}",
+      "submittedStatus": "Request submitted and queued for email delivery."
+    },
+    "validation": {
+      "organizationNameRequired": "Organization name is required.",
+      "invalidWorkEmail": "Enter a valid work email address.",
+      "contactNameRequired": "Contact person's name is required.",
+      "expectedUsersInvalid": "Expected number of users must be a positive whole number.",
+      "technicalRequirementsRequired": "Infrastructure and technical requirements are required.",
+      "requestTypeRequired": "Choose a request type.",
+      "subjectRequired": "Subject is required.",
+      "requirementsRequired": "Detailed requirements are required."
+    }
+  },
   "theme": {
     "title": "Theme",
     "description": "Currently using {{theme}}.",

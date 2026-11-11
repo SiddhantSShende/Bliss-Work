@@ -6,11 +6,12 @@
  * refetch with new query params rather than being decorative. The dashboard
  * is project-wise — see ProjectPerformanceList — not channel-wise.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectDTO, type WorkspaceOverviewDTO } from "@taskboard/shared";
+import { useSession } from "../store/session";
 
 const h = vi.hoisted(() => ({ projects: vi.fn(), workspaceAnalyticsOverview: vi.fn(), directory: vi.fn() }));
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
@@ -98,6 +99,10 @@ function mount() {
     </QueryClientProvider>,
   );
 }
+
+beforeEach(() => {
+  useSession.setState({ status: "authed" } as never);
+});
 
 afterEach(() => {
   cleanup();

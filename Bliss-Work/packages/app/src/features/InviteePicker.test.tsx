@@ -27,7 +27,7 @@ function renderPicker(props: Partial<React.ComponentProps<typeof InviteePicker>>
 }
 
 beforeEach(() => {
-  useSession.setState({ user: ME });
+  useSession.setState({ user: ME, status: "authed" });
   h.api.directory.mockReset().mockResolvedValue(DIRECTORY);
 });
 

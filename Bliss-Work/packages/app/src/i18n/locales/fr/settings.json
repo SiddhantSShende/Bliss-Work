@@ -3,6 +3,102 @@
     "title": "Paramètres",
     "subtitle": "Préférences de comportement de l'application sur cet appareil."
   },
+  "contact": {
+    "title": "Nous contacter"
+  },
+  "support": {
+    "donate": {
+      "title": "Faire un don à BlissWork",
+      "description": "Soutenez le développement continu de BlissWork.",
+      "form": {
+        "amountLabel": "Choisissez un montant de don (USD)",
+        "custom": "Personnalisé",
+        "customAmountLabel": "Montant personnalisé en USD",
+        "customAmountAriaLabel": "Montant de don personnalisé en USD",
+        "amountHelp": "Minimum 1,00 $ ; maximum 1 000 000,00 $.",
+        "unavailable": "Les dons en ligne sont temporairement indisponibles.",
+        "invalidAmount": "Saisissez un montant en USD valide, de 1,00 $ à 1 000 000,00 $, avec au plus deux décimales.",
+        "checkoutUnavailable": "Le paiement du don n'est pas disponible pour le moment. Veuillez réessayer plus tard.",
+        "paymentConfirmationPending": "La confirmation du paiement est en attente. {{error}}",
+        "checkoutOpenFailed": "Impossible d'ouvrir le paiement. Veuillez réessayer.",
+        "startFailed": "Impossible de démarrer votre don. {{error}}",
+        "refreshFailed": "Impossible d'actualiser le statut du don.",
+        "checkAgain": "Vérifier à nouveau",
+        "thankYou": "Merci. Votre don de {{amount}} est confirmé.",
+        "paymentFailed": "Le paiement n'a pas été finalisé. Vous pouvez réessayer.",
+        "checkoutClosed": "Paiement fermé. Le statut du paiement est en cours de vérification.",
+        "waitingConfirmation": "En attente de la confirmation du paiement…",
+        "resumePayment": "Reprendre le paiement",
+        "startingCheckout": "Démarrage du paiement…",
+        "donateButton": "Faire un don de {{amount}}",
+        "checkoutNote": "Le paiement affichera le montant converti en INR."
+      }
+    },
+    "onPrem": {
+      "title": "Demander un déploiement sur site",
+      "description": "Discutez d'un déploiement payant sur une infrastructure gérée par votre organisation.",
+      "form": {
+        "companySize": "Taille de l'entreprise",
+        "industry": "Secteur d'activité",
+        "expectedUsers": "Nombre d'utilisateurs prévu",
+        "deploymentEnvironment": "Environnement de déploiement préféré",
+        "deploymentEnvironmentOptions": {
+          "onPremises": "Sur site",
+          "privateCloud": "Cloud privé",
+          "other": "Autre"
+        },
+        "technicalRequirements": "Exigences d'infrastructure et techniques",
+        "securityRequirements": "Exigences de sécurité ou de conformité (facultatif)",
+        "additionalDetails": "Détails supplémentaires (facultatif)",
+        "pricingNote": "Le tarif dépend des exigences de déploiement et sera discuté après examen."
+      }
+    },
+    "customization": {
+      "title": "Support personnalisable",
+      "description": "Demandez un développement personnalisé, des intégrations ou des modifications de fonctionnalités. Les travaux peuvent être facturés.",
+      "form": {
+        "requestType": "Type de demande",
+        "requestTypeOptions": {
+          "customFeature": "Fonctionnalité personnalisée",
+          "uiUxModification": "Modification de l'interface/UX",
+          "integration": "Intégration",
+          "workflowCustomization": "Personnalisation du flux de travail",
+          "other": "Autre"
+        },
+        "subject": "Sujet",
+        "requirements": "Exigences détaillées",
+        "timeline": "Délai prévu (facultatif)",
+        "budget": "Fourchette de budget en USD (facultatif)",
+        "budgetPlaceholder": "p. ex. 1 000–5 000 $",
+        "additionalInformation": "Informations complémentaires (facultatif)",
+        "reviewNote": "Les demandes sont examinées avant toute confirmation de mise en œuvre, de délai ou de tarif."
+      }
+    },
+    "common": {
+      "fields": {
+        "organizationName": "Nom de l'organisation",
+        "workEmail": "E-mail professionnel",
+        "contactName": "Nom de la personne à contacter"
+      },
+      "selectPlaceholder": "Sélectionner…",
+      "submitting": "Envoi…",
+      "submitted": "Envoyé",
+      "retrySubmission": "Réessayer l'envoi",
+      "submitRequest": "Envoyer la demande",
+      "submitError": "Nous n'avons pas pu envoyer cette demande. {{error}}",
+      "submittedStatus": "Demande envoyée et mise en file d'attente pour l'envoi par e-mail."
+    },
+    "validation": {
+      "organizationNameRequired": "Le nom de l'organisation est obligatoire.",
+      "invalidWorkEmail": "Saisissez une adresse e-mail professionnelle valide.",
+      "contactNameRequired": "Le nom de la personne à contacter est obligatoire.",
+      "expectedUsersInvalid": "Le nombre d'utilisateurs prévu doit être un entier positif.",
+      "technicalRequirementsRequired": "Les exigences d'infrastructure et techniques sont obligatoires.",
+      "requestTypeRequired": "Choisissez un type de demande.",
+      "subjectRequired": "Le sujet est obligatoire.",
+      "requirementsRequired": "Les exigences détaillées sont obligatoires."
+    }
+  },
   "theme": {
     "title": "Thème",
     "description": "Thème actuel : {{theme}}.",

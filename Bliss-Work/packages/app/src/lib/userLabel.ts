@@ -8,6 +8,7 @@ import {
   type ApiClient,
 } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
+import { useSession } from "../store/session";
 import { qk } from "./queryKeys";
 import i18n from "../i18n";
 
@@ -91,13 +92,14 @@ export function useUserLabels(ids?: readonly string[]) {
     [ids],
   );
   const scoped = Boolean(config.graphBase) && ids !== undefined;
+  const authed = useSession((s) => s.status === "authed");
 
   const { data: directory = [] } = useQuery({
     queryKey: qk.directory,
     queryFn: () => api.directory(),
     // Skipped entirely on the scoped path — fetching the whole org and then not
     // reading it would defeat the exercise.
-    enabled: !scoped,
+    enabled: !scoped && authed,
   });
 
   const { data: resolved = [] } = useQuery({

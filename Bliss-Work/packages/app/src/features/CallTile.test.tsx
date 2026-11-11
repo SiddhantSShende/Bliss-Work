@@ -8,8 +8,14 @@ import type { Track } from "livekit-client";
 import type { RoomParticipant } from "../lib/useCallRoom";
 import { CallTile } from "./CallTile";
 
+// A real MediaStreamTrack is an EventTarget (ended/mute/unmute, per the
+// mediacapture-streams spec) — CallTile's own effect relies on that to blank
+// a tile when a remote track pauses or ends. A bare `{ id }` object does not
+// implement it, so the effect's addEventListener call throws the moment this
+// mounts. Reuse jsdom's real EventTarget instead of stubbing no-op functions,
+// so a test can still fire an actual "mute"/"unmute"/"ended" event if needed.
 const track = () =>
-  ({ attach: vi.fn(), detach: vi.fn(), mediaStreamTrack: { id: "t" } }) as unknown as Track;
+  ({ attach: vi.fn(), detach: vi.fn(), mediaStreamTrack: Object.assign(new EventTarget(), { id: "t" }) }) as unknown as Track;
 
 function person(over: Partial<RoomParticipant> = {}): RoomParticipant {
   return {

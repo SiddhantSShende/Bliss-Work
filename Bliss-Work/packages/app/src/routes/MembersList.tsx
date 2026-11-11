@@ -24,12 +24,13 @@ export function MembersList() {
   const { t } = useTranslation("members");
   const { api } = useRuntime();
   const me = useSession((s) => s.user)!;
+  const authed = useSession((s) => s.status === "authed");
   const nav = useNavigate();
   const { open: openDm, opening: busy } = useOpenDirectMessage();
   const { userId } = useParams();
   const [q, setQ] = useState("");
 
-  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory() });
+  const { data: users = [] } = useQuery({ queryKey: qk.directory, queryFn: () => api.directory(), enabled: authed });
   const { data: conversations = [] } = useQuery({ queryKey: qk.conversations, queryFn: () => api.conversations() });
   // Admins additionally get idle-vs-online and a last-seen time, which raw
   // presence cannot answer: a socket stays open while someone is away from the
