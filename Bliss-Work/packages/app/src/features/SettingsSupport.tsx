@@ -526,7 +526,7 @@ function SupportPanel({
         onClick={() => setOpen(true)}
         className="flex w-full items-center gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent">{icon}</span>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">{icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-fg">{title}</span>
           <span className="mt-0.5 block text-xs text-muted">{description}</span>
