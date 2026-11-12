@@ -31,9 +31,14 @@ COMPOSE_FILE="${COMPOSE_FILE:-$REPO_DIR/docker-compose.prod.yml}"
 export COMPOSE_FILE
 cd "$REPO_DIR"
 
+# compose needs .env.prod to interpolate docker-compose.prod.yml.
+export COMPOSE_ENV_FILES="${COMPOSE_ENV_FILES:-.env,.env.prod}"
+COMPOSE_SUDO_ENV_VARS="${COMPOSE_SUDO_ENV_VARS:-} COMPOSE_ENV_FILES"
+
 detect_docker_sudo
 
-PG_USER="${POSTGRES_USER:-taskboard}"
+PG_USER="${POSTGRES_USER:-$(envval "$REPO_DIR/.env.prod" POSTGRES_USER || true)}"
+PG_USER="${PG_USER:-taskboard}"
 
 # database role
 EXPECTED=(
@@ -71,8 +76,8 @@ done
 if [ "$missing" -ne 0 ]; then
   echo
   echo "One or more per-service databases/roles are missing on this Postgres." >&2
-  echo "Run the matching one-shot create-*-db.sh script before deploying the" >&2
-  echo "owning service, then re-run this preflight." >&2
+  echo "Run the matching create-*-db.sh script (create-billing-db.sh is run by" >&2
+  echo "make prod-deploy automatically) before deploying the owning service." >&2
   exit 1
 fi
 

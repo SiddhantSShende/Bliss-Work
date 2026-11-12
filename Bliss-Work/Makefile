@@ -140,7 +140,7 @@ help:
 	@echo "                        DEPLOY_ALLOW_DIRTY=1   skip the branch/clean-tree guard"
 	@echo "                        IMAGE_TAG=<tag>        deploy this exact tag, not HEAD"
 	@echo "                        REGISTRY=<host>        pull-mode; also needs NAMESPACE"
-	@echo "                        HEALTH_TIMEOUT=<secs>  default 420"
+	@echo "                        HEALTH_TIMEOUT=<secs>  default 60, capped at 60"
 	@echo "                        KEEP_IMAGE_TAGS=<n>    default 3, per-service retention"
 	@echo "  make prod-guard   - just the branch + clean-tree check (no changes made)"
 	@echo "  make prod-fetch   - just fetch + fast-forward-only merge to origin/Prod-Sid"
@@ -338,7 +338,11 @@ prod-build:
 DEPLOY_LOCK_FILE     := /tmp/blisswork-deploy.lock
 DEPLOY_STATE_DIR     := .deploy
 DEPLOY_LAST_GOOD     := $(DEPLOY_STATE_DIR)/last-good
-HEALTH_TIMEOUT       ?= 420
+# Hard ceiling for every health gate in the deploy (deploy_wait_healthy clamps to
+# it, so HEALTH_TIMEOUT can lower but never raise it). A startup failure that is
+# going to happen shows up well inside this; a restart loop is caught earlier.
+HEALTH_TIMEOUT_MAX   := 60
+HEALTH_TIMEOUT       ?= 60
 KEEP_IMAGE_TAGS      ?= 3
 # Matches /home/ubuntu/BlissWork/downloads-backup's existing retention.
 # Override with BACKUP_RETENTION=n on the command line.
@@ -372,6 +376,7 @@ DEPLOY_STATE_DIR="$(DEPLOY_STATE_DIR)"
 REGISTRY_PREFIX="$(REGISTRY_PREFIX)"
 PULL_MODE=$(if $(REGISTRY),1,0)
 HEALTH_TIMEOUT="$(HEALTH_TIMEOUT)"
+HEALTH_TIMEOUT_MAX="$(HEALTH_TIMEOUT_MAX)"
 KEEP_IMAGE_TAGS="$(KEEP_IMAGE_TAGS)"
 COMPOSE_ARGS=($(DEPLOY_COMPOSE_ARGS))
 BUILT_SERVICES=($(DEPLOY_BUILT_SERVICES))
@@ -584,14 +589,86 @@ deploy_caddy() {
 	compose up -d --no-deps --force-recreate caddy
 }
 
+# Per-container "is this a lost cause" probe. Prints a one-line reason and
+# returns 0 when the container is in a fatal restart loop / has crashed, so the
+# health gate can fail NOW instead of burning the rest of its timeout. The
+# fields are only readable from a real `docker inspect`; anything unparseable
+# is treated as "not provably fatal" and left to the normal timeout.
+container_fatal_reason() {
+	local cid="$$1" info status restarting restarts exitcode oom
+	info="$$($(SUDO) docker inspect \
+		--format '{{.State.Status}}|{{.State.Restarting}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}' \
+		"$$cid" 2>/dev/null || true)"
+	IFS='|' read -r status restarting restarts exitcode oom <<<"$$info"
+	[[ "$${restarts:-}" =~ ^[0-9]+$$ ]] || return 1
+	if [ "$$oom" = "true" ]; then
+		printf 'OOM-killed (restarts=%s)' "$$restarts"; return 0
+	fi
+	if [ "$$restarting" = "true" ] || [ "$$status" = "restarting" ]; then
+		if [ "$$restarts" -ge 2 ]; then
+			printf 'restart loop (restarts=%s, last exit=%s)' "$$restarts" "$$exitcode"; return 0
+		fi
+	fi
+	if [ "$$status" = "exited" ] && [ "$$exitcode" != "0" ]; then
+		printf 'exited with code %s (restarts=%s)' "$$exitcode" "$$restarts"; return 0
+	fi
+	if [ "$$restarts" -ge 3 ]; then
+		printf 'restarted %s times, last exit=%s' "$$restarts" "$$exitcode"; return 0
+	fi
+	return 1
+}
+
+# Failure report for the health gate: for every service that is not healthy,
+# its container status, health-check output and recent logs, then a "likely
+# cause" line when the logs identify the real startup failure.
+deploy_health_diagnostics() {
+	local svc cid logs cause="" db_hint=0
+	local -a cids
+	for svc in "$$@"; do
+		printf -- '--- %s ---\n' "$$svc" >&2
+		mapfile -t cids < <(compose ps -q "$$svc" 2>/dev/null)
+		for cid in "$${cids[@]}"; do
+			$(SUDO) docker inspect --format \
+				'container {{.Name}}: status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
+				"$$cid" >&2 2>&1 || true
+			$(SUDO) docker inspect --format \
+				'{{if .State.Health}}{{range .State.Health.Log}}  healthcheck exit={{.ExitCode}}: {{.Output}}{{"\n"}}{{end}}{{end}}' \
+				"$$cid" 2>/dev/null | tail -n 4 >&2 || true
+		done
+		logs="$$(compose logs --tail 40 "$$svc" 2>&1 || true)"
+		printf '%s\n' "$$logs" >&2
+		if printf '%s' "$$logs" | grep -qiE 'InvalidPasswordError|password authentication failed'; then
+			cause="$$cause$$svc: PostgreSQL rejected its login (role missing or password mismatch). Provisioning: scripts/create-billing-db.sh (billing) / scripts/preflight-db-roles.sh. "
+			db_hint=1
+		elif printf '%s' "$$logs" | grep -qiE 'database ".*" does not exist|InvalidCatalogNameError'; then
+			cause="$$cause$$svc: its database does not exist (run the matching scripts/create-*-db.sh). "
+			db_hint=1
+		elif printf '%s' "$$logs" | grep -qE 'Application startup failed|Traceback'; then
+			cause="$$cause$$svc: application startup failed (see its log above). "
+		fi
+	done
+	if [ "$$db_hint" = "1" ]; then
+		printf -- '--- postgres (auth failures) ---\n' >&2
+		compose logs --tail 300 postgres 2>&1 | grep -E 'FATAL' | tail -n 6 >&2 || true
+	fi
+	[ -z "$$cause" ] || warn "Likely cause: $$cause"
+}
+
 deploy_wait_healthy() {
-	local deadline=$$((SECONDS + HEALTH_TIMEOUT))
-	local svc cid status
-	local -a cids pending services=("$${@}")
+	local timeout="$$HEALTH_TIMEOUT"
+	if ! [[ "$$timeout" =~ ^[0-9]+$$ ]] || [ "$$timeout" -gt "$$HEALTH_TIMEOUT_MAX" ]; then
+		warn "HEALTH_TIMEOUT='$$timeout' is not within 0-$${HEALTH_TIMEOUT_MAX}; using $${HEALTH_TIMEOUT_MAX}s."
+		timeout="$$HEALTH_TIMEOUT_MAX"
+	fi
+	local deadline=$$((SECONDS + timeout))
+	local svc cid status reason
+	local -a cids pending failing_svcs fatal services=("$${@}")
 	[ "$${#services[@]}" -gt 0 ] || services=("$${HEALTH_SERVICES[@]}")
 
 	while :; do
 		pending=()
+		fatal=()
+		failing_svcs=()
 		for svc in "$${services[@]}"; do
 			# `ps -q` prints one container ID per line for a replicated
 			# service (auth-svc, task-svc, etc. run 2 replicas) — inspect
@@ -600,28 +677,59 @@ deploy_wait_healthy() {
 			mapfile -t cids < <(compose ps -q "$$svc" 2>/dev/null)
 			if [ "$${#cids[@]}" -eq 0 ]; then
 				pending+=("$$svc(missing)")
+				failing_svcs+=("$$svc")
 				continue
 			fi
 			for cid in "$${cids[@]}"; do
 				status="$$($(SUDO) docker inspect \
 					--format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
 					"$$cid" 2>/dev/null || echo unknown)"
-				[ "$$status" = "healthy" ] || pending+=("$$svc($$status)")
+				if [ "$$status" != "healthy" ]; then
+					pending+=("$$svc($$status)")
+					failing_svcs+=("$$svc")
+					if reason="$$(container_fatal_reason "$$cid")"; then
+						fatal+=("$$svc[$${cid:0:12}]: $$reason")
+					fi
+				fi
 			done
 		done
 
 		[ "$${#pending[@]}" -eq 0 ] && return 0
 
+		if [ "$${#fatal[@]}" -gt 0 ]; then
+			warn "fatal startup failure (not waiting for the $${timeout}s timeout): $${fatal[*]}"
+			mapfile -t failing_svcs < <(printf '%s\n' "$${failing_svcs[@]}" | sort -u)
+			deploy_health_diagnostics "$${failing_svcs[@]}"
+			return 1
+		fi
 		if [ "$$SECONDS" -ge "$$deadline" ]; then
-			warn "not healthy after $${HEALTH_TIMEOUT}s: $${pending[*]}"
-			for svc in "$${services[@]}"; do
-				printf -- '--- %s ---\n' "$$svc" >&2
-				compose logs --tail 40 "$$svc" >&2 2>&1 || true
-			done
+			warn "not healthy after $${timeout}s: $${pending[*]}"
+			mapfile -t failing_svcs < <(printf '%s\n' "$${failing_svcs[@]}" | sort -u)
+			deploy_health_diagnostics "$${failing_svcs[@]}"
 			return 1
 		fi
 		sleep 5
 	done
+}
+
+# Create/sync every database role this deploy depends on BEFORE any service is
+# rolled. Postgres's image entrypoint only runs infra/postgres/init/* on an
+# EMPTY data volume, so on an existing volume a service added later (billing-svc)
+# finds no role and crash-loops with an auth error indistinguishable from a bad
+# password. The provisioning is idempotent and never drops data (see
+# scripts/create-billing-db.sh). It runs inside the armed rollback trap (the
+# `compose up -d postgres` is a production mutation) but before any application
+# service is rolled; a failure here leaves the running services untouched.
+deploy_provision_db() {
+	log "Provisioning per-service database roles (idempotent; existing data untouched)"
+	compose up -d postgres
+	deploy_wait_healthy postgres
+	$(SUDO) env COMPOSE_FILE=docker-compose.prod.yml COMPOSE_ENV_FILES=.env,.env.prod \
+		bash scripts/create-billing-db.sh \
+		|| { warn "Database provisioning for billing-svc failed (output above); no application service has been rolled."; return 1; }
+	$(SUDO) env COMPOSE_FILE=docker-compose.prod.yml COMPOSE_ENV_FILES=.env,.env.prod \
+		bash scripts/preflight-db-roles.sh \
+		|| { warn "A required database or role is still missing (output above); no application service has been rolled."; return 1; }
 }
 
 deploy_smoke_test() {
@@ -820,6 +928,7 @@ deploy_run() {
 	# `trap - ERR` first thing INSIDE the handler prevents recursive rollback.
 	trap 'deploy_failure "$$?"' ERR
 
+	deploy_provision_db
 	deploy_core
 
 	log "Waiting for core healthchecks (timeout $${HEALTH_TIMEOUT}s)"
