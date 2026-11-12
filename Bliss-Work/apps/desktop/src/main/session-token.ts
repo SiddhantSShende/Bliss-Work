@@ -10,7 +10,7 @@ import { refreshTokenFromSetCookie } from "../shared/refresh-cookie";
  * WHY THIS FILE EXISTS. auth-svc issues the refresh token as an HttpOnly cookie
  * with SameSite=lax (services/auth-svc/app/routes/cookies.py). A packaged build
  * loads the renderer from file:// (see windows.ts), so every request it makes to
- * https://communication.rnrtechs.com is CROSS-SITE, and Chromium will not attach
+ * https://app.blissworknetwork.com is CROSS-SITE, and Chromium will not attach
  * a Lax cookie to a cross-site fetch. The cookie is stored fine — it just never
  * goes back out. The symptom is nasty because it isn't a crash: the bootstrap
  * refresh 401s with "missing refresh token", so every launch lands on /login,

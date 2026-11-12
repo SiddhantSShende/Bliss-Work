@@ -88,7 +88,7 @@ func (v *Verifier) Guard() *authzver.Guard { return v.guard }
 // GET, so only administrators are refused when Redis is down; an ordinary
 // member's socket falls back exactly like an ordinary member's read.
 func (v *Verifier) CheckAuthz(ctx context.Context, c *Claims, method string) error {
-	return v.guard.Check(ctx, authzver.Claims{Sub: c.UserID, AV: c.AuthzVersion, Roles: c.Roles}, method)
+	return v.guard.Check(ctx, authzver.Claims{Sub: c.UserID, OrgID: c.OrgID, AV: c.AuthzVersion, Roles: c.Roles}, method)
 }
 
 // VerifyFor is Verify followed by CheckAuthz for the given HTTP method.

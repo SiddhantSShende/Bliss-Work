@@ -1,0 +1,79 @@
+from datetime import datetime, timedelta, timezone as tz
+from app.billing.state_machine import Facts, Status, resolve
+
+U = lambda *a: datetime(*a, tzinfo=tz.utc)
+H = lambda n: timedelta(hours=n)
+
+
+def paid(end, **kw):
+    return Facts(trial_ends_at=U(2026, 11, 8), aeiv_subscription_id="sub_1", aeiv_status=kw.pop("st", "active"),
+                 period_end=end, **kw)
+
+
+def st(f, now):
+    return resolve(f, now).status
+
+
+def test_worked_example_monthly():
+    f = paid(U(2026, 12, 1))
+    assert st(f, U(2026, 11, 23, 23)) == Status.ACTIVE
+    assert st(f, U(2026, 11, 24)) == Status.RENEWAL_DUE          # 7-day reminder
+    assert st(f, U(2026, 12, 1)) == Status.PAYMENT_PENDING        # due, no renewed yet
+    assert st(f, U(2026, 12, 2, 23)) == Status.PAYMENT_PENDING    # recovery, access kept
+    assert resolve(f, U(2026, 12, 2, 23)).access
+    assert st(f, U(2026, 12, 3)) == Status.SUSPENDED              # 3 Dec
+    assert not resolve(f, U(2026, 12, 3)).access
+    assert st(f, U(2026, 12, 6, 23)) == Status.SUSPENDED
+    assert st(f, U(2026, 12, 7)) == Status.DELETION_PENDING       # 7 Dec warning
+    r = resolve(f, U(2026, 12, 7))
+    assert r.delete_at == U(2026, 12, 8) and r.suspend_at == U(2026, 12, 3)
+
+
+def test_renewal_restores_exactly():
+    f = paid(U(2026, 12, 1))
+    assert st(f, U(2026, 12, 5)) == Status.SUSPENDED
+    renewed = paid(U(2027, 1, 1))  # renewed event moved period_end forward
+    assert st(renewed, U(2026, 12, 5)) == Status.ACTIVE
+    assert st(renewed, U(2026, 12, 7, 12)) == Status.ACTIVE  # even in DELETION_PENDING window
+
+
+def test_trial_lifecycle():
+    f = Facts(trial_ends_at=U(2026, 11, 19))
+    assert st(f, U(2026, 11, 18, 23)) == Status.TRIAL_ACTIVE
+    assert st(f, U(2026, 11, 19)) == Status.TRIAL_EXPIRED and resolve(f, U(2026, 11, 19)).access
+    assert st(f, U(2026, 11, 21)) == Status.SUSPENDED
+    assert st(f, U(2026, 11, 25)) == Status.DELETION_PENDING
+    assert resolve(f, U(2026, 11, 26)).delete_at == U(2026, 11, 26)
+
+
+def test_payment_failed_past_due_then_suspend():
+    f = paid(U(2026, 12, 1), st="past_due")
+    assert st(f, U(2026, 11, 28)) == Status.PAST_DUE and resolve(f, U(2026, 11, 28)).access
+    h = paid(U(2026, 12, 1), st="halted")
+    assert st(h, U(2026, 12, 2)) == Status.PAST_DUE
+    assert st(h, U(2026, 12, 3)) == Status.SUSPENDED
+
+
+def test_cancellation_keeps_paid_period():
+    f = paid(U(2026, 12, 1), cancel_at_period_end=True)
+    assert st(f, U(2026, 11, 28)) == Status.ACTIVE           # no renewal reminder, still active
+    assert st(f, U(2026, 12, 1)) == Status.CANCELLED and resolve(f, U(2026, 12, 1)).access
+    assert st(f, U(2026, 12, 3)) == Status.SUSPENDED
+    c = paid(U(2026, 12, 1), st="cancelled")
+    assert resolve(c, U(2026, 11, 20)).access and st(c, U(2026, 11, 20)) == Status.ACTIVE
+    assert st(paid(U(2026, 12, 1), st="expired"), U(2026, 12, 1)) == Status.CANCELLED
+    assert st(paid(U(2026, 12, 1), st="deleted"), U(2026, 12, 4)) == Status.SUSPENDED
+
+
+def test_deleted_is_terminal_and_naive_times_are_utc():
+    f = Facts(trial_ends_at=U(2026, 1, 1), deleted=True)
+    assert st(f, U(2030, 1, 1)) == Status.DELETED and not resolve(f, U(2030, 1, 1)).access
+    naive = Facts(trial_ends_at=datetime(2026, 11, 19))
+    assert st(naive, U(2026, 11, 18, 23)) == Status.TRIAL_ACTIVE
+
+
+def test_upgrade_during_trial_and_missing_trial_fail_safe():
+    f = Facts(trial_ends_at=U(2026, 11, 19), aeiv_subscription_id="sub_1", aeiv_status="active",
+              period_end=U(2026, 12, 19))
+    assert st(f, U(2026, 11, 20)) == Status.ACTIVE
+    assert resolve(Facts(trial_ends_at=None), U(2026, 11, 20)).access

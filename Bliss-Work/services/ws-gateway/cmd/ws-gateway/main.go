@@ -243,6 +243,20 @@ func main() {
 		})
 	})
 
+	// An organization's subscription was suspended: drop its sockets at once. The
+	// ping tick (internal/server/writeloop.go) is the backstop for a missed
+	// announcement, and the handshake refuses a reconnect while the flag stands.
+	safego.Go(log, "ws-gateway.org-suspension-watch", func() {
+		verifier.Guard().WatchOrgs(rootCtx, func(orgID string, suspended bool) {
+			if !suspended {
+				return
+			}
+			if n := h.CloseOrg(orgID); n > 0 {
+				log.Info("closed socket(s): organization suspended", "org", orgID, "sockets", n)
+			}
+		})
+	})
+
 	revokeConsumer := revoke.New(cfg.KafkaBrokers, nodeID, h, log)
 	safego.Go(log, "ws-gateway.session-revoke-consumer", func() { revokeConsumer.Run(rootCtx) })
 

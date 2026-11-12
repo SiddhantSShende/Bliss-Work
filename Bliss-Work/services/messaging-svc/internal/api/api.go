@@ -9,6 +9,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -56,6 +57,10 @@ const internalServicePerMinute = 6000
 type Server struct {
 	store    *store.Store
 	verifier *auth.Verifier
+	// orgSuspended reports whether an organization's subscription is suspended. Used by the
+	// routes that carry no JWT (signed media links), where the shared authz guard never runs.
+	// Fails open if Redis is unreachable. nil means "never suspended" (tests, no verifier).
+	orgSuspended func(ctx context.Context, orgID string) bool
 	log      *slog.Logger
 	limiter  *mw.Limiter
 
@@ -99,9 +104,14 @@ func NewServer(
 		// Configured() false, which the token handler turns into a 503.
 		lk = &livekit.Minter{}
 	}
+	var suspended func(ctx context.Context, orgID string) bool
+	if v != nil {
+		suspended = v.Guard().OrgSuspended
+	}
 	return &Server{
-		store:    st,
-		verifier: v,
+		orgSuspended: suspended,
+		store:        st,
+		verifier:     v,
 		log:      log,
 		limiter:  mw.NewLimiter(mw.DefaultLimits),
 		blobs:    blobs,

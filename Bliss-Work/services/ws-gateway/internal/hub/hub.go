@@ -47,7 +47,11 @@ type Conn struct {
 	// carried; CloseUserBelow closes the connection when an announcement says
 	// the user's authorization moved past it. Updated on token renewal.
 	AuthzVersion atomic.Int64
-	Send         chan []byte
+	// OrgID is the organization the connection's token was issued for (the
+	// token's org_id claim at handshake). CloseOrg uses it to drop every socket
+	// of an organization whose subscription was just suspended.
+	OrgID string
+	Send  chan []byte
 	// closeOnce guards Done so it is only closed a single time.
 	closeOnce sync.Once
 	Done      chan struct{}
@@ -230,6 +234,32 @@ func (h *Hub) CloseUserBelow(userID string, version int64) int {
 	h.mu.RUnlock()
 	for _, c := range targets {
 		c.CloseWithReason("authorization changed")
+	}
+	return len(targets)
+}
+
+// CloseOrg force-closes this node's sockets that belong to orgID (its
+// subscription was suspended: auth-svc announced it on Redis). Like CloseSession
+// and CloseUserBelow it only touches THIS node; every node receives the
+// announcement independently, and the ping tick re-checks every socket as the
+// backstop. A reconnect is refused at the handshake while the flag stands.
+// Returns how many it closed.
+func (h *Hub) CloseOrg(orgID string) int {
+	if orgID == "" {
+		return 0
+	}
+	h.mu.RLock()
+	var targets []*Conn
+	for _, conns := range h.users {
+		for _, c := range conns {
+			if c.OrgID == orgID {
+				targets = append(targets, c)
+			}
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range targets {
+		c.CloseWithReason("organization suspended")
 	}
 	return len(targets)
 }

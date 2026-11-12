@@ -49,7 +49,10 @@ class Principal:
 
 # Rejects tokens older than the holder's latest role/standing change (shared/
 # authz_version); reads AUTHZ_REDIS_URL / REDIS_URL / TB_ENV from the environment.
-_authz_guard = guard_from_env("auth-svc")
+# auth-svc lets owners/administrators of a SUSPENDED organization through the guard:
+# the subscription page and billing hand-over live here (members stay refused, and
+# SuspendedOrgMiddleware confines admins to the billing/sign-out allowlist).
+_authz_guard = guard_from_env("auth-svc", allow_admins=True)
 
 
 # kid rotation is documented in docs/KEY-ROTATION.md: publish the new key

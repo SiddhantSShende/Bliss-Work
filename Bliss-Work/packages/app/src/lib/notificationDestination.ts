@@ -75,6 +75,9 @@ export function notificationDestination(notification: NotificationTarget): strin
       const taskId = id(notification.taskId);
       return taskId ? `/app/mail/task/${taskId}` : "/app/tasks/allocated";
     }
+    // Every subscription notice leads to the subscription page (owners/admins only receive them).
+    case "SUBSCRIPTION_NOTICE":
+      return "/app/settings/billing";
     default:
       // A kind this build has never heard of (a newer server wrote it) opens the
       // app's home, not a made-up path. Which kinds exist is pinned against
@@ -111,7 +114,7 @@ export function notificationCategory(kind: string): NotificationCategory {
   if (kind.startsWith("MEETING_")) return "meeting";
   // A call somebody was added to (CALL_ADDED) is a call, not a calendar entry.
   if (kind.startsWith("CALL_")) return "call";
-  if (kind.startsWith("MEMBERSHIP_")) return "billing";
+  if (kind.startsWith("MEMBERSHIP_") || kind.startsWith("SUBSCRIPTION_")) return "billing";
   if (kind.startsWith("ORG_")) return "organization";
   return "other";
 }
@@ -121,6 +124,7 @@ const ROUTES = [
   /^\/app$/,
   /^\/app\/(channels|chats|meetings)$/,
   /^\/app\/tasks\/allocated$/,
+  /^\/app\/settings\/billing$/,
   new RegExp(`^/app/meetings/${UUID_SOURCE}$`, "i"),
   // Channel and chat threads may carry the message to land on.
   new RegExp(`^/app/(channels|chats)/${UUID_SOURCE}(\\?${NOTIFICATION_MESSAGE_PARAM}=${UUID_SOURCE})?$`, "i"),

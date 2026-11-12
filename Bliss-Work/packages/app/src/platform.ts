@@ -409,6 +409,10 @@ export interface PlatformConfig {
    *  so the authorize URL must leave the app entirely. Absent on web, where a
    *  same-tab redirect works and is what users expect. */
   openExternal?: (url: string) => void;
+  /** Present only in Electron: open an AEIV billing hand-over URL in the system
+   *  browser. Narrower than `openExternal` — main only opens AEIV's origin.
+   *  Absent on web, where a same-tab redirect to AEIV is correct. */
+  openBillingHandover?: (url: string) => void;
   /** Present only in Electron: fetch a signed, non-previewable mail attachment
    *  URL in the MAIN process and open the FILE with the OS's native default
    *  app (shell.openPath), instead of routing a target="_blank" click through

@@ -21,7 +21,7 @@ export interface Endpoints {
 
 /** The hosted BlissWork backend — the SAME origin the production web app
  *  and the packaged desktop app both use. */
-const PROD_ORIGIN = 'https://communication.rnrtechs.com';
+const PROD_ORIGIN = 'https://app.blissworknetwork.com';
 
 export const PROD_ENDPOINTS: Endpoints = {
   authBase: `${PROD_ORIGIN}/api/auth`,
@@ -29,7 +29,7 @@ export const PROD_ENDPOINTS: Endpoints = {
   notificationBase: `${PROD_ORIGIN}/api/notifications`,
   messagingBase: `${PROD_ORIGIN}/api/messaging`,
   telemetryBase: `${PROD_ORIGIN}/api/telemetry`,
-  wsUrl: 'wss://communication.rnrtechs.com/ws',
+  wsUrl: 'wss://app.blissworknetwork.com/ws',
 };
 
 /**

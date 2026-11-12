@@ -25,6 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from .. import service
+from ..billing import entitlement
 from crypto import cryptor
 from ..events.outbox import TOPIC_AUTH, build_event, enqueue_event
 from ..schemas import MemberDTO
@@ -398,7 +399,13 @@ async def _apply_status(
     Shared by an admin changing someone else's status and by a member leaving of
     their own accord: what it means for a `users` row to become `removed` does
     not depend on who asked for it.
+
+    Seat accounting: becoming `active` takes a seat (row-locked, in this same
+    transaction — billing.entitlement.reserve_seat); leaving `active` releases
+    one. Every reactivation path funnels through here.
     """
+    if new_status == "active":
+        await entitlement.reserve_seat(conn, org_id)
     await conn.execute(
         text(
             "UPDATE users SET status = :s, "
@@ -438,6 +445,7 @@ async def _apply_status(
             )
     else:
         await service.revoke_all_user_tokens(conn, user_id)
+        await entitlement.release_seat(conn, org_id)
 
 
 async def set_status_tx(

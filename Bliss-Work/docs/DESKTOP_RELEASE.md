@@ -386,7 +386,7 @@ published **SHA-256 checksum**, then follow the steps for your OS.
 
 #### Verify your download (recommended, all platforms)
 Compare your file's hash against `SHA256SUMS.txt` (served next to the installers,
-e.g. `https://blisswork.rnrtechs.com/downloads/SHA256SUMS.txt`).
+e.g. `https://blissworknetwork.com/downloads/SHA256SUMS.txt`).
 
 - **Windows (PowerShell):** `Get-FileHash .\BlissWork-windows-x64.exe -Algorithm SHA256`
 - **macOS:** `shasum -a 256 BlissWork-mac-arm64.dmg`

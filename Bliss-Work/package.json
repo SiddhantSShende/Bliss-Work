@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Task-Board — enterprise collaboration platform (messaging + tasks + desktop sticky widgets)",
-  "homepage": "https://blisswork.rnrtechs.com",
+  "homepage": "https://blissworknetwork.com",
   "engines": {
     "node": ">=22.13.0"
   },

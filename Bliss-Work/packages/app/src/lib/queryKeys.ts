@@ -187,6 +187,8 @@ export const qk = {
   stickyPinStates: ["stickyPinStates"] as const,
   /** billing-svc: org-scoped balance/ledger, plus the global catalog/pricing
    *  that both the org billing view and the operator pricing page read. */
+  /** The org's AEIV-billed subscription (auth-svc /auth/billing/status). */
+  subscription: ["subscription"] as const,
   billingBalance: ["billing", "balance"] as const,
   billingLedger: ["billing", "ledger"] as const,
   billingPackages: ["billing", "packages"] as const,

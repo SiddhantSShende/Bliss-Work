@@ -162,6 +162,17 @@
 		reverse_proxy nginx:80
 	}
 
+	# AEIV billing webhook (server-to-server). The public URL is the one AEIV is
+	# configured with; it is rewritten to auth-svc's route. HMAC-verified in the app
+	# (raw body), so nothing here may touch or buffer-transform the body.
+	@aeivwebhook path /api/v1/integrations/aeiv/billing/webhook
+	handle @aeivwebhook {
+		rewrite * /v1/integrations/aeiv/billing/webhook
+		reverse_proxy {
+			import upstream auth-svc 8001
+		}
+	}
+
 	# REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
 	handle_path /api/auth/* {
 		reverse_proxy {
@@ -491,7 +502,7 @@ communication.rnrtechs.com {
 # Automatic HTTPS (Let's Encrypt) is handled by the global `email` option above.
 # `try_files {path} /index.html` is the SPA catch-all so client-side React Router
 # routes (/userflow, /architecture, /about) resolve on hard refresh / deep links.
-blisswork.rnrtechs.com {
+blissworknetwork.com {
 	encode zstd gzip
 
 	# Desktop app installers → nginx static file server, exactly as the

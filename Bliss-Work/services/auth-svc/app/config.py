@@ -85,6 +85,28 @@ class Settings(BaseSettings):
     billing_internal_base: str = ""
     billing_internal_token: str = Field(default="", validation_alias="BILLING_INTERNAL_TOKEN")
 
+    # ── AEIV billing (sole commercial billing authority) ──────────────────────
+    # AEIV owns plans, prices, checkout, Razorpay and payment truth. BlissWork
+    # only consumes verified entitlements. Secrets are never logged or sent to
+    # the browser. Format: "kid:secret,kid2:secret2" (>= 32 chars each).
+    #   AEIV_EVENT_SECRETS: keys AEIV signs events with (accept ALL).
+    #   AEIV_API_SECRETS:   keys BlissWork signs hand-over tokens / pull calls
+    #                       with (the FIRST one signs).
+    aeiv_billing_origin: str = "https://aeivinternational.com"
+    aeiv_billing_page_url: str = "https://aeivinternational.com/billing/blisswork"
+    aeiv_api_base: str = "https://aeivinternational.com/billing/api/integrations/blisswork"
+    aeiv_event_secrets: str = ""
+    aeiv_api_secrets: str = ""
+    # Public app URL AEIV validates `return_url` against (BLISSWORK_APP_URL).
+    blisswork_app_url: str = ""
+    # Policy (configuration, not code).
+    billing_trial_days: int = 7
+    billing_trial_member_limit: int = 9
+    billing_renewal_reminder_days: int = 7
+    billing_recovery_hours: int = 48
+    billing_deletion_days: int = 7
+    billing_deletion_warning_hours: int = 24
+
     # ── doc-converter (Office Document Sandbox) ───────────────────────────────
     # OPTIONAL, same "feature unavailable" posture as billing_internal_base:
     # unset disables .xlsx/.xls bulk-invite import (TXT/CSV import is unaffected,

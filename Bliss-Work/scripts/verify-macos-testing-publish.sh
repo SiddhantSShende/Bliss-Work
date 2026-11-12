@@ -11,7 +11,7 @@
 #             source of truth to compare the live bytes against
 #             (default: /home/ubuntu/BlissWork/downloads)
 #   DOMAINS - space-separated list of public domains to check
-#             (default: "blisswork.rnrtechs.com communication.rnrtechs.com")
+#             (default: "blissworknetwork.com app.blissworknetwork.com communication.rnrtechs.com")
 #
 # For each domain x architecture this fetches the live file into a scratch
 # dir, then checks: HTTP success, non-zero/consistent Content-Length, a
@@ -19,7 +19,7 @@
 set -Eeuo pipefail
 
 DEST="${DEST:-/home/ubuntu/BlissWork/downloads}"
-DOMAINS="${DOMAINS:-blisswork.rnrtechs.com communication.rnrtechs.com}"
+DOMAINS="${DOMAINS:-blissworknetwork.com app.blissworknetwork.com communication.rnrtechs.com}"
 
 ARCHS=(arm64 x64)
 declare -A PUBLISHED_NAME=(

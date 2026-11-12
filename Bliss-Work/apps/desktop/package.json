@@ -4,7 +4,7 @@
   "private": true,
   "description": "BlissWork — desktop app with desktop-pinned sticky task notes",
   "author": "BlissWork",
-  "homepage": "https://blisswork.rnrtechs.com",
+  "homepage": "https://blissworknetwork.com",
   "main": "out/main/index.js",
   "engines": {
     "node": ">=22.13.0"
@@ -57,7 +57,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://communication.rnrtechs.com/downloads",
+        "url": "https://app.blissworknetwork.com/downloads",
         "channel": "latest"
       }
     ],

@@ -11,11 +11,35 @@ import {
   Building2,
   Settings,
   MoreHorizontal,
+  Wallet,
 } from "lucide-react";
+import { useLocation } from "react-router-dom";
 import { ProfileMenu } from "../features/ProfileMenu";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
 import { useTrackedNavigate } from "../lib/navPending";
 import { AnchoredPopover } from "../features/AnchoredPopover";
+import { useSession } from "../store/session";
+import { useSubscriptionStatus } from "../lib/useSubscription";
+import { subscriptionIndicator, type IndicatorLevel } from "../lib/subscriptionIndicator";
+
+const BILLING_PATH = "/app/settings/billing";
+
+/** The billing indicator shown directly below Settings (owners/admins only). Null
+ *  until the status has loaded, and for everyone else — members see no billing UI
+ *  at all. Same logic on web and desktop: it is the same component. */
+function useBillingIndicator() {
+  const { t } = useTranslation("subscription");
+  const isAdmin = useSession((s) => s.user?.roles.includes("org_admin") ?? false);
+  const q = useSubscriptionStatus(isAdmin);
+  const onBilling = useLocation().pathname.startsWith(BILLING_PATH);
+  if (!isAdmin || !q.data) return { item: null, onBilling };
+  const level = subscriptionIndicator(q.data);
+  const state = t(`status.${q.data.status}`);
+  return {
+    onBilling,
+    item: { level, label: t(`indicator.${level}`, { state }) },
+  };
+}
 
 // Labels are resolved at render time via t(`nav.${key}`) — see buttons()
 // below — so this stays a plain module-level constant that doesn't need a
@@ -80,13 +104,27 @@ export function Rail({
     onSelect?.();
   };
   const side = !bottom && !drawer;
+  const billing = useBillingIndicator();
+  const billingBtn = billing.item && (
+    <RailBtn
+      key="billing"
+      icon={<Wallet size={side ? SIDE_ICON_SIZE : 20} />}
+      label={billing.item.label}
+      active={billing.onBilling}
+      bottom={bottom}
+      iconOnly={side}
+      dot={billing.item.level}
+      onClick={() => go(BILLING_PATH)}
+    />
+  );
   const buttons = (items: readonly (typeof ITEMS)[number][]) =>
     items.map((it) => (
       <RailBtn
         key={it.key}
         icon={<it.icon size={side ? SIDE_ICON_SIZE : 20} />}
         label={t(`nav.${it.key}`)}
-        active={section === it.key}
+        // Settings stays "active" only off the subscription page, which has its own button.
+        active={section === it.key && !(it.key === "settings" && billing.onBilling)}
         bottom={bottom}
         iconOnly={side}
         badge={badges[it.key] ?? 0}
@@ -100,7 +138,12 @@ export function Rail({
     return (
       <nav className={`glass flex items-center justify-around rounded-2xl px-1 py-1 ${className}`}>
         {buttons(BOTTOM_PRIMARY)}
-        <MoreTab active={moreActive} badge={moreBadge} onSelect={go} />
+        <MoreTab
+          active={moreActive || billing.onBilling}
+          badge={moreBadge}
+          onSelect={go}
+          billing={billing.item ? { ...billing.item, to: BILLING_PATH } : undefined}
+        />
       </nav>
     );
   }
@@ -124,6 +167,7 @@ export function Rail({
         }`}
       >
         {buttons(ITEMS)}
+        {billingBtn}
       </div>
       {!drawer && (
         <div className="flex w-full shrink-0 justify-center pt-5">
@@ -142,10 +186,12 @@ function MoreTab({
   active,
   badge,
   onSelect,
+  billing,
 }: {
   active: boolean;
   badge: number;
   onSelect: (to: string) => void;
+  billing?: { level: IndicatorLevel; label: string; to: string };
 }) {
   const { t } = useTranslation("shell");
   const [open, setOpen] = useState(false);
@@ -161,6 +207,7 @@ function MoreTab({
         active={active}
         bottom
         badge={badge}
+        dot={billing && billing.level !== "ok" ? billing.level : undefined}
         onClick={() => setOpen((v) => !v)}
       />
       {open && (
@@ -186,6 +233,19 @@ function MoreTab({
               {t(`nav.${it.key}`)}
             </button>
           ))}
+          {billing && (
+            <button
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onSelect(billing.to);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-fg transition-colors hover:bg-surface-2"
+            >
+              <Wallet size={17} className="text-muted" />
+              {billing.label}
+            </button>
+          )}
         </AnchoredPopover>
       )}
     </div>
@@ -199,6 +259,7 @@ function RailBtn({
   bottom,
   iconOnly = false,
   badge = 0,
+  dot,
   onClick,
 }: {
   icon: React.ReactNode;
@@ -210,6 +271,9 @@ function RailBtn({
    *  reader or a hover. */
   iconOnly?: boolean;
   badge?: number;
+  /** A status dot (billing): amber = action soon, red = overdue/suspended. "ok" draws nothing.
+   *  Decorative — the state is spoken by `label`, which becomes the tooltip + accessible name. */
+  dot?: IndicatorLevel;
   onClick: () => void;
 }) {
   const { t } = useTranslation("shell");
@@ -236,6 +300,18 @@ function RailBtn({
     >
       <span className="relative">
         {icon}
+        {dot && dot !== "ok" && (
+          <span
+            data-testid="billing-dot"
+            data-level={dot}
+            aria-hidden="true"
+            className={`pointer-events-none absolute -right-1.5 -top-1 flex h-3 w-3 items-center justify-center rounded-full text-[8px] font-bold leading-none text-white shadow-[0_0_0_2px_var(--color-surface)] ${
+              dot === "reminder" ? "bg-amber-500" : "bg-danger"
+            }`}
+          >
+            {dot === "suspended" ? "!" : null}
+          </span>
+        )}
         {badge > 0 && (
           <span
             aria-label={t("railBtn.unreadAriaLabel", { count: badge })}

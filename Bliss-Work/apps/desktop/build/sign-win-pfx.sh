@@ -30,7 +30,7 @@ tmp="$(mktemp --suffix=.exe)"
 echo "▸ signing $IN …"
 osslsigncode sign \
   -pkcs12 "$PFX" -pass "$PASS" \
-  -n "BlissWork" -i "https://blisswork.rnrtechs.com" \
+  -n "BlissWork" -i "https://blissworknetwork.com" \
   -h sha256 -ts "$TS" \
   -in "$IN" -out "$tmp"
 mv -f "$tmp" "$OUT"

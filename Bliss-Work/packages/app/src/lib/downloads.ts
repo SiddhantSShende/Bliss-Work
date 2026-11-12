@@ -1,12 +1,12 @@
 /**
- * "Get the App" download wiring for the WEB app (communication.rnrtechs.com).
+ * "Get the App" download wiring for the WEB app (app.blissworknetwork.com).
  *
  * The desktop installers are produced by the BlissWork desktop build
  * (apps/desktop, electron-builder) with STABLE, version-less names
  * (BlissWork-windows-x64.exe, …) and hosted on our own VPS — NOT GitHub. They
  * are served through our server at `/downloads/<name>` (nginx location, see
  * infra/nginx/default.conf), so a click downloads straight from
- * communication.rnrtechs.com with no redirect to GitHub.
+ * app.blissworknetwork.com with no redirect to GitHub.
  *
  * The names are version-less on purpose: the release overwrites them in place,
  * so this file never changes when the desktop app ships. That is also why

@@ -86,7 +86,7 @@ const MfaSettings = lazyRoute(() => import("./routes/MfaSettings"), "MfaSettings
 const ActiveSessions = lazyRoute(() => import("./routes/ActiveSessions"), "ActiveSessions");
 const Org = lazyRoute(() => import("./routes/Org"), "Org");
 const Analytics = lazyRoute(() => import("./routes/Analytics"), "Analytics");
-const Billing = lazyRoute(() => import("./routes/Billing"), "Billing");
+const Subscription = lazyRoute(() => import("./routes/Subscription"), "Subscription");
 const OperatorPricing = lazyRoute(() => import("./routes/OperatorPricing"), "OperatorPricing");
 // The Mail layout owns the message column; the routes below it are what shows
 // in the reading pane beside it. Both named exports live in one module, so the
@@ -309,7 +309,7 @@ export function App({ config }: { config: PlatformConfig }) {
                     <Route path="settings/activity" element={<MyActivity />} />
                     <Route path="settings/security" element={<MfaSettings />} />
                     <Route path="settings/sessions" element={<ActiveSessions />} />
-                    <Route path="settings/billing" element={<Billing />} />
+                    <Route path="settings/billing" element={<Subscription />} />
                     {/* Platform-operator pricing management — deliberately NOT
                         under settings/* and NOT linked from any nav; see
                         OperatorPricing.tsx for why. */}

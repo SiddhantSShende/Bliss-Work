@@ -114,6 +114,9 @@ func (s *Server) downloadMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.denyIfOrgSuspended(w, r, grant.OrgID) {
+		return
+	}
 	att, err := s.store.GetAttachmentForDownload(r.Context(), grant.OrgID, grant.UserID, id)
 	if err != nil {
 		s.mapErrR(w, r, err)

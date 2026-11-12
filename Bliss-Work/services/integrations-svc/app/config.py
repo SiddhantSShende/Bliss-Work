@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     # distinct per-callee secret rather than one token shared platform-wide.
     internal_token: str = Field(default="", validation_alias="INTEGRATIONS_INTERNAL_TOKEN")
 
-    # Public base URL of the deployment (e.g. https://communication.rnrtechs.com).
+    # Public base URL of the deployment (e.g. https://app.blissworknetwork.com).
     # Used to build OAuth redirect URIs + webhook callback URLs. Empty in dev.
     public_base_url: str = ""
 
