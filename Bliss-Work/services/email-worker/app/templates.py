@@ -1,9 +1,32 @@
 """HTML + plain-text invite email rendering (Jinja2)."""
 from __future__ import annotations
 
+import os
+
 from jinja2 import Environment, select_autoescape
 
 _env = Environment(autoescape=select_autoescape(["html"]))
+
+# Shown in the footer of every BRANDED product email (not render_user_mail,
+# which is deliberately unbranded, and not render_support_request_email,
+# which goes to the support inbox rather than a customer). Read directly from
+# the environment rather than threaded through Settings to avoid a config.py
+# import cycle; see config.py's own SUPPORT_CONTACT_EMAIL for the same default.
+SUPPORT_CONTACT_EMAIL = os.environ.get("SUPPORT_CONTACT_EMAIL", "support@blissworknetwork.com")
+
+_FOOTER_HTML = """\
+          <tr><td style="padding:16px 40px 28px 40px;border-top:1px solid #eee;">
+            <p style="margin:0;font-size:12px;line-height:1.6;color:#9aa0a6;">
+              BlissWork &middot; Questions? Contact
+              <a href="mailto:{{ support_email }}" style="color:#9aa0a6;">{{ support_email }}</a>
+            </p>
+          </td></tr>
+"""
+
+_FOOTER_TEXT = """
+--
+BlissWork · Questions? Contact {{ support_email }}
+"""
 
 # select_autoescape(["html"]) decides by FILE EXTENSION — meaningless for a
 # template compiled with from_string(), which has no filename (name=None).
@@ -66,6 +89,9 @@ _HTML_TEMPLATE = _env.from_string(
                 </p>
               </td>
             </tr>
+"""
+    + _FOOTER_HTML
+    + """\
           </table>
         </td>
       </tr>
@@ -86,6 +112,7 @@ Accept your invitation:
 
 This invitation expires on {{ expires_at }}.
 """
+    + _FOOTER_TEXT
 )
 
 
@@ -102,6 +129,7 @@ def render_invite_email(
         "invited_by": invited_by,
         "invite_url": invite_url,
         "expires_at": expires_at,
+        "support_email": SUPPORT_CONTACT_EMAIL,
     }
     return _TEXT_TEMPLATE.render(**ctx), _HTML_TEMPLATE.render(**ctx)
 
@@ -149,6 +177,9 @@ _NEW_MSG_HTML = _env.from_string(
               You can change notification settings in BlissWork → Profile.
             </p>
           </td></tr>
+"""
+    + _FOOTER_HTML
+    + """\
         </table>
       </td></tr>
     </table>
@@ -167,6 +198,7 @@ Reply: {{ link }}
 
 You're getting this because you weren't online when the message arrived.
 """
+    + _FOOTER_TEXT
 )
 
 _NEW_TASK_HTML = _env.from_string(
@@ -213,6 +245,9 @@ _NEW_TASK_HTML = _env.from_string(
               {{ footer_note }}
             </p>
           </td></tr>
+"""
+    + _FOOTER_HTML
+    + """\
         </table>
       </td></tr>
     </table>
@@ -236,6 +271,7 @@ Open in BlissWork: {{ link }}
 
 {{ footer_note }}
 """
+    + _FOOTER_TEXT
 )
 
 
@@ -254,6 +290,7 @@ def render_new_message_email(
         "sender_username": sender_username,
         "body_preview": body_preview,
         "link": link,
+        "support_email": SUPPORT_CONTACT_EMAIL,
     }
     return _NEW_MSG_TEXT.render(**ctx), _NEW_MSG_HTML.render(**ctx)
 
@@ -289,6 +326,7 @@ def render_new_task_email(
         "link": link,
         "footer_note": footer_note,
         "assigned_at": assigned_at,
+        "support_email": SUPPORT_CONTACT_EMAIL,
     }
     return _NEW_TASK_TEXT.render(**ctx), _NEW_TASK_HTML.render(**ctx)
 
@@ -412,6 +450,9 @@ def _action_email(
             </p>
             <p style="margin:0;font-size:13px;line-height:1.6;color:#999;">{{ note }}</p>
           </td></tr>
+"""
+        + _FOOTER_HTML
+        + """\
         </table>
       </td></tr>
     </table>
@@ -430,8 +471,12 @@ def _action_email(
 
 {{ note }}
 """
+        + _FOOTER_TEXT
     )
-    ctx = {"title": title, "lead": lead, "button": button, "url": url, "note": note}
+    ctx = {
+        "title": title, "lead": lead, "button": button, "url": url, "note": note,
+        "support_email": SUPPORT_CONTACT_EMAIL,
+    }
     return text.render(**ctx), html.render(**ctx)
 
 

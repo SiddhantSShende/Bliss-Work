@@ -82,21 +82,7 @@ export function Settings() {
         onBack={goBack}
       />
       <div className="min-h-0 flex-1 overflow-auto p-6">
-        <div className="mx-auto max-w-xl space-y-4">
-          <SettingRow
-            icon={<Mail size={18} />}
-            title={t("settings:contact.title")}
-            action={null}
-            description={
-              <a
-                href={CONTACT_EMAIL}
-                className="break-all text-accent hover:underline"
-              >
-                siddhant.shende@consultrnr.com
-              </a>
-            }
-          />
-
+        <div className="mx-auto grid max-w-4xl grid-cols-1 gap-4 lg:grid-cols-2">
           <SettingsSupport api={api} billingConfigured={Boolean(config.billingBase)} />
 
           <SettingRow
@@ -141,19 +127,6 @@ export function Settings() {
             }
           />
 
-          {isOrgAdmin && (
-            <SettingRow
-              icon={<CreditCard size={18} />}
-              title={t("billing:org.header.title")}
-              description={t("billing:org.header.subtitle")}
-              action={
-                <Link to="/app/settings/billing">
-                  <Button variant="subtle" size="sm">{t("common:buttons.view")}</Button>
-                </Link>
-              }
-            />
-          )}
-
           <SettingRow
             icon={desktopNotifs ? <Bell size={18} /> : <BellOff size={18} />}
             title={t("settings:desktopNotifications.title")}
@@ -168,6 +141,19 @@ export function Settings() {
               </Button>
             }
           />
+
+          {isOrgAdmin && (
+            <SettingRow
+              icon={<CreditCard size={18} />}
+              title={t("billing:org.header.title")}
+              description={t("billing:org.header.subtitle")}
+              action={
+                <Link to="/app/settings/billing">
+                  <Button variant="subtle" size="sm">{t("common:buttons.view")}</Button>
+                </Link>
+              }
+            />
+          )}
 
           {config.screenshotProtection && (
             <SettingRow
@@ -187,6 +173,20 @@ export function Settings() {
               }
             />
           )}
+
+          <SettingRow
+            icon={<Mail size={18} />}
+            title={t("settings:contact.title")}
+            action={null}
+            description={
+              <a
+                href={CONTACT_EMAIL}
+                className="break-all text-accent hover:underline"
+              >
+                siddhant.shende@consultrnr.com
+              </a>
+            }
+          />
 
           <AboutRow />
         </div>
@@ -291,8 +291,8 @@ function SettingRow({
   action: React.ReactNode;
 }) {
   return (
-    <div className="glass flex items-center gap-4 rounded-2xl p-4">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
+    <div className="glass flex h-full items-center gap-4 rounded-2xl p-4">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
         {icon}
       </div>
       <div className="min-w-0 flex-1">

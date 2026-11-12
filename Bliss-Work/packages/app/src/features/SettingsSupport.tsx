@@ -47,11 +47,11 @@ type DonationCheckoutError = { key: string; detail?: string };
 
 export function SettingsSupport({ api, billingConfigured }: SettingsSupportProps) {
   return (
-    <div className="space-y-4">
+    <>
       <DonationOption api={api} billingConfigured={billingConfigured} />
       <OnPremOption api={api} />
       <CustomizationOption api={api} />
-    </div>
+    </>
   );
 }
 
@@ -520,13 +520,13 @@ function SupportPanel({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <section className="glass overflow-hidden rounded-2xl">
+    <section className="glass h-full overflow-hidden rounded-2xl">
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
+        className="flex h-full w-full items-center gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">{icon}</span>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">{icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-fg">{title}</span>
           <span className="mt-0.5 block text-xs text-muted">{description}</span>

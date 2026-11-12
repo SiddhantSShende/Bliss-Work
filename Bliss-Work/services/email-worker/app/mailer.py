@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, make_msgid
 
 import aiosmtplib
 
@@ -132,6 +132,10 @@ class Mailer:
         # STARTTLS for 587; implicit TLS for 465; plaintext for Mailpit (1025).
         self._start_tls = starttls or port == 587
         self._use_tls = port == 465
+        # Message-ID's right half must be a domain we actually send from, not
+        # the recipient's — using theirs would claim an ID namespace we don't
+        # own. Falls back to the sender address itself if it has no "@".
+        self._msgid_domain = sender.rsplit("@", 1)[-1] if "@" in sender else sender
 
     async def send(
         self,
@@ -146,6 +150,7 @@ class Mailer:
         display_to: list[str] | None = None,
         display_cc: list[str] | None = None,
         attachments: list[tuple[str, str, bytes]] | None = None,
+        list_unsubscribe: str = "",
     ) -> None:
         """Deliver one copy of a message to ONE envelope recipient (``to``).
 
@@ -189,6 +194,15 @@ class Mailer:
             — including their own. ``recipients=[to]`` below is what keeps the
             envelope and the header separate; without it aiosmtplib would derive
             the envelope from the headers and deliver to everyone named there.
+
+        ``list_unsubscribe``
+            An https URL to a one-click unsubscribe/preferences page. Leave
+            unset for mail the recipient cannot opt out of (OTP, password
+            reset, verification, security alerts) — those must never carry
+            this header. When set, both List-Unsubscribe and the RFC 8058
+            List-Unsubscribe-Post are emitted so Gmail/Yahoo render their
+            built-in one-click unsubscribe control instead of treating the
+            mail as unmanaged bulk.
         """
         # An address we cannot send from is not worth claiming: it would be
         # rejected or land as a forgery, and the fallback still delivers.
@@ -212,6 +226,11 @@ class Mailer:
         if reply_to and reply_to != author:
             message["Reply-To"] = safe_header(reply_to)
         message["Subject"] = safe_header(subject)
+        message["Message-ID"] = make_msgid(domain=self._msgid_domain)
+        if list_unsubscribe:
+            url = safe_header(list_unsubscribe)
+            message["List-Unsubscribe"] = f"<{url}>"
+            message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         message.set_content(text_body)
         message.add_alternative(html_body, subtype="html")
         for filename, mime, data in attachments or []:

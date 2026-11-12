@@ -1360,6 +1360,8 @@ class RelayConsumer:
         # leave the offset uncommitted so Kafka redelivers.
         await self._mailer.send(
             to=to_addr, subject=subject, text_body=text, html_body=html, reply_to=reply_to,
+            from_name="BlissWork",
+            list_unsubscribe=f"{self._settings.web_origin.rstrip('/')}/app/settings/notifications",
         )
         _log.info(
             "relay_email_sent",

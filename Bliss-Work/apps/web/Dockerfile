@@ -96,7 +96,7 @@ COPY apps/web/ apps/web/
 #    Today these reach the build through `env_file: .env.prod` on the
 #    web-builder service. Here they are build args, so the build VM needs no
 #    copy of the production secrets file — only the domain.
-ARG WEB_DOMAIN=communication.rnrtechs.com
+ARG WEB_DOMAIN=app.blissworknetwork.com
 
 # Derived from WEB_DOMAIN, which is the only value that changes in practice.
 # Override any of them individually if the API is ever split onto another host.

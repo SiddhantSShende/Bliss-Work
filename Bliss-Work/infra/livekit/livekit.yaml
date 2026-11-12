@@ -95,7 +95,7 @@ webhook:
     # NOT /livekit/webhook — the edge proxies /livekit/* to THIS server, so that
     # URL would post the callback back to the SFU. messaging-svc is reached
     # under the /api/messaging prefix, which Caddy strips (infra/caddy/Caddyfile).
-    - https://communication.rnrtechs.com/api/messaging/livekit/webhook
+    - https://app.blissworknetwork.com/api/messaging/livekit/webhook
 
 # Keys are supplied via the LIVEKIT_KEYS environment variable rather than this
 # file, so the secret never lands on disk in the image or the repo.

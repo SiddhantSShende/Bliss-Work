@@ -210,8 +210,12 @@ pipeline {
 
         // The website's API URLs get baked into the JavaScript at build time.
         // So changing this gives you a DIFFERENT web image, not the same image
-        // pointed somewhere else.
-        WEB_DOMAIN      = 'communication.rnrtechs.com'
+        // pointed somewhere else. Canonical domain as of the email-deliverability
+        // remediation's domain cutover (docs/OPERATIONS.md section 9) — the OLD
+        // communication.rnrtechs.com host stays live at the Caddy edge (same PROD_HOST)
+        // purely for already-shipped desktop/mobile clients and old links; it no
+        // longer gets its own web build.
+        WEB_DOMAIN      = 'app.blissworknetwork.com'
 
         // ---- Docker ----
         BUILDX_BUILDER  = 'blisswork'

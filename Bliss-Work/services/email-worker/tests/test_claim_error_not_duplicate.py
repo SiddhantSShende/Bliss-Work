@@ -29,6 +29,7 @@ def _settings() -> types.SimpleNamespace:
         smtp_username="", smtp_password="", smtp_starttls=False,
         redis_url="redis://localhost:6379/0", relay_max_concurrency=4,
         poison_max_failures=3, dlq_topic="email-worker-dlq",
+        support_contact_email="support@test.local",
     )
 
 

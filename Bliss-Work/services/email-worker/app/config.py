@@ -120,6 +120,13 @@ class Settings(BaseSettings):
         default="http://localhost:5173",
         validation_alias=AliasChoices("WEB_ORIGIN", "web_origin"),
     )
+    # Shown in the footer of every product-sent email so a recipient has a real
+    # contact, not just a no-reply address. Independent of SMTP_FROM (which
+    # stays whatever this deployment is authenticated to send as).
+    support_contact_email: str = Field(
+        default="support@blissworknetwork.com",
+        validation_alias=AliasChoices("SUPPORT_CONTACT_EMAIL", "support_contact_email"),
+    )
 
     # How many messages from one getmany() batch RelayConsumer processes at
     # once. Bounded, not unbounded: without a cap, one message with a slow

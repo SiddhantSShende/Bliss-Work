@@ -373,6 +373,8 @@ class EmailWorker:
             subject=subject,
             text_body=text_body,
             html_body=html_body,
+            from_name="BlissWork",
+            reply_to=self._settings.support_contact_email,
         )
 
         # Durable dedup-row write happens only after a successful send.
@@ -421,6 +423,8 @@ class EmailWorker:
             subject="Reset your BlissWork password",
             text_body=text_body,
             html_body=html_body,
+            from_name="BlissWork",
+            reply_to=self._settings.support_contact_email,
         )
         await self._mark_sent(str(event_id), user_id)
         self._log.info(
@@ -464,6 +468,8 @@ class EmailWorker:
             subject="Verify your BlissWork email",
             text_body=text_body,
             html_body=html_body,
+            from_name="BlissWork",
+            reply_to=self._settings.support_contact_email,
         )
         await self._mark_sent(str(event_id), user_id)
         self._log.info(
@@ -500,6 +506,7 @@ class EmailWorker:
             text_body=text_body,
             html_body=html_body,
             reply_to=reply_to,
+            from_name="BlissWork",
         )
         await self._mark_sent(str(event_id), user_id)
         self._log.info("support_request_email_sent", event_id=event_id)
@@ -532,7 +539,11 @@ class EmailWorker:
             ORG_DELETE_CANCELLED: "Your BlissWork organization will not be deleted",
             ORG_DELETE_EXPIRING: "Your BlissWork organization will be deleted soon",
         }[event_type]
-        await self._mailer.send(to=email, subject=subject, text_body=text_body, html_body=html_body)
+        await self._mailer.send(
+            to=email, subject=subject, text_body=text_body, html_body=html_body,
+            from_name="BlissWork",
+            reply_to=self._settings.support_contact_email,
+        )
         await self._mark_sent(str(event_id), owner_id)
         self._log.info(
             "org_notice_email_sent", event_id=event_id, type=event_type, recipient_ref=recipient_ref(str(email))

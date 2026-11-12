@@ -27,6 +27,7 @@ def _settings():
         smtp_starttls=False, redis_url="redis://localhost:6379/0", poison_max_failures=3,
         auth_internal_base="http://auth-svc:8001", auth_internal_token="t", dlq_topic="email-worker-dlq",
         web_origin="https://app.example.test",
+        support_contact_email="support@test.local",
     )
 
 

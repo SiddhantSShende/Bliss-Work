@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { Building2, Check, Users, UserPlus, Loader2 } from "lucide-react";
+import { Building2, Check, UserPlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button, PageHeader } from "@taskboard/ui";
@@ -131,9 +131,6 @@ export function Org() {
               {t("org:orgPage.manageHeading", { name: user?.orgName || t("org:orgPage.manageFallbackName") })}
             </h2>
             <div className="flex flex-wrap gap-2">
-              <Button variant="subtle" size="sm" onClick={() => nav("/app/members")}>
-                <Users size={15} /> {t("org:orgPage.membersButton")}
-              </Button>
               <Button variant="subtle" size="sm" onClick={() => nav("/app/invite")}>
                 <UserPlus size={15} /> {t("org:orgPage.invitePeopleButton")}
               </Button>
