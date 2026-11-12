@@ -132,7 +132,7 @@ manual review usually takes 24–72 hours. Common rejection reasons to check
 before submitting:
 - App crashes on first launch on a clean Windows VM.
 - Missing/broken privacy policy URL (BlissWork has one at
-  `https://blisswork.rnrtechs.com/privacy`; verify it remains available and
+  `https://blissworknetwork.com/privacy`; verify it remains available and
   that the Store listing links to this exact page).
 - Windows desktop activity disclosure: while signed in, the app records the
   foreground executable name and active/OS-idle spans. The privacy policy now
@@ -215,6 +215,6 @@ running on Windows.
 > Always-on-top sticky task notes for teams
 
 **Full description** — adapt from `apps/desktop/package.json` → `description`
-and the website copy at https://blisswork.rnrtechs.com; keep it free of
+and the website copy at https://blissworknetwork.com; keep it free of
 unverifiable claims Microsoft's certification might flag (e.g. avoid
 superlatives like "the best").

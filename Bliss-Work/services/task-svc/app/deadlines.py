@@ -42,6 +42,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import events
+from .auth import _authz_guard
 from .db import session, set_bypass_rls
 from .logging_setup import log
 
@@ -216,6 +217,8 @@ async def sweep_due_deadlines(limit: int = SWEEP_BATCH) -> int:
     already completed, left or ignored it): that is what retires it from the
     sweeper's index, so the work stays proportional to tasks still waiting.
     """
+    # A suspended organization's deadlines do not fire (no "missed" notices) until it renews.
+    suspended = await _authz_guard.suspended_orgs()
     async with session() as db:
         # Cross-org background worker, like the schedule worker and outbox poller.
         await set_bypass_rls(db)
@@ -224,9 +227,10 @@ async def sweep_due_deadlines(limit: int = SWEEP_BATCH) -> int:
                 text(
                     "SELECT id FROM tasks "
                     "WHERE deadline_at IS NOT NULL AND deadline_swept_at IS NULL AND deadline_at <= now() "
+                    "AND org_id <> ALL(CAST(:suspended AS uuid[])) "
                     "ORDER BY deadline_at, id LIMIT :n FOR UPDATE SKIP LOCKED"
                 ),
-                {"n": limit},
+                {"n": limit, "suspended": suspended},
             )
         ).all()
         if not due:

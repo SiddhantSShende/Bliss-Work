@@ -1413,6 +1413,7 @@ export const NOTIFICATION_KINDS = [
   "ORG_DELETE_REQUESTED",
   "ORG_DELETE_CANCELLED",
   "ORG_DELETE_EXPIRING",
+  "SUBSCRIPTION_NOTICE",
 ] as const;
 export type KnownNotificationKind = (typeof NOTIFICATION_KINDS)[number];
 

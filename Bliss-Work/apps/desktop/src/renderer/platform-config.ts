@@ -59,6 +59,8 @@ export function buildPlatformConfig(bridge: Bridge, endpoints: Endpoints, queues
       ? undefined
       : { side: bridge.windowControlsSide, setTheme: (theme) => bridge.setTitleBarTheme(theme) },
     openExternal: (url) => bridge.openExternal(url),
+    // Billing hand-over to AEIV: system browser, AEIV origin only (checked again in main).
+    openBillingHandover: (url) => bridge.openBillingHandover(url),
     // Non-previewable mail attachment: fetch it in main and hand the FILE to
     // the OS's native default app, instead of routing a target="_blank" click
     // through the system browser. See main/attachment-open.ts.

@@ -165,6 +165,7 @@
 		reverse_proxy nginx:80
 	}
 
+<<<<<<< HEAD
 	# Release identity: GET /api/system/version → the version.json baked into the
 	# web image (apps/web/Dockerfile), served by nginx. Public by design and
 	# carries only application, release id and commit — nothing about hosts,
@@ -172,6 +173,17 @@
 	handle /api/system/version {
 		rewrite * /version.json
 		reverse_proxy nginx:80
+=======
+	# AEIV billing webhook (server-to-server). The public URL is the one AEIV is
+	# configured with; it is rewritten to auth-svc's route. HMAC-verified in the app
+	# (raw body), so nothing here may touch or buffer-transform the body.
+	@aeivwebhook path /api/v1/integrations/aeiv/billing/webhook
+	handle @aeivwebhook {
+		rewrite * /v1/integrations/aeiv/billing/webhook
+		reverse_proxy {
+			import upstream auth-svc 8001
+		}
+>>>>>>> aa86e90f (aeiv billing service)
 	}
 
 	# REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
@@ -312,7 +324,7 @@
 # Automatic HTTPS (Let's Encrypt) is handled by the global `email` option above.
 # `try_files {path} /index.html` is the SPA catch-all so client-side React Router
 # routes (/userflow, /architecture, /about) resolve on hard refresh / deep links.
-blisswork.rnrtechs.com {
+blissworknetwork.com {
 	encode zstd gzip
 
 	# Desktop app installers → nginx static file server, exactly as the

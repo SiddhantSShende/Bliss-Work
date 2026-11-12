@@ -42,7 +42,7 @@ from ..db import engine
 from ..events.outbox import SECRET_EVENT_TYPES
 from ..logging_config import log
 
-_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail")
+_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail", "recipientEmail")
 
 
 async def run(*, dry_run: bool = False) -> int:
@@ -53,7 +53,7 @@ async def run(*, dry_run: bool = False) -> int:
     eligible_where = """
         payload ->> 'type' = ANY(:types)
         AND (payload ->> 'expiresAt')::timestamptz < now()
-        AND payload ?| array['resetUrl', 'verifyUrl', 'inviteUrl', 'ownerEmail']
+        AND payload ?| array['resetUrl', 'verifyUrl', 'inviteUrl', 'ownerEmail', 'recipientEmail']
     """
     if dry_run:
         async with engine.connect() as conn:
@@ -71,7 +71,7 @@ async def run(*, dry_run: bool = False) -> int:
             text(
                 f"""
                 UPDATE outbox
-                SET payload = payload - 'resetUrl' - 'verifyUrl' - 'inviteUrl' - 'ownerEmail'
+                SET payload = payload - 'resetUrl' - 'verifyUrl' - 'inviteUrl' - 'ownerEmail' - 'recipientEmail'
                 WHERE {eligible_where}
                 """  # noqa: S608 — fixed table, no user input
             ),

@@ -178,3 +178,73 @@ func TestRenewalWithAStaleTokenClosesTheSocket(t *testing.T) {
 		t.Fatal("socket survived a renewal carrying a stale token")
 	}
 }
+
+// ── organization suspension (AEIV billing) ──────────────────────────────────
+func (e *authzEnv) suspendOrg(t *testing.T, org string) {
+	t.Helper()
+	e.rdb.Set(context.Background(), authzver.OrgKeyPrefix+org, "1", time.Minute)
+	t.Cleanup(func() { e.rdb.Del(context.Background(), authzver.OrgKeyPrefix+org) })
+}
+
+func TestSuspendedOrgHandshakeIsForbiddenForEveryRoleButOtherOrgsAreFine(t *testing.T) {
+	e := newAuthzEnv(t)
+	e.suspendOrg(t, "o-susp")
+	for _, role := range []string{"member", "org_admin"} {
+		if got := e.handshakeStatus(e.mintAV(t, "u-"+role, "o-susp", "s", 1, role)); got != http.StatusForbidden {
+			t.Fatalf("%s of a suspended org = %d, want 403", role, got)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := e.dial(t, ctx, e.mintAV(t, "u-ok", "o-fine", "s", 1, "member"))
+	_ = c.Close(websocket.StatusNormalClosure, "")
+}
+
+func TestSuspensionAnnouncementClosesEveryOrgSocketAtOnceAndSparesOthers(t *testing.T) {
+	e := newAuthzEnv(t)
+	rootCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go e.auth.verifier.Guard().WatchOrgs(rootCtx, func(org string, suspended bool) {
+		if suspended {
+			e.hub.CloseOrg(org)
+		}
+	})
+	ctx, c2 := context.WithTimeout(context.Background(), 10*time.Second)
+	defer c2()
+	a1 := e.dial(t, ctx, e.mintAV(t, "u-a1", "o-A", "s1", 1, "member"))
+	a2 := e.dial(t, ctx, e.mintAV(t, "u-a2", "o-A", "s2", 1, "org_admin"))
+	b := e.dial(t, ctx, e.mintAV(t, "u-b", "o-B", "s3", 1, "member"))
+	time.Sleep(200 * time.Millisecond) // let the watcher subscribe
+
+	e.suspendOrg(t, "o-A") // key first, announcement second (as the publisher does)
+	e.rdb.Publish(context.Background(), authzver.OrgChannel, "o-A:1")
+
+	if !closedWithin(a1, 3*time.Second) || !closedWithin(a2, 3*time.Second) {
+		t.Fatal("a socket of the suspended organization stayed open")
+	}
+	if closedWithin(b, 500*time.Millisecond) {
+		t.Fatal("another organization's socket was closed")
+	}
+	if got := e.handshakeStatus(e.mintAV(t, "u-a1", "o-A", "s1", 1, "member")); got != http.StatusForbidden {
+		t.Fatalf("reconnect while suspended = %d, want 403", got)
+	}
+	// restored: the same kind of token connects again
+	e.rdb.Del(context.Background(), authzver.OrgKeyPrefix+"o-A")
+	again := e.dial(t, ctx, e.mintAV(t, "u-a1", "o-A", "s1", 1, "member"))
+	_ = again.Close(websocket.StatusNormalClosure, "")
+	_ = b.Close(websocket.StatusNormalClosure, "")
+}
+
+func TestPingTickClosesASuspendedOrgsSocketEvenIfTheAnnouncementWasMissed(t *testing.T) {
+	old := pingInterval
+	pingInterval = 100 * time.Millisecond
+	t.Cleanup(func() { pingInterval = old })
+	e := newAuthzEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := e.dial(t, ctx, e.mintAV(t, "u-tick2", "o-T", "s", 1, "member"))
+	e.suspendOrg(t, "o-T") // no announcement at all
+	if !closedWithin(c, 3*time.Second) {
+		t.Fatal("ping tick did not close the suspended organization's socket")
+	}
+}

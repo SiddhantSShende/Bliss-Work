@@ -13,7 +13,7 @@
 #     to the file in $DEST
 set -Eeuo pipefail
 
-BASE_URL="${BASE_URL:-https://communication.rnrtechs.com/downloads}"
+BASE_URL="${BASE_URL:-https://app.blissworknetwork.com/downloads}"
 DEST="${DEST:-/home/ubuntu/BlissWork/downloads}"
 EXE="BlissWork-windows-x64.exe"
 

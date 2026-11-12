@@ -220,6 +220,7 @@
 		@internal path */internal/*
 		respond @internal 404
 
+<<<<<<< HEAD
 		# Release identity: GET /api/system/version → the version.json baked into the
 		# web image (apps/web/Dockerfile), served by nginx. Public by design and
 		# carries only application, release id and commit — nothing about hosts,
@@ -227,6 +228,17 @@
 		handle /api/system/version {
 			rewrite * /version.json
 			reverse_proxy nginx:80
+=======
+		# AEIV billing webhook (server-to-server). The public URL is the one AEIV is
+		# configured with; it is rewritten to auth-svc's route. HMAC-verified in the app
+		# (raw body), so nothing here may touch or buffer-transform the body.
+		@aeivwebhook path /api/v1/integrations/aeiv/billing/webhook
+		handle @aeivwebhook {
+			rewrite * /v1/integrations/aeiv/billing/webhook
+			reverse_proxy {
+				import upstream auth-svc 8001
+			}
+>>>>>>> aa86e90f (aeiv billing service)
 		}
 
 		# 5) REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
@@ -371,7 +383,7 @@
 # ── BlissWork marketing site (static React/Vite SPA) ────────────────────────────
 # Static SPA with no backend / injection surface, so no WAF here (avoids CRS
 # false-positives on a pure file server). Mirrors the Caddyfile site exactly.
-blisswork.rnrtechs.com {
+blissworknetwork.com {
 	encode zstd gzip
 
 	# Desktop app installers → nginx static file server (/srv/downloads). They no

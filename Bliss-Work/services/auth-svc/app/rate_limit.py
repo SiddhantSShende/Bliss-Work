@@ -100,6 +100,8 @@ _SENSITIVE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     ("POST", "/auth/org/delete"): (5, 60),
     ("POST", "/auth/org/delete/cancel"): (10, 60),
     ("POST", "/auth/orgs"): (5, 60),
+    ("POST", "/auth/billing/handover"): (10, 60),
+    ("POST", "/auth/billing/refresh"): (6, 60),
     ("POST", "/auth/refresh"): (30, 60),
     # Email-secret flows: tight per-IP budgets so an attacker can't spray reset
     # links / grind reset tokens / spam verification resends. Per-account abuse

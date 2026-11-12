@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from .. import service
+from ..billing import entitlement
 from ..config import settings
 from crypto import cryptor
 from ..dates import iso_z
@@ -88,6 +89,12 @@ async def create_invite_tx(
             ),
             {"org": principal.org_id, "email": str(body.email)},
         )
+        # A pending invite reserves a seat. Checked AFTER the supersede above
+        # (a re-invite replaces its predecessor rather than adding to it) and
+        # under the org's subscription row lock, so concurrent invitations can
+        # never exceed the member limit. A refusal rolls the whole transaction
+        # back, restoring the superseded invite.
+        await entitlement.reserve_seat(conn, principal.org_id)
         try:
             # SAVEPOINT: a failed INSERT poisons the whole transaction in
             # Postgres until rolled back — nesting lets us roll back just
@@ -168,55 +175,6 @@ async def create_invite_tx(
     return invite_id
 
 
-async def precheck_commitment_for_invite(
-    engine: AsyncEngine, token: str
-) -> tuple[str, str, str] | None:
-    """Best-effort, non-authoritative lookup of (org_id, role, user_id_hint)
-    for a billing-svc commitment check BEFORE `accept_invite_tx` opens its own
-    transaction — see routes/invites.py's accept_invite. Returns None when the
-    invite doesn't resolve locally (wrong token, expired, already accepted, or
-    it belongs to another site's data — all of which accept_invite_tx will
-    re-check authoritatively and report correctly on its own; skipping the
-    billing call here just avoids a wasted one).
-
-    `user_id_hint` reuses a previously-removed user's id when this email was a
-    member before (so the SAME id used for the billing reservation is the id
-    accept_invite_tx actually writes), or a freshly minted one otherwise.
-    Plain reads only — no locks, no writes — so nothing here needs to survive
-    into the real transaction.
-    """
-    token_hash = service.sha256_bytes(token)
-    async with engine.connect() as conn:
-        await service.set_bypass_rls(conn)
-        row = (
-            await conn.execute(
-                text(
-                    """
-                    SELECT i.org_id, i.email, r.name AS role_name
-                    FROM invites i
-                    JOIN roles r ON r.id = i.role_id
-                    WHERE i.token_hash = :hash AND i.status = 'pending' AND i.expires_at > now()
-                    """
-                ),
-                {"hash": token_hash},
-            )
-        ).first()
-        if row is None:
-            return None
-        org_id = str(row.org_id)
-        email_bidx = cryptor().blind_index(str(row.email))
-        existing = (
-            await conn.execute(
-                text(
-                    "SELECT id FROM users WHERE org_id = :org AND email_bidx = :bidx AND status = 'removed'"
-                ),
-                {"org": org_id, "bidx": email_bidx},
-            )
-        ).first()
-    user_id = str(existing.id) if existing is not None else service.new_uuid()
-    return org_id, str(row.role_name), user_id
-
-
 async def accept_invite_tx(
     conn: AsyncConnection,
     body: AcceptInviteRequest,
@@ -295,6 +253,10 @@ async def accept_invite_tx(
     # Bind RLS to the invite's org and drop the bypass before any write/crypto.
     await conn.execute(text("SELECT set_config('app.bypass_rls', 'off', true)"))
     await service.set_org_guc(conn, org_id)
+    # Re-validate the seat at acceptance (never trust the invite-time check):
+    # the org may have been suspended, or its seat count lowered, since. This
+    # invite is itself a reservation, so exclude it from the count.
+    await entitlement.reserve_seat(conn, org_id, exclude_invite_id=str(invite.id))
     # An administrator invitation is only honoured while the person who issued it
     # is STILL the org's Owner (F-11: only the Owner creates administrators). An
     # invite minted before that rule existed, or by someone who has since been
@@ -395,9 +357,7 @@ async def accept_invite_tx(
                 ) from exc
             raise
     else:
-        # Reuse the pre-generated id from precheck_commitment_for_invite when
-        # given, so the billing-svc reservation made against it (before this
-        # transaction opened) lines up with the row actually created here.
+        # A previously-removed member keeps their user id; otherwise mint one.
         user_id = user_id_hint or service.new_uuid()
         try:
             async with conn.begin_nested():

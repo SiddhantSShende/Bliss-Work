@@ -729,6 +729,11 @@ async def build_session(
             status.HTTP_403_FORBIDDEN,
             "organization is pending deletion",
         )
+    if await org_subscription_blocks(conn, user_id):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "organization subscription is suspended; ask an owner or administrator to renew",
+        )
     # Minted before the token so it can ride in the access token's `sid` claim
     # (mint_access_token) — ws-gateway needs it there to associate a live
     # WebSocket with the session that opened it. See that function's docstring.
@@ -893,6 +898,18 @@ async def rotate_refresh_token(
         raise RefreshError(
             "deactivated",
             "organization is pending deletion",
+            user_id=user_id,
+            family_id=family_id,
+        )
+
+    if await org_subscription_blocks(conn, user_id):
+        await conn.execute(
+            text("UPDATE refresh_tokens SET revoked = true WHERE family_id = :fam"),
+            {"fam": family_id},
+        )
+        raise RefreshError(
+            "deactivated",
+            "organization subscription is suspended",
             user_id=user_id,
             family_id=family_id,
         )
@@ -1396,6 +1413,37 @@ async def resolve_or_create_identity(
         )
 
     return str(existing_ident.id), existing_ident.password_hash, False, bool(existing_ident.email_verified)
+
+
+async def org_subscription_blocks(conn: AsyncConnection, user_id: str) -> bool:
+    """True when the user's organization has no access (subscription SUSPENDED /
+    DELETION_PENDING / DELETED) AND the user is not an owner/administrator.
+
+    Owners and administrators must still be able to sign in: the subscription page
+    is how a suspended organization is brought back. Everyone else is refused a
+    new session (their existing access tokens are refused by the shared guard, see
+    services/shared/authz_version). Same RLS context as org_pending_deletion.
+    A missing subscription row means "no billing state yet" and does not block.
+    """
+    from .billing import entitlement  # late: keeps service.py importable without the billing package
+
+    row = (
+        await conn.execute(
+            text(
+                """
+                SELECT s.*, EXISTS (
+                         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                         WHERE ur.user_id = u.id AND r.name = 'org_admin') AS is_admin
+                FROM users u JOIN organization_subscriptions s ON s.org_id = u.org_id
+                WHERE u.id = :uid
+                """
+            ),
+            {"uid": user_id},
+        )
+    ).mappings().first()
+    if row is None or row["is_admin"]:
+        return False
+    return not entitlement._resolution(row, datetime.now(timezone.utc)).access
 
 
 async def org_pending_deletion(conn: AsyncConnection, user_id: str) -> bool:

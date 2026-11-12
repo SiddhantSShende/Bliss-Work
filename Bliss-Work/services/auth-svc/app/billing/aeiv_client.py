@@ -1,0 +1,86 @@
+"""Signed pull-API client for AEIV (Appendix A.3). The first AEIV_API_SECRETS key signs.
+
+Tests inject a fake transport via `set_transport` (the in-repo AEIV simulator)."""
+from __future__ import annotations
+
+import time
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+
+from ..config import settings
+from . import signing
+
+_TIMEOUT = httpx.Timeout(8.0)
+_transport: httpx.AsyncBaseTransport | None = None
+
+
+class AeivError(Exception):
+    def __init__(self, status: int, code: str = ""):
+        super().__init__(f"aeiv_api_{status}_{code}")
+        self.status, self.code = status, code
+
+
+def set_transport(t: httpx.AsyncBaseTransport | None) -> None:
+    global _transport
+    _transport = t
+
+
+def _key() -> tuple[str, str]:
+    keys = signing.parse_secrets(settings.aeiv_api_secrets)
+    if not keys:
+        raise AeivError(503, "not_configured")
+    return keys[0]
+
+
+async def _call(method: str, route: str, query: dict | None = None, body: bytes = b"") -> dict:
+    base = settings.aeiv_api_base.rstrip("/")
+    path = urlsplit(base).path + route
+    if query:
+        path += "?" + urlencode(query)
+    kid, secret = _key()
+    sig = signing.sign_pull_request(secret, int(time.time()), method, path, body)
+    headers = {"X-BlissWork-Key-Id": kid, "X-BlissWork-Signature": sig, "Accept": "application/json"}
+    if body:
+        headers["Content-Type"] = "application/json"
+    url = f"{urlsplit(base).scheme}://{urlsplit(base).netloc}{path}"
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT, transport=_transport, follow_redirects=False) as c:
+            r = await c.request(method, url, headers=headers, content=body or None)
+    except httpx.HTTPError as exc:  # connect/read timeout, DNS, TLS...: AEIV could not be asked
+        raise AeivError(503, "unreachable") from exc
+    if r.status_code == 404:
+        raise AeivError(404, "not_found")
+    if r.status_code >= 400:
+        code = ""
+        try:
+            code = str(r.json().get("error", ""))
+        except Exception:  # noqa: BLE001
+            pass
+        raise AeivError(r.status_code, code)
+    return r.json()
+
+
+async def get_subscription(org_ref: str) -> dict | None:
+    """The AEIV subscription snapshot for an org, or None if AEIV never saw it."""
+    try:
+        return (await _call("GET", f"/subscriptions/{org_ref}")).get("subscription")
+    except AeivError as e:
+        if e.status == 404:
+            return None
+        raise
+
+
+async def get_events(after: str | None = None, org_ref: str | None = None, limit: int = 100) -> dict:
+    q: dict = {}
+    if after:
+        q["after"] = after
+    if org_ref:
+        q["organization_ref"] = org_ref
+    q["limit"] = max(1, min(200, limit))
+    return await _call("GET", "/events", q)
+
+
+async def notify_deleted(org_ref: str) -> dict:
+    """After permanently deleting an org. Idempotent on AEIV's side."""
+    return await _call("POST", f"/organizations/{org_ref}/deleted", body=b"{}")

@@ -33,7 +33,7 @@ only `deploy-prod.yml` additionally waits on CI.
         ▼        │artifact │        ▼
                  │sign/pub │
  ┌──────────────┐└────┬────┘  marketing site live at
- │deploy-prod   │     ▼       blisswork.rnrtechs.com
+ │deploy-prod   │     ▼       blissworknetwork.com
  │.yml          │  rsync → /downloads/
  │ssh → VPS     │  ↳ installers + latest*.yml
  │make          │  ↳ electron-updater feed
@@ -339,7 +339,7 @@ publishing credentials or code-signing secrets.
 
 The hosted job continues to publish to `/home/ubuntu/BlissWork/downloads` on the
 VPS. nginx still serves that directory at `/downloads/` for both
-`communication.rnrtechs.com` and `blisswork.rnrtechs.com`; public URLs and
+`communication.rnrtechs.com` and `blissworknetwork.com`; public URLs and
 updater feeds do not change.
 
 The production Compose `desktop-builder` service and its dedicated caches,

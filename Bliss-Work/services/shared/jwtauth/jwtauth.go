@@ -62,6 +62,18 @@ func NewVerifier(ctx context.Context, jwksURL, issuer string) (*Verifier, error)
 	return &Verifier{cache: cache, jwksURL: jwksURL, issuer: issuer, guard: guard}, nil
 }
 
+// AllowAdminsWhenOrgSuspended lets owners and administrators of a SUSPENDED
+// organization through this verifier (members stay refused). Only services that
+// must keep serving billing — notification-svc, for subscription notices — opt in.
+func (v *Verifier) AllowAdminsWhenOrgSuspended() *Verifier {
+	v.guard.AllowAdmins()
+	return v
+}
+
+// Guard exposes the authorization guard (for OrgSuspended checks on paths that
+// carry no JWT, such as signed media links).
+func (v *Verifier) Guard() *authzver.Guard { return v.guard }
+
 func (v *Verifier) parse(ctx context.Context, raw string) (*Claims, error) {
 	set, err := v.cache.Get(ctx, v.jwksURL)
 	if err != nil {
@@ -152,7 +164,7 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 			http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
 			return
 		}
-		if err := v.guard.Check(r.Context(), authzver.Claims{Sub: claims.UserID, AV: claims.AuthzVersion, Roles: claims.Roles}, r.Method); err != nil {
+		if err := v.guard.Check(r.Context(), authzver.Claims{Sub: claims.UserID, OrgID: claims.OrgID, AV: claims.AuthzVersion, Roles: claims.Roles}, r.Method); err != nil {
 			slog.Info("authdiag",
 				"method", r.Method, "path", r.URL.Path,
 				"request_id", r.Header.Get(authDiagHeader),

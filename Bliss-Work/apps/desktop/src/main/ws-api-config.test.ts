@@ -25,7 +25,7 @@ describe("buildApiConfig (the ws-process ApiClient config)", () => {
       messagingBase: PROD_ENDPOINTS.messagingBase,
       telemetryBase: PROD_ENDPOINTS.telemetryBase,
       notificationBase: PROD_ENDPOINTS.notificationBase,
-      presenceBase: "https://communication.rnrtechs.com",
+      presenceBase: "https://app.blissworknetwork.com",
     });
   });
 

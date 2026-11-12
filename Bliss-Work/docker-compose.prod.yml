@@ -226,7 +226,7 @@ services:
       - web_dist:/usr/share/nginx/html:ro
       - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       # Desktop app installers, served at communication.rnrtechs.com/downloads/*
-      # AND blisswork.rnrtechs.com/downloads/* (both hosts proxy /downloads/* here
+      # AND blissworknetwork.com/downloads/* (both hosts proxy /downloads/* here
       # via Caddy), so there's a single installer set on the VPS. Read-only.
       #
       # Deliberately NOT inside Bliss-Website/dist: that directory is Vite build

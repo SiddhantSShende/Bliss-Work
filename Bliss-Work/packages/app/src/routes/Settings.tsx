@@ -27,7 +27,7 @@ import { ThemeMenu } from "./SettingsTheme";
 const CONTACT_EMAIL = "mailto:siddhant.shende@consultrnr.com";
 
 export function Settings() {
-  const { t } = useTranslation(["settings", "common", "billing"]);
+  const { t } = useTranslation(["settings", "common", "subscription"]);
   const { theme, customThemeActive } = useTheme();
   const { api, config } = useRuntime();
   const isOrgAdmin = Boolean(useSession((s) => s.user)?.roles.includes("org_admin"));
@@ -145,8 +145,8 @@ export function Settings() {
           {isOrgAdmin && (
             <SettingRow
               icon={<CreditCard size={18} />}
-              title={t("billing:org.header.title")}
-              description={t("billing:org.header.subtitle")}
+              title={t("subscription:title")}
+              description={t("subscription:subtitle")}
               action={
                 <Link to="/app/settings/billing">
                   <Button variant="subtle" size="sm">{t("common:buttons.view")}</Button>

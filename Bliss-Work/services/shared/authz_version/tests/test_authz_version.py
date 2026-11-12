@@ -144,3 +144,86 @@ def test_build_guard_refuses_to_start_in_production_without_redis():
         build_guard("", environment="production", service="x")
     assert not build_guard("", environment="development", service="x").enabled
     assert build_guard("redis://127.0.0.1:55445/0", environment="production", service="x").enabled
+
+
+# ── organization suspension (AEIV billing) ──────────────────────────────────
+from authz_version import OrgSuspended  # noqa: E402
+
+
+def oc(org="o1", roles=("member",), av=1, sub="u1"):
+    return {"sub": sub, "roles": list(roles), "av": av, "org_id": org}
+
+
+async def test_members_of_a_suspended_org_are_refused_for_every_method(r):
+    await ready(r)
+    await r.set("orgsusp:o1", "1", ex=60)
+    g = AuthzGuard(r)
+    for m in ("GET", "POST", "DELETE"):
+        with pytest.raises(OrgSuspended) as ei:
+            await g.check(oc(), m)
+        assert ei.value.status_code == 403 and ei.value.code == "organization_suspended"
+
+
+async def test_admins_are_refused_too_unless_the_service_lets_them_through(r):
+    await ready(r)
+    await r.set("orgsusp:o1", "1", ex=60)
+    with pytest.raises(OrgSuspended):
+        await AuthzGuard(r).check(oc(roles=("org_admin",)), "GET")
+    allowing = AuthzGuard(r, allow_admins=True)
+    await allowing.check(oc(roles=("org_admin",)), "GET")
+    await allowing.check(oc(roles=("org_admin",)), "POST")
+    with pytest.raises(OrgSuspended):          # a plain member never gets the admin exception
+        await allowing.check(oc(roles=("member",)), "GET")
+
+
+async def test_other_orgs_super_admins_and_unflagged_orgs_are_untouched(r):
+    await ready(r)
+    await r.set("orgsusp:o1", "1", ex=60)
+    g = AuthzGuard(r)
+    await g.check(oc(org="o2"), "POST")
+    await g.check({"sub": "root", "roles": ["super_admin"], "org_id": "o1"}, "POST")
+
+
+async def test_restoring_the_org_lets_the_same_token_straight_back_in(r):
+    await ready(r)
+    g = AuthzGuard(r)
+    await r.set("orgsusp:o1", "1", ex=60)
+    with pytest.raises(OrgSuspended):
+        await g.check(oc(), "GET")
+    await r.delete("orgsusp:o1")
+    await g.check(oc(), "GET")
+
+
+async def test_a_flag_is_not_trusted_on_its_own_without_the_sentinel(r):
+    # same trust model as the user version: no sentinel => freshness unknown => degrade rules apply
+    await r.set("orgsusp:o1", "1", ex=60)
+    g = AuthzGuard(r)
+    await g.check(oc(), "GET")                                     # member read: degraded allow (pre-existing rule)
+    with pytest.raises(AuthzUnavailable):
+        await g.check(oc(roles=("org_admin",)), "GET")             # admin: fail closed (pre-existing rule)
+
+
+async def test_org_suspended_helper_for_paths_without_a_jwt(r):
+    g = AuthzGuard(r)
+    assert await g.org_suspended("o1") is False
+    await r.set("orgsusp:o1", "1", ex=60)
+    assert await g.org_suspended("o1") is True
+    assert await g.org_suspended("") is False
+    assert await AuthzGuard(None).org_suspended("o1") is False
+
+
+async def test_org_suspended_helper_fails_open_when_redis_is_down():
+    dead = aioredis.from_url("redis://127.0.0.1:1/0", socket_timeout=0.1, socket_connect_timeout=0.1)
+    assert await AuthzGuard(dead).org_suspended("o1") is False
+
+
+async def test_suspended_orgs_lists_every_flag_and_fails_open(r):
+    g = AuthzGuard(r)
+    assert await g.suspended_orgs() == []
+    await r.set("orgsusp:11111111-1111-1111-1111-111111111111", "1", ex=60)
+    await r.set("orgsusp:22222222-2222-2222-2222-222222222222", "1", ex=60)
+    await r.set("authz:v:u1", 3)                              # unrelated keys are not orgs
+    assert sorted(await g.suspended_orgs()) == ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"]
+    assert await AuthzGuard(None).suspended_orgs() == []
+    dead = aioredis.from_url("redis://127.0.0.1:1/0", socket_timeout=0.1, socket_connect_timeout=0.1)
+    assert await AuthzGuard(dead).suspended_orgs() == []

@@ -192,6 +192,6 @@ async def internal_outbox_event(
     payload = json.loads(row.payload) if isinstance(row.payload, str) else row.payload
     # Already redacted (past its own expiresAt) — permanently gone, same 404
     # as "row not found": there's nothing here for the caller to retry.
-    if not any(field in payload for field in ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail")):
+    if not any(field in payload for field in ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail", "recipientEmail")):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return payload

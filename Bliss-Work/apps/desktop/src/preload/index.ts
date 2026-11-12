@@ -21,7 +21,7 @@ import {
   onOpenSettings,
 } from "./preload-navigation";
 import { windowControlsSide, setTitleBarTheme, syncTitleBarZoom } from "./preload-window-chrome";
-import { openExternal, openAttachment } from "./preload-shell";
+import { openExternal, openBillingHandover, openAttachment } from "./preload-shell";
 import {
   hasPreciseLocation,
   openLocationSettings,
@@ -80,6 +80,7 @@ const api = {
   syncTitleBarZoom,
 
   openExternal,
+  openBillingHandover,
   openAttachment,
 
   hasPreciseLocation,

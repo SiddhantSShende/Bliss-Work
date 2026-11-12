@@ -43,8 +43,11 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 // 503 when authorization freshness could not be established for a privileged
 // token (fail closed), 401 for everything else (bad signature, expired, stale).
 func authzStatus(err error) int {
-	if errors.Is(err, authzver.ErrUnavailable) {
+	switch {
+	case errors.Is(err, authzver.ErrUnavailable):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, authzver.ErrOrgSuspended):
+		return http.StatusForbidden // the organization's subscription is suspended
 	}
 	return http.StatusUnauthorized
 }

@@ -211,19 +211,11 @@ async def test_a_successor_with_an_unverified_email_is_rejected(world, call):
     assert r.status_code == 422 and _code(r) == "INVALID_OWNERSHIP_SUCCESSOR" and await world.owner() == world["O"]
 
 
-async def test_billing_is_never_called_for_a_caller_who_is_not_authorized(world, call, monkeypatch):
-    from app import billing_client
-
-    calls: list[tuple] = []
-
-    async def spy(org_id, user_id, role):
-        calls.append((user_id, role))
-
-    monkeypatch.setattr(billing_client, "check_and_reserve_membership", spy)
+async def test_only_the_owner_can_transfer_and_roles_swap(world, call):
     r = await call("A", "POST", TRANSFER, _body(world, "M", "member"))  # admin, not owner
-    assert r.status_code == 403 and calls == []
+    assert r.status_code == 403
     r = await call("O", "POST", TRANSFER, _body(world, "M", "member"))  # owner: M promoted, O demoted
-    assert r.status_code == 200 and sorted(calls) == sorted([(world["M"], "org_admin"), (world["O"], "member")])
+    assert r.status_code == 200 and await world.owner() == world["M"]
 
 
 async def test_a_server_error_during_transfer_is_still_audited(world, call, monkeypatch):

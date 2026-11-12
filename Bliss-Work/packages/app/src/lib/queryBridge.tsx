@@ -979,6 +979,9 @@ function handleNotificationEvent(e: ServerEvent, ctx: EventHandlerContext) {
         // response cannot strand the just-created persisted notification.
         if (!notificationPagesLoaded) invalidate(qk.notifications);
         invalidate(qk.notificationsUnreadCount);
+        // A subscription notice means the entitlement just changed (payment, renewal,
+        // suspension...): refresh the rail indicator and the Subscription page.
+        if (e.kind === "SUBSCRIPTION_NOTICE") invalidate(qk.subscription);
         // Only a notification this call actually inserted is announced, so a
         // redelivered frame (isNew is false) cannot toast twice, and never from
         // the reconnect replay — "added to a channel" hours ago is not news.

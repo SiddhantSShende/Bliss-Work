@@ -327,6 +327,9 @@ func (c *Consumer) handle(ctx context.Context, tx pgx.Tx, value []byte) error {
 
 	// The Owner's deletion notices (requested / cancelled / expiring). Same
 	// topic, different shape: re-reads the raw bytes.
+	if ev.Type == events.TypeBillingNotice {
+		return c.billingNotice(ctx, tx, value)
+	}
 	switch ev.Type {
 	case events.TypeOrgDeleteRequested, events.TypeOrgDeleteCancelled, events.TypeOrgDeleteExpiring:
 		return c.orgDeleteNotice(ctx, tx, value)
