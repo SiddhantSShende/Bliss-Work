@@ -1,9 +1,10 @@
-"""F-11: administrators are governed by the Owner alone.
+"""F-11 (amended): which admin actions stay with the Owner.
 
-A non-Owner admin may not demote, suspend, reactivate or remove another admin,
-nor grant `org_admin` (role change or invite). The Owner may. Ordinary members
-stay within every admin's authority, and the Owner's own protection (Phase 3)
-still wins over everything. Real app, real rows, no mocks.
+Any live admin may SUSPEND or REMOVE another admin. A non-Owner admin may still
+not demote or reactivate an admin, nor grant `org_admin` (role change or
+invite); the Owner may do all of it. Ordinary members stay within every admin's
+authority, and the Owner's own protection (Phase 3) wins over everything: no
+admin can suspend, remove or demote the Owner. Real app, real rows, no mocks.
 """
 from __future__ import annotations
 
@@ -30,18 +31,135 @@ async def test_an_admin_cannot_demote_another_admin(world, call):
     assert await world.roles("B") == ["org_admin"]
 
 
-async def test_an_admin_cannot_suspend_another_admin(world, call):
+async def test_an_admin_can_suspend_another_admin(world, call):
     method, path = _status_path(world, "B", "deactivate")
     r = await call("A", method, path)
-    assert (r.status_code, _code(r)) == (403, GOV)
-    assert await world.live_tokens("B") == 1  # nothing happened, no sessions revoked
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "suspended"
+    assert await world.live_tokens("B") == 0  # every session of the suspended admin is revoked
 
 
-async def test_an_admin_cannot_remove_another_admin(world, call):
+async def test_an_admin_can_remove_another_admin(world, call):
     method, path = _status_path(world, "B", "remove")
     r = await call("A", method, path)
-    assert (r.status_code, _code(r)) == (403, GOV)
-    assert await world.roles("B") == ["org_admin"]
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "removed"
+    assert await world.roles("B") == []  # the admin grant is dropped with the membership
+    assert await world.live_tokens("B") == 0
+
+
+@pytest.mark.parametrize(
+    "actor,target,action,status",
+    [("A", "B", "deactivate", "suspended"), ("B", "A", "deactivate", "suspended"),
+     ("A", "B", "remove", "removed"), ("B", "A", "remove", "removed")],
+)
+async def test_admins_can_suspend_and_remove_each_other_in_both_directions(world, call, actor, target, action, status):
+    method, path = _status_path(world, target, action)
+    r = await call(actor, method, path)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == status
+    assert await world.owner() == world["O"]  # the Owner is untouched throughout
+
+
+async def test_admin_to_admin_suspend_and_remove_are_audited(world, call):
+    for action, audit_action in (("deactivate", "member.deactivated"), ("remove", "member.removed")):
+        target = "B" if action == "deactivate" else "A"
+        method, path = _status_path(world, target, action)
+        assert (await call("O" if target == "A" else "A", method, path)).status_code == 200
+        (entry,) = await world.audit(audit_action)
+        assert entry["target"] == world[target]
+        assert entry["actor"] == world["O" if target == "A" else "A"]
+        assert entry["meta"]["targetRole"] == "org_admin"
+        assert entry["meta"]["to"] == ("suspended" if action == "deactivate" else "removed")
+
+
+async def test_removing_an_ordinary_member_is_not_tagged_as_admin_to_admin(world, call):
+    assert (await call("A", "DELETE", f"/auth/members/{world['M']}")).status_code == 200
+    (entry,) = await world.audit("member.removed")
+    assert "targetRole" not in entry["meta"]
+
+
+async def test_two_admins_acting_on_each_other_concurrently_leave_exactly_one_standing(world):
+    """Real concurrent transactions on two connections (the `call` helper swaps a
+    process-global dependency override, so it cannot run two principals at once)."""
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.routes.members_service import set_status_tx
+
+    async def act(actor: str, target: str):
+        async with world.engine.begin() as conn:
+            await service.set_org_guc(conn, world.org_id)
+            return await set_status_tx(conn, world.principal(actor), world[target], "suspended")
+
+    results = await asyncio.gather(act("A", "B"), act("B", "A"), return_exceptions=True)
+    # The org-admins lock serializes them: whoever commits first wins, and the
+    # loser is no longer an active admin when its turn comes.
+    failures = [r for r in results if isinstance(r, HTTPException)]
+    assert len(failures) == 1 and failures[0].status_code == 403, results
+    assert sum(1 for r in results if not isinstance(r, BaseException)) == 1, results
+    survivors = [n for n in ("A", "B") if await world.live_tokens(n) == 1]
+    assert len(survivors) == 1
+    assert await world.owner() == world["O"]
+
+
+async def test_the_audit_api_shows_actor_target_action_timestamp_and_target_role(world, call):
+    method, path = _status_path(world, "B", "remove")
+    assert (await call("A", method, path)).status_code == 200
+    page = (await call("O", "GET", f"/auth/audit?targetId={world['B']}&action=member.removed")).json()
+    (entry,) = page["entries"]
+    assert (entry["actorId"], entry["target"], entry["action"]) == (world["A"], world["B"], "member.removed")
+    assert entry["at"].endswith("Z") and entry["meta"]["targetRole"] == "org_admin"
+    assert (entry["meta"]["from"], entry["meta"]["to"]) == ("active", "removed")
+
+
+async def test_a_non_owner_admin_can_remove_a_suspended_admin_and_nothing_regains_admin(world, call):
+    assert (await call("A", *_status_path(world, "B", "deactivate"))).status_code == 200
+    assert (await call("A", *_status_path(world, "B", "remove"))).status_code == 200
+    assert await world.roles("B") == []
+    # Reactivating the removed row is an ordinary-member reactivation: it can only
+    # ever restore `member`, so remove-then-reactivate is not a route to admin.
+    assert (await call("A", *_status_path(world, "B", "reactivate"))).status_code == 200
+    assert await world.roles("B") == ["member"]
+
+
+async def test_a_peer_suspend_racing_an_ownership_transfer_never_leaves_an_inactive_owner(world):
+    """A suspends B while the Owner transfers ownership to B, on two real
+    connections. Whichever order the org lock picks, B is never both owner and
+    suspended (the DB trigger would refuse it, and the app refuses first)."""
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.routes.ownership_service import transfer_ownership_tx
+    from app.routes.members_service import set_status_tx
+    from app.schemas_admin import TransferOwnershipRequest
+
+    body = TransferOwnershipRequest(
+        successorUserId=world["B"], formerOwnerRole="org_admin", confirm=True, operationId=uuid.uuid4(),
+        stepUp=world.step_up("O"),
+    )
+
+    async def transfer():
+        async with world.engine.begin() as conn:
+            await service.set_org_guc(conn, world.org_id)
+            return await transfer_ownership_tx(conn, world.principal("O"), body)
+
+    async def suspend():
+        async with world.engine.begin() as conn:
+            await service.set_org_guc(conn, world.org_id)
+            return await set_status_tx(conn, world.principal("A"), world["B"], "suspended")
+
+    results = await asyncio.gather(transfer(), suspend(), return_exceptions=True)
+    assert not any(isinstance(r, BaseException) and not isinstance(r, HTTPException) for r in results), results
+    async with world.engine.connect() as conn:
+        await service.set_org_guc(conn, world.org_id)
+        row = (await conn.execute(
+            text("SELECT u.status FROM orgs o JOIN users u ON u.id = o.owner_user_id WHERE o.id = :o"),
+            {"o": world.org_id},
+        )).first()
+    assert row is not None and row.status == "active", results
 
 
 async def test_an_admin_cannot_reactivate_a_suspended_admin(world, call):
@@ -116,7 +234,7 @@ async def test_a_former_owner_loses_the_authority_immediately(world, call):
     assert (await call("A", "PATCH", _role_path(world, "B"), {"role": "member"})).status_code == 200
 
 
-async def test_an_org_without_an_owner_freezes_admin_management(world, call, pg_dsn):
+async def test_an_org_without_an_owner_still_freezes_demotion_and_admin_grants(world, call, pg_dsn):
     import asyncpg
 
     su = await asyncpg.connect(pg_dsn)  # superuser: how an ownerless org can exist at all
@@ -126,6 +244,8 @@ async def test_an_org_without_an_owner_freezes_admin_management(world, call, pg_
     finally:
         await su.close()
     r = await call("A", "PATCH", _role_path(world, "B"), {"role": "member"})
+    assert (r.status_code, _code(r)) == (403, GOV)
+    r = await call("A", "PATCH", _role_path(world, "M"), {"role": "org_admin"})
     assert (r.status_code, _code(r)) == (403, GOV)
     assert (await call("A", "POST", f"/auth/members/{world['M']}/deactivate")).status_code == 200  # members still fine
 

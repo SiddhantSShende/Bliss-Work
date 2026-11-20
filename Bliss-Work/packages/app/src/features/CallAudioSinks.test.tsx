@@ -126,3 +126,29 @@ describe("the tiles carry no audio of their own", () => {
     for (const p of room) expect(audioOf(p).attach).not.toHaveBeenCalled();
   });
 });
+
+describe("CallAudioSinks — shared screen audio", () => {
+  it("plays a remote participant's screen audio on its own element, beside their voice", () => {
+    const sharer = person("a", { screenAudioTrack: fakeTrack("screen-audio") });
+    const { container } = render(<CallAudioSinks participants={[sharer]} />);
+    expect(container.querySelectorAll("audio")).toHaveLength(2);
+    expect((sharer.screenAudioTrack as unknown as ReturnType<typeof fakeTrack>).attach).toHaveBeenCalledTimes(1);
+    expect(audioOf(sharer).attach).toHaveBeenCalledTimes(1);
+  });
+
+  it("never plays your own shared audio back at you (the feedback loop)", () => {
+    const me = person("me", { isLocal: true, screenAudioTrack: fakeTrack("mine") });
+    const { container } = render(<CallAudioSinks participants={[me]} />);
+    expect(container.querySelectorAll("audio")).toHaveLength(0);
+    expect((me.screenAudioTrack as unknown as ReturnType<typeof fakeTrack>).attach).not.toHaveBeenCalled();
+  });
+
+  it("stops playing it, and detaches, when the share ends", () => {
+    const track = fakeTrack("screen-audio");
+    const sharer = person("a", { screenAudioTrack: track });
+    const { container, rerender } = render(<CallAudioSinks participants={[sharer]} />);
+    rerender(<CallAudioSinks participants={[{ ...sharer, screenAudioTrack: null }]} />);
+    expect(container.querySelectorAll("audio")).toHaveLength(1); // the voice stays
+    expect(track.detach).toHaveBeenCalled();
+  });
+});

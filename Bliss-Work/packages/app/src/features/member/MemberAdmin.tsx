@@ -126,16 +126,10 @@ export function MemberAdmin({
   const isAdmin = member.roles.includes("org_admin");
   const busy = role.isPending || lifecycle.isPending;
 
-  // Administrators answer to the Owner alone: another admin gets no controls for
-  // an admin (the server refuses them regardless), and cannot grant admin.
-  if (isAdmin && !viewerIsOwner) {
-    return (
-      <div className="space-y-5">
-        <p className="rounded-xl bg-surface-2 p-4 text-sm text-muted">{t("members:admin.adminGovernance.targetIsAdmin")}</p>
-        <MemberSessionsSection memberId={member.id} />
-      </div>
-    );
-  }
+  // Any admin may suspend or remove another admin. Changing an admin's role,
+  // reactivating one, and granting admin stay with the Owner (the server refuses
+  // them for everyone else regardless).
+  const ownerOnlyForAdmin = isAdmin && !viewerIsOwner;
 
   return (
     <div className="space-y-5">
@@ -149,7 +143,7 @@ export function MemberAdmin({
             size="sm"
             variant="secondary"
             loading={role.isPending}
-            disabled={busy || member.status !== "active" || (!isAdmin && !viewerIsOwner)}
+            disabled={busy || member.status !== "active" || !viewerIsOwner}
             onClick={() => role.mutate(isAdmin ? "member" : "org_admin")}
           >
             {isAdmin ? <ShieldOff size={15} /> : <ShieldCheck size={15} />}
@@ -158,6 +152,9 @@ export function MemberAdmin({
         </div>
         {member.status !== "active" && (
           <p className="text-xs text-muted">{t("members:admin.reactivateFirst")}</p>
+        )}
+        {ownerOnlyForAdmin && (
+          <p className="text-xs text-muted">{t("members:admin.adminGovernance.targetIsAdmin")}</p>
         )}
         {!isAdmin && !viewerIsOwner && (
           <p className="text-xs text-muted">{t("members:admin.adminGovernance.grantAdmin")}</p>
@@ -183,15 +180,17 @@ export function MemberAdmin({
             </>
           ) : (
             <>
-              <Button
-                size="sm"
-                variant="success"
-                loading={lifecycle.isPending}
-                disabled={busy}
-                onClick={() => lifecycle.mutate("reactivate")}
-              >
-                <UserPlus size={15} /> {t("members:admin.actions.reactivate")}
-              </Button>
+              {!ownerOnlyForAdmin && (
+                <Button
+                  size="sm"
+                  variant="success"
+                  loading={lifecycle.isPending}
+                  disabled={busy}
+                  onClick={() => lifecycle.mutate("reactivate")}
+                >
+                  <UserPlus size={15} /> {t("members:admin.actions.reactivate")}
+                </Button>
+              )}
               {member.status === "suspended" && (
                 <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirm("remove")}>
                   <UserMinus size={15} /> {t("members:admin.actions.remove")}
@@ -209,19 +208,18 @@ export function MemberAdmin({
         onClose={() => !lifecycle.isPending && setConfirm(null)}
         title={confirm === "remove" ? t("members:admin.confirmDialog.removeTitle") : t("members:admin.confirmDialog.suspendTitle")}
         message={
-          confirm === "remove" ? (
+          <>
             <Trans
-              i18nKey="members:admin.confirmDialog.removeMessage"
+              i18nKey={
+                confirm === "remove"
+                  ? "members:admin.confirmDialog.removeMessage"
+                  : "members:admin.confirmDialog.suspendMessage"
+              }
               values={{ name: member.displayName }}
               components={{ bold: <strong className="text-fg" /> }}
             />
-          ) : (
-            <Trans
-              i18nKey="members:admin.confirmDialog.suspendMessage"
-              values={{ name: member.displayName }}
-              components={{ bold: <strong className="text-fg" /> }}
-            />
-          )
+            {isAdmin && <span className="mt-2 block">{t("members:admin.confirmDialog.adminNote")}</span>}
+          </>
         }
         confirmLabel={confirm === "remove" ? t("members:admin.actions.remove") : t("members:admin.actions.suspend")}
         danger

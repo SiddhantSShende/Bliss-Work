@@ -209,6 +209,29 @@
     "sharingYourScreen": "画面を共有中です",
     "stopSharingTitle": "共有を停止",
     "stop": "停止",
-    "slideOutOfTheWay": "端に寄せる"
+    "slideOutOfTheWay": "端に寄せる",
+    "dialog": {
+      "title": "画面を共有",
+      "description": "コンピューターの音声もミーティングの参加者と共有しますか？",
+      "audioLabel": "システム音声を共有",
+      "audioHint": "対応している場合、コンピューターで再生中の音声が参加者に聞こえます。",
+      "cancel": "キャンセル",
+      "continue": "共有を続ける"
+    },
+    "audio": {
+      "on": "システム音声を共有中",
+      "micSeparate": "マイクは別に扱われます",
+      "hint": "コンピューターで再生されるすべての音が、このミーティングの音も含めて通話に送信されます。",
+      "stop": "音声を停止",
+      "stopTitle": "システム音声の共有を停止し、画面の共有は続ける"
+    },
+    "notify": {
+      "audioUnavailable": "システム音声を利用できません",
+      "audioUnavailableHint": "ブラウザーまたはOSが選択したソースの音声を取得できないため、音声なしで画面を共有しています。ブラウザーのタブまたは画面全体の共有をお試しください。",
+      "audioUnavailablePeer": "この通話では共有音声に対応していません",
+      "audioUnavailablePeerHint": "相手のアプリが古く受信できないため、音声なしで画面を共有しています。",
+      "audioStopped": "システム音声が停止しました",
+      "audioStoppedHint": "画面の共有は続いています。"
+    }
   }
 }

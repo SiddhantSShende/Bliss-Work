@@ -358,7 +358,8 @@
   "statusBar": {
     "micOn": "Microphone on",
     "micOff": "Microphone off",
-    "leaveMeeting": "Leave meeting"
+    "leaveMeeting": "Leave meeting",
+    "openMeeting": "Open meeting"
   },
   "series": {
     "badge": "Repeating meeting",

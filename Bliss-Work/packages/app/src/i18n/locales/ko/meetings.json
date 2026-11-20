@@ -347,7 +347,8 @@
   "statusBar": {
     "micOn": "마이크 켜짐",
     "micOff": "마이크 꺼짐",
-    "leaveMeeting": "미팅 나가기"
+    "leaveMeeting": "미팅 나가기",
+    "openMeeting": "미팅 열기"
   },
   "series": {
     "badge": "반복 미팅",

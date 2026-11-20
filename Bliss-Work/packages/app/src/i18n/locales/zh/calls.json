@@ -209,6 +209,29 @@
     "sharingYourScreen": "你正在共享屏幕",
     "stopSharingTitle": "停止共享",
     "stop": "停止",
-    "slideOutOfTheWay": "移到一边"
+    "slideOutOfTheWay": "移到一边",
+    "dialog": {
+      "title": "共享你的屏幕",
+      "description": "是否也要与会议参与者共享你电脑的音频？",
+      "audioLabel": "共享系统音频",
+      "audioHint": "在受支持的情况下，参与者可以听到你电脑上播放的音频。",
+      "cancel": "取消",
+      "continue": "继续共享"
+    },
+    "audio": {
+      "on": "正在共享系统音频",
+      "micSeparate": "你的麦克风是独立的",
+      "hint": "你电脑播放的所有声音都会发送到通话中，包括本次会议的声音。",
+      "stop": "停止音频",
+      "stopTitle": "停止共享系统音频，继续共享屏幕"
+    },
+    "notify": {
+      "audioUnavailable": "无法使用系统音频",
+      "audioUnavailableHint": "你的浏览器或操作系统无法捕获所选内容的音频，因此屏幕将在无声音的情况下共享。请尝试共享浏览器标签页或整个屏幕。",
+      "audioUnavailablePeer": "此通话不支持共享音频",
+      "audioUnavailablePeerHint": "对方的应用版本过旧，无法接收，因此屏幕将在无声音的情况下共享。",
+      "audioStopped": "系统音频已停止",
+      "audioStoppedHint": "你的屏幕仍在共享。"
+    }
   }
 }

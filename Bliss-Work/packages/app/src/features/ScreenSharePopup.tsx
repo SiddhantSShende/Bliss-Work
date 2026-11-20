@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronsRight, ScreenShare, Square } from "lucide-react";
+import { ChevronsRight, ScreenShare, Square, Volume2, VolumeX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@taskboard/ui";
 import { useCallDuration } from "../lib/callTimer";
@@ -21,12 +21,20 @@ import { useCallDuration } from "../lib/callTimer";
 export function ScreenSharePopup({
   startedAt,
   onStop,
+  audio,
+  onStopAudio,
   className,
 }: {
   /** When the call connected — the panel shows the call's own timer, the same
    *  one on the share control, not a second clock for the share. */
   startedAt?: number;
   onStop: () => void;
+  /** The presenter's system audio, present only while a live audio track is
+   *  genuinely being sent — never merely because it was asked for. The panel
+   *  claims audio is shared only when this is set. */
+  audio?: { echoRisk: boolean } | null;
+  /** Stop the audio and keep the picture. Required whenever `audio` can be set. */
+  onStopAudio?: () => void;
   className?: string;
 }) {
   const { t } = useTranslation("calls");
@@ -55,6 +63,7 @@ export function ScreenSharePopup({
               <span className="relative inline-flex h-2 w-2 rounded-full bg-danger" />
             </span>
             <ScreenShare size={16} className="text-danger" />
+            {audio && <Volume2 size={14} className="text-accent" aria-hidden />}
           </motion.button>
         ) : (
           <motion.div
@@ -73,7 +82,32 @@ export function ScreenSharePopup({
                 {t("screenShare.sharingYourScreen")}
               </div>
               <div className="text-xs tabular-nums text-muted">{duration}</div>
+              {audio && (
+                // System audio is its own thing, named as such: the microphone is a
+                // separate control and is not part of what this reports.
+                <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-accent">
+                  <Volume2 size={12} className="shrink-0" aria-hidden />
+                  <span className="truncate">{t("screenShare.audio.on")}</span>
+                </div>
+              )}
+              {audio && (
+                <div className="text-[11px] leading-snug text-muted">
+                  {audio.echoRisk ? t("screenShare.audio.hint") : t("screenShare.audio.micSeparate")}
+                </div>
+              )}
             </div>
+            {audio && onStopAudio && (
+              <button
+                type="button"
+                onClick={onStopAudio}
+                title={t("screenShare.audio.stopTitle")}
+                aria-label={t("screenShare.audio.stopTitle")}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2"
+              >
+                <VolumeX size={12} />
+                {t("screenShare.audio.stop")}
+              </button>
+            )}
             <button
               type="button"
               onClick={onStop}

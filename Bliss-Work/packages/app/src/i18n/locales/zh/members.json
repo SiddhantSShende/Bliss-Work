@@ -74,7 +74,7 @@
     },
     "selfGuard": "管理员不能修改或降低自己在组织中的权限。如需更改角色，请联系组织所有者。",
     "adminGovernance": {
-      "targetIsAdmin": "只有组织所有者才能更改、停用或移除管理员。",
+      "targetIsAdmin": "只有组织所有者才能降级或重新启用管理员。",
       "grantAdmin": "只有组织所有者才能授予管理员角色。"
     },
     "ownership": {
@@ -153,7 +153,8 @@
       "removeTitle": "移出工作区？",
       "suspendTitle": "停用该成员？",
       "removeMessage": "<bold>{{name}}</bold> 将立即失去对此工作区的访问权限，并从通讯录中消失。其发布的所有内容都会保留，你随时可以重新邀请。",
-      "suspendMessage": "<bold>{{name}}</bold> 将在所有设备上退出登录，在你重新启用之前无法再次登录。不会删除任何内容。"
+      "suspendMessage": "<bold>{{name}}</bold> 将在所有设备上退出登录，在你重新启用之前无法再次登录。不会删除任何内容。",
+      "adminNote": "此人是管理员。此操作将终止其管理员权限。"
     },
     "sessions": {
       "loadError": {

@@ -209,6 +209,29 @@
     "sharingYourScreen": "화면을 공유하고 있어요",
     "stopSharingTitle": "공유 중지",
     "stop": "중지",
-    "slideOutOfTheWay": "옆으로 치우기"
+    "slideOutOfTheWay": "옆으로 치우기",
+    "dialog": {
+      "title": "화면 공유",
+      "description": "컴퓨터 오디오도 회의 참가자와 공유할까요?",
+      "audioLabel": "시스템 오디오 공유",
+      "audioHint": "지원되는 경우 참가자가 컴퓨터에서 재생되는 오디오를 들을 수 있어요.",
+      "cancel": "취소",
+      "continue": "공유 계속"
+    },
+    "audio": {
+      "on": "시스템 오디오 공유 중",
+      "micSeparate": "마이크는 별도로 동작해요",
+      "hint": "컴퓨터에서 재생되는 모든 소리가 이 회의의 소리를 포함해 통화로 전송돼요.",
+      "stop": "오디오 중지",
+      "stopTitle": "시스템 오디오 공유를 중지하고 화면 공유는 계속"
+    },
+    "notify": {
+      "audioUnavailable": "시스템 오디오를 사용할 수 없어요",
+      "audioUnavailableHint": "브라우저나 운영체제가 선택한 소스의 오디오를 캡처할 수 없어 화면이 소리 없이 공유되고 있어요. 브라우저 탭이나 전체 화면을 공유해 보세요.",
+      "audioUnavailablePeer": "이 통화에서는 공유 오디오를 지원하지 않아요",
+      "audioUnavailablePeerHint": "상대방의 앱이 너무 오래되어 받을 수 없어 화면이 소리 없이 공유되고 있어요.",
+      "audioStopped": "시스템 오디오가 중지되었어요",
+      "audioStoppedHint": "화면은 계속 공유되고 있어요."
+    }
   }
 }

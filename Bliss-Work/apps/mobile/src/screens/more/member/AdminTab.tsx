@@ -75,18 +75,12 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
 
   const isAdmin = member.roles.includes('org_admin');
   const name = member.displayName;
+  const adminNote = isAdmin ? ' This person is an administrator. Their administrator access ends with this action.' : '';
 
-  // Administrators answer to the Owner alone: no controls for another admin, and
-  // no way to grant admin. The server refuses both regardless.
-  if (isAdmin && !viewerIsOwner) {
-    return (
-      <ScrollView contentContainerStyle={styles.content}>
-        <Card>
-          <Text style={styles.hint}>Only the organization owner can change, suspend or remove an administrator.</Text>
-        </Card>
-      </ScrollView>
-    );
-  }
+  // Any admin may suspend or remove another admin. Changing an admin's role,
+  // reactivating one, and granting admin stay with the Owner; the server refuses
+  // them for everyone else regardless.
+  const ownerOnlyForAdmin = isAdmin && !viewerIsOwner;
 
   const confirmRole = () =>
     Alert.alert(
@@ -99,8 +93,8 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
     Alert.alert(
       a === 'suspend' ? 'Deactivate member?' : 'Remove from workspace?',
       a === 'suspend'
-        ? `Are you sure you want to deactivate this member? ${name} will be signed out everywhere and can't sign back in until reactivated. Nothing is deleted.`
-        : `Are you sure you want to remove ${name}? They lose access immediately. Everything they wrote stays, and they can be re-invited.`,
+        ? `Are you sure you want to deactivate this member? ${name} will be signed out everywhere and can't sign back in until reactivated. Nothing is deleted.${adminNote}`
+        : `Are you sure you want to remove ${name}? They lose access immediately. Everything they wrote stays, and they can be re-invited.${adminNote}`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Confirm', style: 'destructive', onPress: () => lifecycle.mutate(a) },
@@ -117,11 +111,12 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
           <Pill label={roleLabel(member.roles)} tone={isAdmin ? 'accent' : 'neutral'} />
           <ActionButton
             title={role.isPending ? 'Working...' : isAdmin ? 'Demote to member' : 'Make admin'}
-            disabled={busy || member.status !== 'active' || (!isAdmin && !viewerIsOwner)}
+            disabled={busy || member.status !== 'active' || !viewerIsOwner}
             onPress={confirmRole}
           />
         </View>
         {member.status !== 'active' ? <Text style={styles.hint}>Reactivate this member before changing their role.</Text> : null}
+        {ownerOnlyForAdmin ? <Text style={styles.hint}>Only the organization owner can demote or reactivate an administrator.</Text> : null}
         {!isAdmin && !viewerIsOwner ? <Text style={styles.hint}>Only the organization owner can grant the administrator role.</Text> : null}
       </Section>
 
@@ -140,7 +135,9 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
             </>
           ) : (
             <>
-              <ActionButton title={lifecycle.isPending ? 'Working...' : 'Reactivate'} disabled={busy} onPress={() => lifecycle.mutate('reactivate')} />
+              {!ownerOnlyForAdmin ? (
+                <ActionButton title={lifecycle.isPending ? 'Working...' : 'Reactivate'} disabled={busy} onPress={() => lifecycle.mutate('reactivate')} />
+              ) : null}
               {member.status === 'suspended' ? <ActionButton title="Remove" danger disabled={busy} onPress={() => confirmLifecycle('remove')} /> : null}
             </>
           )}

@@ -16,10 +16,13 @@ The rule, applied by every route that changes a role or a membership's standing
     target == owner:   anyone else -> INSUFFICIENT_ROLE_PERMISSIONS
                        (the owner's standing only ever changes by a transfer)
 
-and, separately (`assert_admin_governance`), administrators are governed by the
-Owner alone: a non-Owner admin may not demote, suspend, reactivate or remove
-another admin, nor grant `org_admin` to anyone (role change or invite) ->
-ADMIN_MANAGEMENT_REQUIRES_OWNER. Admins keep managing ordinary members.
+and, separately (`assert_admin_governance`), a non-Owner admin may not demote
+or reactivate another admin, nor grant `org_admin` to anyone (role change or
+invite) -> ADMIN_MANAGEMENT_REQUIRES_OWNER. Those stay Owner-only. SUSPENDING or
+REMOVING an admin is the one exception: any live admin may do it to any other
+admin (`peer_action=True`), because the Owner is already excluded as a target by
+`assert_member_mutation_allowed`, which every such route runs first. Admins keep
+managing ordinary members.
 
 `owner_id` MUST come from the database inside the caller's transaction, after
 `_lock_org_admins` — never from the token. A NULL owner (a legacy org with no
@@ -93,20 +96,37 @@ def assert_admin_governance(
     owner_id: str | None,
     target_is_admin: bool,
     grants_admin: bool = False,
+    peer_action: bool = False,
+    target_id: str | None = None,
 ) -> None:
     """Raise unless `actor_id` may administer an admin account.
 
     "Administering an admin" is changing the standing of someone who holds
-    `org_admin` (demote, suspend, reactivate, remove) or giving `org_admin` to
-    anyone (role change, admin invite). Only the Owner may. A non-Owner admin
-    keeps full authority over ordinary members, so this is a no-op for them.
+    `org_admin` (demote, reactivate) or giving `org_admin` to anyone (role
+    change, admin invite). Only the Owner may. A non-Owner admin keeps full
+    authority over ordinary members, so this is a no-op for them.
+
+    `peer_action` marks suspend and remove, which any admin may apply to another
+    admin. It lifts ONLY the Owner-only requirement for those two actions and
+    never combines with `grants_admin`. The Owner is refused as a target by
+    `assert_member_mutation_allowed` before this runs; `target_id` repeats that
+    refusal here so the exemption stays safe if the call order ever changes.
 
     `owner_id` comes from the database under `_lock_org_admins`, like every other
     input here. An org with no Owner on record has nobody who qualifies, so its
     admin accounts are frozen until one is assigned (docs/operations/
     OWNER_RECOVERY.md) — the alternative, letting any admin act when the Owner
-    is missing, would be exactly the admin-versus-admin power this removes.
+    is missing, would be exactly the admin-versus-admin power this removes. That
+    freeze covers demote, reactivate and granting admin; suspending or removing
+    an admin (`peer_action`) is open to every admin whether or not an Owner exists.
     """
+    if peer_action and not grants_admin:
+        if owner_id is not None and target_id == owner_id:
+            raise insufficient_role(
+                "the organization owner's role and access can only change through "
+                "an ownership transfer"
+            )
+        return
     if not (target_is_admin or grants_admin):
         return
     if owner_id is not None and actor_id == owner_id:
@@ -114,6 +134,6 @@ def assert_admin_governance(
     raise rbac_error(
         status.HTTP_403_FORBIDDEN,
         ADMIN_MANAGEMENT_REQUIRES_OWNER,
-        "only the organization owner can change, suspend or remove an administrator "
+        "only the organization owner can demote or reactivate an administrator "
         "or grant the administrator role",
     )

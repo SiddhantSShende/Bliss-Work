@@ -48,10 +48,17 @@ class FakePC {
   ondatachannel: ((e: unknown) => void) | null = null;
   transceivers: FakeTransceiver[] = [];
   createAnsweredFrom: FakeTransceiver[] | null = null;
+  /** How many audio m= sections the remote offer carries: 1 for an older app
+   *  (microphone only), 2 for one that reserves the system-audio slot. */
+  offerAudioSections = 1;
 
   addTransceiver(kindOrTrack: unknown, init?: { direction?: string }) {
     const isTrack = typeof kindOrTrack !== "string";
-    const tx = new FakeTransceiver(init?.direction ?? "sendrecv", isTrack ? kindOrTrack : null, null);
+    const tx = new FakeTransceiver(
+      init?.direction ?? "sendrecv",
+      isTrack ? kindOrTrack : null,
+      isTrack ? null : { kind: kindOrTrack },
+    );
     this.transceivers.push(tx);
     return tx;
   }
@@ -82,6 +89,11 @@ class FakePC {
       const associatedVideo = new FakeTransceiver("recvonly", null, { kind: "video", id: "remote-video-track" });
       associatedVideo.mid = "1";
       this.transceivers.push(associatedVideo);
+      if (this.offerAudioSections > 1) {
+        const screenAudio = new FakeTransceiver("recvonly", null, { kind: "audio", id: "remote-screen-audio" });
+        screenAudio.mid = "2";
+        this.transceivers.push(screenAudio);
+      }
     } else {
       if (this.signalingState !== "have-local-offer") {
         throw new DOMException("wrong state for remote answer", "InvalidStateError");
@@ -366,6 +378,7 @@ describe("camera off releases the capture device", () => {
     const getDisplayMedia = vi.fn(async () => ({
       getTracks: () => [screenTrack],
       getVideoTracks: () => [screenTrack],
+      getAudioTracks: () => [],
     }));
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia, getDisplayMedia } });
     await session.startShare();
@@ -386,3 +399,167 @@ describe("camera off releases the capture device", () => {
   });
 });
 
+
+describe("sharing system audio on a 1:1 call", () => {
+  const sysTrack = () => ({ kind: "audio", stop: vi.fn(), id: "sys-audio", readyState: "live", addEventListener: vi.fn() });
+  const screenVideo = () => ({
+    kind: "video",
+    stop: vi.fn(),
+    id: "screen",
+    readyState: "live",
+    addEventListener: vi.fn(),
+    getSettings: () => ({ displaySurface: "browser" }),
+  });
+  /** A getDisplayMedia that returns a screen with (or without) a system-audio track. */
+  function display(withAudio: boolean) {
+    const video = screenVideo();
+    const audio = sysTrack();
+    const tracks: unknown[] = withAudio ? [video, audio] : [video];
+    const stream = {
+      getTracks: () => tracks,
+      getVideoTracks: () => [video],
+      getAudioTracks: () => (tracks.includes(audio) ? [audio] : []),
+      removeTrack: (t: unknown) => tracks.splice(tracks.indexOf(t), 1),
+    };
+    const getDisplayMedia = vi.fn(async () => stream);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia, getDisplayMedia } });
+    return { getDisplayMedia, video, audio };
+  }
+
+  /** The offerer reserves the slot; the answerer adopts the offer's second audio section. */
+  async function answerer(sections: 1 | 2) {
+    pc.offerAudioSections = sections;
+    const session = makeSession("video");
+    await session.onOffer("offer-sdp");
+    return session;
+  }
+  const slot = () => pc.transceivers.find((t) => t.mid === "2");
+
+  it("answerer flips the offer's second audio section to sendrecv before answering", async () => {
+    await answerer(2);
+    expect(pc.createAnsweredFrom?.find((t) => t.mid === "2")?.direction).toBe("sendrecv");
+  });
+
+  it("answerer leaves the microphone's section alone", async () => {
+    await answerer(2);
+    expect(pc.transceivers.find((t) => t.mid === "0")?.direction).toBe("sendrecv");
+    expect(pc.transceivers.find((t) => t.mid === "0")?.sender.replaceTrack).not.toHaveBeenCalled();
+  });
+
+  it("offerer reserves a second audio transceiver beside the microphone", async () => {
+    const session = makeSession("video");
+    await session.prepareCaller();
+    const audioKinds = pc.transceivers.filter((t) => (t.receiver.track as { kind?: string } | null)?.kind === "audio");
+    expect(audioKinds).toHaveLength(1); // the slot; the mic was added via addTrack
+    expect(audioKinds[0]?.direction).toBe("sendrecv");
+    expect(audioKinds[0]?.sender.track).toBeNull(); // idle: nothing flows until a share
+  });
+
+  it("does not request audio from the browser unless the presenter opted in", async () => {
+    const session = await answerer(2);
+    const { getDisplayMedia } = display(false);
+    await session.startShare();
+    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
+  });
+
+  it("opted in: requests system audio and puts it on the slot, never on the microphone's sender", async () => {
+    const session = await answerer(2);
+    const { getDisplayMedia, audio } = display(true);
+    const res = await session.startShare({ audio: true });
+    expect(getDisplayMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        video: true,
+        audio: expect.objectContaining({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }),
+        selfBrowserSurface: "exclude",
+      }),
+    );
+    expect(res).toMatchObject({ surface: "browser", audio: true });
+    expect(slot()?.sender.track).toBe(audio);
+    expect(pc.transceivers.find((t) => t.mid === "0")?.sender.replaceTrack).not.toHaveBeenCalled();
+    expect(session.sharingAudio).toBe(true);
+  });
+
+  it("opted in but the source has no audio: reports it was NOT shared", async () => {
+    const session = await answerer(2);
+    display(false);
+    const res = await session.startShare({ audio: true });
+    expect(res).toMatchObject({ audio: false, audioUnavailable: "no-track" });
+    expect(session.sharingAudio).toBe(false);
+    expect(slot()?.sender.replaceTrack).not.toHaveBeenCalled();
+  });
+
+  it("peer without the slot: never asks for audio, says why", async () => {
+    const session = await answerer(1);
+    const { getDisplayMedia } = display(true);
+    const res = await session.startShare({ audio: true });
+    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
+    expect(res).toMatchObject({ audio: false, audioUnavailable: "peer-unsupported" });
+  });
+
+  it("stopping only the audio keeps the picture and frees the slot", async () => {
+    const session = await answerer(2);
+    const { audio, video } = display(true);
+    await session.startShare({ audio: true });
+    await session.stopShareAudio();
+    expect(audio.stop).toHaveBeenCalled();
+    expect(video.stop).not.toHaveBeenCalled();
+    expect(slot()?.sender.track).toBeNull();
+    expect(session.sharing).toBe(true);
+    expect(session.sharingAudio).toBe(false);
+  });
+
+  it("stopping the share stops the audio track and empties the slot", async () => {
+    const session = await answerer(2);
+    const { audio } = display(true);
+    await session.startShare({ audio: true });
+    await session.stopShare();
+    expect(audio.stop).toHaveBeenCalled();
+    expect(slot()?.sender.track).toBeNull();
+    expect(session.sharing).toBe(false);
+  });
+
+  it("a second share starts from a clean slot", async () => {
+    const session = await answerer(2);
+    display(true);
+    await session.startShare({ audio: true });
+    await session.stopShare();
+    const second = display(false);
+    const res = await session.startShare({ audio: true });
+    expect(second.getDisplayMedia).toHaveBeenCalledTimes(1);
+    expect(res.audio).toBe(false);
+    expect(slot()?.sender.track).toBeNull();
+  });
+
+  it("an audio track that ends on its own is reported; the share's own end is not", async () => {
+    const onShareAudioEnded = vi.fn();
+    pc.offerAudioSections = 2;
+    const session = new CallSession({
+      callId: "call-1",
+      peerId: "peer-1",
+      media: "video",
+      iceConfig: {},
+      sendFrame: vi.fn(),
+      onRemoteStream: vi.fn(),
+      onConnected: vi.fn(),
+      onClosed: vi.fn(),
+      onShareAudioEnded,
+    });
+    await session.onOffer("offer-sdp");
+    const { audio, video } = display(true);
+    await session.startShare({ audio: true });
+    const fire = (t: { addEventListener: ReturnType<typeof vi.fn> }) =>
+      (t.addEventListener.mock.calls.find((c) => c[0] === "ended")?.[1] as () => void)();
+
+    fire(audio);
+    await vi.waitFor(() => expect(onShareAudioEnded).toHaveBeenCalledTimes(1));
+
+    // The whole share going away ends both tracks: only the share-ended path applies.
+    const second = display(true);
+    await session.startShare({ audio: true });
+    second.video.readyState = "ended";
+    fire(second.audio);
+    await Promise.resolve();
+    expect(onShareAudioEnded).toHaveBeenCalledTimes(1);
+    void video;
+  });
+});

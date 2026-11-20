@@ -210,6 +210,29 @@
     "sharingYourScreen": "Sie teilen Ihren Bildschirm",
     "stopSharingTitle": "Freigabe beenden",
     "stop": "Stopp",
-    "slideOutOfTheWay": "Aus dem Weg schieben"
+    "slideOutOfTheWay": "Aus dem Weg schieben",
+    "dialog": {
+      "title": "Bildschirm freigeben",
+      "description": "Möchten Sie auch den Ton Ihres Computers mit den Teilnehmenden der Besprechung teilen?",
+      "audioLabel": "Systemton teilen",
+      "audioHint": "Die Teilnehmenden können Ton hören, der auf Ihrem Computer abgespielt wird, sofern unterstützt.",
+      "cancel": "Abbrechen",
+      "continue": "Freigabe fortsetzen"
+    },
+    "audio": {
+      "on": "Systemton wird geteilt",
+      "micSeparate": "Ihr Mikrofon ist davon getrennt",
+      "hint": "Alles, was Ihr Computer abspielt, wird an den Anruf gesendet – auch der Ton dieser Besprechung.",
+      "stop": "Ton beenden",
+      "stopTitle": "Systemton nicht mehr teilen und den Bildschirm weiter freigeben"
+    },
+    "notify": {
+      "audioUnavailable": "Systemton nicht verfügbar",
+      "audioUnavailableHint": "Ihr Browser oder Betriebssystem kann den Ton der gewählten Quelle nicht erfassen, daher wird Ihr Bildschirm ohne Ton geteilt. Versuchen Sie, einen Browser-Tab oder den gesamten Bildschirm freizugeben.",
+      "audioUnavailablePeer": "Geteilter Ton wird in diesem Anruf nicht unterstützt",
+      "audioUnavailablePeerHint": "Die App der anderen Person ist zu alt, um ihn zu empfangen, daher wird Ihr Bildschirm ohne Ton geteilt.",
+      "audioStopped": "Systemton beendet",
+      "audioStoppedHint": "Ihr Bildschirm wird weiterhin geteilt."
+    }
   }
 }

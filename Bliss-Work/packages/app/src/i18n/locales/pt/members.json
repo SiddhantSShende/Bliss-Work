@@ -74,7 +74,7 @@
     },
     "selfGuard": "Os administradores não podem modificar nem reduzir os próprios privilégios na organização. Entre em contato com o proprietário da organização se for necessária uma alteração de função.",
     "adminGovernance": {
-      "targetIsAdmin": "Somente o proprietário da organização pode alterar, suspender ou remover um administrador.",
+      "targetIsAdmin": "Somente o proprietário da organização pode rebaixar ou reativar um administrador.",
       "grantAdmin": "Somente o proprietário da organização pode conceder a função de administrador."
     },
     "ownership": {
@@ -153,7 +153,8 @@
       "removeTitle": "Remover do espaço de trabalho?",
       "suspendTitle": "Suspender membro?",
       "removeMessage": "<bold>{{name}}</bold> perderá o acesso a este espaço de trabalho imediatamente e deixará de aparecer no diretório. Tudo o que a pessoa escreveu permanece. Você pode convidá-la de volta a qualquer momento.",
-      "suspendMessage": "<bold>{{name}}</bold> será desconectada de todos os lugares e não poderá entrar novamente até você reativar o acesso. Nada é excluído."
+      "suspendMessage": "<bold>{{name}}</bold> será desconectada de todos os lugares e não poderá entrar novamente até você reativar o acesso. Nada é excluído.",
+      "adminNote": "Esta pessoa é administradora. O acesso de administrador dela termina com esta ação."
     },
     "sessions": {
       "loadError": {

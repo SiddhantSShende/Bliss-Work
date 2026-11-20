@@ -74,7 +74,7 @@
     },
     "selfGuard": "Los administradores no pueden modificar ni reducir sus propios privilegios en la organización. Contacta con el propietario de la organización si necesitas un cambio de rol.",
     "adminGovernance": {
-      "targetIsAdmin": "Solo el propietario de la organización puede modificar, suspender o eliminar a un administrador.",
+      "targetIsAdmin": "Solo el propietario de la organización puede degradar o reactivar a un administrador.",
       "grantAdmin": "Solo el propietario de la organización puede conceder el rol de administrador."
     },
     "ownership": {
@@ -153,7 +153,8 @@
       "removeTitle": "¿Eliminar del espacio de trabajo?",
       "suspendTitle": "¿Suspender al miembro?",
       "removeMessage": "<bold>{{name}}</bold> perderá el acceso a este espacio de trabajo de inmediato y desaparecerá del directorio. Todo lo que escribió permanece. Puedes volver a invitarlo en cualquier momento.",
-      "suspendMessage": "Se cerrará la sesión de <bold>{{name}}</bold> en todas partes y no podrá volver a iniciarla hasta que lo reactives. No se elimina nada."
+      "suspendMessage": "Se cerrará la sesión de <bold>{{name}}</bold> en todas partes y no podrá volver a iniciarla hasta que lo reactives. No se elimina nada.",
+      "adminNote": "Esta persona es administradora. Su acceso de administrador termina con esta acción."
     },
     "sessions": {
       "loadError": {

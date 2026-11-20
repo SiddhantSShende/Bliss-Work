@@ -210,6 +210,29 @@
     "sharingYourScreen": "You're sharing your screen",
     "stopSharingTitle": "Stop sharing",
     "stop": "Stop",
-    "slideOutOfTheWay": "Slide out of the way"
+    "slideOutOfTheWay": "Slide out of the way",
+    "dialog": {
+      "title": "Share Your Screen",
+      "description": "Would you also like to share your computer audio with meeting participants?",
+      "audioLabel": "Share system audio",
+      "audioHint": "Participants will be able to hear audio playing on your computer, where supported.",
+      "cancel": "Cancel",
+      "continue": "Continue Sharing"
+    },
+    "audio": {
+      "on": "Sharing system audio",
+      "micSeparate": "Your microphone is separate",
+      "hint": "Everything your computer plays is sent to the call, including sound from this meeting.",
+      "stop": "Stop audio",
+      "stopTitle": "Stop sharing system audio and keep sharing your screen"
+    },
+    "notify": {
+      "audioUnavailable": "System audio isn't available",
+      "audioUnavailableHint": "Your browser or operating system can't capture audio from what you selected, so your screen is being shared without sound. Try sharing a browser tab or the entire screen.",
+      "audioUnavailablePeer": "Shared audio isn't supported on this call",
+      "audioUnavailablePeerHint": "The other person's app is too old to receive it, so your screen is being shared without sound.",
+      "audioStopped": "System audio stopped",
+      "audioStoppedHint": "Your screen is still being shared."
+    }
   }
 }

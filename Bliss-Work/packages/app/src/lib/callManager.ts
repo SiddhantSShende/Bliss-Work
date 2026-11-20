@@ -2,6 +2,7 @@ import type { ClientFrame } from "@taskboard/shared";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
 import { logMicProcessing } from "./callMediaErrors";
 import i18n from "../i18n";
+import { SYSTEM_AUDIO_CONSTRAINTS, isLiveAudioTrack, type ShareStartOptions } from "./screenShareAudio";
 
 export type CallMedia = "audio" | "video";
 
@@ -68,6 +69,10 @@ export interface CallSessionOpts {
   /** The user stopped the share from the browser's own "Stop sharing" bar
    *  rather than from ours. */
   onShareEnded?: () => void;
+  /** The share's system audio stopped on its own (the source went away, or the
+   *  capture failed) while the picture carries on. NOT raised when the
+   *  presenter stopped the audio or the whole share themselves. */
+  onShareAudioEnded?: () => void;
   /** The metadata channel is open. Anything that has to reach the peer exactly
    *  once — the id of the call row backing this ring — is sent from here,
    *  because a send before this point is silently dropped. */
@@ -111,6 +116,11 @@ export class CallSession {
   private screen?: MediaStream;
   /** The pre-negotiated video slot — see the class note. */
   private videoTx?: RTCRtpTransceiver;
+  /** The pre-negotiated SECOND audio slot, reserved for shared system audio so
+   *  it travels beside the microphone rather than replacing it. Same reasoning
+   *  as the video slot: no renegotiation mid-call. Absent when the peer's app
+   *  predates it (it then never offered one). */
+  private screenAudioTx?: RTCRtpTransceiver;
   /** What the user has asked the camera to do, which is not the same as what is
    *  on the wire: while a screen is being shared the camera is off the sender
    *  and this is what it goes back to. */
@@ -163,7 +173,7 @@ export class CallSession {
     };
   }
 
-  private async acquire(): Promise<void> {
+  private async acquire(asCaller = false): Promise<void> {
     if (this.local) return;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: AUDIO_CONSTRAINTS,
@@ -190,6 +200,37 @@ export class CallSession {
       direction: "sendrecv",
       streams: [this.local],
     });
+    // The offerer reserves the system-audio slot; the answerer adopts the one
+    // the offer carries (adoptScreenAudioSlot) — see the class note on why the
+    // answerer cannot simply pre-create its own. An idle slot with no track
+    // sends nothing.
+    if (asCaller) {
+      this.screenAudioTx = this.pc.addTransceiver("audio", { direction: "sendrecv", streams: [this.local] });
+    }
+  }
+
+  /**
+   * Answerer: find the offer's second audio section and make it sendrecv, so
+   * this side can send its system audio too.
+   *
+   * Audio m= sections are told apart by position in the offer: the first is the
+   * microphone (acquire() adds that track before anything else, on both sides),
+   * the second is the system-audio slot. A transceiver the offer itself creates
+   * comes out recvonly, which is why it has to be flipped here — before
+   * createAnswer, so it lands in THIS answer with no second negotiation. An
+   * offer from an older app has only one audio section, and then there is no
+   * slot: sharing audio from this side is reported unavailable, never faked.
+   */
+  private adoptScreenAudioSlot(): void {
+    if (this.screenAudioTx) return;
+    const audioSections = this.pc
+      .getTransceivers()
+      .filter((t) => t.mid !== null && (t.receiver.track ?? t.sender.track)?.kind === "audio")
+      .sort((a, b) => Number(a.mid) - Number(b.mid) || 0);
+    const slot = audioSections[1];
+    if (!slot) return;
+    slot.direction = "sendrecv";
+    this.screenAudioTx = slot;
   }
 
   /** Attach the metadata channel and start reporting our own state on it. */
@@ -257,7 +298,7 @@ export class CallSession {
       // Before the offer, so the channel is described by it: only the offerer
       // may open one, and this session does not renegotiate.
       this.bindMeta(this.pc.createDataChannel("call-meta"));
-      await this.acquire();
+      await this.acquire(true);
       if (this.closed) return;
       const offer = await this.pc.createOffer();
       if (this.closed) return;
@@ -276,7 +317,7 @@ export class CallSession {
    *  call.accept. acquire() is idempotent, so startCaller() calling it again
    *  later is a no-op that reuses this same stream. */
   async prepareCaller(): Promise<void> {
-    await this.acquire();
+    await this.acquire(true);
   }
 
   /** Run a signaling step after all earlier ones finish, and never on a closed
@@ -310,6 +351,7 @@ export class CallSession {
     // the awaits above would make createAnswer throw.
     if (this.pc.signalingState !== "have-remote-offer") return;
     await this.reclaimVideoTransceiver();
+    this.adoptScreenAudioSlot();
     const answer = await this.pc.createAnswer();
     if (this.closed) return;
     await this.pc.setLocalDescription(answer);
@@ -416,6 +458,10 @@ export class CallSession {
   get sharing(): boolean {
     return !!this.screen;
   }
+  /** System audio is being SENT right now: a live track on a live share. */
+  get sharingAudio(): boolean {
+    return !!this.screen?.getAudioTracks().some((t) => isLiveAudioTrack(t));
+  }
 
   toggleMic(on?: boolean): boolean {
     const tracks = this.local?.getAudioTracks() ?? [];
@@ -480,20 +526,32 @@ export class CallSession {
   }
 
   /**
-   * Start sharing a screen, window or tab.
+   * Start sharing a screen, window or tab, optionally with its audio.
    *
    * Returns what the user actually picked, as the browser reports it
    * (`displaySurface`): "monitor" | "window" | "browser". The API accepts those
    * spellings directly, so the caller can hand the value straight to
    * POST /calls/{id}/share without translating it.
+   *
+   * `audio` reports what was actually put on the wire, not what was asked for:
+   * the browser may offer no audio for the chosen source, and the peer may have
+   * no slot for it. `audioUnavailable` says which, when it was asked for and
+   * did not happen.
    */
-  async startShare(): Promise<string> {
+  async startShare(
+    opts: ShareStartOptions = {},
+  ): Promise<{ surface: string; audio: boolean; audioUnavailable?: "no-track" | "peer-unsupported" }> {
     // Queued like every other signaling step (see enqueue and setCam above):
     // without this, a share started the instant setCam is also mid-flight
     // could interleave their replaceTrack() calls on the same sender.
     const result = await this.enqueue(async () => {
       if (!this.videoTx) throw new Error("call has no video slot");
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      // Audio is requested only when asked for AND there is somewhere to send it.
+      const askAudio = !!opts.audio && !!this.screenAudioTx;
+      const constraints = askAudio
+        ? { video: true, audio: SYSTEM_AUDIO_CONSTRAINTS, selfBrowserSurface: "exclude", systemAudio: "include" }
+        : { video: true, audio: false };
+      const stream = await navigator.mediaDevices.getDisplayMedia(constraints as DisplayMediaStreamOptions);
       // Same race as acquire(): the call (or the share) can end while the
       // picker is still open. A stream landing after close() has nothing left
       // to stop it, so it must be stopped here rather than wired into the
@@ -516,13 +574,46 @@ export class CallSession {
       track.addEventListener("ended", () => {
         void this.stopShare().then(() => this.o.onShareEnded?.());
       });
+      const audioTrack = stream.getAudioTracks()[0];
+      let audio = false;
+      if (audioTrack && askAudio && this.screenAudioTx) {
+        await this.screenAudioTx.sender.replaceTrack(audioTrack);
+        audio = true;
+        audioTrack.addEventListener("ended", () => {
+          // The whole share ending ends this track too — that is onShareEnded's
+          // to report, not a lost-audio notice. Only a share still going is.
+          if (this.screen !== stream || track.readyState !== "live") return;
+          void this.stopShareAudio().then(() => this.o.onShareAudioEnded?.());
+        });
+      } else if (audioTrack) {
+        // Audio we did not ask for (or cannot send) must not linger, capturing.
+        audioTrack.stop();
+        stream.removeTrack(audioTrack);
+      }
       this.announce();
       const settings = track.getSettings() as MediaTrackSettings & { displaySurface?: string };
-      return settings.displaySurface ?? "monitor";
+      return {
+        surface: settings.displaySurface ?? "monitor",
+        audio,
+        audioUnavailable: opts.audio && !audio ? (this.screenAudioTx ? "no-track" : "peer-unsupported") : undefined,
+      } as const;
     });
     // undefined means the session closed before this step's turn came up.
     if (result === undefined) throw new Error("call ended");
     return result;
+  }
+
+  /** Stop sending the computer's sound but keep the picture. The microphone is
+   *  a different sender and is not touched. Safe when there is no audio. */
+  async stopShareAudio(): Promise<void> {
+    await this.enqueue(async () => {
+      for (const t of this.screen?.getAudioTracks() ?? []) {
+        t.stop();
+        this.screen?.removeTrack(t);
+      }
+      await this.screenAudioTx?.sender.replaceTrack(null);
+      this.announce();
+    });
   }
 
   /** Stop sharing and give the video slot back to the camera, if the user had
@@ -539,6 +630,8 @@ export class CallSession {
       this.screen = undefined;
       const cam = this.local?.getVideoTracks()[0] ?? null;
       await this.videoTx?.sender.replaceTrack(this.camWanted ? cam : null);
+      // Nothing of the share may keep flowing once it is over.
+      await this.screenAudioTx?.sender.replaceTrack(null);
       this.announce();
     });
   }

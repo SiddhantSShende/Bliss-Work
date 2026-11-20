@@ -5,6 +5,7 @@ import { useRuntime } from "./runtime";
 import { useSession } from "../store/session";
 import { CallSession, type CallMedia } from "./callManager";
 import { isGetUserMediaDenied } from "./callMediaErrors";
+import { mayCaptureMeetingAudio, type ShareStartOptions } from "./screenShareAudio";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { addCallParticipants } from "./addCallParticipants";
@@ -37,6 +38,13 @@ export interface CallState {
    *  makes the Stop control the sharer's alone — the API has no way to stop
    *  anyone else's share either. */
   sharing: boolean;
+  /** Our computer's audio is being sent with the share — set only while a live
+   *  audio track is on the wire, never merely because it was asked for. Distinct
+   *  from the microphone (`micOn`), which is a different track. */
+  sharingAudio?: boolean;
+  /** While `sharingAudio`: the share may be pulling the call's own sound back in
+   *  (a window or the whole screen rather than a tab). */
+  audioEchoRisk?: boolean;
   /** The peer is sharing theirs. */
   peerSharing: boolean;
   /** The peer's camera is on. */
@@ -64,8 +72,11 @@ export interface CallApi extends CallState {
   hangup: () => void;
   toggleMic: () => void;
   toggleCam: () => void;
-  /** Start or stop sharing this screen. */
-  toggleShare: () => void;
+  /** Start or stop sharing this screen. `audio` (from the confirmation dialog)
+   *  adds the computer's sound; it is ignored when stopping. */
+  toggleShare: (opts?: ShareStartOptions) => void;
+  /** Stop sending the computer's sound but keep sharing the screen. */
+  stopShareAudio: () => void;
   /** Pull more people in. Rejects with a message worth showing when the call
    *  cannot be widened — the room is what carries three or more people, so a
    *  deployment without an SFU adds nobody rather than adding someone who
@@ -88,6 +99,7 @@ const IDLE: CallState = {
   micOn: true,
   camOn: true,
   sharing: false,
+  sharingAudio: false,
   peerSharing: false,
   peerCamOn: false,
   remoteVideo: false,
@@ -292,8 +304,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
               break;
           }
         },
+        onShareAudioEnded: () => {
+          setState((st) => ({ ...st, sharingAudio: false }));
+          toast(t("screenShare.notify.audioStopped"), { description: t("screenShare.notify.audioStoppedHint") });
+        },
         onShareEnded: () => {
-          setState((st) => ({ ...st, sharing: false, screenStream: undefined }));
+          setState((st) => ({ ...st, sharing: false, sharingAudio: false, screenStream: undefined }));
           if (recordRef.current) void api.stopScreenShare(recordRef.current).catch(() => {});
         },
         onClosed: (reason) => {
@@ -303,7 +319,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       sessionRef.current = s;
       return s;
     },
-    [api, enterRoom, rtc, teardown],
+    [api, enterRoom, rtc, teardown, t],
   );
 
   /**
@@ -446,20 +462,33 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       );
   }, [t]);
 
-  const toggleShare = useCallback(() => {
+  const toggleShare = useCallback((opts?: ShareStartOptions) => {
     const s = sessionRef.current;
     if (!s) return;
     const record = recordRef.current;
     void (async () => {
       if (s.sharing) {
         await s.stopShare();
-        setState((st) => ({ ...st, sharing: false, screenStream: undefined }));
+        setState((st) => ({ ...st, sharing: false, sharingAudio: false, screenStream: undefined }));
         if (record) await api.stopScreenShare(record).catch(() => {});
         return;
       }
       let surface: string;
+      let audio = false;
       try {
-        surface = await s.startShare();
+        const started = await s.startShare({ audio: !!opts?.audio });
+        surface = started.surface;
+        audio = started.audio;
+        // Asked for, not delivered — say so, rather than let the presenter
+        // assume the call can hear them.
+        if (opts?.audio && !audio) {
+          const peer = started.audioUnavailable === "peer-unsupported";
+          toast(t(peer ? "screenShare.notify.audioUnavailablePeer" : "screenShare.notify.audioUnavailable"), {
+            description: t(
+              peer ? "screenShare.notify.audioUnavailablePeerHint" : "screenShare.notify.audioUnavailableHint",
+            ),
+          });
+        }
       } catch (e) {
         // Dismissing the picker is a normal thing to do, and not worth a toast.
         // Anything else is.
@@ -468,7 +497,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         }
         return;
       }
-      setState((st) => ({ ...st, sharing: true, screenStream: s.screenStream }));
+      setState((st) => ({
+        ...st,
+        sharing: true,
+        sharingAudio: audio,
+        audioEchoRisk: audio && mayCaptureMeetingAudio(surface),
+        screenStream: s.screenStream,
+      }));
       // Tell the server what is on screen. The picture is already on its way
       // over the peer connection — this is the room's record of who is sharing
       // and what they picked, which is what someone arriving later reads.
@@ -477,6 +512,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
     })();
   }, [api, t]);
+
+  const stopShareAudio = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s) return;
+    void s.stopShareAudio().then(() => setState((st) => ({ ...st, sharingAudio: false })));
+  }, []);
 
   const addPeople = useCallback(
     async (userIds: string[]) => {
@@ -658,8 +699,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => primeCallNotifications(), []);
 
   const value = useMemo<CallApi>(
-    () => ({ ...state, invite, accept, decline, hangup, toggleMic, toggleCam, toggleShare, addPeople }),
-    [state, invite, accept, decline, hangup, toggleMic, toggleCam, toggleShare, addPeople],
+    () => ({
+      ...state,
+      invite,
+      accept,
+      decline,
+      hangup,
+      toggleMic,
+      toggleCam,
+      toggleShare,
+      stopShareAudio,
+      addPeople,
+    }),
+    [state, invite, accept, decline, hangup, toggleMic, toggleCam, toggleShare, stopShareAudio, addPeople],
   );
   return <CallCtx.Provider value={value}>{children}</CallCtx.Provider>;
 }

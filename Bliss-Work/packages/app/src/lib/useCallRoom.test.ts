@@ -33,9 +33,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { DisconnectReason, Room, RoomEvent, Track } from "livekit-client";
 import { ApiError } from "@taskboard/shared";
+import { toast } from "sonner";
 import { useCallRoom } from "./useCallRoom";
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 
 const h = vi.hoisted(() => ({
   api: {
@@ -64,6 +65,7 @@ vi.mock("livekit-client", async (importOriginal) => {
       stop: vi.fn(),
       mediaStreamTrack: {
         readyState: "live",
+        kind: source === "microphone" || source === "screen_share_audio" ? "audio" : "video",
         getSettings: () => ({ displaySurface: "monitor" }),
       },
     };
@@ -82,6 +84,8 @@ vi.mock("livekit-client", async (importOriginal) => {
     /** Set by a test right before advancing past scheduleRefresh's delay, to
      *  make the next connect() call reject — the "failed refresh" scenario. */
     nextConnectError: Error | null = null;
+    /** LiveKit's ConnectionState string; tests flip it to "reconnecting" to mimic a media reconnect. */
+    state = "connected";
     connectCalls: { url?: string; token?: string }[] = [];
     disconnectCalls: { stopTracks?: boolean }[] = [];
     localParticipant = {
@@ -111,13 +115,29 @@ vi.mock("livekit-client", async (importOriginal) => {
         if (enabled) this.pubs.set(actual.Track.Source.Camera, { track: fakeLocalTrack(actual.Track.Source.Camera), isMuted: false });
         else this.pubs.delete(actual.Track.Source.Camera);
       },
-      async setScreenShareEnabled(enabled: boolean) {
+      /** Every setScreenShareEnabled(true, …) call's arguments. */
+      shareCalls: [] as unknown[][],
+      /** Whether the picked source supplies audio when it is asked for. */
+      sourceHasAudio: true,
+      async setScreenShareEnabled(enabled: boolean, ...rest: unknown[]) {
         if (enabled) {
+          this.shareCalls.push(rest);
           const track = fakeLocalTrack(actual.Track.Source.ScreenShare);
           this.pubs.set(actual.Track.Source.ScreenShare, { track, isMuted: false });
+          if (rest[0] && (rest[0] as { audio?: unknown }).audio && this.sourceHasAudio) {
+            this.pubs.set(actual.Track.Source.ScreenShareAudio, {
+              track: fakeLocalTrack(actual.Track.Source.ScreenShareAudio),
+              isMuted: false,
+            });
+          }
           return { track };
         }
         this.pubs.delete(actual.Track.Source.ScreenShare);
+        this.pubs.delete(actual.Track.Source.ScreenShareAudio);
+        return undefined;
+      },
+      async unpublishTrack(track: ReturnType<typeof fakeLocalTrack>) {
+        this.pubs.delete(track.source);
         return undefined;
       },
       publishTrack: vi.fn(async function (this: FakeRoom["localParticipant"], track: ReturnType<typeof fakeLocalTrack>) {
@@ -186,12 +206,15 @@ type FakeRoomInstance = {
   connectCalls: { url?: string; token?: string }[];
   disconnectCalls: { stopTracks?: boolean }[];
   nextConnectError: Error | null;
+  state: string;
   localParticipant: {
     pubs: Map<string, { track: FakeLocalTrack; isMuted: boolean }>;
     publishTrack: ReturnType<typeof vi.fn>;
     isMicrophoneEnabled: boolean;
     isCameraEnabled: boolean;
     isScreenShareEnabled: boolean;
+    shareCalls: unknown[][];
+    sourceHasAudio: boolean;
   };
 };
 const FakeRoomClass = Room as unknown as { instances: FakeRoomInstance[] };
@@ -790,5 +813,237 @@ describe("useCallRoom — scheduled token refresh (scheduleRefresh)", () => {
 
     expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
     expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
+  });
+});
+
+describe("useCallRoom — optional system audio with a screen share", () => {
+  const audioPub = (room: { localParticipant: { pubs: Map<string, unknown> } }) =>
+    room.localParticipant.pubs.get(Track.Source.ScreenShareAudio);
+
+  beforeEach(() => {
+    (toast as unknown as ReturnType<typeof vi.fn>).mockClear();
+  });
+
+  it("asks the browser for NO audio when the box was not ticked — the share is exactly what it always was", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare();
+    });
+    expect(fakeRoom.localParticipant.shareCalls).toEqual([[]]);
+    expect(audioPub(fakeRoom)).toBeUndefined();
+    expect(result.current.systemAudio).toBeNull();
+  });
+
+  it("ticked: asks for unprocessed audio, excludes this tab, publishes it as music — and the mic is untouched", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleMic();
+    });
+    const mic = fakeRoom.localParticipant.pubs.get(Track.Source.Microphone)!.track;
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    const [capture, publish] = fakeRoom.localParticipant.shareCalls[0]!;
+    expect(capture).toMatchObject({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      selfBrowserSurface: "exclude",
+    });
+    expect(publish).toMatchObject({ dtx: false });
+    expect(audioPub(fakeRoom)).toBeDefined();
+    expect(result.current.systemAudio).toEqual({ echoRisk: true }); // a monitor, not a tab
+    expect(result.current.micOn).toBe(true);
+    expect(fakeRoom.localParticipant.pubs.get(Track.Source.Microphone)!.track).toBe(mic);
+    expect(mic.stop).not.toHaveBeenCalled();
+  });
+
+  it("ticked but the source has no audio: never claims it is shared, and says so", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    fakeRoom.localParticipant.sourceHasAudio = false;
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    expect(result.current.sharing).toBe(true); // the picture still goes out
+    expect(result.current.systemAudio).toBeNull();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(String((toast as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toMatch(/System audio isn't available/);
+  });
+
+  it("stopping only the audio keeps the screen, drops the indicator, and raises no notice", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    await act(async () => {
+      await result.current.stopSystemAudio();
+    });
+    expect(audioPub(fakeRoom)).toBeUndefined();
+    expect(result.current.systemAudio).toBeNull();
+    expect(result.current.sharing).toBe(true);
+    expect(fakeRoom.localParticipant.isScreenShareEnabled).toBe(true);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("stopping the whole share removes the audio with it, with no 'audio stopped' notice", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    await act(async () => {
+      await result.current.toggleShare();
+    });
+    expect(audioPub(fakeRoom)).toBeUndefined();
+    expect(result.current.systemAudio).toBeNull();
+    expect(result.current.sharing).toBe(false);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("the audio vanishing by itself while the picture continues is reported — the indicator must not lie", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    const track = audioPub(fakeRoom) as { track: unknown };
+    fakeRoom.localParticipant.pubs.delete(Track.Source.ScreenShareAudio);
+    act(() => {
+      fakeRoom.fire(RoomEvent.LocalTrackUnpublished, { source: Track.Source.ScreenShareAudio, track: track.track });
+    });
+    expect(result.current.systemAudio).toBeNull();
+    expect(result.current.sharing).toBe(true);
+    expect(String((toast as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toMatch(/System audio stopped/);
+  });
+
+  it("the audio and picture both ending together (browser's Stop sharing bar) is not reported as lost audio", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    const screen = fakeRoom.localParticipant.pubs.get(Track.Source.ScreenShare)!;
+    screen.track.mediaStreamTrack.readyState = "ended";
+    fakeRoom.localParticipant.pubs.delete(Track.Source.ScreenShareAudio);
+    fakeRoom.localParticipant.pubs.delete(Track.Source.ScreenShare);
+    act(() => {
+      fakeRoom.fire(RoomEvent.LocalTrackUnpublished, { source: Track.Source.ScreenShareAudio });
+      fakeRoom.fire(RoomEvent.LocalTrackUnpublished, { source: Track.Source.ScreenShare });
+    });
+    expect(result.current.sharing).toBe(false);
+    expect(result.current.systemAudio).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe("useCallRoom — a full media reconnect while sharing", () => {
+  beforeEach(() => {
+    (toast as unknown as ReturnType<typeof vi.fn>).mockClear();
+    h.api.stopScreenShare.mockClear();
+  });
+
+  /** LiveKit's order: unpublish everything, republish, THEN raise Reconnected — all while "reconnecting". */
+  function reconnect(fakeRoom: FakeRoomInstance, { audioBack, screenBack = true }: { audioBack: boolean; screenBack?: boolean }) {
+    fakeRoom.state = "reconnecting";
+    const pubs = fakeRoom.localParticipant.pubs;
+    const screen = pubs.get(Track.Source.ScreenShare);
+    const audio = pubs.get(Track.Source.ScreenShareAudio);
+    if (!audioBack) pubs.delete(Track.Source.ScreenShareAudio);
+    if (!screenBack) pubs.delete(Track.Source.ScreenShare);
+    fakeRoom.fire(RoomEvent.LocalTrackUnpublished, { source: Track.Source.ScreenShare, track: screen?.track });
+    fakeRoom.fire(RoomEvent.LocalTrackUnpublished, { source: Track.Source.ScreenShareAudio, track: audio?.track });
+    fakeRoom.state = "connected";
+    fakeRoom.fire(RoomEvent.Reconnected);
+  }
+
+  it("keeps the share and its audio controls when LiveKit republishes them — no false 'share ended'", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    act(() => reconnect(fakeRoom, { audioBack: true }));
+    expect(result.current.sharing).toBe(true);
+    expect(result.current.systemAudio).not.toBeNull();
+    expect(h.api.stopScreenShare).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("if the audio did not come back, drops the indicator and says so; the picture continues", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    act(() => reconnect(fakeRoom, { audioBack: false }));
+    expect(result.current.sharing).toBe(true);
+    expect(result.current.systemAudio).toBeNull();
+    expect(String((toast as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toMatch(/System audio stopped/);
+  });
+
+  it("if the share itself did not come back, ends it everywhere (state and server record)", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    act(() => reconnect(fakeRoom, { audioBack: false, screenBack: false }));
+    expect(result.current.sharing).toBe(false);
+    expect(result.current.systemAudio).toBeNull();
+    expect(h.api.stopScreenShare).toHaveBeenCalledWith("call-1");
+  });
+});
+
+describe("useCallRoom — system audio across the scheduled token refresh", () => {
+  const audioPub = (room: { localParticipant: { pubs: Map<string, unknown> } }) =>
+    room.localParticipant.pubs.get(Track.Source.ScreenShareAudio);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    (toast as unknown as ReturnType<typeof vi.fn>).mockClear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function advancePastRefresh() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(13 * 60 * 1000);
+    });
+  }
+
+  it("survives the scheduled token-refresh reconnect: same audio track republished, indicator stays honest", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    const held = (audioPub(fakeRoom) as { track: { stop: ReturnType<typeof vi.fn> } }).track;
+    fakeRoom.localParticipant.publishTrack.mockClear();
+
+    await advancePastRefresh();
+
+    expect(held.stop).not.toHaveBeenCalled();
+    expect(fakeRoom.localParticipant.publishTrack).toHaveBeenCalledWith(
+      held,
+      expect.objectContaining({ dtx: false }),
+    );
+    expect(audioPub(fakeRoom)).toBeDefined();
+    expect(result.current.systemAudio).not.toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("a refresh that cannot republish the audio stops it and says so rather than leaving a false indicator", async () => {
+    const { result, fakeRoom } = await joinedRoom();
+    await act(async () => {
+      await result.current.toggleShare({ audio: true });
+    });
+    const held = (audioPub(fakeRoom) as { track: { stop: ReturnType<typeof vi.fn> } }).track;
+    fakeRoom.localParticipant.publishTrack.mockImplementation(async function (
+      this: unknown,
+      track: { source: string },
+    ) {
+      if (track.source === Track.Source.ScreenShareAudio) throw new Error("negotiation failed");
+      (fakeRoom.localParticipant.pubs as Map<string, unknown>).set(track.source, { track, isMuted: false });
+      return { track };
+    });
+
+    await advancePastRefresh();
+
+    expect(held.stop).toHaveBeenCalled();
+    expect(result.current.systemAudio).toBeNull();
+    expect(result.current.sharing).toBe(true);
+    expect(String((toast as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toMatch(/System audio stopped/);
   });
 });

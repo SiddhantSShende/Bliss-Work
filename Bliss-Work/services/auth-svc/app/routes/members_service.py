@@ -472,6 +472,10 @@ async def set_status_tx(
         actor_id=principal.user_id,
         owner_id=await get_owner_id(conn, principal.org_id),
         target_is_admin="org_admin" in member.roles,
+        # Any admin may suspend or remove another admin; reactivating one stays
+        # with the Owner. The Owner as a target was refused above.
+        peer_action=new_status in ("suspended", "removed"),
+        target_id=user_id,
     )
     if member.status == new_status:
         return member  # idempotent
@@ -495,6 +499,10 @@ async def set_status_tx(
     meta = session_events.context_meta(ip=ip, user_agent=user_agent, request_id=request_id)
     meta["from"] = member.status
     meta["to"] = new_status
+    if "org_admin" in member.roles:
+        # Admin-to-admin: say so in the record itself. Removal drops the target's
+        # roles, so the role cannot be reconstructed from the user row afterwards.
+        meta["targetRole"] = "org_admin"
     await service.write_audit(
         conn,
         org_id=principal.org_id,

@@ -100,11 +100,32 @@ describe("ordinary members are unchanged", () => {
   });
 });
 
-describe("admin versus admin (F-11)", () => {
-  it("a non-owner admin sees no role, suspend or remove control for another admin", () => {
+describe("admin versus admin", () => {
+  it("a non-owner admin can suspend and remove another admin, but not demote them", () => {
     mount(ADMIN, false, false);
-    expect(screen.getByText(/only the organization owner can change, suspend or remove an administrator/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /demote|make admin|suspend|remove|reactivate/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /demote/i })).toBeDisabled();
+    expect(screen.getByText(/only the organization owner can demote or reactivate an administrator/i)).toBeInTheDocument();
+  });
+
+  it("warns that the person is an administrator before suspending or removing them", async () => {
+    const { user } = mount(ADMIN, false, false);
+    await user.click(screen.getByRole("button", { name: /suspend/i }));
+    expect(await screen.findByText(/this person is an administrator/i)).toBeInTheDocument();
+  });
+
+  it("does not show the administrator warning for an ordinary member", async () => {
+    const { user } = mount(MEMBER, false, false);
+    await user.click(screen.getByRole("button", { name: /suspend/i }));
+    await screen.findByText(/signed out everywhere/i);
+    expect(screen.queryByText(/this person is an administrator/i)).toBeNull();
+  });
+
+  it("a non-owner admin cannot reactivate a suspended admin, but can still remove them", () => {
+    mount(person("sa", { roles: ["org_admin"], status: "suspended" }), false, false);
+    expect(screen.queryByRole("button", { name: /reactivate/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
   });
 
   it("the owner keeps every control over another admin", () => {
@@ -112,6 +133,11 @@ describe("admin versus admin (F-11)", () => {
     expect(screen.getByRole("button", { name: /demote/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
+  });
+
+  it("the owner can reactivate a suspended admin", () => {
+    mount(person("sa", { roles: ["org_admin"], status: "suspended" }), false, true);
+    expect(screen.getByRole("button", { name: /reactivate/i })).toBeEnabled();
   });
 });
 

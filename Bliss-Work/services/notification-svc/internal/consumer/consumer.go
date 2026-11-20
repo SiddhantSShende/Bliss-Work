@@ -51,6 +51,12 @@ type Consumer struct {
 	// pending collects the current batch's new notifications. runBatch is the
 	// only goroutine that touches it, so it needs no lock.
 	pending []push.Notification
+
+	// brokers and missingTopics exist for watchMissingTopics (topics.go): the
+	// topics this process had to leave out of its subscription because the broker
+	// does not have them yet.
+	brokers       []string
+	missingTopics []string
 }
 
 // Pusher delivers committed notifications to the recipients' phones. It must not
@@ -81,10 +87,14 @@ func (c *Consumer) SetPusher(p Pusher) { c.pusher = p }
 // so this triggers the identical graceful-shutdown-then-restart path as any
 // other fatal condition in the process.
 func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func(), authInternalBase, authInternalToken string) *Consumer {
+	// Only topics the broker has: one absent topic would otherwise leave this
+	// whole group with empty assignments and no error — see topics.go.
+	topics, missing := resolveSubscription(brokers,
+		[]string{events.TopicTask, events.TopicAuth, events.TopicMessaging, events.TopicBilling}, log)
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers:        brokers,
 		GroupID:        "notification-svc",
-		GroupTopics:    []string{events.TopicTask, events.TopicAuth, events.TopicMessaging, events.TopicBilling},
+		GroupTopics:    topics,
 		MinBytes:       1,
 		MaxBytes:       10e6,
 		CommitInterval: 0, // commit synchronously after successful handling
@@ -121,7 +131,8 @@ func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func(), au
 	if authInternalToken != "" {
 		admins = orgadmins.New(authInternalBase, authInternalToken)
 	}
-	return &Consumer{pool: pool, reader: r, dlq: dlq, log: log, stop: stop, orgAdmins: admins}
+	return &Consumer{pool: pool, reader: r, dlq: dlq, log: log, stop: stop, orgAdmins: admins,
+		brokers: brokers, missingTopics: missing}
 }
 
 // Run consumes until ctx is cancelled. The loop body is wrapped so a panic in
@@ -130,6 +141,9 @@ func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func(), au
 func (c *Consumer) Run(ctx context.Context) {
 	defer c.reader.Close()
 	defer c.dlq.Close()
+	if len(c.missingTopics) > 0 {
+		go c.watchMissingTopics(ctx)
+	}
 	for ctx.Err() == nil {
 		c.runBatch(ctx)
 	}

@@ -84,6 +84,9 @@ export class MeetingWindowManager {
   open(callId: string, media?: "video" | "voice"): void {
     const existing = this.windows.get(callId);
     if (existing && !existing.isDestroyed()) {
+      // focus() alone leaves a minimised window minimised on Windows, so the
+      // status pill's "open meeting" click would do nothing visible.
+      if (existing.isMinimized()) existing.restore();
       existing.focus();
       return;
     }

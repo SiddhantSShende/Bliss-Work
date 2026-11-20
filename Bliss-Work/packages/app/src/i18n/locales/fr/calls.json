@@ -211,6 +211,29 @@
     "sharingYourScreen": "Vous partagez votre écran",
     "stopSharingTitle": "Arrêter le partage",
     "stop": "Arrêter",
-    "slideOutOfTheWay": "Écarter"
+    "slideOutOfTheWay": "Écarter",
+    "dialog": {
+      "title": "Partager votre écran",
+      "description": "Souhaitez-vous aussi partager le son de votre ordinateur avec les participants à la réunion ?",
+      "audioLabel": "Partager le son du système",
+      "audioHint": "Les participants pourront entendre le son diffusé sur votre ordinateur, lorsque c'est pris en charge.",
+      "cancel": "Annuler",
+      "continue": "Continuer le partage"
+    },
+    "audio": {
+      "on": "Partage du son du système",
+      "micSeparate": "Votre micro est indépendant",
+      "hint": "Tout ce que votre ordinateur diffuse est envoyé à l'appel, y compris le son de cette réunion.",
+      "stop": "Arrêter le son",
+      "stopTitle": "Arrêter de partager le son du système et continuer à partager l'écran"
+    },
+    "notify": {
+      "audioUnavailable": "Le son du système n'est pas disponible",
+      "audioUnavailableHint": "Votre navigateur ou votre système d'exploitation ne peut pas capturer le son de la source choisie ; votre écran est donc partagé sans son. Essayez de partager un onglet du navigateur ou tout l'écran.",
+      "audioUnavailablePeer": "Le son partagé n'est pas pris en charge sur cet appel",
+      "audioUnavailablePeerHint": "L'application de l'autre personne est trop ancienne pour le recevoir ; votre écran est donc partagé sans son.",
+      "audioStopped": "Le partage du son du système s'est arrêté",
+      "audioStoppedHint": "Votre écran est toujours partagé."
+    }
   }
 }

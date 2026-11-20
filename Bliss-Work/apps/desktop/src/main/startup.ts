@@ -1,4 +1,5 @@
 import { app, desktopCapturer, session } from "electron";
+import { displayMediaStreams } from "./display-media";
 
 /** How long after launch a GPU-process death triggers the hardware-acceleration
  *  safe-mode relaunch below. Scoped to startup only — see installGpuSafeModeGuard. */
@@ -53,10 +54,10 @@ export function installGpuSafeModeGuard(): void {
  */
 export function installDisplayMediaHandler(): void {
   session.defaultSession.setDisplayMediaRequestHandler(
-    (_request, callback) => {
+    (request, callback) => {
       desktopCapturer
         .getSources({ types: ["screen"] })
-        .then((sources) => callback(sources[0] ? { video: sources[0] } : {}))
+        .then((sources) => callback(displayMediaStreams(sources[0], request.audioRequested, process.platform)))
         // An empty stream is how this API says "cancelled", which the
         // renderer already treats as a non-event rather than an error.
         .catch(() => callback({}));

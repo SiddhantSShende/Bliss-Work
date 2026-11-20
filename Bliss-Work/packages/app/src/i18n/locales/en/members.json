@@ -74,7 +74,7 @@
     },
     "selfGuard": "Administrators cannot modify or reduce their own organizational privileges. Contact the organization Owner if a role change is required.",
     "adminGovernance": {
-      "targetIsAdmin": "Only the organization owner can change, suspend or remove an administrator.",
+      "targetIsAdmin": "Only the organization owner can demote or reactivate an administrator.",
       "grantAdmin": "Only the organization owner can grant the administrator role."
     },
     "ownership": {
@@ -153,7 +153,8 @@
       "removeTitle": "Remove from workspace?",
       "suspendTitle": "Suspend member?",
       "removeMessage": "<bold>{{name}}</bold> will lose access to this workspace immediately and disappear from the directory. Everything they wrote stays. You can invite them back at any time.",
-      "suspendMessage": "<bold>{{name}}</bold> will be signed out everywhere and won't be able to sign back in until you reactivate them. Nothing is deleted."
+      "suspendMessage": "<bold>{{name}}</bold> will be signed out everywhere and won't be able to sign back in until you reactivate them. Nothing is deleted.",
+      "adminNote": "This person is an administrator. Their administrator access ends with this action."
     },
     "sessions": {
       "loadError": {

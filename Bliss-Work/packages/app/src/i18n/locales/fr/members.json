@@ -74,7 +74,7 @@
     },
     "selfGuard": "Les administrateurs ne peuvent ni modifier ni réduire leurs propres privilèges dans l'organisation. Contactez le propriétaire de l'organisation si un changement de rôle est nécessaire.",
     "adminGovernance": {
-      "targetIsAdmin": "Seul le propriétaire de l'organisation peut modifier, suspendre ou supprimer un administrateur.",
+      "targetIsAdmin": "Seul le propriétaire de l'organisation peut rétrograder ou réactiver un administrateur.",
       "grantAdmin": "Seul le propriétaire de l'organisation peut attribuer le rôle d'administrateur."
     },
     "ownership": {
@@ -153,7 +153,8 @@
       "removeTitle": "Retirer de l'espace de travail ?",
       "suspendTitle": "Suspendre le membre ?",
       "removeMessage": "<bold>{{name}}</bold> perdra immédiatement l'accès à cet espace de travail et disparaîtra de l'annuaire. Tout ce qui a été écrit est conservé. Vous pouvez inviter cette personne à revenir à tout moment.",
-      "suspendMessage": "Le compte de <bold>{{name}}</bold> sera déconnecté partout et ne pourra pas se reconnecter tant que vous ne l'aurez pas réactivé. Rien n'est supprimé."
+      "suspendMessage": "Le compte de <bold>{{name}}</bold> sera déconnecté partout et ne pourra pas se reconnecter tant que vous ne l'aurez pas réactivé. Rien n'est supprimé.",
+      "adminNote": "Cette personne est administratrice. Son accès administrateur prend fin avec cette action."
     },
     "sessions": {
       "loadError": {

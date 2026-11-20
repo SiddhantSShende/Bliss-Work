@@ -24,6 +24,15 @@ export function CallAudioSinks({ participants }: { participants: RoomParticipant
         .map((p) => (
           <AudioSink key={p.identity} track={p.audioTrack} />
         ))}
+      {participants
+        // The sound of someone's shared screen — a track of its own, separate
+        // from their voice, so it plays on its own element and the two mix in
+        // the browser. Never your OWN share's audio played back at yourself:
+        // that is the feedback loop.
+        .filter((p) => !p.isLocal && p.screenAudioTrack)
+        .map((p) => (
+          <AudioSink key={`${p.identity}:screen-audio`} track={p.screenAudioTrack ?? null} />
+        ))}
     </>
   );
 }

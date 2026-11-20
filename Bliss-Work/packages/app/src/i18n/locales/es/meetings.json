@@ -369,7 +369,8 @@
   "statusBar": {
     "micOn": "Micrófono activado",
     "micOff": "Micrófono desactivado",
-    "leaveMeeting": "Salir de la reunión"
+    "leaveMeeting": "Salir de la reunión",
+    "openMeeting": "Abrir la reunión"
   },
   "series": {
     "badge": "Reunión recurrente",

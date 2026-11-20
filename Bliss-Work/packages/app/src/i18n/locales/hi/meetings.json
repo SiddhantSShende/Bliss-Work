@@ -358,7 +358,8 @@
   "statusBar": {
     "micOn": "माइक्रोफ़ोन चालू",
     "micOff": "माइक्रोफ़ोन बंद",
-    "leaveMeeting": "मीटिंग छोड़ें"
+    "leaveMeeting": "मीटिंग छोड़ें",
+    "openMeeting": "मीटिंग खोलें"
   },
   "series": {
     "badge": "आवर्ती मीटिंग",

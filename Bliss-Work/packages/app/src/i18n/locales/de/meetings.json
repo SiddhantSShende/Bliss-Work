@@ -358,7 +358,8 @@
   "statusBar": {
     "micOn": "Mikrofon an",
     "micOff": "Mikrofon aus",
-    "leaveMeeting": "Meeting verlassen"
+    "leaveMeeting": "Meeting verlassen",
+    "openMeeting": "Meeting öffnen"
   },
   "series": {
     "badge": "Wiederkehrendes Meeting",

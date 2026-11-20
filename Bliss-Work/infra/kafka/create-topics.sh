@@ -82,6 +82,12 @@ create "task.events.v1"
 create "notification.events.v1" "${NOTIFICATION_PARTITIONS}"
 create "auth.events"
 create "integration.events.v1"
+# billing-svc's outbox publishes here and notification-svc consumes it (low
+# balance / grace / suspension notices). It MUST exist: auto.create.topics.enable
+# is false, and a notification-svc group subscribed to a topic the broker lacks is
+# handed empty assignments — i.e. it stops creating EVERY notification (tasks, DMs,
+# meetings, ...), silently. Missing from this script 2026-10-21 .. 2026-11-20.
+create "billing.events.v1"
 # Cross-site routing directory: org id / invite token hash -> home site. Bridged
 # to every site by region-bridge, and consumed by every site's auth-svc.
 #

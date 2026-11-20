@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AudioPresets,
+  ConnectionState,
   DisconnectReason,
   RemoteTrack,
   RemoteTrackPublication,
@@ -22,6 +23,13 @@ import { decodeRoomMessage, encodeRoomMessage, type RoomMessage } from "./roomMe
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
 import { isGetUserMediaDenied } from "./callMediaErrors";
 import { watchLivekitMic } from "./micDiagnostics";
+import {
+  SYSTEM_AUDIO_PUBLISH_OPTIONS,
+  isLiveAudioTrack,
+  mayCaptureMeetingAudio,
+  systemAudioCaptureOptions,
+  type ShareStartOptions,
+} from "./screenShareAudio";
 
 setLiveKitLogLevel(isDevelopmentBuild ? LiveKitLogLevel.debug : LiveKitLogLevel.warn);
 
@@ -46,6 +54,16 @@ export interface RoomParticipant {
   videoTrack: Track | null;
   screenTrack: Track | null;
   audioTrack: Track | null;
+  /** The sound that goes with their shared screen — their computer's audio, NOT
+   *  their microphone (`audioTrack`). Null unless they chose to share it. */
+  screenAudioTrack?: Track | null;
+}
+
+/** Local presenter's system-audio share, while one is actually being published. */
+export interface SystemAudioShare {
+  /** The share may be pulling this meeting's own sound back in (a window or the
+   *  whole screen, not a tab) — the indicator says so rather than hiding it. */
+  echoRisk: boolean;
 }
 
 export type RoomStatus =
@@ -186,6 +204,21 @@ export function useCallRoom(callId: string | null, adhoc = false) {
    *  or a second click before the first request resolves can fire
    *  `setScreenShareEnabled` twice or race a start against a stop. */
   const [sharingPending, setSharingPending] = useState(false);
+  /** Set only while a screen-audio track is genuinely live and published —
+   *  never merely because it was asked for. */
+  const [systemAudio, setSystemAudio] = useState<SystemAudioShare | null>(null);
+  /** We are the ones tearing the audio (or the whole share) down, so its
+   *  unpublish event is expected and must not raise a "lost" notice. */
+  const expectedAudioEndRef = useRef(false);
+  // Mirrors of `sharing` / `systemAudio` for the long-lived room event handlers
+  // registered in join(), which would otherwise read the values from the render
+  // they were created in.
+  const sharingRef = useRef(false);
+  const systemAudioRef = useRef<SystemAudioShare | null>(null);
+  useEffect(() => {
+    sharingRef.current = sharing;
+    systemAudioRef.current = systemAudio;
+  }, [sharing, systemAudio]);
   /** When this participant's own media connected, for the in-call timer. */
   const [connectedAt, setConnectedAt] = useState<number | undefined>(undefined);
   /** Whether THIS user could start the call they are waiting for. Answered by
@@ -292,6 +325,7 @@ export function useCallRoom(callId: string | null, adhoc = false) {
       const cam = p.getTrackPublication(Track.Source.Camera);
       const mic = p.getTrackPublication(Track.Source.Microphone);
       const screen = p.getTrackPublication(Track.Source.ScreenShare);
+      const screenAudio = p.getTrackPublication(Track.Source.ScreenShareAudio);
       // A live track, not merely a publication that hasn't been torn down
       // yet — see isLive's own doc comment for the race this closes. Only
       // the share needs this: a stale, stuck-on presentation is the actual
@@ -311,6 +345,7 @@ export function useCallRoom(callId: string | null, adhoc = false) {
         videoTrack: cam?.track ?? null,
         screenTrack: screenTrack ?? null,
         audioTrack: mic?.track ?? null,
+        screenAudioTrack: screenAudio?.track ?? null,
       });
     };
     add(room.localParticipant, true);
@@ -378,7 +413,8 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           const micTrack = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
           const camTrack = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
           const screenTrack = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
-          const heldTracks = [micTrack, camTrack, screenTrack];
+          const screenAudioTrack = room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track;
+          const heldTracks = [micTrack, camTrack, screenTrack, screenAudioTrack];
           setStatus("reconnecting");
           refreshingRef.current = true;
           try {
@@ -425,9 +461,11 @@ export function useCallRoom(callId: string | null, adhoc = false) {
               logger.error("[CALL ROOM] Failed to republish a track after refresh", e);
             }
           }
+          let screenBack = false;
           if (screenTrack) {
             try {
               await room.localParticipant.publishTrack(screenTrack);
+              screenBack = true;
             } catch (e) {
               logger.error("[CALL ROOM] Failed to republish the screen share after refresh", e);
               screenTrack.stop();
@@ -436,6 +474,29 @@ export function useCallRoom(callId: string | null, adhoc = false) {
               toast(tr("notify.screenShareStopped"), {
                 description: tr("notify.screenShareStoppedDescription"),
               });
+            }
+          }
+          // The share's sound goes back up with its picture — or is stopped with
+          // it. Dropping it silently would leave "sharing system audio" on screen
+          // while nothing was being sent.
+          if (screenAudioTrack) {
+            let audioBack = false;
+            if (screenBack && isLiveAudioTrack(screenAudioTrack.mediaStreamTrack)) {
+              try {
+                await room.localParticipant.publishTrack(screenAudioTrack, SYSTEM_AUDIO_PUBLISH_OPTIONS);
+                audioBack = true;
+              } catch (e) {
+                logger.error("[CALL ROOM] Failed to republish the share's system audio after refresh", e);
+              }
+            }
+            if (!audioBack) {
+              screenAudioTrack.stop();
+              setSystemAudio(null);
+              if (screenBack) {
+                toast(tr("calls:screenShare.notify.audioStopped"), {
+                  description: tr("calls:screenShare.notify.audioStoppedHint"),
+                });
+              }
             }
           }
           // Read back from the room rather than trust the booleans read
@@ -630,9 +691,31 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           // unpublishes it for us. Without this the app would go on claiming to
           // share a screen that stopped, and the server's record would say so
           // to everyone who joined afterwards.
-          if (pub.source === Track.Source.ScreenShare) {
+          // During a full media reconnect LiveKit unpublishes and then republishes
+          // every local track while the room reads "reconnecting". That is not
+          // the share ending, and treating it as one left the presenter with no
+          // Stop control for a share (and its audio) still on the wire. The
+          // Reconnected handler below reads the real outcome back instead.
+          const reconnecting = room.state === ConnectionState.Reconnecting;
+          if (pub.source === Track.Source.ScreenShare && !reconnecting) {
             setSharing(false);
             if (callId) void api.stopScreenShare(callId).catch(() => {});
+          }
+          // The share's sound went away. Mid-refresh it is republished by
+          // scheduleRefresh, and when we asked for it (stop audio / stop share)
+          // there is nothing to report — anything else means the source stopped
+          // supplying audio while the picture carries on, and the presenter must
+          // not go on believing their audience can hear it.
+          if (pub.source === Track.Source.ScreenShareAudio && !refreshingRef.current && !reconnecting) {
+            setSystemAudio(null);
+            const screenStillLive = isLive(
+              room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track,
+            );
+            if (!expectedAudioEndRef.current && screenStillLive) {
+              toast(tr("calls:screenShare.notify.audioStopped"), {
+                description: tr("calls:screenShare.notify.audioStoppedHint"),
+              });
+            }
           }
           resync();
         })
@@ -648,6 +731,27 @@ export function useCallRoom(callId: string | null, adhoc = false) {
         .on(RoomEvent.Reconnecting, () => setStatus("reconnecting"))
         .on(RoomEvent.Reconnected, () => {
           setStatus("connected");
+          // Read the share back from the room (the same way the token refresh
+          // does): LiveKit republished what it could, and the controls must
+          // describe what is actually on the wire — neither a share that
+          // survived shown as over, nor one that did not shown as live.
+          const lp = room.localParticipant;
+          const shareBack = lp.isScreenShareEnabled;
+          if (sharingRef.current && !shareBack) {
+            setSharing(false);
+            if (callId) void api.stopScreenShare(callId).catch(() => {});
+          }
+          if (systemAudioRef.current) {
+            const audioBack = isLiveAudioTrack(lp.getTrackPublication(Track.Source.ScreenShareAudio)?.track?.mediaStreamTrack);
+            if (!audioBack) {
+              setSystemAudio(null);
+              if (shareBack) {
+                toast(tr("calls:screenShare.notify.audioStopped"), {
+                  description: tr("calls:screenShare.notify.audioStoppedHint"),
+                });
+              }
+            }
+          }
           resync();
           // Best-effort: a lost telemetry POST — or even a THROWING one, which
           // a plain .catch() would not protect against, since the exception
@@ -672,6 +776,7 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           if (refreshingRef.current) return;
           setParticipants([]);
           setSharing(false);
+          setSystemAudio(null);
           setConnectedAt(undefined);
           roomRef.current = null;
           roomCallId.current = null;
@@ -932,59 +1037,120 @@ export function useCallRoom(callId: string | null, adhoc = false) {
    * refused to record it — a share nobody else is told about, that this
    * client alone believes is on.
    */
-  const toggleShare = useCallback(async () => {
-    const room = roomRef.current;
-    if (!room || !callId || sharingPending) return;
-    setSharingPending(true);
-    try {
-      if (sharing) {
-        await room.localParticipant.setScreenShareEnabled(false);
-        setSharing(false);
+  const toggleShare = useCallback(
+    async (opts?: ShareStartOptions) => {
+      const room = roomRef.current;
+      if (!room || !callId || sharingPending) return;
+      setSharingPending(true);
+      try {
+        if (sharing) {
+          // Tearing the whole share down: the audio unpublish that comes with
+          // it is expected, not a loss to report.
+          expectedAudioEndRef.current = true;
+          try {
+            await room.localParticipant.setScreenShareEnabled(false);
+          } finally {
+            expectedAudioEndRef.current = false;
+          }
+          setSharing(false);
+          setSystemAudio(null);
+          try {
+            await api.stopScreenShare(callId);
+          } catch {
+            // Stopping is idempotent server-side (duplicate/late stops are not
+            // an error) — a failed network call here cannot leave the server
+            // thinking this client is still sharing in a way that matters,
+            // since the LiveKit track is already torn down either way.
+          }
+          sync(room);
+          return;
+        }
+        const wantAudio = !!opts?.audio;
+        let pub;
         try {
-          await api.stopScreenShare(callId);
-        } catch {
-          // Stopping is idempotent server-side (duplicate/late stops are not
-          // an error) — a failed network call here cannot leave the server
-          // thinking this client is still sharing in a way that matters,
-          // since the LiveKit track is already torn down either way.
+          // Without the box ticked this is the exact call this app always made:
+          // video only, no audio requested from the browser at all.
+          pub = wantAudio
+            ? await room.localParticipant.setScreenShareEnabled(
+                true,
+                systemAudioCaptureOptions(),
+                SYSTEM_AUDIO_PUBLISH_OPTIONS,
+              )
+            : await room.localParticipant.setScreenShareEnabled(true);
+        } catch (e) {
+          // Dismissing the picker is a normal thing to do, and not an error.
+          if (!isGetUserMediaDenied(e)) {
+            toast.error(tr("errors.couldNotShareScreen"));
+          }
+          return;
+        }
+        if (!pub) return;
+        const settings = pub.track?.mediaStreamTrack.getSettings() as
+          | (MediaTrackSettings & { displaySurface?: string })
+          | undefined;
+        try {
+          // The API takes the browser's own spelling of what was picked, so
+          // this can be forwarded as it came.
+          await api.startScreenShare(callId, (settings?.displaySurface ?? "monitor") as "monitor");
+        } catch (e) {
+          expectedAudioEndRef.current = true;
+          try {
+            await room.localParticipant.setScreenShareEnabled(false).catch(() => {});
+          } finally {
+            expectedAudioEndRef.current = false;
+          }
+          sync(room);
+          toast.error(
+            e instanceof ApiError && e.code === "share_active"
+              ? tr("errors.someoneElseSharing")
+              : tr("errors.couldNotShareScreen"),
+          );
+          return;
+        }
+        setSharing(true);
+        if (wantAudio) {
+          // Asking is not the same as getting: Chrome gives audio only for a tab
+          // or (on Windows/ChromeOS) the whole screen, Electron only on Windows,
+          // and the picker lets the presenter untick it. Believe the track, not
+          // the request.
+          const audio = room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+          if (isLiveAudioTrack(audio?.track?.mediaStreamTrack)) {
+            setSystemAudio({ echoRisk: mayCaptureMeetingAudio(settings?.displaySurface) });
+          } else {
+            setSystemAudio(null);
+            toast(tr("calls:screenShare.notify.audioUnavailable"), {
+              description: tr("calls:screenShare.notify.audioUnavailableHint"),
+            });
+          }
         }
         sync(room);
-        return;
+      } finally {
+        setSharingPending(false);
       }
-      let pub;
-      try {
-        pub = await room.localParticipant.setScreenShareEnabled(true);
-      } catch (e) {
-        // Dismissing the picker is a normal thing to do, and not an error.
-        if (!isGetUserMediaDenied(e)) {
-          toast.error(tr("errors.couldNotShareScreen"));
-        }
-        return;
-      }
-      if (!pub) return;
-      const settings = pub.track?.mediaStreamTrack.getSettings() as
-        | (MediaTrackSettings & { displaySurface?: string })
-        | undefined;
-      try {
-        // The API takes the browser's own spelling of what was picked, so
-        // this can be forwarded as it came.
-        await api.startScreenShare(callId, (settings?.displaySurface ?? "monitor") as "monitor");
-      } catch (e) {
-        await room.localParticipant.setScreenShareEnabled(false).catch(() => {});
-        sync(room);
-        toast.error(
-          e instanceof ApiError && e.code === "share_active"
-            ? tr("errors.someoneElseSharing")
-            : tr("errors.couldNotShareScreen"),
-        );
-        return;
-      }
-      setSharing(true);
-      sync(room);
-    } finally {
-      setSharingPending(false);
+    },
+    [api, callId, sharing, sharingPending, sync, tr],
+  );
+
+  /** Stop sending the computer's sound while the picture carries on. The
+   *  microphone is a different track and is not touched. */
+  const stopSystemAudio = useCallback(async () => {
+    const room = roomRef.current;
+    const track = room?.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track;
+    if (!room || !track) {
+      setSystemAudio(null);
+      return;
     }
-  }, [api, callId, sharing, sharingPending, sync, tr]);
+    expectedAudioEndRef.current = true;
+    try {
+      await room.localParticipant.unpublishTrack(track, true);
+    } catch {
+      // Already gone (the source ended first) — the outcome is the one wanted.
+    } finally {
+      expectedAudioEndRef.current = false;
+    }
+    setSystemAudio(null);
+    sync(room);
+  }, [sync]);
 
   /**
    * Say something to the room — everyone, or named participants.
@@ -1089,6 +1255,8 @@ export function useCallRoom(callId: string | null, adhoc = false) {
     toggleMic,
     toggleCam,
     toggleShare,
+    systemAudio,
+    stopSystemAudio,
     addPeople,
     sendData,
     onData,

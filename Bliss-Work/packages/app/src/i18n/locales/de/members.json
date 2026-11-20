@@ -74,7 +74,7 @@
     },
     "selfGuard": "Administratoren können ihre eigenen organisatorischen Berechtigungen weder ändern noch verringern. Wenden Sie sich an den Inhaber der Organisation, wenn eine Rollenänderung erforderlich ist.",
     "adminGovernance": {
-      "targetIsAdmin": "Nur der Eigentümer der Organisation kann einen Administrator ändern, sperren oder entfernen.",
+      "targetIsAdmin": "Nur der Eigentümer der Organisation kann einen Administrator herabstufen oder reaktivieren.",
       "grantAdmin": "Nur der Eigentümer der Organisation kann die Administratorrolle vergeben."
     },
     "ownership": {
@@ -153,7 +153,8 @@
       "removeTitle": "Aus dem Arbeitsbereich entfernen?",
       "suspendTitle": "Mitglied deaktivieren?",
       "removeMessage": "<bold>{{name}}</bold> verliert sofort den Zugriff auf diesen Arbeitsbereich und verschwindet aus dem Verzeichnis. Alles, was die Person geschrieben hat, bleibt erhalten. Sie können die Person jederzeit wieder einladen.",
-      "suspendMessage": "<bold>{{name}}</bold> wird überall abgemeldet und kann sich erst wieder anmelden, wenn Sie das Mitglied reaktivieren. Es wird nichts gelöscht."
+      "suspendMessage": "<bold>{{name}}</bold> wird überall abgemeldet und kann sich erst wieder anmelden, wenn Sie das Mitglied reaktivieren. Es wird nichts gelöscht.",
+      "adminNote": "Diese Person ist Administrator. Mit dieser Aktion endet ihr Administratorzugriff."
     },
     "sessions": {
       "loadError": {

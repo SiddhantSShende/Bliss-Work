@@ -106,6 +106,7 @@ import { CallNotes } from "./CallNotes";
 import { CallChat } from "./CallChat";
 import { CallRoster } from "./CallRoster";
 import { ScreenSharePopup } from "./ScreenSharePopup";
+import { ScreenShareDialog, useShareDialog } from "./ScreenShareDialog";
 import { AddPeopleDialog } from "./AddPeopleDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -186,11 +187,18 @@ export function CallRoom({
     toggleMic,
     toggleCam,
     toggleShare,
+    systemAudio,
+    stopSystemAudio,
     addPeople,
     sendData,
     onData,
     identity,
   } = room;
+  const shareDialog = useShareDialog(
+    sharing,
+    (opts) => void toggleShare(opts),
+    () => void toggleShare(),
+  );
   const { api, config } = useRuntime();
   /**
    * `initialCall` is a snapshot from whenever the caller opened this meeting
@@ -1330,7 +1338,7 @@ export function CallRoom({
           camOn={camOn}
           onToggleCam={() => void toggleCam()}
           sharing={sharing}
-          onToggleShare={() => void toggleShare()}
+          onToggleShare={shareDialog.request}
           shareDisabled={sharingPending || (!sharing && someoneElseSharing)}
           shareDisabledTitle={someoneElseSharing ? t("errors.someoneElseSharing") : undefined}
           handRaised={handRaised}
@@ -1559,11 +1567,15 @@ export function CallRoom({
           <ScreenSharePopup
             startedAt={connectedAt}
             onStop={() => void toggleShare()}
+            audio={systemAudio}
+            onStopAudio={() => void stopSystemAudio()}
             // The header is shorter below `sm` — sit higher, so the popup does
             // not reach down over the stage's own controls.
             className="max-sm:top-1"
           />
         )}
+
+        <ScreenShareDialog {...shareDialog.dialogProps} />
 
         <AddPeopleDialog
           open={addOpen}

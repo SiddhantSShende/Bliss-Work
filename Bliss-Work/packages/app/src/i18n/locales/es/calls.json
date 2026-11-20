@@ -211,6 +211,29 @@
     "sharingYourScreen": "Estás compartiendo tu pantalla",
     "stopSharingTitle": "Dejar de compartir",
     "stop": "Detener",
-    "slideOutOfTheWay": "Deslizar a un lado"
+    "slideOutOfTheWay": "Deslizar a un lado",
+    "dialog": {
+      "title": "Compartir tu pantalla",
+      "description": "¿Quieres compartir también el audio de tu equipo con los participantes de la reunión?",
+      "audioLabel": "Compartir audio del sistema",
+      "audioHint": "Los participantes podrán oír el audio que se reproduce en tu equipo, cuando sea compatible.",
+      "cancel": "Cancelar",
+      "continue": "Continuar compartiendo"
+    },
+    "audio": {
+      "on": "Compartiendo audio del sistema",
+      "micSeparate": "Tu micrófono es independiente",
+      "hint": "Todo lo que reproduce tu equipo se envía a la llamada, incluido el sonido de esta reunión.",
+      "stop": "Detener audio",
+      "stopTitle": "Dejar de compartir el audio del sistema y seguir compartiendo la pantalla"
+    },
+    "notify": {
+      "audioUnavailable": "El audio del sistema no está disponible",
+      "audioUnavailableHint": "Tu navegador o sistema operativo no puede capturar el audio de lo que seleccionaste, así que tu pantalla se comparte sin sonido. Prueba a compartir una pestaña del navegador o toda la pantalla.",
+      "audioUnavailablePeer": "El audio compartido no es compatible con esta llamada",
+      "audioUnavailablePeerHint": "La aplicación de la otra persona es demasiado antigua para recibirlo, así que tu pantalla se comparte sin sonido.",
+      "audioStopped": "Se detuvo el audio del sistema",
+      "audioStoppedHint": "Tu pantalla se sigue compartiendo."
+    }
   }
 }

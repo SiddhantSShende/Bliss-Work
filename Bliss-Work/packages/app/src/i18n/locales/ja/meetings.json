@@ -347,7 +347,8 @@
   "statusBar": {
     "micOn": "マイクはオンです",
     "micOff": "マイクはオフです",
-    "leaveMeeting": "ミーティングを退出"
+    "leaveMeeting": "ミーティングを退出",
+    "openMeeting": "ミーティングを開く"
   },
   "series": {
     "badge": "繰り返しミーティング",

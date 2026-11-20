@@ -9,6 +9,7 @@ import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { CallControls } from "./CallControls";
 import { ScreenSharePopup } from "./ScreenSharePopup";
+import { ScreenShareDialog, useShareDialog } from "./ScreenShareDialog";
 import { AddPeopleDialog } from "./AddPeopleDialog";
 import { useMeetingSession } from "../lib/MeetingSession";
 import { useVideoAspect } from "../lib/useVideoAspect";
@@ -194,6 +195,11 @@ export function CallUI() {
   const { t } = useTranslation("callRoom");
   const call = useCall();
   const [addOpen, setAddOpen] = useState(false);
+  const shareDialog = useShareDialog(
+    call.sharing,
+    (opts) => call.toggleShare(opts),
+    () => call.toggleShare(),
+  );
 
   // A call that is over has nothing to add anyone to.
   useEffect(() => {
@@ -355,7 +361,15 @@ export function CallUI() {
           )}
         </div>
 
-        {call.sharing && <ScreenSharePopup startedAt={call.connectedAt} onStop={call.toggleShare} />}
+        {call.sharing && (
+          <ScreenSharePopup
+            startedAt={call.connectedAt}
+            onStop={() => call.toggleShare()}
+            // Only a live audio track on the wire counts as "sharing audio".
+            audio={call.sharingAudio ? { echoRisk: !!call.audioEchoRisk } : null}
+            onStopAudio={call.stopShareAudio}
+          />
+        )}
 
         <div className="z-10 shrink-0 text-center text-white drop-shadow">
           <div className="text-xl font-semibold">{peer}</div>
@@ -373,7 +387,7 @@ export function CallUI() {
             // message to the other end.
             canAddPeople={call.status === "in-call" && !!call.recordId}
             onAddPeople={() => setAddOpen(true)}
-            onToggleShare={call.toggleShare}
+            onToggleShare={shareDialog.request}
             onToggleMic={call.toggleMic}
             onToggleCam={call.toggleCam}
             onEnd={call.hangup}
@@ -384,6 +398,7 @@ export function CallUI() {
       {/* Its own stacking context, above this overlay's z-[100]: Modal pins
           itself at z-50, which would otherwise put the picker behind the call. */}
       <div className="relative z-[120]">
+        <ScreenShareDialog {...shareDialog.dialogProps} />
         <AddPeopleDialog
           open={addOpen}
           onClose={() => setAddOpen(false)}
