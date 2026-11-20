@@ -488,6 +488,73 @@ deploy_env_guard() {
 	log "Vault Transit key '$$key_id' reachable — KMS KEK provider is production-ready."
 }
 
+# Global IPv4 addresses this host owns, plus DEPLOY_PUBLIC_IPS (comma list) for a
+# gateway you operate that forwards its public address to this host.
+deploy_local_ips() {
+	{ ip -4 -o addr show scope global 2>/dev/null | awk '{sub("/.*","",$$4); print $$4}'
+	  printf '%s\n' "$${DEPLOY_PUBLIC_IPS:-}" | tr ',' '\n'; } | grep -v '^$$' | sort -u
+}
+
+# Refuse a deploy whose PUBLIC EDGE cannot work, before any image is built or
+# container touched. Every check below corresponds to a way the edge was found
+# dead on 2026-11-20 while every container reported healthy: DOMAIN pointing at
+# a name that does not reach this host (Caddy cannot get a certificate for it,
+# and the legacy host redirects browsers to it), and a web bundle built for one
+# hostname while the edge serves another.
+deploy_edge_guard() {
+	local domain env_domain key val host ips ip local_ips match
+	domain="$$(get_deploy_env_var DOMAIN | tr -d '"')"
+	[ -n "$$domain" ] || die "Refusing to deploy: DOMAIN is not set in .env or .env.prod."
+
+	# .env.prod overrides .env (that is the compose --env-file order), so a stale
+	# .env value is shadowed, not wrong — but say which one is in force.
+	env_domain="$$(grep -E '^DOMAIN=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' || true)"
+	if [ -n "$$env_domain" ] && [ "$$env_domain" != "$$domain" ]; then
+		warn "DOMAIN differs between files: .env has '$$env_domain', .env.prod has '$$domain'. .env.prod wins — the edge and the smoke test both use '$$domain'."
+	fi
+
+	# Every public origin the web bundle and the services emit must be the edge host.
+	for key in WEB_ORIGIN INVITE_BASE_URL PUBLIC_BASE_URL VITE_AUTH_BASE VITE_TASK_BASE \
+			VITE_NOTIFICATION_BASE VITE_MESSAGING_BASE VITE_INTEGRATIONS_BASE \
+			VITE_TELEMETRY_BASE VITE_STICKY_BASE VITE_BILLING_BASE VITE_WS_URL; do
+		val="$$(get_deploy_env_var "$$key" | tr -d '"')"
+		[ -n "$$val" ] || continue
+		host="$$(printf '%s' "$$val" | sed -E 's|^[A-Za-z]+://([^/:]+).*|\1|')"
+		[ "$$host" = "$$domain" ] || die "Refusing to deploy: $$key points at '$$host' but DOMAIN is '$$domain'. The web bundle bakes its API/WebSocket origins in at build time, so it would load from '$$domain' and send every API call to '$$host'. Make them the same host in .env.prod."
+	done
+
+	ips="$$(getent ahostsv4 "$$domain" 2>/dev/null | awk '{print $$1}' | sort -u | tr '\n' ' ')"
+	[ -n "$$ips" ] || die "Refusing to deploy: DOMAIN '$$domain' does not resolve in DNS from this host."
+	local_ips="$$(deploy_local_ips | tr '\n' ' ')"
+	match=0
+	for ip in $$ips; do
+		case " $$local_ips " in *" $$ip "*) match=1 ;; esac
+	done
+	[ "$$match" = "1" ] || die "Refusing to deploy: DOMAIN '$$domain' resolves to $$ips— not this host ($$local_ips). Caddy cannot obtain a certificate for a name that does not reach it, and every request to the name lands on some other machine. Point the DNS record at this host, or, if a gateway you operate forwards that address here, set DEPLOY_PUBLIC_IPS=<that address> and confirm the forward passes :80 and :443 through."
+	log "Edge guard: DOMAIN '$$domain' resolves to this host; all public origins match."
+}
+
+# Validate the EXACT Caddyfile and env the edge will load, using the candidate
+# image, before production is touched. `docker run` (not `compose run`) on
+# purpose: no network and no volumes, so validating can never touch the live
+# certificate store. Catches an ambiguous or malformed site definition here,
+# not as a crash-looping edge after caddy has been recreated.
+deploy_caddy_validate() {
+	local out domain
+	domain="$$(get_deploy_env_var DOMAIN | tr -d '"')"
+	log "Validating the Caddy config for DOMAIN '$$domain' with $$REGISTRY_PREFIX/caddy-waf:$$IMAGE_TAG"
+	if ! out="$$($(SUDO) docker run --rm --network none \
+			-e DOMAIN="$$domain" -e ACME_EMAIL="$$(get_deploy_env_var ACME_EMAIL | tr -d '"')" \
+			--add-host host.docker.internal:host-gateway \
+			-v "$$PWD/infra/caddy/Caddyfile.waf:/etc/caddy/Caddyfile:ro" \
+			-v "$$PWD/infra/caddy/coraza:/etc/caddy/coraza:ro" \
+			"$$REGISTRY_PREFIX/caddy-waf:$$IMAGE_TAG" \
+			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
+		printf '%s\n' "$$out" | tail -15 >&2
+		die "Refusing to deploy: Caddy rejects infra/caddy/Caddyfile.waf for DOMAIN '$$domain' (above). No production service was changed."
+	fi
+}
+
 deploy_fetch() {
 	log "Fetching origin"
 	git fetch --prune origin
@@ -547,6 +614,7 @@ deploy_preflight() {
 	# the automatic rollback. Call it first so a missing/incomplete KMS config
 	# fails fast, before TLS/key checks or any image is built.
 	deploy_env_guard
+	deploy_edge_guard
 	deploy_ensure_grafana_password
 	for file in infra/postgres/certs/server.crt infra/postgres/certs/server.key infra/postgres/certs/ca.crt; do
 		[ -s "$$file" ] || die "PostgreSQL TLS material is missing or empty: $$file. Restore the existing trusted production certificates before deploying; do not generate a replacement CA without updating clients."
@@ -590,11 +658,47 @@ deploy_web_build() {
 deploy_web_publish() {
 	if [ "$$PULL_MODE" != "1" ]; then
 		log "Publishing verified web bundle"
-		compose run --rm --no-deps web-builder sh -lc \
-			"rm -rf /dist/* && cp -a apps/web/dist/. /dist/"
+		# Never `rm -rf /dist/*` first: that leaves nginx serving nothing (or a
+		# half-copied bundle) for the whole copy. Order instead: refuse an
+		# incomplete build; add the new files beside the live ones (content-hashed
+		# asset names cannot overwrite them); swap index.html LAST, by rename, so
+		# a reader sees the old complete shell or the new complete shell, never a
+		# shell whose assets are missing; only then drop what the build no longer ships.
+		compose run --rm --no-deps -T web-builder sh -lc '
+			set -eu
+			src=apps/web/dist; dst=/dist
+			[ -s "$$src/index.html" ] || { echo "publish: the build produced no index.html" >&2; exit 1; }
+			for a in $$(grep -o "/assets/[^\"]*" "$$src/index.html"); do
+				[ -f "$$src$$a" ] || { echo "publish: index.html references $$a, which the build did not produce" >&2; exit 1; }
+			done
+			(cd "$$src" && find . -type f ! -path ./index.html) | while read -r f; do
+				mkdir -p "$$dst/$$(dirname "$$f")"; cp -p "$$src/$$f" "$$dst/$$f"
+			done
+			cp -p "$$src/index.html" "$$dst/.index.html.new" && mv -f "$$dst/.index.html.new" "$$dst/index.html"
+			(cd "$$dst" && find . -type f | sed "s|^\./||" | sort) > /tmp/live.list
+			(cd "$$src" && find . -type f | sed "s|^\./||" | sort) > /tmp/new.list
+			comm -23 /tmp/live.list /tmp/new.list | while read -r f; do rm -f "$$dst/$$f"; done
+		'
 	fi
 	log "Recreating nginx without re-running its web-builder dependency"
 	compose up -d --no-deps --force-recreate nginx
+	deploy_verify_nginx_bundle
+}
+
+# Healthy is not the same as serving the app: /healthz answers with an empty
+# docroot. Ask the RUNNING nginx for the shell, and for every asset it names.
+deploy_verify_nginx_bundle() {
+	log "Verifying nginx serves a complete bundle"
+	compose exec -T nginx sh -c '
+		set -eu
+		root=/usr/share/nginx/html
+		[ -s "$$root/index.html" ] || { echo "nginx: no index.html in $$root" >&2; exit 1; }
+		for a in $$(grep -o "/assets/[^\"]*" "$$root/index.html"); do
+			[ -f "$$root$$a" ] || { echo "nginx: index.html references $$a, which is not in the docroot" >&2; exit 1; }
+		done
+		for p in / /app /index.html; do
+			wget -q -O /dev/null "http://127.0.0.1$$p" || { echo "nginx: GET $$p failed" >&2; exit 1; }
+		done'
 }
 
 deploy_web_bundle() {
@@ -648,18 +752,22 @@ deploy_wait_healthy() {
 }
 
 deploy_smoke_test() {
+	# The EFFECTIVE domain (.env.prod over .env — what compose gave Caddy), not a
+	# raw read of .env: the two disagreed on 2026-11-20 and the smoke test
+	# checked a host the edge only redirected away from.
 	local domain
-	domain="$$(grep -E '^DOMAIN=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' || true)"
+	domain="$$(get_deploy_env_var DOMAIN | tr -d '"')"
 	if [ -z "$$domain" ]; then
-		warn "DOMAIN not set in .env — skipping the HTTPS smoke test."
+		warn "DOMAIN not set in .env or .env.prod — skipping the HTTPS smoke test."
 		return 0
 	fi
-	log "Smoke test: https://$$domain/"
-	curl -fsS --max-time 20 "https://$$domain/" -o /dev/null
+	# Layer by layer, naming the one that broke: DNS -> TCP -> TLS -> HTTP -> redirect.
+	log "Smoke test: edge reachability of https://$$domain"
+	node scripts/smoke-edge.mjs "https://$$domain" --expect-ip "$$(deploy_local_ips | paste -sd, -)"
 
-	# A 200 status cannot tell you the app WORKS — smoke-web.mjs loads it in a
-	# real browser and fails on an uncaught error or an empty #root, and
-	# degrades to asset checks (and says so) where no browser is available.
+	# A 200 status cannot tell you the app WORKS — smoke-web.mjs checks the shell,
+	# every asset, that the bundle calls this same host, and boots it in a real
+	# browser where one exists (and says INCOMPLETE where none does).
 	log "Smoke test: does the app boot?"
 	node scripts/smoke-web.mjs "https://$$domain"
 }
@@ -836,6 +944,7 @@ deploy_run() {
 	deploy_env_guard
 	deploy_preflight
 	deploy_build_or_pull_images
+	deploy_caddy_validate
 	deploy_web_build
 
 	# Image pulls/builds and the web preflight have not changed production

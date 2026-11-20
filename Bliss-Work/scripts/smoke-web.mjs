@@ -22,9 +22,15 @@
  *      something — catches failure 1, and anything else that only shows up when
  *      the JavaScript actually runs.
  *
- * Check C needs Playwright and a browser. Where they are absent it WARNS and
- * skips rather than failing: refusing to deploy because a CI image lacks
- * Chromium would be its own kind of broken. A and B always run and always gate.
+ * Check C needs Playwright and a browser. Where they are absent it reports the
+ * boot check as INCOMPLETE — loudly, never silently — and still gates on A, B
+ * and B2. Set SMOKE_REQUIRE_BROWSER=1 (CI, or once Playwright is installed on
+ * the deploy host) to make a missing browser a hard failure (exit 3) instead.
+ *
+ *   B2. The bundle's own API/WebSocket origins match the host it is served
+ *       from. A bundle built with VITE_*_BASE pointing at another hostname
+ *       passes A, B and even renders its shell, while every API call goes to a
+ *       host that does not answer (2026-11-20). Needs no browser.
  */
 const base = (process.argv[2] || "").replace(/\/+$/, "");
 if (!base) {
@@ -56,7 +62,9 @@ const appUrl = `${base}/app`;
 let html = "";
 try {
   const res = await get(appUrl);
-  if (!res.ok) fail(`${appUrl} -> HTTP ${res.status}`);
+  if (new URL(res.url).host !== new URL(appUrl).host) {
+    fail(`${appUrl} redirected to ${res.url} — a different host than the one being deployed`);
+  } else if (!res.ok) fail(`${appUrl} -> HTTP ${res.status}`);
   else {
     html = await res.text();
     if (!/<div id="root"|<script/i.test(html)) fail(`${appUrl} served no app shell`);
@@ -84,12 +92,38 @@ if (html && assets.length === 0) {
   }
 }
 
+// ── B2. the bundle calls the host it is served from ──────────────────────────
+// Scans the JS the shell loads for absolute API / WebSocket / LiveKit origins
+// (VITE_*_BASE and VITE_WS_URL are baked in at build time). localhost is the
+// dev fallback some modules carry and is ignored.
+if (html && assets.length) {
+  const served = new URL(base).host;
+  const foreign = new Map();
+  const origin = /\b(?:https?|wss?):\/\/([a-z0-9.-]+(?::\d+)?)\/(?:api\/[a-z]+|ws|livekit)\b/gi;
+  for (const path of assets.filter((a) => a.endsWith(".js"))) {
+    try {
+      const res = await get(base + path);
+      if (!res.ok) continue; // already reported by check B
+      for (const m of (await res.text()).matchAll(origin)) {
+        const host = m[1].toLowerCase();
+        if (host !== served.toLowerCase() && !/^(localhost|127\.0\.0\.1)(:|$)/.test(host)) foreign.set(host, path);
+      }
+    } catch { /* unreachable assets are reported by check B */ }
+  }
+  if (foreign.size) {
+    for (const [host, path] of foreign) {
+      fail(`bundle (${path}) calls API origin ${host}, but is served from ${served} — it was built with VITE_*_BASE for another host`);
+    }
+  } else ok(`bundle API/WebSocket origins match ${served}`);
+}
+
 // ── C. it boots ──────────────────────────────────────────────────────────────
 let chromium = null;
+let boot = null; // reason the boot check could not run, if it could not
 try {
   ({ chromium } = await import("playwright"));
 } catch {
-  warn("playwright not installed — skipping the boot check (A and B still gated)");
+  boot = "playwright not installed";
 }
 
 if (chromium && !failed) {
@@ -97,13 +131,23 @@ if (chromium && !failed) {
   try {
     browser = await chromium.launch();
   } catch (e) {
-    warn(`no browser available — skipping the boot check (${e.message.split("\n")[0]})`);
+    boot = `no browser available (${e.message.split("\n")[0]})`;
   }
   if (browser) {
     try {
       const page = await browser.newPage();
       const uncaught = [];
+      const netFail = [];
       page.on("pageerror", (e) => uncaught.push(String(e).split("\n")[0]));
+      page.on("requestfailed", (r) => {
+        const why = r.failure()?.errorText || "failed";
+        if (!/ERR_ABORTED/.test(why)) netFail.push(`${r.method()} ${r.url()} — ${why}`);
+      });
+      page.on("response", (r) => {
+        const st = r.status();
+        // 401/403 on an API call is normal before sign-in; a 5xx or a missing asset is not.
+        if (st >= 500 || (st >= 400 && new URL(r.url()).pathname.startsWith("/assets/"))) netFail.push(`${r.request().method()} ${r.url()} — HTTP ${st}`);
+      });
       await page.goto(appUrl, { waitUntil: "networkidle", timeout: TIMEOUT_MS });
       // React needs a tick after the network settles to commit its first render.
       await page.waitForTimeout(2000);
@@ -117,6 +161,9 @@ if (chromium && !failed) {
       // shipped: "Missing required build-time env vars: VITE_TELEMETRY_BASE".
       if (uncaught.length) uncaught.forEach((u) => fail(`uncaught in the browser: ${u}`));
       else ok("no uncaught errors on boot");
+
+      if (netFail.length) netFail.forEach((n) => fail(`network failure during boot: ${n}`));
+      else ok("no failed requests during boot");
 
       if (rendered < 0) fail("#root is missing from the page");
       else if (rendered === 0) fail("#root is empty — the app mounted nothing");
@@ -132,5 +179,14 @@ if (chromium && !failed) {
 if (failed) {
   console.error("\nweb smoke test FAILED — the deployed app is not serving correctly.");
   process.exit(1);
+}
+if (boot) {
+  console.warn(`\n  ⚠ BOOT CHECK NOT RUN: ${boot}. Checks A, B and B2 passed, but nothing has loaded this app in a browser.`);
+  if (process.env.SMOKE_REQUIRE_BROWSER === "1") {
+    console.error("web smoke test INCOMPLETE — SMOKE_REQUIRE_BROWSER=1 makes a missing browser a failure.");
+    process.exit(3);
+  }
+  console.warn("web smoke test passed with the browser boot check INCOMPLETE (set SMOKE_REQUIRE_BROWSER=1 to require it).");
+  process.exit(0);
 }
 console.log("\nweb smoke test passed.");

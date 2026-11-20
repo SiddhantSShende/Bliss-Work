@@ -87,7 +87,14 @@
 	fail_duration 30s
 }
 
-{$DOMAIN} {
+# ── Edge site: canonical {$DOMAIN} + legacy communication.rnrtechs.com ────────
+# ONE site block answers for both hostnames, so the two can never drift apart and
+# {$DOMAIN} may equal the legacy name (before the domain cutover, or after rolling
+# it back) without Caddy rejecting the config as an "ambiguous site definition".
+# The legacy name stays a full edge host (same WAF, same API/WS/download routes)
+# because already-shipped desktop and mobile apps have it hardcoded; only a
+# BROWSER loading the SPA shell on it is redirected — see step 7a below.
+{$DOMAIN}, communication.rnrtechs.com {
 	encode zstd gzip
 
 	# One explicit `route` so WE control handler order (route does NOT auto-sort).
@@ -324,7 +331,21 @@
 			import upstream ws-gateway 8080
 		}
 
-		# 7) Everything else → the SPA served by nginx on the private network.
+		# 7a) Legacy hostname, browsers only. The canonical web origin may be a
+		#     different host (docs/OPERATIONS.md section 9). A browser loading the
+		#     SPA shell on communication.rnrtechs.com is sent there, because the
+		#     bundle it would otherwise receive calls the canonical domain's API.
+		#     Every route ABOVE stays live on both hosts: the desktop and mobile
+		#     apps call the legacy name directly (PROD_ORIGIN in apps/desktop/src/
+		#     shared/endpoints.ts and apps/mobile/src/constants/endpoints.ts).
+		#     The `!=` clause is load-bearing: while DOMAIN IS the legacy name
+		#     there is no other host to send browsers to, the matcher is false and
+		#     the request falls through to the SPA below (redirecting a host to
+		#     itself would loop forever).
+		@legacy_browser expression `{http.request.host} == "communication.rnrtechs.com" && "{$DOMAIN}" != "communication.rnrtechs.com"`
+		redir @legacy_browser https://{$DOMAIN}{uri} permanent
+
+		# 7b) Everything else → the SPA served by nginx on the private network.
 		#    CSP is set HERE (terminal SPA branch of the route), NOT in the global
 		#    header block, so it lands only on the HTML shell: frame-ancestors MUST
 		#    be a real header (it's ignored in the <meta> tag) and JSON/API
@@ -335,271 +356,6 @@
 		#    <meta> one (default-src 'self' does not cover blob:).
 		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		reverse_proxy nginx:80
-	}
-
-	# Security headers. HSTS is safe because every route is HTTPS-only here.
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		-Server
-	}
-}
-
-# ── Legacy domain (communication.rnrtechs.com) ──────────────────────────────
-# Kept alive, identical routing to the block above (same WAF, same API/WS/
-# download endpoints), ONLY so the desktop and mobile apps already built
-# against this hostname keep working. New browser sessions are redirected to
-# the canonical domain. See the final route step below for the reasoning.
-communication.rnrtechs.com {
-	encode zstd gzip
-
-	# One explicit `route` so WE control handler order (route does NOT auto-sort).
-	# This is the only reliable way to run the WAF on everything EXCEPT the
-	# WebSocket upgrade — see the global-options note above.
-	route {
-		# 1) WebSocket upgrades → ws-gateway. Terminal, and placed BEFORE coraza_waf
-		#    so /ws is handled and the route stops before the WAF can wrap (and
-		#    corrupt) the 101 Switching Protocols response.
-		@ws path /ws /ws/*
-		reverse_proxy @ws {
-			import upstream ws-gateway 8080
-		}
-
-		# 1a) Group-call media signaling → the LiveKit SFU. This is a WebSocket
-		#     upgrade too, so it sits BESIDE /ws and BEFORE coraza_waf for exactly
-		#     the same reason: the WAF's response wrapper eats the
-		#     101 Switching Protocols line and the socket dies on connect.
-		#
-		#     Two things differ from every other proxy in this file:
-		#
-		#       * The upstream is host.docker.internal, not a service name. livekit
-		#         runs with host networking for its UDP media range, so it is not on
-		#         the compose bridge and has no DNS name here. The compose `caddy`
-		#         service maps that name via extra_hosts: host-gateway.
-		#       * NO `import upstream`. That snippet DISCOVERS replicas by
-		#         resolving a compose service name, and there is no such name to
-		#         resolve here. The SFU is a single host-networked process;
-		#         scaling it means an SFU fleet with its own routing, not another
-		#         address on this line.
-		#
-		#     The prefix is stripped because LiveKit serves at /rtc, not
-		#     /livekit/rtc; LIVEKIT_URL (wss://$DOMAIN/livekit) is what the client
-		#     is handed, and the two must agree.
-		@livekit path /livekit /livekit/*
-		handle @livekit {
-			uri strip_prefix /livekit
-			reverse_proxy host.docker.internal:7880
-		}
-
-		# 1b) Desktop app installers → nginx static file server. Placed BEFORE
-		#     coraza_waf (and terminal) so the WAF never buffers/inspects a
-		#     100 MB+ binary installer — same rationale as the WAF-less marketing
-		#     site: a static installer has no injection surface. nginx serves
-		#     them from /srv/downloads (see infra/nginx/default.conf).
-		@downloads path /downloads /downloads/*
-		reverse_proxy @downloads nginx:80
-
-		# 1c) Chat attachment upload + download → messaging-svc. Placed BEFORE
-		#     coraza_waf (and terminal), for the same reason as the installers
-		#     above plus one of its own:
-		#
-		#       * coraza.conf sets SecRequestBodyLimit to 12.5 MB with
-		#         SecRequestBodyLimitAction Reject, so a 100 MB attachment upload
-		#         is a hard 403 AT THE EDGE and never reaches the service.
-		#       * the download URL carries a base64url HMAC token in its query
-		#         string, which reliably trips CRS false positives.
-		#
-		#     Neither is an injection surface: the upload is a JWT-authed opaque
-		#     byte stream that goes straight to disk, and the download is
-		#     HMAC-token authed with a per-request membership re-check upstream.
-		#
-		#     Call recording playback (/recordings/*) rides the same bypass and
-		#     for both of the same reasons: its URL carries the same base64url
-		#     HMAC token, and the response is an hour-long MP4 served with Range
-		#     — neither is something to push through a response-buffering WAF.
-		#     The endpoint that MINTS that link is small JSON and stays behind
-		#     the WAF via step 5, as does the LiveKit webhook.
-		#
-		#     The matcher is deliberately NARROW — the exact upload path and the
-		#     two signed-download prefixes only.
-		#     /api/messaging/api/v1/attachments/links and .../commit are small
-		#     JSON and stay behind the WAF via step 5. `uri strip_prefix`
-		#     reproduces what handle_path does for the other API prefixes
-		#     (handle_path cannot take a named matcher).
-		@media path /api/messaging/api/v1/attachments /api/messaging/media/* /api/messaging/recordings/*
-		handle @media {
-			uri strip_prefix /api/messaging
-			reverse_proxy {
-				import upstream messaging-svc 8004
-			}
-		}
-
-		# 2) OWASP-CRS WAF for every remaining (non-WS) request. load_owasp_crs
-		#    pulls the CRS embedded in the coraza-caddy build; the mounted
-		#    /etc/caddy/coraza files layer engine toggle + tuning on top.
-		#    Blocking (SecRuleEngine On).
-		coraza_waf {
-			load_owasp_crs
-			directives `
-				Include /etc/caddy/coraza/coraza.conf
-				Include @crs-setup.conf.example
-				Include /etc/caddy/coraza/crs-setup.conf
-				Include @owasp_crs/*.conf
-				Include /etc/caddy/coraza/rules/*.conf
-			`
-		}
-		# ORDER IS LOAD-BEARING, in both directions:
-		#
-		#   * Our crs-setup.conf must come AFTER @crs-setup.conf.example. It is a
-		#     delta, not a replacement — the example supplies every CRS default,
-		#     ours overrides the handful of knobs we care about. Later phase:1
-		#     setvar wins.
-		#   * It must come BEFORE @owasp_crs/*.conf, because those rules READ the
-		#     variables it sets (REQUEST-901-INITIALIZATION only fills in a default
-		#     when a var is still unset, and REQUEST-911 then enforces it).
-		#
-		# This Include was missing entirely until 2026-07-27, so tx.allowed_methods
-		# fell back to the CRS default `GET HEAD POST OPTIONS` and rule 911100
-		# ("Method is not allowed by policy") 403'd EVERY DELETE, PUT and PATCH at
-		# the edge — the request never reached the service. It presented as an
-		# application permission bug: unblocking a user, revoking an invite,
-		# PATCHing your profile and deleting an integration all failed with 403
-		# while the corresponding POSTs worked.
-
-		# 3) Block introspection/observability endpoints from the public internet
-		#    (/metrics, /docs, /redoc, /openapi.json). Before the API proxies so
-		#    e.g. /api/tasks/metrics is 404, not proxied.
-		@introspection path */metrics */openapi.json */docs */docs/* */redoc */redoc/*
-		respond @introspection 404
-
-		# 4) Service-to-service endpoints are private-network only.
-		@internal path */internal/*
-		respond @internal 404
-
-		# Release identity: GET /api/system/version → the version.json baked into the
-		# web image (apps/web/Dockerfile), served by nginx. Public by design and
-		# carries only application, release id and commit — nothing about hosts,
-		# ports or config. Kept in lock-step with infra/caddy/Caddyfile.
-		handle /api/system/version {
-			rewrite * /version.json
-			reverse_proxy nginx:80
-		}
-
-		# 5) REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
-		handle_path /api/auth/* {
-			reverse_proxy {
-				import upstream auth-svc 8001
-			}
-		}
-		handle_path /api/tasks/* {
-			reverse_proxy {
-				import upstream task-svc 8002
-			}
-		}
-		handle_path /api/notifications/* {
-			reverse_proxy {
-				import upstream notification-svc 8003
-			}
-		}
-		handle_path /api/messaging/* {
-			reverse_proxy {
-				import upstream messaging-svc 8004
-			}
-		}
-		handle_path /api/integrations/* {
-			reverse_proxy {
-				import upstream integrations-svc 8005
-			}
-		}
-		# Member activity record. The beacon (POST /api/telemetry/beacon) is the
-		# highest-frequency JSON POST in the product — a batch per client every
-		# 30s — which is exactly the shape OWASP CRS anomaly scoring trips on. If
-		# beacons start 403ing, add a scoped exclusion keyed on
-		# REQUEST_URI "^/api/telemetry/beacon" in
-		# infra/caddy/coraza/rules/99-tuning.conf rather than lowering the
-		# paranoia level globally.
-		handle_path /api/telemetry/* {
-			reverse_proxy {
-				import upstream telemetry-svc 8006
-			}
-		}
-		# Desktop sticky notes. Kept in lock-step with infra/caddy/Caddyfile —
-		# a route that exists in only one of the two is a route that works until
-		# the WAF is switched on. sticky-svc's /internal/pins/undelivered is
-		# shared-secret auth for sticky-relay; the global @internal matcher
-		# already 404s it here, prefix and all.
-		handle_path /api/sticky/* {
-			reverse_proxy {
-				import upstream sticky-svc 8008
-			}
-		}
-		# Donations (Settings → Support). Kept in lock-step with the plain
-		# Caddyfile — see that file's comment for why the missing route (not
-		# app-level CORS) was the actual root cause of the donation failure.
-		handle_path /api/billing/* {
-			reverse_proxy {
-				import upstream billing-svc 8010
-			}
-		}
-		# Read-composition GraphQL gateway. NOT under /api/<svc>/* because it is not
-		# one service's API — it composes several. Kept on the SAME ORIGIN as
-		# /api/* so the browser reuses the one HTTP/2 connection it already has, and
-		# so the bearer token the client sets explicitly is all the auth involved.
-		#
-		# `handle` rather than `handle_path`: the gateway serves /graphql itself, so
-		# there is no prefix to strip.
-		handle /graphql {
-			reverse_proxy {
-				import upstream graph-gw 8007
-			}
-		}
-		# Public inbound webhooks + OAuth callbacks for external integrations. NOT
-		# under /internal/ (404'd) and provider-signature authenticated upstream.
-		# NOTE: signed/base64 provider payloads can trip OWASP CRS — if you see 403s
-		# on /ext/*, add a scoped ctl:ruleRemoveById exclusion in
-		# infra/caddy/coraza/rules/*.conf keyed on REQUEST_URI "^/ext/".
-		handle /ext/* {
-			reverse_proxy {
-				import upstream integrations-svc 8005
-			}
-		}
-
-		# 6) JWKS at a stable public path for any external verifier.
-		handle /.well-known/jwks.json {
-			reverse_proxy {
-				import upstream auth-svc 8001
-			}
-		}
-
-		# TURN credentials (short-lived HMAC) for WebRTC calls → ws-gateway.
-		@turn path /turn-credentials
-		reverse_proxy @turn {
-			import upstream ws-gateway 8080
-		}
-
-		# Presence (online-user set) HTTP endpoint → ws-gateway. Polled by the SPA
-		# every 20s; without this it falls to the SPA catch-all below and returns
-		# HTML, breaking online-status. Terminal, JWT-authed in the handler.
-		# /presence/query is the bounded POST counterpart (see client.ts) and must
-		# be matched too, or it falls to the nginx catch-all, which 405s POST.
-		@presence path /presence /presence/query
-		reverse_proxy @presence {
-			import upstream ws-gateway 8080
-		}
-
-		# 7) Legacy domain: the canonical web origin moved to app.blissworknetwork.com
-		#    during the email-deliverability domain cutover (docs/OPERATIONS.md
-		#    section 9). Every route ABOVE stays live and byte-for-byte unchanged on
-		#    this hostname: the desktop and mobile apps still have it hardcoded as
-		#    PROD_ORIGIN (apps/desktop/src/shared/endpoints.ts, apps/mobile/src/
-		#    constants/endpoints.ts) and call it directly, not through a browser, so
-		#    they are unaffected by WEB_ORIGIN now pointing elsewhere. Only a
-		#    BROWSER loading the SPA shell here is redirected: the bundle it would
-		#    otherwise receive calls the NEW domain's API, and WEB_ORIGIN no longer
-		#    allows that as a cross-origin caller.
-		redir https://app.blissworknetwork.com{uri} permanent
 	}
 
 	# Security headers. HSTS is safe because every route is HTTPS-only here.
