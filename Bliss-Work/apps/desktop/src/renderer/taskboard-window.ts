@@ -38,6 +38,7 @@ declare global {
       setTitleBarTheme: (theme: { color: string; symbolColor: string }) => void;
       syncTitleBarZoom: () => void;
       openExternal: (url: string) => void;
+      openBillingHandover: (url: string) => void;
       openAttachment: (url: string, fileName: string) => Promise<{ ok: boolean; error?: string }>;
       hasPreciseLocation: () => Promise<boolean>;
       /** The main process owns idle/active accounting on this platform. */

@@ -160,6 +160,21 @@ test("web lock pins the musl LightningCSS binary to the locked LightningCSS vers
   assert.equal(lock.packages["node_modules/lightningcss-linux-x64-musl"]?.version, muslVersion);
 });
 
+test("core health gate is capped at 60s, detects restart loops, and provisions the billing role before rollout", () => {
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  assert.match(makefile, /^HEALTH_TIMEOUT_MAX\s*:= 60$/m);
+  assert.match(makefile, /^HEALTH_TIMEOUT\s*\?= 60$/m);
+  assert.doesNotMatch(makefile, /HEALTH_TIMEOUT\s*\?= 420|default 420/);
+  const wait = makefile.slice(makefile.indexOf("deploy_wait_healthy() {"), makefile.indexOf("deploy_provision_db() {"));
+  assert.match(wait, /-gt "\$\$HEALTH_TIMEOUT_MAX"/);
+  assert.match(wait, /container_fatal_reason/);
+  assert.match(wait, /deploy_health_diagnostics/);
+  const deployRun = makefile.slice(makefile.indexOf("deploy_run() {"));
+  const provision = deployRun.indexOf("deploy_provision_db");
+  assert.ok(provision > deployRun.indexOf("trap 'deploy_failure"));
+  assert.ok(provision < deployRun.indexOf("deploy_core"));
+});
+
 test("PostgreSQL readiness remains a required deploy gate with its configured healthcheck", () => {
   const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
   const compose = readFileSync(join(repoRoot, "docker-compose.prod.yml"), "utf8");
@@ -197,6 +212,12 @@ test("deployment reports partial state, blocks on unhealthy critical services, a
       mkdirSync(join(repo, ".deploy"));
       writeFileSync(join(repo, "Makefile"), readFileSync(join(repoRoot, "Makefile")));
       writeFileSync(join(repo, ".env"), "");
+      // deploy_provision_db shells out to these; the fixture has no Postgres, so
+      // stubs that record their invocation stand in for the real scripts.
+      mkdirSync(join(repo, "scripts"));
+      for (const name of ["create-billing-db.sh", "preflight-db-roles.sh"]) {
+        writeFileSync(join(repo, "scripts", name), `#!/bin/sh\necho "${name}" >> "${dockerLog}"\n[ "$PROVISION_FAIL" = "${name}" ] && exit 1\nexit 0\n`);
+      }
       writeFileSync(join(repo, ".env.prod"), "");
       writeFileSync(join(repo, "docker-compose.prod.yml"), "");
       const noRollbackFailure = ["postgres-unhealthy", "dependency-unhealthy"].includes(failMode);

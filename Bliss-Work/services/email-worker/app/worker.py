@@ -31,6 +31,7 @@ from .logging_setup import get_logger
 from .internal_ids import uuid_path_segment
 from .log_safety import recipient_ref, redact_email_addresses
 from .mailer import Mailer, PermanentSMTPError, is_valid_email
+from .templates_billing import render_billing_notice_email
 from .templates import (
     render_email_verification_email,
     render_org_delete_notice_email,
@@ -51,8 +52,12 @@ ORG_DELETE_REQUESTED = "org.delete_requested"
 ORG_DELETE_CANCELLED = "org.delete_cancelled"
 ORG_DELETE_EXPIRING = "org.delete_expiring"
 _ORG_NOTICE_TYPES = frozenset({ORG_DELETE_REQUESTED, ORG_DELETE_CANCELLED, ORG_DELETE_EXPIRING})
+# Subscription notices for owners/admins (and the platform owner), one event per
+# recipient (auth-svc app/billing/notify.py). The recipient's address is fetched
+# like the secrets; it is never on the Kafka event.
+BILLING_NOTICE = "billing.notice"
 _HANDLED_TYPES = frozenset(
-    {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED, SUPPORT_REQUESTED}
+    {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED, SUPPORT_REQUESTED, BILLING_NOTICE}
 ) | _ORG_NOTICE_TYPES
 # Fallback only — auth-svc always sets `recipient` on the event itself; this
 # exists so a malformed/old event can't silently lose the destination.
@@ -60,7 +65,7 @@ SUPPORT_REQUEST_RECIPIENT = "siddhant.shende@consultrnr.com"
 # Raw single-use secrets that must never reach Kafka in any form — not the
 # normal event payload (see _fetch_outbox_event), and not a DLQ envelope
 # either (see _to_dlq).
-_SECRET_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail")
+_SECRET_URL_FIELDS = ("resetUrl", "verifyUrl", "inviteUrl", "ownerEmail", "recipientEmail")
 
 _tracer = trace.get_tracer(__name__)
 
@@ -241,7 +246,8 @@ class EmailWorker:
         # marked sent under the right recipient key. Also the CLAIM key
         # right below: any event lacking both falls back to event_id itself,
         # matching _mark_sent's own fallback.
-        recipient_key = event.get("inviteId") or event.get("userId") or event.get("ownerUserId")
+        recipient_key = (event.get("inviteId") or event.get("userId") or event.get("ownerUserId")
+                         or event.get("recipientUserId"))
         claim_recipient_id = recipient_key or str(event_id)
 
         # Atomic claim BEFORE anything externally visible: a plain "already
@@ -289,6 +295,8 @@ class EmailWorker:
                 await self._send_support_request(event)
             elif event_type in _ORG_NOTICE_TYPES:
                 await self._send_org_delete_notice(event, str(event_type))
+            elif event_type == BILLING_NOTICE:
+                await self._send_billing_notice(event)
             else:  # EMAIL_VERIFICATION_REQUESTED
                 await self._send_email_verification(event)
         except Exception as exc:  # noqa: BLE001 - poison-message handling below
@@ -548,6 +556,30 @@ class EmailWorker:
         self._log.info(
             "org_notice_email_sent", event_id=event_id, type=event_type, recipient_ref=recipient_ref(str(email))
         )
+
+    async def _send_billing_notice(self, event: dict) -> None:
+        """Email one owner/admin (or the platform owner) a subscription notice.
+
+        Same posture as the deletion notices: a transient SMTP failure raises
+        (redelivered); an event with no usable address is permanent and is marked
+        handled (the in-app notice still reaches the admin)."""
+        email = event.get("recipientEmail")
+        event_id = event.get("eventId")
+        recipient_id = event.get("recipientUserId")
+        if not email or not is_valid_email(str(email)):
+            self._log.warning("billing_notice_no_recipient", event_id=event_id, kind=event.get("kind"))
+            await self._mark_sent(str(event_id), recipient_id)
+            return
+        subject, text_body, html_body = render_billing_notice_email(
+            kind=str(event.get("kind") or ""), org_name=str(event.get("orgName") or ""),
+            facts=event, web_origin=self._settings.web_origin)
+        await self._mailer.send(
+            to=email, subject=subject, text_body=text_body, html_body=html_body,
+            from_name="BlissWork", reply_to=self._settings.support_contact_email,
+        )
+        await self._mark_sent(str(event_id), recipient_id)
+        self._log.info("billing_notice_email_sent", event_id=event_id, kind=event.get("kind"),
+                       recipient_ref=recipient_ref(str(email)))
 
     async def _record_notice_outcome(self, event: dict, error: str | None, *, failed: bool) -> None:
         """Delivery status for deletion notices: count the attempt, remember the

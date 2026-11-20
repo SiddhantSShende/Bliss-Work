@@ -27,6 +27,9 @@ SECRET_EVENT_TYPES = frozenset(
         "org.delete_requested",
         "org.delete_cancelled",
         "org.delete_expiring",
+        # Billing notices go to one recipient each and carry that recipient's
+        # email address (PII): stripped before Kafka like the Owner notices.
+        "billing.notice",
     }
 )
 

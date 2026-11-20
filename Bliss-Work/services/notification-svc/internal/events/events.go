@@ -38,6 +38,8 @@ const (
 	// ownership or the deletion itself.
 	TypeOrgDeleteRequested = "org.delete_requested"
 	TypeOrgDeleteCancelled = "org.delete_cancelled"
+	// A subscription notice for ONE recipient (auth-svc app/billing/notify.py).
+	TypeBillingNotice = "billing.notice"
 	TypeOrgDeleteExpiring  = "org.delete_expiring"
 	TypeChannelMemberJoined   = "channel.member.joined"
 	TypeChannelRenamed        = "channel.renamed"
@@ -97,6 +99,12 @@ const (
 	KindOrgDeleteRequested = "ORG_DELETE_REQUESTED"
 	KindOrgDeleteCancelled = "ORG_DELETE_CANCELLED"
 	KindOrgDeleteExpiring  = "ORG_DELETE_EXPIRING"
+
+	// KindSubscriptionNotice is every subscription notice for an owner/admin
+	// (trial, renewal, payment, suspension, deletion warning...). ONE kind with
+	// the specifics in the text, because the client's notification kind is a
+	// closed enum: each extra kind is one more thing older app builds must know.
+	KindSubscriptionNotice = "SUBSCRIPTION_NOTICE"
 )
 
 // Billing event kind discriminants (billing-svc's outbox payload `kind`

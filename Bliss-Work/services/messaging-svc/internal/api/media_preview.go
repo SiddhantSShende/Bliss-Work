@@ -57,6 +57,10 @@ func (s *Server) previewMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.denyIfOrgSuspended(w, r, grant.OrgID) {
+		return
+	}
+
 	// 2. Access, right now.
 	att, err := s.store.GetAttachmentForDownload(r.Context(), grant.OrgID, grant.UserID, id)
 	if err != nil {

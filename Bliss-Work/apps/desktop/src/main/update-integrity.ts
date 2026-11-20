@@ -3,7 +3,7 @@
  *
  * Today the ONLY thing that verifies a downloaded installer is the sha512 in
  * `latest.yml` — a file fetched from the exact same host
- * (communication.rnrtechs.com/downloads) as the installer itself (see
+ * (app.blissworknetwork.com/downloads) as the installer itself (see
  * updater.ts and docs/DEPLOY.md, "The update feed"). The app is unsigned
  * (apps/desktop/SIGNING.md), so there is no independent publisher-identity
  * check either. That means a single compromised host — or a compromised
@@ -22,12 +22,12 @@
  *
  * ⚠️ TB_UPDATE_MANIFEST_MIRROR_URL is NOT set anywhere in this repo's infra
  * today (checked INFRASTRUCTURE.md, docker-compose.prod.yml, infra/nginx,
- * infra/caddy). `blisswork.rnrtechs.com` looks like a second host but is NOT
+ * infra/caddy). `blissworknetwork.com` looks like a second host but is NOT
  * one for this purpose: `infra/nginx/default.conf`'s `/downloads/` location
  * is served by a single catch-all `server_name _` block, from the SAME
  * bind-mounted directory (`/home/ubuntu/BlissWork/downloads`, see
- * docker-compose.prod.yml) for both `communication.rnrtechs.com` and
- * `blisswork.rnrtechs.com` — same filesystem, same nginx, same release
+ * docker-compose.prod.yml) for both `app.blissworknetwork.com` and
+ * `blissworknetwork.com` — same filesystem, same nginx, same release
  * pipeline. Mirroring the manifest there would just check the attacker's
  * file against the attacker's own hash a second time. A real fix needs a
  * genuinely independent origin — e.g. a raw file in a public GitHub repo, or

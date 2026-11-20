@@ -23,6 +23,7 @@ import {
   parseRetryAfter,
 } from "./core";
 import { BillingClient } from "./billingClient";
+import { SubscriptionClient, type HandoverPurpose } from "./subscriptionClient";
 import { StickyClient, type StickyPinStateResult } from "./stickyClient";
 import {
   AttachmentDTO,
@@ -213,11 +214,13 @@ function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembers
 export class ApiClient {
   private readonly core: CoreTransport;
   private readonly billing: BillingClient;
+  private readonly subscription: SubscriptionClient;
   private readonly sticky: StickyClient;
 
   constructor(private readonly cfg: ApiConfig) {
     this.core = new CoreTransport(cfg);
     this.billing = new BillingClient(this.core, cfg);
+    this.subscription = new SubscriptionClient(this.core, cfg);
     this.sticky = new StickyClient(this.core, cfg);
   }
 
@@ -2409,6 +2412,17 @@ export class ApiClient {
       `/api/v1/integrations/${encodeURIComponent(connectionId)}`,
       { method: "DELETE" },
     );
+  }
+
+  // ── subscription (billed by AEIV Global; hand-over only — no plans/prices) ──
+  subscriptionStatus() {
+    return this.subscription.subscriptionStatus();
+  }
+  subscriptionHandover(purpose: HandoverPurpose) {
+    return this.subscription.subscriptionHandover(purpose);
+  }
+  subscriptionRefresh() {
+    return this.subscription.subscriptionRefresh();
   }
 
   // ── billing (org credit balance/ledger/catalog; operator-only pricing & ──

@@ -12,6 +12,13 @@
 //	    token holds org_admin, or method unsafe -> ErrUnavailable (503)  FAIL CLOSED
 //	    otherwise (member GET/HEAD/OPTIONS)     -> allowed, counted "degraded_allow"
 //
+// Organization suspension (AEIV billing): auth-svc also publishes `orgsusp:{orgId}`
+// for every organization whose subscription is suspended; it rides in the same MGET
+// and is trusted on the same terms (absent means "not suspended" only while the
+// sentinel is present). A flagged organization gets ErrOrgSuspended (403) for every
+// role, unless the guard was built with AllowAdmins (notification-svc, so owners and
+// administrators still see billing notices). super_admin is never affected.
+//
 // super_admin tokens belong to no users row and carry no version.
 package authzver
 
@@ -34,6 +41,11 @@ const (
 	KeyPrefix   = "authz:v:"
 	SentinelKey = "authz:ready"
 	Channel     = "authz:changed"
+
+	// OrgKeyPrefix / OrgChannel: the suspended-organization flag and its change
+	// announcements ("<orgId>:1" suspended, "<orgId>:0" restored).
+	OrgKeyPrefix = "orgsusp:"
+	OrgChannel   = "orgsusp:changed"
 )
 
 var (
@@ -41,6 +53,8 @@ var (
 	ErrStale = errors.New("stale_authorization")
 	// ErrUnavailable: freshness cannot be established and the request is privileged (HTTP 503).
 	ErrUnavailable = errors.New("authorization_unavailable")
+	// ErrOrgSuspended: the organization's subscription is suspended (HTTP 403).
+	ErrOrgSuspended = errors.New("organization_suspended")
 )
 
 var checks = prometheus.NewCounterVec(
@@ -60,6 +74,7 @@ func init() {
 // Claims is the part of a verified token the check needs.
 type Claims struct {
 	Sub   string
+	OrgID string
 	AV    int64 // 0 when the claim is absent or not a positive integer
 	Roles []string
 }
@@ -71,6 +86,17 @@ type Guard struct {
 	failFast time.Duration
 	downTill atomic.Int64 // unix nanos
 	now      func() time.Time
+	// allowAdmins lets org_admin tokens through a suspended organization.
+	allowAdmins bool
+}
+
+// AllowAdmins makes owners/administrators exempt from the suspended-organization
+// refusal (members stay refused). For services that must keep serving billing.
+func (g *Guard) AllowAdmins() *Guard {
+	if g != nil {
+		g.allowAdmins = true
+	}
+	return g
 }
 
 // New wraps a Redis client. A nil client disables the guard (non-production only; see FromEnv).
@@ -143,8 +169,12 @@ func (g *Guard) Check(ctx context.Context, c Claims, method string) error {
 	if g.now().UnixNano() < g.downTill.Load() {
 		return g.degraded(strict, "redis_unreachable")
 	}
-	res, err := g.rdb.MGet(ctx, SentinelKey, KeyPrefix+c.Sub).Result()
-	if err != nil || len(res) != 2 {
+	orgID := c.OrgID
+	if orgID == "" {
+		orgID = "-"
+	}
+	res, err := g.rdb.MGet(ctx, SentinelKey, KeyPrefix+c.Sub, OrgKeyPrefix+orgID).Result()
+	if err != nil || len(res) != 3 {
 		g.downTill.Store(g.now().Add(g.failFast).UnixNano())
 		return g.degraded(strict, "redis_unreachable")
 	}
@@ -162,8 +192,28 @@ func (g *Guard) Check(ctx context.Context, c Claims, method string) error {
 			return ErrStale
 		}
 	}
+	if res[2] != nil && !(g.allowAdmins && Privileged(c.Roles)) {
+		g.count("org_suspended")
+		return ErrOrgSuspended
+	}
 	g.count("ok")
 	return nil
+}
+
+// OrgSuspended is for code paths that have no JWT (signed media links, background
+// workers): is this organization flagged? It fails OPEN on any Redis problem — the
+// commercial control must not take a healthy organization down when Redis blips —
+// and counts that; the JWT paths keep their own stricter posture.
+func (g *Guard) OrgSuspended(ctx context.Context, orgID string) bool {
+	if !g.Enabled() || orgID == "" {
+		return false
+	}
+	n, err := g.rdb.Exists(ctx, OrgKeyPrefix+orgID).Result()
+	if err != nil {
+		g.count("org_flag_unavailable")
+		return false
+	}
+	return n > 0
 }
 
 func (g *Guard) degraded(strict bool, reason string) error {
@@ -182,6 +232,8 @@ func StatusCode(err error) int {
 		return 0
 	case errors.Is(err, ErrUnavailable):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrOrgSuspended):
+		return http.StatusForbidden
 	default:
 		return http.StatusUnauthorized
 	}
@@ -236,4 +288,46 @@ func ParseAnnouncement(payload string) (string, int64, bool) {
 		return "", 0, false
 	}
 	return payload[:i], v, true
+}
+
+// WatchOrgs subscribes to the orgsusp:changed channel and calls handle(orgID,
+// suspended) for every announcement until ctx ends. Like Watch it is a latency
+// optimisation (ws-gateway closes sockets at once); the periodic Check on every
+// ping tick remains the enforcement.
+func (g *Guard) WatchOrgs(ctx context.Context, handle func(orgID string, suspended bool)) {
+	client, ok := g.rdbClient()
+	if !ok {
+		return
+	}
+	ps := client.Subscribe(ctx, OrgChannel)
+	defer ps.Close()
+	ch := ps.Channel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, open := <-ch:
+			if !open {
+				return
+			}
+			if org, suspended, ok := ParseOrgAnnouncement(msg.Payload); ok {
+				handle(org, suspended)
+			}
+		}
+	}
+}
+
+// ParseOrgAnnouncement splits "<orgId>:1" / "<orgId>:0".
+func ParseOrgAnnouncement(payload string) (string, bool, bool) {
+	i := strings.LastIndexByte(payload, ':')
+	if i <= 0 || i != len(payload)-2 {
+		return "", false, false
+	}
+	switch payload[i+1] {
+	case '1':
+		return payload[:i], true, true
+	case '0':
+		return payload[:i], false, true
+	}
+	return "", false, false
 }

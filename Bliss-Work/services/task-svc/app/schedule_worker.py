@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from .db import set_bypass_rls, session
 from .logging_setup import log
+from .auth import _authz_guard
 from .deadlines import resolve_deadline, rule_from_row
 from .routes.tasks_write import (
     ChannelOrigin,
@@ -245,6 +246,10 @@ async def _resolve_targets(row: Any) -> tuple[list[str], list[str], ChannelOrigi
 
 
 async def _claim_due_schedule() -> object | None:
+    # Suspended organizations (AEIV subscription lapsed) get no new scheduled tasks; the
+    # schedules stay due and resume on renewal. Excluded IN the query so their backlog
+    # cannot crowd healthy organizations out of the batch.
+    suspended = await _authz_guard.suspended_orgs()
     async with session() as db:
         await set_bypass_rls(db)
         row = (
@@ -262,9 +267,10 @@ async def _claim_due_schedule() -> object | None:
                     "LEFT JOIN projects p ON p.id = s.project_id AND p.org_id = s.org_id "
                     "WHERE s.status = 'ACTIVE' AND s.next_run_at <= now() "
                     "AND s.id <> ALL(CAST(:parked AS uuid[])) "
+                    "AND s.org_id <> ALL(CAST(:suspended AS uuid[])) "
                     "ORDER BY s.next_run_at, s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED"
                 ),
-                {"parked": _parked_ids()},
+                {"parked": _parked_ids(), "suspended": suspended},
             )
         ).first()
         if row is None:

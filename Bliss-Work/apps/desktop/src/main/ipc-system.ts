@@ -4,6 +4,7 @@ import { hasPreciseLocationProvider } from "./geo-key";
 import { locationSettingsUrl } from "../shared/location-settings";
 import { mediaSettingsUrl } from "../shared/media-settings";
 import { openExternalSafely } from "./harden";
+import { billingHandoverUrl, DEFAULT_AEIV_BILLING_ORIGIN } from "../shared/billing-handover";
 
 /** IPC with no main-window/session state of its own: shell handoffs, app
  *  version/update checks, and the OS settings-page openers. */
@@ -17,6 +18,20 @@ export function registerSystemIpc(): void {
   // content to the OS enforces one rule rather than three similar ones.
   ipcMain.on("shell:open-external", (_e, raw: unknown) => {
     openExternalSafely(raw, "ipc");
+  });
+
+  // Billing hand-over: Upgrade / Manage / Renew / Billing history send the admin to
+  // AEIV Global's billing site, in the SYSTEM browser. Narrower than the generic
+  // channel above on purpose: only URLs whose origin equals AEIV's configured origin
+  // are opened (a compromised renderer cannot use this to reach any other site).
+  ipcMain.on("billing:open-handover", (_e, raw: unknown) => {
+    const allowed = process.env.AEIV_BILLING_ORIGIN || DEFAULT_AEIV_BILLING_ORIGIN;
+    const url = billingHandoverUrl(raw, allowed);
+    if (!url) {
+      console.warn("[security] refused billing hand-over URL (origin is not AEIV's)");
+      return;
+    }
+    void shell.openExternal(url);
   });
 
   // Which build is this? Shown in Settings → About so a stale desktop app is

@@ -1,0 +1,236 @@
+"""AEIV event inbox: store first, then apply as an idempotent snapshot.
+
+Rules (Appendix A.4):
+  * unique event_id; a duplicate is a no-op;
+  * every event carries the WHOLE current state, so apply it as a snapshot;
+  * ignore any event whose version is not above the last applied one for the
+    same aeiv_subscription_id (recorded `stale`);
+  * a DIFFERENT subscription id while the stored one is still live is a
+    `conflict` (AEIV may have charged twice): never overwritten, alert;
+  * unknown organization => `orphaned`; a bug => `failed` (retried by the
+    worker). None of these ever turns into an HTTP 4xx for AEIV.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from ..db import engine
+from ..logging_config import log
+from .. import service
+from . import entitlement, lifecycle, notify
+from .state_machine import ENDED_AEIV, Status
+
+RECEIVED, PROCESSED, STALE, CONFLICT, ORPHANED, FAILED = (
+    "received", "processed", "stale", "conflict", "orphaned", "failed")
+_TERMINAL = {PROCESSED, STALE, CONFLICT, ORPHANED}
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: str
+    event_type: str | None = None
+    org_id: str | None = None
+    transition: lifecycle.Transition | None = None
+    detail: str | None = None
+
+
+def _dt(v):
+    if not v:
+        return None
+    return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
+
+def _uuid_or_none(v) -> str | None:
+    try:
+        return str(uuid.UUID(str(v)))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+async def store_event(conn: AsyncConnection, envelope: dict, *, signature_status: str = "verified") -> bool:
+    """INSERT ... ON CONFLICT DO NOTHING. True iff this call stored it."""
+    data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+    ref = data.get("organization_ref")
+    r = await conn.execute(
+        text("INSERT INTO billing_events (event_id, org_id, organization_ref, aeiv_subscription_id, "
+             "event_type, version, payload, signature_status) "
+             "VALUES (:id, :org, :ref, :sub, :type, :ver, CAST(:p AS jsonb), :sig) "
+             "ON CONFLICT (event_id) DO NOTHING"),
+        {"id": str(envelope["id"]), "org": _uuid_or_none(ref), "ref": None if ref is None else str(ref)[:200],
+         "sub": data.get("aeiv_subscription_id"), "type": str(envelope.get("type", "unknown"))[:100],
+         "ver": data.get("version") if isinstance(data.get("version"), int) else None,
+         "p": json.dumps(envelope), "sig": signature_status})
+    return r.rowcount == 1
+
+
+async def _mark(conn: AsyncConnection, event_id: str, status: str, error: str | None = None) -> None:
+    await conn.execute(
+        text("UPDATE billing_events SET processing_status=:s, processed_at=now(), error=:e, "
+             "next_retry_at=NULL WHERE event_id=:id"),
+        {"s": status, "e": error, "id": event_id})
+
+
+def _is_live(row, now: datetime) -> bool:
+    return bool(row["aeiv_subscription_id"]) and bool(row["grants_access"]) \
+        and row["aeiv_status"] not in ENDED_AEIV
+
+
+async def process_event(event_id: str, now: datetime | None = None) -> Outcome:
+    """Apply one stored event. Never raises: failures are recorded and retried."""
+    n = now or datetime.now(timezone.utc)
+    try:
+        async with engine.begin() as conn:
+            await service.set_bypass_rls(conn)
+            out = await _apply(conn, event_id, n)
+        return out
+    except Exception as exc:  # noqa: BLE001 — the inbox must absorb any bug
+        log.error("billing_event_failed", event_id=event_id, error=type(exc).__name__)
+        try:
+            async with engine.begin() as conn:
+                await service.set_bypass_rls(conn)
+                await conn.execute(
+                    text("UPDATE billing_events SET processing_status='failed', retry_count=retry_count+1, "
+                         "error=:e, next_retry_at=:t WHERE event_id=:id AND processing_status IN ('received','failed')"),
+                    {"e": f"{type(exc).__name__}: {str(exc)[:300]}", "id": event_id,
+                     "t": n + timedelta(seconds=min(3600, 30 * 2 ** 3))})
+        except Exception:  # noqa: BLE001
+            log.error("billing_event_failure_unrecorded", event_id=event_id)
+        return Outcome(FAILED, detail=type(exc).__name__)
+
+
+async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome:
+    row = (await conn.execute(
+        text("SELECT event_id, payload, processing_status, retry_count FROM billing_events "
+             "WHERE event_id=:id FOR UPDATE"), {"id": event_id})).mappings().first()
+    if row is None:
+        return Outcome(FAILED, detail="missing")
+    if row["processing_status"] in _TERMINAL:
+        return Outcome(row["processing_status"], detail="already_done")
+    payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
+    etype = str(payload.get("type", ""))
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+
+    org_id = _uuid_or_none(data.get("organization_ref"))
+    exists = org_id and (await conn.execute(
+        text("SELECT 1 FROM orgs WHERE id=:o AND deleted_at IS NULL"), {"o": org_id})).first()
+    if not exists:
+        await _mark(conn, event_id, ORPHANED, "unknown organization")
+        log.error("billing_event_orphaned", event_id=event_id, ref=str(data.get("organization_ref"))[:64])
+        await notify.notify_platform(conn, notify.PLATFORM_ORPHAN, event_id,
+                                     reference=str(data.get("organization_ref"))[:64], eventType=etype)
+        return Outcome(ORPHANED, etype)
+
+    await service.set_org_guc(conn, org_id)
+    sub = await entitlement.lock_row(conn, org_id, now)
+    version = data.get("version")
+    sub_id = data.get("aeiv_subscription_id")
+    if not isinstance(version, int) or not sub_id:
+        await _mark(conn, event_id, FAILED, "malformed event data")
+        return Outcome(FAILED, etype, org_id, detail="malformed")
+
+    stored_sub = sub["aeiv_subscription_id"]
+    last_version = sub["last_event_version"]
+    if stored_sub and stored_sub != sub_id:
+        if _is_live(sub, now):
+            await _mark(conn, event_id, CONFLICT, f"live subscription {stored_sub} != {sub_id}")
+            log.error("billing_subscription_conflict", org_id=org_id, event_id=event_id,
+                      stored=stored_sub, incoming=sub_id)
+            await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id,
+                                         storedSubscription=stored_sub, incomingSubscription=sub_id)
+            return Outcome(CONFLICT, etype, org_id)
+        last_version = 0  # the stored one ended: versions count per subscription
+    elif version <= last_version:
+        await _mark(conn, event_id, STALE, f"version {version} <= {last_version}")
+        return Outcome(STALE, etype, org_id)
+
+    if etype == "subscription.refunded":
+        # Record only: a human decides what a refund means for access.
+        await conn.execute(
+            text("UPDATE organization_subscriptions SET last_event_id=:e, last_event_version=:v, updated_at=now() "
+                 "WHERE org_id=:o AND aeiv_subscription_id = :s"), {"e": event_id, "v": version, "o": org_id, "s": sub_id})
+        await _mark(conn, event_id, PROCESSED)
+        log.error("billing_refund_recorded", org_id=org_id, event_id=event_id)  # alert the platform owner
+        refund = data.get("refund") if isinstance(data.get("refund"), dict) else {}
+        await notify.notify(conn, org_id, notify.REFUNDED, event_id, refundedMinor=refund.get("refunded_minor"),
+                            currency=refund.get("currency"))
+        await notify.notify_platform(conn, notify.PLATFORM_REFUND, event_id, org_id,
+                                     refundedMinor=refund.get("refunded_minor"), currency=refund.get("currency"))
+        return Outcome(PROCESSED, etype, org_id)
+
+    status_val = "deleted" if etype == "subscription.deleted" else data.get("status")
+    grants = False if etype == "subscription.deleted" else bool(data.get("grants_access"))
+    qty = data.get("quantity")
+    pay = data.get("payment") if isinstance(data.get("payment"), dict) else {}
+    await conn.execute(
+        text("""UPDATE organization_subscriptions SET
+              aeiv_customer_id=:cus, aeiv_subscription_id=:sub, plan_type=:plan, aeiv_status=:st,
+              grants_access=:g, member_limit=COALESCE(:qty, member_limit),
+              current_period_start=:ps, current_period_end=:pe, next_billing_date=:nb,
+              cancel_at_period_end=:cap, last_payment_reference=COALESCE(:pref, last_payment_reference),
+              last_event_id=:eid, last_event_version=:ver, updated_at=now()
+            WHERE org_id=:o"""),
+        {"cus": data.get("aeiv_customer_id"), "sub": sub_id, "plan": data.get("plan_type"), "st": status_val,
+         "g": grants, "qty": qty if isinstance(qty, int) and qty >= 0 else None,
+         "ps": _dt(data.get("period_start")), "pe": _dt(data.get("period_end")),
+         "nb": _dt(data.get("next_billing_date")), "cap": bool(data.get("cancel_at_period_end")),
+         "pref": pay.get("reference"), "eid": event_id, "ver": version, "o": org_id})
+    tr = await lifecycle.recompute(conn, org_id, now, trigger=etype or "event", event_id=event_id)
+    await _event_notices(conn, org_id, etype, event_id, data, sub, pay)
+    await _mark(conn, event_id, PROCESSED)
+    return Outcome(PROCESSED, etype, org_id, tr)
+
+
+async def process_pending(limit: int = 50, now: datetime | None = None) -> int:
+    """Worker: retry rows stuck in received/failed whose back-off elapsed."""
+    n = now or datetime.now(timezone.utc)
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        ids = [r[0] for r in (await conn.execute(
+            text("SELECT event_id FROM billing_events WHERE processing_status IN ('received','failed') "
+                 "AND (next_retry_at IS NULL OR next_retry_at <= :n) ORDER BY event_id LIMIT :l"),
+            {"n": n, "l": limit})).all()]
+    for eid in ids:
+        out = await process_event(eid, n)
+        if out.status == FAILED:
+            await _backoff(eid, n)
+    return len(ids)
+
+
+async def _backoff(event_id: str, now: datetime) -> None:
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        rc = (await conn.execute(text("SELECT retry_count FROM billing_events WHERE event_id=:i"),
+                                 {"i": event_id})).scalar() or 1
+        await conn.execute(
+            text("UPDATE billing_events SET next_retry_at=:t WHERE event_id=:i AND processing_status='failed'"),
+            {"t": now + timedelta(seconds=min(3600, 30 * 2 ** min(rc, 7))), "i": event_id})
+        if rc >= 5:
+            log.error("billing_event_stuck", event_id=event_id, retry_count=rc)
+
+
+async def _event_notices(conn: AsyncConnection, org_id: str, etype: str, event_id: str,
+                         data: dict, before, pay: dict) -> None:
+    """Notices that belong to the EVENT (not to a clock-driven status change).
+    Keyed by event id, so a retried or replayed event never sends twice."""
+    facts = dict(periodEnd=_dt(data.get("period_end")), memberLimit=data.get("quantity"),
+                 planType=data.get("plan_type"))
+    if etype in ("subscription.activated", "subscription.renewed"):
+        await notify.notify(conn, org_id, notify.PAYMENT_SUCCEEDED, event_id,
+                            renewal=(etype == "subscription.renewed"), invoice=pay.get("invoice_number"), **facts)
+    elif etype == "subscription.payment_failed":
+        await notify.notify(conn, org_id, notify.PAYMENT_FAILED, event_id, aeivStatus=data.get("status"), **facts)
+    elif etype == "subscription.reactivated":
+        await notify.notify(conn, org_id, notify.REACTIVATED, event_id, **facts)
+    if bool(data.get("cancel_at_period_end")) and not before["cancel_at_period_end"] \
+            and etype in ("subscription.updated", "subscription.cancelled"):
+        await notify.notify(conn, org_id, notify.CANCELLATION_SCHEDULED, event_id, **facts)
+    # Seats lowered below current membership: owners must reconcile (nobody is removed).
+    row = await entitlement.lock_row(conn, org_id)
+    if row["over_limit"] and not before["over_limit"]:
+        await notify.notify(conn, org_id, notify.OVER_LIMIT, event_id, memberLimit=row["member_limit"])

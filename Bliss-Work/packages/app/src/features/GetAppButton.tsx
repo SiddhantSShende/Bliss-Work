@@ -8,7 +8,7 @@ import { PLATFORMS, PLATFORM_ORDER, detectPlatform, type PlatformId } from "../l
 import { usePopupDismiss } from "../lib/usePopupDismiss";
 
 /**
- * "Get the App" desktop-download control for the WEB app (communication.rnrtechs.com).
+ * "Get the App" desktop-download control for the WEB app (app.blissworknetwork.com).
  *
  * Renders NOTHING in the Electron desktop build — a user already running the
  * desktop app doesn't need to download it (gated on config.kind === "web").

@@ -134,8 +134,8 @@ if (updaterOnly.size) {
 // ── Optional: do the two public hosts actually serve the same thing? ─────────
 if (doLive) {
   const HOSTS = {
-    "web app": "https://communication.rnrtechs.com/downloads",
-    website: "https://blisswork.rnrtechs.com/downloads",
+    "web app": "https://app.blissworknetwork.com/downloads",
+    website: "https://blissworknetwork.com/downloads",
   };
   const MIN_BYTES = 5 * 1024 * 1024;
   console.log("\nlive check:");

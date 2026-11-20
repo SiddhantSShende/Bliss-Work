@@ -178,3 +178,133 @@ func TestWatchDeliversAnnouncements(t *testing.T) {
 	}
 	t.Fatal("no announcement received")
 }
+
+// ── organization suspension (AEIV billing) ──────────────────────────────────
+func oc(org string, roles ...string) Claims {
+	c := claims(1, roles...)
+	c.OrgID = org
+	return c
+}
+
+func TestSuspendedOrgRefusesMembersOnEveryMethod(t *testing.T) {
+	c := testRedis(t)
+	ready(t, c)
+	c.Set(context.Background(), OrgKeyPrefix+"o1", "1", time.Minute)
+	g := New(c, "test")
+	for _, m := range []string{"GET", "POST", "DELETE"} {
+		err := g.Check(context.Background(), oc("o1"), m)
+		if !errors.Is(err, ErrOrgSuspended) || StatusCode(err) != 403 {
+			t.Fatalf("%s: %v (%d)", m, err, StatusCode(err))
+		}
+	}
+}
+
+func TestSuspendedOrgAdminsOnlyPassWhereAllowed(t *testing.T) {
+	c := testRedis(t)
+	ready(t, c)
+	c.Set(context.Background(), OrgKeyPrefix+"o1", "1", time.Minute)
+	if err := New(c, "test").Check(context.Background(), oc("o1", "org_admin"), "GET"); !errors.Is(err, ErrOrgSuspended) {
+		t.Fatalf("default guard must refuse admins too: %v", err)
+	}
+	g := New(c, "test").AllowAdmins()
+	if err := g.Check(context.Background(), oc("o1", "org_admin"), "POST"); err != nil {
+		t.Fatalf("allowing guard: %v", err)
+	}
+	if err := g.Check(context.Background(), oc("o1", "member"), "GET"); !errors.Is(err, ErrOrgSuspended) {
+		t.Fatalf("a member never gets the admin exception: %v", err)
+	}
+}
+
+func TestOtherOrgsSuperAdminsAndRestoredOrgsAreUntouched(t *testing.T) {
+	c := testRedis(t)
+	ready(t, c)
+	ctx := context.Background()
+	c.Set(ctx, OrgKeyPrefix+"o1", "1", time.Minute)
+	g := New(c, "test")
+	if err := g.Check(ctx, oc("o2"), "POST"); err != nil {
+		t.Fatalf("other org: %v", err)
+	}
+	if err := g.Check(ctx, Claims{Sub: "root", OrgID: "o1", Roles: []string{"super_admin"}}, "POST"); err != nil {
+		t.Fatalf("super_admin: %v", err)
+	}
+	c.Del(ctx, OrgKeyPrefix+"o1")
+	if err := g.Check(ctx, oc("o1"), "GET"); err != nil {
+		t.Fatalf("restored: %v", err)
+	}
+}
+
+func TestFlagIsNotTrustedWithoutTheSentinel(t *testing.T) {
+	c := testRedis(t)
+	ctx := context.Background()
+	c.Set(ctx, OrgKeyPrefix+"o1", "1", time.Minute)
+	g := New(c, "test")
+	if err := g.Check(ctx, oc("o1"), "GET"); err != nil { // member read: pre-existing degrade rule
+		t.Fatalf("member read should degrade-allow: %v", err)
+	}
+	if err := g.Check(ctx, oc("o1", "org_admin"), "GET"); !errors.Is(err, ErrUnavailable) { // admin: fail closed
+		t.Fatalf("admin should fail closed: %v", err)
+	}
+}
+
+func TestOrgSuspendedHelperAndFailOpen(t *testing.T) {
+	c := testRedis(t)
+	ctx := context.Background()
+	g := New(c, "test")
+	if g.OrgSuspended(ctx, "o1") || g.OrgSuspended(ctx, "") {
+		t.Fatal("unflagged/empty must be false")
+	}
+	c.Set(ctx, OrgKeyPrefix+"o1", "1", time.Minute)
+	if !g.OrgSuspended(ctx, "o1") {
+		t.Fatal("flagged must be true")
+	}
+	if New(nil, "test").OrgSuspended(ctx, "o1") {
+		t.Fatal("disabled guard must be false")
+	}
+	dead := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 100 * time.Millisecond, MaxRetries: 0})
+	if New(dead, "test").OrgSuspended(ctx, "o1") {
+		t.Fatal("must fail OPEN when redis is down")
+	}
+}
+
+func TestParseOrgAnnouncement(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		org  string
+		susp bool
+		ok   bool
+	}{{"o1:1", "o1", true, true}, {"a-b:0", "a-b", false, true}, {"o1:2", "", false, false}, {"o1", "", false, false}, {":1", "", false, false}, {"o1:10", "", false, false}} {
+		org, susp, ok := ParseOrgAnnouncement(tc.in)
+		if org != tc.org || susp != tc.susp || ok != tc.ok {
+			t.Errorf("%q => %q %v %v", tc.in, org, susp, ok)
+		}
+	}
+}
+
+func TestWatchOrgsDeliversAnnouncements(t *testing.T) {
+	c := testRedis(t)
+	g := New(c, "test")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan string, 2)
+	go g.WatchOrgs(ctx, func(org string, s bool) {
+		if s {
+			got <- org + ":1"
+		} else {
+			got <- org + ":0"
+		}
+	})
+	time.Sleep(200 * time.Millisecond)
+	c.Publish(ctx, OrgChannel, "o9:1")
+	c.Publish(ctx, OrgChannel, "garbage")
+	c.Publish(ctx, OrgChannel, "o9:0")
+	for _, want := range []string{"o9:1", "o9:0"} {
+		select {
+		case v := <-got:
+			if v != want {
+				t.Fatalf("got %s want %s", v, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no announcement %s", want)
+		}
+	}
+}

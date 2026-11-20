@@ -29,7 +29,9 @@ from .middleware import (
     SecurityHeadersMiddleware,
 )
 from .rate_limit import SensitiveRateLimitMiddleware, limiter, rate_limit_handler
+from .routes import aeiv_webhook as aeiv_webhook_routes
 from .routes import auth as auth_routes
+from .routes import billing as billing_routes
 from .routes import captcha as captcha_routes
 from .routes import email_verify as email_verify_routes
 from .routes import internal as internal_routes
@@ -153,6 +155,12 @@ def _configure_middleware(app: FastAPI, prod: bool) -> None:
     # INSIDE SensitiveRateLimitMiddleware: the tight per-IP budgets on the
     # credential endpoints must be spent before we do any signature work, or the
     # limiter stops protecting the thing it is in front of.
+    # Runs AFTER PrincipalMiddleware has identified the caller (Starlette runs the
+    # last-added middleware first, so it is added just before it, i.e. inside it).
+    from .billing.suspension import SuspendedOrgMiddleware
+    from .security.auth_dep import _authz_guard
+
+    app.add_middleware(SuspendedOrgMiddleware, is_suspended=_authz_guard.org_suspended)
     app.add_middleware(PrincipalMiddleware)
     # Tight per-IP limits on login/orgs/refresh (runs just outside SlowAPI, after
     # RequestID so its 429 carries the request id).
@@ -186,6 +194,8 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(jwks_routes.router)
     app.include_router(captcha_routes.router)
     app.include_router(auth_routes.router)
+    app.include_router(billing_routes.router)
+    app.include_router(aeiv_webhook_routes.router)
     app.include_router(invite_routes.router)
     app.include_router(invite_batch_routes.router)
     app.include_router(member_routes.router)

@@ -1,0 +1,75 @@
+{
+  "title": "Subscription",
+  "subtitle": "Your organization's plan, members and renewal.",
+  "billedBy": "Billed by AEIV Global",
+  "adminsOnly": {
+    "title": "Admins only",
+    "hint": "Only organization owners and administrators can view the subscription."
+  },
+  "states": {
+    "loading": "Loading subscription…",
+    "error": "Couldn't load the subscription."
+  },
+  "status": {
+    "TRIAL_ACTIVE": "Free trial",
+    "TRIAL_EXPIRED": "Trial ended",
+    "ACTIVE": "Active",
+    "RENEWAL_DUE": "Renewal due soon",
+    "PAYMENT_PENDING": "Awaiting payment",
+    "PAST_DUE": "Payment overdue",
+    "SUSPENDED": "Suspended",
+    "CANCELLED": "Ended",
+    "DELETION_PENDING": "Pending deletion",
+    "DELETED": "Deleted"
+  },
+  "banner": {
+    "TRIAL_ACTIVE": "Your free trial ends on {{date}}. Upgrade any time to keep your workspace running.",
+    "TRIAL_EXPIRED": "Your trial has ended. Access continues briefly; the workspace will be suspended on {{suspend}} unless you upgrade.",
+    "RENEWAL_DUE": "Your subscription renews on {{date}}.",
+    "PAYMENT_PENDING": "The renewal payment hasn't been received. The workspace will be suspended on {{suspend}} if it isn't.",
+    "PAST_DUE": "A payment failed. Update your payment method to avoid suspension on {{suspend}}.",
+    "CANCELLED": "Your subscription has ended. Renew to avoid suspension on {{suspend}}.",
+    "SUSPENDED": "This workspace is suspended: members can't use it. Renew to restore everything exactly as it was. Your data will be deleted on {{delete}} otherwise.",
+    "DELETION_PENDING": "Final warning: this workspace will be permanently deleted on {{delete}} unless the subscription is renewed.",
+    "cancelScheduled": "Your subscription is set to end on {{date}} and keeps working until then.",
+    "overLimit": "You have more active members than seats. Nobody has been removed, but you can't invite anyone until you add seats or deactivate members."
+  },
+  "fields": {
+    "status": "Status",
+    "trial": "Trial ends",
+    "plan": "Plan",
+    "purchased": "Purchased members",
+    "active": "Active members",
+    "available": "Available seats",
+    "started": "Current period started",
+    "expires": "Expires",
+    "nextRenewal": "Next renewal",
+    "none": "—"
+  },
+  "plan": {
+    "trial": "Free trial",
+    "monthly": "Monthly",
+    "annual": "Annual"
+  },
+  "actions": {
+    "upgrade": "Upgrade",
+    "manage": "Manage",
+    "renew": "Renew",
+    "history": "Billing history",
+    "opening": "Opening…",
+    "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
+    "failed": "Couldn't open the billing site. Please try again."
+  },
+  "return": {
+    "confirming": "Confirming your payment…",
+    "confirmed": "Payment confirmed. Your subscription is up to date.",
+    "unconfirmed": "We haven't received confirmation yet. This can take a few minutes — you'll get a notification when it arrives."
+  },
+  "indicator": {
+    "label": "Subscription",
+    "ok": "Subscription: {{state}}",
+    "reminder": "Subscription: action needed soon ({{state}})",
+    "overdue": "Subscription: attention needed ({{state}})",
+    "suspended": "Subscription: workspace suspended"
+  }
+}

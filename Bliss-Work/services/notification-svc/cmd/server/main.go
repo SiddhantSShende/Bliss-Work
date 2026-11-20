@@ -69,6 +69,10 @@ func main() {
 	logger.Info("migrations applied")
 
 	verifier, err := auth.NewVerifier(rootCtx, cfg.JWKSURL, cfg.JWTIssuer)
+	if err == nil {
+		// Owners/administrators of a suspended organization must still see billing notices.
+		verifier.AllowAdminsWhenOrgSuspended()
+	}
 	if err != nil {
 		logger.Error("jwks verifier init failed", "error", err)
 		os.Exit(1)

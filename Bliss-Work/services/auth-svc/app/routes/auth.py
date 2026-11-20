@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .. import billing_client, service
+from .. import service
+from ..billing import entitlement
 from ..config import settings
 from crypto import cryptor
 from ..db import engine
@@ -181,6 +182,10 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO |
             text("UPDATE orgs SET owner_user_id = :uid WHERE id = :org"),
             {"uid": user_id, "org": org_id},
         )
+        # Every new organization starts a 7-day, payment-free trial (limit 9),
+        # created in the SAME transaction as the org so none can exist without
+        # an entitlement row.
+        await entitlement.create_trial(conn, org_id)
 
         dto = await service.user_dto(conn, user_id)
         assert dto is not None
@@ -234,11 +239,6 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO |
     # Slack outage must never delay — or fail — a signup that has already
     # succeeded. See routing/notify.py.
     notify_capacity_alerts(placed.alerts)
-    # Also after commit, best-effort: billing-svc needs this org's creation
-    # time to anchor its monthly renewal date, but it owns no FK into `orgs`
-    # to read it itself. A lost call here just leaves the org's renewal
-    # anchor uninitialized until retried — never blocks or fails signup.
-    await billing_client.init_org_billing(org_id, datetime.now(timezone.utc))
     log.info(
         "org_created",
         org_id=org_id,
@@ -696,9 +696,6 @@ async def leave_org(
         left_user_id = await leave_org_tx(
             conn, iid, org_id, ip=ip, user_agent=user_agent, request_id=request_id
         )
-    # Same reasoning as members.py's remove_member: a departure only ever
-    # decreases commitment, so this is a safe best-effort call after commit.
-    await billing_client.release_membership_commitment(org_id, left_user_id)
     log.info("org_left", user_id=left_user_id, org_id=org_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

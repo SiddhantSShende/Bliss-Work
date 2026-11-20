@@ -1,0 +1,120 @@
+"""Lifecycle tick: apply every time-driven transition that has come due.
+
+Idempotent by construction — it only calls `lifecycle.recompute`, which derives
+status from stored facts + the clock, so running twice (or two replicas at once,
+the row lock serialises them) changes nothing the second time. Every actual
+change is audited in `subscription_transitions` by recompute.
+
+Safety rule (spec Phase 4/8): before moving an organization INTO `SUSPENDED` we
+ask AEIV for its current snapshot, because a `renewed` event may simply not have
+reached us. If AEIV cannot be asked, we do NOT suspend this tick — wrongly
+locking out a paying customer is worse than a delay of one tick.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import text
+
+from .. import service
+from ..db import engine
+from ..logging_config import log
+from . import aeiv_client, entitlement, lifecycle, notify, reconcile
+from .policy import current_policy
+from .state_machine import BLOCKED_STATES, Status
+
+
+@dataclass
+class TickResult:
+    checked: int = 0
+    transitions: list[lifecycle.Transition] = field(default_factory=list)
+    held_back: list[str] = field(default_factory=list)  # suspension postponed (AEIV unreachable)
+    trial_notices: int = 0
+
+
+_CANDIDATES = """
+SELECT s.org_id FROM organization_subscriptions s
+JOIN orgs o ON o.id = s.org_id AND o.deleted_at IS NULL
+WHERE s.subscription_status <> 'DELETED'
+  AND COALESCE(CASE WHEN s.aeiv_subscription_id IS NOT NULL THEN s.current_period_end END,
+               s.trial_ends_at) <= :horizon
+ORDER BY s.org_id LIMIT :lim"""
+
+
+async def tick(now: datetime | None = None, *, limit: int = 1000) -> TickResult:
+    n = now or datetime.now(timezone.utc)
+    p = current_policy()
+    horizon = n + timedelta(days=p.renewal_reminder_days, hours=1)
+    result = TickResult()
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        org_ids = [str(r[0]) for r in (await conn.execute(text(_CANDIDATES), {"horizon": horizon, "lim": limit})).all()]
+    for org_id in org_ids:
+        result.checked += 1
+        try:
+            await _one(org_id, n, result)
+        except Exception as exc:  # noqa: BLE001 — one bad org must not stop the rest
+            log.error("billing_tick_org_failed", org_id=org_id, error=type(exc).__name__)
+    result.trial_notices = await trial_notices(n)
+    return result
+
+
+async def trial_notices(n: datetime) -> int:
+    """"Your trial has started (ends in 7 days)" once per org, and a final-day
+    reminder in the last 24 h. Ledger-keyed, so each is sent once however often
+    this runs. Covers organizations that predate billing too (their trial starts
+    at deployment)."""
+    sent = 0
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        rows = (await conn.execute(text(
+            "SELECT s.org_id, s.trial_ends_at, s.member_limit FROM organization_subscriptions s "
+            "JOIN orgs o ON o.id = s.org_id AND o.deleted_at IS NULL "
+            "WHERE s.subscription_status = 'TRIAL_ACTIVE' AND s.aeiv_subscription_id IS NULL "
+            "ORDER BY s.org_id LIMIT 2000"))).mappings().all()
+    for r in rows:
+        org_id, ends = str(r["org_id"]), r["trial_ends_at"]
+        try:
+            async with engine.begin() as conn:
+                await service.set_bypass_rls(conn)
+                if await notify.notify(conn, org_id, notify.TRIAL_STARTED, "trial", trialEndsAt=ends,
+                                       memberLimit=r["member_limit"]):
+                    sent += 1
+                if ends - timedelta(hours=24) <= n < ends:
+                    if await notify.notify(conn, org_id, notify.TRIAL_FINAL_DAY, ends.isoformat(), trialEndsAt=ends,
+                                           memberLimit=r["member_limit"]):
+                        sent += 1
+        except Exception as exc:  # noqa: BLE001
+            log.error("billing_trial_notice_failed", org_id=org_id, error=type(exc).__name__)
+    return sent
+
+
+async def _one(org_id: str, n: datetime, result: TickResult) -> None:
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        row = (await conn.execute(text(
+            "SELECT * FROM organization_subscriptions WHERE org_id=:o"), {"o": org_id})).mappings().first()
+        if row is None:
+            return
+        predicted = entitlement._resolution(row, n).status
+        old = row["subscription_status"]
+    if predicted.value == old:
+        await _recompute(org_id, n, result)  # dates may still need refreshing; no status change expected
+        return
+    if predicted == Status.SUSPENDED and Status(old) not in BLOCKED_STATES:
+        try:
+            await reconcile.pull_snapshot(org_id, n)  # did a renewal slip past us?
+        except aeiv_client.AeivError as exc:
+            log.error("billing_suspend_held_back", org_id=org_id, status=exc.status)
+            result.held_back.append(org_id)
+            return
+    await _recompute(org_id, n, result)
+
+
+async def _recompute(org_id: str, n: datetime, result: TickResult) -> None:
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        tr = await lifecycle.recompute(conn, org_id, n, trigger="schedule")
+    if tr.changed:
+        result.transitions.append(tr)

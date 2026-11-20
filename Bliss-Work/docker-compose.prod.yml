@@ -226,7 +226,7 @@ services:
       - web_dist:/usr/share/nginx/html:ro
       - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       # Desktop app installers, served at communication.rnrtechs.com/downloads/*
-      # AND blisswork.rnrtechs.com/downloads/* (both hosts proxy /downloads/* here
+      # AND blissworknetwork.com/downloads/* (both hosts proxy /downloads/* here
       # via Caddy), so there's a single installer set on the VPS. Read-only.
       #
       # Deliberately NOT inside Bliss-Website/dist: that directory is Vite build
@@ -1050,9 +1050,10 @@ services:
         limits: { cpus: "1.00", memory: 384M }
 
   # Donations (Settings → Support). NOTE: billingdb is NOT created by the
-  # postgres init SQL on an existing volume. Run scripts/create-billing-db.sh
-  # once before the first deploy or this container crash-loops on a missing
-  # database. Razorpay stays disabled (RAZORPAY_ENABLED=false in .env.prod)
+  # postgres init SQL on an existing volume. `make prod-deploy` runs
+  # scripts/create-billing-db.sh (idempotent) before rolling any service;
+  # outside that, run it by hand or this container crash-loops on a missing
+  # role/database. Razorpay stays disabled (RAZORPAY_ENABLED=false in .env.prod)
   # until real gateway credentials are provisioned — see .env.prod.example.
   billing-svc:
     <<: *svc-defaults

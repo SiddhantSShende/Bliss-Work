@@ -96,6 +96,9 @@ func (s *Server) downloadRecording(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, http.StatusForbidden, CodeForbidden, "invalid or expired link")
 		return
 	}
+	if s.denyIfOrgSuspended(w, r, grant.OrgID) {
+		return
+	}
 	rec, err := s.store.RecordingForPlayback(r.Context(), grant.OrgID, grant.UserID, id)
 	if err != nil {
 		s.mapErrR(w, r, err)
