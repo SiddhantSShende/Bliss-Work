@@ -909,6 +909,7 @@ describe("useCallRoom — optional system audio with a screen share", () => {
     });
     expect(result.current.systemAudio).toBeNull();
     expect(result.current.sharing).toBe(true);
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(String((toast as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0])).toMatch(/System audio stopped/);
   });
 
@@ -927,6 +928,7 @@ describe("useCallRoom — optional system audio with a screen share", () => {
     });
     expect(result.current.sharing).toBe(false);
     expect(result.current.systemAudio).toBeNull();
+    await new Promise((r) => setTimeout(r, 600)); // past the settle window
     expect(toast).not.toHaveBeenCalled();
   });
 });

@@ -24,6 +24,7 @@ import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
 import { isGetUserMediaDenied } from "./callMediaErrors";
 import { watchLivekitMic } from "./micDiagnostics";
 import {
+  AUDIO_LOSS_SETTLE_MS,
   SYSTEM_AUDIO_PUBLISH_OPTIONS,
   isLiveAudioTrack,
   mayCaptureMeetingAudio,
@@ -708,13 +709,20 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           // not go on believing their audience can hear it.
           if (pub.source === Track.Source.ScreenShareAudio && !refreshingRef.current && !reconnecting) {
             setSystemAudio(null);
-            const screenStillLive = isLive(
-              room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track,
-            );
-            if (!expectedAudioEndRef.current && screenStillLive) {
-              toast(tr("calls:screenShare.notify.audioStopped"), {
-                description: tr("calls:screenShare.notify.audioStoppedHint"),
-              });
+            if (!expectedAudioEndRef.current) {
+              // Audio and picture end as separate events, audio first, when the
+              // shared tab closes — wait for the picture's own end before
+              // calling this a lone audio loss (see AUDIO_LOSS_SETTLE_MS).
+              setTimeout(() => {
+                const screenStillLive = isLive(
+                  room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track,
+                );
+                if (screenStillLive) {
+                  toast(tr("calls:screenShare.notify.audioStopped"), {
+                    description: tr("calls:screenShare.notify.audioStoppedHint"),
+                  });
+                }
+              }, AUDIO_LOSS_SETTLE_MS);
             }
           }
           resync();

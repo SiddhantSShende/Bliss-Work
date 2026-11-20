@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, PhoneOff } from "lucide-react";
 import { toast } from "sonner";
@@ -100,9 +100,28 @@ function StreamVideo({
  *
  *  Rendered whether or not there is a picture, and the picture element is muted,
  *  so the voice is never interrupted by the camera going on or off mid-call. */
-function RemoteAudio({ stream, onBlocked }: { stream?: MediaStream; onBlocked?: () => void }) {
+export function RemoteAudio({ stream, onBlocked }: { stream?: MediaStream; onBlocked?: () => void }) {
+  // One element PER audio track. The peer's stream carries two: their voice and,
+  // while they are sharing, their computer's audio. A media element given a
+  // MediaStream with several audio tracks is not guaranteed to render more than
+  // the first, so each track gets its own element and the browser mixes them.
+  // Read on every render rather than from an event: CallSession adds tracks with
+  // MediaStream.addTrack(), which never fires "addtrack", and it re-renders this
+  // through onRemoteStream each time one arrives.
+  const tracks = stream?.getAudioTracks() ?? [];
+  return (
+    <>
+      {tracks.map((track) => (
+        <TrackAudio key={track.id} track={track} onBlocked={onBlocked} />
+      ))}
+    </>
+  );
+}
+
+function TrackAudio({ track, onBlocked }: { track: MediaStreamTrack; onBlocked?: () => void }) {
   const ref = useRef<HTMLAudioElement>(null);
-  useAttachedStream(ref, stream, onBlocked);
+  const single = useMemo(() => new MediaStream([track]), [track]);
+  useAttachedStream(ref, single, onBlocked);
   return <audio ref={ref} autoPlay />;
 }
 

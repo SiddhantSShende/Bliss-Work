@@ -2,7 +2,12 @@ import type { ClientFrame } from "@taskboard/shared";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
 import { logMicProcessing } from "./callMediaErrors";
 import i18n from "../i18n";
-import { SYSTEM_AUDIO_CONSTRAINTS, isLiveAudioTrack, type ShareStartOptions } from "./screenShareAudio";
+import {
+  AUDIO_LOSS_SETTLE_MS,
+  SYSTEM_AUDIO_CONSTRAINTS,
+  isLiveAudioTrack,
+  type ShareStartOptions,
+} from "./screenShareAudio";
 
 export type CallMedia = "audio" | "video";
 
@@ -580,10 +585,14 @@ export class CallSession {
         await this.screenAudioTx.sender.replaceTrack(audioTrack);
         audio = true;
         audioTrack.addEventListener("ended", () => {
-          // The whole share ending ends this track too — that is onShareEnded's
-          // to report, not a lost-audio notice. Only a share still going is.
-          if (this.screen !== stream || track.readyState !== "live") return;
-          void this.stopShareAudio().then(() => this.o.onShareAudioEnded?.());
+          // The whole share ending ends this track too (audio first, then the
+          // picture) — that is onShareEnded's to report, not a lost-audio
+          // notice. Wait out the picture's own end before deciding (see
+          // AUDIO_LOSS_SETTLE_MS); only a share still going afterwards counts.
+          setTimeout(() => {
+            if (this.closed || this.screen !== stream || track.readyState !== "live") return;
+            void this.stopShareAudio().then(() => this.o.onShareAudioEnded?.());
+          }, AUDIO_LOSS_SETTLE_MS);
         });
       } else if (audioTrack) {
         // Audio we did not ask for (or cannot send) must not linger, capturing.

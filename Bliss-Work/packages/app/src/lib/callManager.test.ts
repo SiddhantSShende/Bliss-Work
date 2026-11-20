@@ -551,14 +551,15 @@ describe("sharing system audio on a 1:1 call", () => {
       (t.addEventListener.mock.calls.find((c) => c[0] === "ended")?.[1] as () => void)();
 
     fire(audio);
-    await vi.waitFor(() => expect(onShareAudioEnded).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onShareAudioEnded).toHaveBeenCalledTimes(1), { timeout: 2000 });
 
     // The whole share going away ends both tracks: only the share-ended path applies.
     const second = display(true);
     await session.startShare({ audio: true });
-    second.video.readyState = "ended";
+    // Audio's "ended" lands first; the picture's own end follows moments later.
     fire(second.audio);
-    await Promise.resolve();
+    second.video.readyState = "ended";
+    await new Promise((r) => setTimeout(r, 600));
     expect(onShareAudioEnded).toHaveBeenCalledTimes(1);
     void video;
   });

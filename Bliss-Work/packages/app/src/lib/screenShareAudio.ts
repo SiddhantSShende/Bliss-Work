@@ -58,6 +58,19 @@ export const SYSTEM_AUDIO_PUBLISH_OPTIONS: TrackPublishOptions = {
   dtx: false,
 };
 
+/**
+ * How long to wait before deciding that a share's audio vanished while its
+ * picture carried on.
+ *
+ * Closing the shared tab, or the browser's own "Stop sharing", ends the audio
+ * and video tracks as two separate events, audio first. Reacting to the audio
+ * the instant it ends would announce "audio stopped, your screen is still being
+ * shared" a moment before the share itself ends. A short settle lets the video
+ * end land first; only a picture that is STILL live afterwards means the audio
+ * really was lost on its own.
+ */
+export const AUDIO_LOSS_SETTLE_MS = 400;
+
 /** Why a share that asked for audio ended up without it. */
 export type SystemAudioUnavailableReason = "no-track" | "peer-unsupported";
 
