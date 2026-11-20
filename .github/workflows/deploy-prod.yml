@@ -28,23 +28,13 @@ name: Deploy Production
 #   VPS_SSH_KEY  private key whose public half is in that user's authorized_keys
 #   VPS_REPO_DIR optional; defaults to this VM's production checkout
 #
-<<<<<<< HEAD
-# ── Repository variable (not a secret) ───────────────────────────────────────
-#   RELEASE_MODE  unset (default): deploy this host only, exactly as before
-#                 (`make prod-deploy`, bundle built on the host).
-#                 sync: ONE release to EVERY domain in infra/deploy/targets.conf —
-#                 `make prod-fetch release-build release-sync` builds the images
-#                 once, puts the same images on each target, verifies each domain
-#                 over HTTPS and records the result. The job FAILS unless every
-#                 domain is verified on the same release. See docs/deployment/.
-#
-# With VPS_HOST unset the job exits cleanly without deploying, matching the
-# convention in release.yml — the pipeline is safe to merge before the secrets
-# exist. See docs/DEPLOY.md.
-=======
 # VPS_HOST is required. Failing when it is absent prevents a green workflow from
 # silently leaving the production containers unchanged. See docs/DEPLOY.md.
->>>>>>> 972ac823 (Require VPS_HOST for prod deploy and point defaults at the VM)
+#
+# ── Repository variable (not a secret) ───────────────────────────────────────
+#   RELEASE_MODE  unset (default): deploy this host only (`make prod-deploy`).
+#                 sync: build one release and verify it on every domain in
+#                 infra/deploy/targets.conf. See docs/deployment/.
 
 on:
   workflow_run:
@@ -73,14 +63,9 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     env:
       VPS_HOST: ${{ secrets.VPS_HOST }}
-<<<<<<< HEAD
-      VPS_USER: ${{ secrets.VPS_USER }}
-      VPS_REPO_DIR: ${{ secrets.VPS_REPO_DIR || '/home/ubuntu/BlissWork/Bliss-Work' }}
-      RELEASE_MODE: ${{ vars.RELEASE_MODE }}
-=======
       VPS_USER: ${{ secrets.VPS_USER || 'blisswork' }}
       VPS_REPO_DIR: ${{ secrets.VPS_REPO_DIR || '/home/blisswork/projects/Bliss-Work/Bliss-Work' }}
->>>>>>> 972ac823 (Require VPS_HOST for prod deploy and point defaults at the VM)
+      RELEASE_MODE: ${{ vars.RELEASE_MODE }}
     steps:
       - name: Report what triggered this
         run: |
