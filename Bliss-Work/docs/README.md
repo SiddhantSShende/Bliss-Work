@@ -39,6 +39,7 @@ Documentation also lives beside the code it describes — see [Per-component doc
 | Doc | Covers |
 |---|---|
 | [operations/DEPLOYMENT_AND_INFRASTRUCTURE.md](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md) | **Start here:** map of every deploy/release surface (backend+web, web only, marketing site, desktop, mobile), prerequisites, verification, rollback, and the discrepancies found |
+| [deployment/dual-domain-cicd.md](deployment/dual-domain-cicd.md) | One release on both domains (`app.blissworknetwork.com`, `communication.rnrtechs.com`): `release-build` / `release-sync`, targets file, image strategy. Siblings: `-operations`, `-rollback`, `-verification`; start with `-deployment-audit` (facts, risks, open actions) |
 | [DEPLOY.md](DEPLOY.md) | CI/CD pipeline, required secrets, manual deploy and rollback (`make prod-deploy`), troubleshooting and the 2026-11-02 rollback incident record |
 | [OPERATIONS.md](OPERATIONS.md) | Operations runbook (secrets, TLS, WAF rollout, Kafka/Redis in-transit encryption) |
 | [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) | Manual, Makefile-driven desktop release (build, publish, verify); user install steps; branding assets; desktop main-process follow-ups |

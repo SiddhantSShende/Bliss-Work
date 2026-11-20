@@ -1,0 +1,377 @@
+# Makefile.release — ONE release, MANY domains. Included by Makefile.
+#
+# Builds the release images once, puts the exact same images on every target
+# listed in infra/deploy/targets.conf, deploys with the existing `prod-deploy`
+# (guard, lock, health gate, smoke test, rollback), then verifies each domain
+# over HTTPS and records the result. Operator docs: docs/deployment/.
+#
+#   make release-build  [RELEASE_TAG=<tag>]   build every image once, write a manifest
+#   make release-sync   [RELEASE_TAG=<tag>]   deploy that release to every target, verify, record
+#   make release-status [RELEASE_TAG=<tag>]   read-only: what is each domain running?
+#   make release-export / release-import      move a release between hosts by file
+#   make release-rollback TARGET=<name> ROLLBACK_TAG=<tag>
+#
+# There is no second deploy system here: every target is deployed by the same
+# `make prod-deploy` that has always run, with PRELOADED=1 so it uses the images
+# this release already built instead of building its own.
+
+RELEASE_TARGETS ?= infra/deploy/targets.conf
+RELEASE_DIR     := .deploy/releases
+# The images that make up a release: every SHA-tagged service image, the WAF
+# edge, and the web image (bundle + /version.json).
+RELEASE_IMAGES  ?= $(DEPLOY_SHA_IMAGES) web
+# The tag a release is named by. Defaults to the short commit; deliberately NOT
+# .deploy/last-good, which is the ROLLBACK tag.
+RELEASE_TAG     ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+# IPv4 only by default: this host cannot complete TLS over IPv6 to its own domains.
+# Set RELEASE_IP_FLAG= (empty) on a dual-stack host.
+RELEASE_IP_FLAG ?= -4
+# Backend services whose public /api/<svc>/healthz reports their image version.
+RELEASE_BACKENDS  ?= auth tasks messaging notifications integrations telemetry sticky
+ROLLBACK_TAG    ?=
+DRY_RUN         ?=
+
+# Function library, inlined into every release-* recipe (and, through
+# DEPLOY_LIB, into prod-deploy — release_verify_local_images is used there).
+define RELEASE_LIB
+RELEASE_DIR="$(RELEASE_DIR)"
+RELEASE_TARGETS="$(RELEASE_TARGETS)"
+RELEASE_IMAGE_LIST=($(RELEASE_IMAGES))
+RELEASE_BACKENDS=($(RELEASE_BACKENDS))
+RELEASE_IP_FLAG="$(RELEASE_IP_FLAG)"
+RELEASE_CURL_EXTRA="$(RELEASE_CURL_EXTRA)"   # e.g. -k for a rehearsal against a self-signed stand-in
+
+release_image_ref() { printf '%s/%s:%s' "$$REGISTRY_PREFIX" "$$1" "$$2"; }
+
+# ── Manifest: plain text so any host can read it with no jq/python ───────────
+#   tag <tag> / commit <sha> / image <name> <sha256-id>
+release_write_manifest() {
+	local tag="$$1" img id dir="$$RELEASE_DIR/$$1"
+	mkdir -p "$$dir"
+	{
+		echo "tag $$tag"
+		echo "commit $$(git rev-parse "$$tag^{commit}")"
+		for img in "$${RELEASE_IMAGE_LIST[@]}"; do
+			id="$$($(SUDO) docker image inspect --format '{{.Id}}' "$$(release_image_ref "$$img" "$$tag")")"
+			echo "image $$img $$id"
+		done
+	} > "$$dir/manifest.txt.tmp"
+	mv -f "$$dir/manifest.txt.tmp" "$$dir/manifest.txt"
+}
+
+# Every release image exists locally; when a manifest is present each image ID
+# must equal the one recorded when the release was built. This is the check that
+# makes "same release" a fact about bytes, not about a tag name.
+release_verify_local_images() {
+	local tag="$$1" manifest="$$RELEASE_DIR/$$1/manifest.txt" img id want missing=() bad=()
+	for img in "$${RELEASE_IMAGE_LIST[@]}"; do
+		id="$$($(SUDO) docker image inspect --format '{{.Id}}' "$$(release_image_ref "$$img" "$$tag")" 2>/dev/null || true)"
+		if [ -z "$$id" ]; then missing+=("$$img"); continue; fi
+		if [ -f "$$manifest" ]; then
+			want="$$(awk -v n="$$img" '$$1=="image" && $$2==n {print $$3}' "$$manifest")"
+			[ -n "$$want" ] && [ "$$want" = "$$id" ] || bad+=("$$img")
+		fi
+	done
+	[ "$${#missing[@]}" -eq 0 ] || die "release $$tag: images not present on this host: $${missing[*]}. Run release-import (or release-push) first."
+	[ "$${#bad[@]}" -eq 0 ] || die "release $$tag: image ID differs from the manifest for: $${bad[*]}. This host would run DIFFERENT bits than the release that was built."
+	if [ -f "$$manifest" ]; then
+		log "Release $$tag: all $${#RELEASE_IMAGE_LIST[@]} images present and match the manifest"
+	else
+		warn "Release $$tag: no manifest on this host; verified image presence only."
+	fi
+}
+
+release_check_tag() {
+	local tag="$$1" last_good
+	[ -n "$$tag" ] || die "RELEASE_TAG is empty (not in a git checkout?)."
+	[ "$$tag" != "latest" ] || die "A release needs an immutable tag, not 'latest'."
+	git rev-parse --verify -q "$$tag^{commit}" >/dev/null || die "Release tag '$$tag' does not resolve to a commit."
+	last_good="$$(cat "$$DEPLOY_LAST_GOOD" 2>/dev/null || true)"
+	# Only a BUILD must not overwrite the rollback image; a sync of the live tag is a resume.
+	[ "$${2:-}" = "sync" ] || [ "$$tag" != "$$last_good" ] || \
+		die "Release tag '$$tag' is this host's current known-good tag; refusing to rebuild/overwrite the rollback image."
+}
+
+release_build() {
+	local tag="$$1" sha img
+	release_check_tag "$$tag"
+	deploy_guard
+	sha="$$(git rev-parse HEAD)"
+	[ "$$sha" = "$$(git rev-parse "$$tag^{commit}")" ] || die "Release tag '$$tag' is not the checked-out commit; build the release from the commit you are releasing."
+	IMAGE_TAG="$$tag"; export IMAGE_TAG
+	log "Building service images for $$tag (once)"
+	compose build "$${BUILT_SERVICES[@]}"
+	log "Building the web image for $$tag (origin-relative, domain-agnostic)"
+	$(SUDO) docker build -f apps/web/Dockerfile \
+		--build-arg VITE_BUILD_SHA="$$tag" --build-arg RELEASE_VERSION="$$tag" \
+		-t "$$(release_image_ref web "$$tag")" .
+	release_write_manifest "$$tag"
+	log "Release $$tag built. Manifest: $$RELEASE_DIR/$$tag/manifest.txt"
+	grep '^image ' "$$RELEASE_DIR/$$tag/manifest.txt"
+}
+
+release_export() {
+	local tag="$$1" dir="$$RELEASE_DIR/$$1" refs=() img
+	release_verify_local_images "$$tag"
+	[ -f "$$dir/manifest.txt" ] || release_write_manifest "$$tag"
+	for img in "$${RELEASE_IMAGE_LIST[@]}"; do refs+=("$$(release_image_ref "$$img" "$$tag")"); done
+	log "Exporting $${#refs[@]} images to $$dir/images.tar.gz"
+	$(SUDO) docker save "$${refs[@]}" | gzip -1 > "$$dir/images.tar.gz.tmp"
+	mv -f "$$dir/images.tar.gz.tmp" "$$dir/images.tar.gz"
+	(cd "$$dir" && sha256sum images.tar.gz manifest.txt > SHA256SUMS)
+	log "Bundle ready: $$dir  (copy the whole directory, then: make release-import BUNDLE=<dir>)"
+}
+
+release_import() {
+	local bundle="$$1" tag
+	[ -f "$$bundle/SHA256SUMS" ] || die "BUNDLE=$$bundle is not a release bundle (no SHA256SUMS)."
+	(cd "$$bundle" && sha256sum -c SHA256SUMS) || die "Bundle checksum mismatch; do not load it."
+	tag="$$(awk '$$1=="tag"{print $$2}' "$$bundle/manifest.txt")"
+	[ -n "$$tag" ] || die "Bundle manifest has no tag."
+	log "Loading release $$tag"
+	gunzip -c "$$bundle/images.tar.gz" | $(SUDO) docker load
+	mkdir -p "$$RELEASE_DIR/$$tag"
+	cp -f "$$bundle/manifest.txt" "$$RELEASE_DIR/$$tag/manifest.txt"
+	release_verify_local_images "$$tag"
+}
+
+# ── Targets file: name|domain|transport|where|role ───────────────────────────
+#   transport  local  where = repo dir on THIS host
+#              ssh    where = user@host:/repo/dir        (images streamed over ssh)
+#              manual where = (ignored) — host unreachable from here; a bundle is
+#                     written and the operator runs the printed commands there
+#   role       gate | follower   (a failed gate stops the rollout)
+release_read_targets() {
+	TARGETS=()
+	local line
+	[ -f "$$RELEASE_TARGETS" ] || die "Targets file $$RELEASE_TARGETS not found."
+	while IFS= read -r line; do
+		case "$$line" in ''|'#'*) continue;; esac
+		TARGETS+=("$$line")
+	done < "$$RELEASE_TARGETS"
+	[ "$${#TARGETS[@]}" -gt 0 ] || die "No targets in $$RELEASE_TARGETS."
+}
+
+release_json_field() { python3 -I -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1],""))' "$$1"; }
+
+# Read-only HTTPS verification of one domain against a release tag. Prints one
+# line per check; returns 0 only when EVERY check passes. Sets RC_VERSION.
+release_check_domain() {
+	local domain="$$1" tag="$$2" base hostport ok=0 body v svc code days end
+	base="https://$$domain"
+	RC_VERSION=""
+	chk() { printf '    %-26s %s\n' "$$1" "$$2"; }
+	if body="$$(curl $$RELEASE_IP_FLAG $$RELEASE_CURL_EXTRA -fsS --max-time 15 "$$base/healthz" 2>&1)" && [ "$$body" = "ok" ]; then chk "edge /healthz" "ok"; else chk "edge /healthz" "FAIL ($${body:-no response})"; return 1; fi
+	hostport="$$domain"; case "$$domain" in *:*) ;; *) hostport="$$domain:443";; esac
+	end="$$(echo | openssl s_client $$RELEASE_IP_FLAG -connect "$$hostport" -servername "$${domain%%:*}" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || true)"
+	if [ -n "$$end" ]; then
+		days=$$(( ($$(date -d "$$end" +%s) - $$(date +%s)) / 86400 ))
+		if [ "$$days" -ge 7 ]; then chk "TLS certificate" "valid, $$days days left"; else chk "TLS certificate" "FAIL ($$days days left)"; ok=1; fi
+	else chk "TLS certificate" "FAIL (unreadable)"; ok=1; fi
+	if body="$$(curl $$RELEASE_IP_FLAG $$RELEASE_CURL_EXTRA -fsS --max-time 15 "$$base/api/system/version" 2>/dev/null)" && v="$$(printf '%s' "$$body" | release_json_field version 2>/dev/null)" && [ -n "$$v" ]; then
+		RC_VERSION="$$v"
+		[ -n "$$tag" ] || tag="$$v"   # no expected release given: backends must match what the web image reports
+		if [ "$$v" = "$$tag" ]; then chk "web /api/system/version" "$$v"; else chk "web /api/system/version" "MISMATCH $$v (want $$tag)"; ok=1; fi
+	else chk "web /api/system/version" "FAIL (no version endpoint — old release?)"; ok=1; fi
+	for svc in "$${RELEASE_BACKENDS[@]}"; do
+		if body="$$(curl $$RELEASE_IP_FLAG $$RELEASE_CURL_EXTRA -fsS --max-time 15 "$$base/api/$$svc/healthz" 2>/dev/null)" && v="$$(printf '%s' "$$body" | release_json_field version 2>/dev/null)"; then
+			if [ "$$v" = "$$tag" ]; then chk "api $$svc" "$$v"; else chk "api $$svc" "MISMATCH $${v:-none} (want $$tag)"; ok=1; fi
+		else chk "api $$svc" "FAIL (unreachable/unhealthy)"; ok=1; fi
+	done
+	if curl $$RELEASE_IP_FLAG $$RELEASE_CURL_EXTRA -fsS --max-time 15 "$$base/.well-known/jwks.json" 2>/dev/null | grep -q '"keys"'; then chk "auth JWKS" "ok"; else chk "auth JWKS" "FAIL"; ok=1; fi
+	# Unauthenticated upgrade: the gateway must ANSWER (101/400/401/403); 404/502/HTML means it is not routed.
+	code="$$(curl $$RELEASE_IP_FLAG $$RELEASE_CURL_EXTRA -s --max-time 15 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$$base/ws" || true)"
+	case "$$code" in 101|400|401|403) chk "websocket route" "answers ($$code)";; *) chk "websocket route" "FAIL ($$code)"; ok=1;; esac
+	return "$$ok"
+}
+
+release_record() { # tag status file-lines…  (JSON written by hand: all values are controlled strings)
+	local tag="$$1" overall="$$2"; shift 2
+	mkdir -p "$$RELEASE_DIR/$$tag"
+	{
+		printf '{"release":"%s","commit":"%s","overall":"%s","recordedAt":"%s","targets":[' \
+			"$$tag" "$$(git rev-parse "$$tag^{commit}" 2>/dev/null)" "$$overall" "$$(date -u +%FT%TZ)"
+		local first=1 t
+		for t in "$$@"; do [ "$$first" = 1 ] || printf ','; printf '%s' "$$t"; first=0; done
+		printf ']}\n'
+	} > "$$RELEASE_DIR/$$tag/status.json.tmp"
+	mv -f "$$RELEASE_DIR/$$tag/status.json.tmp" "$$RELEASE_DIR/$$tag/status.json"
+}
+
+release_alert() {
+	warn "$$1"
+	if [ -n "$${RELEASE_ALERT_CMD:-}" ]; then $$RELEASE_ALERT_CMD "$$1" || warn "RELEASE_ALERT_CMD failed"; fi
+}
+
+# Run the real deploy on one target. RELEASE_DEPLOY_STUB (a rehearsal seam) is
+# called as `stub <name> <tag>` instead and its exit status decides. Children get
+# fd 9 (the release lock) closed so a long-lived process they start cannot keep
+# the lock held after this run ends.
+release_deploy_target() {
+	local name="$$1" transport="$$2" where="$$3" tag="$$4" host dir
+	if [ -n "$${RELEASE_DEPLOY_STUB:-}" ]; then "$$RELEASE_DEPLOY_STUB" "$$name" "$$tag" 9>&-; return; fi
+	case "$$transport" in
+	local)
+		$(MAKE) -C "$$where" prod-deploy PRELOADED=1 IMAGE_TAG="$$tag" 9>&- ;;
+	ssh)
+		host="$${where%%:*}"; dir="$${where#*:}"
+		release_push "$$host" "$$dir" "$$tag"
+		ssh -T -o BatchMode=yes "$$host" "make -C '$$dir' prod-deploy PRELOADED=1 IMAGE_TAG='$$tag'" ;;
+	*) return 2 ;;
+	esac
+}
+
+# Stream the release's images to a remote host's Docker daemon and verify them
+# there against the manifest, before anything is deployed.
+release_push() {
+	local host="$$1" dir="$$2" tag="$$3" refs=() img
+	for img in "$${RELEASE_IMAGE_LIST[@]}"; do refs+=("$$(release_image_ref "$$img" "$$tag")"); done
+	log "Streaming $${#refs[@]} images to $$host"
+	$(SUDO) docker save "$${refs[@]}" | gzip -1 | ssh -T -o BatchMode=yes "$$host" "gunzip -c | sudo -n docker load"
+	ssh -T -o BatchMode=yes "$$host" "mkdir -p '$$dir/$$RELEASE_DIR/$$tag' && cat > '$$dir/$$RELEASE_DIR/$$tag/manifest.txt'" < "$$RELEASE_DIR/$$tag/manifest.txt"
+	ssh -T -o BatchMode=yes "$$host" "make -C '$$dir' release-verify-images RELEASE_TAG='$$tag'"
+}
+
+release_prev_tag() { # previous known-good tag on a target, best effort
+	local transport="$$1" where="$$2"
+	case "$$transport" in
+	local) cat "$$where/$$DEPLOY_LAST_GOOD" 2>/dev/null || true ;;
+	ssh) ssh -T -o BatchMode=yes "$${where%%:*}" "cat '$${where#*:}/$$DEPLOY_LAST_GOOD'" 2>/dev/null || true ;;
+	esac
+}
+
+release_rollback_target() {
+	local name="$$1" transport="$$2" where="$$3" prev="$$4"
+	[ -n "$$prev" ] || { warn "$$name: no previous tag known; cannot roll back automatically."; return 1; }
+	case "$$transport" in
+	local) $(MAKE) -C "$$where" prod-rollback PRELOADED=1 ROLLBACK_TAG="$$prev" ;;
+	ssh) ssh -T -o BatchMode=yes "$${where%%:*}" "make -C '$${where#*:}' prod-rollback PRELOADED=1 ROLLBACK_TAG='$$prev'" ;;
+	*) warn "$$name: manual target — on that host run: make prod-rollback PRELOADED=1 ROLLBACK_TAG=$$prev"; return 1 ;;
+	esac
+}
+
+release_status() {
+	local tag="$${1:-}" line name domain transport where role expect rc=0 first_version=""
+	release_read_targets
+	for line in "$${TARGETS[@]}"; do
+		IFS='|' read -r name domain transport where role <<<"$$line"
+		log "$$domain  ($$name, $$transport)"
+		expect="$$tag"; [ -n "$$expect" ] || expect="$$first_version"
+		if release_check_domain "$$domain" "$$expect"; then :; else rc=1; fi
+		[ -n "$$first_version" ] || first_version="$$RC_VERSION"
+		printf '    %-26s %s\n' "release" "$${RC_VERSION:-unknown}"
+		if [ -n "$$first_version" ] && [ -n "$$RC_VERSION" ] && [ "$$RC_VERSION" != "$$first_version" ]; then rc=1; fi
+	done
+	if [ "$$rc" -eq 0 ]; then log "SYNCHRONIZED — every domain reports the same release"; else warn "OUT OF SYNC or unhealthy — see FAIL/MISMATCH above"; fi
+	return "$$rc"
+}
+
+release_sync() {
+	local tag="$$1" line name domain transport where role prev results=() overall gate_failed=0 ok_n=0 bad_n=0 state detail
+	release_check_tag "$$tag" sync
+	release_read_targets
+	if [ "$${DEPLOY_ALLOW_DIRTY:-0}" != "1" ]; then
+		deploy_guard
+		git fetch --prune origin >/dev/null 2>&1 || warn "could not fetch origin; cannot confirm the release commit is on origin/Prod-Sid."
+		git merge-base --is-ancestor "$$tag^{commit}" origin/Prod-Sid 2>/dev/null || \
+			die "Release $$tag is not on origin/Prod-Sid. Only pushed, approved commits are released — push/merge first."
+	fi
+	[ -f "$$RELEASE_DIR/$$tag/manifest.txt" ] || die "No manifest for release $$tag. Run: make release-build RELEASE_TAG=$$tag"
+	release_verify_local_images "$$tag"
+	log "Release $$tag ($$(git rev-parse --short "$$tag^{commit}")) → $${#TARGETS[@]} target(s)"
+	if [ -n "$${DRY_RUN:-}" ]; then
+		for line in "$${TARGETS[@]}"; do IFS='|' read -r name domain transport where role <<<"$$line"; printf '  would deploy %s to %s (%s, %s, %s)\n' "$$tag" "$$domain" "$$name" "$$transport" "$$role"; done
+		return 0
+	fi
+	for line in "$${TARGETS[@]}"; do
+		IFS='|' read -r name domain transport where role <<<"$$line"
+		if [ "$$gate_failed" = 1 ]; then
+			state="skipped"; detail="gate failed"; bad_n=$$((bad_n+1))
+		elif log "$$name ($$domain): checking whether it already runs $$tag" && release_check_domain "$$domain" "$$tag"; then
+			# Resume: a target that already verifies on this release is left alone.
+			state="ok"; detail="already on release, verified"; ok_n=$$((ok_n+1))
+		elif [ "$$transport" = "manual" ]; then
+			{
+				release_export "$$tag" >/dev/null
+				state="pending-manual"; detail="run on that host: make release-import BUNDLE=<copied $$RELEASE_DIR/$$tag> && make prod-deploy PRELOADED=1 IMAGE_TAG=$$tag"
+				warn "$$name: $$detail"; bad_n=$$((bad_n+1))
+			}
+		else
+			prev="$$(release_prev_tag "$$transport" "$$where")"
+			log "Deploying $$tag to $$name ($$domain), previous: $${prev:-unknown}"
+			if release_deploy_target "$$name" "$$transport" "$$where" "$$tag" && release_check_domain "$$domain" "$$tag"; then
+				state="ok"; detail="verified"; ok_n=$$((ok_n+1))
+			else
+				state="failed"; detail="deploy or verification failed"; bad_n=$$((bad_n+1))
+				release_alert "release $$tag: $$name ($$domain) FAILED; previous known-good: $${prev:-unknown}"
+				if [ "$${RELEASE_AUTO_ROLLBACK:-1}" = "1" ] && [ -z "$${RELEASE_DEPLOY_STUB:-}" ] && [ -n "$$prev" ]; then
+					release_rollback_target "$$name" "$$transport" "$$where" "$$prev" && detail="$$detail; rolled back to $$prev" || detail="$$detail; ROLLBACK FAILED, inspect $$name by hand"
+				fi
+				[ "$$role" != "gate" ] || gate_failed=1
+			fi
+		fi
+		results+=("$$(printf '{"name":"%s","domain":"%s","state":"%s","detail":"%s"}' "$$name" "$$domain" "$$state" "$${detail//\"/\'}")")
+	done
+	if [ "$$bad_n" -eq 0 ]; then overall="synchronized"; elif [ "$$ok_n" -eq 0 ]; then overall="failed"; else overall="partial"; fi
+	release_record "$$tag" "$$overall" "$${results[@]}"
+	case "$$overall" in
+	synchronized) log "Release $$tag is SYNCHRONIZED on all $$ok_n domain(s). Recorded: $$RELEASE_DIR/$$tag/status.json" ;;
+	*) release_alert "release $$tag is $$(echo "$$overall" | tr a-z A-Z) — $$ok_n ok, $$bad_n not. See $$RELEASE_DIR/$$tag/status.json"; return 1 ;;
+	esac
+}
+endef
+
+# ── Targets ──────────────────────────────────────────────────────────────────
+.PHONY: release-build release-export release-import release-verify-images release-sync release-status release-rollback
+
+release-build:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	mkdir -p .deploy
+	exec 9>"$(RELEASE_DIR).lock"
+	flock -n 9 || die "another release operation is running (lock: $(RELEASE_DIR).lock)"
+	release_build "$(RELEASE_TAG)"
+
+release-export:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	release_export "$(RELEASE_TAG)"
+
+release-import:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	[ -n "$(BUNDLE)" ] || die "usage: make release-import BUNDLE=<bundle dir>"
+	release_import "$(BUNDLE)"
+
+release-verify-images:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	release_verify_local_images "$(RELEASE_TAG)"
+
+release-sync:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	mkdir -p .deploy
+	exec 9>"$(RELEASE_DIR).lock"
+	flock -n 9 || die "another release operation is running (lock: $(RELEASE_DIR).lock)"
+	release_sync "$(RELEASE_TAG)"
+
+# Read-only. With RELEASE_TAG=<tag> every domain must report that tag; without
+# it, every domain must report the same release as the first target.
+release-status:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	release_status "$(if $(filter command line environment,$(origin RELEASE_TAG)),$(RELEASE_TAG))"
+
+release-rollback:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	[ -n "$(TARGET)" ] && [ -n "$(ROLLBACK_TAG)" ] || die "usage: make release-rollback TARGET=<name> ROLLBACK_TAG=<previous tag>"
+	release_read_targets
+	for line in "$${TARGETS[@]}"; do
+		IFS='|' read -r name domain transport where role <<<"$$line"
+		[ "$$name" = "$(TARGET)" ] || continue
+		release_rollback_target "$$name" "$$transport" "$$where" "$(ROLLBACK_TAG)"
+		exit $$?
+	done
+	die "no target named '$(TARGET)' in $(RELEASE_TARGETS)"

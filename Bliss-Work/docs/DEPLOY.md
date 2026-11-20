@@ -312,6 +312,15 @@ only from inside the compose network, e.g.:
 sudo docker compose -f docker-compose.prod.yml exec ws-gateway wget -qO- http://localhost:8080/healthz
 ```
 
+## One release on both domains
+
+`make release-build` builds every image once; `make release-sync` puts the same images on every target in
+`infra/deploy/targets.conf`, deploys each with `make prod-deploy PRELOADED=1`, verifies each domain over HTTPS
+(`/api/system/version`, backend `/healthz` versions, JWKS, websocket route) and records `.deploy/releases/<tag>/status.json`.
+`deploy-prod.yml` runs it when the repository variable `RELEASE_MODE=sync`; the default is the single-host deploy above.
+The web image is domain-agnostic (origin-relative URLs, `apps/web/src/resolveBase.ts`), so one image serves every domain.
+Details, the audit of the two domains and the remaining manual steps: [deployment/](deployment/dual-domain-cicd.md).
+
 ## Desktop app
 
 `.github/workflows/release.yml` builds the Windows x64 NSIS `.exe` on the

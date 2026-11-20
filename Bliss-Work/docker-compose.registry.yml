@@ -37,10 +37,10 @@ services:
     # bundle into /usr/share/nginx/html — the same path the base file's
     # healthcheck already probes, so that check keeps working unchanged.
     #
-    # NOTE this image is environment-specific: apps/web/vite.config.ts bakes the
-    # seven VITE_* service URLs into the JavaScript at build time. A bundle built
-    # for one domain cannot be repointed at another by env var — it needs a
-    # rebuild with a different WEB_DOMAIN.
+    # NOTE this image is NOT environment-specific: its service URLs are
+    # origin-relative (apps/web/src/resolveBase.ts), so the one image, one digest
+    # serves every domain whose edge proxies /api/*, /ws and /graphql to this
+    # stack. It also carries /version.json (release identity).
     image: ${REGISTRY_PREFIX:-task-board}/web:${IMAGE_TAG:-latest}
 
     # The base file waits for web-builder to exit successfully. With no

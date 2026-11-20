@@ -28,6 +28,15 @@ name: Deploy Production
 #   VPS_SSH_KEY  private key whose public half is in that user's authorized_keys
 #   VPS_REPO_DIR optional; defaults to /home/ubuntu/BlissWork/Bliss-Work
 #
+# ── Repository variable (not a secret) ───────────────────────────────────────
+#   RELEASE_MODE  unset (default): deploy this host only, exactly as before
+#                 (`make prod-deploy`, bundle built on the host).
+#                 sync: ONE release to EVERY domain in infra/deploy/targets.conf —
+#                 `make prod-fetch release-build release-sync` builds the images
+#                 once, puts the same images on each target, verifies each domain
+#                 over HTTPS and records the result. The job FAILS unless every
+#                 domain is verified on the same release. See docs/deployment/.
+#
 # With VPS_HOST unset the job exits cleanly without deploying, matching the
 # convention in release.yml — the pipeline is safe to merge before the secrets
 # exist. See docs/DEPLOY.md.
@@ -61,6 +70,7 @@ jobs:
       VPS_HOST: ${{ secrets.VPS_HOST }}
       VPS_USER: ${{ secrets.VPS_USER }}
       VPS_REPO_DIR: ${{ secrets.VPS_REPO_DIR || '/home/ubuntu/BlissWork/Bliss-Work' }}
+      RELEASE_MODE: ${{ vars.RELEASE_MODE }}
     steps:
       - name: Report what triggered this
         run: |
@@ -86,9 +96,13 @@ jobs:
         run: |
           # -T: no pty, so `make`'s output streams into the job log verbatim.
           # prod-deploy does its own locking, guarding and rollback.
+          if [ "$RELEASE_MODE" = "sync" ]; then
+            REMOTE_CMD="make -C '$VPS_REPO_DIR' prod-fetch && make -C '$VPS_REPO_DIR' release-build && make -C '$VPS_REPO_DIR' release-sync"
+          else
+            REMOTE_CMD="make -C '$VPS_REPO_DIR' prod-deploy"
+          fi
           ssh -T -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" \
-            "make -C '$VPS_REPO_DIR' prod-deploy"
+            "$VPS_USER@$VPS_HOST" "$REMOTE_CMD"
 
       - name: Scrub the key
         if: always()

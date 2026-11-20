@@ -61,6 +61,14 @@ REGISTRY  ?=
 NAMESPACE ?= blisswork
 REGISTRY_PREFIX := $(if $(REGISTRY),$(REGISTRY)/$(NAMESPACE),task-board)
 
+# PRELOADED=1: like pull mode, but nothing is pulled — the release's images are
+# ALREADY in this host's Docker daemon as $(REGISTRY_PREFIX)/<svc>:$(IMAGE_TAG),
+# put there by release-import / release-push (Makefile.release). prod-deploy
+# then verifies they exist (and, when a manifest came with them, that every
+# image ID matches it) instead of building or pulling, so this host runs the
+# exact bits another host built. See docs/deployment/.
+PRELOADED ?=
+
 service ?=
 env ?= dev
 build_only ?= false
@@ -150,6 +158,18 @@ help:
 	@echo "                      NOT touch git state — only prod-deploy's automatic,"
 	@echo "                      failure-triggered rollback resets the checkout too)"
 	@echo "  make prod-prune   - delete old SHA-tagged images beyond KEEP_IMAGE_TAGS"
+	@echo "                      prod-deploy PRELOADED=1 uses images already on this host"
+	@echo "                      (loaded by release-import/-push) instead of building"
+	@echo ""
+	@echo "One release, many domains (Makefile.release; targets in infra/deploy/targets.conf):"
+	@echo "  make release-build   - build every image ONCE (RELEASE_TAG=<tag>, default HEAD)"
+	@echo "                         and write .deploy/releases/<tag>/manifest.txt"
+	@echo "  make release-sync    - deploy that release to every target, verify each domain"
+	@echo "                         over HTTPS, record status.json; non-zero unless ALL match"
+	@echo "                         DRY_RUN=1 shows the plan only"
+	@echo "  make release-status  - read-only: version/health of every domain, in-sync or not"
+	@echo "  make release-export / release-import BUNDLE=<dir>  - move a release by file"
+	@echo "  make release-rollback TARGET=<name> ROLLBACK_TAG=<tag>"
 	@echo ""
 	@echo "Client apps (desktop is Electron; mobile = the responsive web app, no native workspace):"
 	@echo "  make web-dev          - Vite dev server for the web app"
@@ -359,7 +379,7 @@ DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-c
 # declare a compose `profiles:` key, so an unscoped `up -d` over the whole
 # file would sweep them into every deploy. Also excludes delivery-svc
 # (`profiles: [routed]`), which is already opt-in and needs no listing here.
-DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(if $(REGISTRY), -f docker-compose.registry.yml)
+DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(if $(or $(REGISTRY),$(PRELOADED)), -f docker-compose.registry.yml)
 
 define DEPLOY_LIB
 log()  { printf '\n\033[1;36m▶ %s\033[0m\n' "$$*"; }
@@ -370,7 +390,8 @@ DEPLOY_LOCK_FILE="$(DEPLOY_LOCK_FILE)"
 DEPLOY_LAST_GOOD="$(DEPLOY_LAST_GOOD)"
 DEPLOY_STATE_DIR="$(DEPLOY_STATE_DIR)"
 REGISTRY_PREFIX="$(REGISTRY_PREFIX)"
-PULL_MODE=$(if $(REGISTRY),1,0)
+PULL_MODE=$(if $(or $(REGISTRY),$(PRELOADED)),1,0)
+PRELOADED=$(if $(PRELOADED),1,0)
 HEALTH_TIMEOUT="$(HEALTH_TIMEOUT)"
 KEEP_IMAGE_TAGS="$(KEEP_IMAGE_TAGS)"
 COMPOSE_ARGS=($(DEPLOY_COMPOSE_ARGS))
@@ -482,7 +503,9 @@ deploy_fetch() {
 }
 
 deploy_build_or_pull_images() {
-	if [ "$$PULL_MODE" = "1" ]; then
+	if [ "$$PRELOADED" = "1" ]; then
+		release_verify_local_images "$$IMAGE_TAG"
+	elif [ "$$PULL_MODE" = "1" ]; then
 		log "Pulling images from $$REGISTRY_PREFIX (tag $$IMAGE_TAG)"
 		# Only the images this project publishes — nginx because in pull mode
 		# it IS the web bundle image (see docker-compose.registry.yml).
@@ -843,6 +866,8 @@ deploy_run() {
 	log "Deployed $$new_sha successfully."
 }
 
+$(RELEASE_LIB)
+
 endef
 
 # `make prod-deploy IMAGE_TAG=x` (or IMAGE_TAG from the environment — Make
@@ -937,8 +962,14 @@ prod-smoke:
 prod-rollback:
 	@set -Eeuo pipefail
 	$(DEPLOY_LIB)
-	prev_tag="$$(cat "$$DEPLOY_LAST_GOOD" 2>/dev/null || true)"
+	prev_tag="$${ROLLBACK_TAG:-$$(cat "$$DEPLOY_LAST_GOOD" 2>/dev/null || true)}"
 	deploy_rollback "" "$$prev_tag"
+	if [ -n "$${ROLLBACK_TAG:-}" ]; then
+		# An explicit target (release-rollback after a deploy that already
+		# advanced last-good): record it, so the NEXT deploy knows what is live.
+		printf '%s\n' "$$prev_tag" > "$$DEPLOY_LAST_GOOD.tmp.$$$$"
+		mv -f "$$DEPLOY_LAST_GOOD.tmp.$$$$" "$$DEPLOY_LAST_GOOD"
+	fi
 	echo "Rollback finished — production is back on $$prev_tag."
 
 prod-prune:
@@ -1313,3 +1344,6 @@ check-jenkins-images:
 # Prod Alertmanager must use the prod config and a fail-closed secret receiver, never the dev sink.
 check-alertmanager-prod:
 	node scripts/check-alertmanager-prod.mjs
+
+# One release, many domains: build once, sync every target, verify, record.
+include Makefile.release

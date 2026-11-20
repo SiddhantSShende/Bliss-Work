@@ -162,6 +162,15 @@
 		reverse_proxy nginx:80
 	}
 
+	# Release identity: GET /api/system/version → the version.json baked into the
+	# web image (apps/web/Dockerfile), served by nginx. Public by design and
+	# carries only application, release id and commit — nothing about hosts,
+	# ports or config. Kept in lock-step with infra/caddy/Caddyfile.waf.
+	handle /api/system/version {
+		rewrite * /version.json
+		reverse_proxy nginx:80
+	}
+
 	# REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
 	handle_path /api/auth/* {
 		reverse_proxy {
@@ -356,6 +365,15 @@ communication.rnrtechs.com {
 	# the SPA shell. nginx serves them from /srv/downloads.
 	@downloads path /downloads /downloads/*
 	handle @downloads {
+		reverse_proxy nginx:80
+	}
+
+	# Release identity: GET /api/system/version → the version.json baked into the
+	# web image (apps/web/Dockerfile), served by nginx. Public by design and
+	# carries only application, release id and commit — nothing about hosts,
+	# ports or config. Kept in lock-step with infra/caddy/Caddyfile.waf.
+	handle /api/system/version {
+		rewrite * /version.json
 		reverse_proxy nginx:80
 	}
 

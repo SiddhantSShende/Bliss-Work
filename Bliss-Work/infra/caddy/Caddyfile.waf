@@ -213,6 +213,15 @@
 		@internal path */internal/*
 		respond @internal 404
 
+		# Release identity: GET /api/system/version → the version.json baked into the
+		# web image (apps/web/Dockerfile), served by nginx. Public by design and
+		# carries only application, release id and commit — nothing about hosts,
+		# ports or config. Kept in lock-step with infra/caddy/Caddyfile.
+		handle /api/system/version {
+			rewrite * /version.json
+			reverse_proxy nginx:80
+		}
+
 		# 5) REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
 		handle_path /api/auth/* {
 			reverse_proxy {
@@ -468,6 +477,15 @@ communication.rnrtechs.com {
 		# 4) Service-to-service endpoints are private-network only.
 		@internal path */internal/*
 		respond @internal 404
+
+		# Release identity: GET /api/system/version → the version.json baked into the
+		# web image (apps/web/Dockerfile), served by nginx. Public by design and
+		# carries only application, release id and commit — nothing about hosts,
+		# ports or config. Kept in lock-step with infra/caddy/Caddyfile.
+		handle /api/system/version {
+			rewrite * /version.json
+			reverse_proxy nginx:80
+		}
 
 		# 5) REST APIs. Strip the public /api/<svc> prefix when proxying upstream.
 		handle_path /api/auth/* {

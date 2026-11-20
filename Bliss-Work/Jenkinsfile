@@ -208,15 +208,6 @@ pipeline {
         PROD_HOST       = 'communication.rnrtechs.com'
         PROD_REPO_DIR   = '/home/ubuntu/BlissWork/Bliss-Work'
 
-        // The website's API URLs get baked into the JavaScript at build time.
-        // So changing this gives you a DIFFERENT web image, not the same image
-        // pointed somewhere else. Canonical domain as of the email-deliverability
-        // remediation's domain cutover (docs/OPERATIONS.md section 9) — the OLD
-        // communication.rnrtechs.com host stays live at the Caddy edge (same PROD_HOST)
-        // purely for already-shipped desktop/mobile clients and old links; it no
-        // longer gets its own web build.
-        WEB_DOMAIN      = 'app.blissworknetwork.com'
-
         // ---- Docker ----
         BUILDX_BUILDER  = 'blisswork'
         DOCKER_BUILDKIT = '1'
@@ -539,10 +530,11 @@ pipeline {
                                 def spec  = IMAGES[image]
                                 def cache = "${env.REGISTRY}/${env.NAMESPACE}/${image}:buildcache"
 
-                                // The website needs its API URLs and the commit
-                                // SHA baked in. Nothing else needs extra args.
+                                // The website needs the commit SHA / release id baked in
+                                // (its API URLs are origin-relative, so ONE image serves
+                                // every domain). Nothing else needs extra args.
                                 def extraArgs = (image == 'web')
-                                    ? "--build-arg VITE_BUILD_SHA=${env.IMAGE_TAG} --build-arg WEB_DOMAIN=${env.WEB_DOMAIN}"
+                                    ? "--build-arg VITE_BUILD_SHA=${env.IMAGE_TAG} --build-arg RELEASE_VERSION=${env.IMAGE_TAG}"
                                     : ""
 
                                 sh """

@@ -81,37 +81,34 @@ RUN --mount=type=cache,target=/root/.npm,sharing=locked \
 COPY packages/ packages/
 COPY apps/web/ apps/web/
 
-# ── The bundle is environment-specific, and that is not a choice this file
-#    makes. apps/web/vite.config.ts REFUSES to produce a production bundle
-#    unless all seven service URLs below are set:
+# ── The bundle is DOMAIN-AGNOSTIC ───────────────────────────────────────────
+#    apps/web/vite.config.ts refuses to build a production bundle unless the
+#    service URLs below are set, but they no longer name a host. A value that
+#    starts with "/" is resolved against the origin the page is served from
+#    when the app starts (apps/web/src/resolveBase.ts), so ONE image, one
+#    digest, serves app.blissworknetwork.com, communication.rnrtechs.com or any
+#    other domain whose edge routes /api/*, /ws and /graphql to this stack
+#    (infra/caddy/Caddyfile*). Nothing here is a secret: every value ships in a
+#    public bundle.
 #
-#      Refusing to build a production bundle without: VITE_AUTH_BASE, …
-#
-#    They are baked into the JavaScript, so ONE WEB IMAGE CANNOT BE PROMOTED
-#    from staging to production the way the service images can — a bundle built
-#    for one domain points at that domain forever. Build a separate tag per
-#    environment. (They are not secrets: every one of them ships inside a public
-#    bundle that any visitor can read.)
-#
-#    Today these reach the build through `env_file: .env.prod` on the
-#    web-builder service. Here they are build args, so the build VM needs no
-#    copy of the production secrets file — only the domain.
-ARG WEB_DOMAIN=app.blissworknetwork.com
-
-# Derived from WEB_DOMAIN, which is the only value that changes in practice.
-# Override any of them individually if the API is ever split onto another host.
-ARG VITE_AUTH_BASE=https://${WEB_DOMAIN}/api/auth
-ARG VITE_TASK_BASE=https://${WEB_DOMAIN}/api/tasks
-ARG VITE_NOTIFICATION_BASE=https://${WEB_DOMAIN}/api/notifications
-ARG VITE_MESSAGING_BASE=https://${WEB_DOMAIN}/api/messaging
-ARG VITE_INTEGRATIONS_BASE=https://${WEB_DOMAIN}/api/integrations
-ARG VITE_TELEMETRY_BASE=https://${WEB_DOMAIN}/api/telemetry
-ARG VITE_WS_URL=wss://${WEB_DOMAIN}/ws
+#    To point a build at an API on a DIFFERENT host, override a value with an
+#    absolute URL (--build-arg VITE_AUTH_BASE=https://api.example.com/auth).
+#    Such an image is then specific to that deployment, so don't promote it.
+ARG VITE_AUTH_BASE=/api/auth
+ARG VITE_TASK_BASE=/api/tasks
+ARG VITE_NOTIFICATION_BASE=/api/notifications
+ARG VITE_MESSAGING_BASE=/api/messaging
+ARG VITE_INTEGRATIONS_BASE=/api/integrations
+ARG VITE_TELEMETRY_BASE=/api/telemetry
+ARG VITE_STICKY_BASE=/api/sticky
+ARG VITE_BILLING_BASE=/api/billing
+ARG VITE_WS_URL=/ws
 
 # The read-composition GraphQL gateway. EMPTY BY DEFAULT and deliberately so: an
 # unset value makes every screen take its REST path, so the gateway is opted
 # into per build rather than switched on for everyone the moment it exists.
-# Turn it on with --build-arg VITE_GRAPH_BASE=https://${WEB_DOMAIN}/graphql
+# The client appends "/graphql" itself, so the value is the bare origin: "/"
+# (resolved to this page's origin), NOT "/graphql".
 ARG VITE_GRAPH_BASE=
 
 # Stamped into the bundle so Settings → About reports which commit is live.
@@ -120,6 +117,8 @@ ARG VITE_GRAPH_BASE=
 ARG VITE_BUILD_SHA=dev
 
 ENV VITE_BUILD_SHA=$VITE_BUILD_SHA \
+    VITE_STICKY_BASE=$VITE_STICKY_BASE \
+    VITE_BILLING_BASE=$VITE_BILLING_BASE \
     VITE_AUTH_BASE=$VITE_AUTH_BASE \
     VITE_TASK_BASE=$VITE_TASK_BASE \
     VITE_NOTIFICATION_BASE=$VITE_NOTIFICATION_BASE \
@@ -139,3 +138,14 @@ RUN npm run build -w @taskboard/web
 FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
 
 COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html
+
+# Release identity, served at GET /api/system/version (Caddy rewrites that path
+# to /version.json; see infra/caddy/Caddyfile*). It carries no timestamp, so the
+# image content depends only on the commit and every host that runs this image
+# reports exactly the same document. Built here, in the image, because the image
+# is the one artifact guaranteed to be identical on every domain.
+ARG VITE_BUILD_SHA=dev
+ARG RELEASE_VERSION=
+RUN printf '{"application":"BlissWork","version":"%s","commit":"%s"}\n' \
+      "${RELEASE_VERSION:-$VITE_BUILD_SHA}" "$VITE_BUILD_SHA" \
+      > /usr/share/nginx/html/version.json
