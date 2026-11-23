@@ -26,6 +26,16 @@ def set_transport(t: httpx.AsyncBaseTransport | None) -> None:
     _transport = t
 
 
+def is_configured() -> bool:
+    """BlissWork holds credentials for AEIV. Without them AEIV cannot have been told
+    about any organization through this integration (no hand-over can be minted), so
+    "AEIV could not be asked" is a different situation from "AEIV is down"."""
+    try:
+        return bool(signing.parse_secrets(settings.aeiv_api_secrets))
+    except ValueError:
+        return False
+
+
 def _key() -> tuple[str, str]:
     keys = signing.parse_secrets(settings.aeiv_api_secrets)
     if not keys:

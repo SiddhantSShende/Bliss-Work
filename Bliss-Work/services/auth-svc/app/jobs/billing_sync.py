@@ -1,20 +1,42 @@
-"""AEIV reconciliation + inbox worker.   python -m app.jobs.billing_sync
+"""Subscription lifecycle + AEIV reconciliation worker.   python -m app.jobs.billing_sync
 
-Every 15 minutes (systemd timer):
-  1. retry inbox rows stuck in received/failed (back-off respected);
-  2. GET /events?after=<last stored id> and apply anything a missed webhook left out;
-  3. GET /subscriptions/{org} for organizations that look like they should have
+Every 15 minutes (systemd timer, see infra/systemd/README.md). One run:
+  1. takes a database advisory lock — only one run is ever active, however many
+     replicas or manual invocations there are; a second one exits at once;
+  2. retries inbox rows stuck in received/failed (back-off respected);
+  3. GET /events?after=<last stored id> and applies anything a missed webhook left out;
+  4. GET /subscriptions/{org} for organizations that look like they should have
      renewed (period ended, still PAYMENT_PENDING / PAST_DUE) — AEIV may already
-     know they paid.
+     know they paid;
+  5. THE LIFECYCLE TICK: recomputes every organization whose status may have changed
+     from its stored facts + the clock (billing/scheduler.py -> lifecycle.recompute,
+     the one place stored status is written) and queues the existing notices and
+     deletion-schedule rows. It never deletes anything: permanent deletion is
+     jobs/purge_orgs.py's business, a separate job with its own safeguards;
+  6. re-publishes the suspended-organization flags now (the in-service publisher
+     also does it every ~20 s, so this only shortens the wait).
 
-Everything goes through the same store+apply path as a webhook, so a replay is
-harmless. A non-zero exit turns the unit red: a swallowed failure here is
-indistinguishable from "nothing to do".
+AEIV steps (2-4) are skipped, and reported as `aeiv: not_configured`, when BlissWork
+holds no AEIV credentials — that is a known state, not a failure. An AEIV that is
+configured but unreachable IS a failure: the tick still runs, the run is `degraded`
+and the process exits non-zero so the unit goes red.
+
+Everything is idempotent (event ids, version checks, the status-change check in
+recompute, the notification ledger), so a missed or repeated run is harmless and the
+next one recovers whatever was missed.
+
+Health check (exit 0 = a run completed its tick recently):
+    python -m app.jobs.billing_sync --check [--max-age-minutes 45]
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
+import json
 import sys
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
 
@@ -25,39 +47,168 @@ from ..db import engine
 from ..logging_config import log
 
 SNAPSHOT_STATES = ("PAYMENT_PENDING", "PAST_DUE", "RENEWAL_DUE", "TRIAL_EXPIRED")
+LOCK_NAME = "blisswork:billing_sync"
+RUN_RETENTION_DAYS = 30
+DEFAULT_MAX_AGE_MINUTES = 45  # three missed 15-minute runs
+PUSHGATEWAY_URL = "http://pushgateway:9091"  # in-network address, same as the prod compose file
 
 
-async def run() -> int:
+async def _try_lock(conn) -> bool:
+    return bool((await conn.execute(text("SELECT pg_try_advisory_lock(hashtext(:k)::bigint)"),
+                                    {"k": LOCK_NAME})).scalar())
+
+
+async def _start_run(run_id: str) -> None:
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        # We hold the lock, so any run still 'running' died without finishing.
+        await conn.execute(text("UPDATE billing_sync_runs SET status='abandoned', finished_at=now(), "
+                                "error='run never finished' WHERE status='running'"))
+        await conn.execute(text("DELETE FROM billing_sync_runs WHERE started_at < now() - make_interval(days => :d)"),
+                           {"d": RUN_RETENTION_DAYS})
+        await conn.execute(text("INSERT INTO billing_sync_runs (id) VALUES (CAST(:i AS uuid))"), {"i": run_id})
+
+
+async def _finish_run(run_id: str, status: str, stats: dict, error: str | None) -> None:
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        await conn.execute(
+            text("UPDATE billing_sync_runs SET status=:s, finished_at=now(), stats=CAST(:st AS jsonb), error=:e "
+                 "WHERE id=CAST(:i AS uuid)"),
+            {"s": status, "st": json.dumps(stats), "e": error, "i": run_id})
+
+
+async def _aeiv_steps(stats: dict) -> int:
+    """Event retry, pull, snapshots. Returns the number of failures."""
     failures = 0
-    retried = await events.process_pending(limit=200)
+    stats["retried"] = await events.process_pending(limit=200)
+    if not aeiv_client.is_configured():
+        stats["aeiv"] = "not_configured"
+        log.warning("billing_sync_aeiv_not_configured")  # visible, but not a failure: nothing to reconcile with
+        return failures
+    stats["aeiv"] = "ok"
     try:
-        pulled = await reconcile.pull_events()
+        stats["pulled"] = await reconcile.pull_events()
     except aeiv_client.AeivError as exc:
         log.error("billing_sync_pull_failed", status=exc.status, code=exc.code)
-        pulled, failures = 0, failures + 1
+        stats["pulled"], stats["aeiv"], failures = 0, "unreachable", failures + 1
     async with engine.begin() as conn:
         await service.set_bypass_rls(conn)
         orgs = [str(r[0]) for r in (await conn.execute(
             text("SELECT org_id FROM organization_subscriptions WHERE subscription_status = ANY(:s) LIMIT 500"),
             {"s": list(SNAPSHOT_STATES)})).all()]
-    snapped = 0
+    stats["snapshots"] = 0
     for org_id in orgs:
         try:
             if await reconcile.pull_snapshot(org_id):
-                snapped += 1
+                stats["snapshots"] += 1
         except aeiv_client.AeivError as exc:
             log.error("billing_sync_snapshot_failed", org_id=org_id, status=exc.status)
-            failures += 1
-    tick = await scheduler.tick()
-    try:  # propagate suspensions/restorations now rather than at the next 20 s reconcile
-        await authz_publisher.sync_org_suspensions()
+            stats["aeiv"], failures = "unreachable", failures + 1
+    return failures
+
+
+async def _execute(run_id: str, stats: dict) -> tuple[str, int]:
+    """The work of one run. Returns (status, failures); raises only if the tick itself failed."""
+    failures = await _aeiv_steps(stats)
+    tick = await scheduler.tick()  # per-organization transactions; one bad org does not stop the rest
+    stats.update(tick.counts())
+    failures += tick.errors
+    try:  # propagate suspensions/restorations now rather than at the next ~20 s reconcile
+        flagged, cleared = await authz_publisher.sync_org_suspensions()
+        stats["flags_set"], stats["flags_cleared"] = flagged, cleared
     except Exception as exc:  # noqa: BLE001
         log.error("billing_sync_flag_publish_failed", error=type(exc).__name__)
         failures += 1
-    log.info("billing_sync_done", retried=retried, pulled=pulled, snapshots=snapped, failures=failures,
-             checked=tick.checked, transitions=len(tick.transitions), held_back=len(tick.held_back))
-    return 1 if failures else 0
+    return ("degraded" if failures else "ok"), failures
+
+
+def _push_metrics(stats: dict, status: str, duration: float) -> None:
+    """Best-effort push to the Pushgateway Prometheus already scrapes. Never raises:
+    metrics must not be able to fail a run that did its job."""
+    import urllib.request
+
+    now = time.time()
+    lines = [
+        f"blisswork_billing_sync_last_run_timestamp_seconds {now}",
+        f"blisswork_billing_sync_last_run_ok {1 if status == 'ok' else 0}",
+        f"blisswork_billing_sync_duration_seconds {duration:.3f}",
+    ]
+    if status in ("ok", "degraded"):  # the tick completed
+        lines.append(f"blisswork_billing_sync_last_tick_timestamp_seconds {now}")
+    for k in ("inspected", "updated", "expirations", "suspensions", "deletions_scheduled", "reactivations",
+              "complimentary_protected", "errors"):
+        if isinstance(stats.get(k), int):
+            lines.append(f"blisswork_billing_sync_{k} {stats[k]}")
+    try:
+        req = urllib.request.Request(f"{PUSHGATEWAY_URL}/metrics/job/blisswork_billing_sync",
+                                     data=("\n".join(lines) + "\n").encode(), method="PUT")
+        urllib.request.urlopen(req, timeout=3).close()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("billing_sync_metrics_push_failed", error=type(exc).__name__)
+
+
+async def run() -> int:
+    run_id, started = str(uuid.uuid4()), time.monotonic()
+    started_at = datetime.now(timezone.utc)
+    lock = await engine.connect()  # session-level lock: released when this connection closes, even on a crash
+    await lock.execution_options(isolation_level="AUTOCOMMIT")  # no transaction held open for the whole run
+    unlocked = False
+    try:
+        if not await _try_lock(lock):
+            log.warning("billing_sync_skipped_already_running", run_id=run_id)
+            return 0  # the running one is doing the work; this is not an error
+        await _start_run(run_id)
+        log.info("billing_sync_start", run_id=run_id, started_at=started_at.isoformat())
+        stats: dict = {}
+        error = None
+        try:
+            status, failures = await _execute(run_id, stats)
+        except Exception as exc:  # noqa: BLE001 — the tick itself failed: record it, exit non-zero
+            status, failures, error = "failed", 1, f"{type(exc).__name__}: {str(exc)[:300]}"
+            log.error("billing_sync_failed", run_id=run_id, error=type(exc).__name__)
+        duration = time.monotonic() - started
+        stats["duration_seconds"] = round(duration, 3)
+        await _finish_run(run_id, status, stats, error)
+        log.info("billing_sync_done", run_id=run_id, status=status, failures=failures,
+                 finished_at=datetime.now(timezone.utc).isoformat(), **stats)
+        _push_metrics(stats, status, duration)
+        return 1 if failures else 0
+    finally:
+        try:
+            unlocked = bool((await lock.execute(text("SELECT pg_advisory_unlock(hashtext(:k)::bigint)"),
+                                                {"k": LOCK_NAME})).scalar())
+        except Exception:  # noqa: BLE001
+            unlocked = False
+        if not unlocked:
+            # Either we never held it (skipped run) or the unlock failed. A pooled connection that might
+            # still own the lock must not go back to the pool: drop it, which releases the lock.
+            await lock.invalidate()
+        await lock.close()
+
+
+async def check(max_age_minutes: int) -> int:
+    """Exit 0 iff a run COMPLETED its lifecycle tick within `max_age_minutes`."""
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        last = (await conn.execute(text(
+            "SELECT id::text AS id, status, started_at, finished_at, stats FROM billing_sync_runs "
+            "WHERE status IN ('ok','degraded') ORDER BY finished_at DESC LIMIT 1"))).mappings().first()
+        latest = (await conn.execute(text(
+            "SELECT status FROM billing_sync_runs ORDER BY started_at DESC LIMIT 1"))).scalar()
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+    healthy = bool(last and last["finished_at"] >= cutoff)
+    print(json.dumps({
+        "healthy": healthy, "maxAgeMinutes": max_age_minutes, "latestRunStatus": latest,
+        "lastCompletedRun": None if not last else {
+            "id": last["id"], "status": last["status"], "startedAt": last["started_at"].isoformat(),
+            "finishedAt": last["finished_at"].isoformat(), "stats": last["stats"]}}, indent=2))
+    return 0 if healthy else 1
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(run()))
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true", help="health check: exit 0 iff a run finished its tick recently")
+    ap.add_argument("--max-age-minutes", type=int, default=DEFAULT_MAX_AGE_MINUTES)
+    args = ap.parse_args()
+    sys.exit(asyncio.run(check(args.max_age_minutes) if args.check else run()))
