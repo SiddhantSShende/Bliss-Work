@@ -363,6 +363,49 @@ PURGE_DRY_RUN=1 bash scripts/purge-orgs.sh
 | `PURGE_DRY_RUN` | unset | Report the due orgs and delete nothing. |
 | `ORG_DELETE_GRACE_DAYS` | `7` | Read by auth-svc when a deletion is REQUESTED, not by this job — changing it does not move an already-scheduled purge. |
 
+## blisswork-billing-sync.{service,timer}
+
+The subscription lifecycle tick + AEIV reconciliation: `scripts/billing-sync.sh` →
+`docker compose exec auth-svc python -m app.jobs.billing_sync`, every 15 minutes (UTC
+calendar slots, `Persistent=true`, plus a run 2 min after boot). **Without this timer
+nothing writes `organization_subscriptions.subscription_status` after the fact**:
+entitlement is still correct (it is derived on read), but trial/period end, the recovery
+window, suspension, deletion scheduling and their notices only happen when someone
+happens to touch the org. The in-service publisher then turns stored status into the
+Redis suspension flags within ~20 s (the job also nudges it).
+
+Each run: takes a Postgres advisory lock (a second run exits at once), retries stuck AEIV
+events, pulls missed events/snapshots, runs `billing/scheduler.tick()` (every
+transition goes through `lifecycle.recompute`; deletion is only SCHEDULED in
+`organization_deletion_jobs`, never performed — `blisswork-org-purge` is the separate,
+independently-installed job that does that), and writes one row to `billing_sync_runs`
+(`ok` / `degraded` / `failed` / `abandoned`, with counts). Live complimentary grants are
+re-confirmed every run. With no AEIV credentials configured the AEIV steps are skipped
+and reported as `aeiv: not_configured` (not a failure).
+
+```bash
+sudo cp infra/systemd/blisswork-billing-sync.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now blisswork-billing-sync.timer
+
+systemctl list-timers blisswork-billing-sync.timer
+sudo journalctl -u blisswork-billing-sync.service -n 50
+# Health: exit 0 iff a run completed its tick in the last 45 minutes (3 missed slots)
+sudo docker exec task-board-prod-auth-svc-1 python -m app.jobs.billing_sync --check
+```
+
+Pushgateway metrics (job `blisswork_billing_sync`, best effort):
+`blisswork_billing_sync_last_tick_timestamp_seconds` (alert when `time() - x > 2700`),
+`..._last_run_ok`, `..._duration_seconds`, `..._updated`, `..._suspensions`,
+`..._errors`, `..._complimentary_protected`. Rollback: `systemctl disable --now
+blisswork-billing-sync.timer` — stored status then goes stale again, nothing is lost.
+
+Other units in this directory that are **not** installed on this host as of 2026-11-23
+(installation is manual, which is how this one was missed): `blisswork-org-purge`,
+`blisswork-redact-expired-secrets` (billing notices carry recipient emails until it
+runs), `blisswork-prune-event-tables`, `blisswork-refresh-token-prune`,
+`blisswork-restore-test`.
+
 ## blisswork-billing-reconciliation-staging.{service,timer}
 
 **Not yet production infrastructure — this unit targets the isolated

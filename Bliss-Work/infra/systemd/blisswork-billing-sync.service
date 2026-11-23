@@ -1,5 +1,5 @@
 [Unit]
-Description=BlissWork AEIV billing sync (reconciliation + inbox retry)
+Description=BlissWork subscription lifecycle tick + AEIV reconciliation
 Documentation=file:///home/ubuntu/BlissWork/Bliss-Work/infra/systemd/README.md
 # The job runs inside the auth-svc container, so the daemon must be up. Docker
 # here is the SNAP — there is no docker.service on this host, and naming it that
@@ -16,6 +16,12 @@ Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sb
 # environment (DB URL, at-rest crypto keys), so there is no second copy of that
 # configuration to drift out of sync.
 ExecStart=/home/ubuntu/BlissWork/Bliss-Work/scripts/billing-sync.sh
+# A run takes seconds. If one hangs (a stuck docker exec, a wedged AEIV call) systemd ends
+# it after 10 minutes so the next timer firing is not blocked behind it. A oneshot unit
+# cannot overlap itself, and the job also takes a database advisory lock, so a manual
+# run during a timer run just exits.
+TimeoutStartSec=600
+Nice=10
 StandardOutput=journal
 StandardError=journal
 

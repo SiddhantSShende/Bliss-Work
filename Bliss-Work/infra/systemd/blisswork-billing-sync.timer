@@ -1,11 +1,15 @@
 [Unit]
-Description=BlissWork AEIV billing sync every 15 minutes
+Description=BlissWork subscription lifecycle tick + AEIV reconciliation, every 15 minutes (UTC)
 
 [Timer]
-# Reconciliation safety net for missed/delayed AEIV webhooks. Cheap and idempotent.
+# Time-driven subscription transitions (trial/period end, recovery window, suspension,
+# deletion scheduling) are derived from stored facts + the clock, so ANY later run
+# recovers whatever an earlier one missed. Cheap and idempotent.
+OnCalendar=*-*-* *:00/15:00 UTC
+# Also run shortly after boot, in addition to the calendar schedule.
 OnBootSec=2min
-OnUnitActiveSec=15min
 RandomizedDelaySec=30
+# If the host was down across a slot, run as soon as it is back rather than waiting.
 Persistent=true
 Unit=blisswork-billing-sync.service
 
