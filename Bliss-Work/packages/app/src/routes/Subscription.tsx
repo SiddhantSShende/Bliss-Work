@@ -16,12 +16,12 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, CreditCard, Loader2 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, PageHeader, Spinner } from "@taskboard/ui";
-import type { HandoverPurpose, SubscriptionStatusDTO } from "@taskboard/shared";
+import { ApiError, type HandoverPurpose, type SubscriptionStatusDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
 import { useGoBack } from "../lib/useGoBack";
 import { startHandover } from "../lib/billingHandover";
-import { hasPaidPlan, subscriptionIndicator } from "../lib/subscriptionIndicator";
+import { hasPaidPlan, isComplimentary, isLiveComplimentary, subscriptionIndicator } from "../lib/subscriptionIndicator";
 import { useReturnConfirmation, useSubscriptionStatus } from "../lib/useSubscription";
 
 export function Subscription() {
@@ -33,7 +33,9 @@ export function Subscription() {
   const phase = useReturnConfirmation(isOrgAdmin && params.get("billing") === "return");
   const q = useSubscriptionStatus(isOrgAdmin);
   const [busy, setBusy] = useState<HandoverPurpose | "history" | null>(null);
-  const [failed, setFailed] = useState(false);
+  // Why opening the billing site failed: the server's own code when it sent one,
+  // so "billing isn't set up" is not reported as "try again".
+  const [failed, setFailed] = useState<"generic" | "notConfigured" | "complimentary" | null>(null);
 
   if (!isOrgAdmin) {
     return (
@@ -52,11 +54,12 @@ export function Subscription() {
 
   const go = async (purpose: HandoverPurpose, which: HandoverPurpose | "history") => {
     setBusy(which);
-    setFailed(false);
+    setFailed(null);
     try {
       await startHandover({ api, config }, purpose);
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      const code = err instanceof ApiError ? err.domainCode : undefined;
+      setFailed(code === "BILLING_NOT_CONFIGURED" ? "notConfigured" : code === "COMPLIMENTARY_ACTIVE" ? "complimentary" : "generic");
     } finally {
       setBusy(null);
     }
@@ -86,14 +89,31 @@ export function Subscription() {
                 </div>
                 <dl className="space-y-2 text-sm">
                   <Row label={t("subscription:fields.status")} value={t(`subscription:status.${s.status}`)} />
-                  {!hasPaidPlan(s) && <Row label={t("subscription:fields.trial")} value={fmt(s.trialEndsAt)} />}
+                  {s.subscriptionType && (
+                    <Row label={t("subscription:fields.type")} value={t(`subscription:type.${s.subscriptionType}`)} />
+                  )}
+                  {!hasPaidPlan(s) && !isComplimentary(s) && (
+                    <Row label={t("subscription:fields.trial")} value={fmt(s.trialEndsAt)} />
+                  )}
                   <Row
                     label={t("subscription:fields.plan")}
-                    value={t(`subscription:plan.${hasPaidPlan(s) ? s.planType : "trial"}`)}
+                    value={t(`subscription:plan.${hasPaidPlan(s) || isComplimentary(s) ? s.planType : "trial"}`)}
                   />
                   <Row label={t("subscription:fields.purchased")} value={String(s.memberLimit ?? 0)} />
                   <Row label={t("subscription:fields.active")} value={String(s.activeMembers ?? 0)} />
                   <Row label={t("subscription:fields.available")} value={String(s.availableSeats ?? 0)} />
+                  {isComplimentary(s) && (
+                    <>
+                      <Row label={t("subscription:fields.started")} value={fmt(s.periodStart)} />
+                      <Row label={t("subscription:fields.expires")} value={fmt(s.periodEnd)} />
+                      <Row label={t("subscription:fields.payment")} value={t("subscription:payment.NOT_REQUIRED")} />
+                      <Row
+                        label={t("subscription:fields.amount")}
+                        value={new Intl.NumberFormat(i18n.language).format((s.paymentAmountMinor ?? 0) / 100)}
+                      />
+                      <Row label={t("subscription:fields.renewal")} value={t("subscription:payment.renewalDisabled")} />
+                    </>
+                  )}
                   {hasPaidPlan(s) && (
                     <>
                       <Row label={t("subscription:fields.started")} value={fmt(s.periodStart)} />
@@ -108,33 +128,45 @@ export function Subscription() {
               </Card>
 
               <Card className="p-4">
-                <div className="flex flex-wrap gap-2">
-                  {!hasPaidPlan(s) && (
-                    <Button disabled={busy !== null} onClick={() => void go("checkout", "checkout")}>
-                      {busy === "checkout" ? t("subscription:actions.opening") : t("subscription:actions.upgrade")}
-                    </Button>
-                  )}
-                  {hasPaidPlan(s) && (
-                    <Button variant="subtle" disabled={busy !== null} onClick={() => void go("manage", "manage")}>
-                      {busy === "manage" ? t("subscription:actions.opening") : t("subscription:actions.manage")}
-                    </Button>
-                  )}
-                  {hasPaidPlan(s) && needsRenewal(s) && (
-                    <Button disabled={busy !== null} onClick={() => void go("checkout", "checkout")}>
-                      {busy === "checkout" ? t("subscription:actions.opening") : t("subscription:actions.renew")}
-                    </Button>
-                  )}
-                  {hasPaidPlan(s) && (
-                    <Button variant="subtle" disabled={busy !== null} onClick={() => void go("manage", "history")}>
-                      {busy === "history" ? t("subscription:actions.opening") : t("subscription:actions.history")}
-                    </Button>
-                  )}
-                </div>
-                <p className="mt-3 text-xs text-muted">{t("subscription:actions.hint")}</p>
-                {failed && (
-                  <p role="alert" className="mt-2 text-sm text-danger">
-                    {t("subscription:actions.failed")}
-                  </p>
+                {isLiveComplimentary(s) ? (
+                  <p className="text-sm text-muted">{t("subscription:actions.complimentaryHint")}</p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {!hasPaidPlan(s) && (
+                        <Button disabled={busy !== null} onClick={() => void go("checkout", "checkout")}>
+                          {busy === "checkout" ? t("subscription:actions.opening") : t("subscription:actions.upgrade")}
+                        </Button>
+                      )}
+                      {hasPaidPlan(s) && (
+                        <Button variant="subtle" disabled={busy !== null} onClick={() => void go("manage", "manage")}>
+                          {busy === "manage" ? t("subscription:actions.opening") : t("subscription:actions.manage")}
+                        </Button>
+                      )}
+                      {hasPaidPlan(s) && needsRenewal(s) && (
+                        <Button disabled={busy !== null} onClick={() => void go("checkout", "checkout")}>
+                          {busy === "checkout" ? t("subscription:actions.opening") : t("subscription:actions.renew")}
+                        </Button>
+                      )}
+                      {hasPaidPlan(s) && (
+                        <Button variant="subtle" disabled={busy !== null} onClick={() => void go("manage", "history")}>
+                          {busy === "history" ? t("subscription:actions.opening") : t("subscription:actions.history")}
+                        </Button>
+                      )}
+                    </div>
+                    <p className="mt-3 text-xs text-muted">{t("subscription:actions.hint")}</p>
+                    {failed && (
+                      <p role="alert" className="mt-2 text-sm text-danger">
+                        {t(
+                          failed === "notConfigured"
+                            ? "subscription:actions.failedNotConfigured"
+                            : failed === "complimentary"
+                              ? "subscription:actions.failedComplimentary"
+                              : "subscription:actions.failed",
+                        )}
+                      </p>
+                    )}
+                  </>
                 )}
               </Card>
             </>

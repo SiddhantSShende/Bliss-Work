@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from .. import service
 from ..billing import aeiv_client, entitlement, reconcile, signing
+from ..billing.state_machine import Status
 from ..config import settings
 from ..db import engine
 from ..logging_config import log
@@ -26,6 +27,8 @@ from .members_service import require_live_admin
 
 router = APIRouter(prefix="/auth/billing", tags=["billing"])
 TOKEN_TTL_SECONDS = 600
+BILLING_NOT_CONFIGURED = "BILLING_NOT_CONFIGURED"
+COMPLIMENTARY_ACTIVE = "COMPLIMENTARY_ACTIVE"
 
 
 class HandoverRequest(BaseModel):
@@ -45,8 +48,10 @@ async def billing_status(principal: Principal = Depends(get_principal)) -> dict:
     base = {"status": e.status.value, "access": e.access, "isAdmin": is_admin}
     if not is_admin:
         return base  # members learn only whether the org is usable
-    return base | {
-        "planType": e.plan_type, "memberLimit": e.member_limit, "activeMembers": e.active_members,
+    complimentary = {"paymentStatus": "NOT_REQUIRED", "paymentAmountMinor": 0, "autoRenew": False} \
+        if e.complimentary else {}
+    return base | complimentary | {
+        "subscriptionType": e.subscription_type, "planType": e.plan_type, "memberLimit": e.member_limit, "activeMembers": e.active_members,
         "reservedInvitations": e.reserved_invitations, "availableSeats": e.available_seats,
         "overLimit": e.over_limit, "trialEndsAt": _iso(e.trial_ends_at), "periodStart": _iso(e.current_period_start),
         "periodEnd": _iso(e.current_period_end),
@@ -59,13 +64,24 @@ async def billing_status(principal: Principal = Depends(get_principal)) -> dict:
 async def handover(body: HandoverRequest, principal: Principal = Depends(require_org_admin)) -> dict:
     keys = signing.parse_secrets(settings.aeiv_api_secrets)
     if not keys:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "billing is not configured")
+        # The server has no credentials for AEIV: nothing the admin can retry. A
+        # machine-readable code lets the UI say so instead of "try again".
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            {"code": BILLING_NOT_CONFIGURED, "message": "billing is not configured on this server"})
     kid, secret = keys[0]
     jti = uuid.uuid4().hex
     now = int(time.time())
     async with engine.begin() as conn:
         await service.set_org_guc(conn, principal.org_id)
         await require_live_admin(conn, principal)  # DB check, not just the JWT claim
+        # A live complimentary grant has no AEIV subscription behind it, and AEIV events
+        # are not applied over it, so a checkout started now could take a payment that
+        # never reaches this organization. Refuse before any token is minted.
+        ent = await entitlement.get_entitlement(conn, principal.org_id)
+        if ent.complimentary and ent.status == Status.ACTIVE:
+            raise HTTPException(status.HTTP_409_CONFLICT, {
+                "code": COMPLIMENTARY_ACTIVE,
+                "message": "this organization has a complimentary subscription; there is nothing to buy or manage"})
         user = await service.user_dto(conn, principal.user_id)
         org_name = (await conn.execute(text("SELECT name FROM orgs WHERE id=:o"), {"o": principal.org_id})).scalar()
         if user is None or not org_name:

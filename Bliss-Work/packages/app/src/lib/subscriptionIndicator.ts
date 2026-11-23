@@ -30,7 +30,17 @@ export function subscriptionIndicator(s: SubscriptionStatusDTO, now: number = Da
   return "ok";
 }
 
-/** Has this org ever bought a plan from AEIV (as opposed to being on the free trial)? */
+/** An owner-authorized grant: a real subscription (seats, a year) that nobody pays for. */
+export function isComplimentary(s: SubscriptionStatusDTO): boolean {
+  return s.subscriptionType === "COMPLIMENTARY";
+}
+
+/** Has this org bought a plan from AEIV (as opposed to being on the free trial, or on a grant)? */
 export function hasPaidPlan(s: SubscriptionStatusDTO): boolean {
-  return s.planType === "monthly" || s.planType === "annual";
+  return (s.planType === "monthly" || s.planType === "annual") && !isComplimentary(s);
+}
+
+/** A complimentary subscription that is still running: there is nothing to buy, manage or renew. */
+export function isLiveComplimentary(s: SubscriptionStatusDTO): boolean {
+  return isComplimentary(s) && s.status === "ACTIVE";
 }

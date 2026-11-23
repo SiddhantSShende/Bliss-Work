@@ -37,7 +37,8 @@ _CANDIDATES = """
 SELECT s.org_id FROM organization_subscriptions s
 JOIN orgs o ON o.id = s.org_id AND o.deleted_at IS NULL
 WHERE s.subscription_status <> 'DELETED'
-  AND COALESCE(CASE WHEN s.aeiv_subscription_id IS NOT NULL THEN s.current_period_end END,
+  AND COALESCE(CASE WHEN s.aeiv_subscription_id IS NOT NULL OR s.complimentary_grant_id IS NOT NULL
+                    THEN s.current_period_end END,
                s.trial_ends_at) <= :horizon
 ORDER BY s.org_id LIMIT :lim"""
 
@@ -102,7 +103,9 @@ async def _one(org_id: str, n: datetime, result: TickResult) -> None:
     if predicted.value == old:
         await _recompute(org_id, n, result)  # dates may still need refreshing; no status change expected
         return
-    if predicted == Status.SUSPENDED and Status(old) not in BLOCKED_STATES:
+    # A complimentary grant was never billed by AEIV, so there is no renewal that
+    # "may have slipped past us" to ask about; the grant's own end date is final.
+    if predicted == Status.SUSPENDED and Status(old) not in BLOCKED_STATES and row["complimentary_grant_id"] is None:
         try:
             await reconcile.pull_snapshot(org_id, n)  # did a renewal slip past us?
         except aeiv_client.AeivError as exc:

@@ -44,7 +44,11 @@
     "started": "Current period started",
     "expires": "Expires",
     "nextRenewal": "Next renewal",
-    "none": "—"
+    "none": "—",
+    "type": "Abonnementtyp",
+    "payment": "Zahlung",
+    "amount": "Betrag",
+    "renewal": "Verlängerung"
   },
   "plan": {
     "trial": "Free trial",
@@ -58,7 +62,10 @@
     "history": "Billing history",
     "opening": "Opening…",
     "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
-    "failed": "Couldn't open the billing site. Please try again."
+    "failed": "Couldn't open the billing site. Please try again.",
+    "failedNotConfigured": "Die Abrechnung ist für diesen Arbeitsbereich noch nicht eingerichtet, daher kann die Abrechnungsseite nicht geöffnet werden. Bitte wenden Sie sich an den BlissWork-Support.",
+    "failedComplimentary": "Diese Organisation hat ein kostenlos gewährtes Abonnement. Es gibt nichts zu kaufen oder zu verwalten.",
+    "complimentaryHint": "Dies ist ein kostenlos gewährtes Abonnement. Es ist keine Zahlung erforderlich und es verlängert sich nicht automatisch."
   },
   "return": {
     "confirming": "Confirming your payment…",
@@ -71,5 +78,14 @@
     "reminder": "Subscription: action needed soon ({{state}})",
     "overdue": "Subscription: attention needed ({{state}})",
     "suspended": "Subscription: workspace suspended"
+  },
+  "type": {
+    "TRIAL": "Kostenlose Testphase",
+    "PAID": "Kostenpflichtig",
+    "COMPLIMENTARY": "Kostenlos gewährt"
+  },
+  "payment": {
+    "NOT_REQUIRED": "Nicht erforderlich",
+    "renewalDisabled": "Deaktiviert – es verlängert sich nicht automatisch"
   }
 }

@@ -44,7 +44,11 @@
     "started": "Current period started",
     "expires": "Expires",
     "nextRenewal": "Next renewal",
-    "none": "—"
+    "none": "—",
+    "type": "订阅类型",
+    "payment": "付款",
+    "amount": "金额",
+    "renewal": "续订"
   },
   "plan": {
     "trial": "Free trial",
@@ -58,7 +62,10 @@
     "history": "Billing history",
     "opening": "Opening…",
     "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
-    "failed": "Couldn't open the billing site. Please try again."
+    "failed": "Couldn't open the billing site. Please try again.",
+    "failedNotConfigured": "此工作区尚未设置计费，因此无法打开计费网站。请联系 BlissWork 支持。",
+    "failedComplimentary": "该组织拥有赠送订阅，无需购买或管理。",
+    "complimentaryHint": "这是赠送订阅，无需付款，也不会自动续订。"
   },
   "return": {
     "confirming": "Confirming your payment…",
@@ -71,5 +78,14 @@
     "reminder": "Subscription: action needed soon ({{state}})",
     "overdue": "Subscription: attention needed ({{state}})",
     "suspended": "Subscription: workspace suspended"
+  },
+  "type": {
+    "TRIAL": "免费试用",
+    "PAID": "付费",
+    "COMPLIMENTARY": "赠送"
+  },
+  "payment": {
+    "NOT_REQUIRED": "无需付款",
+    "renewalDisabled": "已关闭——不会自动续订"
   }
 }

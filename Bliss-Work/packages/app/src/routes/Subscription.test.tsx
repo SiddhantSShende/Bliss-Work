@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import type { SubscriptionStatusDTO } from "@taskboard/shared";
+import { ApiError, type SubscriptionStatusDTO } from "@taskboard/shared";
 
 const h = vi.hoisted(() => ({
   subscriptionStatus: vi.fn(),
@@ -31,6 +31,13 @@ const paid = (o: Partial<SubscriptionStatusDTO> = {}): SubscriptionStatusDTO => 
   ...base, status: "ACTIVE", planType: "monthly", memberLimit: 12, activeMembers: 7, availableSeats: 4,
   trialEndsAt: "2026-11-08T09:00:00Z", periodStart: "2026-11-01T00:00:00Z", periodEnd: "2026-12-01T00:00:00Z",
   nextBillingDate: "2026-12-01T00:00:00Z", ...o,
+});
+
+// RNR GRC Dev team's real shape: a complimentary annual plan, 10 seats, 8 members, nothing owed.
+const comp = (o: Partial<SubscriptionStatusDTO> = {}): SubscriptionStatusDTO => ({
+  ...base, status: "ACTIVE", subscriptionType: "COMPLIMENTARY", planType: "annual", memberLimit: 10, activeMembers: 8,
+  availableSeats: 2, trialEndsAt: "2026-11-27T09:57:00Z", periodStart: "2026-11-23T09:00:00Z", periodEnd: "2027-11-23T09:00:00Z",
+  nextBillingDate: null, paymentStatus: "NOT_REQUIRED", paymentAmountMinor: 0, autoRenew: false, ...o,
 });
 
 beforeEach(() => {
@@ -119,6 +126,48 @@ describe("Subscription page", () => {
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Upgrade" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't open the billing site");
+  });
+
+  it("a complimentary subscription shows its terms and offers nothing to buy, manage or renew", async () => {
+    h.subscriptionStatus.mockResolvedValue(comp());
+    renderPage();
+    expect(await screen.findByText("Subscription type")).toBeInTheDocument();
+    expect(screen.getByText("Subscription type").nextSibling).toHaveTextContent("Complimentary");
+    expect(screen.getByText("Status").nextSibling).toHaveTextContent("Active");
+    expect(screen.getByText("Plan").nextSibling).toHaveTextContent("Annual");
+    expect(screen.getByText("Purchased members").nextSibling).toHaveTextContent("10");
+    expect(screen.getByText("Active members").nextSibling).toHaveTextContent("8");
+    expect(screen.getByText("Available seats").nextSibling).toHaveTextContent("2");
+    expect(screen.getByText("Payment").nextSibling).toHaveTextContent("Not required");
+    expect(screen.getByText("Amount").nextSibling).toHaveTextContent("0");
+    expect(screen.getByText("Renewal").nextSibling).toHaveTextContent("Disabled");
+    expect(screen.getByText("Expires").nextSibling).toHaveTextContent("2027");
+    // the lapsed free trial must not be shown as if it still governed the org
+    expect(screen.queryByText("Trial ends")).toBeNull();
+    for (const name of ["Upgrade", "Manage", "Renew", "Billing history"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByText(/complimentary subscription\. No payment is required/)).toBeInTheDocument();
+  });
+
+  it("once a complimentary subscription has ended the admin can start a checkout, but not 'manage'", async () => {
+    h.subscriptionStatus.mockResolvedValue(comp({ status: "CANCELLED", suspendAt: "2027-11-25T09:00:00Z", deleteAt: "2027-11-30T09:00:00Z" }));
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Upgrade" })).toBeInTheDocument();
+    for (const name of ["Manage", "Billing history"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByText(/subscription has ended/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["BILLING_NOT_CONFIGURED", /Billing isn't set up for this workspace yet/],
+    ["COMPLIMENTARY_ACTIVE", /complimentary subscription\. There is nothing to buy/],
+  ])("a %s refusal from the server is explained, not reported as 'try again'", async (domainCode, message) => {
+    const user = userEvent.setup();
+    handover.startHandover.mockRejectedValue(new ApiError(503, "x", { domainCode }));
+    h.subscriptionStatus.mockResolvedValue(base);
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Upgrade" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent("Please try again");
   });
 
   it("has no plan picker, price or payment form of its own", async () => {

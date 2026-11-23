@@ -26,6 +26,12 @@ export const SubscriptionStatusDTO = z.object({
   status: SubscriptionState,
   access: z.boolean(),
   isAdmin: z.boolean(),
+  /** TRIAL | PAID (AEIV-billed) | COMPLIMENTARY (owner-authorized grant, no payment). */
+  subscriptionType: z.enum(["TRIAL", "PAID", "COMPLIMENTARY"]).optional(),
+  /** Present only on a complimentary subscription: nothing is owed and nothing renews. */
+  paymentStatus: z.literal("NOT_REQUIRED").optional(),
+  paymentAmountMinor: z.number().int().optional(),
+  autoRenew: z.boolean().optional(),
   planType: z.string().nullable().optional(),
   memberLimit: z.number().int().optional(),
   activeMembers: z.number().int().optional(),

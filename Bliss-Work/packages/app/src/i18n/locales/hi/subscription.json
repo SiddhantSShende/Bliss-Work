@@ -44,7 +44,11 @@
     "started": "Current period started",
     "expires": "Expires",
     "nextRenewal": "Next renewal",
-    "none": "—"
+    "none": "—",
+    "type": "सदस्यता का प्रकार",
+    "payment": "भुगतान",
+    "amount": "राशि",
+    "renewal": "नवीनीकरण"
   },
   "plan": {
     "trial": "Free trial",
@@ -58,7 +62,10 @@
     "history": "Billing history",
     "opening": "Opening…",
     "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
-    "failed": "Couldn't open the billing site. Please try again."
+    "failed": "Couldn't open the billing site. Please try again.",
+    "failedNotConfigured": "इस वर्कस्पेस के लिए बिलिंग अभी सेट नहीं है, इसलिए बिलिंग साइट नहीं खोली जा सकती। कृपया BlissWork सपोर्ट से संपर्क करें।",
+    "failedComplimentary": "इस संगठन के पास एक निःशुल्क (प्रशंसात्मक) सदस्यता है। खरीदने या प्रबंधित करने के लिए कुछ नहीं है।",
+    "complimentaryHint": "यह एक निःशुल्क (प्रशंसात्मक) सदस्यता है। किसी भुगतान की आवश्यकता नहीं है और यह अपने-आप नवीनीकृत नहीं होगी।"
   },
   "return": {
     "confirming": "Confirming your payment…",
@@ -71,5 +78,14 @@
     "reminder": "Subscription: action needed soon ({{state}})",
     "overdue": "Subscription: attention needed ({{state}})",
     "suspended": "Subscription: workspace suspended"
+  },
+  "type": {
+    "TRIAL": "निःशुल्क परीक्षण",
+    "PAID": "सशुल्क",
+    "COMPLIMENTARY": "निःशुल्क (प्रशंसात्मक)"
+  },
+  "payment": {
+    "NOT_REQUIRED": "आवश्यक नहीं",
+    "renewalDisabled": "बंद — यह अपने-आप नवीनीकृत नहीं होती"
   }
 }

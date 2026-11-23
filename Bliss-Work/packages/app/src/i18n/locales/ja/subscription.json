@@ -44,7 +44,11 @@
     "started": "Current period started",
     "expires": "Expires",
     "nextRenewal": "Next renewal",
-    "none": "—"
+    "none": "—",
+    "type": "サブスクリプションの種類",
+    "payment": "お支払い",
+    "amount": "金額",
+    "renewal": "更新"
   },
   "plan": {
     "trial": "Free trial",
@@ -58,7 +62,10 @@
     "history": "Billing history",
     "opening": "Opening…",
     "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
-    "failed": "Couldn't open the billing site. Please try again."
+    "failed": "Couldn't open the billing site. Please try again.",
+    "failedNotConfigured": "このワークスペースではまだ請求の設定が完了していないため、請求サイトを開けません。BlissWork サポートにお問い合わせください。",
+    "failedComplimentary": "この組織には特別提供（無償）のサブスクリプションがあります。購入や管理は必要ありません。",
+    "complimentaryHint": "これは特別提供（無償）のサブスクリプションです。お支払いは不要で、自動更新もされません。"
   },
   "return": {
     "confirming": "Confirming your payment…",
@@ -71,5 +78,14 @@
     "reminder": "Subscription: action needed soon ({{state}})",
     "overdue": "Subscription: attention needed ({{state}})",
     "suspended": "Subscription: workspace suspended"
+  },
+  "type": {
+    "TRIAL": "無料トライアル",
+    "PAID": "有料",
+    "COMPLIMENTARY": "特別提供（無償）"
+  },
+  "payment": {
+    "NOT_REQUIRED": "不要",
+    "renewalDisabled": "無効 — 自動更新されません"
   }
 }

@@ -5,7 +5,8 @@ saw". That is what makes delayed / duplicated / out-of-order AEIV events
 converge: whatever order they arrive in, the same facts give the same state.
 
 All times are timezone-aware UTC. Every lifecycle date derives from
-`period_end` (paid) or `trial_ends_at` (trial); nothing is a calendar constant.
+`period_end` (paid or complimentary) or `trial_ends_at` (trial); nothing is a
+calendar constant.
 `DELETED` is terminal and only ever set by the deletion job after its pre-checks.
 """
 from __future__ import annotations
@@ -59,6 +60,10 @@ class Facts:
     period_end: datetime | None = None
     cancel_at_period_end: bool = False
     deleted: bool = False  # terminal flag set by the deletion job
+    # An owner-authorized grant (app/billing/complimentary.py). `period_end` is its
+    # expiry. It never renews and nobody pays, so it skips the renewal-reminder and
+    # payment-pending states; when it runs out it ends like a cancelled plan.
+    complimentary: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,8 +85,14 @@ def utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def has_period(f: Facts) -> bool:
+    """A subscription period (paid by AEIV, or granted) is on record. While one is,
+    the free-trial date is irrelevant: an expired trial cannot end a live period."""
+    return bool((f.aeiv_subscription_id or f.complimentary) and f.period_end)
+
+
 def anchor(f: Facts) -> datetime | None:
-    if f.aeiv_subscription_id and f.period_end:
+    if has_period(f):
         return utc(f.period_end)
     return utc(f.trial_ends_at) if f.trial_ends_at else None
 
@@ -98,7 +109,7 @@ def resolve(f: Facts, now: datetime, p: Policy = Policy()) -> Resolution:
     suspend_at = end + recovery
     delete_at = end + timedelta(days=p.deletion_days)
     warn_at = delete_at - timedelta(hours=p.deletion_warning_hours)
-    paid = bool(f.aeiv_subscription_id and f.period_end)
+    paid = has_period(f)
 
     def res(status: Status, nxt: datetime | None) -> Resolution:
         return Resolution(status, status in ACCESS_STATES, suspend_at, delete_at, end, nxt)
@@ -106,6 +117,8 @@ def resolve(f: Facts, now: datetime, p: Policy = Policy()) -> Resolution:
     if now < end:
         if not paid:
             return res(Status.TRIAL_ACTIVE, end)
+        if f.complimentary:
+            return res(Status.ACTIVE, end)
         if f.aeiv_status in FAILING_AEIV:
             return res(Status.PAST_DUE, end)
         remind = end - timedelta(days=p.renewal_reminder_days)
@@ -120,7 +133,7 @@ def resolve(f: Facts, now: datetime, p: Policy = Policy()) -> Resolution:
     if now < suspend_at:
         if not paid:
             return res(Status.TRIAL_EXPIRED, suspend_at)
-        if f.cancel_at_period_end or f.aeiv_status in ENDED_AEIV:
+        if f.complimentary or f.cancel_at_period_end or f.aeiv_status in ENDED_AEIV:
             return res(Status.CANCELLED, suspend_at)
         if f.aeiv_status in FAILING_AEIV:
             return res(Status.PAST_DUE, suspend_at)

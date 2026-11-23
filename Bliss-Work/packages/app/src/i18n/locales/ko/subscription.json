@@ -44,7 +44,11 @@
     "started": "Current period started",
     "expires": "Expires",
     "nextRenewal": "Next renewal",
-    "none": "—"
+    "none": "—",
+    "type": "구독 유형",
+    "payment": "결제",
+    "amount": "금액",
+    "renewal": "갱신"
   },
   "plan": {
     "trial": "Free trial",
@@ -58,7 +62,10 @@
     "history": "Billing history",
     "opening": "Opening…",
     "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
-    "failed": "Couldn't open the billing site. Please try again."
+    "failed": "Couldn't open the billing site. Please try again.",
+    "failedNotConfigured": "이 워크스페이스에는 아직 결제가 설정되어 있지 않아 결제 사이트를 열 수 없습니다. BlissWork 지원팀에 문의해 주세요.",
+    "failedComplimentary": "이 조직에는 무상 제공 구독이 있습니다. 구매하거나 관리할 것이 없습니다.",
+    "complimentaryHint": "무상 제공 구독입니다. 결제가 필요하지 않으며 자동으로 갱신되지 않습니다."
   },
   "return": {
     "confirming": "Confirming your payment…",
@@ -71,5 +78,14 @@
     "reminder": "Subscription: action needed soon ({{state}})",
     "overdue": "Subscription: attention needed ({{state}})",
     "suspended": "Subscription: workspace suspended"
+  },
+  "type": {
+    "TRIAL": "무료 체험",
+    "PAID": "유료",
+    "COMPLIMENTARY": "무상 제공"
+  },
+  "payment": {
+    "NOT_REQUIRED": "필요 없음",
+    "renewalDisabled": "사용 안 함 — 자동으로 갱신되지 않습니다"
   }
 }

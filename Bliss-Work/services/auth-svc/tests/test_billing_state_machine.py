@@ -77,3 +77,41 @@ def test_upgrade_during_trial_and_missing_trial_fail_safe():
               period_end=U(2026, 12, 19))
     assert st(f, U(2026, 11, 20)) == Status.ACTIVE
     assert resolve(Facts(trial_ends_at=None), U(2026, 11, 20)).access
+
+
+# ── complimentary grants ─────────────────────────────────────────────────────
+
+def comp(end, **kw):
+    # The free trial ENDED long ago; only the grant keeps the org alive.
+    return Facts(trial_ends_at=U(2026, 11, 27), period_end=end, complimentary=True, **kw)
+
+
+def test_complimentary_is_active_for_its_whole_year_even_after_the_trial_date():
+    f = comp(U(2027, 11, 23))
+    assert st(f, U(2026, 11, 23)) == Status.ACTIVE
+    assert st(f, U(2026, 11, 28)) == Status.ACTIVE      # trial_ends_at has passed: must not matter
+    assert st(f, U(2026, 12, 10)) == Status.ACTIVE      # past the trial's 7-day deletion horizon
+    assert st(f, U(2027, 11, 22, 23)) == Status.ACTIVE
+    assert resolve(f, U(2027, 6, 1)).access
+
+
+def test_complimentary_never_asks_for_a_renewal_or_a_payment():
+    f = comp(U(2027, 11, 23))
+    # A paid plan shows RENEWAL_DUE inside its last 7 days; nobody renews a grant.
+    assert st(f, U(2027, 11, 20)) == Status.ACTIVE
+    assert st(f, U(2027, 11, 22, 23)) == Status.ACTIVE
+    # ...and when it runs out it is simply over, never "awaiting payment".
+    assert st(f, U(2027, 11, 23)) == Status.CANCELLED
+    assert resolve(f, U(2027, 11, 24)).access           # the usual 48 h recovery window
+
+
+def test_complimentary_expiry_is_enforced_like_any_ended_plan():
+    f = comp(U(2027, 11, 23))
+    assert st(f, U(2027, 11, 25)) == Status.SUSPENDED and not resolve(f, U(2027, 11, 25)).access
+    assert st(f, U(2027, 11, 30)) == Status.DELETION_PENDING
+
+
+def test_a_trial_without_a_grant_is_unchanged():
+    f = Facts(trial_ends_at=U(2026, 11, 27))
+    assert st(f, U(2026, 11, 28)) == Status.TRIAL_EXPIRED
+    assert st(f, U(2026, 12, 5)) == Status.DELETION_PENDING

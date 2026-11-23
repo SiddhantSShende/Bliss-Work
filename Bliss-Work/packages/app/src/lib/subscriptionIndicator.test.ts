@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SubscriptionStatusDTO } from "@taskboard/shared";
-import { hasPaidPlan, subscriptionIndicator } from "./subscriptionIndicator";
+import { hasPaidPlan, isComplimentary, isLiveComplimentary, subscriptionIndicator } from "./subscriptionIndicator";
 
 const NOW = Date.parse("2026-11-12T09:00:00Z");
 const s = (o: Partial<SubscriptionStatusDTO>): SubscriptionStatusDTO => ({ status: "ACTIVE", access: true, isAdmin: true, ...o });
@@ -32,5 +32,27 @@ describe("subscriptionIndicator", () => {
     expect(hasPaidPlan(s({ planType: "annual" }))).toBe(true);
     expect(hasPaidPlan(s({ planType: "trial" }))).toBe(false);
     expect(hasPaidPlan(s({ planType: null }))).toBe(false);
+  });
+});
+
+describe("complimentary subscriptions", () => {
+  const comp = (o: Partial<SubscriptionStatusDTO> = {}) =>
+    s({ subscriptionType: "COMPLIMENTARY", planType: "annual", status: "ACTIVE", ...o });
+  it("are not a bought plan, whatever plan label they carry", () => {
+    expect(isComplimentary(comp())).toBe(true);
+    expect(hasPaidPlan(comp())).toBe(false);
+    expect(hasPaidPlan(s({ subscriptionType: "PAID", planType: "annual" }))).toBe(true);
+  });
+  it("are 'live' only while ACTIVE", () => {
+    expect(isLiveComplimentary(comp())).toBe(true);
+    for (const status of ["CANCELLED", "SUSPENDED", "DELETION_PENDING"] as const) {
+      expect(isLiveComplimentary(comp({ status })), status).toBe(false);
+    }
+    expect(isLiveComplimentary(s({ subscriptionType: "PAID" }))).toBe(false);
+  });
+  it("keep the left-rail indicator quiet while running (no renewal nag) and loud once ended", () => {
+    expect(subscriptionIndicator(comp(), NOW)).toBe("ok");
+    expect(subscriptionIndicator(comp({ status: "CANCELLED" }), NOW)).toBe("overdue");
+    expect(subscriptionIndicator(comp({ status: "SUSPENDED", access: false }), NOW)).toBe("suspended");
   });
 });

@@ -7,6 +7,9 @@ Rules (Appendix A.4):
     same aeiv_subscription_id (recorded `stale`);
   * a DIFFERENT subscription id while the stored one is still live is a
     `conflict` (AEIV may have charged twice): never overwritten, alert;
+  * an organization on a LIVE complimentary grant is likewise a `conflict`: the
+    owner-authorized grant is never overwritten by an event, and a paid
+    subscription only takes over once the grant has ended or been revoked;
   * unknown organization => `orphaned`; a bug => `failed` (retried by the
     worker). None of these ever turns into an HTTP 4xx for AEIV.
 """
@@ -76,6 +79,12 @@ async def _mark(conn: AsyncConnection, event_id: str, status: str, error: str | 
         {"s": status, "e": error, "id": event_id})
 
 
+def _complimentary_live(row, now: datetime) -> bool:
+    """An owner-authorized grant that has not ended. Asks the resolver (revoking sets
+    the period end to the revocation time), so this can never disagree with it."""
+    return row["complimentary_grant_id"] is not None and entitlement._resolution(row, now).status == Status.ACTIVE
+
+
 def _is_live(row, now: datetime) -> bool:
     return bool(row["aeiv_subscription_id"]) and bool(row["grants_access"]) \
         and row["aeiv_status"] not in ENDED_AEIV
@@ -134,6 +143,14 @@ async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome
         await _mark(conn, event_id, FAILED, "malformed event data")
         return Outcome(FAILED, etype, org_id, detail="malformed")
 
+    if _complimentary_live(sub, now):
+        await _mark(conn, event_id, CONFLICT, f"complimentary grant {sub['complimentary_grant_id']} is live")
+        log.error("billing_event_blocked_by_complimentary", org_id=org_id, event_id=event_id, incoming=sub_id)
+        await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id,
+                                     storedSubscription=f"complimentary:{sub['complimentary_grant_id']}",
+                                     incomingSubscription=sub_id)
+        return Outcome(CONFLICT, etype, org_id)
+
     stored_sub = sub["aeiv_subscription_id"]
     last_version = sub["last_event_version"]
     if stored_sub and stored_sub != sub_id:
@@ -167,8 +184,14 @@ async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome
     grants = False if etype == "subscription.deleted" else bool(data.get("grants_access"))
     qty = data.get("quantity")
     pay = data.get("payment") if isinstance(data.get("payment"), dict) else {}
+    if sub["complimentary_grant_id"] is not None:
+        # A real subscription takes over from a grant that has ended: the grant is
+        # history, no longer the org's entitlement.
+        await conn.execute(
+            text("UPDATE complimentary_grants SET status='expired' WHERE id=:g AND status='active'"),
+            {"g": str(sub["complimentary_grant_id"])})
     await conn.execute(
-        text("""UPDATE organization_subscriptions SET
+        text("""UPDATE organization_subscriptions SET complimentary_grant_id=NULL,
               aeiv_customer_id=:cus, aeiv_subscription_id=:sub, plan_type=:plan, aeiv_status=:st,
               grants_access=:g, member_limit=COALESCE(:qty, member_limit),
               current_period_start=:ps, current_period_end=:pe, next_billing_date=:nb,

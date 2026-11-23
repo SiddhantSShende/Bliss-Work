@@ -399,4 +399,78 @@ async def test_handover_without_configured_keys_is_503(env, as_user, monkeypatch
     oid = await env.org()
     monkeypatch.setattr(settings, "aeiv_api_secrets", "")
     as_user(await _principal(env, oid, admin=True))
-    assert (await env.client.post("/auth/billing/handover", json={"purpose": "checkout"})).status_code == 503
+    r = await env.client.post("/auth/billing/handover", json={"purpose": "checkout"})
+    # A machine-readable code, so the UI can say "billing isn't set up" rather than "try again".
+    assert r.status_code == 503 and r.json()["error"]["code"] == "BILLING_NOT_CONFIGURED"
+    assert (await env.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0
+
+
+# ── complimentary grants vs AEIV (owner-authorized, no payment) ─────────────
+async def _grant_comp(env, oid: str, *, seats: int = 10) -> str:
+    from app.billing import complimentary
+
+    async with env.engine.begin() as c:
+        await service.set_bypass_rls(c)
+        g, _ = await complimentary.grant(c, org_id=oid, seats=seats, granted_by="platform-owner-cli:test",
+                                         reason="Owner-authorized complimentary annual subscription.")
+    return g.id
+
+
+async def test_a_live_complimentary_grant_is_not_overwritten_by_an_aeiv_event(env):
+    oid = await env.org()
+    gid = await _grant_comp(env, oid)
+    s0 = now()
+    r = await env.post(env.sim.event("subscription.activated", env.sim.snapshot(oid, qty=3, start=s0, end=s0 + D(days=30))))
+    assert r.status_code == 200                                      # AEIV is never given a 4xx to park
+    ev = (await env.q("SELECT processing_status, error FROM billing_events"))[0]
+    assert ev["processing_status"] == "conflict" and gid in ev["error"]
+    s = await env.sub(oid)
+    assert s["member_limit"] == 10 and s["aeiv_subscription_id"] is None and str(s["complimentary_grant_id"]) == gid
+    assert s["subscription_status"] == "ACTIVE"
+
+
+async def test_a_paid_subscription_takes_over_once_the_grant_has_ended(env):
+    oid = await env.org()
+    gid = await _grant_comp(env, oid)
+    await env.q("UPDATE organization_subscriptions SET current_period_end = now() - interval '1 day' WHERE org_id=:o RETURNING 1", o=oid)
+    s0 = now()
+    r = await env.post(env.sim.event("subscription.activated", env.sim.snapshot(oid, qty=25, start=s0, end=s0 + D(days=30))))
+    assert r.status_code == 200
+    s = await env.sub(oid)
+    assert s["aeiv_subscription_id"] == "sub_A" and s["member_limit"] == 25 and s["complimentary_grant_id"] is None
+    assert s["subscription_status"] == "ACTIVE"
+    assert (await env.q("SELECT status FROM complimentary_grants WHERE id=:g", g=gid))[0]["status"] == "expired"
+
+
+async def test_handover_is_refused_while_a_complimentary_grant_is_live(env, as_user):
+    oid = await env.org()
+    await _grant_comp(env, oid)
+    as_user(await _principal(env, oid, admin=True))
+    for purpose in ("checkout", "manage"):
+        r = await env.client.post("/auth/billing/handover", json={"purpose": purpose})
+        assert r.status_code == 409 and r.json()["error"]["code"] == "COMPLIMENTARY_ACTIVE"
+    assert (await env.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0  # no token minted, no checkout
+
+
+async def test_status_shows_a_complimentary_subscription_to_admins_and_hides_it_from_members(env, as_user):
+    oid = await env.org()
+    await _grant_comp(env, oid)
+    as_user(await _principal(env, oid, admin=True))
+    st = (await env.client.get("/auth/billing/status")).json()
+    assert st["status"] == "ACTIVE" and st["subscriptionType"] == "COMPLIMENTARY" and st["planType"] == "annual"
+    assert (st["memberLimit"], st["activeMembers"], st["availableSeats"]) == (10, 1, 9)  # the fixture admin is the 1 member
+    assert (st["paymentStatus"], st["paymentAmountMinor"], st["autoRenew"]) == ("NOT_REQUIRED", 0, False)
+    assert st["nextBillingDate"] is None and st["cancelAtPeriodEnd"] is False and st["billedBy"] == "AEIV Global"
+    as_user(await _principal(env, oid, admin=False))
+    assert set((await env.client.get("/auth/billing/status")).json()) == {"status", "access", "isAdmin"}
+
+
+async def test_trial_and_paid_orgs_report_their_own_type_and_no_payment_fields(env, as_user):
+    oid = await env.org()
+    as_user(await _principal(env, oid, admin=True))
+    st = (await env.client.get("/auth/billing/status")).json()
+    assert st["subscriptionType"] == "TRIAL" and "paymentStatus" not in st and "autoRenew" not in st
+    s0 = now()
+    await env.post(env.sim.event("subscription.activated", env.sim.snapshot(oid, qty=12, start=s0, end=s0 + D(days=30))))
+    st = (await env.client.get("/auth/billing/status")).json()
+    assert st["subscriptionType"] == "PAID" and st["memberLimit"] == 12 and "paymentStatus" not in st

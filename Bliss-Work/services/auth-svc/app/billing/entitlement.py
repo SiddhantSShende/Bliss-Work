@@ -26,7 +26,8 @@ _SELECT = """
 SELECT org_id, aeiv_subscription_id, aeiv_status, grants_access, member_limit, plan_type,
        trial_started_at, trial_ends_at, current_period_start, current_period_end,
        next_billing_date, cancel_at_period_end, suspend_at, delete_at, over_limit,
-       subscription_status, last_event_version, last_event_id, last_payment_reference
+       subscription_status, last_event_version, last_event_id, last_payment_reference,
+       complimentary_grant_id
 FROM organization_subscriptions WHERE org_id = :o"""
 
 
@@ -48,6 +49,14 @@ class Entitlement:
     suspend_at: datetime | None
     delete_at: datetime | None
     resolution: Resolution
+    complimentary: bool = False
+    paid: bool = False  # an AEIV subscription is on record (as opposed to trial / complimentary)
+
+    @property
+    def subscription_type(self) -> str:
+        """TRIAL | PAID | COMPLIMENTARY. Derived from the stored facts, never stored
+        separately, so it cannot disagree with what the resolver enforces."""
+        return "COMPLIMENTARY" if self.complimentary else "PAID" if self.paid else "TRIAL"
 
     @property
     def available_seats(self) -> int:
@@ -103,6 +112,7 @@ def _resolution(row, now: datetime) -> Resolution:
         aeiv_status=row["aeiv_status"], period_end=row["current_period_end"],
         cancel_at_period_end=row["cancel_at_period_end"],
         deleted=row["subscription_status"] == Status.DELETED.value,
+        complimentary=row["complimentary_grant_id"] is not None,
     ), now, current_policy())
 
 
@@ -123,7 +133,8 @@ async def get_entitlement(conn: AsyncConnection, org_id: str, now: datetime | No
         current_period_start=row["current_period_start"],
         current_period_end=row["current_period_end"], next_billing_date=row["next_billing_date"],
         cancel_at_period_end=row["cancel_at_period_end"], suspend_at=r.suspend_at, delete_at=r.delete_at,
-        resolution=r,
+        resolution=r, complimentary=row["complimentary_grant_id"] is not None,
+        paid=bool(row["aeiv_subscription_id"]),
     )
 
 

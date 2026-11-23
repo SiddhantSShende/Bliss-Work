@@ -44,7 +44,11 @@
     "started": "Current period started",
     "expires": "Expires",
     "nextRenewal": "Next renewal",
-    "none": "—"
+    "none": "—",
+    "type": "Subscription type",
+    "payment": "Payment",
+    "amount": "Amount",
+    "renewal": "Renewal"
   },
   "plan": {
     "trial": "Free trial",
@@ -58,7 +62,10 @@
     "history": "Billing history",
     "opening": "Opening…",
     "hint": "These open AEIV Global's secure billing site. BlissWork never sees your payment details.",
-    "failed": "Couldn't open the billing site. Please try again."
+    "failed": "Couldn't open the billing site. Please try again.",
+    "failedNotConfigured": "Billing isn't set up for this workspace yet, so the billing site can't be opened. Please contact BlissWork support.",
+    "failedComplimentary": "This organization has a complimentary subscription. There is nothing to buy or manage.",
+    "complimentaryHint": "This is a complimentary subscription. No payment is required and it will not renew automatically."
   },
   "return": {
     "confirming": "Confirming your payment…",
@@ -71,5 +78,14 @@
     "reminder": "Subscription: action needed soon ({{state}})",
     "overdue": "Subscription: attention needed ({{state}})",
     "suspended": "Subscription: workspace suspended"
+  },
+  "type": {
+    "TRIAL": "Free trial",
+    "PAID": "Paid",
+    "COMPLIMENTARY": "Complimentary"
+  },
+  "payment": {
+    "NOT_REQUIRED": "Not required",
+    "renewalDisabled": "Disabled — it does not renew automatically"
   }
 }
