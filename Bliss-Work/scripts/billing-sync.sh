@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AEIV billing reconciliation + inbox worker (every 15 minutes, systemd timer).
+# Subscription lifecycle tick + AEIV reconciliation (every 15 minutes, systemd timer).
 #
 #   bash scripts/billing-sync.sh
 #
@@ -14,16 +14,24 @@ set -Eeuo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose-job.sh"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="${COMPOSE_FILE:-$REPO_DIR/docker-compose.prod.yml}"
-export COMPOSE_FILE
 cd "$REPO_DIR"
 
 detect_docker_sudo
 
-if ! compose ps --status running --services 2>/dev/null | grep -qx auth-svc; then
-  echo "auth-svc is not running — cannot run the billing sync" >&2
+# Find a healthy auth-svc container by its compose labels and `docker exec` into it.
+# Deliberately NOT `docker compose ps/exec`: the shared compose() helper does not pass
+# --env-file .env.prod, so compose cannot even interpolate docker-compose.prod.yml here
+# and reports every service as "not running" (it did exactly that to this job, and still
+# does to the other scripts that use it). The job takes a database advisory lock, so it
+# does not matter which replica runs it, nor that two runs may overlap.
+PROJECT="${COMPOSE_PROJECT_NAME:-task-board-prod}"
+CID="$($DOCKER ps --filter "label=com.docker.compose.project=$PROJECT" \
+        --filter "label=com.docker.compose.service=auth-svc" --filter status=running \
+        --filter health=healthy --format '{{.ID}}' | head -n 1)"
+if [ -z "$CID" ]; then
+  echo "no healthy auth-svc container in project $PROJECT — cannot run the billing sync" >&2
   exit 1
 fi
 
-run_and_capture_for_journald compose exec -T auth-svc python -m app.jobs.billing_sync
+run_and_capture_for_journald $DOCKER exec "$CID" python -m app.jobs.billing_sync
 exit $?

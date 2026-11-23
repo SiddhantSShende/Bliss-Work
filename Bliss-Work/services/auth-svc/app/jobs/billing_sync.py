@@ -211,4 +211,13 @@ if __name__ == "__main__":
     ap.add_argument("--check", action="store_true", help="health check: exit 0 iff a run finished its tick recently")
     ap.add_argument("--max-age-minutes", type=int, default=DEFAULT_MAX_AGE_MINUTES)
     args = ap.parse_args()
+    if not args.check:
+        # The service does this at startup. Without it every notice this process queues carries no
+        # recipient email (the address cannot be decrypted), so owners would get the bell notice but
+        # never the trial-expiry / suspension / deletion-warning email.
+        from crypto import init_cryptor
+
+        from ..config import settings
+
+        init_cryptor(settings)
     sys.exit(asyncio.run(check(args.max_age_minutes) if args.check else run()))
