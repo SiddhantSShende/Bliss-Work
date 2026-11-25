@@ -21,6 +21,7 @@ pub mod livekit;
 pub mod maps;
 pub mod media;
 pub mod media_api;
+pub mod meeting_limits;
 pub mod metrics;
 pub mod middleware;
 pub mod outbox;

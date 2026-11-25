@@ -88,6 +88,16 @@ is axum's 405 (empty body, `Allow`). Security headers, CORS (credentialed echo, 
 | Org deletion | `org.deleted` deletes the org's notifications, its unpublished outbox rows and its device tokens (idempotent, not dedup-guarded) |
 | Outbox | claim 100, advisory-lock single drainer, `FOR UPDATE SKIP LOCKED`, 1 MiB oversize quarantine, 600 attempts quarantine, broker ack before `published_at` |
 
+### Subscription guard, 2026-11-25 (legacy `consumer/topics.go`)
+
+At every (re)connect the loop asks the broker which topics exist (`bliss_kafka::topics::list_topics`, librdkafka metadata over the same TLS/SASL
+config; 5 attempts x 2 s apart, 5 s per probe) and subscribes only to those (`topics::split_subscribable`; when none exists the full list is kept; when the
+broker cannot be asked it subscribes to all after logging `could not verify kafka topics; subscribing to all`). Dropped topics are logged at ERROR with
+the legacy message, and a watcher polls every 30 s. **Deviation:** legacy called `stop()` (process exit, supervisor restarts it); here the watcher wakes the
+consume loop, which drops its client and re-runs the resolution in-process (log text `a missing kafka topic now exists; restarting to subscribe to it`
+kept verbatim). Tests: `topics.rs` unit tests (the three Go `topics_test.go` cases plus fake-lister tests of retry/fallback/shutdown/watcher). Not run
+against a real broker (the Go `topics_kafka_test.go` equivalent is not ported: it needs `KAFKA_TEST_BROKERS`).
+
 ## Differences from the legacy (all deliberate or forced; none verified at runtime)
 
 1. **Consumer abandon**: legacy stopped the whole process (`c.stop()`) so the restart redelivered; this port seeks every partition back and retries in-process.

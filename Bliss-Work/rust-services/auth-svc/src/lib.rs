@@ -16,7 +16,10 @@
 //! | [`events`] | `app/events/*` (canonical events, outbox, poller, secret redaction) |
 //! | [`authz_publish`], [`redisx`] | `app/authz_publish.py` (`authz:v:*`, `authz:ready`, `orgsusp:*`, pub/sub) |
 //! | [`ratelimit`], [`middleware`] | `app/rate_limit.py`, `middleware.py`, `billing/suspension.py` |
-//! | [`billing`] | `billing/state_machine.py`, `entitlement.py`, `policy.py` (no AEIV client yet) |
+//! | [`billing`] | `billing/state_machine.py` (incl. complimentary grants), `entitlement.py`, `policy.py` |
+//! | [`complimentary`], [`clock`] | `billing/complimentary.py`, `jobs/grant_complimentary.py` (CLI), UTC micros arithmetic |
+//! | [`billing_svc`], [`donation`] | `billing/billing_svc_client.py`, `billing/donation.py` (AEIV-hosted donations) |
+//! | [`feed`], [`billing_sync`] | `billing/reconcile.py` (feed checkpoints, replay, donation reconciliation), `jobs/billing_sync.py` |
 //! | [`captcha`], [`mfa`] | `routes/captcha_service.py` (validation), `mfa_service.py` (gate, pending token), `account_service` tokens |
 //! | [`theme`] | `service.update_theme_prefs` / `update_custom_theme` |
 //! | [`routes`] | `routes/jwks.py`, `auth.py` (partial), `sessions.py` |
@@ -39,13 +42,19 @@ pub mod archive;
 pub mod audit;
 pub mod authz_publish;
 pub mod billing;
+pub mod billing_svc;
+pub mod billing_sync;
 pub mod captcha;
 pub mod captcha_image;
+pub mod clock;
+pub mod complimentary;
 pub mod config;
 pub mod dbx;
+pub mod donation;
 pub mod error;
 pub mod events;
 pub mod exemptions;
+pub mod feed;
 pub mod jobs;
 pub mod keys;
 pub mod members;

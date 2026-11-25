@@ -14,3 +14,4 @@ pub mod push;
 pub mod repo;
 pub mod rfc3339;
 pub mod text;
+pub mod topics;

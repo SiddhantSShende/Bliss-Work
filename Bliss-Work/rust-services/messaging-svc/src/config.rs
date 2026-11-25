@@ -11,7 +11,14 @@
 //! cannot honour yet (`MEDIA_BACKEND=s3`, recordings) are refused with an explicit message rather than being
 //! half-supported (an org purge that could not remove an S3 object would silently keep deleted data).
 //!
+//! External mail (`EXTMAIL_*`, `internal/extmail/**`) is NOT ported: `load_ext_mail` / `validate_ext_mail` reproduce the
+//! legacy loader and validator (so a configuration the Go service refuses is refused here with the same message), and a
+//! VALID `EXTMAIL_ENABLED=true` is then refused with an explicit message, like `MEDIA_BACKEND=s3`. With the variable unset
+//! (the production default) nothing is read, validated or registered, exactly as in Go.
+//!
 //! STATUS: written without a compiler; never compiled or executed.
+
+use std::time::Duration;
 
 use bliss_config::Env;
 use bliss_config::go::atoi;
@@ -103,6 +110,218 @@ impl std::fmt::Debug for MapsConfig {
     }
 }
 
+/// `ExtMailConfig`: external mailboxes (Gmail / Outlook / IMAP). OFF by default. The Rust service does not implement the feature:
+/// the type exists so the legacy loader and validator can be reproduced (and tested) exactly, and `Config::from_env` refuses
+/// `enabled`. Secrets (`google_client_secret`, `microsoft_client_secret`, `auth_token`) never appear in `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExtMailConfig {
+    /// `EXTMAIL_ENABLED` (default false).
+    pub enabled: bool,
+    /// `EXTMAIL_WORKERS` (default true).
+    pub workers: bool,
+    /// `EXTMAIL_SYNC_INTERVAL_SECONDS` (default 300, floor 30).
+    pub sync_interval: Duration,
+    /// `EXTMAIL_SYNC_CONCURRENCY` (default 4, floor 1).
+    pub sync_concurrency: i64,
+    /// `EXTMAIL_PER_HOST_CONNECTIONS` (default 2, floor 1).
+    pub per_host_limit: i64,
+    /// `EXTMAIL_FREE_PROVIDERS` (default `microsoft`), lower-cased and trimmed.
+    pub free_providers: Vec<String>,
+    pub google_client_id: String,
+    pub google_client_secret: String,
+    pub microsoft_client_id: String,
+    pub microsoft_client_secret: String,
+    /// `EXTMAIL_MICROSOFT_TENANT` (default `common`).
+    pub microsoft_tenant: String,
+    pub oauth_redirect_base: String,
+    pub web_base: String,
+    pub clamav_addr: String,
+    /// `EXTMAIL_ATTACHMENT_MAX_BYTES` (default 25 MiB, floor 1).
+    pub attachment_max: i64,
+    /// `EXTMAIL_DEFAULT_RETENTION_DAYS` (default 90, clamped 1..=3650).
+    pub retention_days: i64,
+    /// `EXTMAIL_CONNECT_PER_HOUR` (default 10, floor 1).
+    pub mail_per_minute: i64,
+    pub auth_url: String,
+    pub auth_token: String,
+    /// `EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS` (default 300, floor 30).
+    pub entitlement_every: Duration,
+    /// `EXTMAIL_ENTITLEMENT_WATCH_SECONDS` (default 30, floor 5).
+    pub entitlement_watch: Duration,
+    /// `EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS` (default 86400, floor 60).
+    pub entitlement_max_age: Duration,
+    /// `EXTMAIL_ORG_MAX_BYTES` (default 20 GiB, floor 1: 0 would read as "unlimited").
+    pub org_max_bytes: i64,
+    /// `EXTMAIL_ACCOUNT_MAX_BYTES` (default 5 GiB, floor 1).
+    pub account_max_bytes: i64,
+    /// `EXTMAIL_MAX_RETENTION_DAYS` (default 365, clamped 1..=3650).
+    pub max_retention_days: i64,
+    /// `EXTMAIL_ORG_STAGED_MAX_BYTES` (default 512 MiB, floor 1).
+    pub org_staged_max_bytes: i64,
+    /// `EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES` (default 18 MiB, floor 1).
+    pub send_attachments_max: i64,
+    /// `EXTMAIL_SEND_PER_DAY` (default 500, floor 1).
+    pub send_per_day: i64,
+    /// `EXTMAIL_ALLOW_PRIVATE_HOSTS` (default false); refused in production when the feature is on.
+    pub allow_private_hosts: bool,
+}
+
+impl std::fmt::Debug for ExtMailConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtMailConfig")
+            .field("enabled", &self.enabled)
+            .field("workers", &self.workers)
+            .field("secrets", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+/// `loadExtMail`: every `EXTMAIL_*` setting with the legacy defaults, floors and clamps. Byte caps are floored at 1, never 0
+/// (the consumers read 0 as "unlimited", so a zeroed variable must not switch a quota off).
+pub fn load_ext_mail(env: &Env) -> ExtMailConfig {
+    let free_providers = getenv(env, "EXTMAIL_FREE_PROVIDERS", "microsoft")
+        .split(',')
+        .map(|part| part.trim().to_lowercase())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let raw = |key: &str| env.get(key).unwrap_or("").to_owned();
+    let seconds = |key: &str, default: i64, floor: i64| {
+        Duration::from_secs(getenv_int(env, key, default).max(floor) as u64)
+    };
+    ExtMailConfig {
+        enabled: getenv_bool(env, "EXTMAIL_ENABLED", false),
+        workers: getenv_bool(env, "EXTMAIL_WORKERS", true),
+        sync_interval: seconds("EXTMAIL_SYNC_INTERVAL_SECONDS", 300, 30),
+        sync_concurrency: getenv_int(env, "EXTMAIL_SYNC_CONCURRENCY", 4).max(1),
+        per_host_limit: getenv_int(env, "EXTMAIL_PER_HOST_CONNECTIONS", 2).max(1),
+        free_providers,
+        google_client_id: raw("EXTMAIL_GOOGLE_CLIENT_ID"),
+        google_client_secret: raw("EXTMAIL_GOOGLE_CLIENT_SECRET"),
+        microsoft_client_id: raw("EXTMAIL_MICROSOFT_CLIENT_ID"),
+        microsoft_client_secret: raw("EXTMAIL_MICROSOFT_CLIENT_SECRET"),
+        microsoft_tenant: getenv(env, "EXTMAIL_MICROSOFT_TENANT", "common"),
+        oauth_redirect_base: raw("EXTMAIL_OAUTH_REDIRECT_BASE")
+            .trim_end_matches('/')
+            .to_owned(),
+        web_base: raw("EXTMAIL_WEB_BASE").trim_end_matches('/').to_owned(),
+        clamav_addr: raw("EXTMAIL_CLAMAV_ADDR").trim().to_owned(),
+        attachment_max: getenv_int(env, "EXTMAIL_ATTACHMENT_MAX_BYTES", 25 << 20).max(1),
+        retention_days: getenv_int(env, "EXTMAIL_DEFAULT_RETENTION_DAYS", 90).clamp(1, 3650),
+        mail_per_minute: getenv_int(env, "EXTMAIL_CONNECT_PER_HOUR", 10).max(1),
+        allow_private_hosts: getenv_bool(env, "EXTMAIL_ALLOW_PRIVATE_HOSTS", false),
+        auth_url: raw("EXTMAIL_AUTH_URL")
+            .trim()
+            .trim_end_matches('/')
+            .to_owned(),
+        auth_token: raw("EXTMAIL_AUTH_INTERNAL_TOKEN"),
+        entitlement_every: seconds("EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS", 300, 30),
+        entitlement_watch: seconds("EXTMAIL_ENTITLEMENT_WATCH_SECONDS", 30, 5),
+        entitlement_max_age: seconds("EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS", 86400, 60),
+        org_max_bytes: getenv_int(env, "EXTMAIL_ORG_MAX_BYTES", 20 << 30).max(1),
+        account_max_bytes: getenv_int(env, "EXTMAIL_ACCOUNT_MAX_BYTES", 5 << 30).max(1),
+        max_retention_days: getenv_int(env, "EXTMAIL_MAX_RETENTION_DAYS", 365).clamp(1, 3650),
+        org_staged_max_bytes: getenv_int(env, "EXTMAIL_ORG_STAGED_MAX_BYTES", 512 << 20).max(1),
+        send_attachments_max: getenv_int(env, "EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES", 18 << 20)
+            .max(1),
+        send_per_day: getenv_int(env, "EXTMAIL_SEND_PER_DAY", 500).max(1),
+    }
+}
+
+/// `validateExtMail`: refuses configurations that are unsafe in production. A disabled feature is never validated.
+pub fn validate_ext_mail(config: &ExtMailConfig, production: bool) -> Result<(), ConfigError> {
+    let fail = |message: &str| Err(ConfigError(message.to_owned()));
+    if !config.enabled {
+        return Ok(());
+    }
+    if !config.oauth_redirect_base.is_empty()
+        && production
+        && !config.oauth_redirect_base.starts_with("https://")
+    {
+        return fail(
+            "EXTMAIL_OAUTH_REDIRECT_BASE must be https:// in production (OAuth codes cross it)",
+        );
+    }
+    if production && config.allow_private_hosts {
+        return fail(
+            "EXTMAIL_ALLOW_PRIVATE_HOSTS must not be set in production (it disables the SSRF guard)",
+        );
+    }
+    if production && (config.auth_url.is_empty() || config.auth_token.is_empty()) {
+        return fail(
+            "EXTMAIL_AUTH_URL and EXTMAIL_AUTH_INTERNAL_TOKEN are required when EXTMAIL_ENABLED in production: without them the workers cannot learn that an org was downgraded or suspended",
+        );
+    }
+    if production && config.web_base.is_empty() {
+        return fail(
+            "EXTMAIL_WEB_BASE is required when EXTMAIL_ENABLED in production (the OAuth callback redirects relative to it)",
+        );
+    }
+    if production && config.clamav_addr.is_empty() {
+        return fail(
+            "EXTMAIL_CLAMAV_ADDR is required when EXTMAIL_ENABLED in production: attachments are never served without a scanner",
+        );
+    }
+    if config.google_client_id.is_empty() != config.google_client_secret.is_empty()
+        || config.microsoft_client_id.is_empty() != config.microsoft_client_secret.is_empty()
+    {
+        return fail("an EXTMAIL OAuth client id and secret must be set together");
+    }
+    Ok(())
+}
+
+/// `MeetingLimitsConfig`: where auth-svc's internal entitlement API is, the single source of truth for whether an org is on a
+/// paid subscription. Nothing the client sends (including the JWT `plan` claim) is trusted for the meeting-length cap.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MeetingLimitsConfig {
+    /// `MEETING_AUTH_URL`, else `EXTMAIL_AUTH_URL`, else `http://auth-svc:8001` (no trailing `/`).
+    pub auth_url: String,
+    /// `MEETING_AUTH_INTERNAL_TOKEN`, else `EXTMAIL_AUTH_INTERNAL_TOKEN`, else `AUTH_INTERNAL_TOKEN`. Never in `Debug`.
+    pub auth_token: String,
+    /// `MEETING_PLAN_CACHE_SECONDS` (default 60, floor 5): how stale a plan may be before auth-svc is asked again.
+    pub cache_ttl: Duration,
+}
+
+impl std::fmt::Debug for MeetingLimitsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeetingLimitsConfig")
+            .field("auth_url", &self.auth_url)
+            .field("auth_token", &"<redacted>")
+            .field("cache_ttl", &self.cache_ttl)
+            .finish()
+    }
+}
+
+/// `firstEnv`: the first of `keys` whose trimmed value is non-empty.
+fn first_env(env: &Env, keys: &[&str]) -> String {
+    keys.iter()
+        .map(|key| env.get(key).unwrap_or("").trim())
+        .find(|value| !value.is_empty())
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// `loadMeetingLimits`.
+pub fn load_meeting_limits(env: &Env) -> MeetingLimitsConfig {
+    let mut url = first_env(env, &["MEETING_AUTH_URL", "EXTMAIL_AUTH_URL"]);
+    if url.is_empty() {
+        url = "http://auth-svc:8001".to_owned();
+    }
+    MeetingLimitsConfig {
+        auth_url: url.trim_end_matches('/').to_owned(),
+        auth_token: first_env(
+            env,
+            &[
+                "MEETING_AUTH_INTERNAL_TOKEN",
+                "EXTMAIL_AUTH_INTERNAL_TOKEN",
+                "AUTH_INTERNAL_TOKEN",
+            ],
+        ),
+        cache_ttl: Duration::from_secs(
+            getenv_int(env, "MEETING_PLAN_CACHE_SECONDS", 60).max(5) as u64
+        ),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub port: u16,
@@ -124,6 +343,8 @@ pub struct Config {
     pub preview: PreviewConfig,
     pub maps: MapsConfig,
     pub livekit: LiveKitConfig,
+    /// How the meeting-length cap learns an org's subscription (`MEETING_*`).
+    pub meeting_limits: MeetingLimitsConfig,
     /// `MESSAGING_INTERNAL_TOKEN` (read once, at process start, by the Go `internal_delivery.go`).
     pub internal_token: String,
     pub image_tag: String,
@@ -226,7 +447,18 @@ impl Config {
             return err("KAFKA_BROKERS is required");
         }
         let tb_env = getenv(env, "TB_ENV", "development").trim().to_lowercase();
-        if tb_env == "production" || tb_env == "prod" {
+        let production = tb_env == "production" || tb_env == "prod";
+        let ext_mail = load_ext_mail(env);
+        validate_ext_mail(&ext_mail, production)?;
+        if ext_mail.enabled {
+            // Rust-only refusal (not in the Go loader): the external-mail feature (internal/extmail/**: Gmail / Outlook /
+            // IMAP sync, send, OAuth, ClamAV, entitlement workers and the /mail/ext routes) is not ported. Starting with
+            // the variable set would silently serve a service without the feature the operator asked for.
+            return err(
+                "EXTMAIL_ENABLED is not implemented by the Rust messaging-svc (external mail is not ported; see docs/migration/rust/messaging-svc-migration.md); unset EXTMAIL_ENABLED or keep the Go service where external mail is on",
+            );
+        }
+        if production {
             if data.master_passphrase == DEV_PASSPHRASE {
                 return err(
                     "DATA_MASTER_PASSPHRASE is still the dev default; refusing to start in production",
@@ -390,6 +622,7 @@ impl Config {
             preview,
             maps,
             livekit,
+            meeting_limits: load_meeting_limits(env),
             internal_token: env.get("MESSAGING_INTERNAL_TOKEN").unwrap_or("").to_owned(),
             image_tag: getenv(env, "IMAGE_TAG", "dev"),
             trusted_proxy_hops,
@@ -506,5 +739,287 @@ mod tests {
         assert!(getenv_bool(&env, "A", true));
         assert!(!getenv_bool(&env, "B", true));
         assert_eq!(getenv_int(&env, "C", 7), 7);
+    }
+
+    // ── external mail (EXTMAIL_*): legacy loader/validator reproduced, the feature itself refused ──
+
+    #[test]
+    fn ext_mail_is_off_by_default_and_guarded_in_production() {
+        let c = load_ext_mail(&Env::from_pairs::<String, String>([]));
+        assert!(!c.enabled && !c.allow_private_hosts && c.workers);
+        assert_eq!(c.free_providers, vec!["microsoft".to_owned()]);
+        assert_eq!(c.retention_days, 90);
+        let base = ExtMailConfig {
+            enabled: true,
+            clamav_addr: "clamav:3310".into(),
+            oauth_redirect_base: "https://app.example/cb".into(),
+            web_base: "https://app.example".into(),
+            auth_url: "http://auth-svc:8001".into(),
+            auth_token: "t".into(),
+            ..c.clone()
+        };
+        assert!(
+            validate_ext_mail(&base, true).is_ok(),
+            "valid production config rejected"
+        );
+        type Mutation = fn(&mut ExtMailConfig);
+        let cases: [(&str, Mutation); 8] = [
+            ("http redirect", |e| {
+                e.oauth_redirect_base = "http://app.example/cb".into()
+            }),
+            ("private hosts", |e| e.allow_private_hosts = true),
+            ("no scanner", |e| e.clamav_addr.clear()),
+            ("no web base", |e| e.web_base.clear()),
+            ("no auth url", |e| e.auth_url.clear()),
+            ("no auth token", |e| e.auth_token.clear()),
+            ("half google app", |e| e.google_client_id = "x".into()),
+            ("half ms app", |e| e.microsoft_client_secret = "x".into()),
+        ];
+        for (name, mutate) in cases {
+            let mut e = base.clone();
+            mutate(&mut e);
+            assert!(
+                validate_ext_mail(&e, true).is_err(),
+                "{name}: production config accepted"
+            );
+        }
+        // Disabled means nothing is validated: the feature does not exist.
+        let disabled = ExtMailConfig {
+            allow_private_hosts: true,
+            ..c.clone()
+        };
+        assert!(
+            validate_ext_mail(&disabled, true).is_ok(),
+            "disabled feature must not be validated"
+        );
+        // Dev may skip the scanner and use http, but still not half-configured apps.
+        let dev = ExtMailConfig { enabled: true, ..c };
+        assert!(
+            validate_ext_mail(&dev, false).is_ok(),
+            "dev config rejected"
+        );
+    }
+
+    #[test]
+    fn load_ext_mail_reads_every_entitlement_and_quota_setting() {
+        // Defaults: quotas are ON, not zero.
+        let d = load_ext_mail(&Env::from_pairs::<String, String>([]));
+        assert_eq!(d.org_max_bytes, 20 << 30);
+        assert_eq!(d.account_max_bytes, 5 << 30);
+        assert_eq!(d.org_staged_max_bytes, 512 << 20);
+        assert_eq!(d.send_attachments_max, 18 << 20);
+        assert_eq!(d.send_per_day, 500);
+        assert_eq!(d.max_retention_days, 365);
+        assert_eq!(d.entitlement_every, Duration::from_secs(300));
+        assert_eq!(d.entitlement_watch, Duration::from_secs(30));
+        assert_eq!(d.entitlement_max_age, Duration::from_secs(24 * 3600));
+        assert!(
+            d.auth_url.is_empty() && d.auth_token.is_empty(),
+            "auth-svc must be unset unless configured"
+        );
+
+        let mut pairs = vec![
+            ("EXTMAIL_AUTH_URL", " http://auth-svc:8001/ "),
+            ("EXTMAIL_AUTH_INTERNAL_TOKEN", "tok"),
+            ("EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS", "120"),
+            ("EXTMAIL_ENTITLEMENT_WATCH_SECONDS", "10"),
+            ("EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS", "3600"),
+            ("EXTMAIL_ORG_MAX_BYTES", "1000"),
+            ("EXTMAIL_ACCOUNT_MAX_BYTES", "500"),
+            ("EXTMAIL_MAX_RETENTION_DAYS", "30"),
+            ("EXTMAIL_ORG_STAGED_MAX_BYTES", "2000"),
+            ("EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES", "3000"),
+            ("EXTMAIL_SEND_PER_DAY", "7"),
+        ];
+        let c = load_ext_mail(&Env::from_pairs(pairs.clone()));
+        assert_eq!(
+            (c.auth_url.as_str(), c.auth_token.as_str()),
+            ("http://auth-svc:8001", "tok")
+        );
+        assert_eq!(c.entitlement_every, Duration::from_secs(120));
+        assert_eq!(c.entitlement_watch, Duration::from_secs(10));
+        assert_eq!(c.entitlement_max_age, Duration::from_secs(3600));
+        assert_eq!(
+            (
+                c.org_max_bytes,
+                c.account_max_bytes,
+                c.max_retention_days,
+                c.org_staged_max_bytes,
+                c.send_attachments_max,
+                c.send_per_day
+            ),
+            (1000, 500, 30, 2000, 3000, 7)
+        );
+
+        // A zero/negative value must not switch a quota off.
+        pairs.retain(|(k, _)| *k != "EXTMAIL_ORG_MAX_BYTES" && *k != "EXTMAIL_SEND_PER_DAY");
+        pairs.push(("EXTMAIL_ORG_MAX_BYTES", "0"));
+        pairs.push(("EXTMAIL_SEND_PER_DAY", "-5"));
+        let z = load_ext_mail(&Env::from_pairs(pairs.clone()));
+        assert!(
+            z.org_max_bytes >= 1 && z.send_per_day >= 1,
+            "a zeroed variable disabled a quota"
+        );
+
+        // End to end: production validation passes from the environment alone, and fails without EXTMAIL_AUTH_URL.
+        let mut full = vec![
+            ("EXTMAIL_ENABLED", "true"),
+            ("EXTMAIL_CLAMAV_ADDR", "clamav:3310"),
+            ("EXTMAIL_OAUTH_REDIRECT_BASE", "https://app.example/cb"),
+            ("EXTMAIL_WEB_BASE", "https://app.example"),
+            ("EXTMAIL_AUTH_URL", "http://auth-svc:8001"),
+            ("EXTMAIL_AUTH_INTERNAL_TOKEN", "tok"),
+        ];
+        let config = load_ext_mail(&Env::from_pairs(full.clone()));
+        assert!(
+            validate_ext_mail(&config, true).is_ok(),
+            "a fully configured production environment was refused"
+        );
+        full.retain(|(k, _)| *k != "EXTMAIL_AUTH_URL");
+        let config = load_ext_mail(&Env::from_pairs(full));
+        assert!(
+            validate_ext_mail(&config, true).is_err(),
+            "production without EXTMAIL_AUTH_URL must be refused"
+        );
+    }
+
+    #[test]
+    fn ext_mail_loader_floors_clamps_and_trims_like_go() {
+        let env = Env::from_pairs([
+            ("EXTMAIL_SYNC_INTERVAL_SECONDS", "1"),
+            ("EXTMAIL_SYNC_CONCURRENCY", "0"),
+            ("EXTMAIL_PER_HOST_CONNECTIONS", "-3"),
+            ("EXTMAIL_DEFAULT_RETENTION_DAYS", "99999"),
+            ("EXTMAIL_MAX_RETENTION_DAYS", "0"),
+            ("EXTMAIL_FREE_PROVIDERS", " Microsoft, GOOGLE ,,"),
+            ("EXTMAIL_OAUTH_REDIRECT_BASE", "https://a.example/cb///"),
+            ("EXTMAIL_CLAMAV_ADDR", "  clamav:3310 "),
+            ("EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS", "5"),
+            ("EXTMAIL_ENTITLEMENT_WATCH_SECONDS", "1"),
+            ("EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS", "1"),
+        ]);
+        let c = load_ext_mail(&env);
+        assert_eq!(c.sync_interval, Duration::from_secs(30));
+        assert_eq!((c.sync_concurrency, c.per_host_limit), (1, 1));
+        assert_eq!((c.retention_days, c.max_retention_days), (3650, 1));
+        assert_eq!(
+            c.free_providers,
+            vec!["microsoft".to_owned(), "google".to_owned()]
+        );
+        assert_eq!(c.oauth_redirect_base, "https://a.example/cb");
+        assert_eq!(c.clamav_addr, "clamav:3310");
+        assert_eq!(c.entitlement_every, Duration::from_secs(30));
+        assert_eq!(c.entitlement_watch, Duration::from_secs(5));
+        assert_eq!(c.entitlement_max_age, Duration::from_secs(60));
+        assert_eq!(c.microsoft_tenant, "common");
+    }
+
+    #[test]
+    fn enabling_ext_mail_is_refused_and_the_variable_is_named() {
+        // Valid in dev: passes the legacy validator, then the Rust-only refusal names the variable.
+        let mut pairs = base();
+        pairs.push(("EXTMAIL_ENABLED", "true"));
+        let error = Config::from_env(&Env::from_pairs(pairs)).unwrap_err().0;
+        assert!(
+            error.starts_with("EXTMAIL_ENABLED is not implemented"),
+            "{error}"
+        );
+        // Every legacy spelling of true is refused too.
+        for spelling in ["1", "yes", "ON", " True "] {
+            let mut pairs = base();
+            pairs.push(("EXTMAIL_ENABLED", spelling));
+            assert!(
+                Config::from_env(&Env::from_pairs(pairs)).is_err(),
+                "{spelling}"
+            );
+        }
+        // The legacy validator still speaks first when the configuration is also invalid (half an OAuth app).
+        let mut pairs = base();
+        pairs.push(("EXTMAIL_ENABLED", "true"));
+        pairs.push(("EXTMAIL_GOOGLE_CLIENT_ID", "x"));
+        assert_eq!(
+            Config::from_env(&Env::from_pairs(pairs)).unwrap_err().0,
+            "an EXTMAIL OAuth client id and secret must be set together"
+        );
+    }
+
+    #[test]
+    fn ext_mail_unset_or_false_changes_nothing() {
+        // Unset (production default), explicitly false, an unparseable value (falls back to false): all start normally,
+        // and none of the EXTMAIL_* validation runs (a private-hosts flag alone is inert while the feature is off).
+        for value in [None, Some("false"), Some("0"), Some("maybe"), Some("")] {
+            let mut pairs = base();
+            if let Some(value) = value {
+                pairs.push(("EXTMAIL_ENABLED", value));
+            }
+            pairs.push(("EXTMAIL_ALLOW_PRIVATE_HOSTS", "true"));
+            pairs.push(("TB_ENV", "production"));
+            pairs.push(("DATA_MASTER_PASSPHRASE", "a-real-passphrase"));
+            pairs.push(("DATA_MASTER_SALT", "a-real-salt-with-16-bytes-plus"));
+            assert!(
+                Config::from_env(&Env::from_pairs(pairs)).is_ok(),
+                "{value:?}"
+            );
+        }
+    }
+
+    // ── meeting limits (MEETING_*) ──
+
+    #[test]
+    fn meeting_limits_defaults_and_fallback_chain() {
+        let d = load_meeting_limits(&Env::from_pairs::<String, String>([]));
+        assert_eq!(d.auth_url, "http://auth-svc:8001");
+        assert_eq!(d.auth_token, "");
+        assert_eq!(d.cache_ttl, Duration::from_secs(60));
+
+        // URL: MEETING_AUTH_URL beats EXTMAIL_AUTH_URL; trimmed, trailing slash dropped.
+        let c = load_meeting_limits(&Env::from_pairs([
+            ("EXTMAIL_AUTH_URL", "http://ext:1/"),
+            ("MEETING_AUTH_URL", " http://meet:2// "),
+        ]));
+        assert_eq!(c.auth_url, "http://meet:2");
+        let c = load_meeting_limits(&Env::from_pairs([("EXTMAIL_AUTH_URL", "http://ext:1/")]));
+        assert_eq!(c.auth_url, "http://ext:1");
+
+        // Token: MEETING_AUTH_INTERNAL_TOKEN, else EXTMAIL_AUTH_INTERNAL_TOKEN, else AUTH_INTERNAL_TOKEN; blank values are skipped.
+        let c = load_meeting_limits(&Env::from_pairs([
+            ("MEETING_AUTH_INTERNAL_TOKEN", "   "),
+            ("EXTMAIL_AUTH_INTERNAL_TOKEN", ""),
+            ("AUTH_INTERNAL_TOKEN", " shared "),
+        ]));
+        assert_eq!(c.auth_token, "shared");
+        let c = load_meeting_limits(&Env::from_pairs([
+            ("MEETING_AUTH_INTERNAL_TOKEN", "m"),
+            ("EXTMAIL_AUTH_INTERNAL_TOKEN", "e"),
+            ("AUTH_INTERNAL_TOKEN", "a"),
+        ]));
+        assert_eq!(c.auth_token, "m");
+        let c = load_meeting_limits(&Env::from_pairs([
+            ("EXTMAIL_AUTH_INTERNAL_TOKEN", "e"),
+            ("AUTH_INTERNAL_TOKEN", "a"),
+        ]));
+        assert_eq!(c.auth_token, "e");
+
+        // TTL floor of 5 s; an unparseable value takes the default.
+        let ttl = |value: &'static str| {
+            load_meeting_limits(&Env::from_pairs([("MEETING_PLAN_CACHE_SECONDS", value)])).cache_ttl
+        };
+        assert_eq!(ttl("1"), Duration::from_secs(5));
+        assert_eq!(ttl("-9"), Duration::from_secs(5));
+        assert_eq!(ttl("300"), Duration::from_secs(300));
+        assert_eq!(ttl("soon"), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn meeting_limits_token_never_appears_in_debug() {
+        let c = load_meeting_limits(&Env::from_pairs([("AUTH_INTERNAL_TOKEN", "super-secret")]));
+        assert!(!format!("{c:?}").contains("super-secret"));
+        let e = ExtMailConfig {
+            auth_token: "super-secret".into(),
+            google_client_secret: "gs".into(),
+            ..load_ext_mail(&Env::from_pairs::<String, String>([]))
+        };
+        let shown = format!("{e:?}");
+        assert!(!shown.contains("super-secret") && !shown.contains("gs\""));
     }
 }

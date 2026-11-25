@@ -180,6 +180,11 @@ the gateway (`store/noderegistry.go`, `fanout/`); the blocklist and TTL caches; 
 details (`writeloop.go`, `hello.go`: presence snapshot, backpressured burst); the remaining `ws_*` series.
 `ws-gateway` is therefore **not** close to complete and keeps its production refusal.
 
+### 2026-11-25 legacy delta
+
+`call.ending_soon` added to the call-event allow-list in `contract.rs` (routed to the producer-chosen `members`, like the other `call.*` types); the
+legacy change touched nothing else in ws-gateway. Covered by `calls_go_to_the_producer_chosen_members_and_waiting_is_not_special`.
+
 ## delivery-svc routing path, 2026-11-23 (source only; never compiled or run)
 
 Written by the delivery-svc session. **Uncompiled and untested**: the unit tests were written with the code and

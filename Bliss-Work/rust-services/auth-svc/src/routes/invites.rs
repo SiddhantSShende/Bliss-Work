@@ -1,7 +1,7 @@
 //! `routes/invites.py` + `routes/invites_service.py`: the invite lifecycle.
 //!
-//! * `POST /auth/invites` (org_admin, CSRF-guarded, 201 `{"id"}`): the caller is re-verified against the DATABASE; granting `org_admin`
-//!   is Owner-only (`rbac::assert_admin_governance`); mints a 72 h single-use token (only its SHA-256 stored), supersedes any earlier
+//! * `POST /auth/invites` (org_admin, CSRF-guarded, 201 `{"id"}`): the caller is re-verified against the DATABASE; any live admin may invite with
+//!   any role, `org_admin` included (no Owner-only rule); mints a 72 h single-use token (only its SHA-256 stored), supersedes any earlier
 //!   PENDING invite for the same (org, email) (a partial unique index backstops a race: one retry), reserves a seat (402 at the limit,
 //!   403 suspended), stamps the invite with the ORG's home site in the routing directory (+ `routing.upserted`), queues `invite.created`
 //!   (secret URL stripped before Kafka, `outboxId` added) and audits `invite.created`.
@@ -9,7 +9,7 @@
 //! * `GET /auth/invites/verify?token=`: routing decision first (a REDIRECT answers 307 to the home site), then `{email, orgName, valid}`.
 //! * `POST /auth/invites/accept`: password POLICY (422), routing decision (RETRY 503 `Retry-After: 2`, GONE 400, REDIRECT 307), the invite
 //!   row `FOR UPDATE`, then under the ORG scope: seat check excluding this invite; an `org_admin` invite is honoured only if its issuer is STILL
-//!   the active Owner; find-or-create the shared identity (existing identities prove their password, counted against the lockout); reuse a
+//!   an active admin of the live org; find-or-create the shared identity (existing identities prove their password, counted against the lockout); reuse a
 //!   `removed` membership or create one; role, invite -> accepted, `user.created`, MFA-pending for an existing identity that owes a second
 //!   factor else a session; audit `invite.accepted`.
 //!
@@ -30,10 +30,9 @@ use crate::billing::{self, Policy};
 use crate::dbx;
 use crate::error::{ApiErr, ApiResult, FieldIssue};
 use crate::events::{TOPIC_AUTH, build_event, enqueue_event};
-use crate::members::{get_owner_id, lock_org_admins, require_live_admin};
+use crate::members::{lock_org_admins, require_live_admin};
 use crate::mfa::{self, StepErr};
 use crate::password::{PASSWORD_POLICY_MESSAGE, password_meets_policy};
-use crate::rbac;
 use crate::routes::auth::{query_pairs, refresh_cookie_value, set_cookie};
 use crate::routing::{self, KEY_INVITE, Route};
 use crate::security::{OrgAdmin, Principal, RequestCtx, enforce_origin};
@@ -186,11 +185,8 @@ pub async fn create_invite(
     };
     let mut tx = dbx::begin_org_str(&state.db, &p.org_id).await?;
     require_live_admin(&mut tx, &p).await?;
-    if role == "org_admin" {
-        lock_org_admins(&mut tx, &p.org_id).await?;
-        let owner = get_owner_id(&mut tx, &p.org_id).await?;
-        rbac::assert_admin_governance(&p.user_id, owner.as_deref(), false, true)?;
-    }
+    // Any live admin may invite with any role, `org_admin` included. An admin invite is only honoured at acceptance while its issuer is still an
+    // active admin (`accept_invite_tx`), so a demotion that lands after this point still kills the invite.
     let id = create_invite_tx(&state, &mut tx, &email, &role, &p, &ctx).await?;
     tx.commit().await?;
     tracing::info!(invite_id = %id, org_id = %p.org_id, "invite_created");
@@ -381,18 +377,24 @@ async fn accept_invite_tx(
         .bind(role_id)
         .fetch_optional(tx.conn())
         .await?;
+    // An administrator invitation is only honoured while the person who issued it is STILL an active administrator of this org (and the org is live).
+    // An invite minted by someone who has since been demoted, suspended or removed is dead, so a demotion cannot be outrun by a pending admin invite.
+    // Any active admin, the Owner or not, may issue one. The answer is the same generic one as for an expired invite.
     if role_name.as_deref() == Some("org_admin") {
         lock_org_admins(tx, &org_id).await?;
-        let still_owner = sqlx::query_scalar::<_, i32>(
-            "SELECT 1 FROM orgs o JOIN users u ON u.id = o.owner_user_id AND u.status = 'active' \
-             WHERE o.id = $1::uuid AND o.owner_user_id = $2::uuid AND o.deleted_at IS NULL",
+        let issuer_is_admin = sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM orgs o \
+             JOIN users u ON u.id = $2::uuid AND u.org_id = o.id AND u.status = 'active' \
+             JOIN user_roles ur ON ur.user_id = u.id \
+             JOIN roles r ON r.id = ur.role_id AND r.name = 'org_admin' \
+             WHERE o.id = $1::uuid AND o.deleted_at IS NULL",
         )
         .bind(&org_id)
         .bind(invited_by)
         .fetch_optional(tx.conn())
         .await?;
-        if still_owner.is_none() {
-            tracing::warn!(invite_id = %invite_id, org_id = %org_id, "admin_invite_refused_issuer_not_owner");
+        if issuer_is_admin.is_none() {
+            tracing::warn!(invite_id = %invite_id, org_id = %org_id, "admin_invite_refused_issuer_not_admin");
             return Err(invalid().into());
         }
     }

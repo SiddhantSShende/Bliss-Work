@@ -17,3 +17,4 @@ pub mod producer;
 pub mod retry;
 pub mod security;
 pub mod stuck;
+pub mod topics;

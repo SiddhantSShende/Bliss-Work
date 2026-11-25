@@ -3,7 +3,7 @@
 //! * Batch: `{"batchId" (1..64), "emails" (1..500, each cut to 320 chars), "role"}`. A prior result for the same `batchId` in the org is returned as is
 //!   (`invite_batches`, migration 0032: idempotent against SEQUENTIAL retries). Duplicates in the batch (case-insensitive, trimmed) are reported, never
 //!   re-invited. EACH email is its own transaction (a failure on #42 cannot roll back the other 99), at most 5 concurrently: validate the address,
-//!   re-verify the caller against the database, Owner-only governance for `org_admin`, skip existing non-removed members, `resent` if a pending
+//!   re-verify the caller against the database (any live admin may invite any role), skip existing non-removed members, `resent` if a pending
 //!   invite existed else `invited` (both via `invites::create_invite_tx`). Per-item failures carry `str(exc.detail)` (a domain error renders as the
 //!   Python dict repr, as legacy). Response keys: `batchId total invited resentExistingInvite skippedExistingMember skippedDuplicateInBatch failed[{email,reason}]`.
 //! * Import parse (preview only, creates nothing): multipart `file` (max 2 MiB; 413 `file is too large`, 400 `file is empty`, 415 for other extensions),
@@ -26,8 +26,7 @@ use tokio::task::JoinSet;
 
 use crate::dbx;
 use crate::error::{ApiErr, ApiResult, FieldIssue};
-use crate::members::{get_owner_id, lock_org_admins, require_live_admin};
-use crate::rbac;
+use crate::members::require_live_admin;
 use crate::routes::auth::query_pairs;
 use crate::routes::invites::create_invite_tx;
 use crate::security::{OrgAdmin, Principal, RequestCtx, enforce_origin};
@@ -59,12 +58,9 @@ async fn invite_one(
     };
     let outcome: ApiResult<Bucket> = async {
         let mut tx = dbx::begin_org_str(&state.db, &principal.org_id).await?;
+        // Runs INSIDE each email's own transaction, so an admin demoted, suspended or signed out part-way through a large batch stops inviting from
+        // that item on. Any live admin may invite with any role, `org_admin` included.
         require_live_admin(&mut tx, principal).await?;
-        if role == "org_admin" {
-            lock_org_admins(&mut tx, &principal.org_id).await?;
-            let owner = get_owner_id(&mut tx, &principal.org_id).await?;
-            rbac::assert_admin_governance(&principal.user_id, owner.as_deref(), false, true)?;
-        }
         let bidx = state.cryptor.blind_index(&email);
         let member: Option<String> = sqlx::query_scalar(
             "SELECT status FROM users WHERE org_id = $1::uuid AND email_bidx = $2",

@@ -23,6 +23,7 @@ use crate::events::{
 };
 use crate::gojson::{decode_struct, empty_response, json_response, null_as_default};
 use crate::http::valid_uuid;
+use crate::meeting_limits::apply_meeting_limit;
 use crate::slog;
 use crate::store::calls::CallDto;
 
@@ -44,6 +45,7 @@ pub fn truncate_title(title: &str) -> String {
 }
 
 /// The validated output of `parseSchedule`; `scheduled_at` is RFC 3339 text for PostgreSQL to cast.
+#[derive(Debug, Clone)]
 pub struct Schedule {
     pub scheduled_at: Option<String>,
     pub minutes: i32,
@@ -138,6 +140,8 @@ pub async fn schedule_channel_call(
         .await
         .map_err(|e| map_store_error(&e))?
         .ok_or_else(|| ApiError::bad_request(BAD_SCHEDULE_MSG))?;
+        let schedule =
+            apply_meeting_limit(&state, &ctx.org, req.duration_minutes, schedule).await?;
         let call = state
             .store
             .schedule_channel_call(
@@ -208,6 +212,13 @@ pub async fn start_direct_call(State(state): State<AppState>, request: Request<B
         .await
         .map_err(|e| map_store_error(&e))?
         .ok_or_else(|| ApiError::bad_request(BAD_SCHEDULE_MSG))?;
+        // A plain ring (no schedule, no duration) is a one-to-one chat call, not a meeting, and is left uncapped; a scheduled or
+        // explicitly timed one is.
+        let schedule = if schedule.scheduled_at.is_some() || req.duration_minutes.is_some() {
+            apply_meeting_limit(&state, &ctx.org, req.duration_minutes, schedule).await?
+        } else {
+            schedule
+        };
         let call = state
             .store
             .create_direct_call(
@@ -1241,6 +1252,8 @@ pub async fn schedule_meeting(State(state): State<AppState>, request: Request<Bo
         .await
         .map_err(|e| map_store_error(&e))?
         .ok_or_else(|| ApiError::bad_request(BAD_SCHEDULE_MSG))?;
+        let schedule =
+            apply_meeting_limit(&state, &ctx.org, req.duration_minutes, schedule).await?;
         let invitees = parse_id_list(&req.invitee_ids, MAX_MEETING_INVITEES, "invitee")?;
         let channels = parse_id_list(
             &req.channel_ids,

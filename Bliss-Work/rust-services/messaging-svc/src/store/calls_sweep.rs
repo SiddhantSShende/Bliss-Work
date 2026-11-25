@@ -2,6 +2,8 @@
 //! the SFU callbacks `MarkJoinedFromSFU` / `MarkLeftFromSFU`. Every sweep runs under the SYSTEM scope (cross-org by design),
 //! claims its rows `FOR UPDATE SKIP LOCKED` (so every replica can run the timers) and ends each call inside the same transaction.
 //!
+//! `ClaimEndingSoonCalls` / `ReleaseEndingWarning` back the `call.ending_soon` notice (migration 0048, `calls.ending_warned_for`).
+//!
 //! NOT ported: `TopUpDueSeries` (the series top-up that runs first in the 30 s sweep; it belongs to the meeting-series slice).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
@@ -21,6 +23,8 @@ pub const RING_EXPIRY_SWEEP_LIMIT: i64 = 50;
 pub const HOST_GRACE_PERIOD_SECONDS: i32 = 10;
 pub const ABANDONED_CALL_AFTER_SECONDS: i32 = 12 * 3600;
 pub const CONFERENCE_EMPTY_GRACE_PERIOD_SECONDS: i32 = 10;
+/// `EndingWarnWindow` (10 minutes), in seconds: how long before a call's scheduled end its participants are told.
+pub const ENDING_WARN_WINDOW_SECONDS: f64 = 600.0;
 
 /// `ActivatedCall`.
 #[derive(Debug, Clone)]
@@ -69,6 +73,72 @@ impl Store {
         let ended = self.end_claimed(&mut tx, ids).await?;
         tx.commit().await?;
         Ok(ended)
+    }
+
+    /// `ClaimEndingSoonCalls`: the LIVE calls whose scheduled end is now inside `window_seconds` and that have not been warned
+    /// for THAT end time, each marked warned (`ending_warned_for = ends_at`) in the same transaction. Safe on every replica
+    /// (`FOR UPDATE SKIP LOCKED`; a claimed row no longer matches `ending_warned_for IS DISTINCT FROM ends_at`), so it returns
+    /// each end time once; a moved end time differs again and is warned again only if it is inside the window for the NEW end.
+    /// A call that is not LIVE, has no end or is already past it is never returned.
+    pub async fn claim_ending_soon_calls(
+        &self,
+        window_seconds: f64,
+        limit: i64,
+    ) -> Result<Vec<CallDto>, StoreError> {
+        let limit = if limit <= 0 {
+            OVERDUE_SWEEP_LIMIT
+        } else {
+            limit
+        };
+        let mut tx = self.begin_bypass().await?;
+        let ids = call_ids(
+            &mut tx,
+            sqlx::query(
+                "SELECT id FROM calls \
+                  WHERE status = 'LIVE' \
+                    AND ends_at IS NOT NULL \
+                    AND ends_at > now() \
+                    AND ends_at <= now() + make_interval(secs => $1) \
+                    AND ending_warned_for IS DISTINCT FROM ends_at \
+                  ORDER BY ends_at \
+                  LIMIT $2 \
+                  FOR UPDATE SKIP LOCKED",
+            )
+            .bind(window_seconds)
+            .bind(limit),
+        )
+        .await?;
+        let mut claimed = Vec::with_capacity(ids.len());
+        for id in ids {
+            sqlx::query("UPDATE calls SET ending_warned_for = ends_at WHERE id = $1")
+                .bind(id)
+                .execute(tx.conn())
+                .await?;
+            // `getCallTx`: a row we hold the lock on cannot vanish; an empty read is the same ErrForbidden Go returns.
+            let call = self
+                .calls_by_ids(&mut tx, &[id])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or(StoreError::Forbidden)?;
+            claimed.push(call);
+        }
+        tx.commit().await?;
+        Ok(claimed)
+    }
+
+    /// `ReleaseEndingWarning`: un-claim a call whose notice could not be emitted so the next sweep retries it (only while
+    /// `ending_warned_for` is still the end time that was claimed).
+    pub async fn release_ending_warning(&self, call: Uuid) -> Result<(), StoreError> {
+        let mut tx = self.begin_bypass().await?;
+        sqlx::query(
+            "UPDATE calls SET ending_warned_for = NULL WHERE id = $1 AND ending_warned_for = ends_at",
+        )
+        .bind(call)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// `ExpireHostlessCalls`: a LIVE call whose host joined and has been gone longer than `grace_seconds` (a conference outlives

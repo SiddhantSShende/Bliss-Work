@@ -13,8 +13,11 @@
 //!   recorded in `subscription_transitions`; the deletion job row is scheduled/cancelled; the over-limit flag refreshed.
 //! * **notices** ([`notify`], [`notify_platform`]): one `billing.notice` per active admin on `auth.events`, exactly-once via `billing_notifications`
 //!   (org, kind, dedup key) inserted in the SAME transaction; the recipient email rides the outbox row only (stripped before Kafka).
-//! * **reconcile / scheduler / sync**: [`pull_events`] (cursor = newest stored id, 20 pages, `unknown_cursor` restarts), [`pull_snapshot`], [`tick`]
-//!   (never moves an org INTO `SUSPENDED` without asking AEIV first; unreachable AEIV holds the suspension back), [`billing_sync`] (the 15-minute job).
+//! * **reconcile / scheduler / sync**: [`pull_snapshot`] here; the feed pull (own checkpoints, persistent late replay) and donation reconciliation are in
+//!   `feed.rs`; [`tick`] (never moves an org INTO `SUSPENDED` without asking AEIV first when AEIV is configured and the org is not on a
+//!   complimentary grant; an unreachable AEIV holds the suspension back); the 15-minute job (advisory lock, run ledger, health check) is `billing_sync.rs`.
+//! * **donations**: a stored `donation.*` event never touches the subscription state machine; the envelope is handed to billing-svc (`billing_svc.rs`)
+//!   and the inbox status is whatever billing-svc answered (see [`apply_donation`]).
 //!
 //! Timestamps are epoch seconds for the pure resolver and PostgreSQL-rendered strings for payloads (D-C1).
 //!
@@ -28,7 +31,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 
-use crate::billing::{self, Policy, Status, facts_from_row, lock_row, resolve};
+use crate::billing::{self, ANCHOR_SQL, Policy, Status, facts_from_row, lock_row, resolve};
 use crate::dbx;
 use crate::error::{ApiErr, ApiResult};
 use crate::events::{TOPIC_AUTH, build_event, enqueue_event};
@@ -39,7 +42,6 @@ use crate::tokens;
 
 pub const TOLERANCE_SECONDS: i64 = 300;
 pub const NIL_ORG: &str = "00000000-0000-0000-0000-000000000000";
-pub const MAX_PAGES: usize = 20;
 pub const RECEIVED: &str = "received";
 pub const PROCESSED: &str = "processed";
 pub const STALE: &str = "stale";
@@ -184,7 +186,18 @@ async fn call(
     query: &[(&str, String)],
     body: &[u8],
 ) -> Result<Value, AeivError> {
-    let keys = parse_secrets(&state.settings.aeiv_api_secrets).map_err(|_| AeivError {
+    call_with(&state.settings, method, route, query, body).await
+}
+
+/// The signed pull client over the settings alone (so it can be exercised against a local fake AEIV).
+async fn call_with(
+    settings: &crate::config::Settings,
+    method: &str,
+    route: &str,
+    query: &[(&str, String)],
+    body: &[u8],
+) -> Result<Value, AeivError> {
+    let keys = parse_secrets(&settings.aeiv_api_secrets).map_err(|_| AeivError {
         status: 503,
         code: "not_configured".into(),
     })?;
@@ -194,7 +207,7 @@ async fn call(
             code: "not_configured".into(),
         });
     };
-    let (scheme, netloc, base_path) = split_base(&state.settings.aeiv_api_base);
+    let (scheme, netloc, base_path) = split_base(&settings.aeiv_api_base);
     let mut path = format!("{base_path}{route}");
     if !query.is_empty() {
         let q: String = form_urlencoded::Serializer::new(String::new())
@@ -247,10 +260,21 @@ async fn call(
             .unwrap_or_default();
         return Err(AeivError { status, code });
     }
-    response.json::<Value>().await.map_err(|_| AeivError {
-        status: 503,
-        code: "unreachable".into(),
-    })
+    // A 2xx that is not JSON, or not an object, is not an answer (502 `bad_response`), never "nothing".
+    let bad = || AeivError {
+        status: 502,
+        code: "bad_response".into(),
+    };
+    match response.json::<Value>().await {
+        Ok(body) if body.is_object() => Ok(body),
+        _ => Err(bad()),
+    }
+}
+
+/// `aeiv_client.is_configured`: BlissWork holds credentials for AEIV. Without them AEIV cannot have been told about any organization
+/// through this integration, so "AEIV could not be asked" is a different situation from "AEIV is down".
+pub fn is_configured(state: &AppState) -> bool {
+    parse_secrets(&state.settings.aeiv_api_secrets).is_ok_and(|keys| !keys.is_empty())
 }
 
 pub async fn get_subscription(state: &AppState, org_ref: &str) -> Result<Option<Value>, AeivError> {
@@ -267,6 +291,16 @@ pub async fn get_events(
     org_ref: Option<&str>,
     limit: i64,
 ) -> Result<Value, AeivError> {
+    get_events_with(&state.settings, after, org_ref, limit).await
+}
+
+/// One page of the events feed, oldest first. Errors with `502 bad_response` unless the answer is `{"events": [...]}`.
+pub async fn get_events_with(
+    settings: &crate::config::Settings,
+    after: Option<&str>,
+    org_ref: Option<&str>,
+    limit: i64,
+) -> Result<Value, AeivError> {
     let mut q: Vec<(&str, String)> = Vec::new();
     if let Some(a) = after.filter(|a| !a.is_empty()) {
         q.push(("after", a.to_owned()));
@@ -275,7 +309,59 @@ pub async fn get_events(
         q.push(("organization_ref", o.to_owned()));
     }
     q.push(("limit", limit.clamp(1, 200).to_string()));
-    call(state, "GET", "/events", &q, b"").await
+    let page = call_with(settings, "GET", "/events", &q, b"").await?;
+    // A malformed page is an error, never "no events".
+    if !page.get("events").is_some_and(Value::is_array) {
+        return Err(AeivError {
+            status: 502,
+            code: "bad_response".into(),
+        });
+    }
+    Ok(page)
+}
+
+/// `get_donation`: AEIV's whole current state of a donation (the shape of a `donation.*` event's `data`), or `None` if AEIV has never seen it.
+/// An unavailable or malformed API is NEVER read as "paid" (or as "not paid"): 400/401/429/5xx/unreachable/not-a-snapshot are errors.
+pub async fn get_donation(state: &AppState, donation_id: &str) -> Result<Option<Value>, AeivError> {
+    get_donation_with(&state.settings, donation_id).await
+}
+
+pub async fn get_donation_with(
+    settings: &crate::config::Settings,
+    donation_id: &str,
+) -> Result<Option<Value>, AeivError> {
+    let canonical = crate::donation::canonical_uuid(donation_id).ok_or_else(|| AeivError {
+        status: 400,
+        code: "invalid_donation_id".into(),
+    })?;
+    let body = match call_with(
+        settings,
+        "GET",
+        &format!("/donations/{canonical}"),
+        &[],
+        b"",
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(e) if e.status == 404 => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    donation_snapshot(&body).map(Some)
+}
+
+/// The `donation` object of a `{"object": "donation", "donation": {...}}` answer; anything else is `502 bad_response`.
+pub fn donation_snapshot(body: &Value) -> Result<Value, AeivError> {
+    match (
+        body.get("object").and_then(Value::as_str),
+        body.get("donation"),
+    ) {
+        (Some("donation"), Some(d)) if d.is_object() => Ok(d.clone()),
+        _ => Err(AeivError {
+            status: 502,
+            code: "bad_response".into(),
+        }),
+    }
 }
 
 /// `notify_deleted`: tell AEIV an organization was deleted (used by the purge flow).
@@ -302,9 +388,6 @@ fn get_i64(row: &sqlx::postgres::PgRow, col: &str) -> Result<Option<i64>, sqlx::
 }
 
 const ENDED_AEIV: [&str; 3] = ["cancelled", "expired", "deleted"];
-
-/// The anchor (`period_end` for a paid subscription, else `trial_ends_at`) as SQL.
-const ANCHOR_SQL: &str = "CASE WHEN aeiv_subscription_id IS NOT NULL AND current_period_end IS NOT NULL THEN current_period_end ELSE trial_ends_at END";
 
 // ── notices ──────────────────────────────────────────────────────────────────
 
@@ -496,9 +579,25 @@ pub async fn recompute(
     trigger: &str,
     event_id: Option<&str>,
 ) -> ApiResult<Transition> {
+    recompute_at(state, tx, org_id, trigger, event_id, None).await
+}
+
+/// [`recompute`] as of `at` (epoch seconds) instead of the database clock: the scheduler uses it to record "the last instant before suspension"
+/// while AEIV cannot be asked (`lifecycle.recompute(conn, org, now)`).
+pub async fn recompute_at(
+    state: &AppState,
+    tx: &mut Tx,
+    org_id: &str,
+    trigger: &str,
+    event_id: Option<&str>,
+    at: Option<f64>,
+) -> ApiResult<Transition> {
     let policy = policy(state);
     let row = lock_row(tx, org_id, &policy).await?;
-    let now = billing::db_now(tx).await?;
+    let now = match at {
+        Some(t) => t,
+        None => billing::db_now(tx).await?,
+    };
     let resolution = resolve(&facts_from_row(&row)?, now, &policy);
     let old: String = row
         .try_get::<Option<String>, _>("subscription_status")?
@@ -690,6 +789,9 @@ async fn mark(tx: &mut Tx, event_id: &str, status: &str, error: Option<&str>) ->
 /// `process_event`: the inbox absorbs any bug (marks `failed` with a back-off) and reports it as an outcome.
 pub async fn process_event(state: &AppState, event_id: &str) -> Outcome {
     let attempt: ApiResult<Outcome> = async {
+        if is_donation_event(state, event_id).await? {
+            return apply_donation(state, event_id).await;
+        }
         let mut tx = dbx::begin_bypass(&state.db).await?;
         let out = apply(state, &mut tx, event_id).await?;
         tx.commit().await?;
@@ -723,6 +825,126 @@ pub async fn process_event(state: &AppState, event_id: &str) -> Outcome {
             }
         }
     }
+}
+
+/// `_is_donation_event`: the stored `event_type` starts with `donation.`.
+async fn is_donation_event(state: &AppState, event_id: &str) -> ApiResult<bool> {
+    let mut tx = dbx::begin_bypass(&state.db).await?;
+    let t: Option<String> =
+        sqlx::query_scalar("SELECT event_type FROM billing_events WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_optional(tx.conn())
+            .await?;
+    tx.commit().await?;
+    Ok(t.is_some_and(|t| t.starts_with("donation.")))
+}
+
+/// billing-svc's word for what it did with a snapshot -> the inbox status. A snapshot it cannot apply for a reason that retrying will not change is
+/// parked as `conflict` for a person to read; only "billing-svc could not be reached or erred" stays retryable (it errors instead).
+pub fn donation_outcome_status(outcome: &str) -> Option<&'static str> {
+    Some(match outcome {
+        "applied" | "unchanged" => PROCESSED,
+        "stale" => STALE,
+        "orphaned" => ORPHANED,
+        "mismatch" | "invalid" => CONFLICT,
+        _ => return None,
+    })
+}
+
+/// A `donation.*` event: donations are a separate business process from subscriptions, so the event never touches the subscription state machine.
+/// The stored envelope is handed to billing-svc, which owns the donation rows and applies the snapshot by version. The event is marked done only
+/// AFTER billing-svc answers, so a billing-svc outage leaves it `received`/`failed` and the worker retries it ([`process_event`] records the failure).
+async fn apply_donation(state: &AppState, event_id: &str) -> ApiResult<Outcome> {
+    let row = {
+        let mut tx = dbx::begin_bypass(&state.db).await?;
+        let r = sqlx::query("SELECT payload::text AS payload, processing_status FROM billing_events WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_optional(tx.conn())
+            .await?;
+        tx.commit().await?;
+        r
+    };
+    let Some(row) = row else {
+        return Ok(Outcome {
+            detail: Some("missing".into()),
+            ..Outcome::of(FAILED)
+        });
+    };
+    let status: String = row.try_get("processing_status")?;
+    if let Some(done) = [PROCESSED, STALE, CONFLICT, ORPHANED]
+        .into_iter()
+        .find(|s| *s == status)
+    {
+        return Ok(Outcome {
+            detail: Some("already_done".into()),
+            ..Outcome::of(done)
+        });
+    }
+    let payload: Value = serde_json::from_str(&row.try_get::<String, _>("payload")?)
+        .map_err(|_| ApiErr::internal())?;
+    let etype = payload
+        .get("type")
+        .map(|v| {
+            if v.is_null() {
+                "None".to_owned()
+            } else {
+                bliss_authz::py_str(v)
+            }
+        })
+        .unwrap_or_default();
+    let data = payload.get("data").filter(|d| d.is_object());
+    let (true, Some(data)) = (crate::donation::EVENT_TYPES.contains(&etype.as_str()), data) else {
+        // AEIV does not emit donation.failed (a failed attempt is not final) and we implement exactly the four contract types;
+        // anything else is recorded and left alone, never guessed at.
+        let short: String = etype.chars().take(60).collect();
+        let mut tx = dbx::begin_bypass(&state.db).await?;
+        mark(
+            &mut tx,
+            event_id,
+            CONFLICT,
+            Some(&format!("unsupported donation event: {short}")),
+        )
+        .await?;
+        tx.commit().await?;
+        tracing::error!(event_id = event_id, r#type = %short, "billing_donation_event_unsupported");
+        return Ok(Outcome {
+            event_type: Some(etype),
+            detail: Some("unsupported".into()),
+            ..Outcome::of(CONFLICT)
+        });
+    };
+    let outcome = crate::billing_svc::apply_snapshot(
+        &state.settings,
+        "event",
+        data,
+        Some(event_id),
+        Some(&etype),
+    )
+    .await
+    .map_err(|e| ApiErr::new(502, e.to_string()))?;
+    // A word we do not know is a billing-svc/auth-svc version skew: retry, do not guess.
+    let Some(new_status) = donation_outcome_status(&outcome) else {
+        let short: String = outcome.chars().take(40).collect();
+        return Err(ApiErr::new(
+            500,
+            format!(
+                "unknown billing-svc outcome {}",
+                bliss_authz::py_repr(&json!(short))
+            ),
+        ));
+    };
+    let note = (new_status != PROCESSED).then(|| format!("billing-svc: {outcome}"));
+    let mut tx = dbx::begin_bypass(&state.db).await?;
+    mark(&mut tx, event_id, new_status, note.as_deref()).await?;
+    tx.commit().await?;
+    if new_status == CONFLICT || new_status == ORPHANED {
+        tracing::error!(event_id = event_id, outcome = %outcome, "billing_donation_event_unapplied");
+    }
+    Ok(Outcome {
+        event_type: Some(etype),
+        detail: Some(outcome),
+        ..Outcome::of(new_status)
+    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -809,6 +1031,37 @@ async fn apply(state: &AppState, tx: &mut Tx, event_id: &str) -> ApiResult<Outco
             ..make(FAILED, Some(&org_id))
         });
     };
+    // An organization on a LIVE complimentary grant is never overwritten by an event: the owner-authorized grant stands, a paid subscription only
+    // takes over once the grant has ended or been revoked. Asks the resolver (revoking sets the period end to the revocation time).
+    if let Some(grant) = sub.try_get::<Option<String>, _>("complimentary_grant_id")? {
+        let now = billing::db_now(tx).await?;
+        if resolve(&facts_from_row(&sub)?, now, &policy).status == Status::Active {
+            mark(
+                tx,
+                event_id,
+                CONFLICT,
+                Some(&format!("complimentary grant {grant} is live")),
+            )
+            .await?;
+            tracing::error!(org_id = %org_id, event_id = event_id, incoming = sub_id, "billing_event_blocked_by_complimentary");
+            notify_platform(
+                state,
+                tx,
+                "PLATFORM_CONFLICT",
+                event_id,
+                Some(&org_id),
+                vec![
+                    (
+                        "storedSubscription",
+                        json!(format!("complimentary:{grant}")),
+                    ),
+                    ("incomingSubscription", json!(sub_id)),
+                ],
+            )
+            .await?;
+            return Ok(make(CONFLICT, Some(&org_id)));
+        }
+    }
     let stored_sub: Option<String> = sub.try_get("aeiv_subscription_id")?;
     let last_version = get_i64(&sub, "last_event_version")?.unwrap_or(0);
     let stored_status: Option<String> = sub.try_get("aeiv_status")?;
@@ -912,8 +1165,15 @@ async fn apply(state: &AppState, tx: &mut Tx, event_id: &str) -> ApiResult<Outco
         .cloned()
         .unwrap_or(Value::Null);
     let s = |k: &str| data.get(k).and_then(Value::as_str).map(str::to_owned);
+    // A real subscription takes over from a grant that has ended: the grant is history, no longer the org's entitlement.
+    if let Some(grant) = sub.try_get::<Option<String>, _>("complimentary_grant_id")? {
+        sqlx::query("UPDATE complimentary_grants SET status = 'expired' WHERE id = $1::uuid AND status = 'active'")
+            .bind(grant)
+            .execute(tx.conn())
+            .await?;
+    }
     sqlx::query(
-        "UPDATE organization_subscriptions SET aeiv_customer_id = $1, aeiv_subscription_id = $2, plan_type = $3, aeiv_status = $4, grants_access = $5, \
+        "UPDATE organization_subscriptions SET complimentary_grant_id = NULL, aeiv_customer_id = $1, aeiv_subscription_id = $2, plan_type = $3, aeiv_status = $4, grants_access = $5, \
          member_limit = COALESCE($6, member_limit), current_period_start = $7::timestamptz, current_period_end = $8::timestamptz, next_billing_date = $9::timestamptz, \
          cancel_at_period_end = $10, last_payment_reference = COALESCE($11, last_payment_reference), last_event_id = $12, last_event_version = $13, updated_at = now() \
          WHERE org_id = $14::uuid",
@@ -1100,61 +1360,6 @@ async fn backoff(state: &AppState, event_id: &str) -> ApiResult<()> {
 
 // ── reconcile ────────────────────────────────────────────────────────────────
 
-/// `pull_events`: apply anything a missed webhook left out. Errors with the AEIV failure.
-pub async fn pull_events(state: &AppState) -> Result<usize, AeivError> {
-    let internal = |e: ApiErr| AeivError {
-        status: 500,
-        code: e.message,
-    };
-    let mut tx = dbx::begin_bypass(&state.db).await.map_err(internal)?;
-    let mut after: Option<String> =
-        sqlx::query_scalar("SELECT event_id FROM billing_events ORDER BY event_id DESC LIMIT 1")
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|e| internal(e.into()))?;
-    tx.commit().await.map_err(|e| internal(e.into()))?;
-    let mut applied = 0usize;
-    for _ in 0..MAX_PAGES {
-        let page = match get_events(state, after.as_deref(), None, 100).await {
-            Ok(p) => p,
-            Err(e) if e.status == 400 && e.code == "unknown_cursor" && after.is_some() => {
-                tracing::error!(after = ?after, "aeiv_unknown_cursor");
-                after = None;
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
-        for env in page
-            .get("events")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-        {
-            let Some(id) = env
-                .get("id")
-                .filter(|v| env.is_object() && !v.is_null())
-                .map(bliss_authz::py_str)
-            else {
-                continue;
-            };
-            let mut tx = dbx::begin_bypass(&state.db).await.map_err(internal)?;
-            let stored = store_event(&mut tx, &env, "pulled")
-                .await
-                .map_err(internal)?;
-            tx.commit().await.map_err(|e| internal(e.into()))?;
-            if stored {
-                process_event(state, &id).await;
-                applied += 1;
-            }
-            after = Some(id);
-        }
-        if !page.get("has_more").is_some_and(bliss_authz::truthy) {
-            break;
-        }
-    }
-    Ok(applied)
-}
-
 /// `pull_snapshot`: one signed pull of AEIV's snapshot for an org, applied through the webhook path.
 pub async fn pull_snapshot(state: &AppState, org_id: &str) -> Result<Option<Outcome>, AeivError> {
     let internal = |e: ApiErr| AeivError {
@@ -1194,17 +1399,80 @@ pub async fn pull_snapshot(state: &AppState, org_id: &str) -> Result<Option<Outc
 pub struct TickResult {
     pub checked: usize,
     pub transitions: Vec<Transition>,
+    /// Suspension postponed (AEIV unreachable).
     pub held_back: Vec<String>,
     pub trial_notices: usize,
+    /// Live grants this tick confirmed stay ACTIVE.
+    pub complimentary_protected: usize,
+    pub errors: usize,
+}
+
+const EXPIRED: [Status; 4] = [
+    Status::TrialExpired,
+    Status::Cancelled,
+    Status::PaymentPending,
+    Status::PastDue,
+];
+
+fn lapsed(s: Status) -> bool {
+    EXPIRED.contains(&s)
+        || matches!(
+            s,
+            Status::Suspended | Status::DeletionPending | Status::Deleted
+        )
+}
+
+impl TickResult {
+    /// What the tick did, for the run ledger / logs. Derived from the transitions themselves, so it cannot drift from what was written.
+    /// Key order is the legacy dict's.
+    pub fn counts(&self) -> serde_json::Map<String, Value> {
+        let (mut expirations, mut suspensions, mut deletions, mut reactivations) = (0, 0, 0, 0);
+        for t in &self.transitions {
+            let (Some(new), Some(old)) = (Status::parse(&t.new), Status::parse(&t.old)) else {
+                continue;
+            };
+            if EXPIRED.contains(&new) {
+                expirations += 1;
+            } else if new == Status::Suspended {
+                suspensions += 1;
+            } else if new == Status::DeletionPending {
+                deletions += 1; // only SCHEDULES (organization_deletion_jobs); never deletes
+            } else if lapsed(old)
+                && matches!(
+                    new,
+                    Status::Active | Status::TrialActive | Status::RenewalDue
+                )
+            {
+                reactivations += 1;
+            }
+        }
+        let mut m = serde_json::Map::new();
+        for (k, v) in [
+            ("inspected", self.checked),
+            ("updated", self.transitions.len()),
+            ("expirations", expirations),
+            ("suspensions", suspensions),
+            ("deletions_scheduled", deletions),
+            ("reactivations", reactivations),
+            ("held_back", self.held_back.len()),
+            ("trial_notices", self.trial_notices),
+            ("complimentary_protected", self.complimentary_protected),
+            ("errors", self.errors),
+        ] {
+            m.insert(k.to_owned(), json!(v));
+        }
+        m
+    }
 }
 
 async fn recompute_own_tx(
     state: &AppState,
     org_id: &str,
     result: &mut TickResult,
+    at: Option<f64>,
 ) -> ApiResult<()> {
     let mut tx = dbx::begin_bypass(&state.db).await?;
-    let t = recompute(state, &mut tx, org_id, "schedule", None).await?;
+    let t = recompute_at(state, &mut tx, org_id, "schedule", None, at).await?;
     tx.commit().await?;
     if t.changed() {
         result.transitions.push(t);
@@ -1214,7 +1482,7 @@ async fn recompute_own_tx(
 
 async fn tick_one(state: &AppState, org_id: &str, result: &mut TickResult) -> ApiResult<()> {
     let policy = policy(state);
-    let (predicted, old) = {
+    let (predicted, old, grant, suspend_at, now) = {
         let mut tx = dbx::begin_bypass(&state.db).await?;
         let row = sqlx::query(billing::SELECT_SUBSCRIPTION)
             .bind(org_id)
@@ -1222,18 +1490,26 @@ async fn tick_one(state: &AppState, org_id: &str, result: &mut TickResult) -> Ap
             .await?;
         let Some(row) = row else { return Ok(()) };
         let now = billing::db_now(&mut tx).await?;
-        let predicted = resolve(&facts_from_row(&row)?, now, &policy).status;
+        let resolution = resolve(&facts_from_row(&row)?, now, &policy);
         let old: String = row
             .try_get::<Option<String>, _>("subscription_status")?
             .unwrap_or_default();
+        let grant: Option<String> = row.try_get("complimentary_grant_id")?;
         tx.commit().await?;
-        (predicted, old)
+        (resolution.status, old, grant, resolution.suspend_at, now)
     };
+    if grant.is_some() && predicted == Status::Active {
+        result.complimentary_protected += 1; // the grant, not the lapsed trial, decides (see `billing::resolve`)
+    }
     if predicted.as_str() == old {
-        return recompute_own_tx(state, org_id, result).await;
+        return recompute_own_tx(state, org_id, result, None).await; // dates may still need refreshing
     }
     let old_blocked = matches!(old.as_str(), "SUSPENDED" | "DELETION_PENDING" | "DELETED");
-    if predicted == Status::Suspended && !old_blocked {
+    // A complimentary grant was never billed by AEIV, so there is no renewal that "may have slipped past us" to ask about; the grant's own end date
+    // is final. Nor is there one to ask about while BlissWork holds no AEIV credentials: no hand-over can have been minted, so AEIV cannot know the
+    // organization. (Once credentials are configured, an unreachable AEIV holds suspension back again, as before.)
+    let ask_aeiv = grant.is_none() && is_configured(state);
+    if predicted == Status::Suspended && !old_blocked && ask_aeiv {
         // Did a renewal slip past us? If AEIV cannot be asked, do NOT suspend this tick.
         if let Err(e) = pull_snapshot(state, org_id).await {
             tracing::error!(
@@ -1242,10 +1518,47 @@ async fn tick_one(state: &AppState, org_id: &str, result: &mut TickResult) -> Ap
                 "billing_suspend_held_back"
             );
             result.held_back.push(org_id.to_owned());
+            // Hold back the SUSPENSION, not the truth: an ended trial/period must not stay stored as ACTIVE meanwhile. Record the state as of the
+            // last instant before suspension (the recovery state, access intact); the next tick that can ask AEIV does the rest.
+            if let Some(before) = suspend_at {
+                return recompute_own_tx(
+                    state,
+                    org_id,
+                    result,
+                    Some(held_back_instant(now, before)),
+                )
+                .await;
+            }
             return Ok(());
         }
     }
-    recompute_own_tx(state, org_id, result).await
+    recompute_own_tx(state, org_id, result, None).await
+}
+
+/// `min(now, suspend_at - 1 s)`: the last instant before suspension.
+pub fn held_back_instant(now: f64, suspend_at: f64) -> f64 {
+    now.min(suspend_at - 1.0)
+}
+
+/// `scheduler._with_retry`: bounded retry (3 attempts, 0.5 s then 1 s) for TRANSIENT database trouble. Each attempt is a whole transaction, so a
+/// failed one has left nothing behind. DIFFERENCE: the Rust error type cannot tell a dropped connection from other internal failures, so any
+/// internal (500) failure is retried.
+async fn tick_one_with_retry(
+    state: &AppState,
+    org_id: &str,
+    result: &mut TickResult,
+) -> ApiResult<()> {
+    const ATTEMPTS: u32 = 3;
+    let mut attempt = 0;
+    loop {
+        match tick_one(state, org_id, result).await {
+            Err(e) if e.status == 500 && attempt + 1 < ATTEMPTS => {
+                tokio::time::sleep(std::time::Duration::from_millis(500 * (1u64 << attempt))).await;
+                attempt += 1;
+            }
+            other => return other,
+        }
+    }
 }
 
 /// `trial_notices`: `TRIAL_STARTED` once per trial, `TRIAL_FINAL_DAY` in the last 24 h.
@@ -1318,7 +1631,8 @@ pub async fn tick(state: &AppState, limit: i64) -> ApiResult<TickResult> {
     let policy = policy(state);
     let mut tx = dbx::begin_bypass(&state.db).await?;
     let org_ids: Vec<String> = sqlx::query_scalar("SELECT s.org_id::text FROM organization_subscriptions s JOIN orgs o ON o.id = s.org_id AND o.deleted_at IS NULL WHERE s.subscription_status <> 'DELETED' \
-         AND COALESCE(CASE WHEN s.aeiv_subscription_id IS NOT NULL THEN s.current_period_end END, s.trial_ends_at) <= now() + make_interval(days => $1::int, hours => 1) \
+         AND (s.complimentary_grant_id IS NOT NULL \
+              OR COALESCE(CASE WHEN s.aeiv_subscription_id IS NOT NULL THEN s.current_period_end END, s.trial_ends_at) <= now() + make_interval(days => $1::int, hours => 1)) \
          ORDER BY s.org_id LIMIT $2")
     .bind(policy.renewal_reminder_days as i32)
     .bind(limit)
@@ -1328,66 +1642,13 @@ pub async fn tick(state: &AppState, limit: i64) -> ApiResult<TickResult> {
     let mut result = TickResult::default();
     for org in &org_ids {
         result.checked += 1;
-        if let Err(e) = tick_one(state, org, &mut result).await {
+        if let Err(e) = tick_one_with_retry(state, org, &mut result).await {
+            result.errors += 1; // its own transaction rolled back; the next run picks it up again
             tracing::error!(org_id = %org, error = %e, "billing_tick_org_failed");
         }
     }
     result.trial_notices = trial_notices(state).await.unwrap_or(0);
     Ok(result)
-}
-
-// ── billing_sync job ─────────────────────────────────────────────────────────
-
-/// `jobs/billing_sync.run`: returns the process exit code (1 when any step failed).
-pub async fn billing_sync(state: &AppState) -> i32 {
-    let mut failures = 0;
-    let retried = process_pending(state, 200).await.unwrap_or(0);
-    let pulled = match pull_events(state).await {
-        Ok(n) => n,
-        Err(e) => {
-            tracing::error!(status = e.status, code = %e.code, "billing_sync_pull_failed");
-            failures += 1;
-            0
-        }
-    };
-    let orgs: Vec<String> = async {
-        let mut tx = dbx::begin_bypass(&state.db).await?;
-        let ids = sqlx::query_scalar("SELECT org_id::text FROM organization_subscriptions WHERE subscription_status = ANY($1) LIMIT 500")
-            .bind(["PAYMENT_PENDING", "PAST_DUE", "RENEWAL_DUE", "TRIAL_EXPIRED"].map(str::to_owned).to_vec())
-            .fetch_all(tx.conn())
-            .await?;
-        tx.commit().await?;
-        Ok::<_, ApiErr>(ids)
-    }
-    .await
-    .unwrap_or_default();
-    let mut snapped = 0;
-    for org in &orgs {
-        match pull_snapshot(state, org).await {
-            Ok(Some(_)) => snapped += 1,
-            Ok(None) => {}
-            Err(e) => {
-                tracing::error!(org_id = %org, status = e.status, "billing_sync_snapshot_failed");
-                failures += 1;
-            }
-        }
-    }
-    let tick_result = tick(state, 1000).await.unwrap_or_default();
-    if let Err(e) = state.publisher.sync_org_suspensions().await {
-        tracing::error!(error = %e, "billing_sync_flag_publish_failed");
-        failures += 1;
-    }
-    tracing::info!(
-        retried,
-        pulled,
-        snapshots = snapped,
-        failures,
-        checked = tick_result.checked,
-        transitions = tick_result.transitions.len(),
-        held_back = tick_result.held_back.len(),
-        "billing_sync_done"
-    );
-    i32::from(failures > 0)
 }
 
 #[cfg(test)]
@@ -1487,5 +1748,292 @@ mod tests {
                 "/billing/api/integrations/blisswork".into()
             )
         );
+    }
+
+    // ── complimentary / donation / feed additions ──────────────────────────────
+
+    fn settings_with(base: &str, secrets: &str) -> crate::config::Settings {
+        crate::config::Settings::from_env(&bliss_config::Env::from_pairs([
+            ("TB_ENV", "development"),
+            ("AEIV_API_BASE", base),
+            ("AEIV_API_SECRETS", secrets),
+        ]))
+        .expect("settings")
+    }
+
+    /// A local AEIV that VERIFIES the pull signature over the exact method, path+query and sha256(body), as the legacy simulator does.
+    async fn fake_aeiv() -> String {
+        use axum::Router;
+        use axum::extract::{OriginalUri, Path};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::routing::get;
+        fn signed(h: &HeaderMap, uri: &axum::http::Uri) -> bool {
+            let sig = h
+                .get("x-blisswork-signature")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let kid = h
+                .get("x-blisswork-key-id")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let t: i64 = sig
+                .split(',')
+                .find_map(|p| p.strip_prefix("t="))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let pq = uri.path_and_query().map_or("", |p| p.as_str());
+            kid == "k1" && sig == sign_pull_request(SECRET, t, "GET", pq, b"")
+        }
+        let app = Router::new()
+            .route(
+                "/api/events",
+                get(|h: HeaderMap, OriginalUri(uri): OriginalUri| async move {
+                    if !signed(&h, &uri) {
+                        return (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "unauthorized"})));
+                    }
+                    let q = uri.query().unwrap_or("");
+                    if q.contains("after=evt_bad") {
+                        return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_cursor"})));
+                    }
+                    if q.contains("after=evt_empty") {
+                        return (StatusCode::OK, axum::Json(json!({"events": "nope"})));
+                    }
+                    (StatusCode::OK, axum::Json(json!({"events": [{"id": "evt_01J8Z3TESTVEC7R0000000000Q"}], "next_cursor": "evt_01J8Z3TESTVEC7R0000000000Q", "has_more": false})))
+                }),
+            )
+            .route(
+                "/api/donations/{id}",
+                get(|h: HeaderMap, OriginalUri(uri): OriginalUri, Path(id): Path<String>| async move {
+                    if !signed(&h, &uri) {
+                        return (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "unauthorized"})));
+                    }
+                    match id.as_str() {
+                        "018f3b1e-7c3a-7b3e-8a11-0123456789ab" => (StatusCode::OK, axum::Json(json!({"object": "donation", "as_of": "x", "donation": {"donation_id": id, "status": "paid", "version": 1}}))),
+                        "018f3b1e-7c3a-7b3e-8a11-000000000401" => (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "forced"}))),
+                        "018f3b1e-7c3a-7b3e-8a11-000000000429" => (StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"error": "forced"}))),
+                        "018f3b1e-7c3a-7b3e-8a11-000000000503" => (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"error": "forced"}))),
+                        "018f3b1e-7c3a-7b3e-8a11-000000000502" => (StatusCode::OK, axum::Json(json!({"object": "subscription", "donation": null}))),
+                        _ => (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not_found"}))),
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://{addr}/api")
+    }
+
+    #[tokio::test]
+    async fn the_pull_request_is_signed_over_method_path_and_empty_body_and_returns_the_snapshot() {
+        let base = fake_aeiv().await;
+        let s = settings_with(&base, &format!("k1:{SECRET}"));
+        let snap = get_donation_with(&s, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
+            .await
+            .expect("ok")
+            .expect("snapshot");
+        assert_eq!(
+            (snap["status"].clone(), snap["version"].clone()),
+            (json!("paid"), json!(1))
+        );
+        // The id is canonicalised before it reaches the network (upper case and braces become the hyphenated lower-case form).
+        let again = get_donation_with(&s, "{018F3B1E-7C3A-7B3E-8A11-0123456789AB}")
+            .await
+            .expect("ok");
+        assert!(again.is_some());
+        // Unsigned / wrongly keyed: the fake answers 401, which is an error, never an empty answer.
+        let bad = settings_with(&base, &format!("k1:{}", "z".repeat(32)));
+        assert_eq!(
+            get_donation_with(&bad, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
+                .await
+                .unwrap_err()
+                .status,
+            401
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_donation_is_none_and_unavailable_apis_are_errors_never_a_payment_state() {
+        let base = fake_aeiv().await;
+        let s = settings_with(&base, &format!("k1:{SECRET}"));
+        assert_eq!(
+            get_donation_with(&s, "018f3b1e-7c3a-7b3e-8a11-0000000000ff")
+                .await
+                .expect("404 is None"),
+            None
+        );
+        for (id, status) in [("401", 401), ("429", 429), ("503", 503)] {
+            let e = get_donation_with(&s, &format!("018f3b1e-7c3a-7b3e-8a11-000000000{id}"))
+                .await
+                .unwrap_err();
+            assert_eq!(e.status, status, "{id}");
+        }
+        let e = get_donation_with(&s, "018f3b1e-7c3a-7b3e-8a11-000000000502")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.status, e.code.as_str()),
+            (502, "bad_response"),
+            "not a donation snapshot"
+        );
+        // Unreachable, unconfigured.
+        let down = settings_with("http://127.0.0.1:9/api", &format!("k1:{SECRET}"));
+        let e = get_donation_with(&down, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
+            .await
+            .unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (503, "unreachable"));
+        let none = settings_with(&base, "");
+        assert_eq!(
+            get_donation_with(&none, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
+                .await
+                .unwrap_err()
+                .code,
+            "not_configured"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_donation_id_never_reaches_the_network() {
+        let s = settings_with("http://127.0.0.1:9/api", &format!("k1:{SECRET}"));
+        let e = get_donation_with(&s, "../subscriptions/x")
+            .await
+            .unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (400, "invalid_donation_id"));
+    }
+
+    #[tokio::test]
+    async fn the_events_page_must_be_an_object_with_an_events_list() {
+        let base = fake_aeiv().await;
+        let s = settings_with(&base, &format!("k1:{SECRET}"));
+        let page = get_events_with(&s, None, None, 100).await.expect("page");
+        assert_eq!(page["events"].as_array().map(Vec::len), Some(1));
+        let e = get_events_with(&s, Some("evt_empty"), None, 100)
+            .await
+            .unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (502, "bad_response"));
+        let e = get_events_with(&s, Some("evt_bad"), None, 100)
+            .await
+            .unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (400, "invalid_cursor"));
+    }
+
+    #[test]
+    fn a_donation_snapshot_answer_must_say_it_is_one() {
+        let ok = json!({"object": "donation", "donation": {"status": "paid"}});
+        assert_eq!(donation_snapshot(&ok).unwrap()["status"], "paid");
+        for bad in [
+            json!({"object": "subscription", "donation": {"status": "paid"}}),
+            json!({"object": "donation", "donation": null}),
+            json!({"object": "donation", "donation": "x"}),
+            json!({"donation": {"status": "paid"}}),
+        ] {
+            assert_eq!(donation_snapshot(&bad).unwrap_err().status, 502);
+        }
+    }
+
+    #[test]
+    fn billing_svcs_answer_decides_the_inbox_status() {
+        for (outcome, expected) in [
+            ("applied", Some(PROCESSED)),
+            ("unchanged", Some(PROCESSED)),
+            ("stale", Some(STALE)),
+            ("orphaned", Some(ORPHANED)),
+            ("mismatch", Some(CONFLICT)),
+            ("invalid", Some(CONFLICT)),
+            ("something-new", None), // retried, not guessed
+            ("", None),
+        ] {
+            assert_eq!(donation_outcome_status(outcome), expected, "{outcome}");
+        }
+    }
+
+    fn tr(old: &str, new: &str) -> Transition {
+        Transition {
+            org_id: "o".into(),
+            old: old.into(),
+            new: new.into(),
+        }
+    }
+
+    #[test]
+    fn tick_counts_are_derived_from_the_transitions() {
+        let r = TickResult {
+            checked: 7,
+            transitions: vec![
+                tr("TRIAL_ACTIVE", "TRIAL_EXPIRED"),
+                tr("TRIAL_EXPIRED", "SUSPENDED"),
+                tr("ACTIVE", "CANCELLED"),
+                tr("SUSPENDED", "DELETION_PENDING"),
+                tr("SUSPENDED", "ACTIVE"),
+                tr("TRIAL_EXPIRED", "TRIAL_ACTIVE"),
+                tr("ACTIVE", "RENEWAL_DUE"), // not lapsed before: neither expiry nor reactivation
+            ],
+            held_back: vec!["x".into()],
+            trial_notices: 2,
+            complimentary_protected: 1,
+            errors: 3,
+        };
+        let c = r.counts();
+        assert_eq!(
+            c.keys().cloned().collect::<Vec<_>>(),
+            [
+                "inspected",
+                "updated",
+                "expirations",
+                "suspensions",
+                "deletions_scheduled",
+                "reactivations",
+                "held_back",
+                "trial_notices",
+                "complimentary_protected",
+                "errors"
+            ]
+        );
+        let get = |k: &str| c[k].as_i64().unwrap();
+        assert_eq!(
+            (
+                get("inspected"),
+                get("updated"),
+                get("expirations"),
+                get("suspensions")
+            ),
+            (7, 7, 2, 1)
+        );
+        assert_eq!(
+            (
+                get("deletions_scheduled"),
+                get("reactivations"),
+                get("held_back"),
+                get("trial_notices")
+            ),
+            (1, 2, 1, 2)
+        );
+        assert_eq!((get("complimentary_protected"), get("errors")), (1, 3));
+    }
+
+    #[test]
+    fn the_held_back_state_is_recorded_one_second_before_suspension() {
+        // Suspension due at 2026-12-01T09:00:00Z, now is later: record the last instant before it.
+        let suspend_at = 1_796_115_600.0;
+        assert_eq!(
+            held_back_instant(suspend_at + 7_200.0, suspend_at),
+            suspend_at - 1.0
+        );
+        // Not yet due: now wins.
+        assert_eq!(
+            held_back_instant(suspend_at - 100.0, suspend_at),
+            suspend_at - 100.0
+        );
+    }
+
+    #[test]
+    fn aeiv_is_configured_only_with_a_valid_non_empty_key_set() {
+        let ok = |secrets: &str| parse_secrets(secrets).is_ok_and(|k| !k.is_empty());
+        assert!(ok(&format!("k1:{SECRET}")));
+        assert!(!ok(""));
+        assert!(!ok("k1:short"));
     }
 }

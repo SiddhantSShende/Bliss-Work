@@ -25,7 +25,7 @@ use crate::state::AppState;
 use crate::store::org_scope;
 use crate::validate::parse_body;
 
-fn require_internal(headers: &HeaderMap, state: &AppState) -> Res<()> {
+pub(crate) fn require_internal(headers: &HeaderMap, state: &AppState) -> Res<()> {
     let provided = headers
         .get("x-internal-token")
         .and_then(|v| v.to_str().ok());

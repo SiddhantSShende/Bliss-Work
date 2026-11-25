@@ -23,6 +23,9 @@
 //!   (`c.stop()`) so the restart redelivered; seek-back is the equivalent the shared Rust pattern uses;
 //! * mobile pushes are queued during the batch and handed to the dispatcher only AFTER the commit.
 //!
+//! Subscription: only the topics the broker has ([`crate::topics`]); a dropped topic appearing makes the loop
+//! drop its client and re-subscribe (legacy `watchMissingTopics`).
+//!
 //! STATUS: written without a compiler; never compiled or executed.
 
 use std::collections::BTreeMap;
@@ -34,7 +37,7 @@ use bliss_kafka::producer::{Message as KafkaMessage, Producer};
 use bliss_kafka::security::SecurityConfig;
 use bliss_kafka::stuck::StuckTracker;
 use bliss_observability::time::UtcTime;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -44,6 +47,7 @@ use crate::orgadmins::OrgAdmins;
 use crate::push::{PushHandle, PushNotification};
 use crate::repo::{RepoError, Repository, is_permanent};
 use crate::text;
+use crate::topics::{self, TopicLister};
 
 pub const MAX_BATCH_SIZE: usize = 200;
 pub const BATCH_LINGER: Duration = Duration::from_millis(25);
@@ -1016,12 +1020,22 @@ impl KafkaLoop {
                 self.security.clone(),
             )
             .client_id("notification-svc");
+            let lister = topics::broker_lister(self.brokers.clone(), self.security.clone());
+            let timing = topics::Timing::default();
             let mut attempt = 0u32;
             while !*shutdown.borrow() {
+                // Only topics the broker has (topics.rs): one absent topic must not silence the others.
+                let (subscribed, missing) =
+                    topics::resolve_subscription(&lister, &CONSUMED_TOPICS, &timing, &mut shutdown)
+                        .await;
+                if *shutdown.borrow() {
+                    break;
+                }
+                let subscribed_refs: Vec<&str> = subscribed.iter().map(String::as_str).collect();
                 let consumer = match KafkaConsumer::with_offset_reset(
                     &self.brokers,
                     GROUP_ID,
-                    &CONSUMED_TOPICS,
+                    &subscribed_refs,
                     self.security.clone(),
                     "latest",
                 ) {
@@ -1037,11 +1051,27 @@ impl KafkaLoop {
                     }
                 };
                 attempt = 0;
-                tracing::info!(topics = ?CONSUMED_TOPICS, group = GROUP_ID, "consumer_connected");
-                if let Err(error) = self
-                    .consume(&consumer, &dlq, &mut stuck, &mut shutdown)
-                    .await
-                {
+                tracing::info!(topics = ?subscribed, group = GROUP_ID, "consumer_connected");
+                // Legacy `Run`: the watcher exists only when something was dropped from the subscription. It
+                // wakes `consume` (legacy: `c.stop()`), which returns so this loop re-resolves and reconnects.
+                let resubscribe = Arc::new(Notify::new());
+                let watcher = if missing.is_empty() {
+                    None
+                } else {
+                    let wake = resubscribe.clone();
+                    let lister: TopicLister = lister.clone();
+                    Some(tokio::spawn(async move {
+                        topics::watch_missing_topics(lister, missing, timing).await;
+                        wake.notify_one();
+                    }))
+                };
+                let result = self
+                    .consume(&consumer, &dlq, &mut stuck, &mut shutdown, &resubscribe)
+                    .await;
+                if let Some(watcher) = watcher {
+                    watcher.abort();
+                }
+                if let Err(error) = result {
                     tracing::warn!(error = %error, "consume_loop_error_reconnecting");
                     if wait_for(&mut shutdown, FETCH_RETRY).await {
                         break;
@@ -1067,12 +1097,15 @@ impl KafkaLoop {
         dlq: &Producer,
         stuck: &mut StuckTracker,
         shutdown: &mut watch::Receiver<bool>,
+        resubscribe: &Notify,
     ) -> Result<(), String> {
         while !*shutdown.borrow() {
             // The first fetch is unbounded: an idle consumer parks on the broker. Only once there IS work
-            // does the linger apply.
+            // does the linger apply. A dropped topic appearing ends it too (the previous batch is already
+            // committed here, so nothing is in flight).
             let first = tokio::select! {
                 _ = shutdown.changed() => return Ok(()),
+                () = resubscribe.notified() => return Ok(()),
                 result = consumer.recv() => result,
             };
             let first = match first {

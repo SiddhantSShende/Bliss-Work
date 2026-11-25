@@ -14,10 +14,12 @@ use crate::dto::{DonationResponse, PurchaseResponse};
 use crate::error::Fail;
 use crate::store::donations::DonationRow;
 use crate::store::purchases::PurchaseRow;
+use crate::timeutil::UtcTime;
 
 pub mod balance;
 pub mod catalog;
 pub mod donations;
+pub mod donations_internal;
 pub mod health;
 pub mod internal;
 pub mod purchases;
@@ -56,17 +58,29 @@ pub fn purchase_response(settings: &Settings, row: &PurchaseRow) -> PurchaseResp
     }
 }
 
-/// `_donation_to_response`.
-pub fn donation_response(settings: &Settings, row: &DonationRow) -> DonationResponse {
-    let ready = settings.razorpay_ready();
+/// `_donation_to_response` (`donation_queries.py`).
+pub fn donation_response(row: &DonationRow) -> DonationResponse {
+    let settled = row.status != "pending";
+    // AEIV's payment reference; rows of the earlier direct flow carry Razorpay's id in `gateway_payment_id`.
+    // Python `a or b`: an empty string falls through to the second value.
+    let reference = row
+        .payment_reference
+        .clone()
+        .filter(|r| !r.is_empty())
+        .or_else(|| row.gateway_payment_id.clone());
     DonationResponse {
         id: row.id.clone(),
-        amount_usd: row.amount_usd.clone(),
-        amount_inr_paise: row.amount_inr_paise,
         status: row.status.clone(),
-        gateway_order_id: row.gateway_order_id.clone(),
-        razorpay_key_id: ready.then(|| settings.razorpay_key_id.clone()),
-        gateway_enabled: ready,
+        amount_usd: row.amount_usd.clone(),
+        amount_minor: row.amount_minor,
+        currency: row.currency.clone(),
+        amount_refunded_minor: row.amount_refunded_minor,
+        aeiv_reference: row.aeiv_order_id.clone(),
+        transaction_reference: if settled { reference } else { None },
+        created_at: row.created_at.isoformat(),
+        completed_at: row.completed_at.map(UtcTime::isoformat),
+        updated_at: row.updated_at.isoformat(),
+        provider: row.payment_provider.clone(),
     }
 }
 
@@ -99,4 +113,78 @@ pub fn method_not_allowed(
 /// Router fallback: `404 {"detail": "Not Found"}`.
 pub async fn not_found() -> Response {
     detail_response(StatusCode::NOT_FOUND, "Not Found", None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(status: &str) -> DonationRow {
+        DonationRow {
+            id: "0190d7a2-0000-7000-8000-000000000001".into(),
+            user_id: "u".into(),
+            org_id: "o".into(),
+            amount_usd: "25.50".into(),
+            amount_minor: 2550,
+            currency: "USD".into(),
+            amount_refunded_minor: 0,
+            status: status.into(),
+            payment_provider: "aeiv".into(),
+            aeiv_order_id: Some("ord_1".into()),
+            payment_reference: Some("pay_1".into()),
+            gateway_order_id: None,
+            gateway_payment_id: None,
+            amount_inr_paise: None,
+            created_at: UtcTime::from_ymd(2026, 11, 25),
+            completed_at: None,
+            updated_at: UtcTime::from_ymd(2026, 11, 25).add_micros(1),
+        }
+    }
+
+    #[test]
+    fn donation_json_has_the_legacy_fields_in_the_legacy_order_and_nothing_gateway_related() {
+        let body = serde_json::to_string(&donation_response(&row("pending"))).unwrap();
+        assert_eq!(
+            body,
+            r#"{"id":"0190d7a2-0000-7000-8000-000000000001","status":"pending","amountUsd":"25.50","amountMinor":2550,"currency":"USD","amountRefundedMinor":0,"aeivReference":"ord_1","transactionReference":null,"createdAt":"2026-11-25T00:00:00+00:00","completedAt":null,"updatedAt":"2026-11-25T00:00:00.000001+00:00","provider":"aeiv"}"#
+        );
+        for gone in [
+            "gatewayOrderId",
+            "razorpayKeyId",
+            "gatewayEnabled",
+            "amountInrPaise",
+        ] {
+            assert!(!body.contains(gone), "{gone}");
+        }
+    }
+
+    #[test]
+    fn the_transaction_reference_is_shown_only_once_settled() {
+        assert_eq!(
+            donation_response(&row("pending")).transaction_reference,
+            None
+        );
+        let mut done = row("completed");
+        done.completed_at = Some(UtcTime::from_ymd(2026, 11, 26));
+        let response = donation_response(&done);
+        assert_eq!(response.transaction_reference.as_deref(), Some("pay_1"));
+        assert_eq!(
+            response.completed_at.as_deref(),
+            Some("2026-11-26T00:00:00+00:00")
+        );
+        // rows of the earlier direct flow carry Razorpay's payment id; an empty AEIV reference falls through
+        let mut legacy = row("completed");
+        legacy.payment_provider = "razorpay".into();
+        legacy.payment_reference = Some(String::new());
+        legacy.gateway_payment_id = Some("pay_rzp".into());
+        let response = donation_response(&legacy);
+        assert_eq!(response.transaction_reference.as_deref(), Some("pay_rzp"));
+        assert_eq!(response.provider, "razorpay");
+        // a refunded / disputed donation is settled too
+        assert!(
+            donation_response(&row("refunded"))
+                .transaction_reference
+                .is_some()
+        );
+    }
 }

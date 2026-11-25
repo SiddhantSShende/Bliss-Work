@@ -2,7 +2,7 @@
 
 STATUS: written without a compiler; never compiled or executed. Nothing here claims the code builds, passes a test, or matches
 legacy behaviour; "intended to match" means the port was written against the cited legacy file. Legacy reference:
-`services/auth-svc` (`app/`, migrations 0001-0033). Rust: `rust-services/auth-svc/` (library `auth_svc` + binary). This is the
+`services/auth-svc` (`app/`, migrations 0001-0038; 0034-0038 are applied by the shared migration runner from `services/auth-svc/migrations`, nothing is ported as SQL). Rust: `rust-services/auth-svc/` (library `auth_svc` + binary). This is the
 first pass; it covers the token/session security contract and the session routes, and records precisely what remains.
 
 ## Audit of the pre-existing fragment
@@ -51,7 +51,9 @@ Legend: DONE = written (uncompiled), TODO = not written, BLOCKED = needs a decis
 | `GET /auth/captcha` | - | **IMPLEMENTED 2026-11-25** (`routes/captcha.rs`, `captcha_image.rs`, `captcha::generate_challenge`; `ab_glyph` + bundled DejaVu Sans Bold). Compiled + 21 unit tests; samples reviewed by eye. NOT validated: Redis-backed store, human/OCR legibility, differential vs the Python renderer |
 | `/auth/super-admin/login`, `/me` | `routes/super_admin.rs` | DONE |
 | `/auth/support` | `routes/super_admin.rs` | DONE |
-| `/auth/billing/{status,handover,refresh}`, `POST /v1/integrations/aeiv/billing/webhook` | `routes/billing.rs`, `aeiv.rs`, `billing.rs` | DONE (signing, pull client, inbox, lifecycle, notices, reconcile, scheduler, `billing_sync`) |
+| `/auth/billing/{status,handover,refresh}`, `POST /v1/integrations/aeiv/billing/webhook` | `routes/billing.rs`, `aeiv.rs`, `billing.rs` | DONE (signing, pull client, inbox, lifecycle, notices, scheduler). 2026-11-25 delta: `status` adds `subscriptionType` (+ `paymentStatus`/`paymentAmountMinor`/`autoRenew` for a complimentary org, admins only); `handover` 503 is now `BILLING_NOT_CONFIGURED`, and 409 `COMPLIMENTARY_ACTIVE` while a grant is live; the webhook counts `aeiv_webhook_rejected_total{reason}` |
+| `GET /auth/billing/donations/availability`, `POST /auth/billing/donations/handover` (AEIV-hosted donations) | `routes/billing.rs`, `donation.rs`, `billing_svc.rs` | DONE 2026-11-25 (any live member; amount/org/donor read from billing-svc's record; 10 tokens/user/minute; `donation.*` events are stored then forwarded to billing-svc, never touch the subscription state machine) |
+| `GET /internal/v1/orgs/{org}/entitlement` (messaging-svc's mail worker) | `routes/internal.rs` | DONE 2026-11-25 (`plan`, `suspended`, `subscriptionType`, `access`) |
 | `/internal/users/{id}`, `/audit/verify/{org}`, `/keys/rotate/{org}`, `/users/reproject/{org}`, `/v1/orgs/{org}/admins`, `/outbox-events/{id}`, `/audit/file-events`, `/audit/org-setting-events` | `routes/internal.rs` | DONE |
 | `POST /internal/v1/admin/exemptions/check` (billing-svc's contract) | `exemptions.rs` | DONE |
 | `/admin/v1/me`, `/audit`, `/audit/verify`, `/exemptions` (list, create, check, revoke, per-exemption audit) | `routes/admin.rs` | DONE (platform admin audit chain included) |
@@ -72,7 +74,10 @@ Legend: DONE = written (uncompiled), TODO = not written, BLOCKED = needs a decis
 | `jobs/prune_refresh_tokens`, `prune_event_tables`, `redact_expired_secrets`, `expire_pending_secrets_once`, `org_delete_notices.warn_expiring` | `jobs.rs`, `routes/org.rs`, CLI subcommands in `main.rs` | DONE |
 | Routing directory/placement/policy/decision/redirect/events | `routing.rs` | DONE |
 | Routing CONSUMER (`routing/consumer.py`), capacity REPORTER (`reporter.py`) with boot backfill, ops alerts (`notify.py`) | `routing_workers.rs` | DONE (consumer only with a configured peer; group `auth-routing-<SITE_ID>`) |
-| `jobs/purge_orgs`, `audit_archive` (+ loop), `jobs/audit_reconcile`, `jobs/billing_sync`, billing scheduler tick | `jobs.rs`, `archive.rs`, `aeiv.rs` | DONE (CLI: `purge-orgs`, `audit-reconcile`, `billing-sync`, ...) |
+| `jobs/purge_orgs`, `audit_archive` (+ loop), `jobs/audit_reconcile`, billing scheduler tick | `jobs.rs`, `archive.rs`, `aeiv.rs` | DONE (CLI: `purge-orgs`, `audit-reconcile`, ...) |
+| `jobs/billing_sync` (advisory lock, run ledger `billing_sync_runs`, `--check`, Pushgateway metrics) + `billing/reconcile.py` (feed checkpoints 0037, persistent replay 0038, donation reconciliation) | `billing_sync.rs`, `feed.rs` | DONE 2026-11-25 (source of truth for the logic; only the pure parts are tested) |
+| `billing/complimentary.py` + `jobs/grant_complimentary.py` (owner-only; NO HTTP route by design) | `complimentary.rs`, `billing.rs` (`Facts::complimentary`), CLI `grant-complimentary grant\|revoke\|show` | DONE 2026-11-25 |
+| `routes/rbac_policy.py` (no Owner-only admin governance), `invites*`, `members_service` | `rbac.rs`, `members.rs`, `routes/invites*.rs` | DONE 2026-11-25: `assert_admin_governance` / `ADMIN_MANAGEMENT_REQUIRES_OWNER` removed; any live admin may invite any role; an `org_admin` invite is honoured at acceptance only while its issuer is still an active admin; admin-to-admin status audits carry `meta.targetRole = "org_admin"` |
 | Tracing (`tracing.py`) | - | not ported workspace-wide (D-I8) |
 
 ## Rate limits (D-06 open)
@@ -119,7 +124,7 @@ on 2xx is absent (D-I2 pattern). The client IP is the rightmost-minus-`TRUSTED_P
 
 ## Operational CLI (`auth-svc <command> [--dry-run]`)
 
-`prune-refresh-tokens`, `prune-event-tables`, `redact-expired-secrets`, `expire-pending-secrets-once` (one-time), `warn-expiring-org-deletions`, `purge-orgs`, `billing-sync` (exit 1 when a step failed), `audit-reconcile [--org <uuid>] [--anchor]` (exit 0/1/2), plus `healthcheck`. The server additionally runs the outbox poller (Murmur2 partitioner, as aiokafka), the authz reconcile loop, the audit-archive exporter, the capacity reporter and (with a configured peer) the routing consumer.
+`prune-refresh-tokens`, `prune-event-tables`, `redact-expired-secrets`, `expire-pending-secrets-once` (one-time), `warn-expiring-org-deletions`, `purge-orgs`, `billing-sync [--check [--max-age-minutes N]]` (exit 1 when a step failed or, with `--check`, when no completed run is recent; 0 and a log line when another run holds the advisory lock; 2 on bad arguments), `grant-complimentary grant --org-id ID --expect-org-name NAME --seats N [--plan monthly|annual] [--years N] --reason TEXT [--authority TEXT] [--dry-run] | revoke --org-id ID --reason TEXT [--authority TEXT] [--dry-run] | show --org-id ID` (JSON on stdout, `refused: ...` + exit 2 on a refused request), `audit-reconcile [--org <uuid>] [--anchor]` (exit 0/1/2), plus `healthcheck`. The server additionally runs the outbox poller (Murmur2 partitioner, as aiokafka), the authz reconcile loop, the audit-archive exporter, the capacity reporter and (with a configured peer) the routing consumer.
 
 ## Remaining work, in priority order
 
@@ -127,3 +132,13 @@ on 2xx is absent (D-I2 pattern). The client IP is the rightmost-minus-`TRUSTED_P
 2. `/admin/v1/*` read models are written but need a first compile and a parity pass against the legacy JSON (shapes were transcribed from `app/admin/*.py`, never diffed); their SQL (telemetrydb `activity_daily`/`activity_events`/`user_sessions`, billingdb `credit_ledger`/purchases/trials, authdb `admin_alerts`/`admin_alert_settings`/`admin_integrations`/`admin_settings`) must be validated on a dev host against real schemas, including the `::bigint`/`::float8` casts and `to_regclass` required-table checks.
 3. `GET /auth/captcha`: DONE 2026-11-25 (validation pending).
 4. Hardening noted in the code: tracing/OTel (workspace-wide), `notify_deleted` is written but not yet called by the purge flow (legacy does not call it from `purge_orgs` either; kept for the billing-deleted flow).
+
+## 2026-11-25 delta port (complimentary subscriptions, billing sync, AEIV feed, donations, RBAC)
+
+Ported against `/tmp/.../scratchpad/delta/auth-svc.diff` (snapshot the port was written from -> current legacy). New config (names and defaults as legacy): `DONATIONS_ENABLED` (true), `DONATION_RECONCILE_MIN_AGE_MINUTES` (5, >=1), `DONATION_RECONCILE_MAX_AGE_DAYS` (30, >=1), `DONATION_RECONCILE_BATCH` (200, 1..500), `AEIV_FEED_LOOKBACK_MINUTES` (120, 5..10080); out-of-range values fail startup by NAME (pydantic's message text is not reproduced). `BILLING_INTERNAL_BASE`/`BILLING_INTERNAL_TOKEN` already existed.
+
+Tested in Rust (no database): the resolver for every grant state (live, not started, expired, revoked, grant without period end, no grant) with exact timestamps, UTC civil arithmetic and `add_years` (29 February), grant term validation, CLI argument parsing and output shapes, donation claims, the donation request/ownership/payable rules, feed page validation (`usable`) and ledger stats, tick counts, metric lines, the billing-svc client and the AEIV pull client against in-process fake servers (signature verified over method, path+query and sha256(body)), the entitlement endpoint body, the RBAC matrix, config bounds.
+
+NOT verifiable without a real PostgreSQL / Kafka / AEIV (the legacy integration suite `test_complimentary`, `test_billing_sync_job`, `test_donation_flow`, `test_aeiv_feed_*` is the oracle and has NOT been run against this code): every SQL statement of `complimentary.rs`, `feed.rs`, `billing_sync.rs`, the grant/takeover/conflict branches of `aeiv::apply`, the advisory-lock behaviour, RLS interaction of the new tables, and the Pushgateway push.
+
+Known differences from legacy: (1) the tick retries any internal (500) failure per org three times (legacy: only dropped-connection errors); (2) a database failure while storing a pulled snapshot is reported to the scheduler as an AEIV failure (500) and holds the suspension back, where legacy would raise; (3) `billing_sync_done` logs the stats as one JSON field; (4) CLI JSON is `serde_json` pretty output (non-ASCII not `\u`-escaped); (5) `str.casefold()` is approximated by lower-casing with `ss` for `ß`; (6) the donation-pass `failed` branch of the job (an unexpected exception inside reconciliation) does not exist because the Rust function cannot raise; (7) the recorded failure text of an inbox event that billing-svc could not be reached for is `ApiErr: billing_svc_<status>_<code>`, legacy `BillingSvcError: ...`; (8) `--check` reads only the database and does not need signing keys or Redis (legacy skips `init_cryptor` for it too).

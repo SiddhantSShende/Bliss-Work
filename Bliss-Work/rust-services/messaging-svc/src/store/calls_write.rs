@@ -1010,6 +1010,7 @@ impl Store {
             media: call.media.clone(),
             status: call.status.clone(),
             scheduled_at: call.scheduled_at.clone().unwrap_or_default(),
+            ends_at: call.ends_at.clone().unwrap_or_default(),
             change: notice.change.clone(),
             actor_id: notice.actor_id.clone(),
             actor_name: String::new(),

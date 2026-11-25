@@ -9,8 +9,10 @@
 //!
 //! Unknown path -> `404 page not found` and wrong method -> empty `405`, both PLAIN as Go's chi answers them (not JSON).
 //!
-//! NOT mounted (REMAINING): the signed `/recordings` and `/livekit/webhook` groups and every call/meeting/series route
-//! (the whole calls domain, see the migration doc). The signed `/media/{id}` and `/media/{id}/preview` group IS mounted. The Idempotency middleware wraps `/messages/{id}/dismiss|hide`, `DELETE /messages/{id}` and the channel twins `/channel-messages/{id}/hide` and `DELETE /channel-messages/{id}`
+//! NOT mounted (REMAINING): the signed `/recordings` group and the recording routes (refused at boot, see the migration doc). External mail
+//! (`/mail/unified`, `/mail/ext/*`, `/ext-mail/oauth/callback/*`) is never mounted: the feature is off in Go unless `EXTMAIL_ENABLED`, and the
+//! Rust service refuses to start with it on, so those paths answer exactly what the Go service answers while it is off (`/mail/unified` is
+//! read as a mail id by `GET /mail/{id}`; the rest is the plain 404). The signed `/media/{id}` and `/media/{id}/preview` group IS mounted. The Idempotency middleware wraps `/messages/{id}/dismiss|hide`, `DELETE /messages/{id}` and the channel twins `/channel-messages/{id}/hide` and `DELETE /channel-messages/{id}`
 //! (the other gated routes, `/threads/*`, inbox items, mail send, are not ported yet).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
@@ -67,6 +69,8 @@ pub struct AppState {
     pub maps: crate::maps::MapsState,
     /// The SFU (room tokens, room close, webhook verification); `None` when `LIVEKIT_*` is unset ("calling is not configured").
     pub livekit: Option<crate::livekit::LiveKit>,
+    /// Caps meeting length by the org's subscription (auth-svc is the source of truth); `None` applies no cap (tests), `main` always sets it.
+    pub meeting_limits: Option<Arc<crate::meeting_limits::MeetingLimiter>>,
 }
 
 /// `jwtauth.NewVerifier`: JWKS cache + the authz guard built as the Go `authzver.FromEnv("go-http")` builds it
@@ -253,6 +257,10 @@ pub fn router(
             axum::routing::delete(crate::calls_api::revoke_call_invite),
         )
         .route("/meetings", post(crate::calls_api::schedule_meeting))
+        .route(
+            "/meetings/limits",
+            get(crate::meeting_limits::get_meeting_limits),
+        )
         .route(
             "/meeting-series/{id}",
             get(crate::calls_api::get_meeting_series)

@@ -4,7 +4,8 @@
 //! which is cross-org by nature and expects the bypass scope. Invariants enforced here (they need to hold across the read-then-write
 //! window): an org is never left with zero active admins (advisory lock `org_admins:<org>`, taken BEFORE the audit lock); the caller
 //! is an active `org_admin` NOW with a live session (database, not the 300 s token); nobody changes the Owner's role or standing
-//! (`rbac`; migration 0027 makes the database refuse it too); an identity never gives up its last membership (advisory lock
+//! (`rbac`; migration 0027 makes the database refuse it too; that is the ONLY actor-versus-target restriction: any live admin, the Owner included,
+//! may promote, demote, suspend, reactivate or remove any other admin or member); an identity never gives up its last membership (advisory lock
 //! `identity:<id>` before the org lock).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
@@ -344,13 +345,6 @@ pub async fn change_role_tx(
     let owner = get_owner_id(tx, &principal.org_id).await?;
     rbac::assert_member_mutation_allowed(&principal.user_id, user_id, owner.as_deref())?;
     let member = load_member(state, tx, &principal.org_id, user_id).await?;
-    let owner = get_owner_id(tx, &principal.org_id).await?;
-    rbac::assert_admin_governance(
-        &principal.user_id,
-        owner.as_deref(),
-        member.roles.iter().any(|r| r == "org_admin"),
-        role == "org_admin",
-    )?;
     if member.status != "active" {
         return Err(ApiErr::conflict(
             "reactivate this member before changing their role",
@@ -470,13 +464,6 @@ pub async fn set_status_tx(
     let owner = get_owner_id(tx, &principal.org_id).await?;
     rbac::assert_member_mutation_allowed(&principal.user_id, user_id, owner.as_deref())?;
     let member = load_member(state, tx, &principal.org_id, user_id).await?;
-    let owner = get_owner_id(tx, &principal.org_id).await?;
-    rbac::assert_admin_governance(
-        &principal.user_id,
-        owner.as_deref(),
-        member.roles.iter().any(|r| r == "org_admin"),
-        false,
-    )?;
     if member.status == new_status {
         return Ok(member);
     }
@@ -503,10 +490,12 @@ pub async fn set_status_tx(
         vec![],
     )
     .await?;
-    let meta = ctx_meta(
-        ctx,
-        vec![("from", json!(member.status)), ("to", json!(new_status))],
-    );
+    let mut extra = vec![("from", json!(member.status)), ("to", json!(new_status))];
+    if member.roles.iter().any(|r| r == "org_admin") {
+        // Admin-to-admin: say so in the record itself. Removal drops the target's roles, so the role cannot be reconstructed from the user row afterwards.
+        extra.push(("targetRole", json!("org_admin")));
+    }
+    let meta = ctx_meta(ctx, extra);
     write_audit(
         tx,
         &principal.org_id,
