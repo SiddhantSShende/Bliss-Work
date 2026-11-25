@@ -42,7 +42,9 @@ pub const fn refreshes_ttl(beat: u64) -> bool {
 
 /// One Redis operation of the `presence` purpose, counted and timed (`ws_redis_ops_total`,
 /// `ws_redis_op_duration_seconds`): the WSGatewayRedisSlow alert reads the latter by name.
-async fn timed<T>(operation: impl std::future::Future<Output = Result<T, RedisError>>) -> Result<T, RedisError> {
+async fn timed<T>(
+    operation: impl std::future::Future<Output = Result<T, RedisError>>,
+) -> Result<T, RedisError> {
     let started = std::time::Instant::now();
     let result = operation.await;
     crate::metrics::observe_redis(crate::metrics::PURPOSE_PRESENCE, started, result.is_ok());
@@ -52,7 +54,9 @@ async fn timed<T>(operation: impl std::future::Future<Output = Result<T, RedisEr
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// The score below which an entry is considered dead.
@@ -67,7 +71,11 @@ pub fn connection_member(node_id: &str, conn_id: &str) -> String {
 
 /// Hash-tag an id under a Redis Cluster so a user's data lands on one slot; the plain id on a single node.
 pub fn tag(clustered: bool, id: &str) -> String {
-    if clustered { format!("{{{id}}}") } else { id.to_owned() }
+    if clustered {
+        format!("{{{id}}}")
+    } else {
+        id.to_owned()
+    }
 }
 
 /// `presence:u:<userId>`.
@@ -141,10 +149,18 @@ impl PresenceStore {
         .await
     }
 
-    pub async fn remove(&self, user_id: &str, node_id: &str, conn_id: &str) -> Result<(), RedisError> {
+    pub async fn remove(
+        &self,
+        user_id: &str,
+        node_id: &str,
+        conn_id: &str,
+    ) -> Result<(), RedisError> {
         timed(async {
             self.redis
-                .zrem(&self.user_key(user_id), &connection_member(node_id, conn_id))
+                .zrem(
+                    &self.user_key(user_id),
+                    &connection_member(node_id, conn_id),
+                )
                 .await
         })
         .await
@@ -156,7 +172,13 @@ impl PresenceStore {
         let now = now_ms();
         timed(async {
             self.redis
-                .presence_add_org(&self.org_key(org_id), now, user_id, stale_before(now), TTL.as_secs())
+                .presence_add_org(
+                    &self.org_key(org_id),
+                    now,
+                    user_id,
+                    stale_before(now),
+                    TTL.as_secs(),
+                )
                 .await
         })
         .await
@@ -165,13 +187,23 @@ impl PresenceStore {
     /// Drop the user from the org's online set only when no live connection remains (across all nodes). `true`
     /// only on the present-to-absent transition, so the caller broadcasts ONE `presence.offline`. A user whose
     /// second tab is on a node that crashed must still go offline when they close the first, hence the reap.
-    pub async fn remove_org_if_last(&self, org_id: &str, user_id: &str) -> Result<bool, RedisError> {
+    pub async fn remove_org_if_last(
+        &self,
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<bool, RedisError> {
         let now = now_ms();
         let (user_key, org_key) = (self.user_key(user_id), self.org_key(org_id));
         timed(async {
             if self.clustered {
                 self.redis
-                    .presence_remove_org_if_last_clustered(&user_key, &org_key, stale_before(now), now, user_id)
+                    .presence_remove_org_if_last_clustered(
+                        &user_key,
+                        &org_key,
+                        stale_before(now),
+                        now,
+                        user_id,
+                    )
                     .await
             } else {
                 self.redis
@@ -234,9 +266,18 @@ mod tests {
         // arithmetic must fail the build. The gap between refreshes must leave at least two full refresh
         // cycles inside the TTL, and the stale window must stay above two heartbeats.
         let refresh_gap = HEARTBEAT_INTERVAL * TTL_REFRESH_EVERY_N as u32;
-        assert!(TTL >= refresh_gap * 3, "one lost refresh cycle must still leave margin");
-        assert!(STALE_AFTER >= HEARTBEAT_INTERVAL * 2, "a stale window under two beats flickers live users offline");
-        assert!(TTL > STALE_AFTER, "expiring a key that still has live members drops presence for connected users");
+        assert!(
+            TTL >= refresh_gap * 3,
+            "one lost refresh cycle must still leave margin"
+        );
+        assert!(
+            STALE_AFTER >= HEARTBEAT_INTERVAL * 2,
+            "a stale window under two beats flickers live users offline"
+        );
+        assert!(
+            TTL > STALE_AFTER,
+            "expiring a key that still has live members drops presence for connected users"
+        );
     }
 
     #[test]

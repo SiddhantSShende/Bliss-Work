@@ -1,0 +1,10 @@
+# Non-production overlay for an isolated Rust candidate. Replaces only email-worker's image/build for local or
+# staging differential validation. Never apply to docker-compose.prod.yml before an approved cutover.
+# Both implementations share the emaildb ledger and the `email-worker` / `email-worker-relay` groups: run ONE at
+# a time against a given broker.
+services:
+  email-worker:
+    build:
+      context: .
+      dockerfile: rust-services/email-worker/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/email-worker-rust:${IMAGE_TAG:-dev}

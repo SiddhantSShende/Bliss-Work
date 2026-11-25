@@ -143,10 +143,19 @@ impl SecurityConfig {
                 config.set("security.protocol", "sasl_ssl");
             }
         }
-        if let Some(ca) = self.ca_location.as_deref().filter(|ca| !ca.is_empty()) {
+        if matches!(self.protocol, Protocol::Ssl | Protocol::SaslSsl) {
+            // Certificate AND hostname verification are librdkafka's defaults; they are set explicitly so that no default
+            // change and no stray environment/`ClientConfig` layering can quietly turn them off. They are never relaxed.
             config
-                .set("ssl.minimum.tls.version", "TLSv1.2")
-                .set("ssl.ca.location", ca);
+                .set("enable.ssl.certificate.verification", "true")
+                .set("ssl.endpoint.identification.algorithm", "https");
+        }
+        if let Some(ca) = self.ca_location.as_deref().filter(|ca| !ca.is_empty()) {
+            // NOTE: there is deliberately no `ssl.minimum.tls.version` here. It is not a librdkafka property (2.12.1:
+            // `ClientConfig::create` fails with "No such configuration property"). librdkafka has no protocol-floor knob; it
+            // only disables SSLv3 and defers to OpenSSL, whose bundled 3.x default refuses TLS 1.0/1.1 (the Go config's
+            // `MinVersion: tls.VersionTLS12`). That is proven against the real client in `tests/tls_floor.rs`.
+            config.set("ssl.ca.location", ca);
         }
         if let (Some(user), Some(pass), Some(mechanism)) = (
             &self.sasl_username,
@@ -183,8 +192,8 @@ fn sasl_values(env: &Env) -> Result<(String, String, String), SecurityError> {
     }
 }
 
-/// System roots unless `KAFKA_SSL_CA_LOCATION` names a PEM bundle (a private CA). TLS 1.2 or
-/// newer, like the Go config's `MinVersion: tls.VersionTLS12`.
+/// System roots unless `KAFKA_SSL_CA_LOCATION` names a PEM bundle (a private CA). TLS 1.2 or newer, like the Go config's
+/// `MinVersion: tls.VersionTLS12`: enforced by the bundled OpenSSL 3.x defaults, not by a property (see `apply_to`).
 fn ca_location(env: &Env) -> Result<String, SecurityError> {
     let ca_path = env.get("KAFKA_SSL_CA_LOCATION").unwrap_or("");
     if ca_path.is_empty() {
@@ -313,5 +322,138 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("PLAIN"));
+    }
+
+    // ── Property validation against the REAL librdkafka (2.12.1), offline: `create` does not connect ──────────────────
+
+    const TEST_CA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/test-ca.pem");
+
+    fn applied(pairs: &[(&str, &str)]) -> ClientConfig {
+        let mut config = ClientConfig::new();
+        config
+            .set("bootstrap.servers", "127.0.0.1:1")
+            .set("group.id", "validation");
+        SecurityConfig::from_env(&env(pairs))
+            .unwrap()
+            .apply_to(&mut config);
+        config
+    }
+
+    fn accepted_by_librdkafka(config: &ClientConfig) -> Result<(), String> {
+        config
+            .create::<rdkafka::consumer::BaseConsumer>()
+            .map(|_| ())
+            .map_err(|e| e.to_string())?;
+        config
+            .create::<rdkafka::producer::BaseProducer>()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn the_removed_property_is_not_a_librdkafka_property() {
+        // The defect this replaces: with a CA configured, the old code set this and every client failed to build.
+        let mut config = ClientConfig::new();
+        config
+            .set("bootstrap.servers", "127.0.0.1:1")
+            .set("ssl.minimum.tls.version", "TLSv1.2");
+        let err =
+            accepted_by_librdkafka(&config).expect_err("librdkafka rejects an unknown property");
+        assert!(err.contains("ssl.minimum.tls.version"), "{err}");
+    }
+
+    #[test]
+    fn every_security_protocol_produces_properties_librdkafka_accepts() {
+        for pairs in [
+            vec![],
+            vec![("KAFKA_SECURITY_PROTOCOL", "ssl")],
+            vec![
+                ("KAFKA_SECURITY_PROTOCOL", "SSL"),
+                ("KAFKA_SSL_CA_LOCATION", TEST_CA),
+            ],
+            vec![
+                ("KAFKA_SECURITY_PROTOCOL", "sasl_plaintext"),
+                ("KAFKA_SASL_USERNAME", "u"),
+                ("KAFKA_SASL_PASSWORD", "p"),
+            ],
+            vec![
+                ("KAFKA_SECURITY_PROTOCOL", "SASL_SSL"),
+                ("KAFKA_SASL_USERNAME", "u"),
+                ("KAFKA_SASL_PASSWORD", "p"),
+                ("KAFKA_SASL_MECHANISM", "scram-sha-256"),
+                ("KAFKA_SSL_CA_LOCATION", TEST_CA),
+            ],
+            vec![
+                ("KAFKA_SECURITY_PROTOCOL", "SASL_SSL"),
+                ("KAFKA_SASL_USERNAME", "u"),
+                ("KAFKA_SASL_PASSWORD", "p"),
+                ("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512"),
+            ],
+        ] {
+            let config = applied(&pairs);
+            accepted_by_librdkafka(&config).unwrap_or_else(|e| panic!("{pairs:?}: {e}"));
+        }
+    }
+
+    #[test]
+    fn tls_protocols_always_verify_the_certificate_and_the_hostname() {
+        for protocol in ["ssl", "sasl_ssl"] {
+            let mut pairs = vec![
+                ("KAFKA_SECURITY_PROTOCOL", protocol),
+                ("KAFKA_SSL_CA_LOCATION", TEST_CA),
+            ];
+            if protocol == "sasl_ssl" {
+                pairs.extend([("KAFKA_SASL_USERNAME", "u"), ("KAFKA_SASL_PASSWORD", "p")]);
+            }
+            let config = applied(&pairs);
+            assert_eq!(
+                config.get("enable.ssl.certificate.verification"),
+                Some("true"),
+                "{protocol}"
+            );
+            assert_eq!(
+                config.get("ssl.endpoint.identification.algorithm"),
+                Some("https"),
+                "{protocol}"
+            );
+            assert_eq!(config.get("ssl.ca.location"), Some(TEST_CA));
+            assert_eq!(config.get("ssl.minimum.tls.version"), None);
+        }
+    }
+
+    #[test]
+    fn non_tls_protocols_set_no_tls_properties_and_plaintext_no_credentials() {
+        for (protocol, creds) in [("plaintext", true), ("sasl_plaintext", false)] {
+            let mut pairs = vec![
+                ("KAFKA_SECURITY_PROTOCOL", protocol),
+                ("KAFKA_SASL_USERNAME", "u"),
+                ("KAFKA_SASL_PASSWORD", "p"),
+            ];
+            if creds {
+                pairs.push(("KAFKA_SSL_CA_LOCATION", TEST_CA));
+            }
+            let config = applied(&pairs);
+            for key in [
+                "enable.ssl.certificate.verification",
+                "ssl.endpoint.identification.algorithm",
+                "ssl.ca.location",
+            ] {
+                assert_eq!(config.get(key), None, "{protocol}: {key}");
+            }
+            assert_eq!(
+                config.get("sasl.username").is_some(),
+                protocol == "sasl_plaintext"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_ca_is_a_startup_error_not_a_silent_fallback_to_the_system_roots() {
+        let err = SecurityConfig::from_env(&env(&[
+            ("KAFKA_SECURITY_PROTOCOL", "ssl"),
+            ("KAFKA_SSL_CA_LOCATION", "/nonexistent/ca.pem"),
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("KAFKA_SSL_CA_LOCATION"), "{err}");
     }
 }

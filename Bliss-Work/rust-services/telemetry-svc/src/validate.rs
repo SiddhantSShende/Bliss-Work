@@ -24,7 +24,10 @@ pub(crate) fn index_loc(base: &[Loc], index: usize) -> Vec<Loc> {
 }
 
 fn ctx(pairs: &[(&str, Value)]) -> Map<String, Value> {
-    pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect()
 }
 
 /// `str | None` / `str` with optional `min_length`/`max_length` (counted in characters). `default`
@@ -44,7 +47,12 @@ pub(crate) fn string_field(
     }
     let loc = loc_of(base, name);
     let Some(text) = value.as_str() else {
-        errors.push(FieldError::new("string_type", loc, "Input should be a valid string", value.clone()));
+        errors.push(FieldError::new(
+            "string_type",
+            loc,
+            "Input should be a valid string",
+            value.clone(),
+        ));
         return None;
     };
     let length = text.chars().count();
@@ -118,7 +126,11 @@ pub(crate) fn int_field(
             if let Some(int) = number.as_i64() {
                 int
             } else if let Some(float) = number.as_f64().filter(|f| f.fract() == 0.0) {
-                if float.abs() > 1e15 { i64::MAX } else { float as i64 }
+                if float.abs() > 1e15 {
+                    i64::MAX
+                } else {
+                    float as i64
+                }
             } else {
                 errors.push(FieldError::new(
                     "int_from_float",
@@ -142,7 +154,12 @@ pub(crate) fn int_field(
             }
         },
         other => {
-            errors.push(FieldError::new("int_type", loc, "Input should be a valid integer", other.clone()));
+            errors.push(FieldError::new(
+                "int_type",
+                loc,
+                "Input should be a valid integer",
+                other.clone(),
+            ));
             return None;
         }
     };
@@ -186,8 +203,8 @@ pub(crate) fn bool_field(
     match value {
         Value::Bool(flag) => Some(*flag),
         Value::Number(number) => match number.as_f64() {
-            Some(n) if n == 1.0 => Some(true),
-            Some(n) if n == 0.0 => Some(false),
+            Some(1.0) => Some(true),
+            Some(0.0) => Some(false),
             _ => {
                 errors.push(FieldError::new(
                     "bool_parsing",
@@ -212,7 +229,12 @@ pub(crate) fn bool_field(
             }
         },
         other => {
-            errors.push(FieldError::new("bool_type", loc, "Input should be a valid boolean", other.clone()));
+            errors.push(FieldError::new(
+                "bool_type",
+                loc,
+                "Input should be a valid boolean",
+                other.clone(),
+            ));
             None
         }
     }
@@ -239,14 +261,25 @@ pub(crate) fn object_at<'a>(
 }
 
 /// A custom (`PydanticCustomError`) error: its own `type`, message with the context interpolated.
-pub(crate) fn custom_error(kind: &str, loc: Vec<Loc>, message: String, input: &Value, ctx_pairs: &[(&str, Value)]) -> FieldError {
+pub(crate) fn custom_error(
+    kind: &str,
+    loc: Vec<Loc>,
+    message: String,
+    input: &Value,
+    ctx_pairs: &[(&str, Value)],
+) -> FieldError {
     FieldError::new(kind, loc, message, input.clone()).with_ctx(ctx(ctx_pairs))
 }
 
 /// `ValueError` raised by a validator: type `value_error`, message `Value error, <message>`.
 pub(crate) fn value_error(loc: Vec<Loc>, message: &str, input: &Value) -> FieldError {
-    FieldError::new("value_error", loc, format!("Value error, {message}"), input.clone())
-        .with_ctx(ctx(&[("error", json!(message))]))
+    FieldError::new(
+        "value_error",
+        loc,
+        format!("Value error, {message}"),
+        input.clone(),
+    )
+    .with_ctx(ctx(&[("error", json!(message))]))
 }
 
 #[cfg(test)]
@@ -259,15 +292,41 @@ mod tests {
 
     #[test]
     fn nested_locations_and_lengths_are_reported() {
-        let map = json!({"a": "toolong", "b": 5, "c": 200, "d": "x"}).as_object().unwrap().clone();
+        let map = json!({"a": "toolong", "b": 5, "c": 200, "d": "x"})
+            .as_object()
+            .unwrap()
+            .clone();
         let mut errors = Vec::new();
-        assert_eq!(string_field(&map, &base(), "a", 1, 3, false, &mut errors), None);
-        assert_eq!(string_field(&map, &base(), "b", 1, 3, false, &mut errors), None);
-        assert_eq!(int_field(&map, &base(), "c", 0, 100, false, &mut errors), None);
-        assert_eq!(required_string(&map, &base(), "zzz", 1, 3, &mut errors), None);
-        assert_eq!(string_field(&map, &base(), "d", 1, 3, false, &mut errors).as_deref(), Some("x"));
+        assert_eq!(
+            string_field(&map, &base(), "a", 1, 3, false, &mut errors),
+            None
+        );
+        assert_eq!(
+            string_field(&map, &base(), "b", 1, 3, false, &mut errors),
+            None
+        );
+        assert_eq!(
+            int_field(&map, &base(), "c", 0, 100, false, &mut errors),
+            None
+        );
+        assert_eq!(
+            required_string(&map, &base(), "zzz", 1, 3, &mut errors),
+            None
+        );
+        assert_eq!(
+            string_field(&map, &base(), "d", 1, 3, false, &mut errors).as_deref(),
+            Some("x")
+        );
         let kinds: Vec<&str> = errors.iter().map(|e| e.kind.as_str()).collect();
-        assert_eq!(kinds, ["string_too_long", "string_type", "less_than_equal", "missing"]);
+        assert_eq!(
+            kinds,
+            [
+                "string_too_long",
+                "string_type",
+                "less_than_equal",
+                "missing"
+            ]
+        );
         let deep = index_loc(&loc_of(&base(), "events"), 3);
         assert_eq!(deep.len(), 3);
     }
@@ -276,11 +335,24 @@ mod tests {
     fn absent_and_null_follow_nullability() {
         let map = json!({"n": null}).as_object().unwrap().clone();
         let mut errors = Vec::new();
-        assert_eq!(string_field(&map, &base(), "n", 1, 3, true, &mut errors), None);
+        assert_eq!(
+            string_field(&map, &base(), "n", 1, 3, true, &mut errors),
+            None
+        );
         assert!(errors.is_empty());
-        assert_eq!(string_field(&map, &base(), "n", 1, 3, false, &mut errors), None);
-        assert_eq!(errors.len(), 1, "null is not a string unless the field is nullable");
-        assert_eq!(string_field(&map, &base(), "absent", 1, 3, false, &mut errors), None);
+        assert_eq!(
+            string_field(&map, &base(), "n", 1, 3, false, &mut errors),
+            None
+        );
+        assert_eq!(
+            errors.len(),
+            1,
+            "null is not a string unless the field is nullable"
+        );
+        assert_eq!(
+            string_field(&map, &base(), "absent", 1, 3, false, &mut errors),
+            None
+        );
         assert_eq!(errors.len(), 1, "an absent optional key is simply absent");
     }
 }

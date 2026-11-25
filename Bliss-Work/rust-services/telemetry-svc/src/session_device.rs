@@ -72,14 +72,23 @@ mod tests {
         assert_eq!(device_label(Some(chrome), "web"), "Chrome · macOS");
         assert_eq!(device_label(Some("curl/8"), "web"), "Browser");
         assert_eq!(device_label(None, "web"), "Browser");
-        assert_eq!(device_label(Some("Mozilla (Linux)"), "desktop"), "BlissWork Desktop · Linux");
+        assert_eq!(
+            device_label(Some("Mozilla (Linux)"), "desktop"),
+            "BlissWork Desktop · Linux"
+        );
         assert_eq!(device_label(None, "desktop"), "BlissWork Desktop");
     }
 
     #[test]
     fn ip_addresses_are_coarsened() {
-        assert_eq!(ip_prefix(Some("203.0.113.77")).as_deref(), Some("203.0.113.0/24"));
-        assert_eq!(ip_prefix(Some(" 203.0.113.77 ")).as_deref(), Some("203.0.113.0/24"));
+        assert_eq!(
+            ip_prefix(Some("203.0.113.77")).as_deref(),
+            Some("203.0.113.0/24")
+        );
+        assert_eq!(
+            ip_prefix(Some(" 203.0.113.77 ")).as_deref(),
+            Some("203.0.113.0/24")
+        );
         assert_eq!(
             ip_prefix(Some("2001:db8:abcd:1234:5678::1")).as_deref(),
             Some("2001:db8:abcd::/48")

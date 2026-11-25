@@ -9,10 +9,9 @@
 //! `guard_from_env("billing-svc")`), and the Kafka security variables (`services/shared/
 //! kafka_security`), represented here by [`bliss_kafka::security::SecurityConfig`].
 //!
-//! NOT ported (deliberately): the SQLAlchemy URL rewriting and the ssl-context construction in
-//! `sqlalchemy_url` / `sqlalchemy_connect_args` belong to the data-access layer, which is gated by
-//! D-01. The constants it needs are recorded below so the next implementer does not have to
-//! rediscover them.
+//! The SQLAlchemy URL rewriting is `Settings::sqlx_database_url`; the ssl context of
+//! `sqlalchemy_connect_args` (`sslmode`, `sslrootcert`, verify-full => hostname check) is built by sqlx from the
+//! same URL parameters. The pool constants below mirror `create_async_engine(...)`; they are applied in `main`.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
@@ -120,6 +119,34 @@ impl Settings {
         })
     }
 
+    /// The URL handed to sqlx. Legacy also accepted the SQLAlchemy scheme `postgresql+asyncpg://`; `sslmode` /
+    /// `sslrootcert` query parameters are understood by sqlx itself (the constants of `sqlalchemy_connect_args`
+    /// are `DB_STATEMENT_TIMEOUT_MS` etc., applied by `bliss_db::DbConfig`).
+    pub fn sqlx_database_url(&self) -> String {
+        match self
+            .billing_database_url
+            .strip_prefix("postgresql+asyncpg://")
+        {
+            Some(rest) => format!("postgresql://{rest}"),
+            None => self.billing_database_url.clone(),
+        }
+    }
+
+    /// `KAFKA_BROKERS` as a list (comma separated, blanks dropped).
+    pub fn kafka_broker_list(&self) -> Vec<String> {
+        self.kafka_brokers
+            .split(',')
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// `PORT` as a TCP port, or `None` if out of range.
+    pub fn listen_port(&self) -> Option<u16> {
+        u16::try_from(self.port).ok()
+    }
+
     pub fn production(&self) -> bool {
         py::is_production(&self.tb_env)
     }
@@ -187,17 +214,28 @@ mod tests {
     fn production_refuses_each_insecure_setting() {
         assert!(Settings::from_env(&prod(&[])).is_ok());
         for (key, bad) in [
-            ("BILLING_DATABASE_URL", "postgresql://b:billing_dev_pw@db/x?sslmode=verify-full"),
+            (
+                "BILLING_DATABASE_URL",
+                "postgresql://b:billing_dev_pw@db/x?sslmode=verify-full",
+            ),
             ("BILLING_DATABASE_URL", "postgresql://b:pw@db/x"),
             ("BILLING_INTERNAL_TOKEN", ""),
         ] {
-            assert!(Settings::from_env(&prod(&[(key, bad)])).is_err(), "{key}={bad}");
+            assert!(
+                Settings::from_env(&prod(&[(key, bad)])).is_err(),
+                "{key}={bad}"
+            );
         }
     }
 
     #[test]
     fn a_mistyped_int_or_bool_fails_startup_even_when_empty() {
-        for (k, v) in [("PORT", "x"), ("PORT", ""), ("RAZORPAY_ENABLED", "maybe"), ("TRUSTED_PROXY_HOPS", "")] {
+        for (k, v) in [
+            ("PORT", "x"),
+            ("PORT", ""),
+            ("RAZORPAY_ENABLED", "maybe"),
+            ("TRUSTED_PROXY_HOPS", ""),
+        ] {
             let env = Env::from_pairs([(k, v)]);
             assert!(Settings::from_env(&env).is_err(), "{k}={v:?}");
         }

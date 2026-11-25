@@ -40,7 +40,10 @@ pub fn blocked_url(base_url: &str, org_id: &str, user_a: &str, user_b: &str) -> 
         .append_pair("userA", user_a)
         .append_pair("userB", user_b)
         .finish();
-    format!("{}/internal/calls/blocked?{query}", base_url.trim_end_matches('/'))
+    format!(
+        "{}/internal/calls/blocked?{query}",
+        base_url.trim_end_matches('/')
+    )
 }
 
 impl BlocklistClient {
@@ -49,11 +52,22 @@ impl BlocklistClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|error| format!("blocklist http client: {error}"))?;
-        Ok(Self { base_url: base_url.into(), token: token.into(), http })
+        Ok(Self {
+            base_url: base_url.into(),
+            token: token.into(),
+            http,
+        })
     }
 
-    pub async fn is_blocked(&self, org_id: &str, user_a: &str, user_b: &str) -> Result<bool, BlocklistError> {
-        let mut request = self.http.get(blocked_url(&self.base_url, org_id, user_a, user_b));
+    pub async fn is_blocked(
+        &self,
+        org_id: &str,
+        user_a: &str,
+        user_b: &str,
+    ) -> Result<bool, BlocklistError> {
+        let mut request = self
+            .http
+            .get(blocked_url(&self.base_url, org_id, user_a, user_b));
         if !self.token.is_empty() {
             request = request.header("X-Internal-Token", &self.token);
         }
@@ -86,7 +100,15 @@ mod tests {
 
     #[test]
     fn a_missing_blocked_field_reads_as_not_blocked() {
-        assert!(!serde_json::from_str::<BlockedResponse>("{}").unwrap().blocked);
-        assert!(serde_json::from_str::<BlockedResponse>(r#"{"blocked":true}"#).unwrap().blocked);
+        assert!(
+            !serde_json::from_str::<BlockedResponse>("{}")
+                .unwrap()
+                .blocked
+        );
+        assert!(
+            serde_json::from_str::<BlockedResponse>(r#"{"blocked":true}"#)
+                .unwrap()
+                .blocked
+        );
     }
 }

@@ -1,0 +1,13 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/notification-svc
+!services/notification-svc/internal
+!services/notification-svc/internal/db
+!services/notification-svc/internal/db/migrations
+!services/notification-svc/internal/db/migrations/**
+rust-services/target
+**/tests
+**/*.env
+**/.env*

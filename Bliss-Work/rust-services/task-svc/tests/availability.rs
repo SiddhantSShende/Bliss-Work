@@ -58,7 +58,14 @@ async fn counts_cover_only_open_statuses_and_never_cross_orgs() {
     give(&h, org, sender, queued, "SENT").await;
     give(&h, org, sender, done, "COMPLETED").await;
     give(&h, org, sender, done, "LEFT").await;
-    give(&h, other_org, Uuid::now_v7(), Uuid::now_v7(), "ACKNOWLEDGED").await;
+    give(
+        &h,
+        other_org,
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        "ACKNOWLEDGED",
+    )
+    .await;
 
     let member = principal(Uuid::now_v7(), org, "member");
     let snapshot = availability_snapshot(&h.app, &member).await.unwrap();
@@ -68,18 +75,23 @@ async fn counts_cover_only_open_statuses_and_never_cross_orgs() {
         .map(|c| (c.user_id.clone(), c.acknowledged, c.pending))
         .collect();
     counts.sort();
-    let mut expected = vec![
-        (busy.to_string(), 2, 1),
-        (queued.to_string(), 0, 1),
-    ];
+    let mut expected = vec![(busy.to_string(), 2, 1), (queued.to_string(), 0, 1)];
     expected.sort();
-    assert_eq!(counts, expected, "COMPLETED/LEFT rows and other orgs are absent");
+    assert_eq!(
+        counts, expected,
+        "COMPLETED/LEFT rows and other orgs are absent"
+    );
     assert!(!snapshot.can_manage, "members cannot manage the roster");
     assert!(snapshot.hidden_user_ids.is_empty());
 
     let mut admin = principal(Uuid::now_v7(), org, "admin");
     admin.roles = vec!["member".to_owned(), "org_admin".to_owned()];
-    assert!(availability_snapshot(&h.app, &admin).await.unwrap().can_manage);
+    assert!(
+        availability_snapshot(&h.app, &admin)
+            .await
+            .unwrap()
+            .can_manage
+    );
 }
 
 #[tokio::test]
@@ -93,7 +105,10 @@ async fn hide_and_unhide_are_idempotent_and_scoped_to_the_org() {
 
     hide_user(&h.app, &admin, target).await.unwrap();
     hide_user(&h.app, &admin, target).await.unwrap();
-    let hidden = availability_snapshot(&h.app, &admin).await.unwrap().hidden_user_ids;
+    let hidden = availability_snapshot(&h.app, &admin)
+        .await
+        .unwrap()
+        .hidden_user_ids;
     assert_eq!(hidden, vec![target.to_string()], "a double hide is one row");
 
     let elsewhere = principal(Uuid::now_v7(), other_org, "other");
@@ -107,7 +122,11 @@ async fn hide_and_unhide_are_idempotent_and_scoped_to_the_org() {
     );
     unhide_user(&h.app, &elsewhere, target).await.unwrap();
     assert_eq!(
-        availability_snapshot(&h.app, &admin).await.unwrap().hidden_user_ids.len(),
+        availability_snapshot(&h.app, &admin)
+            .await
+            .unwrap()
+            .hidden_user_ids
+            .len(),
         1,
         "another org's unhide cannot restore this org's user"
     );

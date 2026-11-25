@@ -124,7 +124,11 @@ pub(crate) fn validate_attribution(raw: &RawBody) -> Result<AttributionRequest, 
             for (index, item) in items.iter().enumerate() {
                 match parse_uuid_value(
                     item,
-                    vec![Loc::from("body"), Loc::from("taskIds"), Loc::from(index as u64)],
+                    vec![
+                        Loc::from("body"),
+                        Loc::from("taskIds"),
+                        Loc::from(index as u64),
+                    ],
                 ) {
                     Ok(id) => task_ids.push(id),
                     Err(error) => item_errors.push(error),
@@ -133,7 +137,14 @@ pub(crate) fn validate_attribution(raw: &RawBody) -> Result<AttributionRequest, 
             if !item_errors.is_empty() {
                 errors.extend(item_errors);
             } else if items.is_empty() {
-                errors.push(length_error("too_short", "at least 1 item", "min_length", 1, 0, map));
+                errors.push(length_error(
+                    "too_short",
+                    "at least 1 item",
+                    "min_length",
+                    1,
+                    0,
+                    map,
+                ));
             } else if items.len() > MAX_ATTRIBUTION_IDS {
                 errors.push(length_error(
                     "too_long",
@@ -415,17 +426,42 @@ mod tests {
         .unwrap();
         assert_eq!(
             ok,
-            AttributionRequest { org_id: org, user_id: user, task_ids: vec![task] }
+            AttributionRequest {
+                org_id: org,
+                user_id: user,
+                task_ids: vec![task]
+            }
         );
         let many: Vec<String> = (0..101).map(|n| Uuid::from_u128(n).to_string()).collect();
         let cases = [
-            (json!({"userId": user.to_string(), "taskIds": [task.to_string()]}), vec!["missing"]),
-            (json!({"orgId": "x", "userId": user.to_string(), "taskIds": [task.to_string()]}), vec!["uuid_parsing"]),
-            (json!({"orgId": 5, "userId": user.to_string(), "taskIds": [task.to_string()]}), vec!["uuid_type"]),
-            (json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": []}), vec!["too_short"]),
-            (json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": many}), vec!["too_long"]),
-            (json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": ["x"]}), vec!["uuid_parsing"]),
-            (json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": "x"}), vec!["list_type"]),
+            (
+                json!({"userId": user.to_string(), "taskIds": [task.to_string()]}),
+                vec!["missing"],
+            ),
+            (
+                json!({"orgId": "x", "userId": user.to_string(), "taskIds": [task.to_string()]}),
+                vec!["uuid_parsing"],
+            ),
+            (
+                json!({"orgId": 5, "userId": user.to_string(), "taskIds": [task.to_string()]}),
+                vec!["uuid_type"],
+            ),
+            (
+                json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": []}),
+                vec!["too_short"],
+            ),
+            (
+                json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": many}),
+                vec!["too_long"],
+            ),
+            (
+                json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": ["x"]}),
+                vec!["uuid_parsing"],
+            ),
+            (
+                json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": "x"}),
+                vec!["list_type"],
+            ),
             (
                 json!({"orgId": org.to_string(), "userId": user.to_string(), "taskIds": [task.to_string()], "extra": 1}),
                 vec!["extra_forbidden"],
@@ -444,7 +480,10 @@ mod tests {
         headers.insert("x-internal-token", HeaderValue::from_static("secret"));
         assert!(token_matches(&headers, "secret"));
         assert!(!token_matches(&headers, "other"));
-        assert!(!token_matches(&headers, ""), "an unset secret accepts nobody");
+        assert!(
+            !token_matches(&headers, ""),
+            "an unset secret accepts nobody"
+        );
         assert!(!token_matches(&HeaderMap::new(), "secret"));
         headers.insert("x-internal-token", HeaderValue::from_static(""));
         assert!(!token_matches(&headers, "secret"));

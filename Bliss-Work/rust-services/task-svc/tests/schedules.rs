@@ -28,8 +28,16 @@ async fn schedule(h: &Harness, s: Seed<'_>) -> Uuid {
     let id = Uuid::now_v7();
     let org_text = s.org.to_string();
     let mut tx = h.app.begin(Tenant::new(OrgId::new(s.org))).await.unwrap();
-    let title = h.cryptor.encrypt(&mut tx, &org_text, Some(s.title)).await.unwrap();
-    let description = h.cryptor.encrypt(&mut tx, &org_text, Some("details")).await.unwrap();
+    let title = h
+        .cryptor
+        .encrypt(&mut tx, &org_text, Some(s.title))
+        .await
+        .unwrap();
+    let description = h
+        .cryptor
+        .encrypt(&mut tx, &org_text, Some("details"))
+        .await
+        .unwrap();
     let assignee = s.assignee.unwrap_or_else(Uuid::now_v7);
     sqlx::query(
         "INSERT INTO user_projection (user_id, org_id, username, display_name) \
@@ -73,7 +81,16 @@ async fn schedule(h: &Harness, s: Seed<'_>) -> Uuid {
 }
 
 fn seed<'a>(org: Uuid, sender: Uuid, title: &'a str, kind: &'a str, next_run: &'a str) -> Seed<'a> {
-    Seed { org, sender, title, kind, next_run, deadline_at: None, deadline_rule: false, assignee: None }
+    Seed {
+        org,
+        sender,
+        title,
+        kind,
+        next_run,
+        deadline_at: None,
+        deadline_rule: false,
+        assignee: None,
+    }
 }
 
 #[tokio::test]
@@ -81,13 +98,41 @@ fn seed<'a>(org: Uuid, sender: Uuid, title: &'a str, kind: &'a str, next_run: &'
 async fn list_returns_only_the_callers_active_schedules_soonest_first_decrypted() {
     let h = harness().await;
     let (org, me, other) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let later = schedule(&h, seed(org, me, "later", "SCHEDULED", "2037-06-02T09:00:00Z")).await;
+    let later = schedule(
+        &h,
+        seed(org, me, "later", "SCHEDULED", "2037-06-02T09:00:00Z"),
+    )
+    .await;
     let mut recurring = seed(org, me, "weekly", "RECURRING", "2037-06-01T09:00:00Z");
     recurring.deadline_rule = true;
     let soon = schedule(&h, recurring).await;
-    let cancelled = schedule(&h, seed(org, me, "cancelled", "SCHEDULED", "2037-06-03T09:00:00Z")).await;
-    schedule(&h, seed(org, other, "someone else's", "SCHEDULED", "2037-06-01T08:00:00Z")).await;
-    schedule(&h, seed(Uuid::now_v7(), me, "other org, same user id", "SCHEDULED", "2037-06-01T07:00:00Z")).await;
+    let cancelled = schedule(
+        &h,
+        seed(org, me, "cancelled", "SCHEDULED", "2037-06-03T09:00:00Z"),
+    )
+    .await;
+    schedule(
+        &h,
+        seed(
+            org,
+            other,
+            "someone else's",
+            "SCHEDULED",
+            "2037-06-01T08:00:00Z",
+        ),
+    )
+    .await;
+    schedule(
+        &h,
+        seed(
+            Uuid::now_v7(),
+            me,
+            "other org, same user id",
+            "SCHEDULED",
+            "2037-06-01T07:00:00Z",
+        ),
+    )
+    .await;
     cancel_schedule(&h.app, &principal(me, org, "me"), &cancelled.to_string())
         .await
         .unwrap();
@@ -104,16 +149,28 @@ async fn list_returns_only_the_callers_active_schedules_soonest_first_decrypted(
     assert_eq!(list[0].weekdays, vec![1, 3]);
     assert_eq!(list[0].next_run_at, "2037-06-01T09:00:00+00:00");
     assert_eq!(list[0].scheduled_for, None);
-    let rule = list[0].deadline_rule.as_ref().expect("rule is read back as stored");
+    let rule = list[0]
+        .deadline_rule
+        .as_ref()
+        .expect("rule is read back as stored");
     assert_eq!(
-        (rule.kind.as_str(), rule.amount, rule.unit.as_deref(), rule.time.as_deref(), rule.time_zone.as_str()),
+        (
+            rule.kind.as_str(),
+            rule.amount,
+            rule.unit.as_deref(),
+            rule.time.as_deref(),
+            rule.time_zone.as_str()
+        ),
         ("RELATIVE", Some(2), Some("HOURS"), None, "Europe/London")
     );
     assert_eq!(list[0].assignees[0]["username"], "worker");
     assert_eq!(list[0].assignees[0]["displayName"], "Worker One");
     assert_eq!(list[0].channel_ids, Vec::<String>::new());
     assert_eq!(list[0].channel_id, None);
-    assert_eq!(list[1].scheduled_for.as_deref(), Some("2037-06-02T09:00:00+00:00"));
+    assert_eq!(
+        list[1].scheduled_for.as_deref(),
+        Some("2037-06-02T09:00:00+00:00")
+    );
     assert_eq!(list[1].deadline_rule, None);
 }
 
@@ -122,22 +179,43 @@ async fn list_returns_only_the_callers_active_schedules_soonest_first_decrypted(
 async fn cancel_is_404_for_other_senders_other_orgs_and_repeats() {
     let h = harness().await;
     let (org, me, other) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let id = schedule(&h, seed(org, me, "mine", "SCHEDULED", "2037-06-01T09:00:00Z")).await;
+    let id = schedule(
+        &h,
+        seed(org, me, "mine", "SCHEDULED", "2037-06-01T09:00:00Z"),
+    )
+    .await;
     let text = id.to_string();
 
-    for who in [principal(other, org, "other"), principal(me, Uuid::now_v7(), "elsewhere")] {
+    for who in [
+        principal(other, org, "other"),
+        principal(me, Uuid::now_v7(), "elsewhere"),
+    ] {
         let error = cancel_schedule(&h.app, &who, &text).await.unwrap_err();
-        assert_eq!((error.status(), error.body("")["error"]["message"].as_str().unwrap()), (404, "schedule not found"));
+        assert_eq!(
+            (
+                error.status(),
+                error.body("")["error"]["message"].as_str().unwrap()
+            ),
+            (404, "schedule not found")
+        );
     }
-    let ok = cancel_schedule(&h.app, &principal(me, org, "me"), &text).await.unwrap();
+    let ok = cancel_schedule(&h.app, &principal(me, org, "me"), &text)
+        .await
+        .unwrap();
     assert_eq!(ok, json!({"scheduleId": text, "status": "CANCELLED"}));
     assert_eq!(
-        cancel_schedule(&h.app, &principal(me, org, "me"), &text).await.unwrap_err().status(),
+        cancel_schedule(&h.app, &principal(me, org, "me"), &text)
+            .await
+            .unwrap_err()
+            .status(),
         404,
         "an already cancelled schedule is not found"
     );
     assert_eq!(
-        cancel_schedule(&h.app, &principal(me, org, "me"), "not-a-uuid").await.unwrap_err().status(),
+        cancel_schedule(&h.app, &principal(me, org, "me"), "not-a-uuid")
+            .await
+            .unwrap_err()
+            .status(),
         500,
         "an unparsable id reaches PostgreSQL in the legacy service (HTTP 500)"
     );
@@ -171,14 +249,20 @@ async fn reschedule_moves_the_run_and_respects_the_one_off_deadline() {
         .await
         .unwrap_err();
     assert_eq!(late.status(), 409);
-    assert_eq!(late.body("")["error"]["message"], "the new time must be before the task's deadline");
+    assert_eq!(
+        late.body("")["error"]["message"],
+        "the new time must be before the task's deadline"
+    );
     // An offset is honoured by the comparison: 2037-06-10T09:30+01:00 is 08:30Z, before the deadline.
     update_schedule(&h.app, &who, &text, "2037-06-10T09:30:00.000000+01:00")
         .await
         .unwrap();
 
     // Not the caller's, another org's, or unknown: 404.
-    for stranger in [principal(Uuid::now_v7(), org, "x"), principal(me, Uuid::now_v7(), "y")] {
+    for stranger in [
+        principal(Uuid::now_v7(), org, "x"),
+        principal(me, Uuid::now_v7(), "y"),
+    ] {
         let error = update_schedule(&h.app, &stranger, &text, "2037-06-05T10:00:00.000000+00:00")
             .await
             .unwrap_err();

@@ -79,11 +79,14 @@ impl AckQueue {
         if !is_uuid(recipient_id) || !is_uuid(message_id) {
             return false;
         }
-        let batch = self.pending.entry(recipient_id.to_owned()).or_insert_with(|| Pending {
-            ids: HashSet::new(),
-            order: Vec::new(),
-            first: now,
-        });
+        let batch = self
+            .pending
+            .entry(recipient_id.to_owned())
+            .or_insert_with(|| Pending {
+                ids: HashSet::new(),
+                order: Vec::new(),
+                first: now,
+            });
         if batch.ids.len() >= MAX_PENDING_PER_RECIPIENT {
             return false;
         }
@@ -102,13 +105,17 @@ impl AckQueue {
             .filter(|(_, batch)| now.saturating_duration_since(batch.first) >= FLUSH_INTERVAL)
             .map(|(recipient, _)| recipient.clone())
             .collect();
-        due.into_iter().filter_map(|recipient| self.take(&recipient)).collect()
+        due.into_iter()
+            .filter_map(|recipient| self.take(&recipient))
+            .collect()
     }
 
     /// Remove and return everything (the shutdown drain).
     pub fn take_all(&mut self) -> Vec<Batch> {
         let all: Vec<String> = self.pending.keys().cloned().collect();
-        all.into_iter().filter_map(|recipient| self.take(&recipient)).collect()
+        all.into_iter()
+            .filter_map(|recipient| self.take(&recipient))
+            .collect()
     }
 
     fn take(&mut self, recipient: &str) -> Option<Batch> {
@@ -137,8 +144,13 @@ pub fn retry_delay(attempt: u32, draw: f64) -> Duration {
     // Clamp the exponent BEFORE it is applied: an unclamped shift is undefined at attempt 64 and a float
     // exponent is +Inf at attempt 300 (which a long outage reaches), which would turn the sleep into a busy loop.
     let exponent = attempt.saturating_sub(1).min(32);
-    let capped = (RETRY_BASE.as_secs_f64() * 2f64.powi(exponent as i32)).min(RETRY_MAX.as_secs_f64());
-    Duration::from_secs_f64(capped * draw.clamp(0.0, 1.0 - f64::EPSILON))
+    let capped =
+        (RETRY_BASE.as_secs_f64() * 2f64.powi(exponent as i32)).min(RETRY_MAX.as_secs_f64());
+    // Whole nanoseconds, floored and held strictly below the window: `Duration::from_secs_f64` rounds to nearest, which
+    // turned a draw just under 1.0 into exactly `capped` and broke the documented half-open `[0, capped)`.
+    let window_ns = (capped * 1e9) as u64;
+    let nanos = (window_ns as f64 * draw.clamp(0.0, 1.0)) as u64;
+    Duration::from_nanos(nanos.min(window_ns.saturating_sub(1)))
 }
 
 /// Whether an attempt that ended in `status` is worth repeating: transport errors are decided by the caller;
@@ -311,7 +323,11 @@ impl AckDispatcher {
             .is_open(Instant::now());
         if open {
             ws_metrics::stage_terminal(STAGE_ACK_POST);
-            tracing::warn!(recipient = recipient_id, count = ids.len(), "delivery ack skipped: circuit open");
+            tracing::warn!(
+                recipient = recipient_id,
+                count = ids.len(),
+                "delivery ack skipped: circuit open"
+            );
             return;
         }
         let url = format!("{}/internal/messages/delivered", self.base_url);
@@ -413,7 +429,10 @@ mod tests {
         let t0 = Instant::now();
         assert!(queue.ack(R1, &id(3), t0));
         assert!(queue.ack(R1, &id(1), t0));
-        assert!(!queue.ack(R1, &id(3), t0), "a duplicate is not queued twice");
+        assert!(
+            !queue.ack(R1, &id(3), t0),
+            "a duplicate is not queued twice"
+        );
         assert!(queue.ack(R1, &id(2), t0));
         let all = queue.take_all();
         assert_eq!(all.len(), 1);
@@ -445,7 +464,10 @@ mod tests {
         for n in 0..MAX_PENDING_PER_RECIPIENT as u32 {
             assert!(queue.ack(R1, &id(n), now));
         }
-        assert!(!queue.ack(R1, &id(99_999), now), "beyond the cap is silently dropped");
+        assert!(
+            !queue.ack(R1, &id(99_999), now),
+            "beyond the cap is silently dropped"
+        );
         // Another recipient is unaffected.
         assert!(queue.ack(R2, &id(1), now));
         let batches = queue.take_all();
@@ -457,7 +479,10 @@ mod tests {
     fn a_large_batch_is_sent_as_posts_of_at_most_256_ids_without_losing_the_tail() {
         let ids: Vec<String> = (0..600).map(id).collect();
         let chunks = chunk_ids(&ids);
-        assert_eq!(chunks.iter().map(|c| c.len()).collect::<Vec<_>>(), [256, 256, 88]);
+        assert_eq!(
+            chunks.iter().map(|c| c.len()).collect::<Vec<_>>(),
+            [256, 256, 88]
+        );
         assert_eq!(chunks.concat(), ids);
         assert!(chunk_ids(&[]).is_empty());
     }
@@ -471,13 +496,66 @@ mod tests {
         assert!(retry_delay(2, 0.999) > Duration::from_millis(100));
         assert!(retry_delay(3, 0.999) < Duration::from_millis(400));
         for attempt in [5, 10, 50, 300, u32::MAX] {
-            assert!(retry_delay(attempt, 0.999999) <= Duration::from_secs(1), "attempt {attempt}");
-            assert!(retry_delay(attempt, 0.999999) > Duration::from_millis(900), "attempt {attempt}");
+            assert!(
+                retry_delay(attempt, 0.999999) <= Duration::from_secs(1),
+                "attempt {attempt}"
+            );
+            assert!(
+                retry_delay(attempt, 0.999999) > Duration::from_millis(900),
+                "attempt {attempt}"
+            );
         }
         // attempt 0 behaves as attempt 1; an out-of-range draw is clamped.
         assert_eq!(retry_delay(0, 0.5), retry_delay(1, 0.5));
         assert!(retry_delay(1, 7.0) < Duration::from_millis(100));
         assert_eq!(retry_delay(1, -1.0), Duration::ZERO);
+    }
+
+    /// Failure 6 (2026-11-25): the window is half-open `[0, capped)` for EVERY attempt and every draw, including the
+    /// draws that used to round up to exactly `capped`, NaN and out-of-range input, and attempt counts that overflow.
+    #[test]
+    fn retry_delay_never_reaches_its_window_and_never_overflows() {
+        let draws = [
+            0.0,
+            f64::MIN_POSITIVE,
+            0.5,
+            0.999_999,
+            1.0 - f64::EPSILON,
+            1.0,
+            7.0,
+            f64::INFINITY,
+            f64::NAN,
+            -0.0,
+            -3.0,
+        ];
+        let mut previous_window = Duration::ZERO;
+        for attempt in (0..=70).chain([300, 4096, u32::MAX - 1, u32::MAX]) {
+            // The window is what a draw just below 1.0 can reach; it must be monotone and capped.
+            let window = (RETRY_BASE.as_secs_f64()
+                * 2f64.powi(attempt.saturating_sub(1).min(32) as i32))
+            .min(RETRY_MAX.as_secs_f64());
+            let window = Duration::from_secs_f64(window);
+            assert!(
+                window >= previous_window && window <= RETRY_MAX,
+                "attempt {attempt}"
+            );
+            previous_window = window;
+            for draw in draws {
+                let delay = retry_delay(attempt, draw);
+                assert!(
+                    delay < window,
+                    "attempt {attempt} draw {draw}: {delay:?} must be < {window:?}"
+                );
+            }
+            assert_eq!(
+                retry_delay(attempt, 0.0),
+                Duration::ZERO,
+                "attempt {attempt}"
+            );
+        }
+        assert_eq!(previous_window, RETRY_MAX, "the cap is reached");
+        // attempt 0 is treated as attempt 1 (1-based like backoff.Policy.Delay).
+        assert_eq!(retry_delay(0, 0.25), retry_delay(1, 0.25));
     }
 
     #[test]

@@ -17,6 +17,7 @@ bliss-error = { path = "../crates/bliss-error", features = ["axum"] }
 bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
 bliss-internal-auth = { path = "../crates/bliss-internal-auth" }
 bliss-kafka = { path = "../crates/bliss-kafka" }
+bliss-observability = { path = "../crates/bliss-observability" }
 bliss-outbox = { path = "../crates/bliss-outbox" }
 bliss-redis = { path = "../crates/bliss-redis" }
 base64 = "0.22"

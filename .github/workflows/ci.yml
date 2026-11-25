@@ -252,7 +252,7 @@ jobs:
           node -e '
             const pkg = require("./apps/desktop/package.json");
             const pub = pkg.build?.publish?.[0] ?? {};
-            const wantUrl = "https://communication.rnrtechs.com/downloads";
+            const wantUrl = "https://app.blissworknetwork.com/downloads";
             if (pub.provider !== "generic" || pub.url !== wantUrl) {
               console.error(
                 `apps/desktop/package.json build.publish must be ` +

@@ -1,0 +1,17 @@
+auth-svc	0	186s	cargo build -p auth-svc --release --locked
+billing-svc	0	46s	cargo build -p billing-svc --release --locked
+doc-converter	0	17s	cargo build -p doc-converter --release --locked
+email-worker	0	52s	cargo build -p email-worker --release --locked
+integrations-svc	0	36s	cargo build -p integrations-svc --release --locked
+messaging-svc	0	114s	cargo build -p messaging-svc --release --locked
+notification-svc	0	45s	cargo build -p notification-svc --release --locked
+sticky-relay	0	87s	cargo build -p sticky-relay --release --locked
+sticky-svc	0	29s	cargo build -p sticky-svc --release --locked
+task-svc	0	46s	cargo build -p task-svc --release --locked
+telemetry-svc	0	47s	cargo build -p telemetry-svc --release --locked
+ws-gateway	0	66s	cargo build -p ws-gateway --release --locked
+email-worker-no-default-features	0	41s	cargo build -p email-worker --release --locked --no-default-features
+email-worker-all-features	0	1s	cargo build -p email-worker --release --locked --all-features
+email-worker-dockerfile-cmd	0	0s	cargo build -p email-worker --release --locked --features smtp-lettre
+ws-gateway-dockerfile-cmd	0	1s	cargo build -p ws-gateway --release --locked --bin ws-gateway --bin delivery-svc --bin outbox-redrive
+DONE

@@ -106,11 +106,15 @@ pub fn encode(record: &Record) -> Result<Vec<Message>, ParkError> {
         let mut piece = record.clone();
         piece.v = PARKED_VERSION;
         piece.recipients = part.to_vec();
-        let value = serde_json::to_vec(&piece).map_err(|error| ParkError::Encode(error.to_string()))?;
+        let value =
+            serde_json::to_vec(&piece).map_err(|error| ParkError::Encode(error.to_string()))?;
         if value.len() > MAX_PARKED_BYTES {
             return Err(ParkError::TooLarge);
         }
-        out.push(Message { key: key.clone(), value });
+        out.push(Message {
+            key: key.clone(),
+            value,
+        });
     }
     Ok(out)
 }
@@ -124,6 +128,17 @@ pub fn decode(value: &[u8]) -> Result<Record, ParkError> {
     }
     if record.recipients.is_empty() || record.outbox.is_empty() {
         return Err(ParkError::Empty);
+    }
+    // Go's `[]byte` field refuses invalid base64 at decode time; an `outbox_bytes()` of `unwrap_or_default`
+    // would otherwise turn it into an EMPTY member written to every recipient's outbox.
+    match base64::engine::general_purpose::STANDARD.decode(record.outbox.as_bytes()) {
+        Ok(bytes) if !bytes.is_empty() => {}
+        Ok(_) => return Err(ParkError::Empty),
+        Err(error) => {
+            return Err(ParkError::Encode(format!(
+                "parked record outbox is not base64: {error}"
+            )));
+        }
     }
     Ok(record)
 }
@@ -244,8 +259,14 @@ mod tests {
         assert_eq!(decoded.outbox_bytes(), b"\x01raw-bytes");
         assert_eq!(decoded.score_ms, 123);
         let text = String::from_utf8(messages[0].value.clone()).unwrap();
-        assert!(text.contains(r#""eventId":"e1""#) && text.contains(r#""type":"channel.message.created""#));
-        assert!(!text.contains(r#""err""#), "an empty err is omitted like Go's omitempty");
+        assert!(
+            text.contains(r#""eventId":"e1""#)
+                && text.contains(r#""type":"channel.message.created""#)
+        );
+        assert!(
+            !text.contains(r#""err""#),
+            "an empty err is omitted like Go's omitempty"
+        );
     }
 
     #[test]
@@ -253,7 +274,10 @@ mod tests {
         let messages = encode(&record(MAX_RECIPIENTS_PER_RECORD * 2 + 1)).unwrap();
         assert_eq!(messages.len(), 3);
         assert!(messages.iter().all(|m| m.key == b"e1"));
-        let total: usize = messages.iter().map(|m| decode(&m.value).unwrap().recipients.len()).sum();
+        let total: usize = messages
+            .iter()
+            .map(|m| decode(&m.value).unwrap().recipients.len())
+            .sum();
         assert_eq!(total, MAX_RECIPIENTS_PER_RECORD * 2 + 1);
     }
 
@@ -277,9 +301,19 @@ mod tests {
             decode(br#"{"v":2,"outbox":"AQ==","recipients":["u"]}"#),
             Err(ParkError::UnsupportedVersion(2))
         ));
-        assert!(matches!(decode(br#"{"v":1,"outbox":"AQ==","recipients":[]}"#), Err(ParkError::Empty)));
-        assert!(matches!(decode(br#"{"v":1,"outbox":"","recipients":["u"]}"#), Err(ParkError::Empty)));
+        assert!(matches!(
+            decode(br#"{"v":1,"outbox":"AQ==","recipients":[]}"#),
+            Err(ParkError::Empty)
+        ));
+        assert!(matches!(
+            decode(br#"{"v":1,"outbox":"","recipients":["u"]}"#),
+            Err(ParkError::Empty)
+        ));
         assert!(decode(b"nope").is_err());
+        assert!(
+            decode(br#"{"v":1,"outbox":"!!!","recipients":["u"]}"#).is_err(),
+            "invalid base64 is undecodable"
+        );
     }
 
     #[test]
@@ -289,8 +323,14 @@ mod tests {
         let mut refusals = HashMap::new();
         refusals.insert("a".to_owned(), 3);
         refusals.insert("b".to_owned(), 2);
-        assert_eq!(policy.select(Duration::from_secs(1), false, &owed, &refusals), ["a"]);
-        assert_eq!(policy.reason(Duration::from_secs(1), false), REASON_REJECTED);
+        assert_eq!(
+            policy.select(Duration::from_secs(1), false, &owed, &refusals),
+            ["a"]
+        );
+        assert_eq!(
+            policy.reason(Duration::from_secs(1), false),
+            REASON_REJECTED
+        );
     }
 
     #[test]
@@ -304,11 +344,21 @@ mod tests {
         // a general outage (store not healthy) never parks on age: the records are still in Kafka
         assert!(policy.select(old, false, &owed, &none).is_empty());
         // too young
-        assert!(policy.select(Duration::from_secs(60), true, &owed, &none).is_empty());
+        assert!(
+            policy
+                .select(Duration::from_secs(60), true, &owed, &none)
+                .is_empty()
+        );
         // age rule disabled
-        let off = ParkPolicy { after: Duration::ZERO, ..policy };
+        let off = ParkPolicy {
+            after: Duration::ZERO,
+            ..policy
+        };
         assert!(off.select(old, true, &owed, &none).is_empty());
-        let never = ParkPolicy { rejected_attempts: 0, ..policy };
+        let never = ParkPolicy {
+            rejected_attempts: 0,
+            ..policy
+        };
         assert!(never.select(Duration::ZERO, true, &owed, &none).is_empty());
     }
 
@@ -320,7 +370,10 @@ mod tests {
         let next = next_refusals(&previous, &["a".to_owned(), "b".to_owned()]);
         assert_eq!(next.get("a"), Some(&3));
         assert_eq!(next.get("b"), Some(&1));
-        assert!(!next.contains_key("gone"), "a recipient not refused this time starts over");
+        assert!(
+            !next.contains_key("gone"),
+            "a recipient not refused this time starts over"
+        );
         assert!(next_refusals(&previous, &[]).is_empty());
     }
 }

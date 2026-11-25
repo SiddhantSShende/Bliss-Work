@@ -47,8 +47,8 @@ pub const IN_PROGRESS: &str = "http_requests_inprogress";
 /// `Instrumentator` defaults.
 pub const DURATION_BUCKETS: [f64; 3] = [0.1, 0.5, 1.0];
 pub const DURATION_HIGHR_BUCKETS: [f64; 21] = [
-    0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 7.5,
-    10.0, 30.0, 60.0,
+    0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0,
+    7.5, 10.0, 30.0, 60.0,
 ];
 
 /// Install the global recorder with the instrumentator's histogram buckets.
@@ -59,7 +59,10 @@ pub fn install_recorder() -> Result<PrometheusHandle, BuildError> {
 /// The configured builder, for callers that need more than the default install.
 pub fn builder() -> Result<PrometheusBuilder, BuildError> {
     PrometheusBuilder::new()
-        .set_buckets_for_metric(Matcher::Full(DURATION_SECONDS.to_owned()), &DURATION_BUCKETS)?
+        .set_buckets_for_metric(
+            Matcher::Full(DURATION_SECONDS.to_owned()),
+            &DURATION_BUCKETS,
+        )?
         .set_buckets_for_metric(
             Matcher::Full(DURATION_HIGHR_SECONDS.to_owned()),
             &DURATION_HIGHR_BUCKETS,
@@ -176,10 +179,10 @@ pub mod go {
             return next.run(request).await;
         }
         let method = method_label(request.method().as_str());
-        let path = request
-            .extensions()
-            .get::<MatchedPath>()
-            .map_or_else(|| UNMATCHED.to_owned(), |matched| matched.as_str().to_owned());
+        let path = request.extensions().get::<MatchedPath>().map_or_else(
+            || UNMATCHED.to_owned(),
+            |matched| matched.as_str().to_owned(),
+        );
         let started = Instant::now();
         let response = next.run(request).await;
         if path != WS_PATH {
@@ -225,7 +228,11 @@ mod tests {
     #[test]
     fn buckets_are_the_instrumentator_defaults_and_sorted() {
         assert_eq!(DURATION_BUCKETS, [0.1, 0.5, 1.0]);
-        assert!(DURATION_HIGHR_BUCKETS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            DURATION_HIGHR_BUCKETS
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        );
         assert_eq!(DURATION_HIGHR_BUCKETS.len(), 21);
         assert!(builder().is_ok());
     }

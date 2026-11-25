@@ -8,7 +8,7 @@ use bliss_auth::jwks::{HttpJwksFetcher, JwksCache, JwksConfig};
 use bliss_authz::{AuthzGuard, FailFastPolicy, GuardOptions};
 use bliss_config::Env;
 use bliss_crypto::pg::PgDekStore;
-use bliss_crypto::{BlindIndexKey, Cryptor, DEFAULT_CACHE_TTL, DevKekProvider};
+use bliss_crypto::{BlindIndexKey, Cryptor, DevKekProvider};
 use bliss_db::config::PrivilegedRolePolicy;
 use bliss_db::{Db, DbConfig};
 use bliss_redis::Redis;
@@ -21,7 +21,6 @@ use integrations_svc::workers::{KafkaPublisher, OutboxWorker, spawn_org_consumer
 use integrations_svc::{maintenance, middleware};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tracing_subscriber::EnvFilter;
 
 const MIGRATION_LOCK_KEY: &str = "taskboard:migrations";
 
@@ -46,15 +45,8 @@ fn healthcheck(port: u16) -> ExitCode {
 
 async fn run() -> Result<(), String> {
     let env = Env::from_process();
-    let filter = env
-        .get_ci("LOG_LEVEL")
-        .filter(|value| !value.is_empty())
-        .unwrap_or("info");
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(EnvFilter::try_new(filter).map_err(|_| "invalid LOG_LEVEL")?)
-        .try_init()
-        .map_err(|error| error.to_string())?;
+    // Legacy `configure_logging(settings.log_level)`: structlog JSON lines (see `structlog_layer.rs`).
+    integrations_svc::structlog_layer::init(env.get_ci("LOG_LEVEL").unwrap_or("info"))?;
     let config = Config::from_env(&env).map_err(|error| error.to_string())?;
     let mut db_config = DbConfig::new("integrations-svc", config.database_url.clone());
     db_config.privileged_role = if config.tb_env.eq_ignore_ascii_case("development") {
@@ -75,6 +67,8 @@ async fn run() -> Result<(), String> {
     bliss_db::migrate::run_with_lock_key(&db, &migration_dir, MIGRATION_LOCK_KEY)
         .await
         .map_err(|error| format!("integrations-svc migrations failed: {error}"))?;
+    // Legacy `instrument_pool(engine, service="integrations-svc")`: `db_pool_*` gauges (the db-pool alerts read them).
+    let _pool_metrics = db.spawn_pool_gauges(Duration::from_secs(15));
     db.require_forced_rls(&[
         "integration_connections",
         "oauth_states",
@@ -101,14 +95,14 @@ async fn run() -> Result<(), String> {
     let kek = DevKekProvider::new(
         &config.data_kek_passphrase,
         config.data_kek_salt.as_bytes(),
-        1,
+        config.data_kek_version,
     )
     .map_err(|error| error.to_string())?;
     let cryptor = Arc::new(Cryptor::new(
         kek,
         PgDekStore,
         BlindIndexKey::from_secret(&config.data_blind_index_key),
-        DEFAULT_CACHE_TTL,
+        config.data_dek_cache_ttl,
     ));
     let metrics = bliss_http_metrics::install_recorder()
         .map_err(|error| format!("metrics recorder initialization failed: {error}"))?;
@@ -143,7 +137,8 @@ async fn run() -> Result<(), String> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let outbox = OutboxWorker::new(
         db.clone(),
-        KafkaPublisher::new(config.kafka_brokers.clone(), config.kafka_security.clone()),
+        KafkaPublisher::new(config.kafka_brokers.clone(), config.kafka_security.clone())
+            .with_trace_headers(config.tracing_enabled),
     )
     .spawn(shutdown_rx.clone());
     let refresh = RefreshWorker {
@@ -182,6 +177,7 @@ async fn run() -> Result<(), String> {
     // Outermost layer of the application router (inside `wrap_allow`, which only rewrites the `Allow` header of
     // the final response): HTTP RED metrics must also see the 401/429/413 answered by the layers above.
     let app = bliss_http_metrics::instrument(app);
+    // `http_request_size_bytes` / `http_response_size_bytes`: not ported (see REQUESTS.md; nothing reads them).
     let app = middleware::wrap_allow(app);
     let listener = TcpListener::bind(("0.0.0.0", config.port))
         .await
@@ -267,16 +263,9 @@ fn main() -> ExitCode {
             .build()
         {
             Ok(runtime) => match runtime.block_on(async {
-                let filter = env
-                    .get_ci("LOG_LEVEL")
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or("info");
-                let _ = tracing_subscriber::fmt()
-                    .json()
-                    .with_env_filter(
-                        EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("info")),
-                    )
-                    .try_init();
+                let _ = integrations_svc::structlog_layer::init(
+                    env.get_ci("LOG_LEVEL").unwrap_or("info"),
+                );
                 prune_event_tables(dry_run).await
             }) {
                 Ok(()) => ExitCode::SUCCESS,

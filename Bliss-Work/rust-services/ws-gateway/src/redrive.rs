@@ -23,10 +23,16 @@ pub const DEFAULT_CHUNK: usize = 500;
 
 /// What to do with one parked message.
 #[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "short-lived command value; boxing would only add an allocation"
+)]
 pub enum Disposition {
     Undecodable,
     /// Older than `max_age`; `recipients` still counts toward the total.
-    Expired { recipients: usize },
+    Expired {
+        recipients: usize,
+    },
     Live(Record),
 }
 
@@ -36,7 +42,9 @@ pub fn classify(value: &[u8], now_ms: i64, max_age: Duration) -> Disposition {
     };
     let age_ms = now_ms.saturating_sub(record.score_ms);
     if age_ms > i64::try_from(max_age.as_millis()).unwrap_or(i64::MAX) {
-        return Disposition::Expired { recipients: record.recipients.len() };
+        return Disposition::Expired {
+            recipients: record.recipients.len(),
+        };
     }
     Disposition::Live(record)
 }
@@ -110,7 +118,10 @@ mod tests {
         ));
         // exactly at the limit is still live (Go: `> MaxAge`)
         let edge = now - 24 * 60 * 60 * 1000;
-        assert!(matches!(classify(&parked(edge, 1), now, DEFAULT_MAX_AGE), Disposition::Live(_)));
+        assert!(matches!(
+            classify(&parked(edge, 1), now, DEFAULT_MAX_AGE),
+            Disposition::Live(_)
+        ));
     }
 
     #[test]
@@ -121,13 +132,23 @@ mod tests {
             br#"{"v":1,"outbox":"AQ==","recipients":[],"scoreMs":1}"#,
             br#"{"v":1,"outbox":"","recipients":["u"],"scoreMs":1}"#,
         ] {
-            assert!(matches!(classify(bad, 10, DEFAULT_MAX_AGE), Disposition::Undecodable));
+            assert!(matches!(
+                classify(bad, 10, DEFAULT_MAX_AGE),
+                Disposition::Undecodable
+            ));
         }
     }
 
     #[test]
     fn the_report_matches_the_go_tool() {
-        let stats = Stats { records: 3, undecodable: 1, expired: 1, recipients: 9, written: 4, failed: 0 };
+        let stats = Stats {
+            records: 3,
+            undecodable: 1,
+            expired: 1,
+            recipients: 9,
+            written: 4,
+            failed: 0,
+        };
         assert_eq!(
             stats.report(true),
             "records=3 undecodable=1 expired=1 recipients=9 written=4 failed=0"

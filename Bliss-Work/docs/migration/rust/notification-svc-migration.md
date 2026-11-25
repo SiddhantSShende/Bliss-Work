@@ -1,0 +1,120 @@
+# notification-svc: Go -> Rust migration
+
+**STATUS: written without a compiler; never compiled or executed.** Nothing below claims that the code builds, passes a test or matches
+the legacy byte for byte; "intended to match legacy `file:line`" is the strongest statement made. Source: `rust-services/notification-svc/`
+(new workspace member `notification-svc`, to be listed by the lead; see its `REQUESTS.md`). Legacy: `services/notification-svc` (Go, chi, pgx,
+kafka-go, shared `jwtauth` / `authzver` / `kafkaauth`). Migrations are in `services/notification-svc/internal/db/migrations` (7 files, no
+`services/notification-svc/migrations` directory exists); the Rust image copies them to `/migrations` and `bliss-db`'s runner applies them with the same
+`taskboard:migrations` lock and `schema_migrations` ledger.
+
+## Owner decision D-02 (notification part): OPEN, legacy behaviour ported behind a boundary
+
+Implemented exactly as legacy, behind `src/repo.rs` (all SQL) and `src/access.rs` (the scope boundary):
+
+* no RLS policy, no `FORCE ROW LEVEL SECURITY`, no `require_forced_rls` call, no policy migration;
+* a recipient lists, counts and marks read the notifications addressed to them from EVERY organisation (`recipient_id` predicate only; the
+  token's org is never a filter; the org is used only for the `notification.read` event and its outbox `org_id`);
+* `device_tokens` registration upserts on the globally unique `token` and rewrites `org_id`/`user_id`/`device_id` (cross-user reassignment kept), after
+  deleting the caller's other token for the same `(user_id, device_id)`; unregister is scoped to the caller; invalid-token cleanup is by token; org
+  purge deletes by `org_id`.
+
+Scope used: HTTP routes run in `Access::User` (tenant transaction binding `app.org_id` AND `app.user_id`, so a future recipient-keyed policy would be
+satisfied); consumer, purge, outbox, readiness, retention and the push dispatcher's token lookup/cleanup run in `Access::System`
+(`CrossOrgWorker`). With no policy today the scope changes nothing about visible rows.
+
+**Exactly what is blocked until the owner answers** (decision form rows 4-6): (a) any RLS policy on `notifications` / `device_tokens` / `outbox` /
+`consumed_events` (and so the startup `require_forced_rls` check); (b) whether device-token reassignment across users may stay (if yes it should move
+to a narrowly authorised operation instead of `Access::User`; if no, `register_device` changes); (c) organisation-deletion and retention scope per table
+(today: purge deletes notifications, UNPUBLISHED outbox rows and device tokens; `consumed_events` is not purged by org because it has no org column;
+published outbox rows and `consumed_events` age out through the retention job); (d) whether notifications become org-keyed. Nothing else is blocked:
+every route, consumer and worker is implemented.
+
+## Legacy map
+
+| Legacy | Rust | Status |
+|---|---|---|
+| `cmd/server/main.go` (startup, 10 s drain, config validation, Kafka security check, FCM optional/fail-loud, migrations, workers) | `src/main.rs`, `src/config.rs` | implemented; port FIXED 8003; `MIGRATIONS_DIR` (default `/migrations`) is new |
+| `internal/config` | `src/config.rs` | implemented (empty env value = unset; same defaults and error order) |
+| `internal/db` (pool 10, migration ledger + advisory lock) | `bliss-db` + `main.rs` | via the shared crate (MinConns 2 and idle timeout have no equivalent) |
+| `internal/httpapi/httpapi.go` routes | `src/api.rs` | implemented, see Routes |
+| `internal/httpapi/devices.go` | `src/api.rs` (`parse_register_device`, handlers) | implemented |
+| `internal/httpapi/metrics.go` | `bliss_http_metrics::go` (`http_requests_total{method,path,status}`, `http_request_duration_seconds{method,path}`, default buckets, `/metrics` excluded) | implemented via shared crate; see differences |
+| `shared/jwtauth` middleware | `api_auth_layer` over `bliss_auth::Authenticator` | implemented; see differences |
+| `shared/authzver` with `AllowAdmins()` | `bliss_authz::AuthzGuard`, `GuardOptions{allow_admins: true}` (label `go-http`, policy `ProbeAfterWindow` = the Go twin) | implemented |
+| `internal/events` | `src/events.rs` | implemented (topics, types, kinds, consumed shapes, two produced events) |
+| `internal/consumer/consumer.go` (+ `billing.go`, `billingnotice.go`, `orgdelete.go`, `poison.go`) | `src/consumer.rs`, `src/text.rs` | implemented |
+| `internal/orgadmins` | `src/orgadmins.rs` | implemented |
+| `internal/outbox` | `bliss-outbox-worker` + `Repository::enqueue_outbox` (stores `org_id`) | implemented through the shared worker |
+| `internal/push/{fcm,dispatcher,message,store}.go` | `src/push.rs`, `src/repo.rs` | implemented; FCM behind trait `Sender`, `reqwest` + `ring` suffice (no new crate) |
+| `cmd/prune-event-tables` | `src/prune.rs`; `notification-svc prune-event-tables [--dry-run]`, also selected by program name `prune-event-tables` | implemented |
+| `internal/tracing` (OTel) | none | NOT ported (no OTel crate in the workspace; see below) |
+| `*_test.go` | `src/**` unit tests and `tests/postgres.rs` (`#[ignore]`d, `tests/run-postgres-tests.sh`) | pure logic covered; Go DB/HTTP/Kafka tests not ported one-for-one |
+
+## Routes (legacy `httpapi.go` Router)
+
+| Route | Contract kept |
+|---|---|
+| `GET /healthz` | `{"status":"ok","version":IMAGE_TAG or "dev"}\n` |
+| `GET /readyz` | 200 `ready` (text/plain), or 503 error envelope `database unreachable` after a 3 s bound |
+| `GET /metrics` | open, not counted |
+| `GET /api/v1/notifications` | no `limit`/`cursor` -> bare array, LIMIT 200; otherwise `{"items","nextCursor"}` page (default 10, max 50, 400 `invalid notification page size` / `invalid read filter` (only `true`/`false`) / `invalid notification cursor`); keyset on `(created_at,id) DESC`; cursor = unpadded base64url of `{"createdAt":RFC3339Nano UTC,"id":uuid}`; item keys `id,kind,text,taskId,channelId,conversationId,messageId,callId,read,createdAt` with `null` for absent ids, `createdAt` = `2006-01-02T15:04:05.000Z` truncated to milliseconds by PostgreSQL |
+| `GET /api/v1/notifications/unread-count` | `{"unreadCount","tasksUnreadCount"}` (`kind LIKE 'TASK\_%'`) |
+| `POST /api/v1/notifications/read-all` | 204; one id-less `notification.read` event only if a row changed |
+| `POST /api/v1/notifications/read-by-tasks` | body `{"taskIds":[...]}` (64 KiB, max 200, each a UUID) -> `{"updated":n}`; one event per flipped row |
+| `POST /api/v1/notifications/read-by-target` | exactly one of `conversationId`/`channelId`/`callId` (4 KiB) -> `{"updated":n}` |
+| `POST /api/v1/notifications/{id}/read` | 204; 404 `notification not found`; 400 `invalid notification id`; event only on a real change |
+| `POST /api/v1/devices` | validation and messages as `parseRegisterDevice` (deviceId 8-128, token 20-4096 without whitespace, platform `android`, appVersion <= 64); 200 `{"pushEnabled":bool}` |
+| `DELETE /api/v1/devices` | `deviceId` or `token` required; 204, idempotent |
+
+There are **no internal (`X-Internal-Token`) routes** and **no rate limiter** in the legacy service, so none was written (D-06 does not apply: there is no
+bucket scope or number to reproduce). `AUTH_INTERNAL_TOKEN` is only the outbound credential for the admins lookup. Error shapes are the Go ones:
+handlers answer `{"error":{"code","message","requestId"}}` (not `{"detail":...}`); the bearer middleware answers Go `http.Error` bodies
+(`text/plain`, `{"error":"missing bearer token"|"invalid token"|"<authz code>"}\n`). Unknown path is chi's `404 page not found\n` (text/plain); wrong method
+is axum's 405 (empty body, `Allow`). Security headers, CORS (credentialed echo, desktop origins always, loopback while `WEB_ORIGIN` is not https, preflight
+204 with `Max-Age: 600`) and `X-Request-Id` (kept up to 128 bytes, else a hyphenated UUIDv4) are reproduced.
+
+## Kafka
+
+| What | Value (cited from legacy) |
+|---|---|
+| Consumer group | `notification-svc` (`consumer.New`) |
+| Topics consumed | `task.events.v1`, `auth.events` (org.deleted, org.delete_*, billing.notice), `messaging.events.v1`, `billing.events.v1` (`events.go`) |
+| Start offset for a partition with no commit | `latest` (kafka-go `LastOffset`), so a new topic is not replayed |
+| Produced | `notification.events.v1` through the outbox (key = recipient id): `notification.created` (type, eventId, orgId, occurredAt, notificationId, recipientId, kind, text, optional taskId/channelId/conversationId/messageId/callId) and `notification.read` (type, eventId, orgId, occurredAt, recipientId, optional notificationId) |
+| Dead letter | `notification.events.v1.dlq`: raw bytes and key of an unparseable / invalid-id message, produced after the batch transaction committed |
+| Batching | up to 200 messages, 25 ms linger, one transaction, offsets committed after it; permanent PG error (class 22, 23502/23503/23514) -> re-project one message per SAVEPOINT and dead-letter only the offender; anything else transient -> nothing committed |
+| Dedup | `consumed_events(event_id)`; per-recipient ids are UUIDv5(NameSpaceURL, `eventId:recipient`); billing-svc events (no `eventId`) hash `rawBytes:recipient` |
+| Event -> kind | task.assigned/acknowledged/completed/ignored/left/withdrawn -> `TASK_*`; channel.member.joined -> `CHANNEL_ADDED`; channel.renamed -> push only (`CHANNEL_RENAMED`, never stored); message.created -> `DM_MESSAGE`; channel.message.created -> `CHANNEL_MESSAGE` / `CHANNEL_CREATED`; call.scheduled/ring/started/ended/missed -> `MEETING_*`, `CALL_ADDED`, `CALL_MISSED`; billing.notice -> `SUBSCRIPTION_NOTICE`; org.delete_* -> `ORG_DELETE_*`; billing `membership.*` -> `MEMBERSHIP_*` (admins via auth-svc `GET /internal/v1/orgs/{org}/admins`, lookup failure is transient) |
+| Org deletion | `org.deleted` deletes the org's notifications, its unpublished outbox rows and its device tokens (idempotent, not dedup-guarded) |
+| Outbox | claim 100, advisory-lock single drainer, `FOR UPDATE SKIP LOCKED`, 1 MiB oversize quarantine, 600 attempts quarantine, broker ack before `published_at` |
+
+## Differences from the legacy (all deliberate or forced; none verified at runtime)
+
+1. **Consumer abandon**: legacy stopped the whole process (`c.stop()`) so the restart redelivered; this port seeks every partition back and retries in-process.
+2. **Single outbox drainer** (shared worker's advisory lock) instead of concurrent `SKIP LOCKED` drainers. The outbox payload is read back as `jsonb` text, as in
+   legacy (PostgreSQL-normalised, not byte-identical to the Go `json.Marshal` output; semantically the same).
+3. **Metrics**: `instrument` is outermost (brief), so handler 500s and CORS preflights are counted (legacy: not). Unmatched routes are labelled `unmatched` (legacy `other`);
+   the `method` label is bounded (legacy raw). Go runtime/process collectors of `promhttp` are not exposed. New, from the brief's rules:
+   `kafka_consumer_oldest_inflight_event_age_seconds` / `kafka_consumer_last_commit_timestamp_seconds{service="notification-svc"}` and `outbox_dead_lettered_total`.
+4. **Auth**: `bliss-auth` requires `iat` and `sub` (PyJWT semantics; auth-svc mints both) where Go `jwx` required only `exp`; a missing `org_id` is `invalid token` in both.
+   An unreachable JWKS is 401 `invalid token` (as Go) although `bliss-auth` reports 503 internally. A scheme other than exactly `Bearer ` (case-sensitive) is `missing bearer token`, as Go.
+5. **Not ported**: OpenTelemetry (spans, W3C propagation on Kafka headers; no OTel crate in the workspace), the legacy per-request `authdiag` log lines (marked TEMPORARY),
+   the panic recoverer (no `tower-http`), the 10 s `ReadHeaderTimeout`, Go `slog` line format (JSON via `tracing-subscriber`; the `bliss-observability` slog logger is available if wanted).
+6. **Go `json` leniency** is reproduced by hand (`src/gojson.rs`): case-insensitive keys, `null` = zero value, wrong-typed field = malformed, trailing data after the first value ignored for request
+   bodies. Differences: invalid UTF-8 inside a JSON string is an error here (Go substitutes U+FFFD); a request body over its limit is a 400 (devices: Go truncated silently at 8 KiB).
+7. **Postgres role**: `bliss-db` refuses a `BYPASSRLS`/superuser role outside `TB_ENV=development` (see QUESTIONS in `REQUESTS.md`).
+8. `GET` also answers `HEAD` in axum; chi answers 405.
+9. The retention job is a subcommand of the one binary (also reachable under the legacy program name `prune-event-tables`, installed as a second copy in the image).
+
+## Uncompiled files (all of them)
+
+`rust-services/notification-svc/`: `Cargo.toml`, `Dockerfile`, `Dockerfile.dockerignore`, `deploy/docker-compose.rust.yml`, `REQUESTS.md`,
+`src/{lib,main,config,access,repo,api,consumer,events,gojson,rfc3339,text,push,orgadmins,prune}.rs`, `tests/common/mod.rs`, `tests/postgres.rs`,
+`tests/run-postgres-tests.sh`. Unit tests are in the `#[cfg(test)]` modules of `gojson`, `rfc3339`, `config`, `events`, `text`, `repo`, `push`, `orgadmins`, `consumer`, `api`, `prune`.
+
+## Remaining / unverified
+
+* Compile, clippy, run all unit tests; run `tests/postgres.rs` on a throwaway database.
+* Differential run against the Go service (list pagination and cursors, JSON escaping, error bodies, CORS, the full consumer event matrix, dedup ids against Go `uuid.NewSHA1`).
+* Real FCM against a test Firebase project (RS256 signing via `ring` needs a PKCS#8 RSA key, as the legacy did); Kafka (DLQ, seek-back, `latest` start) and auth-svc admins lookup integration.
+* Observability: dashboards/alerts that select `http_requests_total{path="other"}` or Go runtime metrics.

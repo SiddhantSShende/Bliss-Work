@@ -30,13 +30,35 @@ pub async fn harness() -> Harness {
     bliss_db::migrate::run(&admin, Path::new("/services/telemetry-svc/migrations"))
         .await
         .expect("legacy telemetry-svc migrations");
-    let mut tx = admin.begin_system(SystemPurpose::CrossOrgWorker).await.unwrap();
-    sqlx::query("GRANT USAGE ON SCHEMA public TO telemetry_app_test").execute(tx.conn()).await.unwrap();
-    sqlx::query("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO telemetry_app_test")
-        .execute(tx.conn()).await.unwrap();
+    let mut tx = admin
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .unwrap();
+    sqlx::query("GRANT USAGE ON SCHEMA public TO telemetry_app_test")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO telemetry_app_test",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
-    let app = Db::connect(&DbConfig::new("telemetry-svc-test-app", app_url)).await.expect("app role");
-    let kek = DevKekProvider::new("telemetry-test-passphrase", b"telemetry-test-salt-01234", 1).unwrap();
-    let cryptor = Cryptor::new(kek, PgDekStore, BlindIndexKey::from_secret("telemetry-test-blind"), DEFAULT_CACHE_TTL);
-    Harness { admin, app, cryptor }
+    let app = Db::connect(&DbConfig::new("telemetry-svc-test-app", app_url))
+        .await
+        .expect("app role");
+    let kek =
+        DevKekProvider::new("telemetry-test-passphrase", b"telemetry-test-salt-01234", 1).unwrap();
+    let cryptor = Cryptor::new(
+        kek,
+        PgDekStore,
+        BlindIndexKey::from_secret("telemetry-test-blind"),
+        DEFAULT_CACHE_TTL,
+    );
+    Harness {
+        admin,
+        app,
+        cryptor,
+    }
 }

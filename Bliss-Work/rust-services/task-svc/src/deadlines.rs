@@ -133,7 +133,11 @@ pub async fn sweep_due_deadlines(
         .await
         .map_err(|error| internal_db_error("commit deadline sweep", error))?;
     if missed > 0 {
-        tracing::info!(tasks = due.len(), assignments = missed, "task_deadlines_missed");
+        tracing::info!(
+            tasks = due.len(),
+            assignments = missed,
+            "task_deadlines_missed"
+        );
     }
     Ok(due.len())
 }
@@ -141,7 +145,7 @@ pub async fn sweep_due_deadlines(
 /// Organizations flagged suspended in Redis (fails open to none). The legacy service hands the
 /// strings straight to `CAST(... AS uuid[])`; an unparsable entry would fail the whole sweep there,
 /// here it is skipped with a warning (documented deviation).
-fn parse_suspended(raw: Vec<String>) -> Vec<Uuid> {
+pub(crate) fn parse_suspended(raw: Vec<String>) -> Vec<Uuid> {
     raw.into_iter()
         .filter_map(|value| match Uuid::parse_str(&value) {
             Ok(id) => Some(id),
@@ -257,7 +261,10 @@ mod tests {
             ]
         );
         assert_eq!(event["type"], "task.missed");
-        assert_eq!(event["assigneeUsername"], "", "an unknown user is the empty string");
+        assert_eq!(
+            event["assigneeUsername"], "",
+            "an unknown user is the empty string"
+        );
     }
 
     #[test]

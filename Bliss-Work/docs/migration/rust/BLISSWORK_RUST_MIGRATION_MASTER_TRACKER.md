@@ -1,3 +1,5 @@
+> **Superseded for the 2026-11-23 implementation phase by `INVENTORY_16_COMPLETION_MATRIX.md` (the single per-entry tracker) and `MIGRATION_STATUS.md`.** This older tracker is kept for history; its notification-svc 'Go' row and NOT_STARTED rows are stale.
+
 # BlissWork Rust Migration Master Tracker
 
 Last updated: 2026-11-20

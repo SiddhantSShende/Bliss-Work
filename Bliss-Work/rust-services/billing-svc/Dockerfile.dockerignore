@@ -1,0 +1,14 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/billing-svc
+!services/billing-svc/migrations
+!services/billing-svc/migrations/**
+rust-services/target
+**/tests
+**/tests/data
+**/*.env
+**/.env*
+**/*.pem
+**/*.key

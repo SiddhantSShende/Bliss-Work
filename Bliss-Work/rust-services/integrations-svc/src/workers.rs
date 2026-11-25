@@ -44,6 +44,7 @@ pub struct KafkaPublisher {
     brokers: Vec<String>,
     security: SecurityConfig,
     producers: Mutex<HashMap<String, Producer>>,
+    trace_headers: bool,
 }
 
 impl KafkaPublisher {
@@ -52,7 +53,15 @@ impl KafkaPublisher {
             brokers,
             security,
             producers: Mutex::new(HashMap::new()),
+            trace_headers: false,
         }
+    }
+
+    /// Legacy tracing-on behaviour (owner decision D-I8): a fresh W3C `traceparent` per record, only when
+    /// `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Default (and the legacy default): no headers.
+    pub fn with_trace_headers(mut self, enabled: bool) -> Self {
+        self.trace_headers = enabled;
+        self
     }
 }
 
@@ -69,21 +78,36 @@ impl Publish for KafkaPublisher {
                     topic.to_owned(),
                     self.security.clone(),
                 )
-                .client_id("integrations-svc-outbox"),
+                .client_id("integrations-svc-outbox")
+                // Legacy producer is Python/aiokafka (murmur2); see bliss-kafka partitioner.
+                .partitioner(bliss_kafka::partitioner::Partitioner::Murmur2),
             );
         }
         let producer = producers
             .get(topic)
             .ok_or_else(|| "Kafka producer construction failed".to_owned())?;
-        // The legacy sends no Kafka headers unless OpenTelemetry tracing is enabled (it is not in
-        // this deployment); a header is added only when a span is active.
-        producer
-            .publish(&[Message {
-                key: key.to_vec(),
-                value: payload.to_vec(),
-            }])
-            .await
-            .map_err(|e| e.to_string())
+        // The legacy sends no Kafka headers unless OpenTelemetry tracing is enabled
+        // (`OTEL_EXPORTER_OTLP_ENDPOINT`); then `inject_headers()` adds `traceparent` of a fresh PRODUCER span.
+        let message = [Message {
+            key: key.to_vec(),
+            value: payload.to_vec(),
+        }];
+        let result = if self.trace_headers
+            && let Some(traceparent) = crate::trace::new_traceparent()
+        {
+            producer
+                .publish_with_headers(
+                    &message,
+                    &[bliss_kafka::producer::Header {
+                        key: "traceparent".to_owned(),
+                        value: traceparent.into_bytes(),
+                    }],
+                )
+                .await
+        } else {
+            producer.publish(&message).await
+        };
+        result.map_err(|e| e.to_string())
     }
 }
 
@@ -247,6 +271,18 @@ impl<P: Publish + 'static> OutboxWorker<P> {
 // ── org.deleted consumer ────────────────────────────────────────────────────────────────────
 
 pub const ORG_TOPIC: &str = "auth.events";
+/// Owner decision D-I9. Legacy `AIOKafkaConsumer(..., auto_offset_reset="latest")`; the shared consumer default is
+/// `earliest`. `false` keeps the Rust default; flipping this one constant reproduces the legacy exactly (it only
+/// matters for a consumer group with no committed offset; the purge is idempotent either way).
+pub const ORG_CONSUMER_LEGACY_OFFSET_RESET: bool = false;
+
+fn org_offset_reset() -> &'static str {
+    if ORG_CONSUMER_LEGACY_OFFSET_RESET {
+        "latest"
+    } else {
+        "earliest"
+    }
+}
 pub const ORG_GROUP: &str = "integrations-svc";
 const MAX_BATCH_SIZE: usize = 200;
 const BATCH_LINGER: Duration = Duration::from_millis(250);
@@ -350,14 +386,19 @@ pub fn spawn_org_consumer(
     mut shutdown: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-    // Observation only (stuck-consumer gauges the PythonConsumerStuckOnOneEvent alert reads; `for: 30m`): no
-    // commit, retry or seek-back decision depends on it. ONE tracker spans reconnects; it is zeroed only on
-    // deliberate shutdown.
-    let mut stuck = StuckTracker::new("integrations-svc", ORG_GROUP);
+        // Observation only (stuck-consumer gauges the PythonConsumerStuckOnOneEvent alert reads; `for: 30m`): no
+        // commit, retry or seek-back decision depends on it. ONE tracker spans reconnects; it is zeroed only on
+        // deliberate shutdown.
+        let mut stuck = StuckTracker::new("integrations-svc", ORG_GROUP);
         let mut attempt = 0u32;
         while !*shutdown.borrow() {
-            let consumer = match Consumer::new(&brokers, ORG_GROUP, &[ORG_TOPIC], security.clone())
-            {
+            let consumer = match Consumer::with_offset_reset(
+                &brokers,
+                ORG_GROUP,
+                &[ORG_TOPIC],
+                security.clone(),
+                org_offset_reset(),
+            ) {
                 Ok(consumer) => consumer,
                 Err(error) => {
                     attempt = attempt.saturating_add(1);

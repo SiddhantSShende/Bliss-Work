@@ -44,7 +44,14 @@ use crate::comments::{bearer, last_param, limit_value, parse_uuid, python_iso, t
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 100;
 const ACTIVE: [&str; 2] = ["SENT", "ACKNOWLEDGED"];
-const ALL_STATUSES: [&str; 6] = ["SENT", "ACKNOWLEDGED", "IGNORED", "COMPLETED", "LEFT", "MISSED"];
+const ALL_STATUSES: [&str; 6] = [
+    "SENT",
+    "ACKNOWLEDGED",
+    "IGNORED",
+    "COMPLETED",
+    "LEFT",
+    "MISSED",
+];
 
 /// `actions_for` in `schemas.py`.
 pub(crate) fn actions_for(status: &str) -> Vec<&'static str> {
@@ -119,7 +126,7 @@ pub struct SentTask {
 // Query parameters (FastAPI shapes)
 // ---------------------------------------------------------------------------------------------
 
-fn offset_value(params: &[(String, String)]) -> Result<i64, FieldError> {
+pub(crate) fn offset_value(params: &[(String, String)]) -> Result<i64, FieldError> {
     let Some(raw) = last_param(params, "offset") else {
         return Ok(0);
     };
@@ -171,7 +178,10 @@ fn page_params(params: &[(String, String)]) -> Result<(i64, i64), ApiError> {
     match (limit, offset) {
         (Ok(limit), Ok(offset)) => Ok((limit, offset)),
         (limit, offset) => Err(ApiError::validation(
-            &[limit.err(), offset.err()].into_iter().flatten().collect::<Vec<_>>(),
+            &[limit.err(), offset.err()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
         )),
     }
 }
@@ -183,7 +193,10 @@ fn sent_params(params: &[(String, String)]) -> Result<(i64, i64, bool), ApiError
     match (limit, offset, flag) {
         (Ok(limit), Ok(offset), Ok(flag)) => Ok((limit, offset, flag)),
         (limit, offset, flag) => Err(ApiError::validation(
-            &[limit.err(), offset.err(), flag.err()].into_iter().flatten().collect::<Vec<_>>(),
+            &[limit.err(), offset.err(), flag.err()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
         )),
     }
 }
@@ -389,7 +402,12 @@ pub async fn task_detail(
     Path(task_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<StickyTask>, ApiError> {
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "GET", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "GET", None)
+            .await,
+    )?;
     let org = parse_org(&principal.org_id)?;
     let me = parse_user(&principal.user_id)?;
     let task = parse_uuid(&task_id)?;
@@ -424,7 +442,12 @@ pub async fn sent(
     Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<SentTask>>, ApiError> {
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "GET", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "GET", None)
+            .await,
+    )?;
     let (limit, offset, include_ignored) = sent_params(&params)?;
     let org = parse_org(&principal.org_id)?;
     let me = parse_user(&principal.user_id)?;
@@ -490,10 +513,18 @@ pub async fn sent(
         let task: Uuid = get(row, "id")?;
         let org_text = get::<Uuid>(row, "org_id")?.to_string();
         let task_text = task.to_string();
-        if out.last().is_none_or(|current| current.task_id != task_text) {
+        if out
+            .last()
+            .is_none_or(|current| current.task_id != task_text)
+        {
             let title = decrypt(&state.cryptor, &mut tx, &org_text, get(row, "title_enc")?).await?;
-            let description =
-                decrypt(&state.cryptor, &mut tx, &org_text, get(row, "description_enc")?).await?;
+            let description = decrypt(
+                &state.cryptor,
+                &mut tx,
+                &org_text,
+                get(row, "description_enc")?,
+            )
+            .await?;
             let project_id: Option<Uuid> = get(row, "project_id")?;
             out.push(SentTask {
                 task_id: task_text,
@@ -516,7 +547,9 @@ pub async fn sent(
         let username: String = get(row, "assignee_username")?;
         let status: String = get(row, "status")?;
         let display_name: String = get(row, "assignee_display_name")?;
-        let Some(current) = out.last_mut() else { continue };
+        let Some(current) = out.last_mut() else {
+            continue;
+        };
         current.participants.push(json!({
             "userId": assignee.to_string(),
             "username": username,
@@ -549,7 +582,10 @@ mod tests {
     use super::*;
 
     fn params(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
     }
 
     fn fields(error: &ApiError) -> Vec<Value> {
@@ -571,9 +607,18 @@ mod tests {
     #[test]
     fn paging_defaults_and_bounds_match_the_legacy_queries() {
         assert_eq!(page_params(&params(&[])).unwrap(), (50, 0));
-        assert_eq!(page_params(&params(&[("limit", "100"), ("offset", "7")])).unwrap(), (100, 7));
-        assert_eq!(fields(&page_params(&params(&[("limit", "101")])).unwrap_err())[0]["loc"], json!(["query", "limit"]));
-        assert_eq!(fields(&page_params(&params(&[("offset", "-1")])).unwrap_err())[0]["type"], "greater_than_equal");
+        assert_eq!(
+            page_params(&params(&[("limit", "100"), ("offset", "7")])).unwrap(),
+            (100, 7)
+        );
+        assert_eq!(
+            fields(&page_params(&params(&[("limit", "101")])).unwrap_err())[0]["loc"],
+            json!(["query", "limit"])
+        );
+        assert_eq!(
+            fields(&page_params(&params(&[("offset", "-1")])).unwrap_err())[0]["type"],
+            "greater_than_equal"
+        );
     }
 
     #[test]
@@ -589,12 +634,27 @@ mod tests {
     #[test]
     fn include_ignored_uses_the_camel_case_alias_and_pydantic_boolean_words() {
         assert!(!sent_params(&params(&[])).map(|p| p.2).unwrap());
-        assert!(!sent_params(&params(&[("include_ignored", "true")])).map(|p| p.2).unwrap(), "only the alias counts");
+        assert!(
+            !sent_params(&params(&[("include_ignored", "true")]))
+                .map(|p| p.2)
+                .unwrap(),
+            "only the alias counts"
+        );
         for yes in ["true", "TRUE", "1", "yes", "on", "t", "y"] {
-            assert!(sent_params(&params(&[("includeIgnored", yes)])).map(|p| p.2).unwrap(), "{yes}");
+            assert!(
+                sent_params(&params(&[("includeIgnored", yes)]))
+                    .map(|p| p.2)
+                    .unwrap(),
+                "{yes}"
+            );
         }
         for no in ["false", "0", "no", "off", "f", "n"] {
-            assert!(!sent_params(&params(&[("includeIgnored", no)])).map(|p| p.2).unwrap(), "{no}");
+            assert!(
+                !sent_params(&params(&[("includeIgnored", no)]))
+                    .map(|p| p.2)
+                    .unwrap(),
+                "{no}"
+            );
         }
         let error = sent_params(&params(&[("includeIgnored", "maybe")])).unwrap_err();
         assert_eq!(fields(&error)[0]["type"], "bool_parsing");
@@ -603,21 +663,68 @@ mod tests {
     #[test]
     fn sticky_json_keeps_the_pydantic_field_order() {
         let task = StickyTask {
-            task_id: "t".into(), org_id: "o".into(), title: String::new(), description: String::new(),
-            project_id: None, channel_id: None, sender_id: "s".into(), sender_username: String::new(),
-            sender_display_name: String::new(), my_status: "SENT".into(), actions: actions_for("SENT"),
-            status_version: 0, assigned_at: None, acknowledged_at: None, completed_at: None,
-            ignored_at: None, left_at: None, reviewed_at: None, review: None, review_rating: None,
-            deadline_at: None, missed_at: None, reassign_count: 0, reassigned_at: None,
+            task_id: "t".into(),
+            org_id: "o".into(),
+            title: String::new(),
+            description: String::new(),
+            project_id: None,
+            channel_id: None,
+            sender_id: "s".into(),
+            sender_username: String::new(),
+            sender_display_name: String::new(),
+            my_status: "SENT".into(),
+            actions: actions_for("SENT"),
+            status_version: 0,
+            assigned_at: None,
+            acknowledged_at: None,
+            completed_at: None,
+            ignored_at: None,
+            left_at: None,
+            reviewed_at: None,
+            review: None,
+            review_rating: None,
+            deadline_at: None,
+            missed_at: None,
+            reassign_count: 0,
+            reassigned_at: None,
             participants: json!([]),
         };
-        let keys: Vec<String> = serde_json::to_value(&task).unwrap().as_object().unwrap().keys().cloned().collect();
+        let keys: Vec<String> = serde_json::to_value(&task)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
         assert_eq!(
             keys,
-            ["taskId", "orgId", "title", "description", "projectId", "channelId", "senderId", "senderUsername",
-             "senderDisplayName", "myStatus", "actions", "statusVersion", "assignedAt", "acknowledgedAt",
-             "completedAt", "ignoredAt", "leftAt", "reviewedAt", "review", "reviewRating", "deadlineAt",
-             "missedAt", "reassignCount", "reassignedAt", "participants"]
+            [
+                "taskId",
+                "orgId",
+                "title",
+                "description",
+                "projectId",
+                "channelId",
+                "senderId",
+                "senderUsername",
+                "senderDisplayName",
+                "myStatus",
+                "actions",
+                "statusVersion",
+                "assignedAt",
+                "acknowledgedAt",
+                "completedAt",
+                "ignoredAt",
+                "leftAt",
+                "reviewedAt",
+                "review",
+                "reviewRating",
+                "deadlineAt",
+                "missedAt",
+                "reassignCount",
+                "reassignedAt",
+                "participants"
+            ]
         );
     }
 }

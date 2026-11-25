@@ -1,0 +1,61 @@
+[package]
+name = "messaging-svc"
+description = "Rust implementation of messaging-svc (port of the Go service in services/messaging-svc). Partial: see docs/migration/rust/messaging-svc-migration.md."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "messaging_svc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "messaging-svc"
+path = "src/main.rs"
+
+[[bin]]
+name = "gc-attachments"
+path = "src/bin/gc-attachments.rs"
+
+[[bin]]
+name = "redrive-dead-letters"
+path = "src/bin/redrive-dead-letters.rs"
+
+[[bin]]
+name = "backfill-threads"
+path = "src/bin/backfill-threads.rs"
+
+[[bin]]
+name = "prune-event-tables"
+path = "src/bin/prune-event-tables.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+bliss-auth = { path = "../crates/bliss-auth" }
+bliss-authz = { path = "../crates/bliss-authz" }
+bliss-config = { path = "../crates/bliss-config" }
+bliss-crypto = { path = "../crates/bliss-crypto", features = ["postgres"] }
+bliss-db = { path = "../crates/bliss-db", features = ["system-scope"] }
+bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
+bliss-internal-auth = { path = "../crates/bliss-internal-auth" }
+bliss-kafka = { path = "../crates/bliss-kafka" }
+bliss-observability = { path = "../crates/bliss-observability" }
+bliss-redis = { path = "../crates/bliss-redis" }
+hmac = { workspace = true }
+metrics = { workspace = true }
+metrics-exporter-prometheus = "0.16"
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = "0.10"
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[lints]
+workspace = true

@@ -14,7 +14,6 @@ use sticky_svc::app::{self, AppState, AuthFlow};
 use sticky_svc::{config, maintenance, middleware, workers};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tracing_subscriber::EnvFilter;
 
 const MIGRATION_LOCK_KEY: &str = "taskboard:sticky:migrations";
 
@@ -39,15 +38,8 @@ fn healthcheck(port: u16) -> ExitCode {
 }
 
 fn configure_logging(env: &Env) -> Result<(), String> {
-    let filter = env
-        .get_ci("LOG_LEVEL")
-        .filter(|value| !value.is_empty())
-        .unwrap_or("info");
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(EnvFilter::try_new(filter).map_err(|_| "invalid LOG_LEVEL")?)
-        .try_init()
-        .map_err(|error| error.to_string())
+    // Legacy `configure_logging(settings.log_level)`: structlog JSON lines (see `structlog_layer.rs`).
+    sticky_svc::structlog_layer::init(env.get_ci("LOG_LEVEL").unwrap_or("info"))
 }
 
 async fn run() -> Result<(), String> {
@@ -112,6 +104,12 @@ async fn run() -> Result<(), String> {
         kafka_security: config.kafka_security.clone(),
     };
 
+    if config.tracing_enabled {
+        // Legacy `setup_tracing` logs `tracing_enabled`; this build only stamps `traceparent` on outbox records.
+        tracing::warn!(
+            "tracing_enabled: OTEL_EXPORTER_OTLP_ENDPOINT is set but this build has no OpenTelemetry exporter; only Kafka traceparent headers are produced"
+        );
+    }
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let consumer = workers::spawn_consumer(
         db.clone(),
@@ -119,7 +117,9 @@ async fn run() -> Result<(), String> {
         config.kafka_security,
         shutdown_rx.clone(),
     );
-    let outbox = app::outbox_worker(state.clone()).spawn(shutdown_rx);
+    let outbox = app::outbox_worker(state.clone())
+        .with_trace_headers(config.tracing_enabled)
+        .spawn(shutdown_rx);
 
     let app = app::router(state.clone())
         .layer(axum::middleware::from_fn_with_state(
@@ -141,6 +141,10 @@ async fn run() -> Result<(), String> {
         ));
     // Outermost layer: HTTP RED metrics must see the 401/429/413 answered by the layers above.
     let app = bliss_http_metrics::instrument(app);
+    // `http_request_size_bytes` / `http_response_size_bytes` (service-local; see `http_size.rs`).
+    let app = app.layer(axum::middleware::from_fn(sticky_svc::http_size::track));
+    // axum rewrites `Allow` on a 405 after the router's own layers (see `middleware::wrap_allow`).
+    let app = middleware::wrap_allow(app);
     let listener = TcpListener::bind(("0.0.0.0", config.port))
         .await
         .map_err(|error| format!("cannot listen on port {}: {error}", config.port))?;

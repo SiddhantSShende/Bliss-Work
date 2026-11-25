@@ -52,6 +52,24 @@ pub fn park_topic_from_env(value: Option<&str>) -> Option<String> {
     }
 }
 
+/// Whether `REDIS_URL` names a Redis Cluster (several comma-separated URLs; Go builds a `ClusterClient`).
+/// The shared `bliss-redis` client is single-node only, so a cluster URL is refused at startup rather than
+/// being half-honoured (hash-tagged key names on a client that does not follow MOVED).
+pub fn redis_url_from_env(value: Option<&str>) -> Result<String, String> {
+    let url = value
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or("redis://redis:6379/0");
+    if url.contains(',') {
+        return Err(
+            "REDIS_URL lists several URLs (Redis Cluster); the Rust build has no cluster client yet \
+             (REQUESTS.md: SHARED-CRATE-REQUESTS)"
+                .to_owned(),
+        );
+    }
+    Ok(url.to_owned())
+}
+
 #[derive(Debug)]
 pub enum TopicCheck {
     /// The broker answered and the topic does not exist: a configuration error that would otherwise surface
@@ -83,8 +101,23 @@ pub async fn check_park_topic(
             .fetch_metadata(Some(&topic), Duration::from_secs(10))
             .map_err(|error| TopicCheck::Unverified(error.to_string()))?;
         match metadata.topics().iter().find(|item| item.name() == topic) {
-            Some(found) if found.error().is_none() && !found.partitions().is_empty() => Ok(()),
-            _ => Err(TopicCheck::Missing),
+            None => Err(TopicCheck::Missing),
+            Some(found) => match found.error() {
+                // Only "the broker answered and the topic is not there" is a configuration error; any other
+                // topic error (leader election in progress, ...) says nothing about whether it exists
+                // (Go: only `kafka.UnknownTopicOrPartition` is ErrTopicMissing).
+                Some(code)
+                    if rdkafka::error::RDKafkaErrorCode::from(code)
+                        == rdkafka::error::RDKafkaErrorCode::UnknownTopicOrPartition =>
+                {
+                    Err(TopicCheck::Missing)
+                }
+                Some(code) => Err(TopicCheck::Unverified(format!(
+                    "topic metadata error: {code:?}"
+                ))),
+                None if found.partitions().is_empty() => Err(TopicCheck::Missing),
+                None => Ok(()),
+            },
         }
     })
     .await
@@ -102,7 +135,12 @@ pub fn spawn_delivery(
         CALLER_DELIVERY_SVC,
         config.signing_key,
     )?);
-    let router = Router::new(config.redis, config.redis_clustered, pusher, shutdown.clone());
+    let router = Router::new(
+        config.redis,
+        config.redis_clustered,
+        pusher,
+        shutdown.clone(),
+    );
     let parking = config.park_topic.map(|topic| Parking {
         parker: KafkaParker::new(config.brokers.clone(), topic, config.security.clone()),
         policy: ParkPolicy {
@@ -111,7 +149,12 @@ pub fn spawn_delivery(
         },
     });
     let consumer = Arc::new(RouteConsumer::new(router, parking));
-    Ok(route_consumer::spawn(consumer, config.brokers, config.security, shutdown))
+    Ok(route_consumer::spawn(
+        consumer,
+        config.brokers,
+        config.security,
+        shutdown,
+    ))
 }
 
 #[cfg(test)]
@@ -120,9 +163,25 @@ mod tests {
 
     #[test]
     fn the_park_topic_env_distinguishes_unset_from_empty() {
-        assert_eq!(park_topic_from_env(None).as_deref(), Some("ws.fanout.parked.v1"));
+        assert_eq!(
+            park_topic_from_env(None).as_deref(),
+            Some("ws.fanout.parked.v1")
+        );
         assert_eq!(park_topic_from_env(Some("")), None);
         assert_eq!(park_topic_from_env(Some("  ")), None);
-        assert_eq!(park_topic_from_env(Some("custom")).as_deref(), Some("custom"));
+        assert_eq!(
+            park_topic_from_env(Some("custom")).as_deref(),
+            Some("custom")
+        );
+    }
+
+    #[test]
+    fn a_cluster_url_is_refused_and_unset_defaults_like_go() {
+        assert_eq!(redis_url_from_env(None).unwrap(), "redis://redis:6379/0");
+        assert_eq!(
+            redis_url_from_env(Some("redis://r:6379/1")).unwrap(),
+            "redis://r:6379/1"
+        );
+        assert!(redis_url_from_env(Some("redis://a:1,redis://b:1")).is_err());
     }
 }

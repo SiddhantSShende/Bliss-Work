@@ -133,7 +133,12 @@ async fn only_open_assignments_of_past_deadline_tasks_are_missed_once() {
     let due = task(
         &h,
         org,
-        &[(a, "SENT"), (b, "ACKNOWLEDGED"), (c, "COMPLETED"), (d, "LEFT")],
+        &[
+            (a, "SENT"),
+            (b, "ACKNOWLEDGED"),
+            (c, "COMPLETED"),
+            (d, "LEFT"),
+        ],
         true,
     )
     .await;
@@ -172,7 +177,10 @@ async fn only_open_assignments_of_past_deadline_tasks_are_missed_once() {
     assert!(missed_events(&h, &nobody_left).await.is_empty());
 
     // Idempotent: another pass finds nothing and emits nothing more.
-    assert_eq!(sweep_due_deadlines(&h.app, &[], SWEEP_BATCH).await.unwrap(), 0);
+    assert_eq!(
+        sweep_due_deadlines(&h.app, &[], SWEEP_BATCH).await.unwrap(),
+        0
+    );
     assert_eq!(missed_events(&h, &due).await.len(), 2);
     assert_eq!(due.assignees.len(), 4);
 }
@@ -195,7 +203,11 @@ async fn a_suspended_organization_is_skipped_until_it_renews() {
         guard += 1;
         assert!(guard < 100);
     }
-    assert_eq!(statuses(&h, &held).await[0].1, "SENT", "no missed notice while suspended");
+    assert_eq!(
+        statuses(&h, &held).await[0].1,
+        "SENT",
+        "no missed notice while suspended"
+    );
     assert!(!swept(&h, &held).await);
     assert_eq!(statuses(&h, &running).await[0].1, "MISSED");
 
@@ -212,7 +224,15 @@ async fn concurrent_sweepers_split_the_work_without_double_processing() {
     let org = Uuid::now_v7();
     let mut tasks = Vec::new();
     for _ in 0..6 {
-        tasks.push(task(&h, org, &[(Uuid::now_v7(), "SENT"), (Uuid::now_v7(), "ACKNOWLEDGED")], true).await);
+        tasks.push(
+            task(
+                &h,
+                org,
+                &[(Uuid::now_v7(), "SENT"), (Uuid::now_v7(), "ACKNOWLEDGED")],
+                true,
+            )
+            .await,
+        );
     }
     // Small batches and four racing sweepers over the same backlog.
     let sweep = || async {

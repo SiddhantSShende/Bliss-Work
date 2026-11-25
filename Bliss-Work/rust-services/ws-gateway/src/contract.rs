@@ -13,8 +13,11 @@
 //! `message.deleted` / `message.reaction` / `mail.delivered` / `call.waiting` used the wrong fields, a
 //! withdrawn task with a roster ignored it, and `user.theme_prefs_changed` was not routed at all.
 //!
-//! Known harmless difference: Go's `json.Marshal` of the stripped map escapes `<`, `>` and `&` as `<`
-//! etc. inside values; this port does not. Both are the same JSON value to every client.
+//! Byte parity of the stripped payload: Go's `json.Marshal` of the stripped map sorts the keys, compacts every
+//! value (insignificant whitespace removed) and escapes `<`, `>`, `&`, U+2028 and U+2029 inside strings as
+//! `\u003c` etc. The outbox member IS the ZSET identity, so a Rust writer that emitted different bytes for the
+//! same event would create a second entry beside Go's during a dual run. [`delivery_payload`] therefore
+//! reproduces that encoding exactly (audit finding 4).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
@@ -45,6 +48,15 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// Go decodes a JSON `null` element of a `[]string` as `""` (which `dedupe` then drops); serde would reject it.
+pub(crate) fn nullable_strings<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items = Option::<Vec<Option<String>>>::deserialize(deserializer)?.unwrap_or_default();
+    Ok(items.into_iter().map(Option::unwrap_or_default).collect())
+}
+
 #[derive(Debug, Default, Clone, Deserialize, PartialEq, Eq)]
 pub struct Event {
     #[serde(rename = "type", default, deserialize_with = "nullable")]
@@ -61,7 +73,7 @@ pub struct Event {
     pub recipient_id: String,
     #[serde(rename = "senderId", default, deserialize_with = "nullable")]
     pub sender_id: String,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(default, deserialize_with = "nullable_strings")]
     pub members: Vec<String>,
     #[serde(rename = "messageId", default, deserialize_with = "nullable")]
     pub message_id: String,
@@ -159,9 +171,15 @@ impl Event {
                 dedupe([&self.recipient_id])
             }
             // Whoever messaging-svc addressed it to; may span orgs (meeting joined by link).
-            "call.scheduled" | "call.ring" | "call.participant_added" | "call.ended"
-            | "call.started" | "call.waiting" | "call.participant_left"
-            | "call.screenshare_started" | "call.screenshare_stopped" | "call.ending_soon" => members(),
+            "call.scheduled"
+            | "call.ring"
+            | "call.participant_added"
+            | "call.ended"
+            | "call.started"
+            | "call.waiting"
+            | "call.participant_left"
+            | "call.screenshare_started"
+            | "call.screenshare_stopped" => members(),
             "mail.delivered" => members(),
             "user.theme_prefs_changed" => dedupe([&self.user_id]),
             // NEVER to a client: carries the mail's subject and body in plaintext. Explicit so it stays
@@ -173,12 +191,57 @@ impl Event {
     }
 }
 
+/// Go's `json.Compact(escape=true)` applied to one JSON value: whitespace outside strings is dropped and
+/// `<`, `>`, `&`, U+2028, U+2029 are written as lowercase `\uXXXX`. The input is already valid JSON (it came
+/// from a `RawValue`), so only string state needs tracking.
+pub(crate) fn go_compact(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in value.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+                out.push(ch);
+                continue;
+            }
+            match ch {
+                '\\' => {
+                    escaped = true;
+                    out.push(ch);
+                }
+                '"' => {
+                    in_string = false;
+                    out.push(ch);
+                }
+                '<' => out.push_str("\\u003c"),
+                '>' => out.push_str("\\u003e"),
+                '&' => out.push_str("\\u0026"),
+                '\u{2028}' => out.push_str("\\u2028"),
+                '\u{2029}' => out.push_str("\\u2029"),
+                _ => out.push(ch),
+            }
+        } else {
+            match ch {
+                ' ' | '\t' | '\r' | '\n' => {}
+                '"' => {
+                    in_string = true;
+                    out.push(ch);
+                }
+                _ => out.push(ch),
+            }
+        }
+    }
+    out
+}
+
 /// The bytes stored in a replay outbox and pushed to a socket: the event minus its routing-only fields.
 ///
 /// A payload that does not parse as an object is returned unchanged (delivering it intact beats dropping
-/// it; the client validates). With nothing to strip the ORIGINAL bytes are returned untouched. Keys of a
-/// re-encoded object come out sorted, as Go's `json.Marshal` of a map does; every value is forwarded
-/// verbatim (`RawValue`), so fields this binary has never been taught about survive.
+/// it; the client validates). With nothing to strip the ORIGINAL bytes are returned untouched. Otherwise the
+/// object is re-encoded exactly as Go's `json.Marshal(map[string]json.RawMessage)`: keys sorted bytewise,
+/// each value compacted with HTML escaping ([`go_compact`]); every value is forwarded verbatim otherwise
+/// (`RawValue`), so fields this binary has never been taught about survive.
 pub fn delivery_payload(raw: &[u8]) -> Vec<u8> {
     let Ok(mut fields) = serde_json::from_slice::<BTreeMap<String, Box<RawValue>>>(raw) else {
         return raw.to_vec();
@@ -192,7 +255,21 @@ pub fn delivery_payload(raw: &[u8]) -> Vec<u8> {
     if !stripped {
         return raw.to_vec();
     }
-    serde_json::to_vec(&fields).unwrap_or_else(|_| raw.to_vec())
+    let mut out = String::with_capacity(raw.len());
+    out.push('{');
+    for (index, (key, value)) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        match serde_json::to_string(key) {
+            Ok(quoted) => out.push_str(&go_compact(&quoted)),
+            Err(_) => return raw.to_vec(),
+        }
+        out.push(':');
+        out.push_str(&go_compact(value.get()));
+    }
+    out.push('}');
+    out.into_bytes()
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian civil date (Howard Hinnant's algorithm). No date-time
@@ -240,15 +317,23 @@ pub fn parse_rfc3339_ms(text: &str) -> Option<i64> {
         }
         std::str::from_utf8(part).ok()?.parse().ok()
     };
-    if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T'
-        || bytes[13] != b':' || bytes[16] != b':'
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
     {
         return None;
     }
     let (year, month, day) = (digits(0, 4)?, digits(5, 2)?, digits(8, 2)?);
     let (hour, minute, second) = (digits(11, 2)?, digits(14, 2)?, digits(17, 2)?);
-    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month)
-        || hour > 23 || minute > 59 || second > 59
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
     {
         return None;
     }
@@ -388,13 +473,18 @@ mod tests {
             ["new"]
         );
         // a producer that omits userId must not yield an empty recipient
-        assert_eq!(route(r#"{"type":"channel.blocked","members":["a"]}"#), ["a"]);
+        assert_eq!(
+            route(r#"{"type":"channel.blocked","members":["a"]}"#),
+            ["a"]
+        );
     }
 
     #[test]
     fn forwarded_goes_to_forwarder_and_original_author_not_the_roster() {
         assert_eq!(
-            route(r#"{"type":"message.forwarded","forwardedBy":"f","rootAuthorId":"o","members":["x","y"]}"#),
+            route(
+                r#"{"type":"message.forwarded","forwardedBy":"f","rootAuthorId":"o","members":["x","y"]}"#
+            ),
             ["f", "o"]
         );
     }
@@ -403,7 +493,9 @@ mod tests {
     fn deleted_and_reactions_go_to_both_parties() {
         for kind in ["message.deleted", "message.reaction"] {
             assert_eq!(
-                route(&format!(r#"{{"type":"{kind}","members":["a","b"],"recipientId":"z"}}"#)),
+                route(&format!(
+                    r#"{{"type":"{kind}","members":["a","b"],"recipientId":"z"}}"#
+                )),
                 ["a", "b"]
             );
         }
@@ -428,18 +520,39 @@ mod tests {
             route(r#"{"type":"task.completed","members":["m"],"senderId":"s","assigneeId":"a"}"#),
             ["s", "a"]
         );
-        assert_eq!(route(r#"{"type":"task.comment_created","members":["p","q"]}"#), ["p", "q"]);
+        assert_eq!(
+            route(r#"{"type":"task.comment_created","members":["p","q"]}"#),
+            ["p", "q"]
+        );
     }
 
     #[test]
     fn single_user_events() {
-        assert_eq!(route(r#"{"type":"sticky.pin.changed","assigneeId":"u"}"#), ["u"]);
-        assert_eq!(route(r#"{"type":"sticky.refresh","assigneeId":"u"}"#), ["u"]);
-        assert_eq!(route(r#"{"type":"user.theme_prefs_changed","userId":"u"}"#), ["u"]);
+        assert_eq!(
+            route(r#"{"type":"sticky.pin.changed","assigneeId":"u"}"#),
+            ["u"]
+        );
+        assert_eq!(
+            route(r#"{"type":"sticky.refresh","assigneeId":"u"}"#),
+            ["u"]
+        );
+        assert_eq!(
+            route(r#"{"type":"user.theme_prefs_changed","userId":"u"}"#),
+            ["u"]
+        );
         assert_eq!(route(r#"{"type":"message.read","recipientId":"u"}"#), ["u"]);
-        assert_eq!(route(r#"{"type":"message.delivered","senderId":"u"}"#), ["u"]);
-        assert_eq!(route(r#"{"type":"message.dismissed","dismissedBy":"u"}"#), ["u"]);
-        assert_eq!(route(r#"{"type":"notification.created","recipientId":"u"}"#), ["u"]);
+        assert_eq!(
+            route(r#"{"type":"message.delivered","senderId":"u"}"#),
+            ["u"]
+        );
+        assert_eq!(
+            route(r#"{"type":"message.dismissed","dismissedBy":"u"}"#),
+            ["u"]
+        );
+        assert_eq!(
+            route(r#"{"type":"notification.created","recipientId":"u"}"#),
+            ["u"]
+        );
         assert_eq!(
             route(r#"{"type":"integration.activity.created","recipientId":"u"}"#),
             ["u"]
@@ -449,12 +562,20 @@ mod tests {
     #[test]
     fn calls_go_to_the_producer_chosen_members_and_waiting_is_not_special() {
         for kind in [
-            "call.scheduled", "call.ring", "call.participant_added", "call.ended", "call.started",
-            "call.waiting", "call.participant_left", "call.screenshare_started",
+            "call.scheduled",
+            "call.ring",
+            "call.participant_added",
+            "call.ended",
+            "call.started",
+            "call.waiting",
+            "call.participant_left",
+            "call.screenshare_started",
             "call.screenshare_stopped",
         ] {
             assert_eq!(
-                route(&format!(r#"{{"type":"{kind}","members":["a","b"],"recipientId":"z"}}"#)),
+                route(&format!(
+                    r#"{{"type":"{kind}","members":["a","b"],"recipientId":"z"}}"#
+                )),
                 ["a", "b"],
                 "{kind}"
             );
@@ -469,7 +590,10 @@ mod tests {
         assert!(route(r#"{"type":"user.created","userId":"a"}"#).is_empty());
         assert!(route(r#"{"type":"nonsense"}"#).is_empty());
         assert!(route(r#"{}"#).is_empty());
-        assert_eq!(route(r#"{"type":"mail.delivered","members":["a","b"]}"#), ["a", "b"]);
+        assert_eq!(
+            route(r#"{"type":"mail.delivered","members":["a","b"]}"#),
+            ["a", "b"]
+        );
     }
 
     #[test]
@@ -488,13 +612,31 @@ mod tests {
 
     #[test]
     fn delivery_payload_strips_members_and_keeps_every_other_field() {
-        let raw = br#"{"type":"channel.message.created","members":["a","b"],"body":"x","n":1.50,"extra":{"k":[1,2]}}"#;
+        let raw = br#"{"type":"channel.message.created","members":["a","b"],"body":"x","n":1.50,"extra":{"k": [1, 2]}}"#;
         let out = delivery_payload(raw);
         let text = String::from_utf8(out).unwrap();
         assert!(!text.contains("members"));
         assert_eq!(
             text,
             r#"{"body":"x","extra":{"k":[1,2]},"n":1.50,"type":"channel.message.created"}"#
+        );
+    }
+
+    #[test]
+    fn delivery_payload_compacts_and_html_escapes_like_go_marshal() {
+        let raw = "{\"type\":\"x\",\"members\":[\"a\"],\"body\":\"a<b>&c \\\" d\u{2028}\",\"o\": { \"k\" : [ 1 , 2 ] }}";
+        let text = String::from_utf8(delivery_payload(raw.as_bytes())).unwrap();
+        assert_eq!(
+            text,
+            "{\"body\":\"a\\u003cb\\u003e\\u0026c \\\" d\\u2028\",\"o\":{\"k\":[1,2]},\"type\":\"x\"}"
+        );
+    }
+
+    #[test]
+    fn null_elements_of_members_decode_to_empty_strings_which_dedupe_drops() {
+        assert_eq!(
+            route(r#"{"type":"channel.message.created","members":[null,"a"]}"#),
+            ["a"]
         );
     }
 
@@ -524,9 +666,15 @@ mod tests {
             Some((ev.event_id.clone(), ev.message_id.clone()))
         );
 
-        let bad = Event { message_id: "nope".into(), ..ev.clone() };
+        let bad = Event {
+            message_id: "nope".into(),
+            ..ev.clone()
+        };
         assert_eq!(try_compact(&bad, stripped), stripped);
-        let other = Event { kind: "message.read".into(), ..ev };
+        let other = Event {
+            kind: "message.read".into(),
+            ..ev
+        };
         assert_eq!(try_compact(&other, stripped), stripped);
         assert!(!is_compact_ref(stripped));
         assert_eq!(decode_compact_ref(stripped), None);
@@ -535,8 +683,14 @@ mod tests {
     #[test]
     fn rfc3339_parses_like_go_and_truncates_to_milliseconds() {
         assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(parse_rfc3339_ms("2026-11-23T10:00:00.123456789Z"), Some(1_795_428_000_123));
-        assert_eq!(parse_rfc3339_ms("2026-11-23T10:00:00.9Z"), Some(1_795_428_000_900));
+        assert_eq!(
+            parse_rfc3339_ms("2026-11-23T10:00:00.123456789Z"),
+            Some(1_795_428_000_123)
+        );
+        assert_eq!(
+            parse_rfc3339_ms("2026-11-23T10:00:00.9Z"),
+            Some(1_795_428_000_900)
+        );
         assert_eq!(
             parse_rfc3339_ms("2026-11-23T12:00:00+02:00"),
             parse_rfc3339_ms("2026-11-23T10:00:00Z")
@@ -549,10 +703,19 @@ mod tests {
         assert!(parse_rfc3339_ms("2028-02-29T00:00:00Z").is_some());
         assert!(parse_rfc3339_ms("2027-02-29T00:00:00Z").is_none());
         for bad in [
-            "", "2026-11-23", "2026-11-23 10:00:00Z", "2026-13-01T00:00:00Z", "2026-11-31T00:00:00Z",
-            "2026-11-23T24:00:00Z", "2026-11-23T10:60:00Z", "2026-11-23T10:00:60Z",
-            "2026-11-23T10:00:00", "2026-11-23T10:00:00.Z", "2026-11-23T10:00:00.1234567890Z",
-            "2026-11-23T10:00:00+0200", "2026-11-23T10:00:00Zjunk",
+            "",
+            "2026-11-23",
+            "2026-11-23 10:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-11-31T00:00:00Z",
+            "2026-11-23T24:00:00Z",
+            "2026-11-23T10:60:00Z",
+            "2026-11-23T10:00:60Z",
+            "2026-11-23T10:00:00",
+            "2026-11-23T10:00:00.Z",
+            "2026-11-23T10:00:00.1234567890Z",
+            "2026-11-23T10:00:00+0200",
+            "2026-11-23T10:00:00Zjunk",
         ] {
             assert_eq!(parse_rfc3339_ms(bad), None, "{bad}");
         }
@@ -570,6 +733,9 @@ mod tests {
         for ms in [0, 1, 999, 1_795_428_000_123, 951_782_400_000, -1] {
             assert_eq!(parse_rfc3339_ms(&format_rfc3339_ms(ms)), Some(ms), "{ms}");
         }
-        assert_eq!(format_rfc3339_ms(1_795_428_000_123), "2026-11-23T10:00:00.123Z");
+        assert_eq!(
+            format_rfc3339_ms(1_795_428_000_123),
+            "2026-11-23T10:00:00.123Z"
+        );
     }
 }

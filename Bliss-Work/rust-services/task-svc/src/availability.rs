@@ -174,13 +174,12 @@ pub async fn availability_snapshot(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| internal_db_error("count open workload", error))?;
-    let hidden = sqlx::query_scalar::<_, Uuid>(
-        "SELECT user_id FROM availability_hidden WHERE org_id = $1",
-    )
-    .bind(org_id)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| internal_db_error("list hidden users", error))?;
+    let hidden =
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM availability_hidden WHERE org_id = $1")
+            .bind(org_id)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| internal_db_error("list hidden users", error))?;
     tx.commit()
         .await
         .map_err(|error| internal_db_error("commit availability", error))?;
@@ -259,7 +258,10 @@ mod tests {
         assert!(require_org_admin(&principal(&["member", "org_admin"])).is_ok());
         let error = require_org_admin(&principal(&["member"])).unwrap_err();
         assert_eq!(error.status(), 403);
-        assert_eq!(error.body("")["error"]["message"], "org_admin role required");
+        assert_eq!(
+            error.body("")["error"]["message"],
+            "org_admin role required"
+        );
         assert!(require_org_admin(&principal(&[])).is_err());
     }
 

@@ -85,7 +85,12 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), PURGE_TABLES.len());
-        for table in ["activity_events", "client_event_claims", "beacon_batches", "activity_intervals"] {
+        for table in [
+            "activity_events",
+            "client_event_claims",
+            "beacon_batches",
+            "activity_intervals",
+        ] {
             assert!(PURGE_TABLES.contains(&table), "{table}");
         }
     }

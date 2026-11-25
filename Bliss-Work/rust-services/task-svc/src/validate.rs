@@ -127,7 +127,9 @@ pub(crate) fn body_opt_int(
         Value::Number(number) => {
             if let Some(int) = number.as_i64() {
                 int
-            } else if let Some(float) = number.as_f64().filter(|f| f.is_finite() && f.fract() == 0.0)
+            } else if let Some(float) = number
+                .as_f64()
+                .filter(|f| f.is_finite() && f.fract() == 0.0)
             {
                 // Integer-valued floats within i64 range; anything larger falls through to the
                 // bounds errors below.
@@ -214,11 +216,7 @@ pub(crate) fn body_string_list(
             Value::String(text) => out.push(text.clone()),
             other => errors.push(FieldError::new(
                 "string_type",
-                vec![
-                    Loc::from("body"),
-                    Loc::from(field),
-                    Loc::from(index as u64),
-                ],
+                vec![Loc::from("body"), Loc::from(field), Loc::from(index as u64)],
                 "Input should be a valid string",
                 other.clone(),
             )),
@@ -260,9 +258,18 @@ mod tests {
     fn strings_count_characters_and_report_pydantic_errors() {
         let map = object(json!({"a": "é".repeat(4), "b": "", "c": 5}));
         assert_eq!(body_string(&map, "a", 1, 4).unwrap().chars().count(), 4);
-        assert_eq!(body_string(&map, "a", 1, 3).unwrap_err().kind, "string_too_long");
-        assert_eq!(body_string(&map, "b", 1, 3).unwrap_err().kind, "string_too_short");
-        assert_eq!(body_string(&map, "c", 1, 3).unwrap_err().kind, "string_type");
+        assert_eq!(
+            body_string(&map, "a", 1, 3).unwrap_err().kind,
+            "string_too_long"
+        );
+        assert_eq!(
+            body_string(&map, "b", 1, 3).unwrap_err().kind,
+            "string_too_short"
+        );
+        assert_eq!(
+            body_string(&map, "c", 1, 3).unwrap_err().kind,
+            "string_type"
+        );
         let missing = body_string(&map, "zzz", 1, 3).unwrap_err();
         assert_eq!(missing.kind, "missing");
         assert_eq!(missing.input, Value::Object(map.clone()));
@@ -287,7 +294,11 @@ mod tests {
             ("high", "less_than_equal"),
             ("list", "int_type"),
         ] {
-            assert_eq!(body_opt_int(&map, field, 1, 5).unwrap_err().kind, kind, "{field}");
+            assert_eq!(
+                body_opt_int(&map, field, 1, 5).unwrap_err().kind,
+                kind,
+                "{field}"
+            );
         }
     }
 

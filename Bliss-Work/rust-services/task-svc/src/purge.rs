@@ -79,10 +79,18 @@ mod tests {
 
     #[test]
     fn children_precede_parents_and_the_key_table_is_last() {
-        let position = |name: &str| PURGE_TABLES.iter().position(|table| *table == name).unwrap();
+        let position = |name: &str| {
+            PURGE_TABLES
+                .iter()
+                .position(|table| *table == name)
+                .unwrap()
+        };
         assert!(position("task_assignees") < position("tasks"));
         assert!(position("task_channels") < position("tasks"));
         assert_eq!(PURGE_TABLES.last(), Some(&"org_keys"));
-        assert!(!PURGE_TABLES.contains(&"consumed_events"), "it has no org_id column");
+        assert!(
+            !PURGE_TABLES.contains(&"consumed_events"),
+            "it has no org_id column"
+        );
     }
 }

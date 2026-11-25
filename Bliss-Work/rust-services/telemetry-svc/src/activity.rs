@@ -34,7 +34,9 @@ pub const FILE_SECURITY_ACTIONS: [(&str, &str); 2] = [
 ];
 
 pub fn is_security_mirror_action(action: &str) -> bool {
-    FILE_SECURITY_ACTIONS.iter().any(|(_, mirrored)| *mirrored == action)
+    FILE_SECURITY_ACTIONS
+        .iter()
+        .any(|(_, mirrored)| *mirrored == action)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +97,11 @@ pub fn parse_client_timestamp(value: &str) -> Option<DateTime<FixedOffset>> {
     if let Ok(parsed) = DateTime::parse_from_rfc3339(&text.replace(' ', "T")) {
         return Some(parsed);
     }
-    for format in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M"] {
+    for format in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+    ] {
         if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text, format) {
             return Some(Utc.from_utc_datetime(&naive).with_timezone(&Utc.fix()));
         }
@@ -110,8 +116,16 @@ pub fn python_isoformat(at: &DateTime<FixedOffset>) -> String {
     let offset = at.offset().local_minus_utc();
     let sign = if offset < 0 { '-' } else { '+' };
     let abs = offset.abs();
-    let fraction = if micros == 0 { String::new() } else { format!(".{micros:06}") };
-    format!("{base}{fraction}{sign}{:02}:{:02}", abs / 3600, (abs % 3600) / 60)
+    let fraction = if micros == 0 {
+        String::new()
+    } else {
+        format!(".{micros:06}")
+    };
+    format!(
+        "{base}{fraction}{sign}{:02}:{:02}",
+        abs / 3600,
+        (abs % 3600) / 60
+    )
 }
 
 /// The security row for a file-activity row, or `None` for any other row.
@@ -154,7 +168,7 @@ pub fn python_json_sorted(detail: &BTreeMap<String, String>) -> String {
                 '\u{8}' => out.push_str("\\b"),
                 '\u{c}' => out.push_str("\\f"),
                 c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-                c if (c as u32) < 0x7f || c == '\u{7f}' => out.push(c),
+                c if (c as u32) < 0x7f => out.push(c), // CPython escapes DEL (0x7f) too: ESCAPE_ASCII = [^ -~]
                 c => {
                     let mut units = [0u16; 2];
                     for unit in c.encode_utf16(&mut units) {
@@ -228,7 +242,9 @@ impl InsertError {
     /// The PostgreSQL SQLSTATE when the failure came from the server.
     pub fn sqlstate(&self) -> Option<String> {
         match self {
-            Self::Database(sqlx::Error::Database(error)) => error.code().map(|code| code.to_string()),
+            Self::Database(sqlx::Error::Database(error)) => {
+                error.code().map(|code| code.to_string())
+            }
             _ => None,
         }
     }
@@ -273,7 +289,11 @@ pub async fn insert_events_classified(
             None
         } else {
             cryptor
-                .encrypt(&mut *tx, &row.org_id.to_string(), Some(&python_json_sorted(&row.detail)))
+                .encrypt(
+                    &mut *tx,
+                    &row.org_id.to_string(),
+                    Some(&python_json_sorted(&row.detail)),
+                )
                 .await
                 .map_err(|error| InsertError::Crypto(error.to_string()))?
         };
@@ -306,15 +326,15 @@ pub async fn insert_events_classified(
     Ok(prepared
         .iter()
         .filter(|(_, id, _, _)| written.contains(id))
-        .map(|(index, id, _, _)| Inserted { id: *id, index: *index })
+        .map(|(index, id, _, _)| Inserted {
+            id: *id,
+            index: *index,
+        })
         .collect())
 }
 
 async fn sqlx_exec(tx: &mut Tx, statement: &'static str) -> Result<(), sqlx::Error> {
-    sqlx::query(statement)
-        .execute(tx.conn())
-        .await
-        .map(|_| ())
+    sqlx::query(statement).execute(tx.conn()).await.map(|_| ())
 }
 
 /// Atomically claim client event ids before writing the partitioned rows. A row without a client
@@ -417,9 +437,16 @@ mod tests {
     fn the_clock_clamp_bounds_both_directions_and_keeps_in_range_values() {
         let now = at("2026-11-20T12:00:00Z").with_timezone(&Utc);
         let l = limits();
-        assert_eq!(clamp_occurred_at(None, now, false, &l), at("2026-11-20T12:00:00Z"));
+        assert_eq!(
+            clamp_occurred_at(None, now, false, &l),
+            at("2026-11-20T12:00:00Z")
+        );
         let in_range = at("2026-11-20T10:00:00+05:00");
-        assert_eq!(clamp_occurred_at(Some(in_range), now, false, &l), in_range, "kept, with its offset");
+        assert_eq!(
+            clamp_occurred_at(Some(in_range), now, false, &l),
+            in_range,
+            "kept, with its offset"
+        );
         assert_eq!(
             clamp_occurred_at(Some(at("1970-01-01T00:00:00Z")), now, false, &l),
             at("2026-11-19T12:00:00Z"),
@@ -455,16 +482,29 @@ mod tests {
             client_event_id: Some("evt-1".into()),
         };
         let mirror = security_mirror_of(&row).expect("a file open has a mirror");
-        assert_eq!((mirror.category.as_str(), mirror.action.as_str()), ("security", "file.opened"));
+        assert_eq!(
+            (mirror.category.as_str(), mirror.action.as_str()),
+            ("security", "file.opened")
+        );
         assert_eq!(mirror.duration_ms, None);
         assert_eq!(mirror.detail, row.detail);
-        assert_eq!(mirror.client_event_id, security_mirror_of(&row).unwrap().client_event_id, "stable");
+        assert_eq!(
+            mirror.client_event_id,
+            security_mirror_of(&row).unwrap().client_event_id,
+            "stable"
+        );
         assert_ne!(mirror.client_event_id, row.client_event_id);
-        let other = ActivityRow { action: "page.view".into(), ..row.clone() };
+        let other = ActivityRow {
+            action: "page.view".into(),
+            ..row.clone()
+        };
         assert!(security_mirror_of(&other).is_none());
         assert!(is_security_mirror_action("file.downloaded"));
         assert!(!is_security_mirror_action("attachment.opened"));
-        let nameless = ActivityRow { client_event_id: None, ..row };
+        let nameless = ActivityRow {
+            client_event_id: None,
+            ..row
+        };
         assert_eq!(security_mirror_of(&nameless).unwrap().client_event_id, None);
     }
 
@@ -474,21 +514,50 @@ mod tests {
             ("b".to_owned(), "x\"y".to_owned()),
             ("a".to_owned(), "é\n😀".to_owned()),
         ]);
+        // json.dumps default ensure_ascii=True: non-ASCII becomes \uXXXX (astral chars as a surrogate pair).
         assert_eq!(
             python_json_sorted(&detail),
-            r#"{"a":"é\n😀","b":"x\"y"}"#
+            r#"{"a":"\u00e9\n\ud83d\ude00","b":"x\"y"}"#
         );
         assert_eq!(python_json_sorted(&BTreeMap::new()), "{}");
     }
 
+    /// Differential against CPython: `expected` was produced by running
+    /// `json.dumps(d, separators=(",", ":"), sort_keys=True)` (ensure_ascii default) on the same pairs.
+    #[test]
+    fn detail_json_matches_cpython_on_hard_characters() {
+        let detail = BTreeMap::from([
+            ("k1".to_owned(), "\u{e9}".to_owned()),
+            ("k2".to_owned(), "\u{1f600}".to_owned()),
+            ("k3".to_owned(), "\u{2028}\u{2029}".to_owned()),
+            ("k4".to_owned(), "\u{7f}".to_owned()),
+            ("k5".to_owned(), "\u{1}\u{1f}\u{8}\u{c}".to_owned()),
+            ("k6".to_owned(), "a\"b\\c/d".to_owned()),
+            ("k7".to_owned(), "<&>".to_owned()),
+            ("k8".to_owned(), "\u{ffff}\u{d7ff}\u{10ffff}".to_owned()),
+            ("k9".to_owned(), "tab\u{9}here\u{d}\u{a}".to_owned()),
+            ("\u{e9}".to_owned(), "key-nonascii".to_owned()),
+            ("B".to_owned(), "b".to_owned()),
+            ("a".to_owned(), "a".to_owned()),
+        ]);
+        let expected = r#"{"B":"b","a":"a","k1":"\u00e9","k2":"\ud83d\ude00","k3":"\u2028\u2029","k4":"\u007f","k5":"\u0001\u001f\b\f","k6":"a\"b\\c/d","k7":"<&>","k8":"\uffff\ud7ff\udbff\udfff","k9":"tab\there\r\n","\u00e9":"key-nonascii"}"#;
+        assert_eq!(python_json_sorted(&detail), expected);
+    }
+
     #[test]
     fn isoformat_and_timestamp_parsing_follow_python() {
-        assert_eq!(python_isoformat(&at("2026-11-20T12:00:00Z")), "2026-11-20T12:00:00+00:00");
+        assert_eq!(
+            python_isoformat(&at("2026-11-20T12:00:00Z")),
+            "2026-11-20T12:00:00+00:00"
+        );
         assert_eq!(
             python_isoformat(&at("2026-11-20T12:00:00.250+05:30")),
             "2026-11-20T12:00:00.250000+05:30"
         );
-        assert_eq!(parse_client_timestamp("2026-11-20T12:00:00Z"), Some(at("2026-11-20T12:00:00Z")));
+        assert_eq!(
+            parse_client_timestamp("2026-11-20T12:00:00Z"),
+            Some(at("2026-11-20T12:00:00Z"))
+        );
         assert_eq!(
             parse_client_timestamp("2026-11-20T12:00:00").map(|t| python_isoformat(&t)),
             Some("2026-11-20T12:00:00+00:00".to_owned()),

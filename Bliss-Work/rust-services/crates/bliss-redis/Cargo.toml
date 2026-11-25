@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 futures-util = { version = "0.3", default-features = false }
-redis = { version = "1.8", default-features = false, features = ["script", "tokio-comp", "tokio-rustls-comp"] }
+redis = { version = "1.8", default-features = false, features = ["script", "tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }

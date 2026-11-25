@@ -82,8 +82,13 @@ DEV_COMPOSE  = $(SUDO) docker compose -f docker-compose.yml --env-file .env
 # $(or ...) only fires when PROD_COMPOSE is actually expanded (i.e. a prod-*
 # target runs), so a missing IMAGE_TAG doesn't break `make help` or dev
 # targets on a laptop that has no .deploy/ directory at all.
+# Rust-first: the services `make prod-deploy` last left running their Rust build
+# (.deploy/rust-active, written only after a fully healthy deploy) are layered in
+# here too, so prod-up/prod-restart/prod-logs/... see the SAME service definitions
+# the deploy ran. Without this, `make prod` would try to put the legacy image back.
+RUST_ACTIVE_NOW := $(shell cat .deploy/rust-active 2>/dev/null)
 PROD_COMPOSE = $(SUDO) env IMAGE_TAG=$(or $(IMAGE_TAG),$(error IMAGE_TAG not set - no .deploy/last-good on this checkout and none passed; run with IMAGE_TAG=<sha> explicitly)) REGISTRY_PREFIX=$(REGISTRY_PREFIX)$(if $(DESKTOP_VERSION), DESKTOP_VERSION=$(DESKTOP_VERSION)) \
-	docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml
+	docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(foreach s,$(RUST_ACTIVE_NOW), -f docker-compose.rust.d/$(s).yml)
 COMPOSE = $(if $(filter prod,$(env)),$(PROD_COMPOSE),$(DEV_COMPOSE))
 
 # ── Confirmation helper (destructive prod targets) ───────────────────────────
@@ -98,6 +103,7 @@ endef
 	prod-up prod-down prod-restart prod-logs prod-ps prod-build \
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
+	prod-rust-status prod-fallback prod-rust-enable \
 	dev prod web-dev web-build web-release desktop-dev desktop-build desktop-release \
 	desktop-release-macos desktop-release-macos-smoketest desktop-publish-macos-testing \
 	desktop-release-local desktop-build-local desktop-check desktop-verify-published \
@@ -160,6 +166,14 @@ help:
 	@echo "  make prod-prune   - delete old SHA-tagged images beyond KEEP_IMAGE_TAGS"
 	@echo "                      prod-deploy PRELOADED=1 uses images already on this host"
 	@echo "                      (loaded by release-import/-push) instead of building"
+	@echo ""
+	@echo "Rust-first (docs/deployment/rust-first.md) - prod-deploy runs the Rust build of"
+	@echo "  $(RUST_DEFAULT_SERVICES)"
+	@echo "  and falls back to the Go/Python image PER SERVICE if a Rust image fails to build"
+	@echo "  or does not become healthy. RUST_SERVICES=\"a b\" picks the set, RUST_SERVICES=none = all legacy."
+	@echo "  make prod-rust-status           - which image each service is running now"
+	@echo "  make prod-fallback service=X    - put X back on Go/Python now and keep it there"
+	@echo "  make prod-rust-enable service=X - lift that pin (next prod-deploy builds Rust again)"
 	@echo ""
 	@echo "One release, many domains (Makefile.release; targets in infra/deploy/targets.conf):"
 	@echo "  make release-build   - build every image ONCE (RELEASE_TAG=<tag>, default HEAD)"
@@ -385,6 +399,31 @@ DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-c
 # (`profiles: [routed]`), which is already opt-in and needs no listing here.
 DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(if $(or $(REGISTRY),$(PRELOADED)), -f docker-compose.registry.yml)
 
+# ── Rust-first services, with a per-service Go/Python fallback ───────────────
+# Each service listed here is built from rust-services/<svc>/Dockerfile and run
+# from docker-compose.rust.d/<svc>.yml layered over docker-compose.prod.yml, under
+# the SAME compose service name as its legacy twin (same env, network, replicas,
+# Caddy upstream). If its Rust image fails to BUILD, or the Rust container does
+# not become healthy at deploy time, only that service falls back to the legacy
+# Go/Python image and the deploy carries on. See docs/deployment/rust-first.md.
+#
+# The default set is exactly the services whose legacy source is IDENTICAL to the
+# source the Rust port was written against (verified 2026-11-25). auth-svc,
+# billing-svc, messaging-svc, task-svc, notification-svc and ws-gateway are NOT in
+# it: the legacy side has since gained complimentary subscriptions, billing sync,
+# Aerion donations, external mail, meeting limits, analytics all-time and topic
+# resolution that the Rust ports do not have yet, and a health check cannot see a
+# missing feature. Add one to RUST_SERVICES only once its delta has been ported.
+#
+#   make prod-deploy                          Rust for the default set
+#   make prod-deploy RUST_SERVICES="a b"      Rust for exactly these (order = rollout order)
+#   make prod-deploy RUST_SERVICES=none       all Go/Python (the pre-Rust behaviour)
+# Services pinned to legacy by `make prod-fallback` (.deploy/rust-disabled) are
+# always skipped. Registry/preloaded (release-*) deploys are legacy-only.
+RUST_DEFAULT_SERVICES := doc-converter integrations-svc telemetry-svc sticky-svc sticky-relay email-worker
+RUST_SERVICES ?= $(RUST_DEFAULT_SERVICES)
+DEPLOY_RUST_SERVICES := $(if $(or $(REGISTRY),$(PRELOADED)),,$(filter-out none,$(RUST_SERVICES)))
+
 define DEPLOY_LIB
 log()  { printf '\n\033[1;36m▶ %s\033[0m\n' "$$*"; }
 warn() { printf '\033[1;33m! %s\033[0m\n' "$$*" >&2; }
@@ -405,6 +444,63 @@ SHA_TAGGED_IMAGES=($(DEPLOY_SHA_IMAGES))
 HEALTH_SERVICES=($(DEPLOY_HEALTH_SERVICES))
 CORE_HEALTH_SERVICES=($(DEPLOY_CORE_HEALTH_SERVICES))
 CORE_SERVICES=($(DEPLOY_CORE_SERVICES))
+
+# ── Rust-first (see DEPLOY_RUST_SERVICES in the Makefile) ────────────────────
+# RUST_ACTIVE = services that run their Rust build in THIS invocation. It only
+# ever shrinks (rust_drop) as builds/health checks fall back to Go/Python.
+# COMPOSE_ARGS always mirrors it, so compose() sees the same truth.
+RUST_STATE_FILE="$$DEPLOY_STATE_DIR/rust-active"        # services left running Rust by the last good deploy
+RUST_DISABLED_FILE="$$DEPLOY_STATE_DIR/rust-disabled"   # services an operator pinned to Go/Python
+RUST_ACTIVE=($(DEPLOY_RUST_SERVICES))
+BASE_COMPOSE_ARGS=("$${COMPOSE_ARGS[@]}")
+
+rust_in_active() {
+	local s
+	for s in "$${RUST_ACTIVE[@]}"; do [ "$$s" = "$$1" ] && return 0; done
+	return 1
+}
+
+rust_apply_args() {
+	local s
+	COMPOSE_ARGS=("$${BASE_COMPOSE_ARGS[@]}")
+	for s in "$${RUST_ACTIVE[@]}"; do
+		[ -f "docker-compose.rust.d/$$s.yml" ] || die "RUST_SERVICES names '$$s' but docker-compose.rust.d/$$s.yml does not exist."
+		COMPOSE_ARGS+=(-f "docker-compose.rust.d/$$s.yml")
+	done
+}
+
+# Stop treating $1 as a Rust service for the rest of this run.
+rust_drop() {
+	local s keep=()
+	for s in "$${RUST_ACTIVE[@]}"; do [ "$$s" = "$$1" ] || keep+=("$$s"); done
+	RUST_ACTIVE=("$${keep[@]}")
+	rust_apply_args
+}
+
+# Words from a state file, one per service; missing/empty file = none.
+rust_read_list() { [ -f "$$1" ] && tr -s ' \t\n' ' ' < "$$1" || true; }
+
+rust_write_list() {
+	local file="$$1"; shift
+	mkdir -p "$$DEPLOY_STATE_DIR"
+	printf '%s\n' "$$*" > "$$file.tmp.$$$$"
+	mv -f "$$file.tmp.$$$$" "$$file"
+}
+
+rust_init() {
+	local s keep=() disabled
+	disabled=" $$(rust_read_list "$$RUST_DISABLED_FILE") "
+	for s in "$${RUST_ACTIVE[@]}"; do
+		if [[ "$$disabled" == *" $$s "* ]]; then
+			warn "$$s is pinned to its Go/Python image ($$RUST_DISABLED_FILE); skipping its Rust build. 'make prod-rust-enable service=$$s' undoes this."
+		else
+			keep+=("$$s")
+		fi
+	done
+	RUST_ACTIVE=("$${keep[@]}")
+	rust_apply_args
+}
+rust_init
 
 # IMAGE_TAG must reach compose EXPLICITLY: sudo sanitizes the environment, so
 # a merely-exported IMAGE_TAG silently does not survive `sudo docker compose`
@@ -584,7 +680,27 @@ deploy_build_or_pull_images() {
 		compose pull "$${BUILT_SERVICES[@]}" nginx
 	else
 		log "Building service images"
-		compose build "$${BUILT_SERVICES[@]}"
+		local legacy=() s
+		for s in "$${BUILT_SERVICES[@]}"; do
+			rust_in_active "$$s" || legacy+=("$$s")
+		done
+		compose build "$${legacy[@]}"
+		# Rust-first: a Rust image that will not build costs only that service its
+		# Rust build. This is still BEFORE the first production mutation, so
+		# nothing running has been touched yet.
+		for s in "$${RUST_ACTIVE[@]}"; do
+			log "Building $$s (Rust)"
+			if ! compose build "$$s"; then
+				warn "Rust build of $$s FAILED - falling back to the Go/Python image for this service."
+				rust_drop "$$s"
+				compose build "$$s"
+			fi
+		done
+		if [ "$${#RUST_ACTIVE[@]}" -gt 0 ]; then
+			log "Rust-first services this deploy: $${RUST_ACTIVE[*]}"
+		else
+			log "No Rust services this deploy - everything runs the Go/Python images."
+		fi
 	fi
 }
 
@@ -639,15 +755,52 @@ deploy_preflight() {
 
 deploy_tag_latest() {
 	[ "$$PULL_MODE" != "1" ] || return 0
-	local img
+	local img repo
 	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
-		$(SUDO) docker tag "$$REGISTRY_PREFIX/$$img:$$IMAGE_TAG" "$$REGISTRY_PREFIX/$$img:latest"
+		# A Rust-first service has no legacy image at this tag (it was never built);
+		# its running image is <svc>-rust.
+		repo="$$img"
+		rust_in_active "$$img" && repo="$$img-rust"
+		$(SUDO) docker tag "$$REGISTRY_PREFIX/$$repo:$$IMAGE_TAG" "$$REGISTRY_PREFIX/$$repo:latest"
 	done
 }
 
 deploy_core() {
 	log "Rolling core services (each service runs its migrations at boot)"
-	compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
+	if [ "$${#RUST_ACTIVE[@]}" -eq 0 ]; then
+		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
+		return 0
+	fi
+	# Everything that is NOT Rust-first rolls exactly as before. The Rust services
+	# are then rolled one at a time (--no-deps, so a failing Rust service cannot
+	# fail `up` for its dependents), each with its own health gate and fallback.
+	local legacy=() s
+	for s in "$${CORE_SERVICES[@]}"; do
+		rust_in_active "$$s" || legacy+=("$$s")
+	done
+	compose up -d --remove-orphans "$${legacy[@]}"
+	deploy_rust_rollout
+}
+
+# One Rust service at a time, in RUST_SERVICES order (sticky-svc before
+# sticky-relay, which depends on it). A service that does not become healthy
+# falls back to its Go/Python image; a legacy image that ALSO fails is a real
+# failure and is left to the ERR trap's full rollback.
+deploy_rust_rollout() {
+	local s
+	for s in "$${RUST_ACTIVE[@]}"; do
+		log "Rolling $$s (Rust)"
+		if compose up -d --no-deps "$$s" && deploy_wait_healthy "$$s"; then
+			continue
+		fi
+		warn "Rust $$s is not healthy - last log lines:"
+		compose logs --no-color --tail 40 "$$s" >&2 || true
+		warn "FALLING BACK to the Go/Python image for $$s (the other services are unaffected)."
+		rust_drop "$$s"
+		compose build "$$s"
+		compose up -d --no-deps "$$s"
+		deploy_wait_healthy "$$s"
+	done
 }
 
 deploy_web_build() {
@@ -945,11 +1098,28 @@ deploy_rollback() {
 		CORE_HEALTH_SERVICES=($$(comm -12 <(printf '%s\n' "$${CORE_HEALTH_SERVICES[@]}" | sort) <(printf '%s\n' "$$defined_services" | sort)))
 	fi
 
-	local images_available=1 img
+	# Rust-first: put back exactly what the PREVIOUS good deploy was running --
+	# its Rust services where their <svc>-rust:<prev_tag> image is still on this
+	# host and its override file exists at that commit, Go/Python for the rest.
+	# A first Rust deploy has no state file, so its rollback is all Go/Python.
+	local s repo missing=() svc images_available=1 img
+	RUST_ACTIVE=()
+	if [ "$$PULL_MODE" != "1" ]; then
+		for s in $$(rust_read_list "$$RUST_STATE_FILE"); do
+			if [ -f "docker-compose.rust.d/$$s.yml" ] && $(SUDO) docker image inspect "$$REGISTRY_PREFIX/$$s-rust:$$prev_tag" >/dev/null 2>&1; then
+				RUST_ACTIVE+=("$$s")
+			fi
+		done
+	fi
+	rust_apply_args
 	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
-		if ! $(SUDO) docker image inspect "$$REGISTRY_PREFIX/$$img:$$prev_tag" >/dev/null 2>&1; then
+		repo="$$img"
+		rust_in_active "$$img" && repo="$$img-rust"
+		if ! $(SUDO) docker image inspect "$$REGISTRY_PREFIX/$$repo:$$prev_tag" >/dev/null 2>&1; then
 			images_available=0
-			break
+			svc="$$img"
+			[ "$$img" != "caddy-waf" ] || svc="caddy"
+			missing+=("$$svc")
 		fi
 	done
 	if [ "$$images_available" = "1" ]; then
@@ -962,9 +1132,9 @@ deploy_rollback() {
 		compose pull "$${BUILT_SERVICES[@]}" nginx
 		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
 	else
-		warn "No local image set tagged '$$prev_tag' — rebuilding from it."
+		warn "No complete local image set tagged '$$prev_tag' — rebuilding the missing ones ($${missing[*]}) from it."
 		export IMAGE_TAG="$$prev_tag"
-		compose build "$${BUILT_SERVICES[@]}"
+		compose build "$${missing[@]}"
 		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
 	fi
 	deploy_wait_healthy "$${CORE_HEALTH_SERVICES[@]}"
@@ -983,7 +1153,8 @@ deploy_rollback() {
 		return 1
 	fi
 
-	warn "Rollback complete: production is back on $$prev_tag."
+	rust_write_list "$$RUST_STATE_FILE" "$${RUST_ACTIVE[*]}"
+	warn "Rollback complete: production is back on $$prev_tag (Rust services: $${RUST_ACTIVE[*]:-none})."
 }
 
 # Keep the N most recent SHA tags per service so per-deploy tags can't fill
@@ -991,8 +1162,10 @@ deploy_rollback() {
 # and the currently-exported IMAGE_TAG is never pruned even if it would
 # otherwise fall outside the retention window.
 deploy_prune_old_images() {
-	local img tag
-	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
+	local img tag s
+	local -a repos=("$${SHA_TAGGED_IMAGES[@]}")
+	for s in "$${RUST_ACTIVE[@]}"; do repos+=("$$s-rust"); done
+	for img in "$${repos[@]}"; do
 		$(SUDO) docker images "$$REGISTRY_PREFIX/$$img" --format '{{.Tag}}|{{.CreatedAt}}' 2>/dev/null \
 			| grep -v '^latest|' \
 			| grep -v '^<none>|' \
@@ -1074,6 +1247,9 @@ deploy_run() {
 	deploy_smoke_test
 	deploy_tag_latest
 
+	# State BEFORE the last-good marker (the marker is the commit point): which
+	# services this deploy actually left on Rust, after any per-service fallback.
+	rust_write_list "$$RUST_STATE_FILE" "$${RUST_ACTIVE[*]}"
 	local marker_tmp="$${DEPLOY_LAST_GOOD}.tmp.$$"
 	printf '%s\n' "$$IMAGE_TAG" > "$$marker_tmp"
 	mv -f "$$marker_tmp" "$$DEPLOY_LAST_GOOD"
@@ -1196,6 +1372,56 @@ prod-prune:
 	IMAGE_TAG="$(IMAGE_TAG)"
 	deploy_prune_old_images
 	echo "Pruned old SHA-tagged images (kept $$KEEP_IMAGE_TAGS per service)."
+
+# ── Rust-first operations (docs/deployment/rust-first.md) ────────────────────
+# Which image does each service run right now? Read-only.
+prod-rust-status:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	echo "Rust (last good deploy):  $$(rust_read_list "$$RUST_STATE_FILE")"
+	echo "Pinned to Go/Python:      $$(rust_read_list "$$RUST_DISABLED_FILE")"
+	echo
+	compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}' "$${HEALTH_SERVICES[@]}"
+
+# Put ONE service back on its Go/Python image right now, and keep it there:
+# later `make prod-deploy` runs skip its Rust build until `prod-rust-enable`.
+#   make prod-fallback service=integrations-svc
+prod-fallback:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	svc="$(service)"
+	[ -n "$$svc" ] || die "usage: make prod-fallback service=<name>   (see: make prod-rust-status)"
+	exec 9>"$$DEPLOY_LOCK_FILE"
+	flock -n 9 || die "another deploy is already running (lock: $$DEPLOY_LOCK_FILE)"
+	tag="$$(cat "$$DEPLOY_LAST_GOOD" 2>/dev/null || true)"
+	[ -n "$$tag" ] || die "no $$DEPLOY_LAST_GOOD - cannot tell which image tag is live."
+	IMAGE_TAG="$$tag"; export IMAGE_TAG
+	RUST_ACTIVE=($$(rust_read_list "$$RUST_STATE_FILE"))
+	rust_in_active "$$svc" || die "$$svc is not running its Rust build (Rust services: $${RUST_ACTIVE[*]:-none})."
+	rust_drop "$$svc"
+	if ! $(SUDO) docker image inspect "$$REGISTRY_PREFIX/$$svc:$$tag" >/dev/null 2>&1; then
+		[ "$$(git rev-parse "$$tag^{commit}" 2>/dev/null)" = "$$(git rev-parse HEAD)" ] || \
+			die "no Go/Python image $$svc:$$tag on this host, and HEAD is not that commit - check out $$tag, or set IMAGE_TAG to a tag that has one."
+		log "Building the Go/Python image of $$svc at $$tag"
+		compose build "$$svc"
+	fi
+	log "Switching $$svc to its Go/Python image"
+	compose up -d --no-deps "$$svc"
+	deploy_wait_healthy "$$svc"
+	rust_write_list "$$RUST_STATE_FILE" "$${RUST_ACTIVE[*]}"
+	disabled="$$(rust_read_list "$$RUST_DISABLED_FILE")"
+	case " $$disabled " in *" $$svc "*) ;; *) rust_write_list "$$RUST_DISABLED_FILE" "$$disabled $$svc";; esac
+	echo "$$svc is on Go/Python and pinned there. Undo: make prod-rust-enable service=$$svc, then make prod-deploy."
+
+prod-rust-enable:
+	@set -Eeuo pipefail
+	$(DEPLOY_LIB)
+	svc="$(service)"
+	[ -n "$$svc" ] || die "usage: make prod-rust-enable service=<name>"
+	keep=""
+	for s in $$(rust_read_list "$$RUST_DISABLED_FILE"); do [ "$$s" = "$$svc" ] || keep="$$keep $$s"; done
+	rust_write_list "$$RUST_DISABLED_FILE" "$$keep"
+	echo "$$svc is no longer pinned to Go/Python; the next make prod-deploy builds its Rust image again."
 
 # ── Combo / shortcut targets ─────────────────────────────────────────────────
 dev:

@@ -1,0 +1,9 @@
+# Non-production overlay for an isolated Rust candidate. This replaces only billing-svc's image/build for local or
+# staging differential validation. Never apply this overlay to docker-compose.prod.yml before an approved cutover
+# AND an answer to owner decision D-01 (billing tenant isolation). NOT built or run: written source-only.
+services:
+  billing-svc:
+    build:
+      context: .
+      dockerfile: rust-services/billing-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/billing-svc-rust:${IMAGE_TAG:-dev}

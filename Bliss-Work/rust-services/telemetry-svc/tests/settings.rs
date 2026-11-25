@@ -80,7 +80,10 @@ async fn org_setting_events(
 async fn fake_auth(status: u16, body: Value) -> (String, Seen) {
     let seen: Seen = Arc::default();
     let app = Router::new()
-        .route("/internal/audit/org-setting-events", post(org_setting_events))
+        .route(
+            "/internal/audit/org-setting-events",
+            post(org_setting_events),
+        )
         .with_state(Fake {
             status,
             body,
@@ -143,9 +146,17 @@ async fn a_confirmed_change_is_audited_then_committed() {
     let client = reqwest::Client::new();
 
     // Defaults are (enabled, 300): changing both fields yields two audit events.
-    let saved = save_settings(&db, &client, &base, "shared-secret", &who, new_settings(false, 600), &meta())
-        .await
-        .unwrap();
+    let saved = save_settings(
+        &db,
+        &client,
+        &base,
+        "shared-secret",
+        &who,
+        new_settings(false, 600),
+        &meta(),
+    )
+    .await
+    .unwrap();
     assert_eq!((saved.enabled, saved.idle_threshold_seconds), (false, 600));
     assert_eq!(stored(&db, org).await, Some((false, 600)));
 
@@ -154,10 +165,25 @@ async fn a_confirmed_change_is_audited_then_committed() {
     assert_eq!(calls[0].0.as_deref(), Some("shared-secret"));
     assert_eq!(calls[0].1["orgId"], org.to_string());
     let events = calls[0].1["events"].as_array().unwrap();
-    let settings: Vec<&str> = events.iter().map(|e| e["setting"].as_str().unwrap()).collect();
-    assert_eq!(settings, ["activity.tracking_enabled", "activity.idle_threshold_seconds"]);
-    assert_eq!((&events[0]["previous"], &events[0]["new"]), (&json!(true), &json!(false)));
-    assert_eq!((&events[1]["previous"], &events[1]["new"]), (&json!(300), &json!(600)));
+    let settings: Vec<&str> = events
+        .iter()
+        .map(|e| e["setting"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            "activity.tracking_enabled",
+            "activity.idle_threshold_seconds"
+        ]
+    );
+    assert_eq!(
+        (&events[0]["previous"], &events[0]["new"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(
+        (&events[1]["previous"], &events[1]["new"]),
+        (&json!(300), &json!(600))
+    );
     for event in events {
         assert_eq!(event["actorId"], who.user_id);
         assert_eq!(event["requestId"], "req-1");
@@ -174,16 +200,32 @@ async fn an_audit_refusal_or_outage_means_the_setting_is_never_changed() {
     let attempt = |org: Uuid, base: String, token: &'static str| {
         let (db, client) = (db.clone(), client.clone());
         async move {
-            save_settings(&db, &client, &base, token, &admin(org), new_settings(false, 120), &meta()).await
+            save_settings(
+                &db,
+                &client,
+                &base,
+                token,
+                &admin(org),
+                new_settings(false, 120),
+                &meta(),
+            )
+            .await
         }
     };
 
     // The actor is refused: 403, and nothing was written.
     let org = Uuid::now_v7();
-    let (base, _) = fake_auth(200, json!({"written": 0, "duplicates": 0, "rejected": ["actor"]})).await;
+    let (base, _) = fake_auth(
+        200,
+        json!({"written": 0, "duplicates": 0, "rejected": ["actor"]}),
+    )
+    .await;
     let error = attempt(org, base, "t").await.unwrap_err();
     assert_eq!(error.status(), 403);
-    assert_eq!(error.body("")["error"]["message"], "not authorised to change this setting");
+    assert_eq!(
+        error.body("")["error"]["message"],
+        "not authorised to change this setting"
+    );
     assert_eq!(stored(&db, org).await, None);
 
     // auth-svc errors, does not confirm every event, is unreachable, or has no secret: 503, nothing written.
@@ -191,12 +233,25 @@ async fn an_audit_refusal_or_outage_means_the_setting_is_never_changed() {
     let (base, _) = fake_auth(500, json!({})).await;
     assert_eq!(attempt(org, base, "t").await.unwrap_err().status(), 503);
     let (base, _) = fake_auth(200, json!({"written": 1, "duplicates": 0})).await;
-    assert_eq!(attempt(org, base, "t").await.unwrap_err().status(), 503, "2 events, 1 confirmed");
-    assert_eq!(attempt(org, "http://127.0.0.1:1".to_owned(), "t").await.unwrap_err().status(), 503);
+    assert_eq!(
+        attempt(org, base, "t").await.unwrap_err().status(),
+        503,
+        "2 events, 1 confirmed"
+    );
+    assert_eq!(
+        attempt(org, "http://127.0.0.1:1".to_owned(), "t")
+            .await
+            .unwrap_err()
+            .status(),
+        503
+    );
     let (base, seen) = fake_auth(200, json!({"written": 2, "duplicates": 0})).await;
     let error = attempt(org, base, "").await.unwrap_err();
     assert_eq!(error.status(), 503);
-    assert!(seen.lock().unwrap().is_empty(), "no secret configured: nothing is even sent");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "no secret configured: nothing is even sent"
+    );
     assert_eq!(stored(&db, org).await, None, "fail closed in every way");
 }
 
@@ -208,15 +263,31 @@ async fn redelivery_counts_and_unchanged_settings_need_no_audit_call() {
     let org = Uuid::now_v7();
     // Duplicates count towards confirmation (auth-svc writes one row per eventId).
     let (base, _) = fake_auth(200, json!({"written": 1, "duplicates": 1})).await;
-    save_settings(&db, &client, &base, "t", &admin(org), new_settings(false, 600), &meta())
-        .await
-        .unwrap();
+    save_settings(
+        &db,
+        &client,
+        &base,
+        "t",
+        &admin(org),
+        new_settings(false, 600),
+        &meta(),
+    )
+    .await
+    .unwrap();
     assert_eq!(stored(&db, org).await, Some((false, 600)));
 
     // Saving the same values again changes nothing, so nothing is reported (even with auth-svc down).
-    save_settings(&db, &client, "http://127.0.0.1:1", "t", &admin(org), new_settings(false, 600), &meta())
-        .await
-        .unwrap();
+    save_settings(
+        &db,
+        &client,
+        "http://127.0.0.1:1",
+        "t",
+        &admin(org),
+        new_settings(false, 600),
+        &meta(),
+    )
+    .await
+    .unwrap();
 
     // Another org's settings are never touched.
     assert_eq!(stored(&db, Uuid::now_v7()).await, None);

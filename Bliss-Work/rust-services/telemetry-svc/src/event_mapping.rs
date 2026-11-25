@@ -79,16 +79,58 @@ pub fn mapping_for(event_type: &str) -> Option<Mapping> {
         // messaging
         "message.created" => Mapping {
             preview_field: some("body"),
-            ..mapping("senderId", "engagement", "message.sent", some("chats"), some("conversation"), some("conversationId"))
+            ..mapping(
+                "senderId",
+                "engagement",
+                "message.sent",
+                some("chats"),
+                some("conversation"),
+                some("conversationId"),
+            )
         },
         "channel.message.created" => Mapping {
             preview_field: some("body"),
-            ..mapping("senderId", "engagement", "channel.message.sent", some("channels"), some("channel"), some("channelId"))
+            ..mapping(
+                "senderId",
+                "engagement",
+                "channel.message.sent",
+                some("channels"),
+                some("channel"),
+                some("channelId"),
+            )
         },
-        "message.forwarded" => mapping("forwardedBy", "engagement", "message.forwarded", some("chats"), some("message"), some("messageId")),
-        "conversation.ignored" => mapping("ignoredBy", "moderation", "conversation.ignored", some("chats"), some("conversation"), some("conversationId")),
-        "conversation.blocked" => mapping("blockedBy", "moderation", "user.blocked", some("chats"), some("conversation"), some("conversationId")),
-        "conversation.unblocked" => mapping("unblockedBy", "moderation", "user.unblocked", some("chats"), some("conversation"), some("conversationId")),
+        "message.forwarded" => mapping(
+            "forwardedBy",
+            "engagement",
+            "message.forwarded",
+            some("chats"),
+            some("message"),
+            some("messageId"),
+        ),
+        "conversation.ignored" => mapping(
+            "ignoredBy",
+            "moderation",
+            "conversation.ignored",
+            some("chats"),
+            some("conversation"),
+            some("conversationId"),
+        ),
+        "conversation.blocked" => mapping(
+            "blockedBy",
+            "moderation",
+            "user.blocked",
+            some("chats"),
+            some("conversation"),
+            some("conversationId"),
+        ),
+        "conversation.unblocked" => mapping(
+            "unblockedBy",
+            "moderation",
+            "user.unblocked",
+            some("chats"),
+            some("conversation"),
+            some("conversationId"),
+        ),
         // A reader explicitly started a download of a mail's file ("download initiated"). Emitted by
         // messaging-svc in the same transaction that validated the reader, the mail and the file.
         "mail.attachment.downloaded" => Mapping {
@@ -98,15 +140,64 @@ pub fn mapping_for(event_type: &str) -> Option<Mapping> {
                 ("sizeBytes", "sizeBytes"),
                 ("mailId", "mailId"),
             ],
-            ..mapping("actorId", "engagement", "mail.attachment.downloaded", some("mail"), some("attachment"), some("attachmentId"))
+            ..mapping(
+                "actorId",
+                "engagement",
+                "mail.attachment.downloaded",
+                some("mail"),
+                some("attachment"),
+                some("attachmentId"),
+            )
         },
         // tasks: `task.assigned` is attributed to the ALLOCATOR; every other transition to the assignee.
-        "task.assigned" => mapping("senderId", "engagement", "task.allocated", some("tasks"), some("task"), some("taskId")),
-        "task.acknowledged" => mapping("assigneeId", "engagement", "task.acknowledged", some("tasks"), some("task"), some("taskId")),
-        "task.completed" => mapping("assigneeId", "engagement", "task.completed", some("tasks"), some("task"), some("taskId")),
-        "task.ignored" => mapping("assigneeId", "engagement", "task.ignored", some("tasks"), some("task"), some("taskId")),
-        "task.left" => mapping("assigneeId", "engagement", "task.left", some("tasks"), some("task"), some("taskId")),
-        "task.reviewed" => mapping("senderId", "engagement", "task.reviewed", some("tasks"), some("task"), some("taskId")),
+        "task.assigned" => mapping(
+            "senderId",
+            "engagement",
+            "task.allocated",
+            some("tasks"),
+            some("task"),
+            some("taskId"),
+        ),
+        "task.acknowledged" => mapping(
+            "assigneeId",
+            "engagement",
+            "task.acknowledged",
+            some("tasks"),
+            some("task"),
+            some("taskId"),
+        ),
+        "task.completed" => mapping(
+            "assigneeId",
+            "engagement",
+            "task.completed",
+            some("tasks"),
+            some("task"),
+            some("taskId"),
+        ),
+        "task.ignored" => mapping(
+            "assigneeId",
+            "engagement",
+            "task.ignored",
+            some("tasks"),
+            some("task"),
+            some("taskId"),
+        ),
+        "task.left" => mapping(
+            "assigneeId",
+            "engagement",
+            "task.left",
+            some("tasks"),
+            some("task"),
+            some("taskId"),
+        ),
+        "task.reviewed" => mapping(
+            "senderId",
+            "engagement",
+            "task.reviewed",
+            some("tasks"),
+            some("task"),
+            some("taskId"),
+        ),
         // auth (emitted by auth-svc in the same transaction as the state change)
         "user.session.started" => mapping("userId", "auth", "login", None, None, None),
         "user.session.ended" => mapping("userId", "auth", "logout", None, None, None),
@@ -136,7 +227,11 @@ pub fn detail_value_of(value: &Value) -> Option<String> {
 /// missed-call marker) does not produce a blank preview row.
 pub fn preview_of(body: &Value) -> Option<String> {
     let body = body.as_str().filter(|text| !text.is_empty())?;
-    let readable = body.split(ENVELOPE_SENTINEL).next().unwrap_or_default().trim();
+    let readable = body
+        .split(ENVELOPE_SENTINEL)
+        .next()
+        .unwrap_or_default()
+        .trim();
     if readable.is_empty() {
         return None;
     }
@@ -155,17 +250,30 @@ fn bounded(value: Option<&Value>) -> Option<String> {
 
 fn skip_invalid_id(field: &str, value: &str, event: &Value) {
     metrics::counter!("telemetry_events_skipped_total", "reason" => "id_not_a_uuid").increment(1);
-    tracing::warn!(
-        field, value = %value.chars().take(MAX_ID_LEN).collect::<String>(),
-        event_id = %event.get("eventId").map(Value::to_string).unwrap_or_default().chars().take(MAX_ID_LEN).collect::<String>(),
-        "event_id_not_a_uuid"
-    );
+    let shown_value: String = value.chars().take(MAX_ID_LEN).collect();
+    let shown_event_id: String = event
+        .get("eventId")
+        .map(|v: &Value| v.to_string())
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_ID_LEN)
+        .collect();
+    tracing::warn!(field, value = %shown_value, event_id = %shown_event_id, "event_id_not_a_uuid");
 }
 
 /// Translate one domain event, or `None` when it is not mapped. Pure apart from the skew clamp.
-pub fn to_activity_row(event: &Value, now: DateTime<Utc>, limits: &WriteLimits) -> Option<ActivityRow> {
+pub fn to_activity_row(
+    event: &Value,
+    now: DateTime<Utc>,
+    limits: &WriteLimits,
+) -> Option<ActivityRow> {
     let object = event.as_object()?;
-    let mapping = mapping_for(object.get("type").and_then(Value::as_str).unwrap_or_default())?;
+    let mapping = mapping_for(
+        object
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    )?;
     let raw_org = bounded(object.get("orgId"))?;
     let raw_user = bounded(object.get(mapping.actor_field))?;
     // `activity_events.org_id`/`user_id` are `uuid` columns. Length-bounding is not validation: a non-UUID
@@ -207,7 +315,9 @@ pub fn to_activity_row(event: &Value, now: DateTime<Utc>, limits: &WriteLimits) 
         session_id: None,
         surface: mapping.surface.map(str::to_owned),
         target_kind: mapping.target_kind.map(str::to_owned),
-        target_id: mapping.target_field.and_then(|field| bounded(object.get(field))),
+        target_id: mapping
+            .target_field
+            .and_then(|field| bounded(object.get(field))),
         duration_ms: None,
         detail,
         client_event_id: None,
@@ -218,7 +328,11 @@ pub fn to_activity_row(event: &Value, now: DateTime<Utc>, limits: &WriteLimits) 
 /// `eventId` (it cannot be dedup-claimed, so cannot be written safely); an `eventId` that is not a UUID
 /// (`consumed_events.event_id` is a `uuid` column; a malformed id used to be a poison message that blocked
 /// its own partition); and an event type this service does not record (the MAJORITY of the traffic).
-pub fn to_claimable(event: &Value, now: DateTime<Utc>, limits: &WriteLimits) -> Option<(ActivityRow, Uuid)> {
+pub fn to_claimable(
+    event: &Value,
+    now: DateTime<Utc>,
+    limits: &WriteLimits,
+) -> Option<(ActivityRow, Uuid)> {
     let raw = event.get("eventId")?;
     let text = match raw {
         Value::Null | Value::Bool(false) => return None,
@@ -227,7 +341,8 @@ pub fn to_claimable(event: &Value, now: DateTime<Utc>, limits: &WriteLimits) -> 
         other => other.to_string(),
     };
     let Ok(event_id) = Uuid::parse_str(&text) else {
-        metrics::counter!("telemetry_events_skipped_total", "reason" => "id_not_a_uuid").increment(1);
+        metrics::counter!("telemetry_events_skipped_total", "reason" => "id_not_a_uuid")
+            .increment(1);
         tracing::warn!(
             event_id = %text.chars().take(MAX_ID_LEN).collect::<String>(),
             "event_id_not_a_uuid"
@@ -254,7 +369,9 @@ mod tests {
     }
 
     fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-11-20T12:00:00Z").unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339("2026-11-20T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     const ORG: &str = "11111111-1111-4111-8111-111111111111";
@@ -265,15 +382,55 @@ mod tests {
     fn the_mapping_table_attributes_each_act_to_its_human_actor() {
         let expect = [
             ("message.created", "senderId", "engagement", "message.sent"),
-            ("channel.message.created", "senderId", "engagement", "channel.message.sent"),
-            ("message.forwarded", "forwardedBy", "engagement", "message.forwarded"),
-            ("conversation.ignored", "ignoredBy", "moderation", "conversation.ignored"),
-            ("conversation.blocked", "blockedBy", "moderation", "user.blocked"),
-            ("conversation.unblocked", "unblockedBy", "moderation", "user.unblocked"),
-            ("mail.attachment.downloaded", "actorId", "engagement", "mail.attachment.downloaded"),
+            (
+                "channel.message.created",
+                "senderId",
+                "engagement",
+                "channel.message.sent",
+            ),
+            (
+                "message.forwarded",
+                "forwardedBy",
+                "engagement",
+                "message.forwarded",
+            ),
+            (
+                "conversation.ignored",
+                "ignoredBy",
+                "moderation",
+                "conversation.ignored",
+            ),
+            (
+                "conversation.blocked",
+                "blockedBy",
+                "moderation",
+                "user.blocked",
+            ),
+            (
+                "conversation.unblocked",
+                "unblockedBy",
+                "moderation",
+                "user.unblocked",
+            ),
+            (
+                "mail.attachment.downloaded",
+                "actorId",
+                "engagement",
+                "mail.attachment.downloaded",
+            ),
             ("task.assigned", "senderId", "engagement", "task.allocated"),
-            ("task.acknowledged", "assigneeId", "engagement", "task.acknowledged"),
-            ("task.completed", "assigneeId", "engagement", "task.completed"),
+            (
+                "task.acknowledged",
+                "assigneeId",
+                "engagement",
+                "task.acknowledged",
+            ),
+            (
+                "task.completed",
+                "assigneeId",
+                "engagement",
+                "task.completed",
+            ),
             ("task.ignored", "assigneeId", "engagement", "task.ignored"),
             ("task.left", "assigneeId", "engagement", "task.left"),
             ("task.reviewed", "senderId", "engagement", "task.reviewed"),
@@ -283,10 +440,21 @@ mod tests {
         ];
         for (kind, actor, category, action) in expect {
             let m = mapping_for(kind).unwrap_or_else(|| panic!("{kind} is mapped"));
-            assert_eq!((m.actor_field, m.category, m.action), (actor, category, action), "{kind}");
+            assert_eq!(
+                (m.actor_field, m.category, m.action),
+                (actor, category, action),
+                "{kind}"
+            );
         }
         // Consequences and non-deliberate acts are NOT mapped.
-        for kind in ["notification.created", "message.read", "message.delivered", "user.role_changed", "task.withdrawn", "org.deleted"] {
+        for kind in [
+            "notification.created",
+            "message.read",
+            "message.delivered",
+            "user.role_changed",
+            "task.withdrawn",
+            "org.deleted",
+        ] {
             assert!(mapping_for(kind).is_none(), "{kind}");
         }
     }
@@ -300,27 +468,61 @@ mod tests {
         });
         let (row, event_id) = to_claimable(&event, now(), &limits()).expect("mapped");
         assert_eq!(event_id, Uuid::parse_str(EVENT).unwrap());
-        assert_eq!((row.category.as_str(), row.action.as_str(), row.source.as_str()), ("engagement", "message.sent", "server"));
-        assert_eq!((row.surface.as_deref(), row.target_kind.as_deref(), row.target_id.as_deref()), (Some("chats"), Some("conversation"), Some("conv-1")));
-        assert_eq!(row.detail["preview"], "Shared a location", "the JSON envelope never leaves the producer");
-        assert_eq!(row.client_event_id, None, "server rows are deduped by consumed_events, not by a client id");
+        assert_eq!(
+            (
+                row.category.as_str(),
+                row.action.as_str(),
+                row.source.as_str()
+            ),
+            ("engagement", "message.sent", "server")
+        );
+        assert_eq!(
+            (
+                row.surface.as_deref(),
+                row.target_kind.as_deref(),
+                row.target_id.as_deref()
+            ),
+            (Some("chats"), Some("conversation"), Some("conv-1"))
+        );
+        assert_eq!(
+            row.detail["preview"], "Shared a location",
+            "the JSON envelope never leaves the producer"
+        );
+        assert_eq!(
+            row.client_event_id, None,
+            "server rows are deduped by consumed_events, not by a client id"
+        );
     }
 
     #[test]
     fn previews_and_details_are_bounded() {
         assert_eq!(preview_of(&json!("")), None);
-        assert_eq!(preview_of(&json!("\u{1f}{}")), None, "an envelope-only body has no readable text");
+        assert_eq!(
+            preview_of(&json!("\u{1f}{}")),
+            None,
+            "an envelope-only body has no readable text"
+        );
         assert_eq!(preview_of(&json!("  hi  ")).as_deref(), Some("hi"));
         let long = "x".repeat(300);
         let preview = preview_of(&json!(long)).unwrap();
-        assert_eq!(preview.chars().count(), PREVIEW_MAX_CHARS, "119 characters plus an ellipsis");
+        assert_eq!(
+            preview.chars().count(),
+            PREVIEW_MAX_CHARS,
+            "119 characters plus an ellipsis"
+        );
         assert!(preview.ends_with('…'));
         assert_eq!(detail_value_of(&json!(42)).as_deref(), Some("42"));
         assert_eq!(detail_value_of(&json!(true)), None);
         assert_eq!(detail_value_of(&json!(1.5)), None);
         assert_eq!(detail_value_of(&json!(["a"])), None);
         assert_eq!(detail_value_of(&json!("   ")), None);
-        assert_eq!(detail_value_of(&json!(format!("  {}  ", "y".repeat(400)))).unwrap().chars().count(), 255);
+        assert_eq!(
+            detail_value_of(&json!(format!("  {}  ", "y".repeat(400))))
+                .unwrap()
+                .chars()
+                .count(),
+            255
+        );
     }
 
     #[test]
@@ -331,7 +533,10 @@ mod tests {
             "sizeBytes": 1024, "mailId": "m-1", "extra": "ignored",
         });
         let (row, _) = to_claimable(&event, now(), &limits()).unwrap();
-        assert_eq!(row.detail.keys().map(String::as_str).collect::<Vec<_>>(), ["filename", "mailId", "mime", "sizeBytes"]);
+        assert_eq!(
+            row.detail.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["filename", "mailId", "mime", "sizeBytes"]
+        );
         assert_eq!(row.detail["sizeBytes"], "1024");
     }
 
@@ -345,13 +550,22 @@ mod tests {
             to_claimable(&event, now(), &limits())
         };
         assert!(ok(json!({})).is_some());
-        assert!(ok(json!({"eventId": null})).is_none(), "no event id: it cannot be dedup-claimed");
+        assert!(
+            ok(json!({"eventId": null})).is_none(),
+            "no event id: it cannot be dedup-claimed"
+        );
         assert!(ok(json!({"eventId": ""})).is_none());
-        assert!(ok(json!({"eventId": "not-a-uuid"})).is_none(), "a poison message is skipped");
+        assert!(
+            ok(json!({"eventId": "not-a-uuid"})).is_none(),
+            "a poison message is skipped"
+        );
         assert!(ok(json!({"orgId": "nope"})).is_none());
         assert!(ok(json!({"assigneeId": "nope"})).is_none());
         assert!(ok(json!({"orgId": null})).is_none());
-        assert!(ok(json!({"type": "something.else"})).is_none(), "an unmapped type is ordinary traffic");
+        assert!(
+            ok(json!({"type": "something.else"})).is_none(),
+            "an unmapped type is ordinary traffic"
+        );
         assert!(to_claimable(&json!([1, 2]), now(), &limits()).is_none());
     }
 
@@ -359,11 +573,27 @@ mod tests {
     fn server_time_is_kept_when_old_and_bounded_when_in_the_future() {
         let make = |at: &str| {
             let event = json!({"eventId": EVENT, "type": "user.session.started", "orgId": ORG, "userId": USER, "occurredAt": at});
-            to_activity_row(&event, now(), &limits()).unwrap().occurred_at
+            to_activity_row(&event, now(), &limits())
+                .unwrap()
+                .occurred_at
         };
-        assert_eq!(make("2026-11-10T00:00:00Z"), DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z").unwrap(), "a late Kafka delivery keeps its event time");
-        assert_eq!(make("2030-01-01T00:00:00Z"), DateTime::parse_from_rfc3339("2026-11-20T12:05:00Z").unwrap(), "future skew is bounded");
-        let missing = json!({"eventId": EVENT, "type": "user.session.started", "orgId": ORG, "userId": USER});
-        assert_eq!(to_activity_row(&missing, now(), &limits()).unwrap().occurred_at, now().fixed_offset());
+        assert_eq!(
+            make("2026-11-10T00:00:00Z"),
+            DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z").unwrap(),
+            "a late Kafka delivery keeps its event time"
+        );
+        assert_eq!(
+            make("2030-01-01T00:00:00Z"),
+            DateTime::parse_from_rfc3339("2026-11-20T12:05:00Z").unwrap(),
+            "future skew is bounded"
+        );
+        let missing =
+            json!({"eventId": EVENT, "type": "user.session.started", "orgId": ORG, "userId": USER});
+        assert_eq!(
+            to_activity_row(&missing, now(), &limits())
+                .unwrap()
+                .occurred_at,
+            now().fixed_offset()
+        );
     }
 }

@@ -1,152 +1,189 @@
 # telemetry-svc Python-to-Rust migration
 
-Status: **IMPLEMENTATION_IN_PROGRESS**. No differential parity or production
-readiness claim is made.
+Status: **IMPLEMENTATION_IN_PROGRESS, source-only.** Everything under `rust-services/telemetry-svc/` except the first
+interval-ingest slice (see "History") is written without a compiler and has never been compiled, tested or run. No
+parity, performance or production-readiness claim is made. Legacy Python and its deployment stay the rollback path.
+Requests to the lead: `rust-services/telemetry-svc/REQUESTS.md`.
 
-## Legacy functionality matrix
+## 1. Legacy inventory (re-audited 2026-11-23 against the whole legacy tree)
 
-| Legacy route / workflow | Rust status | Evidence or remaining work |
+Legacy `services/telemetry-svc/app/` (FastAPI, SQLAlchemy/asyncpg, aiokafka, slowapi). Every route, consumer, worker, job,
+token path and table, and where it lands in Rust.
+
+### HTTP routes (`main.py`, `routes/*.py`)
+
+| Legacy | Rust | Status |
 |---|---|---|
-| `POST /telemetry/beacon` | Not implemented | Beacon validation, session counters, and server-derived interval conversion remain in Python only. |
-| `POST /telemetry/intervals` | Partial implementation | Rust authenticates, applies the per-user 60/minute limit, validates and attributes batches, enforces tracking/device/daily quotas, deduplicates, writes under tenant RLS, and returns legacy-shaped acknowledgements. Python/Rust live API differential and Redis limiter integration tests are not run. |
-| `GET /telemetry/settings` | Partial implementation | Rust reads the tenant setting and applies the legacy defaults. No differential test. |
-| `PUT /telemetry/settings` | Not implemented | Update validation, authorization, audit and setting-change behavior remain missing. |
-| `GET /telemetry/members` | Not implemented | Member roster/activity aggregation remains missing. |
-| `GET /telemetry/members/{user_id}/timeline` | Not implemented | Timeline pagination, reconciliation and authorization remain missing. |
-| `GET /telemetry/members/{user_id}/sessions` | Not implemented | Session listing and visibility-window behavior remain missing. |
-| `GET /telemetry/members/{user_id}/summary` | Not implemented | Per-member analytics, reconciliation and response parity remain missing. |
-| `GET /telemetry/org/summary` | Not implemented | Organization aggregation and role checks remain missing. |
-| `GET /telemetry/export` | Not implemented | Export query, limits, and response parity remain missing. |
-| Health/readiness/metrics | Baseline implemented | Rust exposes `/healthz`, `/readyz`, and `/metrics`; no full observability parity claim. |
+| `GET /healthz` `{"status":"ok","version":IMAGE_TAG}` | `main.rs::health` | written |
+| `GET /readyz` (3 s `SELECT 1`, failure = 503 `{"error":{"code":"service_unavailable","message":"database unavailable",...}}`) | `main.rs::ready` (now returns the envelope; was a bare status) | written |
+| `GET /metrics` (Instrumentator) | `main.rs::metrics` + `bliss_http_metrics` | written; `http_request_size/response_size_bytes` not ported |
+| `POST /telemetry/beacon` (`routes/ingest.py`) | `beacon.rs`, `sessions.rs`, `activity.rs`, `audit.rs`, `session_device.rs`, `validate.rs` | written; 120/min budget now enforced |
+| `POST /telemetry/intervals` (`routes/intervals.py`, `intervals.py`, `task_check.py`) | `api.rs::post_intervals`, `interval_wire.rs` (new), `intervals.rs` | written; pydantic-shape 422 and 60/min budget added this pass |
+| `GET /telemetry/settings`, `PUT /telemetry/settings` (audited via auth-svc) | `api.rs::read_settings`, `settings.rs` | written |
+| `GET /telemetry/members`, `.../{id}/timeline`, `.../{id}/sessions` (`routes/timeline.py`, `cursor.py`, `subject.py`) | `timeline.rs` | written |
+| `GET /telemetry/members/{id}/summary`, `GET /telemetry/org/summary`, `GET /telemetry/export` | `analytics.rs` | written; export 10/min budget now enforced |
+| Unknown path / wrong method (FastAPI `{"detail":"Not Found"}` / `{"detail":"Method Not Allowed"}` + `Allow`) | `http_layer.rs` | written (new) |
+| `/docs`, `/redoc`, `/openapi.json` outside production | none | not ported (404) |
 
-## Legacy workflow matrix
+### Middleware (`main.py`, `middleware.py`, `errors.py`, `rate_limit.py`)
 
-| Workflow | Rust status | Required parity work |
+All were MISSING from the Rust service before this pass (only the intervals limiter existed) and are now in `http_layer.rs`:
+CORS (Starlette `CORSMiddleware`: `WEB_ORIGIN` + `app://`, `file://`, `null`, loopback outside production; preflight 200 `OK` /
+400 `Disallowed CORS ...`; `X-Request-Id, Retry-After` exposed; credentials; max-age 600), security headers (six, set when
+absent), request id (inbound if 1..128 chars, else uuid4 hex; echoed; task-local for error bodies), 1 MiB `Content-Length`
+cap (413 plain text / 400 `invalid content-length`), principal pre-verification (best effort, cached for the handler), default
+rate limit, JSON 404/405. Order outermost-first as legacy: metrics (added last by `main`, so outermost: verified in
+`main.rs::app`), CORS, security headers, request id, body cap, principal, rate limit.
+
+### Rate limits (D-06; legacy numbers and scopes reproduced, bucket compatibility NOT)
+
+| Scope | Legacy | Rust (`ratelimit.rs`) |
 |---|---|---|
-| Auth/JWKS/AuthzGuard | Partial foundation | Shared auth and authorization guard are wired to the implemented routes. Verify all route roles, denial envelopes, audience behavior, and live Python parity. |
-| Interval ingestion and task attribution | Partial implementation | PostgreSQL integration tests pass; Redis-backed authorization caching and live API differential remain outstanding. |
-| Kafka consumer (`auth.events`, `task.events.v1`, `messaging.events.v1`, `notification.events.v1`, `integration.events.v1`) | Not implemented | Preserve manual commit-after-DB-commit ordering, deduplication, retry/seek-back, reconnect and `org.deleted` purge semantics. |
-| Session sweeper | Not implemented | Port stale-session closure, advisory coordination, counters and shutdown behavior. |
-| Rollup and reconciliation | Not implemented | Port meeting-stint sync, overlap/recovery, interval reconciliation and late-arrival handling. |
-| Retention/prune | Not implemented | Preserve partition drops, rollup safety gates and interval retention windows. |
-| Organization purge | Not implemented | Port the consumer-triggered purge with forced-RLS-safe system scope. |
-| At-rest encryption | Not implemented | Verify Python ciphertext and key lookup through `org_keys` against `bliss-crypto`; do not transform existing ciphertext. |
-| Integrations | Partial | Task attribution is called with internal service authentication. Messaging meeting-sync and auth audit forwarding are not implemented. |
+| default | `600/minute` per key via `SlowAPIMiddleware`, before auth, every matched route without its own limit | `http_layer::rate_limit_middleware`, same routes, same position |
+| `POST /telemetry/beacon` | `120/minute` decorator (after 401/422) | `ApiState::enforce_route_limit` in `beacon.rs` after validation |
+| `POST /telemetry/intervals` | `60/minute` decorator | same, in `api.rs::post_intervals` after validation |
+| `GET /telemetry/export` | `10/minute` decorator (before `_range` and the admin check) | same, in `analytics.rs::export_route` after scope validation |
+| key | `user:<id>` if verified, else `ip:<client ip>` skipping `TRUSTED_PROXY_HOPS` from the right of `X-Forwarded-For`, else peer, else `unknown` | `ratelimit::key_for` |
+| store | `SLOWAPI_STORAGE_URI` or `REDIS_URL` or in-process; Redis failure fails open | `config.rate_limit_redis_url` (same precedence); fail open; in-process fallback capped at 4096 buckets |
+| 429 | `{"error":{"code":"rate_limited","message":"too many requests","requestId":<inbound header or "">}}`, `Retry-After: 60` | rendered by `http_layer` the same way |
 
-## Current Rust slice
+**Bucket compatibility.** Rust uses a fixed-window counter under `telemetry-svc:ratelimit:<method:route>:<key>:<minute>`
+(atomic `INCR`+`EXPIRE`). slowapi/`limits` uses other key text and its own window strategy, so Rust and Python replicas do
+not share buckets: during a mixed rollout a caller may use up to the sum (beacon 240, intervals 120, export 20, default
+1200 per minute). The earlier Rust intervals limiter (`telemetry-svc:ratelimit:user:<id>:<window>`, 60/min, not per route) is
+replaced by this one. Options A/B/C in `decisions/D-06-task-svc-rate-limits.md` are untouched; nothing was chosen. Unconfirmed
+slowapi assumptions are listed in REQUESTS.md QUESTIONS 2. `X-RateLimit-Limit|Remaining|Reset` are stamped on answered
+requests; `Retry-After` on 2xx (stamped by slowapi) is not reproduced.
 
-Interval ingestion accepts the legacy `cursor_primary` payload and validates
-the 200-item batch bound, client-time skew, interval duration/age, states,
-evidence, and task attribution. Invalid task attribution is stripped and
-`FOCUS` is downgraded to `ACTIVE`; inability to validate tasks returns 503 so
-the client can retry. IDs are deterministic UUIDv5 values scoped by org, user,
-device, source and client interval ID. Writes, device registration and quota
-accounting execute in a tenant transaction, with unique-conflict retries
-reported as duplicates. Tracking-disabled and device/quota refusals retain the
-legacy acknowledgement shape.
+### Kafka consumer (`consumer.py`, `consumer_batch.py`, `event_map.py`, `event_mapping.py`)
 
-`POST /telemetry/intervals` uses a 60-per-user fixed-minute limiter. When a
-Redis URL is configured it uses the shared atomic increment-with-expiry
-operation; Redis errors fail open and are logged, and an in-process counter is
-used when Redis is not configured. The local fallback caps its active buckets
-at 4096 and fails open for additional users rather than growing without bound.
-This does not yet establish cross-pod rate-limit parity during Redis outages.
-The shared `Principal` now carries the verified JWT `sid` as an optional
-session identifier; Rust persists it in the additive `auth_session_id` column
-while leaving legacy `session_id` null, matching the Python insert path.
+Group `telemetry-svc`, topics `auth.events`, `task.events.v1`, `messaging.events.v1`, `notification.events.v1`,
+`integration.events.v1`, `latest` offset reset, batches of 200 / 250 ms, claim in `consumed_events`, commit after the
+transaction, seek-back + 1 s on transient failure, row isolation on SQLSTATE 22/23, `org.deleted` flush-then-purge, reconnect
+1..30 s. Rust: `consumer.rs`, `event_mapping.rs`, `purge.rs`: re-read against the legacy this pass, no behavioural gap found.
+**Stuck tracker lifecycle verified against the brief:** one `StuckTracker::new("telemetry-svc","telemetry-svc")` per consumer
+task, created inside the spawned task and OUTSIDE the reconnect loop; `on_batch_fetched` after a fetch, `on_commit` after the
+commits, `on_shutdown()` only after the loop exits on the deliberate shutdown signal (a connect failure or loop error only
+continues the reconnect loop). No dead-letter topic exists in legacy and none was invented. The legacy CONSUMER span per message
+is not ported (see Tracing).
 
-## Files changed in the current increment
+### Workers and jobs
 
-- `rust-services/telemetry-svc/src/api.rs`
-- `rust-services/telemetry-svc/src/intervals.rs`
-- `rust-services/telemetry-svc/src/config.rs`
-- `rust-services/telemetry-svc/src/main.rs`
-- `rust-services/telemetry-svc/src/lib.rs`
-- `rust-services/telemetry-svc/Cargo.toml` and `Cargo.lock`
-- `rust-services/telemetry-svc/tests/postgres.rs`
-- `rust-services/telemetry-svc/tests/run-postgres-tests.sh`
-- `rust-services/telemetry-svc/tests/run-redis-tests.sh`
-- `rust-services/crates/bliss-auth/src/authenticate.rs` and its auth parity/test fixtures
-- `rust-services/task-svc` test principal fixture
-- This report, `MIGRATION_STATUS.md`, and the master tracker
+| Legacy | Rust | Status |
+|---|---|---|
+| `sweeper.py` (60 s, advisory xact lock, `ended_at = last_seen_at`, `timeout`) | `workers.rs::spawn_sweeper` | written |
+| `jobs/rollup.py` roller (900 s, today + yesterday, late re-reconcile, meeting pull) and CLI | `workers.rs::spawn_roller`, `rollup_day`, CLI `rollup` | written |
+| `jobs/prune.py` and CLI (partition drop, refuses un-rolled-up days, interval retention) | `workers.rs::prune`, CLI `prune [--dry-run]` | written |
+| `meeting_sync.py`, `reconcile*.py`, `anomaly.py` | `meeting_sync.rs`, `reconcile.rs`, `reconcile_store.rs`, `anomaly.rs` | written; only UTC `ROLLUP_TIMEZONE` (D-T1) |
+| `org_purge.py` (12 tables, `org_keys` last, DEK cache dropped) | `purge.rs` | written |
+| `audit_forward.py` (file events after commit; setting events before commit) | `audit.rs`, `settings.rs` | written |
 
-## Validation executed
+### Desktop sampler and browser-extension ingest-token paths
 
-- `cargo check -p telemetry-svc --locked`: pass.
-- `cargo clippy -p telemetry-svc --all-targets --locked -- -D warnings`: pass.
-- `cargo test -p telemetry-svc --locked`: 5 passed; 2 PostgreSQL tests and 1
-  Redis test ignored by the default runner.
-- `telemetry-svc/tests/run-postgres-tests.sh`: 2 passed against isolated
-  PostgreSQL, including deduplication, cross-tenant forced-RLS denial,
-  session-link behavior, task-attribution fallback, quota and device limits.
-- `telemetry-svc/tests/run-redis-tests.sh`: 1 passed against isolated Redis 7;
-  verified that separately instantiated limiters share the user bucket and
-  retain user isolation.
-- `cargo test -p bliss-auth --locked`: 13 passed; one live-Redis JWT parity test
-  ignored because its throwaway Redis runner was not run.
-- `cargo test -p task-svc --locked`: 3 passed; 2 PostgreSQL integration tests
-  ignored by the default runner.
-- No Kafka, live Python/Rust API differential, crypto interoperability,
-  background-worker, Docker, or workspace-wide gate was executed for this
-  increment.
+**Finding: the legacy tree has no such code.** Evidence (all under `services/telemetry-svc`):
 
-## Source written, NOT compiled or tested (2026-11-20)
+* `app/routes/` contains `analytics`, `ingest` (the beacon only), `intervals`, `subject`, `timeline`; the only route decorators
+  are the 12 listed above. There is no `/telemetry/tokens`, `/telemetry/agent/*`, `/telemetry/otlp/*` or `X-Ingest-Token`
+  handling anywhere in `app/` (`grep -rn "ingest_token" app/` hits only `org_purge.py`).
+* `ingest_tokens` exists as DDL (`0001_init.sql`, `0007_agent_provisioning.sql`: `kind` `extension|desktop`, `token_hash`
+  sha256, `device_key`, `last_seen_at`, `agent_version`, `platform`, RLS in `0002_rls.sql`) and in the org purge list, nothing
+  else. No issuance, hashing, validation, scoping or per-token rate limit exists to port.
+* References to absent modules: `infra/observability/otel-collector.yaml` (activity logs exported to
+  `http://telemetry-svc:8006/telemetry/otlp/logs` with `X-Ingest-Token`, naming "routes/agent.py" and "routes/otlp_bridge.py"),
+  `tests/test_otlp_logs.py` (`app.otlp_logs`), `tests/integration/test_sessionizer.py` and `test_sessionizer_filtering.py`
+  (`sessionizer.py`), comments in `ingest.py`, `rate_limit.py`, migrations 0005/0007/0008. The tests guard with
+  `importorskip`. In this tree the collector's activity exporter would receive a 404 from the legacy service.
+* The only "desktop sampler" path that exists is the **beacon with `source: "desktop"`** and OS-tracker events `app.focus` /
+  `os.idle` (spans with `durationMs`), which `legacy_from_event` turns into `legacy_os` intervals (confidence 60 / 70). That is
+  implemented in `beacon.rs::legacy_from_event` / `write_derived` (re-read against `intervals.py::legacy_from_event`).
 
-No build is permitted on the production host, so the following exists only as source and counts toward no status step.
+Per the brief (no features the legacy lacks, no new auth scheme) nothing was invented. Rust keeps the table in the startup
+forced-RLS check and in the purge, and answers the absent routes 404 as legacy does. **Decision needed:** whether another source
+tree is the production truth (REQUESTS.md QUESTION 1) or the agent/OTLP-bridge feature is new work to specify.
 
-- **`PUT /telemetry/settings`** (`src/settings.rs`, wired in `src/api.rs`) from `routes/intervals.py` `write_settings`, `intervals.py`
-  `put_settings`/`setting_changes` and `audit_forward.py` `forward_setting_events`: org_admin only; body validated like the pydantic model
-  (`extra="forbid"`, lax bool, int 60..3600, every failing field reported); the upsert and the audit report to auth-svc's
-  `/internal/audit/org-setting-events` share one transaction and the write commits only if auth-svc confirms (fails closed: no secret,
-  unreachable, any answer but 200, `rejected` truthy -> 403, `written + duplicates != events` -> 503; a malformed answer is the legacy 500).
-  One audit event per changed field with a random `eventId`; empty request metadata is omitted; client IP is the LAST `X-Forwarded-For`
-  entry, else the socket peer.
-- **Config:** `AUTH_INTERNAL_BASE` (default `http://auth-svc:8001`) and `AUTH_INTERNAL_TOKEN` (required in production and must not start with
-  `dev-internal-token`, as the legacy validator). `ApiState` gained `auth_internal_base` / `auth_internal_token`; the existing `task_client`
-  (3 s timeout) is reused for the audit call. `uuid` gained the `v4` feature.
-- **Tests, not executed:** 5 unit tests in `settings.rs`; `tests/settings.rs` (3 real-PostgreSQL tests against an in-process fake auth-svc:
-  confirmed change audited then committed, refusal/outage/short confirmation/no secret leave the setting unchanged, duplicates count and a
-  no-op needs no audit call). `tests/run-postgres-tests.sh` now runs `postgres` and `settings`.
-- **Beacon ingestion** (2026-11-20, source only). Legacy mapped: `routes/ingest.py`, `sessions.py`, `ingest.py`, `security_mirror.py`,
-  `session_device.py`, `schemas.py` (`Beacon`, `BeaconEvent`, `BeaconAck`), the legacy-derived part of `intervals.py` and `audit_forward.py`
-  (`forward_file_events`, `file_audit_event`). Rust: `src/beacon.rs` (route `POST /telemetry/beacon`, validation, workflow, legacy-derived intervals),
-  `src/sessions.rs` (open/touch/close with server-decided credit: elapsed-time cap, first-beat cap, session-flood withholding, closed-session replacement),
-  `src/activity.rs` (clock clamp, claim table, savepointed insert with missing-partition recovery, security mirror with a UUIDv5 id, Python-compatible sorted
-  ASCII detail JSON, `isoformat`), `src/audit.rs` (file-event forwarder: after commit, any non-confirmation is a 503, 400/422 and missing secret are logged only),
-  `src/session_device.rs` (device label, /24 and /48 IP prefix), `src/validate.rs` (nested-location pydantic errors). One transaction: batch claim, session,
-  events + mirrors, derived intervals (skipped when the org's interval tracking is off), close on `ended`, commit; then the audit call.
-  Org and user come from the token only; categories a client may claim are navigation/engagement/app/site/security; client-named `file.*` actions are dropped.
-- **Config / state:** `DATA_MASTER_PASSPHRASE`, `DATA_MASTER_SALT`, `DATA_BLIND_INDEX_KEY` (shared cryptor, installed by `main`), `FIRST_BEAT_MAX_CREDIT_MS`,
-  `MAX_NEW_SESSIONS_PER_MINUTE`, `MAX_CLOCK_SKEW_FUTURE_SECONDS`, `MAX_CLOCK_BACKDATE_SECONDS`, `PARTITION_DAYS_AHEAD` (legacy names and defaults);
-  `ApiState` gained `limits` and an optional `cryptor`; `bliss-crypto` (feature `postgres`) added to the crate and, by hand, to `Cargo.lock`.
-- **Tests, not executed:** unit tests in `beacon.rs`, `activity.rs`, `sessions.rs`, `audit.rs`, `session_device.rs`, `validate.rs`; `tests/beacon.rs` (6 real-PostgreSQL tests:
-  capped first beat with encrypted events, retried batch not credited or stored twice, file-open mirror and post-commit audit with a stable event id,
-  audit failure -> 503 with rows already committed, `ended` and swept-session replacement, tracking-off and org isolation). `run-postgres-tests.sh` runs it.
-- **Deliberately NOT ported:** the beacon's slowapi `120/minute` per-user budget (owner decision D-06). Approximations to confirm in a differential run:
-  pydantic's JSON-syntax error text and position, `datetime.fromisoformat` coverage (RFC 3339 and common naive forms only), IPv6 text with scope ids.
-- **Observation:** the existing `/telemetry/intervals` limiter (60/minute, Redis INCR) was built before D-06 was recorded; it should be revisited under D-06.
-- **Reconciliation engine** (source only): `src/reconcile.rs` (the ONLY place source precedence is decided: per-device best source, cross-device union by strength, server inference only for unobserved instants, MEETING as an overlay from `server_meeting` stints, totals and the hour heatmap; ties broken exactly as Python's `min`), `src/anomaly.rs` (data-quality indicators), `src/reconcile_store.rs` (pairwise `unnest(orgs, uids)` reads, compute, `rec_*` upserts, `rollup_reconciled`, `rollup_late`). Local-time arithmetic is behind a `ZoneRules` trait; only UTC and fixed offsets are implemented, and **`config.rs` now refuses any `ROLLUP_TIMEZONE` other than UTC** until D-T1 (the existing Rust interval ingest handled any zone through PostgreSQL; this makes the whole service consistent and fail-closed).
-- **Analytics routes** (`src/analytics.rs`, from `routes/analytics.py`, `analytics_dto.py`, `analytics_sql.py`): `GET /telemetry/members/{user_id}/summary`, `GET /telemetry/org/summary` (org_admin; member set unions today's live sources; batched queries; response slimmed exactly like the legacy `response_model_exclude`), `GET /telemetry/export` (scope `member|org`, 20,000-row cap, reconciled vs legacy columns). Today is reconciled live for a member's own summary. NOT ported: the export's slowapi `10/minute` (D-06).
-- **Timeline routes** (`src/timeline.rs`, from `routes/timeline.py`, `timeline_helpers.py`, `cursor.py`): `GET /telemetry/members` (roster, org_admin), `.../{user_id}/timeline` and `.../{user_id}/sessions` (keyset pagination on `(occurred_at|started_at DESC, id DESC)`, opaque unpadded base64url cursor with the strict canonical decode, 7-day visible window enforced server-side, `outside` filter, heartbeat and file-mirror rows hidden except under `security`, undecryptable detail renders as absent). Reading another member needs org_admin (`resolve_subject`).
-- **Kafka consumer** (`src/consumer.rs`, `src/event_mapping.rs`, from `consumer.py`, `consumer_batch.py`, `event_map.py`, `event_mapping.py`): group `telemetry-svc` on the five legacy topics, `auto.offset.reset=latest` (via a new additive `Consumer::with_offset_reset` in `bliss-kafka`), batches of 200 / 250 ms, claim-based dedup in `consumed_events`, manual commit only after the transaction, seek-back plus 1 s pause on transient failure, row-by-row isolation of permanently rejected rows (SQLSTATE 22/23, not a missing partition), `org.deleted` flushing pending rows first and never dedup-claimed, reconnect backoff 1-30 s, graceful shutdown. **The legacy consumer has no dead-letter topic**; none was invented: a permanently bad row is logged, counted (`telemetry_events_skipped_total{reason}`) and skipped. Not ported: OpenTelemetry spans and the stuck-consumer tracker. A live-broker suite (rebalance, outage, commit round trip) is NOT written.
-- **Workers** (`src/workers.rs`, `src/meeting_sync.rs`, `src/purge.rs`): sweeper (advisory-locked, closes at `last_seen_at`), roller (meeting pull, yesterday and today, late re-reconcile), `rollup_day`, `prune` (refuses to drop a day that was never rolled up, per org, and for sessions at both endpoints), meeting-stint pull from messaging-svc (cursor with overlap, never backwards, failures recorded in `meeting_sync_state`, no fallback to client claims), org purge (12 tables in one transaction, `org_keys` last, DEK cache dropped). `main.rs` starts consumer, sweeper and roller and shuts them down gracefully; new CLI subcommands `rollup` and `prune` replace `python -m app.jobs.*` (a refused prune exits non-zero).
-- **Tests, not executed:** unit tests in every new module (reconcile, anomaly, store compute, analytics assembly, cursor, mapping, consumer grouping, workers, meeting sync with an in-process feed); real-PostgreSQL suites `tests/analytics.rs` (3), `tests/timeline.rs` (4), `tests/consumer.rs` (3); `tests/common/mod.rs` is the shared harness; `run-postgres-tests.sh` runs all of them.
-- **Remaining telemetry gaps:** differential run against the legacy image (nothing compared yet); a live-broker consumer suite; slowapi budgets (D-06: beacon 120/min, export 10/min, intervals 60/min exists as an INCR limiter); non-UTC rollup zones (D-T1); `chrono` policy (D-C1); `/telemetry/intervals` task attribution already exists. Not examined: the desktop sampler and browser-extension ingest paths (`ingest_tokens`, `routes/ingest.py` token variants) beyond the beacon.
+### Tracing (`tracing.py`, `shared/tracing`)
 
-## Gaps and readiness
+`setup_tracing` is a no-op unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; the owner-decision register (D-I8) records it is unset
+in production, so legacy production emits no `traceparent` and exports nothing. (The production compose file is outside the
+working copy and was not read; D-I8 is the evidence.) When set, legacy installs the W3C propagator,
+FastAPI/SQLAlchemy/httpx/asyncpg instrumentation (server span per request, client spans for the task-svc, auth-svc and
+messaging-svc calls) and a CONSUMER span per Kafka message; there is no Kafka producer in this service. Rust, `trace.rs`:
+gated by the same variable (`trace::enable`), parses/validates an inbound `traceparent` (+ `tracestate`), opens the request's
+server context (same trace, fresh span id; new sampled root when absent/invalid; parent sampling flag kept), and stamps a child
+`traceparent`/`tracestate` on every outbound HTTP call (`trace::apply` in task attribution, both audit forwards, meeting sync;
+a new root for the roller's background calls, as httpx would start). `trace::from_kafka_headers` implements
+`extract_context`. **Not implemented:** span creation and OTLP export, DB spans, Kafka consumer spans (need OpenTelemetry
+crates: REQUESTS.md NEW-CRATES-NEEDED). When the variable is unset nothing is emitted, identical to legacy production.
 
-The beacon and settings-write routes, member/timeline/session/analytics/export
-routes, Kafka processing, workers, retention, org purge, encryption, Redis
-authorization-cache integration tests and live differential validation remain
-incomplete. Keep the service at
-**IMPLEMENTATION_IN_PROGRESS**. Legacy Python and deployment definitions remain
-unchanged rollback paths. There has been no production database change, secret
-change, deployment, or traffic switch.
+### Tables (`migrations/0001`..`0014`)
 
-## Shared observability wiring, 2026-11-23 (source only; never compiled or run)
+`org_keys`, `activity_events` (day partitions, `ensure_activity_partitions`), `user_sessions`, `activity_daily` (+`rec_*`),
+`app_usage_daily`, `site_usage_daily`, `ingest_tokens`, `consumed_events`, `activity_sessions`, `client_event_claims`,
+`beacon_batches`, `activity_intervals`, `org_tracking_settings`, `meeting_stints`, `meeting_sync_state`, `activity_devices`,
+`activity_ingest_counters`. The Rust service runs the legacy migrations unchanged (`MIGRATIONS_DIR`, same lock key) and adds
+none. **Bug fixed this pass:** `main.rs` listed `meeting_sync_state` in `require_forced_rls`, but migration 0014 deliberately
+gives that table no RLS (no `org_id`; "system-owned ... under the service's bypass"), so the startup check would have refused
+to start the service. Removed.
 
-* `bliss_http_metrics::install_recorder()` replaces the plain Prometheus recorder and `bliss_http_metrics::instrument(router)` is the outermost layer, publishing `http_requests_total{handler,method,status}`, `http_request_duration_seconds`, `http_request_duration_highr_seconds` and `http_requests_inprogress` with the legacy names, labels (route TEMPLATE or `none`; never a concrete path) and buckets. Nine alert expressions read `http_requests_total`.
-* The Kafka consumer publishes `kafka_consumer_oldest_inflight_event_age_seconds` and `kafka_consumer_last_commit_timestamp_seconds{service="telemetry-svc",topic,consumer_group}` through one `StuckTracker` that spans reconnects and is zeroed only on deliberate shutdown (`PythonConsumerStuckOnOneEvent` has `for: 30m`).
-* `bliss-authz` now publishes `authz_check_total{service,result}` by default (`AuthzFailClosed`, `AuthzDegradedFallback`).
-* Not ported: `http_request_size_bytes` / `http_response_size_bytes`. The earlier note in this document that the stuck-consumer tracker is not ported is superseded by this section. Validation: none yet; the Cargo.lock edits are manual.
+### Redis, config, auth
 
+Redis: authz-version guard (`AUTHZ_REDIS_URL`/`REDIS_URL`, `RearmOnReject` kept, `authz_check_total` emitted by `bliss-authz`)
+and the rate-limit store above. Config: every legacy setting is accounted for in `config.rs`; new this pass:
+`rate_limit_redis_url` (`SLOWAPI_STORAGE_URI` > `REDIS_URL`); `LOG_LEVEL`, `WEB_ORIGIN`, `TRUSTED_PROXY_HOPS` and
+`OTEL_EXPORTER_OTLP_ENDPOINT` are now consumed (they were parsed and ignored). Refused at startup: non-UTC `ROLLUP_TIMEZONE`
+(D-T1), `DATA_KEK_PROVIDER=kms` (D-03). Auth: bearer JWT via `bliss-auth` with the shared authz guard; the legacy
+`Principal.plan` is not carried (unused by telemetry).
+
+## 2. Implemented / blocked / remaining
+
+| Item | State |
+|---|---|
+| All 12 HTTP routes, middleware stack, JSON 404/405 | written, uncompiled |
+| Intervals request validation in pydantic/FastAPI shape (field order, nested `loc`, `extra_forbidden`, `timestamp_offset`, model-validator errors; FastAPI order malformed-JSON 422 -> 401 -> 422 -> 429) | written this pass (`interval_wire.rs`; was a generic 422 with no `details`) |
+| Rate limits: numbers and scopes | written; **bucket compatibility blocked on D-06** |
+| Consumer, sweeper, roller, rollup/prune CLIs, purge, meeting sync, reconciliation, analytics | written (earlier passes), re-read this pass |
+| `traceparent` propagation | written; span export needs new crates |
+| Desktop sampler (beacon `source=desktop`, `app.focus`/`os.idle`) | written (it is the beacon path) |
+| Ingest-token issuance/validation, `/telemetry/otlp/logs`, `/telemetry/agent/*` | **absent in legacy; not implemented; question to lead** |
+| Non-UTC rollup zones | blocked on D-T1 |
+| `chrono` policy | blocked on D-C1 (chrono is used by the intervals, beacon, timeline and workers code) |
+| KMS KEK provider | refused at startup (D-03) |
+
+## 3. Known differences from legacy (to confirm in a differential run)
+
+* pydantic text approximations: JSON-syntax error text/position, datetime and UUID parse-reason text, `datetime.fromisoformat`
+  coverage in the beacon's `occurredAt`.
+* `HEAD` on a `GET` route is answered by axum (legacy 405); `/docs`, `/redoc`, `/openapi.json` 404.
+* `Retry-After` is not stamped on 2xx; no `http_request_size_bytes`/`http_response_size_bytes`.
+* Bucket text and window algorithm of the limiter differ from slowapi (D-06).
+* A handler panic is not turned into the 500 envelope (no `CatchPanicLayer`).
+* Logging is `tracing` JSON, not the structlog renderer.
+* Legacy gap copied: the org purge omits `meeting_stints`, `activity_devices`, `activity_ingest_counters`.
+
+## 4. Files
+
+New this pass (all `STATUS: written without a compiler`): `src/trace.rs`, `src/ratelimit.rs`, `src/http_layer.rs`,
+`src/interval_wire.rs`, `REQUESTS.md`. Changed: `src/api.rs` (limiter replaced, `post_intervals` rewritten, `authenticate`
+reuses the pre-verified principal and the resolved request id), `src/main.rs` (middleware stack, readiness envelope, logging
+filter, trace gate, forced-RLS list fix), `src/config.rs`, `src/beacon.rs`, `src/analytics.rs`, `src/settings.rs`,
+`src/audit.rs`, `src/meeting_sync.rs`, `src/consumer.rs` (doc only), `src/lib.rs`, this report. Earlier uncompiled files:
+`activity.rs`, `analytics.rs`, `anomaly.rs`, `audit.rs`, `beacon.rs`, `consumer.rs`, `event_mapping.rs`, `meeting_sync.rs`,
+`purge.rs`, `reconcile.rs`, `reconcile_store.rs`, `session_device.rs`, `sessions.rs`, `settings.rs`, `timeline.rs`,
+`validate.rs`, `workers.rs`, `tests/{analytics,beacon,consumer,settings,timeline}.rs`, `tests/common/mod.rs`. The Redis
+integration test moved from `api.rs` to `ratelimit.rs` under the same name, so `tests/run-redis-tests.sh` is unchanged.
+Unit tests written, unexecuted: `trace`, `ratelimit`, `http_layer` (origin policy), `interval_wire`, `config`. No test drives
+the assembled middleware stack over HTTP; that needs a compiled harness.
+
+## 5. Owner-decision blockers
+
+* **D-06** (rate-limit bucket compatibility): blocked = sharing buckets with Python replicas; the limiter itself runs.
+* **D-C1** (chrono), **D-T1** (time zones): unchanged.
+* **Tracing crates**: span export needs a new-crate approval (register item D-I8 treats tracing as deferred workspace-wide).
+* Legacy-absent agent / ingest-token / OTLP-bridge feature: needs an owner statement (REQUESTS.md QUESTION 1).
+
+## History (superseded claims)
+
+An earlier increment had a compiled slice (intervals ingest, settings read, 60/min limiter) reported at that time with
+`cargo check`, clippy, 5 unit tests and PostgreSQL/Redis runs passing. The code has changed substantially since and none of
+that evidence applies to the current tree. The 2026-11-20 and 2026-11-23 source-only sections of the previous version of this
+document are folded into the tables above (the previous text is not otherwise preserved).

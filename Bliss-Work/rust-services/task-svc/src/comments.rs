@@ -604,7 +604,11 @@ pub(crate) fn last_param<'a>(params: &'a [(String, String)], name: &str) -> Opti
         .map(|(_, value)| value.as_str())
 }
 
-pub(crate) fn parse_limit(params: &[(String, String)], default: i64, max: i64) -> Result<i64, ApiError> {
+pub(crate) fn parse_limit(
+    params: &[(String, String)],
+    default: i64,
+    max: i64,
+) -> Result<i64, ApiError> {
     limit_value(params, default, max).map_err(|error| ApiError::validation(&[error]))
 }
 
@@ -837,11 +841,7 @@ mod tests {
                 "model_attributes_type",
                 json!(["body"]),
             ),
-            (
-                RawBody::Json(json!({})),
-                "missing",
-                json!(["body", "body"]),
-            ),
+            (RawBody::Json(json!({})), "missing", json!(["body", "body"])),
             (
                 RawBody::Json(json!({"body": 5})),
                 "string_type",
@@ -873,9 +873,7 @@ mod tests {
             validate_comment_body(&RawBody::Json(json!({"body": "x".repeat(4000)}))).is_ok(),
             "exactly 4000 characters is allowed; length counts characters, not bytes"
         );
-        assert!(
-            validate_comment_body(&RawBody::Json(json!({"body": "é".repeat(4000)}))).is_ok()
-        );
+        assert!(validate_comment_body(&RawBody::Json(json!({"body": "é".repeat(4000)}))).is_ok());
     }
 
     #[test]

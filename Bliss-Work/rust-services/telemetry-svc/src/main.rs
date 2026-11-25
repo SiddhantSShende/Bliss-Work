@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use axum::extract::State as AxumState;
-use axum::{Json, Router, http::StatusCode, routing::get};
+use axum::{Json, Router, routing::get};
 use bliss_auth::authenticate::Authenticator;
 use bliss_auth::jwks::{HttpJwksFetcher, JwksCache, JwksConfig};
 use bliss_authz::{AuthzGuard, FailFastPolicy, GuardOptions};
@@ -12,6 +12,7 @@ use bliss_config::Env;
 use bliss_db::config::PrivilegedRolePolicy;
 use bliss_db::system::SystemPurpose;
 use bliss_db::{Db, DbConfig};
+use bliss_error::ApiError;
 use bliss_redis::Redis;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -52,25 +53,29 @@ async fn health(AxumState(state): AxumState<State>) -> Json<Value> {
     Json(json!({"status":"ok","version":state.image_tag}))
 }
 
-async fn ready(AxumState(state): AxumState<State>) -> Result<Json<Value>, StatusCode> {
+/// Legacy `readyz`: a 3 s `SELECT 1`; any failure is `HTTPException(503, "database unavailable")`, which the service's
+/// handler renders as the `{"error": ...}` envelope (not a bare status).
+async fn ready(AxumState(state): AxumState<State>) -> Result<Json<Value>, ApiError> {
+    let unavailable = |error: &dyn std::fmt::Display| {
+        tracing::warn!(error = %error, "readiness_check_failed");
+        ApiError::new(503, "database unavailable")
+    };
     let check = async {
         let mut tx = state
             .db
             .begin_system(SystemPurpose::CrossOrgWorker)
             .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            .map_err(|error| unavailable(&error))?;
         sqlx::query("SELECT 1")
             .execute(tx.conn())
             .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        tx.commit()
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        Ok::<(), StatusCode>(())
+            .map_err(|error| unavailable(&error))?;
+        tx.commit().await.map_err(|error| unavailable(&error))?;
+        Ok::<(), ApiError>(())
     };
     tokio::time::timeout(Duration::from_secs(3), check)
         .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+        .map_err(|_| unavailable(&"timed out after 3s"))??;
     Ok(Json(json!({"status":"ready"})))
 }
 
@@ -86,24 +91,40 @@ async fn metrics(AxumState(state): AxumState<State>) -> impl axum::response::Int
 
 fn app(state: State) -> Router {
     let api_router = api::router(state.api.clone());
-    // Outermost layer so every matched route (by template), unmatched path and rejection is counted.
-    bliss_http_metrics::instrument(
-        Router::new()
-            .route("/healthz", get(health))
-            .route("/readyz", get(ready))
-            .route("/metrics", get(metrics))
-            .with_state(state)
-            .merge(api_router),
-    )
+    let api_state = state.api.clone();
+    let routes = Router::new()
+        .route("/healthz", get(health))
+        .route("/readyz", get(ready))
+        .route("/metrics", get(metrics))
+        .with_state(state)
+        .merge(api_router);
+    // Legacy middleware stack (CORS, security headers, request id, body cap, principal, rate limit, JSON 404/405) ...
+    let routes = telemetry_svc::http_layer::wrap(routes, &api_state);
+    // ... and the metrics layer LAST, so it is the outermost and counts the 401/413/429 those layers answer.
+    bliss_http_metrics::instrument(routes)
+}
+
+/// JSON logs at the level `LOG_LEVEL` names (legacy: an unknown name means INFO).
+fn init_logging(config: &Config) -> Result<(), String> {
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(tracing_subscriber::EnvFilter::new(config.log_directive()))
+        .try_init()
+        .map_err(|error| error.to_string())
 }
 
 async fn run() -> Result<(), String> {
     let env = Env::from_process();
-    tracing_subscriber::fmt()
-        .json()
-        .try_init()
-        .map_err(|error| error.to_string())?;
     let config = Config::from_env(&env).map_err(|error| error.to_string())?;
+    init_logging(&config)?;
+    // W3C traceparent propagation, gated exactly like the legacy `setup_tracing` (endpoint set and non-empty).
+    telemetry_svc::trace::enable(&config.otel_endpoint);
+    if telemetry_svc::trace::enabled() {
+        tracing::info!(
+            endpoint = %config.otel_endpoint,
+            "tracing_context_propagation_enabled (spans are not exported by this build)"
+        );
+    }
     let mut db_config = DbConfig::new("telemetry-svc", config.database_url.clone());
     db_config.privileged_role = if config.tb_env.eq_ignore_ascii_case("development") {
         PrivilegedRolePolicy::Warn
@@ -136,7 +157,8 @@ async fn run() -> Result<(), String> {
         "activity_intervals",
         "org_tracking_settings",
         "meeting_stints",
-        "meeting_sync_state",
+        // NOT `meeting_sync_state`: it has no org_id and legacy 0014 deliberately gives it no RLS ("system-owned,
+        // read and written under the service's bypass"); listing it would make this check refuse to start.
         "activity_devices",
         "activity_ingest_counters",
         "client_event_claims",
@@ -175,7 +197,7 @@ async fn run() -> Result<(), String> {
     let state = State {
         db: db.clone(),
         api: api_state,
-        image_tag: config.image_tag,
+        image_tag: config.image_tag.clone(),
         metrics,
     };
     let listener = TcpListener::bind(("0.0.0.0", config.port))
@@ -217,7 +239,11 @@ async fn run() -> Result<(), String> {
 
     // Stop the workers (each finishes its in-flight batch or tick), then close the pool.
     let _ = shutdown_tx.send(true);
-    for (name, handle) in [("consumer", consumer), ("sweeper", sweeper), ("roller", roller)] {
+    for (name, handle) in [
+        ("consumer", consumer),
+        ("sweeper", sweeper),
+        ("roller", roller),
+    ] {
         if let Err(error) = handle.await {
             tracing::error!(worker = name, error = %error, "worker_shutdown_failed");
         }
@@ -252,11 +278,8 @@ async fn shutdown_signal() {
 async fn job(arguments: &[String]) -> Result<(), String> {
     use chrono::{Days, NaiveDate, Utc};
     let env = Env::from_process();
-    tracing_subscriber::fmt()
-        .json()
-        .try_init()
-        .map_err(|error| error.to_string())?;
     let config = Config::from_env(&env).map_err(|error| error.to_string())?;
+    init_logging(&config)?;
     let mut db_config = DbConfig::new("telemetry-svc", config.database_url.clone());
     db_config.privileged_role = if config.tb_env.eq_ignore_ascii_case("development") {
         PrivilegedRolePolicy::Warn
@@ -268,9 +291,11 @@ async fn job(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| format!("database connection refused: {error}"))?;
     let settings = config.worker_settings();
     let flag = |name: &str| {
-        arguments
-            .iter()
-            .find_map(|argument| argument.strip_prefix(&format!("--{name}=")).map(str::to_owned))
+        arguments.iter().find_map(|argument| {
+            argument
+                .strip_prefix(&format!("--{name}="))
+                .map(str::to_owned)
+        })
     };
     let result = match arguments.first().map(String::as_str) {
         Some("prune") => {
@@ -283,9 +308,11 @@ async fn job(arguments: &[String]) -> Result<(), String> {
         Some("rollup") => {
             let today = Utc::now().date_naive();
             let parse = |text: &str| {
-                NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|error| format!("invalid date {text}: {error}"))
+                NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                    .map_err(|error| format!("invalid date {text}: {error}"))
             };
-            let days: Result<Vec<NaiveDate>, String> = match (flag("day"), flag("from"), flag("to")) {
+            let days: Result<Vec<NaiveDate>, String> = match (flag("day"), flag("from"), flag("to"))
+            {
                 (Some(day), _, _) if day == "yesterday" => {
                     Ok(vec![today.checked_sub_days(Days::new(1)).unwrap_or(today)])
                 }
@@ -302,7 +329,9 @@ async fn job(arguments: &[String]) -> Result<(), String> {
                 Ok(days) => {
                     let mut outcome = Ok(());
                     for day in days {
-                        if let Err(error) = telemetry_svc::workers::rollup_day(&db, &settings, day).await {
+                        if let Err(error) =
+                            telemetry_svc::workers::rollup_day(&db, &settings, day).await
+                        {
                             outcome = Err(error.to_string());
                             break;
                         }
@@ -312,7 +341,10 @@ async fn job(arguments: &[String]) -> Result<(), String> {
                 Err(error) => Err(error),
             }
         }
-        _ => Err("usage: telemetry-svc rollup [--day=...|--from=... --to=...] | prune [--dry-run]".to_owned()),
+        _ => Err(
+            "usage: telemetry-svc rollup [--day=...|--from=... --to=...] | prune [--dry-run]"
+                .to_owned(),
+        ),
     };
     db.close().await;
     result
@@ -328,8 +360,14 @@ fn main() -> ExitCode {
         return healthcheck(port);
     }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(arguments.first().map(String::as_str), Some("rollup" | "prune")) {
-        return match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    if matches!(
+        arguments.first().map(String::as_str),
+        Some("rollup" | "prune")
+    ) {
+        return match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
             Ok(runtime) => match runtime.block_on(job(&arguments)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {

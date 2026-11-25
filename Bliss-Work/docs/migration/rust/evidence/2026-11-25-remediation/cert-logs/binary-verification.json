@@ -1,0 +1,659 @@
+{
+ "services": {
+  "auth-svc": {
+   "binaries": {
+    "auth-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/auth-svc/auth-svc",
+     "exists": true,
+     "size": 27882200,
+     "exec_bit": true,
+     "sha256": "b71d02c930c2e72bd85ff2ce755a636d5041eb427cbd119f30ee637ab027b74a",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "auth-svc",
+     "auth-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "auth-svc",
+     "/app/auth-svc"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "billing-svc": {
+   "binaries": {
+    "billing-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/billing-svc/billing-svc",
+     "exists": true,
+     "size": 19979576,
+     "exec_bit": true,
+     "sha256": "13b6ccbbb87db9ea9e0dcd510ccd5518582b30d963ebe7530700c2fb5588c522",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "billing-svc",
+     "billing-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "billing-svc",
+     "/app/billing-svc"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "doc-converter": {
+   "binaries": {
+    "doc-converter": {
+     "path": "/home/blisswork/work/cert-artifacts/doc-converter/doc-converter",
+     "exists": true,
+     "size": 1478440,
+     "exec_bit": true,
+     "sha256": "d08632dd1c68bf5d13332245bfc1b41644920917760bdbcd4189822126e7d290",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6"
+     ],
+     "max_glibc": "2.39",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "doc-converter",
+     "doc-converter"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "doc-converter",
+     "/app/doc-converter"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "email-worker": {
+   "binaries": {
+    "email-worker": {
+     "path": "/home/blisswork/work/cert-artifacts/email-worker/email-worker",
+     "exists": true,
+     "size": 19238712,
+     "exec_bit": true,
+     "sha256": "1d088096fb6e72e13cf44045d02595c7672953dc50f0c4b15291d42f83f77001",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "email-worker",
+     "email-worker"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "email-worker",
+     "/app/email-worker"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "integrations-svc": {
+   "binaries": {
+    "integrations-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/integrations-svc/integrations-svc",
+     "exists": true,
+     "size": 19161144,
+     "exec_bit": true,
+     "sha256": "ef7d06474097fa42210eeead2f8b64c8d0ebf0e324a044d43c8745b8b44dc998",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "integrations-svc",
+     "integrations-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "integrations-svc",
+     "/app/integrations-svc"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "messaging-svc": {
+   "binaries": {
+    "messaging-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/messaging-svc/messaging-svc",
+     "exists": true,
+     "size": 23753688,
+     "exec_bit": true,
+     "sha256": "e5486b3d2395b68c5d3a4ec16e32eeba4517ff641f4eea12e08434ccbcb007f3",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    },
+    "prune-event-tables": {
+     "path": "/home/blisswork/work/cert-artifacts/messaging-svc/prune-event-tables",
+     "exists": true,
+     "size": 3975600,
+     "exec_bit": true,
+     "sha256": "6a6013984b6b5b46b3844bf24d97fb256c6f7740240d781111f4757e6829dc31",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6"
+     ],
+     "max_glibc": "2.34",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    },
+    "gc-attachments": {
+     "path": "/home/blisswork/work/cert-artifacts/messaging-svc/gc-attachments",
+     "exists": true,
+     "size": 4781576,
+     "exec_bit": true,
+     "sha256": "abbd3bea5002bd82aac808cac1c4a00f416209265fc75f4cc8fee1ed04e7fafc",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6"
+     ],
+     "max_glibc": "2.34",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    },
+    "redrive-dead-letters": {
+     "path": "/home/blisswork/work/cert-artifacts/messaging-svc/redrive-dead-letters",
+     "exists": true,
+     "size": 6817216,
+     "exec_bit": true,
+     "sha256": "9f8732c197a9762d290ce36afb0881acdf01c13c33e81b1915d33d496db60101",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6"
+     ],
+     "max_glibc": "2.34",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    },
+    "backfill-threads": {
+     "path": "/home/blisswork/work/cert-artifacts/messaging-svc/backfill-threads",
+     "exists": true,
+     "size": 6602872,
+     "exec_bit": true,
+     "sha256": "0def8b954d34a0cd798923916a026926fbd1dd4a80d6964bb5b2335919014a84",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6"
+     ],
+     "max_glibc": "2.34",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "messaging-svc",
+     "messaging-svc"
+    ],
+    [
+     "prune-event-tables",
+     "prune-event-tables"
+    ],
+    [
+     "gc-attachments",
+     "gc-attachments"
+    ],
+    [
+     "redrive-dead-letters",
+     "redrive-dead-letters"
+    ],
+    [
+     "backfill-threads",
+     "backfill-threads"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "messaging-svc",
+     "/app/messaging-svc"
+    ],
+    [
+     "prune-event-tables",
+     "/app/prune-event-tables"
+    ],
+    [
+     "gc-attachments",
+     "/app/gc-attachments"
+    ],
+    [
+     "redrive-dead-letters",
+     "/app/redrive-dead-letters"
+    ],
+    [
+     "backfill-threads",
+     "/app/backfill-threads"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "notification-svc": {
+   "binaries": {
+    "notification-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/notification-svc/notification-svc",
+     "exists": true,
+     "size": 19119288,
+     "exec_bit": true,
+     "sha256": "27cda774d224f48a2425dc42fbf53f3e73652d8788168474dd5802d0d69d5419",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "notification-svc",
+     "notification-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "notification-svc",
+     "/app/notification-svc"
+    ],
+    [
+     "notification-svc",
+     "/app/prune-event-tables"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "sticky-relay": {
+   "binaries": {
+    "sticky-relay": {
+     "path": "/home/blisswork/work/cert-artifacts/sticky-relay/sticky-relay",
+     "exists": true,
+     "size": 12184088,
+     "exec_bit": true,
+     "sha256": "1511965994c259b0a2efd946a0cc6241521fb957910faea562055ab28893ea36",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "sticky-relay",
+     "sticky-relay"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "sticky-relay",
+     "/app/sticky-relay"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "sticky-svc": {
+   "binaries": {
+    "sticky-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/sticky-svc/sticky-svc",
+     "exists": true,
+     "size": 18331192,
+     "exec_bit": true,
+     "sha256": "27d55bb588a4a4bfc2b23f9d3181be40dcca62bef706ed811986638fab293ab3",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "sticky-svc",
+     "sticky-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "sticky-svc",
+     "/app/sticky-svc"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "task-svc": {
+   "binaries": {
+    "task-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/task-svc/task-svc",
+     "exists": true,
+     "size": 21480440,
+     "exec_bit": true,
+     "sha256": "cab239d11e6f8d372bd595a7dbfe344e47f1414524f852d2605e4708e526d75f",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "task-svc",
+     "task-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "task-svc",
+     "/app/task-svc"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "telemetry-svc": {
+   "binaries": {
+    "telemetry-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/telemetry-svc/telemetry-svc",
+     "exists": true,
+     "size": 20559736,
+     "exec_bit": true,
+     "sha256": "4c977422620fd02f5734927439830e78b25b2159533ee143235e453de92afcc7",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "telemetry-svc",
+     "telemetry-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "telemetry-svc",
+     "/app/telemetry-svc"
+    ]
+   ],
+   "docker_problems": []
+  },
+  "ws-gateway": {
+   "binaries": {
+    "ws-gateway": {
+     "path": "/home/blisswork/work/cert-artifacts/ws-gateway/ws-gateway",
+     "exists": true,
+     "size": 18352440,
+     "exec_bit": true,
+     "sha256": "0aa4f0b800db7f15246c238550097c1faeacbf2fb4b6bbefdb8b63c3e86607a6",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    },
+    "delivery-svc": {
+     "path": "/home/blisswork/work/cert-artifacts/ws-gateway/delivery-svc",
+     "exists": true,
+     "size": 16238488,
+     "exec_bit": true,
+     "sha256": "ad7d0c47b902ba94ce93cfc1cd3709fd7b1f0867bdfc2e61e0d520232db7ffb4",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    },
+    "outbox-redrive": {
+     "path": "/home/blisswork/work/cert-artifacts/ws-gateway/outbox-redrive",
+     "exists": true,
+     "size": 12189016,
+     "exec_bit": true,
+     "sha256": "c69043f23fed4d10aa1c2aafd92cb3989612ef6a2c9b8e49ffd432844e776306",
+     "elf": true,
+     "elf64": true,
+     "machine_x86_64": true,
+     "needed": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libsasl2.so.2",
+      "libz.so.1"
+     ],
+     "max_glibc": "2.38",
+     "glibc_ok_for_trixie": true,
+     "stripped": true
+    }
+   },
+   "docker_installs": [
+    [
+     "ws-gateway",
+     "ws-gateway"
+    ],
+    [
+     "outbox-redrive",
+     "outbox-redrive"
+    ],
+    [
+     "delivery-svc",
+     "delivery-svc"
+    ]
+   ],
+   "docker_copies": [
+    [
+     "ws-gateway",
+     "/app/ws-gateway"
+    ],
+    [
+     "outbox-redrive",
+     "/app/outbox-redrive"
+    ],
+    [
+     "delivery-svc",
+     "/app/delivery-svc"
+    ]
+   ],
+   "docker_problems": []
+  }
+ },
+ "checks": [],
+ "email_worker_smtp": {
+  "default": {
+   "sha256": "1d088096fb6e72e13cf44045d02595c7672953dc50f0c4b15291d42f83f77001",
+   "size": 19238712,
+   "has_refusal_string": false,
+   "has_lettre_paths": true,
+   "has_smtp_starttls_code": true
+  },
+  "no-default-features": {
+   "sha256": "ed23a188a551120645e8c3153b35204f84b8f0b4a39de766775212ca2871eafc",
+   "size": 18811128,
+   "has_refusal_string": true,
+   "has_lettre_paths": false,
+   "has_smtp_starttls_code": true
+  },
+  "all-features": {
+   "sha256": "1d088096fb6e72e13cf44045d02595c7672953dc50f0c4b15291d42f83f77001",
+   "size": 19238712,
+   "has_refusal_string": false,
+   "has_lettre_paths": true,
+   "has_smtp_starttls_code": true
+  },
+  "dockerfile-command": {
+   "sha256": "1d088096fb6e72e13cf44045d02595c7672953dc50f0c4b15291d42f83f77001",
+   "size": 19238712,
+   "has_refusal_string": false,
+   "has_lettre_paths": true,
+   "has_smtp_starttls_code": true
+  }
+ }
+}

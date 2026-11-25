@@ -101,15 +101,13 @@ pub(crate) fn header(headers: &HeaderMap, name: &str) -> Option<String> {
 /// `routes/ingest._client_ip`: the LAST `X-Forwarded-For` entry (everything before it was supplied by
 /// the client), else the socket peer.
 pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<&str>) -> Option<String> {
-    if let Some(forwarded) = header(headers, "x-forwarded-for") {
-        if let Some(last) = forwarded
+    if let Some(forwarded) = header(headers, "x-forwarded-for")
+        && let Some(last) = forwarded
             .split(',')
             .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .next_back()
-        {
-            return Some(last.to_owned());
-        }
+            .rfind(|part| !part.is_empty())
+    {
+        return Some(last.to_owned());
     }
     peer.map(str::to_owned)
 }
@@ -273,18 +271,23 @@ pub async fn forward_setting_events(
         "{}/internal/audit/org-setting-events",
         auth_base.trim_end_matches('/')
     );
-    let response = client
-        .post(&url)
-        .header("X-Internal-Token", auth_token)
-        .json(&json!({"orgId": org_id, "events": events}))
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(error = %error, "setting_audit_forward_failed");
-            AuditError::Unavailable
-        })?;
+    let response = crate::trace::apply(
+        client
+            .post(&url)
+            .header("X-Internal-Token", auth_token)
+            .json(&json!({"orgId": org_id, "events": events})),
+    )
+    .send()
+    .await
+    .map_err(|error| {
+        tracing::warn!(error = %error, "setting_audit_forward_failed");
+        AuditError::Unavailable
+    })?;
     if response.status().as_u16() != 200 {
-        tracing::warn!(status = response.status().as_u16(), "setting_audit_forward_rejected");
+        tracing::warn!(
+            status = response.status().as_u16(),
+            "setting_audit_forward_rejected"
+        );
         return Err(AuditError::Unavailable);
     }
     // The legacy `resp.json()` raising is an unhandled error (HTTP 500).
@@ -326,18 +329,20 @@ pub(crate) fn read_json(bytes: &[u8]) -> Result<Option<Value>, ApiError> {
     if bytes.is_empty() {
         return Ok(None);
     }
-    serde_json::from_slice::<Value>(bytes).map(Some).map_err(|error| {
-        let mut ctx = Map::new();
-        ctx.insert("error".to_owned(), json!("Expecting value"));
-        let position = u64::try_from(error.column().saturating_sub(1)).unwrap_or(0);
-        ApiError::validation(&[FieldError::new(
-            "json_invalid",
-            vec![Loc::from("body"), Loc::from(position)],
-            "JSON decode error",
-            json!({}),
-        )
-        .with_ctx(ctx)])
-    })
+    serde_json::from_slice::<Value>(bytes)
+        .map(Some)
+        .map_err(|error| {
+            let mut ctx = Map::new();
+            ctx.insert("error".to_owned(), json!("Expecting value"));
+            let position = u64::try_from(error.column().saturating_sub(1)).unwrap_or(0);
+            ApiError::validation(&[FieldError::new(
+                "json_invalid",
+                vec![Loc::from("body"), Loc::from(position)],
+                "JSON decode error",
+                json!({}),
+            )
+            .with_ctx(ctx)])
+        })
 }
 
 fn loc(field: &str) -> Vec<Loc> {
@@ -432,8 +437,8 @@ fn lax_bool(value: &Value) -> Result<bool, FieldError> {
     match value {
         Value::Bool(flag) => Ok(*flag),
         Value::Number(number) => match number.as_f64() {
-            Some(n) if n == 1.0 => Ok(true),
-            Some(n) if n == 0.0 => Ok(false),
+            Some(1.0) => Ok(true),
+            Some(0.0) => Ok(false),
             _ => Err(parse_error()),
         },
         Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
@@ -457,7 +462,11 @@ fn lax_int_in_range(value: &Value, field: &str, ge: i32, le: i32) -> Result<i32,
             if let Some(int) = number.as_i64() {
                 int
             } else if let Some(float) = number.as_f64().filter(|f| f.fract() == 0.0) {
-                if float.abs() > 1e15 { i64::MAX } else { float as i64 }
+                if float.abs() > 1e15 {
+                    i64::MAX
+                } else {
+                    float as i64
+                }
             } else {
                 return Err(FieldError::new(
                     "int_from_float",
@@ -549,13 +558,27 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            ["eventId", "actorId", "setting", "previous", "new", "requestId", "userAgent"],
+            [
+                "eventId",
+                "actorId",
+                "setting",
+                "previous",
+                "new",
+                "requestId",
+                "userAgent"
+            ],
             "empty meta values (ip) are left out"
         );
         assert_eq!(events[0]["setting"], "activity.tracking_enabled");
-        assert_eq!((&events[0]["previous"], &events[0]["new"]), (&json!(true), &json!(false)));
+        assert_eq!(
+            (&events[0]["previous"], &events[0]["new"]),
+            (&json!(true), &json!(false))
+        );
         assert_eq!(events[1]["setting"], "activity.idle_threshold_seconds");
-        assert_eq!((&events[1]["previous"], &events[1]["new"]), (&json!(300), &json!(600)));
+        assert_eq!(
+            (&events[1]["previous"], &events[1]["new"]),
+            (&json!(300), &json!(600))
+        );
         assert_ne!(events[0]["eventId"], events[1]["eventId"]);
     }
 
@@ -566,27 +589,51 @@ mod tests {
             "x-forwarded-for",
             HeaderValue::from_static("6.6.6.6, 10.0.0.9 , 192.0.2.7"),
         );
-        assert_eq!(client_ip(&headers, Some("172.20.0.2")).as_deref(), Some("192.0.2.7"));
-        assert_eq!(client_ip(&HeaderMap::new(), Some("172.20.0.2")).as_deref(), Some("172.20.0.2"));
+        assert_eq!(
+            client_ip(&headers, Some("172.20.0.2")).as_deref(),
+            Some("192.0.2.7")
+        );
+        assert_eq!(
+            client_ip(&HeaderMap::new(), Some("172.20.0.2")).as_deref(),
+            Some("172.20.0.2")
+        );
         assert_eq!(client_ip(&HeaderMap::new(), None), None);
     }
 
     #[test]
     fn settings_validation_matches_the_pydantic_model() {
-        let ok = validate_settings(&Some(json!({"enabled": "yes", "idleThresholdSeconds": "120"}))).unwrap();
+        let ok = validate_settings(&Some(
+            json!({"enabled": "yes", "idleThresholdSeconds": "120"}),
+        ))
+        .unwrap();
         assert_eq!((ok.enabled, ok.idle_threshold_seconds), (true, 120));
         let cases = [
             (json!({"enabled": true}), vec!["missing"]),
             (json!({"idleThresholdSeconds": 60}), vec!["missing"]),
-            (json!({"enabled": true, "idleThresholdSeconds": 59}), vec!["greater_than_equal"]),
-            (json!({"enabled": true, "idleThresholdSeconds": 3601}), vec!["less_than_equal"]),
-            (json!({"enabled": "maybe", "idleThresholdSeconds": 60}), vec!["bool_parsing"]),
-            (json!({"enabled": [], "idleThresholdSeconds": 60}), vec!["bool_type"]),
+            (
+                json!({"enabled": true, "idleThresholdSeconds": 59}),
+                vec!["greater_than_equal"],
+            ),
+            (
+                json!({"enabled": true, "idleThresholdSeconds": 3601}),
+                vec!["less_than_equal"],
+            ),
+            (
+                json!({"enabled": "maybe", "idleThresholdSeconds": 60}),
+                vec!["bool_parsing"],
+            ),
+            (
+                json!({"enabled": [], "idleThresholdSeconds": 60}),
+                vec!["bool_type"],
+            ),
             (
                 json!({"enabled": true, "idleThresholdSeconds": 60, "surprise": 1}),
                 vec!["extra_forbidden"],
             ),
-            (json!({"enabled": 5, "idleThresholdSeconds": "x"}), vec!["bool_parsing", "int_parsing"]),
+            (
+                json!({"enabled": 5, "idleThresholdSeconds": "x"}),
+                vec!["bool_parsing", "int_parsing"],
+            ),
         ];
         for (body, expected) in cases {
             let error = validate_settings(&Some(body.clone())).unwrap_err();
@@ -612,15 +659,31 @@ mod tests {
         assert!(require_admin(&principal(&["org_admin"])).is_ok());
         let error = require_admin(&principal(&["member"])).unwrap_err();
         assert_eq!(error.status(), 403);
-        assert_eq!(error.body("")["error"]["message"], "org_admin role required");
+        assert_eq!(
+            error.body("")["error"]["message"],
+            "org_admin role required"
+        );
     }
 
     #[test]
     fn python_truthiness_decides_rejection() {
-        for falsy in [json!(null), json!(false), json!(0), json!(""), json!([]), json!({})] {
+        for falsy in [
+            json!(null),
+            json!(false),
+            json!(0),
+            json!(""),
+            json!([]),
+            json!({}),
+        ] {
             assert!(!is_truthy(&falsy), "{falsy}");
         }
-        for truthy in [json!(true), json!(1), json!("x"), json!([1]), json!({"a": 1})] {
+        for truthy in [
+            json!(true),
+            json!(1),
+            json!("x"),
+            json!([1]),
+            json!({"a": 1}),
+        ] {
             assert!(is_truthy(&truthy), "{truthy}");
         }
     }

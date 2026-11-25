@@ -133,10 +133,7 @@ impl MessagingClient {
         }
         let invalid = || {
             tracing::error!(org_id = %org_id, "project_channel_create_invalid_response");
-            ApiError::new(
-                502,
-                "messaging service returned an invalid project channel",
-            )
+            ApiError::new(502, "messaging service returned an invalid project channel")
         };
         let body: Value = response.json().await.map_err(|_| invalid())?;
         body.get("channelId")

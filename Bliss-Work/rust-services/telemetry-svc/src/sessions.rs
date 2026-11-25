@@ -89,8 +89,14 @@ pub async fn open_or_touch_detail(
     let label = device_label(beat.user_agent, beat.source);
     let prefix = ip_prefix(beat.ip);
     let insert = |id: Uuid| {
-        let (label, prefix, ip_enc, ua_enc) = (label.clone(), prefix.clone(), ip_enc.clone(), ua_enc.clone());
-        let query = sqlx::query(
+        let (label, prefix, ip_enc, ua_enc) = (
+            label.clone(),
+            prefix.clone(),
+            ip_enc.clone(),
+            ua_enc.clone(),
+        );
+
+        sqlx::query(
             "INSERT INTO user_sessions ( \
                  id, org_id, user_id, source, device_label, started_at, last_seen_at, \
                  active_ms, idle_ms, ip_prefix, ip_enc, user_agent_enc, device_id) \
@@ -109,8 +115,7 @@ pub async fn open_or_touch_detail(
         .bind(prefix)
         .bind(ip_enc)
         .bind(ua_enc)
-        .bind(beat.device_id);
-        query
+        .bind(beat.device_id)
     };
     let inserted = insert(sid)
         .execute(tx.conn())
@@ -144,9 +149,12 @@ pub async fn open_or_touch_detail(
 }
 
 /// The credited-time UPDATE for an OPEN session (locking it first). `None` when there is no open row.
-async fn touch_session(tx: &mut Tx, sid: Uuid, beat: &Beat<'_>) -> Result<Option<Touched>, ApiError> {
-    const ELAPSED: &str =
-        "GREATEST(FLOOR(EXTRACT(EPOCH FROM (CAST($4 AS timestamptz) - s.last_seen_at)) * 1000), 0)::bigint";
+async fn touch_session(
+    tx: &mut Tx,
+    sid: Uuid,
+    beat: &Beat<'_>,
+) -> Result<Option<Touched>, ApiError> {
+    const ELAPSED: &str = "GREATEST(FLOOR(EXTRACT(EPOCH FROM (CAST($4 AS timestamptz) - s.last_seen_at)) * 1000), 0)::bigint";
     let sql = format!(
         "WITH prev AS ( \
              SELECT id, last_seen_at, active_ms, idle_ms FROM user_sessions \
@@ -206,7 +214,12 @@ async fn first_beat_credit(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| db_error("count recent sessions", error))?;
-    Ok(credit_for_new_session(limits, recent, beat.active_ms, beat.idle_ms))
+    Ok(credit_for_new_session(
+        limits,
+        recent,
+        beat.active_ms,
+        beat.idle_ms,
+    ))
 }
 
 /// The pure part of [`first_beat_credit`].
@@ -217,14 +230,23 @@ pub(crate) fn credit_for_new_session(
     idle_ms: i64,
 ) -> (i64, i64) {
     if recent_sessions >= limits.max_new_sessions_per_minute {
-        tracing::warn!(reason = "session_flood", recent = recent_sessions, "first_beat_credit_withheld");
+        tracing::warn!(
+            reason = "session_flood",
+            recent = recent_sessions,
+            "first_beat_credit_withheld"
+        );
         return (0, 0);
     }
     let cap = limits.first_beat_max_credit_ms;
     let active = active_ms.max(0).min(cap);
     let idle = idle_ms.max(0).min(cap - active);
     if active != active_ms || idle != idle_ms {
-        tracing::info!(claimed_active = active_ms, claimed_idle = idle_ms, cap, "first_beat_credit_capped");
+        tracing::info!(
+            claimed_active = active_ms,
+            claimed_idle = idle_ms,
+            cap,
+            "first_beat_credit_capped"
+        );
     }
     (active, idle)
 }
@@ -271,11 +293,34 @@ mod tests {
     #[test]
     fn a_new_sessions_claim_is_capped_and_a_flood_gets_nothing() {
         let l = limits();
-        assert_eq!(credit_for_new_session(&l, 0, 30_000, 10_000), (30_000, 10_000));
-        assert_eq!(credit_for_new_session(&l, 0, 86_400_000, 86_400_000), (120_000, 0), "one request cannot book 24 h");
-        assert_eq!(credit_for_new_session(&l, 0, 100_000, 100_000), (100_000, 20_000), "idle gets what the cap has left");
-        assert_eq!(credit_for_new_session(&l, 0, -5, -5), (0, 0), "negative claims are floored");
-        assert_eq!(credit_for_new_session(&l, 9, 1_000, 0), (1_000, 0), "below the flood threshold");
-        assert_eq!(credit_for_new_session(&l, 10, 1_000, 1_000), (0, 0), "at the threshold: a flood");
+        assert_eq!(
+            credit_for_new_session(&l, 0, 30_000, 10_000),
+            (30_000, 10_000)
+        );
+        assert_eq!(
+            credit_for_new_session(&l, 0, 86_400_000, 86_400_000),
+            (120_000, 0),
+            "one request cannot book 24 h"
+        );
+        assert_eq!(
+            credit_for_new_session(&l, 0, 100_000, 100_000),
+            (100_000, 20_000),
+            "idle gets what the cap has left"
+        );
+        assert_eq!(
+            credit_for_new_session(&l, 0, -5, -5),
+            (0, 0),
+            "negative claims are floored"
+        );
+        assert_eq!(
+            credit_for_new_session(&l, 9, 1_000, 0),
+            (1_000, 0),
+            "below the flood threshold"
+        );
+        assert_eq!(
+            credit_for_new_session(&l, 10, 1_000, 1_000),
+            (0, 0),
+            "at the threshold: a flood"
+        );
     }
 }

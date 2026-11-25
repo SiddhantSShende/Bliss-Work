@@ -79,7 +79,10 @@ fn day_text(day: NaiveDate) -> String {
 }
 
 fn mirror_actions() -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = FILE_SECURITY_ACTIONS.iter().map(|(_, mirrored)| *mirrored).collect();
+    let mut names: Vec<&'static str> = FILE_SECURITY_ACTIONS
+        .iter()
+        .map(|(_, mirrored)| *mirrored)
+        .collect();
     names.sort_unstable();
     names
 }
@@ -164,7 +167,11 @@ ON CONFLICT (org_id, user_id, day) DO UPDATE SET \
 /// The three rollups for one day inside an open system-scope transaction: sessions FIRST (it inserts the
 /// row the event rollup then upserts onto), then events, then reconciliation (which fills only the `rec_*`
 /// columns and leaves the legacy ones alone). Returns the reconciled person-days.
-async fn rollup_in(tx: &mut Tx, settings: &WorkerSettings, day: NaiveDate) -> Result<usize, JobError> {
+async fn rollup_in(
+    tx: &mut Tx,
+    settings: &WorkerSettings,
+    day: NaiveDate,
+) -> Result<usize, JobError> {
     sqlx::query(SESSION_ROLLUP)
         .bind(day_text(day))
         .bind(&settings.rollup_timezone)
@@ -180,12 +187,25 @@ async fn rollup_in(tx: &mut Tx, settings: &WorkerSettings, day: NaiveDate) -> Re
         .map_err(db)?;
     rollup_reconciled(tx, &UtcZone, &settings.store, day)
         .await
-        .map_err(|error| JobError::Database(format!("reconcile {}: status {}", day_text(day), error.status())))
+        .map_err(|error| {
+            JobError::Database(format!(
+                "reconcile {}: status {}",
+                day_text(day),
+                error.status()
+            ))
+        })
 }
 
 /// `python -m app.jobs.rollup`: roll up one day, in its own transaction.
-pub async fn rollup_day(database: &Db, settings: &WorkerSettings, day: NaiveDate) -> Result<usize, JobError> {
-    let mut tx = database.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db)?;
+pub async fn rollup_day(
+    database: &Db,
+    settings: &WorkerSettings,
+    day: NaiveDate,
+) -> Result<usize, JobError> {
+    let mut tx = database
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db)?;
     let reconciled = rollup_in(&mut tx, settings, day).await?;
     tx.commit().await.map_err(db)?;
     tracing::info!(day = %day_text(day), timezone = %settings.rollup_timezone, reconciled, "rollup_complete");
@@ -202,7 +222,10 @@ pub async fn roll_once(
 ) -> Result<(), JobError> {
     let today = Utc::now().date_naive();
     sync_meeting_stints(database, http, meeting).await;
-    let mut tx = database.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db)?;
+    let mut tx = database
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db)?;
     // Held for the whole tick (released at commit/rollback): the point is to stop every replica rolling up
     // at once, not merely to observe that one of them is.
     let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
@@ -220,9 +243,15 @@ pub async fn roll_once(
     }
     // Older days that received late intervals (offline devices flushing).
     let since_ms = (Utc::now() - chrono::Duration::hours(3)).timestamp_millis();
-    rollup_late(&mut tx, &UtcZone, &settings.rollup_timezone, &settings.store, since_ms)
-        .await
-        .map_err(|error| JobError::Database(format!("late rollup: status {}", error.status())))?;
+    rollup_late(
+        &mut tx,
+        &UtcZone,
+        &settings.rollup_timezone,
+        &settings.store,
+        since_ms,
+    )
+    .await
+    .map_err(|error| JobError::Database(format!("late rollup: status {}", error.status())))?;
     tx.commit().await.map_err(db)
 }
 
@@ -234,7 +263,10 @@ pub fn spawn_roller(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        tracing::info!(interval_s = settings.rollup_interval.as_secs(), "roller_started");
+        tracing::info!(
+            interval_s = settings.rollup_interval.as_secs(),
+            "roller_started"
+        );
         while !*shutdown.borrow() {
             // A bad tick must not kill the loop.
             if let Err(error) = roll_once(&database, &settings, &http, &meeting).await {
@@ -254,7 +286,10 @@ pub fn spawn_roller(
 
 /// Close sessions whose last beat is older than the timeout, at their `last_seen_at`. Returns how many.
 pub async fn sweep_once(database: &Db, timeout_seconds: i64) -> Result<u64, JobError> {
-    let mut tx = database.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db)?;
+    let mut tx = database
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db)?;
     // try_ rather than plain advisory lock: a replica that loses the race skips this tick instead of queuing
     // behind the winner and redoing work that is already done.
     let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
@@ -287,7 +322,10 @@ pub fn spawn_sweeper(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        tracing::info!(interval_s = settings.sweeper_interval.as_secs(), "sweeper_started");
+        tracing::info!(
+            interval_s = settings.sweeper_interval.as_secs(),
+            "sweeper_started"
+        );
         // The first sweep happens one interval after start, as in the legacy loop.
         while !wait_for(&mut shutdown, settings.sweeper_interval).await {
             if let Err(error) = sweep_once(&database, settings.session_timeout_seconds).await {
@@ -312,7 +350,10 @@ pub fn partition_day(name: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(stamp, "%Y%m%d").ok()
 }
 
-async fn expired_partitions(tx: &mut Tx, cutoff: NaiveDate) -> Result<Vec<(String, NaiveDate)>, JobError> {
+async fn expired_partitions(
+    tx: &mut Tx,
+    cutoff: NaiveDate,
+) -> Result<Vec<(String, NaiveDate)>, JobError> {
     let names = sqlx::query_scalar::<_, String>(
         "SELECT c.relname::text FROM pg_class c \
            JOIN pg_inherits i ON i.inhrelid = c.oid \
@@ -364,7 +405,11 @@ async fn assert_rolled_up(tx: &mut Tx, day: NaiveDate) -> Result<(), JobError> {
 /// The same safety property for `user_sessions`: checked at BOTH of a session's endpoints (a midnight-
 /// spanning session is prorated across every day it touches). Needed because `assert_rolled_up` only looks
 /// at `activity_events`, and a day whose only activity was heartbeat traffic has no qualifying event rows.
-async fn assert_sessions_rolled_up(tx: &mut Tx, zone: &str, retention_days: i32) -> Result<(), JobError> {
+async fn assert_sessions_rolled_up(
+    tx: &mut Tx,
+    zone: &str,
+    retention_days: i32,
+) -> Result<(), JobError> {
     let unrolled = sqlx::query_as::<_, (uuid::Uuid, String)>(
         "SELECT DISTINCT org_id, to_char(day, 'YYYY-MM-DD') FROM ( \
              SELECT org_id, (started_at AT TIME ZONE $2)::date AS day FROM user_sessions \
@@ -408,10 +453,16 @@ pub struct PruneReport {
     pub derived_intervals: u64,
 }
 
-pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> Result<PruneReport, JobError> {
+pub async fn prune(
+    database: &Db,
+    settings: &WorkerSettings,
+    dry_run: bool,
+) -> Result<PruneReport, JobError> {
     let cutoff = Utc::now()
         .date_naive()
-        .checked_sub_days(Days::new(u64::try_from(settings.raw_retention_days).unwrap_or(90)))
+        .checked_sub_days(Days::new(
+            u64::try_from(settings.raw_retention_days).unwrap_or(90),
+        ))
         .ok_or_else(|| JobError::Database("retention cutoff out of range".into()))?;
 
     // Keep the window ahead of "now" open BEFORE deleting anything, so a failure below can never leave
@@ -420,7 +471,10 @@ pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> R
     // with no org context, returning zero rows, and `assert_rolled_up` would conclude there was nothing to
     // lose and drop a partition whose aggregates were never computed.
     {
-        let mut tx = database.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db)?;
+        let mut tx = database
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(db)?;
         sqlx::query("SELECT ensure_activity_partitions($1)")
             .bind(settings.partition_days_ahead)
             .execute(tx.conn())
@@ -429,7 +483,10 @@ pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> R
         tx.commit().await.map_err(db)?;
     }
 
-    let mut tx = database.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db)?;
+    let mut tx = database
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db)?;
     let mut report = PruneReport::default();
     for (name, day) in expired_partitions(&mut tx, cutoff).await? {
         assert_rolled_up(&mut tx, day).await?;
@@ -439,10 +496,13 @@ pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> R
         }
         // DROP, not DELETE: the entire reason the table is partitioned by day. The name is one of ours
         // (prefix and digits verified by `partition_day`), so quoting it is safe.
-        sqlx::query(&format!("DROP TABLE IF EXISTS \"{}\"", name.replace('"', "")))
-            .execute(tx.conn())
-            .await
-            .map_err(db)?;
+        sqlx::query(&format!(
+            "DROP TABLE IF EXISTS \"{}\"",
+            name.replace('"', "")
+        ))
+        .execute(tx.conn())
+        .await
+        .map_err(db)?;
         report.partitions_dropped += 1;
         tracing::info!(partition = %name, day = %day_text(day), "prune_dropped_partition");
     }
@@ -455,12 +515,32 @@ pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> R
 
     // Sessions are not partitioned (orders of magnitude fewer), so they are deleted the ordinary way.
     report.sessions = delete_older(&mut tx, "DELETE FROM user_sessions WHERE ended_at IS NOT NULL AND ended_at < now() - make_interval(days => $1)", retention).await?;
-    report.consumed = delete_older(&mut tx, "DELETE FROM consumed_events WHERE consumed_at < now() - make_interval(days => $1)", CONSUMED_EVENT_RETENTION_DAYS).await?;
-    report.beacon_batches = delete_older(&mut tx, "DELETE FROM beacon_batches WHERE claimed_at < now() - make_interval(days => $1)", BEACON_BATCH_RETENTION_DAYS).await?;
-    report.client_event_claims = delete_older(&mut tx, "DELETE FROM client_event_claims WHERE claimed_at < now() - make_interval(days => $1)", retention).await?;
+    report.consumed = delete_older(
+        &mut tx,
+        "DELETE FROM consumed_events WHERE consumed_at < now() - make_interval(days => $1)",
+        CONSUMED_EVENT_RETENTION_DAYS,
+    )
+    .await?;
+    report.beacon_batches = delete_older(
+        &mut tx,
+        "DELETE FROM beacon_batches WHERE claimed_at < now() - make_interval(days => $1)",
+        BEACON_BATCH_RETENTION_DAYS,
+    )
+    .await?;
+    report.client_event_claims = delete_older(
+        &mut tx,
+        "DELETE FROM client_event_claims WHERE claimed_at < now() - make_interval(days => $1)",
+        retention,
+    )
+    .await?;
     // `activity_sessions` is a DERIVED, recomputable projection (never a rollup input), so it needs no
     // rolled-up gate; it shares the raw retention window and holds `app_name`/`domain` in the CLEAR.
-    report.activity_sessions = delete_older(&mut tx, "DELETE FROM activity_sessions WHERE ended_at < now() - make_interval(days => $1)", retention).await?;
+    report.activity_sessions = delete_older(
+        &mut tx,
+        "DELETE FROM activity_sessions WHERE ended_at < now() - make_interval(days => $1)",
+        retention,
+    )
+    .await?;
 
     // Cursor-engine / derived intervals: kept until their day has been reconciled into activity_daily (the
     // only input the reconciled numbers can be recomputed from). The second arm is a valve, not the rule: a
@@ -484,7 +564,9 @@ pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> R
     // Derived rows dominate the table and are only a fallback input, so they leave sooner than cursor rows,
     // under the same reconciled-day guard and the same never-forever valve.
     let derived_days = i32::try_from(
-        settings.derived_interval_retention_days.min(settings.interval_retention_days),
+        settings
+            .derived_interval_retention_days
+            .min(settings.interval_retention_days),
     )
     .unwrap_or(30);
     report.derived_intervals = sqlx::query(
@@ -506,18 +588,26 @@ pub async fn prune(database: &Db, settings: &WorkerSettings, dry_run: bool) -> R
     tx.commit().await.map_err(db)?;
     tracing::info!(
         activity_intervals_deleted = report.activity_intervals + report.derived_intervals,
-        derived_intervals_deleted = report.derived_intervals, partitions_dropped = report.partitions_dropped,
-        sessions_deleted = report.sessions, consumed_deleted = report.consumed,
+        derived_intervals_deleted = report.derived_intervals,
+        partitions_dropped = report.partitions_dropped,
+        sessions_deleted = report.sessions,
+        consumed_deleted = report.consumed,
         beacon_batches_deleted = report.beacon_batches,
         client_event_claims_deleted = report.client_event_claims,
-        activity_sessions_deleted = report.activity_sessions, retention_days = settings.raw_retention_days,
+        activity_sessions_deleted = report.activity_sessions,
+        retention_days = settings.raw_retention_days,
         "prune_complete"
     );
     Ok(report)
 }
 
 async fn delete_older(tx: &mut Tx, sql: &'static str, days: i32) -> Result<u64, JobError> {
-    Ok(sqlx::query(sql).bind(days).execute(tx.conn()).await.map_err(db)?.rows_affected())
+    Ok(sqlx::query(sql)
+        .bind(days)
+        .execute(tx.conn())
+        .await
+        .map_err(db)?
+        .rows_affected())
 }
 
 async fn wait_for(shutdown: &mut watch::Receiver<bool>, duration: Duration) -> bool {
@@ -533,12 +623,24 @@ mod tests {
 
     #[test]
     fn only_our_partitions_are_recognised_for_dropping() {
-        assert_eq!(partition_day("activity_events_20261120"), NaiveDate::from_ymd_opt(2026, 11, 20));
+        assert_eq!(
+            partition_day("activity_events_20261120"),
+            NaiveDate::from_ymd_opt(2026, 11, 20)
+        );
         for foreign in [
-            "activity_events_copy", "activity_events_2026112", "activity_events_202611201",
-            "activity_events_20261320", "other_20261120", "activity_events_", "activity_events_2026-11-20",
+            "activity_events_copy",
+            "activity_events_2026112",
+            "activity_events_202611201",
+            "activity_events_20261320",
+            "other_20261120",
+            "activity_events_",
+            "activity_events_2026-11-20",
         ] {
-            assert_eq!(partition_day(foreign), None, "{foreign} must never be dropped");
+            assert_eq!(
+                partition_day(foreign),
+                None,
+                "{foreign} must never be dropped"
+            );
         }
     }
 

@@ -86,15 +86,24 @@ pub fn stage_terminal(stage: &'static str) {
 pub fn observe_redis(purpose: &'static str, started: Instant, ok: bool) {
     metrics::counter!(REDIS_OPS, "purpose" => purpose, "result" => if ok { "ok" } else { "error" })
         .increment(1);
-    metrics::histogram!(REDIS_OP_DURATION, "purpose" => purpose).record(started.elapsed().as_secs_f64());
+    metrics::histogram!(REDIS_OP_DURATION, "purpose" => purpose)
+        .record(started.elapsed().as_secs_f64());
 }
 
 /// Create every label combination at 0 so a rate() or absent() alert sees the series before its first event
 /// (Go pre-initialises these in `init`).
 pub fn init() {
-    for name in [EVENTS_CONSUMED, RECIPIENTS, ROUTE_RETRIES, ROUTE_ABANDONED, PUSH_UNROUTABLE, PUSH_SHED,
-        PUSH_NODE_EXPIRED, PUSH_RETRIES, PARK_FAILURES]
-    {
+    for name in [
+        EVENTS_CONSUMED,
+        RECIPIENTS,
+        ROUTE_RETRIES,
+        ROUTE_ABANDONED,
+        PUSH_UNROUTABLE,
+        PUSH_SHED,
+        PUSH_NODE_EXPIRED,
+        PUSH_RETRIES,
+        PARK_FAILURES,
+    ] {
         metrics::counter!(name).increment(0);
     }
     for result in ["ok", "error"] {
@@ -105,6 +114,11 @@ pub fn init() {
             metrics::counter!(REDIS_OPS, "purpose" => purpose, "result" => result).increment(0);
         }
     }
+    // Go pre-creates the histogram children too: a labelled family with no child exports NOTHING, so the
+    // WSGatewayRedisSlow alert (it reads `ws_redis_op_duration_seconds_bucket`) would evaluate to empty.
+    for purpose in [PURPOSE_PRESENCE, PURPOSE_OUTBOX, PURPOSE_NODES] {
+        let _ = metrics::histogram!(REDIS_OP_DURATION, "purpose" => purpose);
+    }
     metrics::counter!(EVENTS_SKIPPED, "reason" => SKIP_UNPARSEABLE).increment(0);
     for reason in [crate::park::REASON_REJECTED, crate::park::REASON_TIMEOUT] {
         metrics::counter!(PARKED_RECIPIENTS, "reason" => reason).increment(0);
@@ -112,7 +126,13 @@ pub fn init() {
     for result in [CACHE_HIT, CACHE_MISS] {
         metrics::counter!(ROUTE_CACHE, "cache" => CACHE_NODE_ADDR, "result" => result).increment(0);
     }
-    for stage in [STAGE_FANOUT_FETCH, STAGE_FANOUT_PERSIST, STAGE_FANOUT_COMMIT, STAGE_HYDRATE, STAGE_PUSH] {
+    for stage in [
+        STAGE_FANOUT_FETCH,
+        STAGE_FANOUT_PERSIST,
+        STAGE_FANOUT_COMMIT,
+        STAGE_HYDRATE,
+        STAGE_PUSH,
+    ] {
         for kind in ["timeout", "error"] {
             metrics::counter!(STAGE_ERRORS, "stage" => stage, "kind" => kind).increment(0);
         }

@@ -19,8 +19,16 @@ async fn task(h: &Harness, org: Uuid, sender: Uuid, title: &str, rows: &[(Uuid, 
     let id = Uuid::now_v7();
     let org_text = org.to_string();
     let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
-    let title_enc = h.cryptor.encrypt(&mut tx, &org_text, Some(title)).await.unwrap();
-    let description_enc = h.cryptor.encrypt(&mut tx, &org_text, Some("d")).await.unwrap();
+    let title_enc = h
+        .cryptor
+        .encrypt(&mut tx, &org_text, Some(title))
+        .await
+        .unwrap();
+    let description_enc = h
+        .cryptor
+        .encrypt(&mut tx, &org_text, Some("d"))
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO tasks (id, org_id, sender_id, title_enc, description_enc) VALUES ($1, $2, $3, $4, $5)")
         .bind(id).bind(org).bind(sender).bind(title_enc).bind(description_enc)
         .execute(tx.conn()).await.unwrap();
@@ -34,8 +42,16 @@ async fn task(h: &Harness, org: Uuid, sender: Uuid, title: &str, rows: &[(Uuid, 
 }
 
 async fn count(h: &Harness, sql: &str, id: Uuid) -> i64 {
-    let mut tx = h.admin.begin_system(SystemPurpose::CrossOrgWorker).await.unwrap();
-    let n = sqlx::query_scalar::<_, i64>(sql).bind(id).fetch_one(tx.conn()).await.unwrap();
+    let mut tx = h
+        .admin
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .unwrap();
+    let n = sqlx::query_scalar::<_, i64>(sql)
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     n
 }
@@ -47,24 +63,60 @@ async fn attribution_allows_only_own_org_tasks_the_person_is_still_on() {
     let (org, other_org) = (Uuid::now_v7(), Uuid::now_v7());
     let (me, sender, stranger) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let mine_as_sender = task(&h, org, me, "t1", &[(stranger, "SENT")]).await;
-    let mine_as_assignee = task(&h, org, sender, "t2", &[(me, "ACKNOWLEDGED"), (stranger, "SENT")]).await;
+    let mine_as_assignee = task(
+        &h,
+        org,
+        sender,
+        "t2",
+        &[(me, "ACKNOWLEDGED"), (stranger, "SENT")],
+    )
+    .await;
     let missed = task(&h, org, sender, "t3", &[(me, "MISSED")]).await;
     let left = task(&h, org, sender, "t4", &[(me, "LEFT")]).await;
     let ignored = task(&h, org, sender, "t5", &[(me, "IGNORED")]).await;
     let unrelated = task(&h, org, sender, "t6", &[(stranger, "SENT")]).await;
     let foreign = task(&h, other_org, me, "t7", &[]).await;
 
-    let ids = [mine_as_sender, mine_as_assignee, missed, left, ignored, unrelated, foreign, Uuid::now_v7(), mine_as_sender];
-    let mut allowed = allowed_tasks(&h.app, &AttributionRequest { org_id: org, user_id: me, task_ids: ids.to_vec() })
-        .await.unwrap();
+    let ids = [
+        mine_as_sender,
+        mine_as_assignee,
+        missed,
+        left,
+        ignored,
+        unrelated,
+        foreign,
+        Uuid::now_v7(),
+        mine_as_sender,
+    ];
+    let mut allowed = allowed_tasks(
+        &h.app,
+        &AttributionRequest {
+            org_id: org,
+            user_id: me,
+            task_ids: ids.to_vec(),
+        },
+    )
+    .await
+    .unwrap();
     allowed.sort();
     let mut expected = vec![mine_as_sender, mine_as_assignee, missed];
     expected.sort();
-    assert_eq!(allowed, expected, "left/ignored, unrelated, other-org and unknown ids are simply absent; repeats collapse");
+    assert_eq!(
+        allowed, expected,
+        "left/ignored, unrelated, other-org and unknown ids are simply absent; repeats collapse"
+    );
 
     // Asked as the other org, the first org's tasks are invisible (RLS), whoever the user is.
-    let none = allowed_tasks(&h.app, &AttributionRequest { org_id: other_org, user_id: me, task_ids: vec![mine_as_sender, mine_as_assignee] })
-        .await.unwrap();
+    let none = allowed_tasks(
+        &h.app,
+        &AttributionRequest {
+            org_id: other_org,
+            user_id: me,
+            task_ids: vec![mine_as_sender, mine_as_assignee],
+        },
+    )
+    .await
+    .unwrap();
     assert!(none.is_empty());
 }
 
@@ -74,20 +126,50 @@ async fn delete_by_title_is_scoped_to_one_org_and_emits_one_event_per_assignee()
     let h = harness().await;
     let (org, other_org) = (Uuid::now_v7(), Uuid::now_v7());
     let (sender, a, b) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let doomed = task(&h, org, sender, "Quarterly report", &[(a, "SENT"), (b, "COMPLETED")]).await;
+    let doomed = task(
+        &h,
+        org,
+        sender,
+        "Quarterly report",
+        &[(a, "SENT"), (b, "COMPLETED")],
+    )
+    .await;
     let kept = task(&h, org, sender, "Something else", &[(a, "SENT")]).await;
-    let other_orgs_same_title = task(&h, other_org, sender, "Quarterly report", &[(a, "SENT")]).await;
+    let other_orgs_same_title =
+        task(&h, other_org, sender, "Quarterly report", &[(a, "SENT")]).await;
 
-    let result = delete_tasks_by_title(&h.app, &h.cryptor, &org.to_string(), "Quarterly report", None)
-        .await.unwrap();
+    let result = delete_tasks_by_title(
+        &h.app,
+        &h.cryptor,
+        &org.to_string(),
+        "Quarterly report",
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(result["deleted_tasks"], 1);
     assert_eq!(result["deleted_assignees"], 2);
     assert_eq!(result["title"], "Quarterly report");
     assert_eq!(result["username"], Value::Null);
 
-    assert_eq!(count(&h, "SELECT count(*) FROM tasks WHERE id = $1", doomed).await, 0);
-    assert_eq!(count(&h, "SELECT count(*) FROM tasks WHERE id = $1", kept).await, 1);
-    assert_eq!(count(&h, "SELECT count(*) FROM tasks WHERE id = $1", other_orgs_same_title).await, 1, "never across orgs");
+    assert_eq!(
+        count(&h, "SELECT count(*) FROM tasks WHERE id = $1", doomed).await,
+        0
+    );
+    assert_eq!(
+        count(&h, "SELECT count(*) FROM tasks WHERE id = $1", kept).await,
+        1
+    );
+    assert_eq!(
+        count(
+            &h,
+            "SELECT count(*) FROM tasks WHERE id = $1",
+            other_orgs_same_title
+        )
+        .await,
+        1,
+        "never across orgs"
+    );
     assert_eq!(
         count(&h, "SELECT count(*) FROM outbox WHERE payload->>'type' = 'task.deleted' AND payload->>'taskId' = $1::text", doomed).await,
         2,
@@ -95,10 +177,27 @@ async fn delete_by_title_is_scoped_to_one_org_and_emits_one_event_per_assignee()
     );
 
     // Nothing matches: a clean zero result, and nothing else is touched.
-    let none = delete_tasks_by_title(&h.app, &h.cryptor, &org.to_string(), "No such title", None).await.unwrap();
-    assert_eq!((none["deleted_tasks"].as_i64(), none["deleted_assignees"].as_i64()), (Some(0), Some(0)));
-    assert_eq!(count(&h, "SELECT count(*) FROM tasks WHERE id = $1", kept).await, 1);
+    let none = delete_tasks_by_title(&h.app, &h.cryptor, &org.to_string(), "No such title", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            none["deleted_tasks"].as_i64(),
+            none["deleted_assignees"].as_i64()
+        ),
+        (Some(0), Some(0))
+    );
+    assert_eq!(
+        count(&h, "SELECT count(*) FROM tasks WHERE id = $1", kept).await,
+        1
+    );
 
     // A malformed org id is an unhandled error (500) in the legacy service.
-    assert_eq!(delete_tasks_by_title(&h.app, &h.cryptor, "not-a-uuid", "x", None).await.unwrap_err().status(), 500);
+    assert_eq!(
+        delete_tasks_by_title(&h.app, &h.cryptor, "not-a-uuid", "x", None)
+            .await
+            .unwrap_err()
+            .status(),
+        500
+    );
 }

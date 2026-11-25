@@ -68,7 +68,10 @@ impl TurnConfig {
                 "credential": credential,
             }));
         }
-        (json!({ "iceServers": servers, "ttl": TTL_SECONDS }), offered)
+        (
+            json!({ "iceServers": servers, "ttl": TTL_SECONDS }),
+            offered,
+        )
     }
 }
 
@@ -94,7 +97,8 @@ mod tests {
     #[test]
     fn the_credential_is_the_coturn_rest_hmac_sha1_of_the_username() {
         // Independently computed: HMAC-SHA1("secret", "3601:user-1"), base64.
-        let (body, offered) = config("secret", &["turn:t.example:3478"], &[]).ice_servers("user-1", 1);
+        let (body, offered) =
+            config("secret", &["turn:t.example:3478"], &[]).ice_servers("user-1", 1);
         assert!(offered);
         let server = &body["iceServers"][0];
         assert_eq!(server["username"], "3601:user-1");

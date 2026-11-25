@@ -69,9 +69,7 @@ and run in an isolated development environment. It does not change the service s
 - **Availability** (`src/availability.rs`): `GET /api/v1/tasks/availability` (counts for SENT/ACKNOWLEDGED only, hidden set,
   `canManage`), `POST .../availability/hidden` and `DELETE .../availability/hidden/{user_id}` (org_admin only, idempotent,
   204; pydantic-shaped 422 for a bad `userId` or path UUID). `tests/availability.rs`: 2 real-PostgreSQL tests (open-status
-  counts and cross-org isolation; idempotent hide/unhide scoped to the org). **Gap: task-svc has no rate limiter**, so the
-  legacy `60/minute` per-user limit on hide/unhide and the service-wide `600/minute` default are NOT enforced in Rust
-  (bucket compatibility is owner decision D-06); this must be added before parity.
+  counts and cross-org isolation; idempotent hide/unhide scoped to the org). *(Superseded 2026-11-23: the limiter now exists in `src/middleware.rs`, see the final section.)*
 ### Deadlines and schedules (source only, same limitation)
 
 - **Deadline sweeper** (`src/deadlines.rs`, from `deadlines.py`): `miss_assignments` (guarded UPDATE of SENT/ACKNOWLEDGED to MISSED plus one
@@ -145,7 +143,7 @@ The first-generation Rust routes did not match the legacy contract and were REPL
 
 `tests/consumer.rs` (real PostgreSQL: user projection and dedup, membership ordering, safe skips, 8-attempt give-up ledger, org purge isolation and idempotency, channel-join retroactive assignment and outbox event) and unit tests in `consumer.rs`, `purge.rs`, `reads.rs`, `projects.rs`, `create.rs`, `bliss-outbox-worker`. **No PostgreSQL tests exist yet for `reads.rs`, `projects.rs`, `create.rs`** (their handlers are axum-coupled; extracting `(db, cryptor, principal)` cores is needed first) and none for the outbox drain loop against a real database. Those are validation gaps, recorded here rather than hidden.
 
-## Remaining work
+## Remaining work (as of 2026-11-20; superseded by the final section, which lists what is still open)
 
 - Scheduled/recurring creation, `resolve_deadline` and the schedule worker (blocked on D-T1).
 - Task analytics (4 routes) and export (rate limit blocked on D-06).
@@ -183,3 +181,114 @@ The first-generation Rust routes did not match the legacy contract and were REPL
 * `bliss-authz` now publishes `authz_check_total{service,result}` by default (`AuthzFailClosed`, `AuthzDegradedFallback`).
 * Not ported: `http_request_size_bytes` / `http_response_size_bytes`. The earlier note in this document that the stuck-consumer tracker is not ported is superseded by this section. Validation: none yet; the Cargo.lock edits are manual.
 
+
+
+## Complete re-audit and completion pass, 2026-11-23 (source only; nothing compiled, run or tested)
+
+This section supersedes earlier statements that analytics, export, scheduled/recurring creation, the schedule worker,
+rate limits and the HTTP middleware stack were missing. STATUS of every file below: written without a compiler; never
+compiled or executed. Everything is **implemented-unverified**.
+
+### Legacy map (whole service)
+
+| Legacy | Rust | Status |
+|---|---|---|
+| `main.py` app, lifespan, `/healthz`, `/readyz` (3 s DB bound), `/metrics`, CORS, docs off in prod | `main.rs`, `app.rs`, `middleware.rs` | implemented (readyz timeout and the whole middleware stack added in this pass) |
+| `middleware.py` RequestID / SecurityHeaders / BodySizeLimit / Principal | `middleware.rs` (`request_id_middleware`, `security_headers_middleware`, `body_size_middleware`, `auth_middleware`) | **added** (was missing entirely) |
+| `rate_limit.py` slowapi (600/min default, export 15/min, hide/unhide 60/min, user-else-IP key, 429 body, `Retry-After`, fail open) | `middleware.rs::rate_limit_middleware`, `limit_for` | **added**, legacy numbers and scope, NOT bucket-compatible (D-06 open) |
+| Starlette 404/405 `{"detail":..}` | `middleware.rs::json_not_found_middleware` | added |
+| `auth.py` (verify once per request, reused by the dependency) | `main.rs` + `app.rs::CachedAuth` + task-local `VERIFIED` | fixed: handlers previously verified the token a second time per request |
+| `routes/tasks_write.py` create (NOW) | `create.rs` | implemented earlier |
+| `routes/tasks_write.py` create (SCHEDULED / RECURRING), `_insert_schedule`, `schemas.RecurrenceSpec/DeadlineRuleSpec/_validate_allocation` | `deferred.rs`, `create.rs` | **added**; only `recurrence.deadline` zone checks blocked by D-T1 (501) |
+| `routes/tasks_write.py` internal delete-by-title, `internal_attribution.py` | `internal.rs` | audited equivalent |
+| `routes/tasks_read.py`, `transitions.py`, `reviews.py`, `availability.py`, `projects_*.py`, `projects.py`, `participants.py`, `reassign.py`, `tasks_comments.py`, `schedules.py` | `reads.rs`, `app.rs`, `reviews.rs`, `availability.rs`, `projects.rs`, `participants.rs`, `reassign.rs`, `comments.rs`, `schedules.rs` | implemented earlier; re-audited (below) |
+| `routes/tasks_analytics.py` (4 routes) | `analytics.rs` | **added** |
+| `routes/tasks_export.py` | `export.rs` | **added** |
+| `schedule_worker.py` | `schedule_worker.rs` | **added** |
+| `deadlines.py` `resolve_deadline`, `DeadlineRule` | `deadline_rules.rs` (+ trait `TimeZoneResolver`) | **added**; DAYS / FIXED_TIME blocked by D-T1 |
+| `deadlines.py` sweeper / `miss_assignments` | `deadlines.rs` | implemented earlier |
+| `consumer.py`, `org_purge.py`, `outbox.py`/`outbox_dlq.py` | `consumer.rs`, `purge.rs`, `bliss-outbox-worker` + `main.rs` | audited; fixes below |
+| `jobs/prune_event_tables.py` | `maintenance.rs`, `task-svc prune-event-tables [--dry-run]` | **added** (outbox 7 d published-only, consumed_events 30 d, idempotency_keys 1 d) |
+| `config.py` (prod validators) | `config.rs` | fixed: DATA_* sentinels, `taskboard` role, `DATA_KEK_PROVIDER` != dev refused, `DATA_KEK_VERSION` honoured, `TB_ENV` trimmed, `WEB_ORIGIN`, `TRUSTED_PROXY_HOPS`, `SLOWAPI_STORAGE_URI`/`REDIS_URL`, `LOG_LEVEL` |
+| `tracing.py` OpenTelemetry, request-size metrics | not ported | observability only |
+
+### New modules
+
+* `calendar.rs`: the ONLY Rust-side calendar arithmetic. **D-C1 governs it** (if a date-time crate is approved this file is replaced by it).
+  Contents: epoch-day conversions, leap years, weekdays, `date.fromisoformat` / `datetime.fromisoformat` (Python 3.13 forms), wall-clock
+  field arithmetic, and the recurrence maths (`next_occurrence`, `first_occurrence`, `latest_due_occurrence`). Own unit tests in-file.
+  The schedules/create pydantic datetime readers reuse its primitives.
+* `deadline_rules.rs`: `trait TimeZoneResolver` (`is_known_zone`, `to_local`, `to_utc` with the Python `zoneinfo fold=0` contract written in the
+  module docs), `UnconfiguredResolver` (answers `Unavailable` to everything; no library, no UTC stand-in), `DeadlineRule`, `resolve_deadline`.
+* `deferred.rs`: pydantic-shaped validation of `scheduledFor` / `recurrence` / `recurrence.deadline` and the `task_schedules` insert.
+* `schedule_worker.rs`: claim (`FOR UPDATE OF s SKIP LOCKED`, suspended orgs excluded in SQL), materialize (task, channels, assignees, outbox events, project-channel
+  sync, advance/complete), 60 s in-memory parking, grace skip of stale occurrences, 1 s poll, graceful shutdown.
+* `analytics.rs`, `export.rs`, `middleware.rs`, `maintenance.rs`.
+
+### Analytics and date arithmetic (D-C1)
+
+All overview date maths is PostgreSQL: range defaults, swap, 400-day cap, the equal-length previous window (`RANGE_SQL`), the zero-filled day series
+(`generate_series`), every `(ts AT TIME ZONE 'UTC')::date` bucket. Rust only decides whether `from`/`to` is a valid `date.fromisoformat` text
+(`calendar::parse_iso_date`; invalid means "absent", as legacy). Percentages are f64 with the Python formulas. Known approximations: invalid
+`channel_id` UUID answers 404 (legacy forwards it to messaging-svc), project-ranking ties ordered by project id (legacy order undefined), "today" is the DB clock.
+`tests/analytics_export.rs` (`#[ignore]`d, real PostgreSQL) pins the range SQL and prepares the export SQL for every scope/bound combination.
+
+### Findings of the whole-service re-audit (real gaps found, now fixed)
+
+1. No request-id, security-header, body-size, CORS, 404/405-JSON or rate-limit layer existed. Added (`middleware.rs`).
+2. Bearer verification ran twice per request (middleware and handler), double-counting `authz_check_total`. Fixed by `CachedAuth`.
+3. The outbox publisher used the Go-compatible partitioner; legacy aiokafka is murmur2. Fixed (`Partitioner::Murmur2`, as auth/integrations/sticky).
+4. Production config validators for `DATA_*` secrets, the `taskboard` role and the KEK provider were missing. Fixed.
+5. `/readyz` had no 3 s bound. Fixed.
+6. The consumer reconnected without backoff after a consume-loop error. Fixed (doubling backoff; a loop that ran 60 s resets it).
+7. Transition events kept an empty `user_projection.username` instead of falling back to the token username. Fixed.
+8. Create-project name `strip()` missed U+001C..U+001F. Fixed (`py_strip`).
+9. `jobs/prune_event_tables.py` had no Rust equivalent. Added.
+10. `deadlineAt` was only ever compared in PostgreSQL; for SCHEDULED it is now compared with `scheduledFor` as in `_validate_allocation`.
+
+Audited equivalent (no change): transitions, reads, projects, availability, reviews, events (key order and optional keys), consumer handlers and SQL, purge, outbox
+parameters, participants, reassign, comments, internal routes. Accepted differences remain as listed in earlier sections.
+Low-impact differences NOT changed: ids echoed in canonical lowercase (legacy echoes the raw path string) in events, Kafka key and some responses; `Uuid::parse_str` is stricter
+than Python `uuid.UUID` for odd hyphen positions; `postgresql+asyncpg://` URLs are not accepted; trailing-slash redirects (FastAPI 307) answer 404; OpenTelemetry not ported;
+`DATA_DEK_CACHE_TTL_SECONDS` is not read (the crate default is used).
+
+### Corrected claim about D-T1
+
+The D-T1 packet lists "the schedule worker's `next_run` computation for DAILY/WEEKLY/MONTHLY series" as zone-dependent. In the legacy source it is not: `next_occurrence` /
+`first_occurrence` / `_latest_due_occurrence` operate on the UTC-aware datetimes asyncpg returns (`timedelta`, `replace`, `weekday()`, `.date()` are all UTC), so they are
+implemented here without any zone data (`calendar.rs`). Only the items in the next section need a resolver.
+
+### Exactly what each open decision blocks
+
+* **D-T1 (time-zone library)** blocks, and only blocks:
+  1. `POST /tasks` with `recurrence.deadline` (any kind): the `timeZone` "must be a valid IANA time zone" check and, for FIXED_TIME, the comparison with the series start in that zone.
+     Such requests answer **501** after all other validation (they cannot be accepted, because an unvalidated zone would later park the schedule forever).
+  2. `resolve_deadline` for `RELATIVE`+`DAYS` and `FIXED_TIME` rules in the schedule worker: those occurrences fail, roll back and are **parked and retried every 60 s** (nothing is created with a
+     wrong deadline). `RELATIVE`+`MINUTES`/`HOURS` need no zone and work. SCHEDULED tasks and RECURRING series without a deadline rule are fully implemented. Rows already holding
+     DAYS/FIXED_TIME rules (created by the Python service) are therefore not served until a resolver exists.
+  Unblock: one `impl TimeZoneResolver` plus one line in `main.rs` (`zones`); the contract (fold=0: gap resolves forward, ambiguity to the first occurrence) is in `deadline_rules.rs`.
+  Also open from the telemetry packet: `ROLLUP_TIMEZONE` for telemetry-svc.
+* **D-06 (rate-limit compatibility)**: a limiter IS shipped, reproducing the legacy numbers and scope (see `middleware.rs` header). What D-06 still blocks: bucket sharing with running Python replicas
+  (during a mixed rollout a caller has separate Rust and Python counters, up to 2x), the owner's temporary stricter budgets (option C), the fail-open vs fail-closed choice for export, and whether
+  `X-RateLimit-*` must match slowapi byte for byte (they are emitted on every limited route with the slowapi names). Assumption to confirm on the legacy image: a route with its own `@limiter.limit` is not
+  also charged against the 600/minute default (the slowapi source is not in the repository); `limit_for` is the one place to change.
+* **D-C1 (chrono policy)** blocks nothing functional. It governs `calendar.rs`; replacing it with an approved crate is a contained change. The `deadlineAt`/`scheduledFor` fingerprint serialization remains unverified against a
+  captured legacy fingerprint (see the earlier section).
+
+### Tests written (never run)
+
+Unit tests in `calendar.rs` (epoch maths, ISO forms, recurrence rules, backlog skip), `deadline_rules.rs` (fake zone with a spring-forward transition), `deferred.rs` (every RecurrenceSpec / DeadlineRuleSpec rule, allocation rules),
+`analytics.rs`, `export.rs`, `middleware.rs`, `schedule_worker.rs`, `config.rs`, `create.rs`; `tests/analytics_export.rs` (PostgreSQL). **No PostgreSQL test exists for the schedule worker
+or the analytics routes' full handlers** (they need the AuthFlow/Redis and messaging fakes); that is a validation gap.
+
+### Contract observations for other services
+
+* Topic `task.events.v1`, key = task id, partitioner murmur2; consumer group `task-svc` on `auth.events` + `messaging.events.v1`.
+* Schedule worker calls messaging-svc `GET /internal/channels/{id}/members?orgId&callerId` (5 s) and `POST` member sync with `X-Internal-Token` = `MESSAGING_INTERNAL_TOKEN`.
+* Rate-limit Redis keys: `task-svc:ratelimit:<label>:<user:ID|ip:ADDR>:<minute>` (NOT slowapi's); store from `SLOWAPI_STORAGE_URI` else `REDIS_URL`.
+* Unchecked axum assumptions: `Router::layer` also wraps the fallback and `MatchedPath` is set for route layers; matchit routing of `/tasks/analytics/overview` vs `/tasks/{task_id}/...` (no backtracking assumed).
+
+### Uncompiled files of this pass
+
+New: `src/calendar.rs`, `src/deadline_rules.rs`, `src/deferred.rs`, `src/schedule_worker.rs`, `src/analytics.rs`, `src/export.rs`, `src/middleware.rs`, `src/maintenance.rs`, `tests/analytics_export.rs`.
+Changed: `src/app.rs`, `src/main.rs`, `src/config.rs`, `src/lib.rs`, `src/create.rs`, `src/schedules.rs`, `src/consumer.rs`, `src/projects.rs`, `src/reads.rs`, `src/deadlines.rs`, `tests/run-postgres-tests.sh`.

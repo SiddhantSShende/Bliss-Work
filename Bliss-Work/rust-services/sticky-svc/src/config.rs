@@ -17,12 +17,16 @@ pub struct Config {
     pub internal_token: String,
     pub authz_redis_url: String,
     pub rate_limit_redis_url: String,
+    /// Legacy tracing switch: `OTEL_EXPORTER_OTLP_ENDPOINT` set and non-empty (see `trace.rs`).
+    pub tracing_enabled: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("invalid configuration for {0}")]
     Invalid(&'static str),
+    #[error("{0}")]
+    Production(String),
     #[error("{0}")]
     Kafka(#[from] bliss_kafka::security::SecurityError),
 }
@@ -36,18 +40,26 @@ impl Config {
             "postgresql://taskboard:taskboard_dev_pw@postgres:5432/stickydb",
         );
         let internal_token = value(env, "STICKY_INTERNAL_TOKEN", "");
+        // Legacy `_enforce_prod_safety`: every problem is collected and reported in one message.
         if matches!(
             tb_env.trim().to_ascii_lowercase().as_str(),
             "prod" | "production"
         ) {
+            let mut problems: Vec<&str> = Vec::new();
             if database_url.contains("taskboard_dev_pw") {
-                return Err(ConfigError::Invalid("STICKY_DATABASE_URL"));
+                problems.push("STICKY_DATABASE_URL still uses the dev password");
             }
             if !database_url.contains("sslmode=verify-full") {
-                return Err(ConfigError::Invalid("STICKY_DATABASE_URL sslmode"));
+                problems.push("STICKY_DATABASE_URL must use sslmode=verify-full in production");
             }
             if internal_token.is_empty() {
-                return Err(ConfigError::Invalid("STICKY_INTERNAL_TOKEN"));
+                problems.push("STICKY_INTERNAL_TOKEN must be set in production");
+            }
+            if !problems.is_empty() {
+                return Err(ConfigError::Production(format!(
+                    "refusing to start in production with insecure configuration:\n  - {}",
+                    problems.join("\n  - ")
+                )));
             }
         }
 
@@ -67,12 +79,16 @@ impl Config {
         let port = value(env, "PORT", "8008")
             .parse::<u16>()
             .map_err(|_| ConfigError::Invalid("PORT"))?;
-        let authz_redis_url = value(env, "AUTHZ_REDIS_URL", env.get("REDIS_URL").unwrap_or(""));
-        let rate_limit_redis_url = value(
-            env,
-            "SLOWAPI_STORAGE_URI",
-            env.get("REDIS_URL").unwrap_or(""),
-        );
+        // `a or b` (empty falls through), as `guard_from_env` and `slowapi_storage_uri or redis_url` do.
+        let redis_url = env.get("REDIS_URL").unwrap_or("");
+        let first_non_empty = |key: &str| {
+            env.get_ci(key)
+                .filter(|v| !v.is_empty())
+                .unwrap_or(redis_url)
+                .to_owned()
+        };
+        let authz_redis_url = first_non_empty("AUTHZ_REDIS_URL");
+        let rate_limit_redis_url = first_non_empty("SLOWAPI_STORAGE_URI");
         Ok(Self {
             database_url,
             kafka_brokers,
@@ -91,6 +107,7 @@ impl Config {
             internal_token,
             authz_redis_url,
             rate_limit_redis_url,
+            tracing_enabled: crate::trace::enabled(env),
         })
     }
 
@@ -110,10 +127,8 @@ impl Config {
 }
 
 fn value(env: &Env, key: &str, default: &str) -> String {
-    env.get_ci(key)
-        .filter(|v| !v.is_empty())
-        .unwrap_or(default)
-        .to_owned()
+    // pydantic-settings: a variable that is SET but empty is an empty string, not "unset".
+    env.get_ci(key).unwrap_or(default).to_owned()
 }
 
 #[cfg(test)]
@@ -145,6 +160,23 @@ mod tests {
             ("STICKY_INTERNAL_TOKEN", "secret"),
         ]);
         assert!(Config::from_env(&env).is_ok());
+    }
+
+    #[test]
+    fn every_production_problem_is_reported_together() {
+        let env = Env::from_pairs([
+            ("TB_ENV", "prod"),
+            (
+                "STICKY_DATABASE_URL",
+                "postgresql://u:taskboard_dev_pw@db/s",
+            ),
+        ]);
+        let message = Config::from_env(&env).err().expect("refused").to_string();
+        assert!(
+            message
+                .starts_with("refusing to start in production with insecure configuration:\n  - ")
+        );
+        assert_eq!(message.matches("\n  - ").count(), 3);
     }
 
     #[test]

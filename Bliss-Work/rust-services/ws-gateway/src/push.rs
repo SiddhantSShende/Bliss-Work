@@ -80,11 +80,16 @@ pub struct SigningKey(Ed25519KeyPair);
 
 impl SigningKey {
     pub fn parse(b64: &str) -> Result<Self, PushError> {
-        let raw = decode_key_b64(b64.trim()).map_err(|error| invalid(format!("decode signing key: {error}")))?;
+        let raw = decode_key_b64(b64.trim())
+            .map_err(|error| invalid(format!("decode signing key: {error}")))?;
         let seed = match raw.len() {
             32 => &raw[..],
             64 => &raw[..32],
-            other => return Err(invalid(format!("signing key must be 32 or 64 bytes, got {other}"))),
+            other => {
+                return Err(invalid(format!(
+                    "signing key must be 32 or 64 bytes, got {other}"
+                )));
+            }
         };
         Ed25519KeyPair::from_seed_unchecked(seed)
             .map(Self)
@@ -100,9 +105,13 @@ impl SigningKey {
 
 /// A role's Ed25519 public key (32 bytes, base64).
 pub fn parse_verify_key(b64: &str) -> Result<Vec<u8>, PushError> {
-    let raw = decode_key_b64(b64.trim()).map_err(|error| invalid(format!("decode verify key: {error}")))?;
+    let raw = decode_key_b64(b64.trim())
+        .map_err(|error| invalid(format!("decode verify key: {error}")))?;
     if raw.len() != 32 {
-        return Err(invalid(format!("verify key must be 32 bytes, got {}", raw.len())));
+        return Err(invalid(format!(
+            "verify key must be 32 bytes, got {}",
+            raw.len()
+        )));
     }
     Ok(raw)
 }
@@ -110,7 +119,9 @@ pub fn parse_verify_key(b64: &str) -> Result<Vec<u8>, PushError> {
 fn now_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 /// `MintPushJWT`: a credential asserting `role`, bound to `body`, valid for 30 seconds.
@@ -139,7 +150,10 @@ fn mint_at(role: &str, key: &SigningKey, body: &[u8], now: i64) -> Result<String
         URL_SAFE_NO_PAD.encode(claims.to_string())
     );
     let signature = key.0.sign(signing_input.as_bytes());
-    Ok(format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref())))
+    Ok(format!(
+        "{signing_input}.{}",
+        URL_SAFE_NO_PAD.encode(signature.as_ref())
+    ))
 }
 
 /// What a verified push token established.
@@ -194,11 +208,17 @@ fn check_push_claims(role: &str, claims: &Value, body: &[u8]) -> Result<PushClai
     if claims.get("sub").and_then(Value::as_str) != Some(role) {
         return Err(invalid("jwt subject does not match signing key role"));
     }
-    let id = claims.get("jti").and_then(Value::as_str).unwrap_or_default();
+    let id = claims
+        .get("jti")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if id.is_empty() {
         return Err(invalid("jwt has no jti"));
     }
-    let (iat, exp) = (numeric_date(claims, "iat").unwrap_or(0), numeric_date(claims, "exp").unwrap_or(0));
+    let (iat, exp) = (
+        numeric_date(claims, "iat").unwrap_or(0),
+        numeric_date(claims, "exp").unwrap_or(0),
+    );
     if iat == 0 || exp == 0 || exp - iat > MAX_LIFETIME_SECONDS {
         return Err(invalid("jwt lifetime missing or too long"));
     }
@@ -209,14 +229,21 @@ fn check_push_claims(role: &str, claims: &Value, body: &[u8]) -> Result<PushClai
     if !constant_time_eq(got.as_bytes(), body_hash(body).as_bytes()) {
         return Err(invalid("jwt is not bound to this request body"));
     }
-    Ok(PushClaims { role: role.to_owned(), id: id.to_owned(), expires: exp })
+    Ok(PushClaims {
+        role: role.to_owned(),
+        id: id.to_owned(),
+        expires: exp,
+    })
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
-    left.iter().zip(right).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 /// `VerifyPushJWT`. Fails closed on an empty token, an empty key set, a signature matching no key, an
@@ -289,7 +316,10 @@ pub struct ReplayGuard {
 
 impl ReplayGuard {
     pub fn new(max: usize) -> Self {
-        Self { seen: Mutex::new(HashMap::new()), max }
+        Self {
+            seen: Mutex::new(HashMap::new()),
+            max,
+        }
     }
 
     /// Record a token id until its expiry (plus skew) has passed, or report that it was already used.
@@ -298,7 +328,10 @@ impl ReplayGuard {
     }
 
     fn admit_at(&self, id: &str, expires: i64, now: i64) -> Result<(), PushError> {
-        let mut seen = self.seen.lock().map_err(|_| invalid("replay guard poisoned"))?;
+        let mut seen = self
+            .seen
+            .lock()
+            .map_err(|_| invalid("replay guard poisoned"))?;
         if seen.get(id).is_some_and(|until| *until > now) {
             return Err(PushError::Replayed);
         }
@@ -331,7 +364,11 @@ pub struct PushAuth {
 
 impl PushAuth {
     pub fn new(verify_keys: HashMap<String, Vec<u8>>, allow_legacy: bool) -> Self {
-        Self { verify_keys, allow_legacy, replay: ReplayGuard::new(DEFAULT_REPLAY_GUARD_SIZE) }
+        Self {
+            verify_keys,
+            allow_legacy,
+            replay: ReplayGuard::new(DEFAULT_REPLAY_GUARD_SIZE),
+        }
     }
 
     /// `authenticatePush`: the caller's role, or the refusal to send.
@@ -344,11 +381,15 @@ impl PushAuth {
         match jwt.filter(|value| !value.is_empty()) {
             None => self.authenticate_legacy(caller_header),
             Some(token) => {
-                let verified = verify_push_jwt(token, &self.verify_keys, body)
-                    .and_then(|claims| self.replay.admit(&claims.id, claims.expires).map(|()| claims));
+                let verified = verify_push_jwt(token, &self.verify_keys, body).and_then(|claims| {
+                    self.replay
+                        .admit(&claims.id, claims.expires)
+                        .map(|()| claims)
+                });
                 match verified {
                     Ok(claims) => {
-                        if let Some(claimed) = caller_header.filter(|claimed| !claimed.is_empty() && *claimed != claims.role)
+                        if let Some(claimed) = caller_header
+                            .filter(|claimed| !claimed.is_empty() && *claimed != claims.role)
                         {
                             tracing::warn!(claimed, verified = %claims.role, "push: X-Internal-Caller does not match verified signer; verified identity used");
                         }
@@ -362,7 +403,10 @@ impl PushAuth {
                             PushError::ReplayGuardFull => "replay_guard_full",
                             PushError::Invalid(_) => "unauthorized",
                         };
-                        Err(Rejection { result, status: 401 })
+                        Err(Rejection {
+                            result,
+                            status: 401,
+                        })
                     }
                 }
             }
@@ -372,14 +416,23 @@ impl PushAuth {
     fn authenticate_legacy(&self, caller_header: Option<&str>) -> Result<String, Rejection> {
         let caller = caller_header.unwrap_or_default();
         if !self.allow_legacy {
-            return Err(Rejection { result: "legacy_rejected", status: 401 });
+            return Err(Rejection {
+                result: "legacy_rejected",
+                status: 401,
+            });
         }
         if self.verify_keys.contains_key(caller) {
             // This role is provisioned for signing; an unsigned request claiming it is a downgrade attempt.
-            return Err(Rejection { result: "downgrade_rejected", status: 401 });
+            return Err(Rejection {
+                result: "downgrade_rejected",
+                status: 401,
+            });
         }
         if caller != CALLER_DELIVERY_SVC && caller != CALLER_GATEWAY_PEER {
-            return Err(Rejection { result: "unauthorized", status: 401 });
+            return Err(Rejection {
+                result: "unauthorized",
+                status: 401,
+            });
         }
         metrics::counter!("ws_push_received_total", "result" => "legacy_header_path").increment(1);
         Ok(caller.to_owned())
@@ -422,10 +475,19 @@ pub struct Batch {
 pub fn is_peer_frame(frame_type: &str) -> bool {
     matches!(
         frame_type,
-        "presence.online" | "presence.offline" | "presence.snapshot"
-            | "rtc.offer" | "rtc.answer" | "rtc.ice" | "rtc.cancel"
+        "presence.online"
+            | "presence.offline"
+            | "presence.snapshot"
+            | "rtc.offer"
+            | "rtc.answer"
+            | "rtc.ice"
+            | "rtc.cancel"
             | "typing"
-            | "call.invite" | "call.accept" | "call.decline" | "call.cancel" | "call.end"
+            | "call.invite"
+            | "call.accept"
+            | "call.decline"
+            | "call.cancel"
+            | "call.end"
             | "call.resolved"
     )
 }
@@ -436,23 +498,36 @@ pub fn has_payload(payload: &Value) -> bool {
 }
 
 fn payload_type(payload: &Value) -> &str {
-    payload.get("type").and_then(Value::as_str).unwrap_or_default()
+    payload
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 /// `authorizePushBatch`: which batch shape and event types a verified role may send, in bounded numbers.
 pub fn authorize_batch(caller: &str, batch: &Batch) -> Result<(), Rejection> {
-    let recipients = batch.deliveries.len() + batch.broadcast.as_ref().map_or(0, |b| b.user_ids.len());
+    let recipients =
+        batch.deliveries.len() + batch.broadcast.as_ref().map_or(0, |b| b.user_ids.len());
     if recipients > MAX_BATCH_RECIPIENTS {
-        return Err(Rejection { result: "too_large", status: 413 });
+        return Err(Rejection {
+            result: "too_large",
+            status: 413,
+        });
     }
     if !batch.deliveries.is_empty() && caller != CALLER_DELIVERY_SVC {
-        return Err(Rejection { result: "forbidden", status: 403 });
+        return Err(Rejection {
+            result: "forbidden",
+            status: 403,
+        });
     }
     if let Some(broadcast) = &batch.broadcast
         && has_payload(&broadcast.payload)
         && caller != CALLER_GATEWAY_PEER
     {
-        return Err(Rejection { result: "forbidden", status: 403 });
+        return Err(Rejection {
+            result: "forbidden",
+            status: 403,
+        });
     }
     for delivery in &batch.deliveries {
         // A fan-out event is anything the contract produces EXCEPT the peer vocabulary: delivery-svc must not
@@ -460,7 +535,10 @@ pub fn authorize_batch(caller: &str, batch: &Batch) -> Result<(), Rejection> {
         if has_payload(&delivery.payload) {
             let kind = payload_type(&delivery.payload);
             if kind.is_empty() || is_peer_frame(kind) {
-                return Err(Rejection { result: "forbidden_type", status: 403 });
+                return Err(Rejection {
+                    result: "forbidden_type",
+                    status: 403,
+                });
             }
         }
     }
@@ -468,7 +546,10 @@ pub fn authorize_batch(caller: &str, batch: &Batch) -> Result<(), Rejection> {
         && has_payload(&broadcast.payload)
         && !is_peer_frame(payload_type(&broadcast.payload))
     {
-        return Err(Rejection { result: "forbidden_type", status: 403 });
+        return Err(Rejection {
+            result: "forbidden_type",
+            status: 403,
+        });
     }
     Ok(())
 }
@@ -496,12 +577,35 @@ mod tests {
     fn a_minted_token_verifies_for_its_role_and_body_only() {
         let (key, public) = keypair();
         let token = mint_at(CALLER_DELIVERY_SVC, &key, b"{\"a\":1}", 1_000).unwrap();
-        let claims = verify_at(&token, &keys(CALLER_DELIVERY_SVC, public.clone()), b"{\"a\":1}", 1_001).unwrap();
+        let claims = verify_at(
+            &token,
+            &keys(CALLER_DELIVERY_SVC, public.clone()),
+            b"{\"a\":1}",
+            1_001,
+        )
+        .unwrap();
         assert_eq!(claims.role, CALLER_DELIVERY_SVC);
         assert_eq!(claims.expires, 1_030);
-        assert!(verify_at(&token, &keys(CALLER_DELIVERY_SVC, public.clone()), b"{\"a\":2}", 1_001).is_err(), "body binding");
+        assert!(
+            verify_at(
+                &token,
+                &keys(CALLER_DELIVERY_SVC, public.clone()),
+                b"{\"a\":2}",
+                1_001
+            )
+            .is_err(),
+            "body binding"
+        );
         // The role is the KEY's role: the same token under the other role's key slot is a subject mismatch.
-        assert!(verify_at(&token, &keys(CALLER_GATEWAY_PEER, public), b"{\"a\":1}", 1_001).is_err());
+        assert!(
+            verify_at(
+                &token,
+                &keys(CALLER_GATEWAY_PEER, public),
+                b"{\"a\":1}",
+                1_001
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -509,9 +613,15 @@ mod tests {
         let (key, public) = keypair();
         let set = keys(CALLER_DELIVERY_SVC, public);
         let token = mint_at(CALLER_DELIVERY_SVC, &key, b"x", 1_000).unwrap();
-        assert!(verify_at(&token, &set, b"x", 1_035).is_ok(), "exp + 5 s skew still accepted");
+        assert!(
+            verify_at(&token, &set, b"x", 1_035).is_ok(),
+            "exp + 5 s skew still accepted"
+        );
         assert!(verify_at(&token, &set, b"x", 1_036).is_err(), "expired");
-        assert!(verify_at(&token, &set, b"x", 990).is_err(), "issued more than the skew in the future");
+        assert!(
+            verify_at(&token, &set, b"x", 990).is_err(),
+            "issued more than the skew in the future"
+        );
     }
 
     #[test]
@@ -530,7 +640,15 @@ mod tests {
         use ring::signature::KeyPair;
         let other_public = other.0.public_key().as_ref().to_vec();
         let token = mint_at(CALLER_DELIVERY_SVC, &key, b"x", 1_000).unwrap();
-        assert!(verify_at(&token, &keys(CALLER_DELIVERY_SVC, other_public), b"x", 1_001).is_err());
+        assert!(
+            verify_at(
+                &token,
+                &keys(CALLER_DELIVERY_SVC, other_public),
+                b"x",
+                1_001
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -539,9 +657,21 @@ mod tests {
         assert_eq!(guard.admit_at("a", 100, 50), Ok(()));
         assert_eq!(guard.admit_at("a", 100, 60), Err(PushError::Replayed));
         assert_eq!(guard.admit_at("b", 100, 60), Ok(()));
-        assert_eq!(guard.admit_at("c", 100, 60), Err(PushError::ReplayGuardFull), "full and nothing expired");
-        assert_eq!(guard.admit_at("c", 200, 106), Ok(()), "expired ids (exp + skew) are reclaimed");
-        assert_eq!(guard.admit_at("a", 300, 106), Ok(()), "an id may be reused once its window has passed");
+        assert_eq!(
+            guard.admit_at("c", 100, 60),
+            Err(PushError::ReplayGuardFull),
+            "full and nothing expired"
+        );
+        assert_eq!(
+            guard.admit_at("c", 200, 106),
+            Ok(()),
+            "expired ids (exp + skew) are reclaimed"
+        );
+        assert_eq!(
+            guard.admit_at("a", 300, 106),
+            Ok(()),
+            "an id may be reused once its window has passed"
+        );
     }
 
     #[test]
@@ -556,21 +686,47 @@ mod tests {
     }
 
     fn auth(allow_legacy: bool, public: Option<Vec<u8>>) -> PushAuth {
-        let keys = public.map(|p| keys(CALLER_DELIVERY_SVC, p)).unwrap_or_default();
+        let keys = public
+            .map(|p| keys(CALLER_DELIVERY_SVC, p))
+            .unwrap_or_default();
         PushAuth::new(keys, allow_legacy)
     }
 
     #[test]
     fn legacy_header_auth_needs_opt_in_a_known_role_and_no_configured_key() {
         let off = auth(false, None);
-        assert_eq!(off.authenticate(None, Some(CALLER_DELIVERY_SVC), b"").unwrap_err().result, "legacy_rejected");
+        assert_eq!(
+            off.authenticate(None, Some(CALLER_DELIVERY_SVC), b"")
+                .unwrap_err()
+                .result,
+            "legacy_rejected"
+        );
         let on = auth(true, None);
-        assert_eq!(on.authenticate(None, Some(CALLER_DELIVERY_SVC), b"").unwrap(), CALLER_DELIVERY_SVC);
-        assert_eq!(on.authenticate(None, Some("gateway-peer"), b"").unwrap_err().result, "unauthorized", "the Go constant is ws-gateway-peer");
-        assert_eq!(on.authenticate(None, None, b"").unwrap_err().result, "unauthorized");
+        assert_eq!(
+            on.authenticate(None, Some(CALLER_DELIVERY_SVC), b"")
+                .unwrap(),
+            CALLER_DELIVERY_SVC
+        );
+        assert_eq!(
+            on.authenticate(None, Some("gateway-peer"), b"")
+                .unwrap_err()
+                .result,
+            "unauthorized",
+            "the Go constant is ws-gateway-peer"
+        );
+        assert_eq!(
+            on.authenticate(None, None, b"").unwrap_err().result,
+            "unauthorized"
+        );
         let (_, public) = keypair();
         let downgrade = auth(true, Some(public));
-        assert_eq!(downgrade.authenticate(None, Some(CALLER_DELIVERY_SVC), b"").unwrap_err().result, "downgrade_rejected");
+        assert_eq!(
+            downgrade
+                .authenticate(None, Some(CALLER_DELIVERY_SVC), b"")
+                .unwrap_err()
+                .result,
+            "downgrade_rejected"
+        );
     }
 
     #[test]
@@ -578,12 +734,35 @@ mod tests {
         let (key, public) = keypair();
         let guard = auth(true, Some(public));
         let token = mint_push_jwt(CALLER_DELIVERY_SVC, &key, b"body").unwrap();
-        assert_eq!(guard.authenticate(Some(&token), Some("anything"), b"body").unwrap(), CALLER_DELIVERY_SVC);
-        assert_eq!(guard.authenticate(Some(&token), None, b"body").unwrap_err().result, "replayed");
+        assert_eq!(
+            guard
+                .authenticate(Some(&token), Some("anything"), b"body")
+                .unwrap(),
+            CALLER_DELIVERY_SVC
+        );
+        assert_eq!(
+            guard
+                .authenticate(Some(&token), None, b"body")
+                .unwrap_err()
+                .result,
+            "replayed"
+        );
         let other = mint_push_jwt(CALLER_DELIVERY_SVC, &key, b"body").unwrap();
-        assert_eq!(guard.authenticate(Some(&other), Some(CALLER_DELIVERY_SVC), b"different").unwrap_err().result, "unauthorized");
+        assert_eq!(
+            guard
+                .authenticate(Some(&other), Some(CALLER_DELIVERY_SVC), b"different")
+                .unwrap_err()
+                .result,
+            "unauthorized"
+        );
         // An invalid credential does NOT fall back to the header form, even with legacy allowed.
-        assert_eq!(guard.authenticate(Some("x.y.z"), Some(CALLER_GATEWAY_PEER), b"").unwrap_err().result, "unauthorized");
+        assert_eq!(
+            guard
+                .authenticate(Some("x.y.z"), Some(CALLER_GATEWAY_PEER), b"")
+                .unwrap_err()
+                .result,
+            "unauthorized"
+        );
     }
 
     fn batch(value: Value) -> Batch {
@@ -592,22 +771,54 @@ mod tests {
 
     #[test]
     fn each_role_may_send_only_its_own_shape_and_vocabulary() {
-        let deliveries = batch(json!({"deliveries": [{"userId": "u", "payload": {"type": "task.assigned"}}]}));
+        let deliveries =
+            batch(json!({"deliveries": [{"userId": "u", "payload": {"type": "task.assigned"}}]}));
         assert!(authorize_batch(CALLER_DELIVERY_SVC, &deliveries).is_ok());
-        assert_eq!(authorize_batch(CALLER_GATEWAY_PEER, &deliveries).unwrap_err().result, "forbidden");
+        assert_eq!(
+            authorize_batch(CALLER_GATEWAY_PEER, &deliveries)
+                .unwrap_err()
+                .result,
+            "forbidden"
+        );
 
-        let forged = batch(json!({"deliveries": [{"userId": "u", "payload": {"type": "presence.online"}}]}));
-        assert_eq!(authorize_batch(CALLER_DELIVERY_SVC, &forged).unwrap_err().result, "forbidden_type");
+        let forged =
+            batch(json!({"deliveries": [{"userId": "u", "payload": {"type": "presence.online"}}]}));
+        assert_eq!(
+            authorize_batch(CALLER_DELIVERY_SVC, &forged)
+                .unwrap_err()
+                .result,
+            "forbidden_type"
+        );
         let untyped = batch(json!({"deliveries": [{"userId": "u", "payload": {"x": 1}}]}));
-        assert_eq!(authorize_batch(CALLER_DELIVERY_SVC, &untyped).unwrap_err().result, "forbidden_type");
+        assert_eq!(
+            authorize_batch(CALLER_DELIVERY_SVC, &untyped)
+                .unwrap_err()
+                .result,
+            "forbidden_type"
+        );
         let null_payload = batch(json!({"deliveries": [{"userId": "u", "payload": null}]}));
-        assert!(authorize_batch(CALLER_DELIVERY_SVC, &null_payload).is_ok(), "an absent payload is skipped, not refused");
+        assert!(
+            authorize_batch(CALLER_DELIVERY_SVC, &null_payload).is_ok(),
+            "an absent payload is skipped, not refused"
+        );
 
-        let presence = batch(json!({"broadcast": {"userIds": ["a"], "payload": {"type": "presence.online"}}}));
+        let presence =
+            batch(json!({"broadcast": {"userIds": ["a"], "payload": {"type": "presence.online"}}}));
         assert!(authorize_batch(CALLER_GATEWAY_PEER, &presence).is_ok());
-        assert_eq!(authorize_batch(CALLER_DELIVERY_SVC, &presence).unwrap_err().result, "forbidden");
-        let fanout_on_broadcast = batch(json!({"broadcast": {"userIds": ["a"], "payload": {"type": "task.assigned"}}}));
-        assert_eq!(authorize_batch(CALLER_GATEWAY_PEER, &fanout_on_broadcast).unwrap_err().result, "forbidden_type");
+        assert_eq!(
+            authorize_batch(CALLER_DELIVERY_SVC, &presence)
+                .unwrap_err()
+                .result,
+            "forbidden"
+        );
+        let fanout_on_broadcast =
+            batch(json!({"broadcast": {"userIds": ["a"], "payload": {"type": "task.assigned"}}}));
+        assert_eq!(
+            authorize_batch(CALLER_GATEWAY_PEER, &fanout_on_broadcast)
+                .unwrap_err()
+                .result,
+            "forbidden_type"
+        );
     }
 
     #[test]

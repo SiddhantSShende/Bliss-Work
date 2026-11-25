@@ -197,15 +197,31 @@ mod tests {
             assignee_username: "ada",
             members: &members,
         });
-        let keys: Vec<&str> = event.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = event
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             keys,
             [
-                "eventId", "orgId", "occurredAt", "type", "taskId", "assigneeId", "senderId",
-                "statusVersion", "assigneeUsername", "members"
+                "eventId",
+                "orgId",
+                "occurredAt",
+                "type",
+                "taskId",
+                "assigneeId",
+                "senderId",
+                "statusVersion",
+                "assigneeUsername",
+                "members"
             ]
         );
-        assert_eq!(event["assigneeId"], "RAW-Assignee", "the path segment is kept as given");
+        assert_eq!(
+            event["assigneeId"], "RAW-Assignee",
+            "the path segment is kept as given"
+        );
         assert_eq!(event["type"], "task.withdrawn");
     }
 

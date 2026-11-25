@@ -13,11 +13,12 @@
 //! plaintext; one outbox event per assignee in the same transaction; project-channel membership sync for a
 //! project task; answer 201 `{taskId, scheduleId: null}`.
 //!
-//! NOT IMPLEMENTED, BY DECISION (owner decision D-T1, timezone library, still unresolved):
-//! * `allocation: "SCHEDULED"` and `"RECURRING"` (a schedule row whose `next_run_at`, recurrence and deadline
-//!   rule are timezone-dependent). They answer 501 after authentication and the common field validation; no
-//!   UTC or fixed-offset substitute is used.
-//! * Request validation of `scheduledFor` / `recurrence` content for the same reason.
+//! DEFERRED ALLOCATION (`allocation: "SCHEDULED"` / `"RECURRING"`) is implemented in `deferred.rs` (request
+//! validation, `task_schedules` insert, answer 201 `{taskId, scheduleId}` both equal to the schedule id) and
+//! materialized by `schedule_worker.rs`. The only part blocked by owner decision D-T1 (time-zone library) is
+//! a `recurrence.deadline` rule: its `timeZone` name check and the FIXED_TIME start-time comparison need
+//! IANA data, so such a request answers 501 (after every other validation rule) until a
+//! `TimeZoneResolver` is configured; no UTC or fixed-offset substitute is used.
 //!
 //! KNOWN FIDELITY GAPS (owner decision D-C1, no date-time crate): `deadlineAt` is accepted only as an ISO-8601
 //! string with an explicit zone (`Z`, `+HH:MM`, `+HHMM` or `+HH`), parsed here and range-checked by PostgreSQL;
@@ -45,13 +46,20 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::app::{AppState, authenticated, database_timestamp, internal_db_error, parse_org, parse_user};
+use crate::app::{
+    AppState, authenticated, database_timestamp, internal_db_error, parse_org, parse_user,
+};
 use crate::comments::{RawBody, bearer, parse_uuid, read_body};
+use crate::deadline_rules::{TimeZoneResolver, UnconfiguredResolver};
+use crate::deferred::{self, DeferredSpec};
 use crate::events::{TaskAssigned, task_assigned};
 use crate::projects::{
-    ProjectResolution, hex, link_channels_to_project, normalize_project_name, resolve_or_create_project,
+    ProjectResolution, hex, link_channels_to_project, resolve_or_create_project,
 };
-use crate::validate::{body_object, body_opt_string, body_string, body_string_list, validation_error};
+use crate::schedules::now_micros;
+use crate::validate::{
+    body_object, body_opt_string, body_string, body_string_list, validation_error,
+};
 
 pub const MAX_ASSIGNEES: usize = 500;
 pub const MAX_CHANNELS_PER_TASK: usize = 20;
@@ -65,6 +73,8 @@ pub const MAX_CHANNELS_PER_TASK: usize = 20;
 pub struct Deadline {
     /// `YYYY-MM-DDTHH:MM:SS[.ffffff](Z|+HH:MM)`: the pydantic JSON form, also valid input to PostgreSQL.
     pub canonical: String,
+    /// The UTC instant in microseconds since the epoch (a nonexistent calendar date is a parse error).
+    pub micros: i64,
 }
 
 #[derive(Debug)]
@@ -79,6 +89,8 @@ pub struct CreateRequest {
     pub channel_ids: Vec<String>,
     pub allocation: String,
     pub deadline: Option<Deadline>,
+    /// `scheduledFor` / `recurrence`, validated, for SCHEDULED and RECURRING allocation.
+    pub deferred: DeferredSpec,
     body: Map<String, Value>,
 }
 
@@ -86,10 +98,16 @@ fn loc(field: &str) -> Vec<Loc> {
     vec![Loc::from("body"), Loc::from(field)]
 }
 
-fn value_error(field: Vec<Loc>, message: &str, input: Value) -> FieldError {
+pub(crate) fn value_error(field: Vec<Loc>, message: &str, input: Value) -> FieldError {
     let mut ctx = Map::new();
     ctx.insert("error".to_owned(), json!(message));
-    FieldError::new("value_error", field, format!("Value error, {message}"), input).with_ctx(ctx)
+    FieldError::new(
+        "value_error",
+        field,
+        format!("Value error, {message}"),
+        input,
+    )
+    .with_ctx(ctx)
 }
 
 /// `str | None = Field(min_length=1, max_length=200)`; `trimmed` adds the "not blank" after-validator, which
@@ -148,7 +166,20 @@ fn uuid_list(
 
 /// Parse `deadlineAt` (see the module docs for what is and is not accepted).
 pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
-    let field = loc("deadlineAt");
+    parse_aware(
+        value,
+        loc("deadlineAt"),
+        "datetimes must include a timezone",
+    )
+}
+
+/// A pydantic `datetime` field whose validator demands an offset (`naive_message` is its error text):
+/// used for `deadlineAt`, `scheduledFor`, `recurrence.startAt` and `recurrence.endAt`.
+pub fn parse_aware(
+    value: &Value,
+    field: Vec<Loc>,
+    naive_message: &str,
+) -> Result<Deadline, FieldError> {
     let Value::String(text) = value else {
         return Err(FieldError::new(
             "datetime_type",
@@ -160,7 +191,7 @@ pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
     let parse_error = || {
         FieldError::new(
             "datetime_parsing",
-            loc("deadlineAt"),
+            field.clone(),
             "Input should be a valid datetime, invalid datetime format",
             value.clone(),
         )
@@ -178,12 +209,16 @@ pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
     let (Some(year), Some(month), Some(day)) = (year, month, day) else {
         return Err(parse_error());
     };
-    if bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
         return Err(parse_error());
     }
     if bytes.len() == 10 {
         // A bare date is a naive datetime.
-        return Err(value_error(field, "datetimes must include a timezone", value.clone()));
+        return Err(value_error(field.clone(), naive_message, value.clone()));
     }
     if !matches!(bytes.get(10), Some(b'T' | b't' | b' ')) || bytes.get(13) != Some(&b':') {
         return Err(parse_error());
@@ -213,7 +248,9 @@ pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
         if end == start {
             return Err(parse_error());
         }
-        let mut fraction = std::str::from_utf8(&bytes[start..end]).unwrap_or("0").to_owned();
+        let mut fraction = std::str::from_utf8(&bytes[start..end])
+            .unwrap_or("0")
+            .to_owned();
         fraction.truncate(6);
         while fraction.len() < 6 {
             fraction.push('0');
@@ -222,7 +259,7 @@ pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
         position = end;
     }
     let offset = match &bytes[position..] {
-        [] => return Err(value_error(field, "datetimes must include a timezone", value.clone())),
+        [] => return Err(value_error(field.clone(), naive_message, value.clone())),
         [b'Z' | b'z'] => "Z".to_owned(),
         [sign @ (b'+' | b'-'), rest @ ..] => {
             let clean: Vec<u8> = rest.iter().copied().filter(|byte| *byte != b':').collect();
@@ -231,7 +268,8 @@ pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
             }
             let text = std::str::from_utf8(&clean).unwrap_or("00");
             let (hours, minutes) = (&text[..2], if text.len() == 4 { &text[2..] } else { "00" });
-            if hours.parse::<u32>().unwrap_or(99) > 23 || minutes.parse::<u32>().unwrap_or(99) > 59 {
+            if hours.parse::<u32>().unwrap_or(99) > 23 || minutes.parse::<u32>().unwrap_or(99) > 59
+            {
                 return Err(parse_error());
             }
             if hours == "00" && minutes == "00" {
@@ -242,15 +280,43 @@ pub fn parse_deadline(value: &Value) -> Result<Deadline, FieldError> {
         }
         _ => return Err(parse_error()),
     };
-    let fraction = if micros == 0 { String::new() } else { format!(".{micros:06}") };
+    let fraction = if micros == 0 {
+        String::new()
+    } else {
+        format!(".{micros:06}")
+    };
+    let canonical = format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}{offset}"
+    );
+    // The instant, via the shared hand-written parser (also rejects 30 February and other impossible days).
+    let instant = crate::schedules::parse_iso_datetime(&canonical)
+        .and_then(|parsed| {
+            let offset_minutes = i128::from(parsed.offset_minutes?);
+            i64::try_from(parsed.local_micros - offset_minutes * 60_000_000).ok()
+        })
+        .ok_or_else(parse_error)?;
     Ok(Deadline {
-        canonical: format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}{offset}"),
+        canonical,
+        micros: instant,
     })
 }
 
 /// `CreateTaskRequest` as far as this port implements it. Field errors are all reported together; the model
 /// validators run only when every field passed (pydantic), and stop at the first failure.
-pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
+#[allow(
+    dead_code,
+    reason = "convenience wrapper used by the unit tests; production calls validate_request_with with the configured D-T1 resolver"
+)]
+pub(crate) fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
+    validate_request_with(raw, now_micros() as i64, &UnconfiguredResolver)
+}
+
+/// [`validate_request`] with an explicit clock and time-zone resolver (owner decision D-T1).
+pub(crate) fn validate_request_with(
+    raw: &RawBody,
+    now: i64,
+    resolver: &dyn TimeZoneResolver,
+) -> Result<CreateRequest, ApiError> {
     let map = body_object(raw).map_err(|error| validation_error(vec![error]))?;
     let mut errors = Vec::new();
     let task_title = optional_title(map, "taskTitle", true, &mut errors);
@@ -273,11 +339,21 @@ pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
             }
         },
     };
-    let assignee_ids = uuid_list(map, "assigneeIds", MAX_ASSIGNEES, "assigneeIds must all be valid UUIDs", &mut errors);
+    let assignee_ids = uuid_list(
+        map,
+        "assigneeIds",
+        MAX_ASSIGNEES,
+        "assigneeIds must all be valid UUIDs",
+        &mut errors,
+    );
     let channel_id = match body_opt_string(map, "channelId") {
         Ok(Some(value)) => {
             if Uuid::parse_str(&value).is_err() {
-                errors.push(value_error(loc("channelId"), "channelId must be a valid UUID", json!(value)));
+                errors.push(value_error(
+                    loc("channelId"),
+                    "channelId must be a valid UUID",
+                    json!(value),
+                ));
             }
             Some(value)
         }
@@ -287,13 +363,24 @@ pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
             None
         }
     };
-    let channel_ids = uuid_list(map, "channelIds", MAX_CHANNELS_PER_TASK, "channelIds must all be valid UUIDs", &mut errors);
+    let channel_ids = uuid_list(
+        map,
+        "channelIds",
+        MAX_CHANNELS_PER_TASK,
+        "channelIds must all be valid UUIDs",
+        &mut errors,
+    );
     let allocation = match map.get("allocation") {
         None => "NOW".to_owned(),
-        Some(Value::String(text)) if matches!(text.as_str(), "NOW" | "SCHEDULED" | "RECURRING") => text.clone(),
+        Some(Value::String(text)) if matches!(text.as_str(), "NOW" | "SCHEDULED" | "RECURRING") => {
+            text.clone()
+        }
         Some(other) => {
             let mut ctx = Map::new();
-            ctx.insert("expected".to_owned(), json!("'NOW', 'SCHEDULED' or 'RECURRING'"));
+            ctx.insert(
+                "expected".to_owned(),
+                json!("'NOW', 'SCHEDULED' or 'RECURRING'"),
+            );
             errors.push(
                 FieldError::new(
                     "literal_error",
@@ -306,6 +393,28 @@ pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
             "NOW".to_owned()
         }
     };
+    let scheduled_for = match map.get("scheduledFor") {
+        None | Some(Value::Null) => None,
+        Some(value) => match parse_aware(
+            value,
+            loc("scheduledFor"),
+            "datetimes must include a timezone",
+        ) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+    };
+    let mut zone_unavailable = false;
+    let recurrence = deferred::parse_recurrence(
+        map.get("recurrence"),
+        now,
+        resolver,
+        &mut zone_unavailable,
+        &mut errors,
+    );
     let deadline = match map.get("deadlineAt") {
         None | Some(Value::Null) => None,
         Some(value) => match parse_deadline(value) {
@@ -321,7 +430,11 @@ pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
     }
 
     let model = |message: &str| {
-        validation_error(vec![value_error(vec![Loc::from("body")], message, Value::Object(map.clone()))])
+        validation_error(vec![value_error(
+            vec![Loc::from("body")],
+            message,
+            Value::Object(map.clone()),
+        )])
     };
     // `_validate_title_mode`.
     if task_title.is_some() {
@@ -329,22 +442,32 @@ pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
             return Err(model("title is required alongside taskTitle"));
         }
         if project_id.is_some() || new_project_name.is_some() {
-            return Err(model("projectId/newProjectName are not used alongside taskTitle"));
+            return Err(model(
+                "projectId/newProjectName are not used alongside taskTitle",
+            ));
         }
     } else {
         if title.is_some() {
-            return Err(model("title requires taskTitle; omit both to use Smart Task Allocation"));
+            return Err(model(
+                "title requires taskTitle; omit both to use Smart Task Allocation",
+            ));
         }
         if project_id.is_some() && new_project_name.is_some() {
             return Err(model("projectId and newProjectName are mutually exclusive"));
         }
     }
-    // `_validate_allocation`, for the immediate path. The deferred paths are held behind D-T1.
-    if allocation == "NOW" {
-        let present = |key: &str| !matches!(map.get(key), None | Some(Value::Null));
-        if present("scheduledFor") || present("recurrence") {
-            return Err(model("scheduledFor and recurrence require deferred allocation"));
-        }
+    // `_validate_allocation`.
+    deferred::validate_allocation(
+        &allocation,
+        scheduled_for.as_ref(),
+        recurrence.as_ref(),
+        deadline.as_ref(),
+        now,
+    )
+    .map_err(model)?;
+    // Zone checks that D-T1 blocks are answered only after every rule that does not need a zone passed.
+    if zone_unavailable {
+        return Err(deferred::zone_unavailable_error());
     }
     Ok(CreateRequest {
         task_title,
@@ -357,6 +480,10 @@ pub fn validate_request(raw: &RawBody) -> Result<CreateRequest, ApiError> {
         channel_ids,
         allocation,
         deadline,
+        deferred: DeferredSpec {
+            scheduled_for,
+            recurrence,
+        },
         body: map.clone(),
     })
 }
@@ -398,13 +525,27 @@ impl CreateRequest {
         dump.insert("channelIds".into(), json!(self.channel_ids));
         dump.insert(
             "deadlineAt".into(),
-            self.deadline.as_ref().map_or(Value::Null, |deadline| json!(deadline.canonical)),
+            self.deadline
+                .as_ref()
+                .map_or(Value::Null, |deadline| json!(deadline.canonical)),
         );
         dump.insert("description".into(), json!(self.description));
         dump.insert("newProjectName".into(), opt(&self.new_project_name));
         dump.insert("projectId".into(), opt(&self.project_id));
-        dump.insert("recurrence".into(), Value::Null);
-        dump.insert("scheduledFor".into(), Value::Null);
+        dump.insert(
+            "recurrence".into(),
+            self.deferred
+                .recurrence
+                .as_ref()
+                .map_or(Value::Null, deferred::RecurrenceSpec::dump),
+        );
+        dump.insert(
+            "scheduledFor".into(),
+            self.deferred
+                .scheduled_for
+                .as_ref()
+                .map_or(Value::Null, |at| json!(at.canonical)),
+        );
         dump.insert("taskTitle".into(), opt(&self.task_title));
         dump.insert("title".into(), opt(&self.title));
         let canonical = serde_json::to_string(&Value::Object(dump)).unwrap_or_default();
@@ -433,7 +574,9 @@ pub struct DerivedAllocation {
 }
 
 /// `derive_title_and_project`; the error is the message of the legacy `AllocationError` (a 400).
-pub fn derive_title_and_project(selection: &AllocationSelection) -> Result<DerivedAllocation, String> {
+pub fn derive_title_and_project(
+    selection: &AllocationSelection,
+) -> Result<DerivedAllocation, String> {
     let channels = selection.channel_names.len();
     let people = selection.person_names.len();
     // Rule F/G: an explicit existing project wins and drives the title.
@@ -442,22 +585,43 @@ pub fn derive_title_and_project(selection: &AllocationSelection) -> Result<Deriv
         if name.is_empty() {
             return Err("selected project has no name".to_owned());
         }
-        return Ok(DerivedAllocation { title: name, existing_project_id: Some(id), new_project_name: None });
+        return Ok(DerivedAllocation {
+            title: name,
+            existing_project_id: Some(id),
+            new_project_name: None,
+        });
     }
     // Rules B, E, H: several channels, several people, or a mix need a (new) project.
     if channels > 1 || people > 1 || (channels >= 1 && people >= 1) {
-        let name = selection.new_project_name.clone().unwrap_or_default().trim().to_owned();
+        let name = selection
+            .new_project_name
+            .clone()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         if name.is_empty() {
             return Err("a project name is required for this selection".to_owned());
         }
-        return Ok(DerivedAllocation { title: name.clone(), existing_project_id: None, new_project_name: Some(name) });
+        return Ok(DerivedAllocation {
+            title: name.clone(),
+            existing_project_id: None,
+            new_project_name: Some(name),
+        });
     }
     // Rule A: exactly one channel. Rules C/D: exactly one person.
     if channels == 1 {
-        return Ok(DerivedAllocation { title: selection.channel_names[0].clone(), existing_project_id: None, new_project_name: None });
+        return Ok(DerivedAllocation {
+            title: selection.channel_names[0].clone(),
+            existing_project_id: None,
+            new_project_name: None,
+        });
     }
     if people == 1 {
-        return Ok(DerivedAllocation { title: selection.person_names[0].clone(), existing_project_id: None, new_project_name: None });
+        return Ok(DerivedAllocation {
+            title: selection.person_names[0].clone(),
+            existing_project_id: None,
+            new_project_name: None,
+        });
     }
     Err("select at least one project, channel, or person".to_owned())
 }
@@ -480,7 +644,10 @@ async fn resolve_recipients(
     let mut recipients: Vec<Uuid> = named.to_vec();
     let mut origin: ChannelOrigin = HashMap::new();
     for channel in channels {
-        let (members, name) = state.messaging.resolve_channel_members(*channel, org, caller).await?;
+        let (members, name) = state
+            .messaging
+            .resolve_channel_members(*channel, org, caller)
+            .await?;
         for member in members {
             // An unparsable member id is an unhandled `ValueError` in legacy (500).
             let id = parse_uuid(&member)?;
@@ -500,14 +667,13 @@ pub async fn create_task(
     request: Request<Body>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let (headers, raw) = read_body(request).await?;
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "POST", None).await)?;
-    let body = validate_request(&raw)?;
-    if body.allocation != "NOW" {
-        return Err(ApiError::new(
-            501,
-            "scheduled and recurring allocation are not available in this service yet (owner decision D-T1)",
-        ));
-    }
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "POST", None)
+            .await,
+    )?;
+    let body = validate_request_with(&raw, now_micros() as i64, state.zones.as_ref())?;
     let org = parse_org(&principal.org_id)?.as_uuid();
     let sender = parse_user(&principal.user_id)?.as_uuid();
     let idempotency_key = headers
@@ -519,7 +685,7 @@ pub async fn create_task(
 
     // A deadline must lie after the moment the task lands (now), checked by PostgreSQL, which also rejects
     // impossible calendar dates.
-    if let Some(deadline) = &body.deadline {
+    if let Some(deadline) = body.deadline.as_ref().filter(|_| body.allocation == "NOW") {
         let mut tx = state
             .db
             .begin(Tenant::new(bliss_db::OrgId::new(org)))
@@ -560,23 +726,36 @@ pub async fn create_task(
     // but is never itself a recipient (its members may belong to other project tasks).
     let mut project: Option<ProjectResolution> = None;
     let recipient_channels: Vec<Uuid> = if body.task_title.is_some() {
-        let resolved =
-            resolve_or_create_project(&state, org, sender, body.title.as_deref().unwrap_or_default()).await?;
-        let filtered = channels.iter().copied().filter(|id| *id != resolved.channel_id).collect();
+        let resolved = resolve_or_create_project(
+            &state,
+            org,
+            sender,
+            body.title.as_deref().unwrap_or_default(),
+        )
+        .await?;
+        let filtered = channels
+            .iter()
+            .copied()
+            .filter(|id| *id != resolved.channel_id)
+            .collect();
         project = Some(resolved);
         filtered
     } else {
         channels.clone()
     };
 
-    let (assignees, origin) = resolve_recipients(&state, &named, &recipient_channels, org, sender).await?;
+    let (assignees, origin) =
+        resolve_recipients(&state, &named, &recipient_channels, org, sender).await?;
     if assignees.is_empty() {
         return Err(ApiError::new(400, "at least one assignee required"));
     }
     if assignees.len() > MAX_ASSIGNEES {
         return Err(ApiError::new(
             400,
-            format!("too many assignees ({}); maximum is {MAX_ASSIGNEES} per task", assignees.len()),
+            format!(
+                "too many assignees ({}); maximum is {MAX_ASSIGNEES} per task",
+                assignees.len()
+            ),
         ));
     }
 
@@ -621,16 +800,23 @@ pub async fn create_task(
                     let winner: Uuid = row
                         .try_get("task_id")
                         .map_err(|error| internal_db_error("read idempotent task", error))?;
-                    return Ok((StatusCode::CREATED, Json(json!({"taskId": winner.to_string(), "scheduleId": null}))));
+                    return Ok((
+                        StatusCode::CREATED,
+                        Json(json!({"taskId": winner.to_string(), "scheduleId": null})),
+                    ));
                 }
-                return Err(ApiError::new(409, "idempotency key was already used for a different request"));
+                return Err(ApiError::new(
+                    409,
+                    "idempotency key was already used for a different request",
+                ));
             }
-            let collision = sqlx::query("SELECT 1 FROM idempotency_keys WHERE org_id = $1 AND key = $2")
-                .bind(org)
-                .bind(key)
-                .fetch_optional(tx.conn())
-                .await
-                .map_err(|error| internal_db_error("read idempotency collision", error))?;
+            let collision =
+                sqlx::query("SELECT 1 FROM idempotency_keys WHERE org_id = $1 AND key = $2")
+                    .bind(org)
+                    .bind(key)
+                    .fetch_optional(tx.conn())
+                    .await
+                    .map_err(|error| internal_db_error("read idempotency collision", error))?;
             if collision.is_some() {
                 return Err(ApiError::new(
                     409,
@@ -664,7 +850,10 @@ pub async fn create_task(
         .map_err(|error| internal_db_error("check assignee membership", error))?;
         let members: HashSet<Uuid> = members.into_iter().collect();
         if named.iter().any(|id| !members.contains(id)) {
-            return Err(ApiError::new(400, "every assignee must be an active member of your organisation"));
+            return Err(ApiError::new(
+                400,
+                "every assignee must be an active member of your organisation",
+            ));
         }
     }
 
@@ -687,6 +876,40 @@ pub async fn create_task(
         .encrypt(&mut tx, &org.to_string(), Some(&body.description))
         .await
         .map_err(|error| internal_db_error("encrypt task description", error))?;
+
+    if body.allocation != "NOW" {
+        // A deferred task stores the same assignment target but creates no task_assignees row and emits no
+        // task.assigned until the schedule worker sees `next_run_at`. Named people are stored as given;
+        // channel membership is resolved again at that point.
+        deferred::insert_schedule(
+            &mut tx,
+            &deferred::NewSchedule {
+                schedule_id: task,
+                org,
+                sender,
+                title_enc,
+                description_enc,
+                channel_ids: &recipient_channels,
+                assignee_ids: &named,
+                project_id: project.as_ref().map(|resolved| resolved.project_id),
+                allocation: &body.allocation,
+                spec: &body.deferred,
+                deadline_at: body
+                    .deadline
+                    .as_ref()
+                    .map(|deadline| deadline.canonical.as_str()),
+            },
+        )
+        .await?;
+        tx.commit()
+            .await
+            .map_err(|error| internal_db_error("commit task schedule", error))?;
+        tracing::info!(schedule_id = %task, kind = %body.allocation, "task_schedule_created");
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({"taskId": task.to_string(), "scheduleId": task.to_string()})),
+        ));
+    }
 
     sqlx::query(
         "INSERT INTO tasks (id, org_id, sender_id, title_enc, description_enc, channel_id, deadline_at, project_id) \
@@ -735,7 +958,9 @@ pub async fn create_task(
     let mut event_ids = Vec::with_capacity(assignees.len());
     let mut payloads = Vec::with_capacity(assignees.len());
     for assignee in &assignees {
-        let channel = origin.get(assignee).map(|(id, name)| (id.to_string(), name.clone()));
+        let channel = origin
+            .get(assignee)
+            .map(|(id, name)| (id.to_string(), name.clone()));
         let payload = task_assigned(TaskAssigned {
             event_id: Uuid::now_v7(),
             org_id: org,
@@ -748,10 +973,15 @@ pub async fn create_task(
             title: &final_title,
             description: &body.description,
             members: &[],
-            channel: channel.as_ref().map(|(id, name)| (id.as_str(), Some(name.as_str()))),
+            channel: channel
+                .as_ref()
+                .map(|(id, name)| (id.as_str(), Some(name.as_str()))),
         });
         event_ids.push(Uuid::now_v7());
-        payloads.push(serde_json::to_string(&payload).map_err(|error| internal_db_error("encode event", error))?);
+        payloads.push(
+            serde_json::to_string(&payload)
+                .map_err(|error| internal_db_error("encode event", error))?,
+        );
     }
     sqlx::query(
         "INSERT INTO outbox (id, topic, kafka_key, payload) \
@@ -774,7 +1004,10 @@ pub async fn create_task(
         .await
         .map_err(|error| internal_db_error("commit task create", error))?;
     tracing::info!(task_id = %task, assignees = assignees.len(), channel_ids = ?recipient_channels, "task_created");
-    Ok((StatusCode::CREATED, Json(json!({"taskId": task.to_string(), "scheduleId": null}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"taskId": task.to_string(), "scheduleId": null})),
+    ))
 }
 
 /// `_resolve_derived_title_and_project`: the task's title and project for Smart Task Allocation.
@@ -813,7 +1046,10 @@ async fn derive_for_request(
 
     let mut channel_names = vec![String::new(); channels.len()];
     if channels.len() == 1 && named.is_empty() && existing.is_none() {
-        let (_, name) = state.messaging.resolve_channel_members(channels[0], org, sender).await?;
+        let (_, name) = state
+            .messaging
+            .resolve_channel_members(channels[0], org, sender)
+            .await?;
         if name.is_empty() {
             return Err(ApiError::new(404, "channel not found"));
         }
@@ -849,7 +1085,11 @@ async fn derive_for_request(
     if let (Some(id), Some((_, channel, _))) = (derived.existing_project_id, &existing) {
         return Ok((
             derived.title.clone(),
-            Some(ProjectResolution { project_id: id, name: derived.title, channel_id: *channel }),
+            Some(ProjectResolution {
+                project_id: id,
+                name: derived.title,
+                channel_id: *channel,
+            }),
         ));
     }
     if let Some(name) = derived.new_project_name {
@@ -866,6 +1106,7 @@ async fn derive_for_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projects::normalize_project_name;
 
     fn fields(error: &ApiError) -> Vec<Value> {
         match &error.body("")["error"]["details"]["fields"] {
@@ -887,14 +1128,27 @@ mod tests {
 
     #[test]
     fn legacy_and_derived_modes_are_mutually_exclusive() {
-        assert!(request(json!({"taskTitle": " Do it ", "title": "Proj", "assigneeIds": [A]})).is_ok());
+        assert!(
+            request(json!({"taskTitle": " Do it ", "title": "Proj", "assigneeIds": [A]})).is_ok()
+        );
         let missing_title = request(json!({"taskTitle": "x"})).unwrap_err();
-        assert!(fields(&missing_title)[0]["msg"].as_str().unwrap().contains("title is required alongside taskTitle"));
+        assert!(
+            fields(&missing_title)[0]["msg"]
+                .as_str()
+                .unwrap()
+                .contains("title is required alongside taskTitle")
+        );
         assert_eq!(fields(&missing_title)[0]["loc"], json!(["body"]));
         assert!(request(json!({"taskTitle": "x", "title": "p", "projectId": A})).is_err());
         assert!(request(json!({"title": "p"})).is_err());
         assert!(request(json!({"projectId": A, "newProjectName": "n"})).is_err());
-        assert_eq!(request(json!({"taskTitle": "  trimmed  ", "title": "p"})).unwrap().task_title.as_deref(), Some("trimmed"));
+        assert_eq!(
+            request(json!({"taskTitle": "  trimmed  ", "title": "p"}))
+                .unwrap()
+                .task_title
+                .as_deref(),
+            Some("trimmed")
+        );
     }
 
     #[test]
@@ -907,8 +1161,13 @@ mod tests {
         let locs: Vec<Value> = found.iter().map(|f| f["loc"].clone()).collect();
         assert_eq!(
             locs,
-            [json!(["body", "taskTitle"]), json!(["body", "description"]), json!(["body", "assigneeIds"]),
-             json!(["body", "channelId"]), json!(["body", "allocation"])]
+            [
+                json!(["body", "taskTitle"]),
+                json!(["body", "description"]),
+                json!(["body", "assigneeIds"]),
+                json!(["body", "channelId"]),
+                json!(["body", "allocation"])
+            ]
         );
         assert_eq!(found[4]["type"], "literal_error");
     }
@@ -916,32 +1175,99 @@ mod tests {
     #[test]
     fn list_bounds_follow_the_schema() {
         let many: Vec<String> = (0..501).map(|_| A.to_owned()).collect();
-        assert_eq!(fields(&request(json!({"assigneeIds": many})).unwrap_err())[0]["type"], "too_long");
+        assert_eq!(
+            fields(&request(json!({"assigneeIds": many})).unwrap_err())[0]["type"],
+            "too_long"
+        );
         let channels: Vec<String> = (0..21).map(|_| A.to_owned()).collect();
-        assert_eq!(fields(&request(json!({"channelIds": channels})).unwrap_err())[0]["type"], "too_long");
+        assert_eq!(
+            fields(&request(json!({"channelIds": channels})).unwrap_err())[0]["type"],
+            "too_long"
+        );
     }
 
     #[test]
-    fn immediate_allocation_rejects_schedule_fields_and_deferred_is_not_validated_here() {
+    fn immediate_allocation_rejects_schedule_fields_and_deferred_modes_are_validated() {
         let error = request(json!({"scheduledFor": "2099-01-01T00:00:00Z"})).unwrap_err();
-        assert!(fields(&error)[0]["msg"].as_str().unwrap().contains("require deferred allocation"));
-        assert_eq!(request(json!({"allocation": "RECURRING"})).unwrap().allocation, "RECURRING");
+        assert!(
+            fields(&error)[0]["msg"]
+                .as_str()
+                .unwrap()
+                .contains("require deferred allocation")
+        );
+        let error = request(json!({"allocation": "RECURRING"})).unwrap_err();
+        assert!(
+            fields(&error)[0]["msg"]
+                .as_str()
+                .unwrap()
+                .contains("recurrence is required")
+        );
+        let scheduled =
+            request(json!({"allocation": "SCHEDULED", "scheduledFor": "2099-01-01T00:00:00Z"}))
+                .unwrap();
+        assert_eq!(
+            scheduled.deferred.scheduled_for.as_ref().unwrap().canonical,
+            "2099-01-01T00:00:00Z"
+        );
+        // A recurrence without a deadline rule needs no zone at all.
+        let recurring = request(json!({
+            "allocation": "RECURRING",
+            "recurrence": {"startAt": "2099-01-01T00:00:00Z", "frequency": "DAILY"}
+        }))
+        .unwrap();
+        assert!(recurring.deferred.recurrence.is_some());
+        // With a deadline rule and no resolver (D-T1): 501, not a silent accept.
+        let blocked = request(json!({
+            "allocation": "RECURRING",
+            "recurrence": {"startAt": "2099-01-01T00:00:00Z", "frequency": "DAILY",
+                           "deadline": {"kind": "RELATIVE", "amount": 1, "unit": "DAYS", "timeZone": "UTC"}}
+        }))
+        .unwrap_err();
+        assert_eq!(blocked.status(), 501);
     }
 
     #[test]
     fn deadlines_need_an_explicit_zone_and_serialize_like_pydantic() {
         let parse = |text: &str| parse_deadline(&json!(text));
-        assert_eq!(parse("2099-01-02T03:04:05Z").unwrap().canonical, "2099-01-02T03:04:05Z");
-        assert_eq!(parse("2099-01-02 03:04+05:30").unwrap().canonical, "2099-01-02T03:04:00+05:30");
-        assert_eq!(parse("2099-01-02T03:04:05+0000").unwrap().canonical, "2099-01-02T03:04:05Z");
-        assert_eq!(parse("2099-01-02T03:04:05.5-08").unwrap().canonical, "2099-01-02T03:04:05.500000-08:00");
+        assert_eq!(
+            parse("2099-01-02T03:04:05Z").unwrap().canonical,
+            "2099-01-02T03:04:05Z"
+        );
+        assert_eq!(
+            parse("2099-01-02 03:04+05:30").unwrap().canonical,
+            "2099-01-02T03:04:00+05:30"
+        );
+        assert_eq!(
+            parse("2099-01-02T03:04:05+0000").unwrap().canonical,
+            "2099-01-02T03:04:05Z"
+        );
+        assert_eq!(
+            parse("2099-01-02T03:04:05.5-08").unwrap().canonical,
+            "2099-01-02T03:04:05.500000-08:00"
+        );
         for naive in ["2099-01-02T03:04:05", "2099-01-02"] {
-            assert_eq!(field_json(parse(naive).unwrap_err())["type"], "value_error", "{naive}");
+            assert_eq!(
+                field_json(parse(naive).unwrap_err())["type"],
+                "value_error",
+                "{naive}"
+            );
         }
-        for bad in ["tomorrow", "2099-13-02T03:04:05Z", "2099-01-02T25:04:05Z", "2099-01-02T03:04:05+25:00"] {
-            assert_eq!(field_json(parse(bad).unwrap_err())["type"], "datetime_parsing", "{bad}");
+        for bad in [
+            "tomorrow",
+            "2099-13-02T03:04:05Z",
+            "2099-01-02T25:04:05Z",
+            "2099-01-02T03:04:05+25:00",
+        ] {
+            assert_eq!(
+                field_json(parse(bad).unwrap_err())["type"],
+                "datetime_parsing",
+                "{bad}"
+            );
         }
-        assert_eq!(field_json(parse_deadline(&json!(1_700_000_000)).unwrap_err())["type"], "datetime_type");
+        assert_eq!(
+            field_json(parse_deadline(&json!(1_700_000_000)).unwrap_err())["type"],
+            "datetime_type"
+        );
     }
 
     #[test]
@@ -949,7 +1275,11 @@ mod tests {
         let one = request(json!({"taskTitle": "t", "title": "p", "assigneeIds": [A]})).unwrap();
         let same = request(json!({"title": "p", "assigneeIds": [A], "taskTitle": " t "})).unwrap();
         let other = request(json!({"taskTitle": "t", "title": "p", "assigneeIds": [B]})).unwrap();
-        assert_eq!(one.fingerprint(), same.fingerprint(), "key order and trimming do not matter");
+        assert_eq!(
+            one.fingerprint(),
+            same.fingerprint(),
+            "key order and trimming do not matter"
+        );
         assert_ne!(one.fingerprint(), other.fingerprint());
         assert_eq!(one.fingerprint().len(), 64);
     }
@@ -957,10 +1287,15 @@ mod tests {
     #[test]
     fn recipients_are_deduplicated_canonically_with_channel_id_first() {
         let upper = A.to_uppercase();
-        let req = request(json!({"assigneeIds": [A, upper, B], "channelId": B, "channelIds": [A, B]})).unwrap();
+        let req =
+            request(json!({"assigneeIds": [A, upper, B], "channelId": B, "channelIds": [A, B]}))
+                .unwrap();
         assert_eq!(req.named_ids().len(), 2);
         let channels = req.target_channel_ids();
-        assert_eq!(channels, vec![Uuid::parse_str(B).unwrap(), Uuid::parse_str(A).unwrap()]);
+        assert_eq!(
+            channels,
+            vec![Uuid::parse_str(B).unwrap(), Uuid::parse_str(A).unwrap()]
+        );
     }
 
     fn selection(channels: &[&str], people: &[&str]) -> AllocationSelection {
@@ -974,24 +1309,51 @@ mod tests {
     #[test]
     fn title_rules_a_to_h() {
         let one_channel = derive_title_and_project(&selection(&["#eng"], &[])).unwrap();
-        assert_eq!((one_channel.title.as_str(), one_channel.new_project_name), ("#eng", None));
-        assert_eq!(derive_title_and_project(&selection(&[], &["Ada"])).unwrap().title, "Ada");
-        for mixed in [selection(&["a", "b"], &[]), selection(&[], &["x", "y"]), selection(&["a"], &["x"])] {
-            assert_eq!(derive_title_and_project(&mixed).unwrap_err(), "a project name is required for this selection");
+        assert_eq!(
+            (one_channel.title.as_str(), one_channel.new_project_name),
+            ("#eng", None)
+        );
+        assert_eq!(
+            derive_title_and_project(&selection(&[], &["Ada"]))
+                .unwrap()
+                .title,
+            "Ada"
+        );
+        for mixed in [
+            selection(&["a", "b"], &[]),
+            selection(&[], &["x", "y"]),
+            selection(&["a"], &["x"]),
+        ] {
+            assert_eq!(
+                derive_title_and_project(&mixed).unwrap_err(),
+                "a project name is required for this selection"
+            );
         }
         let mut named = selection(&["a"], &["x"]);
         named.new_project_name = Some("  Launch ".to_owned());
         let derived = derive_title_and_project(&named).unwrap();
-        assert_eq!((derived.title.as_str(), derived.new_project_name.as_deref()), ("Launch", Some("Launch")));
-        assert_eq!(derive_title_and_project(&selection(&[], &[])).unwrap_err(), "select at least one project, channel, or person");
+        assert_eq!(
+            (derived.title.as_str(), derived.new_project_name.as_deref()),
+            ("Launch", Some("Launch"))
+        );
+        assert_eq!(
+            derive_title_and_project(&selection(&[], &[])).unwrap_err(),
+            "select at least one project, channel, or person"
+        );
 
         let id = Uuid::now_v7();
         let mut explicit = selection(&["a", "b"], &["x", "y"]);
         explicit.existing_project_id = Some(id);
-        assert_eq!(derive_title_and_project(&explicit).unwrap_err(), "selected project has no name");
+        assert_eq!(
+            derive_title_and_project(&explicit).unwrap_err(),
+            "selected project has no name"
+        );
         explicit.existing_project_name = Some("Existing".to_owned());
         let derived = derive_title_and_project(&explicit).unwrap();
-        assert_eq!((derived.title.as_str(), derived.existing_project_id), ("Existing", Some(id)));
+        assert_eq!(
+            (derived.title.as_str(), derived.existing_project_id),
+            ("Existing", Some(id))
+        );
     }
 
     #[test]

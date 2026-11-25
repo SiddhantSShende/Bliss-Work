@@ -51,7 +51,10 @@ pub enum Action {
     Unparseable,
     /// `session.revoked` lacking an id: logged, ignored.
     Incomplete,
-    Close { user_id: String, session_id: String },
+    Close {
+        user_id: String,
+        session_id: String,
+    },
 }
 
 pub fn classify(raw: &[u8]) -> Action {
@@ -64,7 +67,10 @@ pub fn classify(raw: &[u8]) -> Action {
     if event.user_id.is_empty() || event.session_id.is_empty() {
         return Action::Incomplete;
     }
-    Action::Close { user_id: event.user_id, session_id: event.session_id }
+    Action::Close {
+        user_id: event.user_id,
+        session_id: event.session_id,
+    }
 }
 
 /// The per-node consumer group id.
@@ -76,8 +82,13 @@ async fn handle<C: SessionCloser>(closer: &C, raw: &[u8]) {
     match classify(raw) {
         Action::Ignore => {}
         Action::Unparseable => tracing::warn!("skip unparseable auth event"),
-        Action::Incomplete => tracing::warn!("session.revoked event missing userId/sessionId; ignoring"),
-        Action::Close { user_id, session_id } => {
+        Action::Incomplete => {
+            tracing::warn!("session.revoked event missing userId/sessionId; ignoring")
+        }
+        Action::Close {
+            user_id,
+            session_id,
+        } => {
             let closed = closer.close_session(&user_id, &session_id).await;
             metrics::counter!(EVENTS_TOTAL).increment(1);
             if closed > 0 {
@@ -102,7 +113,13 @@ pub fn spawn<C: SessionCloser>(
         let group = group_id(&node_id);
         tracing::info!(topic = TOPIC, group = %group, "session-revocation consumer started");
         while !*shutdown.borrow() {
-            let consumer = match Consumer::with_offset_reset(&brokers, &group, &[TOPIC], security.clone(), "latest") {
+            let consumer = match Consumer::with_offset_reset(
+                &brokers,
+                &group,
+                &[TOPIC],
+                security.clone(),
+                "latest",
+            ) {
                 Ok(consumer) => consumer,
                 Err(error) => {
                     tracing::error!(error = %error, "kafka read failed");
@@ -129,7 +146,9 @@ pub fn spawn<C: SessionCloser>(
                     if let Some(payload) = message.payload.as_deref() {
                         handle(closer.as_ref(), payload).await;
                     }
-                    if let Err(error) = consumer.commit_offset(&message.topic, message.partition, message.offset) {
+                    if let Err(error) =
+                        consumer.commit_offset(&message.topic, message.partition, message.offset)
+                    {
                         tracing::warn!(partition = message.partition, offset = message.offset, error = %error, "kafka commit failed; event will be re-read");
                     }
                 }
@@ -157,11 +176,23 @@ mod tests {
     fn only_complete_session_revocations_close_sockets() {
         assert_eq!(
             classify(br#"{"type":"session.revoked","userId":"u","sessionId":"s"}"#),
-            Action::Close { user_id: "u".into(), session_id: "s".into() }
+            Action::Close {
+                user_id: "u".into(),
+                session_id: "s".into()
+            }
         );
-        assert_eq!(classify(br#"{"type":"session.revoked","userId":"u"}"#), Action::Incomplete);
-        assert_eq!(classify(br#"{"type":"session.revoked","sessionId":"s"}"#), Action::Incomplete);
-        assert_eq!(classify(br#"{"type":"user.created","userId":"u","sessionId":"s"}"#), Action::Ignore);
+        assert_eq!(
+            classify(br#"{"type":"session.revoked","userId":"u"}"#),
+            Action::Incomplete
+        );
+        assert_eq!(
+            classify(br#"{"type":"session.revoked","sessionId":"s"}"#),
+            Action::Incomplete
+        );
+        assert_eq!(
+            classify(br#"{"type":"user.created","userId":"u","sessionId":"s"}"#),
+            Action::Ignore
+        );
         assert_eq!(classify(b"not json"), Action::Unparseable);
         assert_eq!(classify(b"[1]"), Action::Unparseable);
     }

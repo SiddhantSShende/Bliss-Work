@@ -1,0 +1,14 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/auth-svc
+!services/auth-svc/migrations
+!services/auth-svc/migrations/**
+rust-services/target
+**/tests
+**/tests/data
+**/*.env
+**/.env*
+**/*.pem
+**/*.key

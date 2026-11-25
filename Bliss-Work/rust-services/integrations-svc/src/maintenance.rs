@@ -1,6 +1,8 @@
 //! Retention for the event-plumbing tables (`app/jobs/prune_event_tables.py`).
 //!
-//!     integrations-svc prune-event-tables [--dry-run]
+//! ```text
+//! integrations-svc prune-event-tables [--dry-run]
+//! ```
 //!
 //! Each table is kept for as long as something can still USE it, and not longer:
 //!

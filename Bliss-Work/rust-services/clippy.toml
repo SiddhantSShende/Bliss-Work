@@ -7,3 +7,8 @@ too-many-arguments-threshold = 8
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+
+# Added 2026-11-25 (first compile gate): handler error types (ApiError etc.) are 128-216 bytes, which tripped
+# `result_large_err` ~500 times. They are returned from axum handlers (boxed into a Response on the error path anyway),
+# so the default 128-byte threshold is noise here. Revisit if a hot, non-handler Result path appears.
+large-error-threshold = 256

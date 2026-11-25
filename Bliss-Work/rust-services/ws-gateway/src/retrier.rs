@@ -68,14 +68,23 @@ enum Take<T> {
 }
 
 impl<T: Send + 'static, H: RetryHandler<T>> Retrier<T, H> {
-    pub fn new(handler: Arc<H>, workers: usize, base: Duration, max: Duration, attempt_timeout: Duration) -> Arc<Self> {
+    pub fn new(
+        handler: Arc<H>,
+        workers: usize,
+        base: Duration,
+        max: Duration,
+        attempt_timeout: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
             handler,
             workers: workers.max(1),
             base,
             max,
             attempt_timeout,
-            state: Mutex::new(State { slots: Vec::new(), next_id: 0 }),
+            state: Mutex::new(State {
+                slots: Vec::new(),
+                next_id: 0,
+            }),
             wake: Notify::new(),
         })
     }
@@ -89,7 +98,12 @@ impl<T: Send + 'static, H: RetryHandler<T>> Retrier<T, H> {
                 id,
                 enqueued: now,
                 next: now,
-                job: Some(Job { entry, data, enqueued: now, attempts: 0 }),
+                job: Some(Job {
+                    entry,
+                    data,
+                    enqueued: now,
+                    attempts: 0,
+                }),
             });
         }
         self.wake.notify_one();
@@ -97,13 +111,20 @@ impl<T: Send + 'static, H: RetryHandler<T>> Retrier<T, H> {
 
     /// `(jobs, age of the oldest)`; `(0, 0)` when empty.
     pub fn stats(&self) -> (usize, Duration) {
-        let Ok(state) = self.state.lock() else { return (0, Duration::ZERO) };
+        let Ok(state) = self.state.lock() else {
+            return (0, Duration::ZERO);
+        };
         let oldest = state.slots.iter().map(|slot| slot.enqueued).min();
-        (state.slots.len(), oldest.map_or(Duration::ZERO, |at| at.elapsed()))
+        (
+            state.slots.len(),
+            oldest.map_or(Duration::ZERO, |at| at.elapsed()),
+        )
     }
 
     fn take(&self) -> Take<T> {
-        let Ok(mut state) = self.state.lock() else { return Take::Idle };
+        let Ok(mut state) = self.state.lock() else {
+            return Take::Idle;
+        };
         let now = Instant::now();
         let mut best: Option<usize> = None;
         let mut soonest: Option<Instant> = None;
@@ -176,9 +197,10 @@ impl<T: Send + 'static, H: RetryHandler<T>> Retrier<T, H> {
             match self.take() {
                 Take::Job(id, mut job) => {
                     job.attempts += 1;
-                    let done = tokio::time::timeout(self.attempt_timeout, self.handler.attempt(&mut job))
-                        .await
-                        .unwrap_or(false);
+                    let done =
+                        tokio::time::timeout(self.attempt_timeout, self.handler.attempt(&mut job))
+                            .await
+                            .unwrap_or(false);
                     if *shutdown.borrow() && !done {
                         // Shutting down mid-attempt: leave the job owed (its offset stays uncommitted).
                         self.put_back(id, job, Duration::ZERO);
@@ -236,13 +258,27 @@ mod tests {
     }
 
     fn entry(offset: i64) -> Entry {
-        Entry { topic: "t".into(), partition: 0, offset }
+        Entry {
+            topic: "t".into(),
+            partition: 0,
+            offset,
+        }
     }
 
     #[tokio::test]
     async fn a_failing_job_is_retried_until_it_succeeds_and_then_reported_done() {
-        let handler = Arc::new(Flaky { fail_first: 2, attempts: AtomicU32::new(0), finished: Mutex::new(Vec::new()) });
-        let retrier = Retrier::new(Arc::clone(&handler), 2, Duration::from_millis(1), Duration::from_millis(5), Duration::from_secs(1));
+        let handler = Arc::new(Flaky {
+            fail_first: 2,
+            attempts: AtomicU32::new(0),
+            finished: Mutex::new(Vec::new()),
+        });
+        let retrier = Retrier::new(
+            Arc::clone(&handler),
+            2,
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            Duration::from_secs(1),
+        );
         let (stop, shutdown) = watch::channel(false);
         let running = tokio::spawn(Arc::clone(&retrier).run(shutdown));
         retrier.add(entry(7), 0);
@@ -262,8 +298,18 @@ mod tests {
 
     #[test]
     fn stats_of_an_empty_retrier_are_zero() {
-        let handler = Arc::new(Flaky { fail_first: 0, attempts: AtomicU32::new(0), finished: Mutex::new(Vec::new()) });
-        let retrier = Retrier::new(handler, 1, Duration::from_millis(1), Duration::from_millis(2), Duration::from_secs(1));
+        let handler = Arc::new(Flaky {
+            fail_first: 0,
+            attempts: AtomicU32::new(0),
+            finished: Mutex::new(Vec::new()),
+        });
+        let retrier = Retrier::new(
+            handler,
+            1,
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            Duration::from_secs(1),
+        );
         assert_eq!(retrier.stats(), (0, Duration::ZERO));
     }
 }

@@ -28,6 +28,11 @@ members = [
     "integrations-svc",
     "ws-gateway",
     "telemetry-svc",
+    "auth-svc",
+    "billing-svc",
+    "email-worker",
+    "notification-svc",
+    "messaging-svc",
     # Services. Each is an independent binary with its own Dockerfile; none depends
     # on another service. Phase order: doc-converter, sticky-relay, email-worker,
     # sticky-svc, ... (see docs/migration/rust/MIGRATION_STATUS.md).

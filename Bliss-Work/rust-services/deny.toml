@@ -10,7 +10,7 @@ version = 2
 yanked = "deny"
 # Every ignore needs an advisory id AND a reason.
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is UNMAINTAINED (informational; no vulnerability is reported). It is in the build graph only through rskafka (the Kafka client of bliss-kafka), which uses it for record timestamps; no untrusted input reaches it. tools/dev/audit.sh fails if anything other than rskafka starts depending on chrono, so this cannot mask new exposure. Revisit when rskafka drops chrono or the Kafka client is replaced (tracked in docs/migration/rust/MIGRATION_STATUS.md)." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is UNMAINTAINED (informational; no vulnerability is reported). Since the Kafka client became rdkafka (D-10) rskafka is gone from the workspace; chrono is now a DIRECT dependency of exactly telemetry-svc and integrations-svc (owner decision D-C1: date handling). Both use it for timestamp parsing and formatting of trusted and validated values, not for network parsing; the advisory is informational (unmaintained), no vulnerability. tools/dev/audit.sh fails if any other crate starts depending on chrono, so this cannot mask new exposure. Revisit with D-C1 (replace chrono or keep)." },
 ]
 
 [licenses]
@@ -34,6 +34,9 @@ allow = [
     "Zlib",
     "MPL-2.0",
     "CC0-1.0",
+    # BSD Zero Clause: permissive, OSI-approved, no attribution or copyleft obligations. Added 2026-11-25 for
+    # quoted_printable 0.5.2, a dependency of lettre 0.11 (email-worker SMTP, Q-LETTRE).
+    "0BSD",
 ]
 
 [bans]

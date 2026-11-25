@@ -70,7 +70,8 @@ impl Dec {
         if int_part.is_empty() && frac_part.is_empty() {
             return None;
         }
-        if !int_part.bytes().all(|b| b.is_ascii_digit()) || !frac_part.bytes().all(|b| b.is_ascii_digit())
+        if !int_part.bytes().all(|b| b.is_ascii_digit())
+            || !frac_part.bytes().all(|b| b.is_ascii_digit())
         {
             return None;
         }
@@ -105,6 +106,10 @@ impl Dec {
     }
 
     /// `a * b` (exact).
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "domain method with the legacy name; the std trait does not fit (fallible/unit semantics)"
+    )]
     pub fn mul(self, other: Self) -> Option<Self> {
         Some(Self {
             coef: self.coef.checked_mul(other.coef)?,
@@ -137,6 +142,10 @@ impl Dec {
     }
 
     /// `a + b` (exact; the result exponent is the smaller of the two, as in Python).
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "domain method with the legacy name; the std trait does not fit (fallible/unit semantics)"
+    )]
     pub fn add(self, other: Self) -> Option<Self> {
         let (a, b, exp) = self.aligned(other)?;
         Some(Self {
@@ -289,10 +298,22 @@ mod tests {
 
     #[test]
     fn quantize_rounds_ties_away_from_zero() {
-        assert_eq!(d("0.125").quantize_half_up(-2).unwrap().to_python_string(), "0.13");
-        assert_eq!(d("0.124").quantize_half_up(-2).unwrap().to_python_string(), "0.12");
-        assert_eq!(d("-0.125").quantize_half_up(-2).unwrap().to_python_string(), "-0.13");
-        assert_eq!(d("5").quantize_half_up(-2).unwrap().to_python_string(), "5.00");
+        assert_eq!(
+            d("0.125").quantize_half_up(-2).unwrap().to_python_string(),
+            "0.13"
+        );
+        assert_eq!(
+            d("0.124").quantize_half_up(-2).unwrap().to_python_string(),
+            "0.12"
+        );
+        assert_eq!(
+            d("-0.125").quantize_half_up(-2).unwrap().to_python_string(),
+            "-0.13"
+        );
+        assert_eq!(
+            d("5").quantize_half_up(-2).unwrap().to_python_string(),
+            "5.00"
+        );
         assert_eq!(d("2.5").to_integral_half_up(), Some(3));
         assert_eq!(d("3.5").to_integral_half_up(), Some(4));
         assert_eq!(d("-2.5").to_integral_half_up(), Some(-3));
@@ -302,17 +323,36 @@ mod tests {
     fn pricing_arithmetic_matches_the_python_quote() {
         // credits=10, rate 89.1234, uplift 2 %, GST 18 %.
         let base_usd = Dec::from_i64(10).mul(d("1")).unwrap();
-        let pre = base_usd.mul(d("89.1234")).unwrap().quantize_half_up(-2).unwrap();
+        let pre = base_usd
+            .mul(d("89.1234"))
+            .unwrap()
+            .quantize_half_up(-2)
+            .unwrap();
         assert_eq!(pre.to_python_string(), "891.23");
-        let uplift = pre.mul(d("2")).unwrap().div_100().unwrap().quantize_half_up(-2).unwrap();
+        let uplift = pre
+            .mul(d("2"))
+            .unwrap()
+            .div_100()
+            .unwrap()
+            .quantize_half_up(-2)
+            .unwrap();
         assert_eq!(uplift.to_python_string(), "17.82");
         let base = pre.add(uplift).unwrap().quantize_half_up(-2).unwrap();
         assert_eq!(base.to_python_string(), "909.05");
-        let gst = base.mul(d("18")).unwrap().div_100().unwrap().quantize_half_up(-2).unwrap();
+        let gst = base
+            .mul(d("18"))
+            .unwrap()
+            .div_100()
+            .unwrap()
+            .quantize_half_up(-2)
+            .unwrap();
         assert_eq!(gst.to_python_string(), "163.63");
         let total = base.add(gst).unwrap().quantize_half_up(-2).unwrap();
         assert_eq!(total.to_python_string(), "1072.68");
-        assert_eq!(total.times_100().unwrap().to_integral_half_up(), Some(107_268));
+        assert_eq!(
+            total.times_100().unwrap().to_integral_half_up(),
+            Some(107_268)
+        );
     }
 
     #[test]
@@ -327,8 +367,14 @@ mod tests {
 
     #[test]
     fn float_repr_conversion() {
-        assert_eq!(Dec::from_float_repr(89.1).unwrap().to_python_string(), "89.1");
-        assert_eq!(Dec::from_float_repr(1e16).unwrap().to_python_string(), "1E+16");
+        assert_eq!(
+            Dec::from_float_repr(89.1).unwrap().to_python_string(),
+            "89.1"
+        );
+        assert_eq!(
+            Dec::from_float_repr(1e16).unwrap().to_python_string(),
+            "1E+16"
+        );
         assert!(Dec::from_float_repr(f64::NAN).is_none());
     }
 }

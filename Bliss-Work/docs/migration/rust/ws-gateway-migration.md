@@ -320,3 +320,22 @@ client's socket open when the replay read fails (here it is closed); a `message.
 length; the offline-grace and batching windows use a spawned timer per org (Go: `time.AfterFunc`) with the same
 semantics but no shutdown test. Every item above also lacks compilation, tests and a Go/Rust differential, so
 ws-gateway stays **source implemented only**, not complete, and keeps its production refusal.
+
+## Gateway parity gap closure, 2026-11-23 implementation phase (working copy; source only, never compiled)
+
+Closed in `rust-services/ws-gateway` (gateway side), each from a read of the Go source:
+
+| Gap | Go reference | Rust change |
+|---|---|---|
+| A legacy client whose replay READ fails was disconnected | `server/replay.go` `failReplay(closeLegacy=false)` for the Redis read (a failed HYDRATE still closes) | `replay_inner`: returns `Ok` (socket stays open, no `replay.done`), outcome counted `unavailable`; modern clients still get `replay.failed` with `retryAfterMs` |
+| Advertise address not normalised | `config.go normalizeAddr` | `peer::normalize_addr` (adds `http://` unless the lower-case scheme is present, trims ALL trailing slashes; empty stays empty), applied to `WS_ADVERTISE_ADDR`/`WS_NODE_ADDRESS`, with tests |
+| No `X-Request-Id`, security-header or CORS middleware | `server/requestid.go`, `origin.go cors`, `server.go Handler` chain | `request_id_layer` (honour up to 128 bytes else mint a UUID, echo), `security_headers_layer` (six headers incl. `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, set only if absent), `cors_layer` (allowed origin echoed with credentials, any `OPTIONS` answered 204); metrics layer kept INNERMOST as in Go (no auth middleware exists to hide 401s; a preflight is not counted) |
+| `/healthz` and `/readyz` bodies | `server/health.go` | `/healthz` returns `IMAGE_TAG` (default `dev`) as `version`; `/readyz` pings Redis with a 3 s timeout, 200 `ready` or 503 `not ready` as plain text, and no longer depends on the internal token |
+| `REDIS_CA_CERT` / `REDIS_TLS_SKIP_VERIFY` ignored | `store/store.go New` | `bliss_redis::TlsOptions` + `Redis::open_with_tls` (PEM roots added; insecure for testing only); manifest gains the `tls-rustls-insecure` feature. API written against `redis` 1.x without a compiler: **unverified** |
+
+Open gaps that remain on the gateway side (not closable by source reading alone):
+
+* **Redis Cluster**: `bliss-redis` is a single multiplexed connection. A multi-node `REDIS_CLUSTER_URLS` is now **refused at startup** with an explicit message rather than failing on the first command. A cluster client needs the `redis` crate's `cluster-async` feature (new transitive crates, so a dev-host build to update `Cargo.lock`) and the pipelines/Lua scripts to be made slot-aware (the cluster variants of the presence scripts exist).
+* **HTTP server timeouts** (`ReadHeaderTimeout 10 s`, `ReadTimeout`/`WriteTimeout 15 s`, `IdleTimeout 60 s`, hijack buffer sizing): `axum::serve` does not expose them; they need a hyper-util connection builder wrapper.
+* **OpenTelemetry** (`tracing.Init`, `OTEL_EXPORTER_OTLP_ENDPOINT`, Kafka header carriers): no OpenTelemetry crate is in the lock; tracked with the workspace-wide tracing item (D-I8).
+* Recoverer middleware (panic to 500): a panic in an axum handler aborts only that connection's task, but no 500 is written.

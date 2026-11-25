@@ -81,12 +81,19 @@ pub struct BatchState {
 
 impl BatchState {
     pub fn new(window: Duration) -> Self {
-        Self { window, orgs: HashMap::new(), stopped: false }
+        Self {
+            window,
+            orgs: HashMap::new(),
+            stopped: false,
+        }
     }
 
     pub fn add(&mut self, org: &str, user: &str, kind: &'static str) -> AddOutcome {
         if self.window.is_zero() || self.stopped {
-            return AddOutcome { deliver_now: Some((user.to_owned(), kind)), ..AddOutcome::default() };
+            return AddOutcome {
+                deliver_now: Some((user.to_owned(), kind)),
+                ..AddOutcome::default()
+            };
         }
         let queue = self.orgs.entry(org.to_owned()).or_default();
         let coalesced = queue.pending.insert(user.to_owned(), kind).is_some();
@@ -95,14 +102,25 @@ impl BatchState {
         if !queue.delivering && (!queue.scheduled || full) {
             queue.generation += 1;
             queue.scheduled = true;
-            arm = Some((queue.generation, if full { Duration::ZERO } else { self.window }));
+            arm = Some((
+                queue.generation,
+                if full { Duration::ZERO } else { self.window },
+            ));
         }
-        AddOutcome { deliver_now: None, arm, coalesced }
+        AddOutcome {
+            deliver_now: None,
+            arm,
+            coalesced,
+        }
     }
 
     /// A timer fired. `Some(batch)` when it is current and there is something to deliver; the org is then
     /// marked as delivering.
-    pub fn begin_flush(&mut self, org: &str, generation: Option<u64>) -> Option<HashMap<String, &'static str>> {
+    pub fn begin_flush(
+        &mut self,
+        org: &str,
+        generation: Option<u64>,
+    ) -> Option<HashMap<String, &'static str>> {
         let queue = self.orgs.get_mut(org)?;
         if let Some(generation) = generation
             && generation != queue.generation
@@ -167,8 +185,15 @@ struct SnapshotEntry {
 }
 
 /// Whether cached data may still be served: read recently AND not invalidated since it was read.
-pub fn snapshot_fresh(fetched: Option<Instant>, now: Instant, ttl: Duration, read_generation: u64, generation: u64) -> bool {
-    fetched.is_some_and(|at| now.saturating_duration_since(at) < ttl) && read_generation == generation
+pub fn snapshot_fresh(
+    fetched: Option<Instant>,
+    now: Instant,
+    ttl: Duration,
+    read_generation: u64,
+    generation: u64,
+) -> bool {
+    fetched.is_some_and(|at| now.saturating_duration_since(at) < ttl)
+        && read_generation == generation
 }
 
 // ── offline grace ───────────────────────────────────────────────────────────
@@ -208,12 +233,21 @@ impl OfflineGrace {
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key.clone(), PendingOffline { generation, run: action });
+            .insert(
+                key.clone(),
+                PendingOffline {
+                    generation,
+                    run: action,
+                },
+            );
         let this = Arc::clone(self);
         tokio::spawn(async move {
             tokio::time::sleep(this.grace).await;
             let due = {
-                let mut pending = this.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut pending = this
+                    .pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 match pending.get(&key) {
                     Some(entry) if entry.generation == generation => pending.remove(&key),
                     _ => None,
@@ -226,7 +260,10 @@ impl OfflineGrace {
     }
 
     pub fn pending(&self) -> usize {
-        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     /// Run every waiting action NOW (a graceful shutdown must not strand people online) and stop deferring.
@@ -281,7 +318,12 @@ pub fn snapshot_frame(org_id: &str, online: &[String]) -> serde_json::Value {
 }
 
 impl Broadcaster {
-    pub fn new(fanout: Arc<PeerFanout>, store: PresenceStore, batch_window: Duration, snapshot_ttl: Duration) -> Arc<Self> {
+    pub fn new(
+        fanout: Arc<PeerFanout>,
+        store: PresenceStore,
+        batch_window: Duration,
+        snapshot_ttl: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
             fanout,
             store,
@@ -338,7 +380,10 @@ impl Broadcaster {
         let Some(batch) = batch else {
             return;
         };
-        if tokio::time::timeout(DELIVER_TIMEOUT, self.deliver(org_id, batch)).await.is_err() {
+        if tokio::time::timeout(DELIVER_TIMEOUT, self.deliver(org_id, batch))
+            .await
+            .is_err()
+        {
             tracing::warn!(org = %org_id, "presence batch delivery timed out");
         }
         let rearm = self
@@ -391,7 +436,10 @@ impl Broadcaster {
         if self.snapshot_ttl.is_zero() {
             return;
         }
-        let entries = self.snapshots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entries = self
+            .snapshots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = entries.get(org_id) {
             // A read that started before this must not be cached or reused.
             entry.generation.fetch_add(1, Ordering::SeqCst);
@@ -400,13 +448,19 @@ impl Broadcaster {
 
     /// The org's online set for a hello. Concurrent callers share one read (the first holds the entry lock
     /// across the fetch; the rest find fresh data when they get it); a result is reused for the TTL.
-    pub async fn online_snapshot(&self, org_id: &str) -> Result<Arc<Vec<String>>, bliss_redis::RedisError> {
+    pub async fn online_snapshot(
+        &self,
+        org_id: &str,
+    ) -> Result<Arc<Vec<String>>, bliss_redis::RedisError> {
         if self.snapshot_ttl.is_zero() {
             ws_metrics::presence_snapshot_read("uncached");
             return self.store.online_user_ids(org_id).await.map(Arc::new);
         }
         let entry = {
-            let mut entries = self.snapshots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut entries = self
+                .snapshots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if entries.len() >= MAX_SNAPSHOT_ENTRIES && !entries.contains_key(org_id) {
                 entries.clear(); // a hard bound, like the signalling caches
             }
@@ -424,7 +478,13 @@ impl Broadcaster {
         let waited = entry.data.try_lock().is_err();
         let mut data = entry.data.lock().await;
         let generation = entry.generation.load(Ordering::SeqCst);
-        if snapshot_fresh(data.fetched, Instant::now(), self.snapshot_ttl, data.read_generation, generation) {
+        if snapshot_fresh(
+            data.fetched,
+            Instant::now(),
+            self.snapshot_ttl,
+            data.read_generation,
+            generation,
+        ) {
             ws_metrics::presence_snapshot_read(if waited { "shared" } else { "hit" });
             return Ok(Arc::clone(&data.ids));
         }
@@ -462,24 +522,48 @@ impl PresenceService {
 
     /// Record this connection in each membership's org; `presence.online` only on the absent-to-present
     /// transition (the person's FIRST socket/tab), evaluated per org.
-    pub async fn register(self: &Arc<Self>, memberships: &[Membership], node_id: &str, conn_id: &str) {
+    pub async fn register(
+        self: &Arc<Self>,
+        memberships: &[Membership],
+        node_id: &str,
+        conn_id: &str,
+    ) {
         for membership in memberships {
             if let Err(error) = self.store.add(&membership.user_id, node_id, conn_id).await {
                 tracing::warn!(org = %membership.org_id, error = %error, "add presence failed");
             }
-            match self.store.add_org(&membership.org_id, &membership.user_id).await {
-                Ok(true) => self.broadcaster.online(&membership.org_id, &membership.user_id).await,
+            match self
+                .store
+                .add_org(&membership.org_id, &membership.user_id)
+                .await
+            {
+                Ok(true) => {
+                    self.broadcaster
+                        .online(&membership.org_id, &membership.user_id)
+                        .await
+                }
                 Ok(false) => {}
-                Err(error) => tracing::warn!(org = %membership.org_id, error = %error, "add org presence failed"),
+                Err(error) => {
+                    tracing::warn!(org = %membership.org_id, error = %error, "add org presence failed")
+                }
             }
         }
     }
 
     /// Withdraw this connection. The per-connection entry goes at once; whether the PERSON is offline is
     /// decided after the grace period, so a reconnect does not flap the org.
-    pub async fn withdraw(self: &Arc<Self>, memberships: &[Membership], node_id: &str, conn_id: &str) {
+    pub async fn withdraw(
+        self: &Arc<Self>,
+        memberships: &[Membership],
+        node_id: &str,
+        conn_id: &str,
+    ) {
         for membership in memberships {
-            if let Err(error) = self.store.remove(&membership.user_id, node_id, conn_id).await {
+            if let Err(error) = self
+                .store
+                .remove(&membership.user_id, node_id, conn_id)
+                .await
+            {
                 tracing::warn!(org = %membership.org_id, error = %error, "remove presence failed");
             }
             let this = Arc::clone(self);
@@ -540,7 +624,10 @@ mod tests {
         let again = state.add("org", "u1", TYPE_OFFLINE);
         assert!(again.coalesced);
         let batch = state.begin_flush("org", Some(1)).unwrap();
-        assert_eq!(batch["u1"], TYPE_OFFLINE, "only the latest state is announced");
+        assert_eq!(
+            batch["u1"], TYPE_OFFLINE,
+            "only the latest state is announced"
+        );
         assert_eq!(batch.len(), 1);
     }
 
@@ -572,10 +659,17 @@ mod tests {
         for n in 1..MAX_PENDING_PER_ORG {
             last = state.add("org", &format!("u{n}"), TYPE_ONLINE);
         }
-        assert_eq!(last.arm, Some((2, Duration::ZERO)), "the cap re-arms to now");
+        assert_eq!(
+            last.arm,
+            Some((2, Duration::ZERO)),
+            "the cap re-arms to now"
+        );
         // The old, slow timer fires first: it is superseded and delivers nothing.
         assert!(state.begin_flush("org", Some(1)).is_none());
-        assert_eq!(state.begin_flush("org", Some(2)).unwrap().len(), MAX_PENDING_PER_ORG);
+        assert_eq!(
+            state.begin_flush("org", Some(2)).unwrap().len(),
+            MAX_PENDING_PER_ORG
+        );
     }
 
     #[test]
@@ -598,7 +692,10 @@ mod tests {
         assert!(state.begin_flush("missing", None).is_none());
         state.add("org", "u1", TYPE_ONLINE);
         state.begin_flush("org", Some(1)).unwrap();
-        assert!(state.begin_flush("org", None).is_none(), "one delivery per org at a time");
+        assert!(
+            state.begin_flush("org", None).is_none(),
+            "one delivery per org at a time"
+        );
     }
 
     #[test]
@@ -610,7 +707,10 @@ mod tests {
         let mut rest = state.stop();
         rest.sort();
         assert_eq!(rest, ["a"]);
-        assert!(state.begin_flush("a", None).is_some(), "shutdown flush ignores the timer generation");
+        assert!(
+            state.begin_flush("a", None).is_some(),
+            "shutdown flush ignores the timer generation"
+        );
         assert_eq!(state.finish_flush("a"), None, "no re-arm after stop");
     }
 
@@ -618,9 +718,24 @@ mod tests {
     fn the_snapshot_is_served_only_while_recent_and_not_invalidated() {
         let t0 = Instant::now();
         let ttl = Duration::from_millis(300);
-        assert!(snapshot_fresh(Some(t0), t0 + Duration::from_millis(299), ttl, 4, 4));
-        assert!(!snapshot_fresh(Some(t0), t0 + Duration::from_millis(300), ttl, 4, 4));
-        assert!(!snapshot_fresh(Some(t0), t0, ttl, 4, 5), "a local transition invalidated it");
+        assert!(snapshot_fresh(
+            Some(t0),
+            t0 + Duration::from_millis(299),
+            ttl,
+            4,
+            4
+        ));
+        assert!(!snapshot_fresh(
+            Some(t0),
+            t0 + Duration::from_millis(300),
+            ttl,
+            4,
+            4
+        ));
+        assert!(
+            !snapshot_fresh(Some(t0), t0, ttl, 4, 5),
+            "a local transition invalidated it"
+        );
         assert!(!snapshot_fresh(None, t0, ttl, 0, 0), "never fetched");
     }
 
@@ -643,7 +758,11 @@ mod tests {
         assert_eq!(value["orgId"], "org");
         assert_eq!(value["userId"], "u1");
         assert!(value["eventId"].as_str().is_some_and(|id| id.len() == 36));
-        assert!(value["occurredAt"].as_str().is_some_and(|at| at.ends_with('Z')));
+        assert!(
+            value["occurredAt"]
+                .as_str()
+                .is_some_and(|at| at.ends_with('Z'))
+        );
     }
 
     #[tokio::test]
@@ -666,7 +785,11 @@ mod tests {
         graceful.run("a".to_owned(), make(&ran)).await;
         graceful.run("b".to_owned(), make(&ran)).await;
         assert_eq!(graceful.pending(), 2);
-        assert_eq!(ran.load(Ordering::SeqCst), 1, "nothing ran during the grace period");
+        assert_eq!(
+            ran.load(Ordering::SeqCst),
+            1,
+            "nothing ran during the grace period"
+        );
         graceful.stop().await;
         assert_eq!(ran.load(Ordering::SeqCst), 3);
         assert_eq!(graceful.pending(), 0);
@@ -693,7 +816,11 @@ mod tests {
         grace.run("org|u1".to_owned(), bump(&second)).await;
         assert_eq!(grace.pending(), 1);
         grace.stop().await;
-        assert_eq!(first.load(Ordering::SeqCst), 0, "the replaced departure never runs");
+        assert_eq!(
+            first.load(Ordering::SeqCst),
+            0,
+            "the replaced departure never runs"
+        );
         assert_eq!(second.load(Ordering::SeqCst), 1);
     }
 }

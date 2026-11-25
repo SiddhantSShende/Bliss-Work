@@ -8,6 +8,7 @@
 //! * `messaging.events.v1`: `channel.member.joined` retroactively assigns every ACTIVE channel-allocated
 //!   task (at least one SENT/ACKNOWLEDGED assignee, deadline not passed) the new member is not already on,
 //!   with a `task.assigned` event each, so the sticky-note flow fires as if they had joined first.
+//!
 //! Everything else on these topics is intentionally ignored. `auto.offset.reset` is `earliest` (unlike
 //! telemetry-svc's `latest`).
 //!
@@ -40,8 +41,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bliss_db::{Db, Tx};
 use bliss_db::system::SystemPurpose;
+use bliss_db::{Db, Tx};
 use bliss_kafka::consumer::{Consumer, ReceivedMessage};
 use bliss_kafka::security::SecurityConfig;
 use bliss_kafka::stuck::StuckTracker;
@@ -145,11 +146,12 @@ fn timestamp_text(value: &Value) -> String {
 /// Claim an event id in `consumed_events` inside the handler's transaction. `false` means another delivery
 /// already claimed it (a duplicate), so the handler must do nothing.
 async fn claim(tx: &mut Tx, event_id: Uuid) -> Result<bool, HandlerError> {
-    let claimed = sqlx::query("INSERT INTO consumed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING")
-        .bind(event_id)
-        .execute(tx.conn())
-        .await
-        .map_err(db_error)?;
+    let claimed =
+        sqlx::query("INSERT INTO consumed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(event_id)
+            .execute(tx.conn())
+            .await
+            .map_err(db_error)?;
     if claimed.rows_affected() == 0 {
         tracing::info!(event_id = %event_id, "event_duplicate_skipped");
         return Ok(false);
@@ -187,15 +189,29 @@ pub async fn handle(deps: &ConsumerDeps, event: &Value) -> Result<(), HandlerErr
 async fn handle_user_created(deps: &ConsumerDeps, event: &Value) -> Result<(), HandlerError> {
     let username = clean_str(event.get("username"));
     let display_name = clean_str(event.get("displayName"));
-    if !["eventId", "orgId", "userId", "occurredAt"].iter().all(|key| truthy(event.get(key))) {
+    if !["eventId", "orgId", "userId", "occurredAt"]
+        .iter()
+        .all(|key| truthy(event.get(key)))
+    {
         return Ok(());
     }
-    let (event_id, org, user) = (uuid_of(event, "eventId")?, uuid_of(event, "orgId")?, uuid_of(event, "userId")?);
-    let occurred_at = event.get("occurredAt").map(timestamp_text).unwrap_or_default();
+    let (event_id, org, user) = (
+        uuid_of(event, "eventId")?,
+        uuid_of(event, "orgId")?,
+        uuid_of(event, "userId")?,
+    );
+    let occurred_at = event
+        .get("occurredAt")
+        .map(timestamp_text)
+        .unwrap_or_default();
 
     // Cross-org background worker: the projection upsert writes an arbitrary org's row (the org comes from
     // the event, not a request principal), so RLS is bypassed for this trusted transaction.
-    let mut tx = deps.db.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db_error)?;
+    let mut tx = deps
+        .db
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db_error)?;
     if !claim(&mut tx, event_id).await? {
         return Ok(());
     }
@@ -230,13 +246,31 @@ async fn handle_user_created(deps: &ConsumerDeps, event: &Value) -> Result<(), H
 
 /// Suspended / removed / reactivated in auth-svc: flip the mirror, only when the event is newer than what
 /// the projection already reflects.
-async fn handle_membership_changed(deps: &ConsumerDeps, event: &Value, active: bool) -> Result<(), HandlerError> {
-    if !["eventId", "orgId", "userId", "occurredAt"].iter().all(|key| truthy(event.get(key))) {
+async fn handle_membership_changed(
+    deps: &ConsumerDeps,
+    event: &Value,
+    active: bool,
+) -> Result<(), HandlerError> {
+    if !["eventId", "orgId", "userId", "occurredAt"]
+        .iter()
+        .all(|key| truthy(event.get(key)))
+    {
         return Ok(());
     }
-    let (event_id, org, user) = (uuid_of(event, "eventId")?, uuid_of(event, "orgId")?, uuid_of(event, "userId")?);
-    let occurred_at = event.get("occurredAt").map(timestamp_text).unwrap_or_default();
-    let mut tx = deps.db.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db_error)?;
+    let (event_id, org, user) = (
+        uuid_of(event, "eventId")?,
+        uuid_of(event, "orgId")?,
+        uuid_of(event, "userId")?,
+    );
+    let occurred_at = event
+        .get("occurredAt")
+        .map(timestamp_text)
+        .unwrap_or_default();
+    let mut tx = deps
+        .db
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db_error)?;
     if !claim(&mut tx, event_id).await? {
         return Ok(());
     }
@@ -260,8 +294,14 @@ async fn handle_membership_changed(deps: &ConsumerDeps, event: &Value, active: b
 }
 
 /// Retroactive task assignment for a channel's new member.
-async fn handle_channel_member_joined(deps: &ConsumerDeps, event: &Value) -> Result<(), HandlerError> {
-    if !["eventId", "orgId", "channelId", "userId"].iter().all(|key| truthy(event.get(key))) {
+async fn handle_channel_member_joined(
+    deps: &ConsumerDeps,
+    event: &Value,
+) -> Result<(), HandlerError> {
+    if !["eventId", "orgId", "channelId", "userId"]
+        .iter()
+        .all(|key| truthy(event.get(key)))
+    {
         return Ok(());
     }
     let (event_id, org, channel, user) = (
@@ -274,7 +314,11 @@ async fn handle_channel_member_joined(deps: &ConsumerDeps, event: &Value) -> Res
     let channel_name = event.get("channelName").and_then(Value::as_str);
     let org_text = org.to_string();
 
-    let mut tx = deps.db.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(db_error)?;
+    let mut tx = deps
+        .db
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(db_error)?;
     if !claim(&mut tx, event_id).await? {
         return Ok(());
     }
@@ -360,9 +404,9 @@ async fn handle_channel_member_joined(deps: &ConsumerDeps, event: &Value) -> Res
         .execute(tx.conn())
         .await
         .map_err(db_error)?;
-        let occurred_at = database_timestamp(&mut tx)
-            .await
-            .map_err(|error| HandlerError::Database(format!("timestamp: status {}", error.status())))?;
+        let occurred_at = database_timestamp(&mut tx).await.map_err(|error| {
+            HandlerError::Database(format!("timestamp: status {}", error.status()))
+        })?;
         let payload = task_assigned(TaskAssigned {
             event_id: Uuid::now_v7(),
             org_id: org,
@@ -379,7 +423,9 @@ async fn handle_channel_member_joined(deps: &ConsumerDeps, event: &Value) -> Res
         });
         enqueue_task_event(&mut tx, task, payload)
             .await
-            .map_err(|error| HandlerError::Database(format!("enqueue: status {}", error.status())))?;
+            .map_err(|error| {
+                HandlerError::Database(format!("enqueue: status {}", error.status()))
+            })?;
         joined += 1;
     }
     tx.commit().await.map_err(db_error)?;
@@ -400,16 +446,23 @@ pub fn spawn_consumer(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-    // Observation only (stuck-consumer gauges the PythonConsumerStuckOnOneEvent alert reads; `for: 30m`): no
-    // commit, retry or seek-back decision depends on it. ONE tracker spans reconnects; it is zeroed only on
-    // deliberate shutdown.
-    let mut stuck = StuckTracker::new("task-svc", GROUP_ID);
+        // Observation only (stuck-consumer gauges the PythonConsumerStuckOnOneEvent alert reads; `for: 30m`): no
+        // commit, retry or seek-back decision depends on it. ONE tracker spans reconnects; it is zeroed only on
+        // deliberate shutdown.
+        let mut stuck = StuckTracker::new("task-svc", GROUP_ID);
         let mut attempt = 0u32;
+        // Consecutive failed consume loops, so a broker that connects lazily and then errors cannot hot-loop.
+        let mut loop_failures = 0u32;
         // (topic, partition, offset) -> consecutive failure count; only ever holds messages that are
         // CURRENTLY failing, cleared on success and on giving up.
         let mut attempts: HashMap<(String, i32, i64), u32> = HashMap::new();
         while !*shutdown.borrow() {
-            let consumer = match Consumer::new(&brokers, GROUP_ID, &[AUTH_TOPIC, MESSAGING_TOPIC], security.clone()) {
+            let consumer = match Consumer::new(
+                &brokers,
+                GROUP_ID,
+                &[AUTH_TOPIC, MESSAGING_TOPIC],
+                security.clone(),
+            ) {
                 Ok(consumer) => consumer,
                 Err(error) => {
                     attempt = attempt.saturating_add(1);
@@ -423,8 +476,22 @@ pub fn spawn_consumer(
             };
             attempt = 0;
             tracing::info!(topics = ?[AUTH_TOPIC, MESSAGING_TOPIC], "consumer_connected");
-            if let Err(error) = consume_loop(&deps, &consumer, &mut attempts, &mut stuck, &mut shutdown).await {
-                tracing::warn!(error = %error, "consume_loop_error_reconnecting");
+            let started = std::time::Instant::now();
+            if let Err(error) =
+                consume_loop(&deps, &consumer, &mut attempts, &mut stuck, &mut shutdown).await
+            {
+                // A loop that ran for a minute counts as healthy; otherwise back off like a failed connect
+                // (legacy: a broker outage failed `consumer.start()` into the doubling backoff).
+                loop_failures = if started.elapsed() >= Duration::from_secs(60) {
+                    1
+                } else {
+                    loop_failures.saturating_add(1)
+                };
+                let delay = reconnect_delay(loop_failures - 1);
+                tracing::warn!(error = %error, next_delay_s = delay.as_secs(), "consume_loop_error_reconnecting");
+                if wait_for(&mut shutdown, delay).await {
+                    break;
+                }
             }
         }
         stuck.on_shutdown();
@@ -454,7 +521,9 @@ async fn consume_loop(
                 // One offset commit for the whole fetch, after every handler in it has finished.
                 for ((topic, partition), messages) in &partitions {
                     if let Some(last) = messages.last() {
-                        consumer.commit_offset(topic, *partition, last.offset).map_err(|e| e.to_string())?;
+                        consumer
+                            .commit_offset(topic, *partition, last.offset)
+                            .map_err(|e| e.to_string())?;
                     }
                 }
                 stuck.on_commit(partitions.iter().map(|((topic, _), _)| topic.as_str()));
@@ -540,7 +609,10 @@ async fn process_batch(
                 }
                 Err(error) => {
                     let count = attempts.get(&key).copied().unwrap_or(0) + 1;
-                    let event_type = event.get("type").and_then(Value::as_str).unwrap_or_default();
+                    let event_type = event
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
                     if count < MAX_HANDLER_ATTEMPTS {
                         attempts.insert(key, count);
                         tracing::warn!(
@@ -567,7 +639,10 @@ async fn process_batch(
 /// `min(1 s * 2^(attempts - 1), 30 s)`.
 pub fn retry_delay(attempts: u32) -> Duration {
     RETRY_BACKOFF
-        .saturating_mul(1u32.checked_shl(attempts.saturating_sub(1).min(30)).unwrap_or(u32::MAX))
+        .saturating_mul(
+            1u32.checked_shl(attempts.saturating_sub(1).min(30))
+                .unwrap_or(u32::MAX),
+        )
         .min(RETRY_BACKOFF_MAX)
 }
 
@@ -603,17 +678,36 @@ mod tests {
 
     #[test]
     fn strings_are_bounded_and_stripped_of_control_characters() {
-        assert_eq!(clean_str(Some(&json!("Ada\u{0}Lovelace\u{7f}\u{85}"))), "AdaLovelace");
-        assert_eq!(clean_str(Some(&json!("tab\there\nnewline\r"))), "tab\there\nnewline\r");
-        assert_eq!(clean_str(Some(&json!("café ☕"))), "café ☕", "printable Unicode is kept");
-        assert_eq!(clean_str(Some(&json!("x".repeat(400)))).chars().count(), 255);
+        assert_eq!(
+            clean_str(Some(&json!("Ada\u{0}Lovelace\u{7f}\u{85}"))),
+            "AdaLovelace"
+        );
+        assert_eq!(
+            clean_str(Some(&json!("tab\there\nnewline\r"))),
+            "tab\there\nnewline\r"
+        );
+        assert_eq!(
+            clean_str(Some(&json!("café ☕"))),
+            "café ☕",
+            "printable Unicode is kept"
+        );
+        assert_eq!(
+            clean_str(Some(&json!("x".repeat(400)))).chars().count(),
+            255
+        );
         assert_eq!(clean_str(Some(&json!(5))), "");
         assert_eq!(clean_str(None), "");
     }
 
     #[test]
     fn python_truthiness_decides_whether_an_event_is_usable() {
-        for falsy in [None, Some(json!(null)), Some(json!("")), Some(json!(0)), Some(json!(false))] {
+        for falsy in [
+            None,
+            Some(json!(null)),
+            Some(json!("")),
+            Some(json!(0)),
+            Some(json!(false)),
+        ] {
             assert!(!truthy(falsy.as_ref()), "{falsy:?}");
         }
         for ok in [json!("x"), json!(1), json!(true), json!([1])] {
@@ -623,15 +717,27 @@ mod tests {
 
     #[test]
     fn timestamps_are_handed_to_postgres_with_z_as_an_offset() {
-        assert_eq!(timestamp_text(&json!("2026-11-20T12:00:00Z")), "2026-11-20T12:00:00+00:00");
-        assert_eq!(timestamp_text(&json!("2026-11-20T12:00:00+05:30")), "2026-11-20T12:00:00+05:30");
+        assert_eq!(
+            timestamp_text(&json!("2026-11-20T12:00:00Z")),
+            "2026-11-20T12:00:00+00:00"
+        );
+        assert_eq!(
+            timestamp_text(&json!("2026-11-20T12:00:00+05:30")),
+            "2026-11-20T12:00:00+05:30"
+        );
     }
 
     #[test]
     fn a_non_uuid_id_is_a_handler_failure_not_a_skip() {
         let event = json!({"eventId": "nope"});
-        assert!(matches!(uuid_of(&event, "eventId"), Err(HandlerError::Invalid(_))), "retried then given up, as the legacy DataError");
-        assert!(matches!(uuid_of(&event, "missing"), Err(HandlerError::Invalid(_))));
+        assert!(
+            matches!(uuid_of(&event, "eventId"), Err(HandlerError::Invalid(_))),
+            "retried then given up, as the legacy DataError"
+        );
+        assert!(matches!(
+            uuid_of(&event, "missing"),
+            Err(HandlerError::Invalid(_))
+        ));
         let ok = json!({"eventId": "11111111-1111-4111-8111-111111111111"});
         assert!(uuid_of(&ok, "eventId").is_ok());
     }
@@ -645,7 +751,10 @@ mod tests {
 
     #[test]
     fn the_topics_group_and_attempt_cap_are_the_legacy_contract() {
-        assert_eq!((GROUP_ID, AUTH_TOPIC, MESSAGING_TOPIC), ("task-svc", "auth.events", "messaging.events.v1"));
+        assert_eq!(
+            (GROUP_ID, AUTH_TOPIC, MESSAGING_TOPIC),
+            ("task-svc", "auth.events", "messaging.events.v1")
+        );
         assert_eq!((MAX_HANDLER_ATTEMPTS, CHANNEL_JOIN_TASK_LIMIT), (8, 100));
     }
 }

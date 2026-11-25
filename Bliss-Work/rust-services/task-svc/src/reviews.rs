@@ -231,7 +231,10 @@ mod tests {
             }
         );
         let no_rating = validate_review(&RawBody::Json(json!({"text": "  "}))).unwrap();
-        assert_eq!(no_rating.rating, None, "blank text is allowed here, unlike comments");
+        assert_eq!(
+            no_rating.rating, None,
+            "blank text is allowed here, unlike comments"
+        );
 
         let error = validate_review(&RawBody::Json(json!({"text": "", "rating": 9}))).unwrap_err();
         assert_eq!(error.status(), 422);
@@ -247,10 +250,7 @@ mod tests {
             ["string_too_short", "less_than_equal"],
             "pydantic reports every failing field, in declaration order"
         );
-        assert_eq!(
-            validate_review(&RawBody::Empty).unwrap_err().status(),
-            422
-        );
+        assert_eq!(validate_review(&RawBody::Empty).unwrap_err().status(), 422);
     }
 
     #[test]
@@ -266,7 +266,12 @@ mod tests {
             status_version: 7,
             reviewer_username: "ada",
         });
-        let keys: Vec<&str> = event.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = event
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             keys,
             [

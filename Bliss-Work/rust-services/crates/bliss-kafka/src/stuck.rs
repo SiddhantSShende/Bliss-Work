@@ -150,9 +150,17 @@ mod tests {
     #[test]
     fn age_is_seconds_since_the_oldest_record_and_never_negative() {
         assert_eq!(age_seconds(Some(1_000), 11_000.0), 10.0);
-        assert_eq!(age_seconds(Some(20_000), 11_000.0), 0.0, "clock skew reads as idle");
+        assert_eq!(
+            age_seconds(Some(20_000), 11_000.0),
+            0.0,
+            "clock skew reads as idle"
+        );
         assert_eq!(age_seconds(None, 11_000.0), 0.0);
-        assert_eq!(age_seconds(Some(0), 11_000.0), 0.0, "a zero timestamp is not usable");
+        assert_eq!(
+            age_seconds(Some(0), 11_000.0),
+            0.0,
+            "a zero timestamp is not usable"
+        );
     }
 
     #[test]
@@ -166,7 +174,10 @@ mod tests {
         ];
         let oldest = oldest_by_topic(&batch);
         assert_eq!(oldest["a"], Some(300));
-        assert_eq!(oldest["b"], None, "records without a timestamp report idle, not stuck");
+        assert_eq!(
+            oldest["b"], None,
+            "records without a timestamp report idle, not stuck"
+        );
         assert!(oldest_by_topic(&[]).is_empty());
     }
 

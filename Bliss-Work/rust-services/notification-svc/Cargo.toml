@@ -1,0 +1,40 @@
+[package]
+name = "notification-svc"
+description = "Rust implementation of notification-svc; legacy Go remains the rollback path."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+bliss-auth = { path = "../crates/bliss-auth" }
+bliss-authz = { path = "../crates/bliss-authz" }
+bliss-config = { path = "../crates/bliss-config" }
+bliss-db = { path = "../crates/bliss-db", features = ["system-scope"] }
+bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
+bliss-kafka = { path = "../crates/bliss-kafka" }
+bliss-observability = { path = "../crates/bliss-observability" }
+bliss-outbox-worker = { path = "../crates/bliss-outbox-worker" }
+bliss-redis = { path = "../crates/bliss-redis" }
+form_urlencoded = "1"
+metrics = { workspace = true }
+metrics-exporter-prometheus = "0.16"
+percent-encoding = "2"
+reqwest = { workspace = true }
+ring = "0.17"
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

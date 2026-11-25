@@ -18,8 +18,9 @@
 //!
 //! Order of checks (FastAPI): malformed JSON (422) -> authentication (401) -> body validation (422).
 //!
-//! NOT PORTED: slowapi's `120/minute` per-user budget on this route (owner decision D-06). Approximations
-//! of the pydantic error text for JSON syntax errors and of `datetime.fromisoformat` (see `activity.rs`).
+//! The slowapi `120/minute` budget is enforced after validation (`ratelimit.rs`; bucket compatibility with slowapi is
+//! owner decision D-06). Approximations of the pydantic error text for JSON syntax errors and of
+//! `datetime.fromisoformat` (see `activity.rs`).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
@@ -38,8 +39,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::activity::{
-    ActivityRow, clamp_occurred_at, insert_events, is_security_mirror_action, parse_client_timestamp,
-    security_mirror_of,
+    ActivityRow, clamp_occurred_at, insert_events, is_security_mirror_action,
+    parse_client_timestamp, security_mirror_of,
 };
 use crate::api::{ApiState, TelemetryCryptor, WriteLimits, authenticate, parse_claim};
 use crate::audit::{file_audit_event, forward_file_events};
@@ -111,6 +112,15 @@ pub async fn beacon_route(
     let raw = read_json(&bytes)?;
     let principal = authenticate(&state, &parts.headers, "POST").await?;
     let beacon = validate_beacon(&raw)?;
+    // slowapi `120/minute` (decorator: after authentication and validation, before the handler body).
+    state
+        .enforce_route_limit(
+            "POST",
+            "/telemetry/beacon",
+            &principal.user_id,
+            crate::ratelimit::BEACON_PER_MINUTE,
+        )
+        .await?;
     let cryptor = state.cryptor.as_ref().ok_or_else(|| {
         tracing::error!("beacon refused: no cryptor installed");
         ApiError::internal()
@@ -137,7 +147,9 @@ pub async fn beacon_route(
         Utc::now(),
     )
     .await?;
-    Ok(Json(json!({"sessionId": ack.session_id.to_string(), "accepted": ack.accepted})))
+    Ok(Json(
+        json!({"sessionId": ack.session_id.to_string(), "accepted": ack.accepted}),
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -215,7 +227,10 @@ pub async fn process_beacon(
         .filter(|event| !is_security_mirror_action(&event.action))
         .collect();
     if offered.len() != beacon.events.len() {
-        tracing::info!(dropped = beacon.events.len() - offered.len(), "beacon_reserved_action_dropped");
+        tracing::info!(
+            dropped = beacon.events.len() - offered.len(),
+            "beacon_reserved_action_dropped"
+        );
     }
     let rows: Vec<ActivityRow> = offered
         .iter()
@@ -223,7 +238,12 @@ pub async fn process_beacon(
             org_id: org,
             user_id: user,
             session_id: Some(session_id),
-            occurred_at: clamp_occurred_at(parse_timestamp(event.occurred_at.as_deref()), now, false, limits),
+            occurred_at: clamp_occurred_at(
+                parse_timestamp(event.occurred_at.as_deref()),
+                now,
+                false,
+                limits,
+            ),
             source: beacon.source.clone(),
             category: if CLIENT_CATEGORIES.contains(&event.category.as_str()) {
                 event.category.clone()
@@ -246,7 +266,10 @@ pub async fn process_beacon(
     all.extend(mirrors.iter().cloned());
     let inserted = insert_events(&mut tx, cryptor, limits, &all).await?;
     // `accepted` counts what the client OFFERED that landed; derived rows are ours.
-    let landed_offered: Vec<_> = inserted.iter().filter(|row| row.index < rows.len()).collect();
+    let landed_offered: Vec<_> = inserted
+        .iter()
+        .filter(|row| row.index < rows.len())
+        .collect();
     let accepted = landed_offered.len();
 
     // The same beacon, restated as intervals so it can be reconciled with the cursor engine's. Built
@@ -277,7 +300,16 @@ pub async fn process_beacon(
                 derived.push(item);
             }
         }
-        write_derived(&mut tx, principal, org, user, beacon.device_id, session_id, &derived).await?;
+        write_derived(
+            &mut tx,
+            principal,
+            org,
+            user,
+            beacon.device_id,
+            session_id,
+            &derived,
+        )
+        .await?;
     }
 
     if beacon.ended {
@@ -291,15 +323,17 @@ pub async fn process_beacon(
 
     // Every file act is ALSO reported to auth-svc's audit log, after the commit so a failed audit call
     // cannot roll back the activity rows, and a failure fails the beacon so the client resends.
-    let inserted_ids: HashMap<usize, Uuid> = inserted.iter().map(|row| (row.index, row.id)).collect();
+    let inserted_ids: HashMap<usize, Uuid> =
+        inserted.iter().map(|row| (row.index, row.id)).collect();
     let audit_events: Vec<Value> = mirrors
         .iter()
         .enumerate()
         .filter_map(|(position, mirror)| {
-            let event_id = mirror
-                .client_event_id
-                .clone()
-                .or_else(|| inserted_ids.get(&(rows.len() + position)).map(Uuid::to_string))?;
+            let event_id = mirror.client_event_id.clone().or_else(|| {
+                inserted_ids
+                    .get(&(rows.len() + position))
+                    .map(Uuid::to_string)
+            })?;
             Some(file_audit_event(
                 mirror,
                 &event_id,
@@ -310,14 +344,25 @@ pub async fn process_beacon(
             ))
         })
         .collect();
-    match forward_file_events(client, auth_base, auth_token, &principal.org_id, &audit_events).await {
+    match forward_file_events(
+        client,
+        auth_base,
+        auth_token,
+        &principal.org_id,
+        &audit_events,
+    )
+    .await
+    {
         Ok(()) => {}
         Err(AuditError::Unavailable | AuditError::Refused) => {
             return Err(ApiError::new(503, "audit record unavailable, retry"));
         }
         Err(AuditError::Unhandled) => return Err(ApiError::internal()),
     }
-    Ok(BeaconAck { session_id, accepted })
+    Ok(BeaconAck {
+        session_id,
+        accepted,
+    })
 }
 
 fn parse_timestamp(value: Option<&str>) -> Option<DateTime<chrono::FixedOffset>> {
@@ -448,7 +493,13 @@ pub async fn write_derived(
         if item.end <= item.start {
             continue;
         }
-        let id = legacy_interval_uuid(&principal.org_id, &principal.user_id, device_id, item.source, &item.key);
+        let id = legacy_interval_uuid(
+            &principal.org_id,
+            &principal.user_id,
+            device_id,
+            item.source,
+            &item.key,
+        );
         let evidence: Vec<String> = if item.source == "legacy_os" {
             vec!["os_idle".to_owned()]
         } else {
@@ -471,8 +522,14 @@ pub async fn write_derived(
         .bind(session_id)
         .bind(item.source)
         .bind(item.state)
-        .bind(item.start.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-        .bind(item.end.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+        .bind(
+            item.start
+                .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        )
+        .bind(
+            item.end
+                .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        )
         .bind(item.confidence)
         .bind(&evidence)
         .fetch_optional(tx.conn())
@@ -493,7 +550,12 @@ pub async fn write_derived(
 // ---------------------------------------------------------------------------------------------
 
 fn detail_bytes(detail: Option<&BTreeMap<String, String>>) -> usize {
-    detail.map_or(0, |detail| detail.iter().map(|(key, value)| key.len() + value.len()).sum())
+    detail.map_or(0, |detail| {
+        detail
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum()
+    })
 }
 
 fn too_large(loc: Vec<Loc>, what: &str, limit: usize, input: &Value) -> FieldError {
@@ -506,14 +568,23 @@ fn too_large(loc: Vec<Loc>, what: &str, limit: usize, input: &Value) -> FieldErr
     )
 }
 
-fn parse_detail(map: &serde_json::Map<String, Value>, base: &[Loc], errors: &mut Errors) -> Option<BTreeMap<String, String>> {
+fn parse_detail(
+    map: &serde_json::Map<String, Value>,
+    base: &[Loc],
+    errors: &mut Errors,
+) -> Option<BTreeMap<String, String>> {
     let value = map.get("detail")?;
     if value.is_null() {
         return None;
     }
     let loc = loc_of(base, "detail");
     let Value::Object(object) = value else {
-        errors.push(FieldError::new("dict_type", loc, "Input should be a valid dictionary", value.clone()));
+        errors.push(FieldError::new(
+            "dict_type",
+            loc,
+            "Input should be a valid dictionary",
+            value.clone(),
+        ));
         return None;
     };
     let mut parsed = BTreeMap::new();
@@ -540,9 +611,15 @@ fn parse_detail(map: &serde_json::Map<String, Value>, base: &[Loc], errors: &mut
     // The after-validator raises on the first rule that fails.
     let violation = if parsed.len() > DETAIL_MAX_KEYS {
         Some(("key count", DETAIL_MAX_KEYS))
-    } else if parsed.keys().any(|key| key.chars().count() > DETAIL_MAX_KEY_CHARS) {
+    } else if parsed
+        .keys()
+        .any(|key| key.chars().count() > DETAIL_MAX_KEY_CHARS)
+    {
         Some(("key length (characters)", DETAIL_MAX_KEY_CHARS))
-    } else if parsed.values().any(|text| text.chars().count() > DETAIL_MAX_VALUE_CHARS) {
+    } else if parsed
+        .values()
+        .any(|text| text.chars().count() > DETAIL_MAX_VALUE_CHARS)
+    {
         Some(("value length (characters)", DETAIL_MAX_VALUE_CHARS))
     } else if detail_bytes(Some(&parsed)) > DETAIL_MAX_EVENT_BYTES {
         Some(("size per event (bytes)", DETAIL_MAX_EVENT_BYTES))
@@ -605,12 +682,17 @@ pub fn validate_beacon(raw: &Option<Value>) -> Result<Beacon, ApiError> {
         return Err(ApiError::validation(&errors));
     };
 
-    let session_id = string_field(map, &body_loc, "sessionId", 0, 36, true, &mut errors).and_then(|text| {
-        Uuid::parse_str(&text).ok().or_else(|| {
-            errors.push(value_error(loc_of(&body_loc, "sessionId"), "sessionId must be a UUID", &map["sessionId"]));
-            None
-        })
-    });
+    let session_id =
+        string_field(map, &body_loc, "sessionId", 0, 36, true, &mut errors).and_then(|text| {
+            Uuid::parse_str(&text).ok().or_else(|| {
+                errors.push(value_error(
+                    loc_of(&body_loc, "sessionId"),
+                    "sessionId must be a UUID",
+                    &map["sessionId"],
+                ));
+                None
+            })
+        });
     let source = match map.get("source") {
         None => "web".to_owned(),
         Some(Value::String(text)) if text == "web" || text == "desktop" => text.clone(),
@@ -625,8 +707,18 @@ pub fn validate_beacon(raw: &Option<Value>) -> Result<Beacon, ApiError> {
             "web".to_owned()
         }
     };
-    let active_ms = int_field(map, &body_loc, "activeMs", 0, 86_400_000, false, &mut errors).unwrap_or(0);
-    let idle_ms = int_field(map, &body_loc, "idleMs", 0, 86_400_000, false, &mut errors).unwrap_or(0);
+    let active_ms = int_field(
+        map,
+        &body_loc,
+        "activeMs",
+        0,
+        86_400_000,
+        false,
+        &mut errors,
+    )
+    .unwrap_or(0);
+    let idle_ms =
+        int_field(map, &body_loc, "idleMs", 0, 86_400_000, false, &mut errors).unwrap_or(0);
     let ended = bool_field(map, &body_loc, "ended", &mut errors).unwrap_or(false);
 
     let mut events = Vec::new();
@@ -649,7 +741,10 @@ pub fn validate_beacon(raw: &Option<Value>) -> Result<Beacon, ApiError> {
                     FieldError::new(
                         "too_long",
                         events_loc,
-                        format!("List should have at most 100 items after validation, not {}", items.len()),
+                        format!(
+                            "List should have at most 100 items after validation, not {}",
+                            items.len()
+                        ),
                         map["events"].clone(),
                     )
                     .with_ctx(details),
@@ -664,24 +759,33 @@ pub fn validate_beacon(raw: &Option<Value>) -> Result<Beacon, ApiError> {
         )),
     }
     let client_event_id = string_field(map, &body_loc, "clientEventId", 1, 64, true, &mut errors);
-    let device_id = string_field(map, &body_loc, "deviceId", 0, 36, true, &mut errors).and_then(|text| {
-        Uuid::parse_str(&text).ok().or_else(|| {
-            errors.push(custom_error(
-                "device_id",
-                loc_of(&body_loc, "deviceId"),
-                "deviceId must be a UUID".to_owned(),
-                &map["deviceId"],
-                &[],
-            ));
-            None
-        })
-    });
+    let device_id =
+        string_field(map, &body_loc, "deviceId", 0, 36, true, &mut errors).and_then(|text| {
+            Uuid::parse_str(&text).ok().or_else(|| {
+                errors.push(custom_error(
+                    "device_id",
+                    loc_of(&body_loc, "deviceId"),
+                    "deviceId must be a UUID".to_owned(),
+                    &map["deviceId"],
+                    &[],
+                ));
+                None
+            })
+        });
 
     // The model-level (after) validator runs only when every field validated.
     if errors.is_empty() {
-        let total: usize = events.iter().map(|event| detail_bytes(event.detail.as_ref())).sum();
+        let total: usize = events
+            .iter()
+            .map(|event| detail_bytes(event.detail.as_ref()))
+            .sum();
         if total > DETAIL_MAX_BATCH_BYTES {
-            errors.push(too_large(body_loc, "size per beacon (bytes)", DETAIL_MAX_BATCH_BYTES, root));
+            errors.push(too_large(
+                body_loc,
+                "size per beacon (bytes)",
+                DETAIL_MAX_BATCH_BYTES,
+                root,
+            ));
         }
     }
     if !errors.is_empty() {
@@ -724,7 +828,15 @@ mod tests {
     #[test]
     fn a_minimal_and_a_full_beacon_validate_with_defaults() {
         let minimal = validate_beacon(&Some(json!({}))).unwrap();
-        assert_eq!((minimal.source.as_str(), minimal.active_ms, minimal.idle_ms, minimal.ended), ("web", 0, 0, false));
+        assert_eq!(
+            (
+                minimal.source.as_str(),
+                minimal.active_ms,
+                minimal.idle_ms,
+                minimal.ended
+            ),
+            ("web", 0, 0, false)
+        );
         assert!(minimal.events.is_empty());
         let id = Uuid::from_u128(7);
         let full = validate_beacon(&Some(json!({
@@ -734,7 +846,15 @@ mod tests {
         })))
         .unwrap();
         assert_eq!(full.session_id, Some(id), "sessionId becomes canonical");
-        assert_eq!((full.source.as_str(), full.active_ms, full.idle_ms, full.ended), ("desktop", 1500, 20, true));
+        assert_eq!(
+            (
+                full.source.as_str(),
+                full.active_ms,
+                full.idle_ms,
+                full.ended
+            ),
+            ("desktop", 1500, 20, true)
+        );
         assert_eq!(full.events[0].category, "navigation", "category defaults");
         assert_eq!(full.events[0].detail.as_ref().unwrap()["route"], "/x");
     }
@@ -768,10 +888,17 @@ mod tests {
 
     #[test]
     fn detail_bounds_and_batch_cap_use_the_custom_error_type() {
-        let too_many: serde_json::Map<String, Value> = (0..17).map(|n| (format!("k{n}"), json!("v"))).collect();
-        let error = validate_beacon(&Some(json!({"events": [{"action": "a", "detail": too_many}]}))).unwrap_err();
+        let too_many: serde_json::Map<String, Value> =
+            (0..17).map(|n| (format!("k{n}"), json!("v"))).collect();
+        let error = validate_beacon(&Some(
+            json!({"events": [{"action": "a", "detail": too_many}]}),
+        ))
+        .unwrap_err();
         assert_eq!(kinds(&error), ["detail_too_large"]);
-        assert_eq!(error.body("")["error"]["details"]["fields"][0]["msg"], "detail key count exceeds 16");
+        assert_eq!(
+            error.body("")["error"]["details"]["fields"][0]["msg"],
+            "detail key count exceeds 16"
+        );
 
         // Each event is under its own 4 KiB cap, but together they exceed the batch's 32 KiB.
         let big = "x".repeat(1000);
@@ -789,27 +916,59 @@ mod tests {
 
     #[test]
     fn counters_are_laid_out_active_first_with_low_confidence() {
-        let now = DateTime::parse_from_rfc3339("2026-11-20T12:00:00Z").unwrap().with_timezone(&Utc);
+        let now = DateTime::parse_from_rfc3339("2026-11-20T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
         let prev = now - Duration::seconds(60);
         let derived = legacy_from_counters(Some(prev), now, 40_000, 20_000, "batch");
         assert_eq!(derived.len(), 2);
-        assert_eq!((derived[0].state, derived[0].key.as_str(), derived[0].confidence), ("ACTIVE", "batch:a", 30));
-        assert_eq!((derived[0].start, derived[0].end), (prev, prev + Duration::seconds(40)));
-        assert_eq!((derived[1].state, derived[1].start, derived[1].end), ("IDLE", prev + Duration::seconds(40), now));
+        assert_eq!(
+            (
+                derived[0].state,
+                derived[0].key.as_str(),
+                derived[0].confidence
+            ),
+            ("ACTIVE", "batch:a", 30)
+        );
+        assert_eq!(
+            (derived[0].start, derived[0].end),
+            (prev, prev + Duration::seconds(40))
+        );
+        assert_eq!(
+            (derived[1].state, derived[1].start, derived[1].end),
+            ("IDLE", prev + Duration::seconds(40), now)
+        );
         assert!(legacy_from_counters(Some(prev), now, 0, 0, "x").is_empty());
         // A session opened by this beat has no earlier beat: the span ends now.
         let fresh = legacy_from_counters(None, now, 30_000, 0, "x");
-        assert_eq!((fresh[0].start, fresh[0].end), (now - Duration::seconds(30), now));
+        assert_eq!(
+            (fresh[0].start, fresh[0].end),
+            (now - Duration::seconds(30), now)
+        );
     }
 
     #[test]
     fn os_tracker_events_rank_between_the_renderer_and_the_cursor_engine() {
-        let at = DateTime::parse_from_rfc3339("2026-11-20T12:00:00Z").unwrap().with_timezone(&Utc);
-        let focus = legacy_from_event(Some("c1"), "row", "app.focus", Some("app"), at, Some(5_000)).unwrap();
-        assert_eq!((focus.state, focus.confidence, focus.key.as_str()), ("ACTIVE", 60, "c1"));
-        let idle = legacy_from_event(None, "row", "os.idle", None, at, Some(9_999_999_999)).unwrap();
-        assert_eq!((idle.state, idle.confidence, idle.key.as_str()), ("IDLE", 70, "row"));
-        assert_eq!(idle.end - idle.start, Duration::hours(1), "capped at an hour");
+        let at = DateTime::parse_from_rfc3339("2026-11-20T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let focus = legacy_from_event(Some("c1"), "row", "app.focus", Some("app"), at, Some(5_000))
+            .unwrap();
+        assert_eq!(
+            (focus.state, focus.confidence, focus.key.as_str()),
+            ("ACTIVE", 60, "c1")
+        );
+        let idle =
+            legacy_from_event(None, "row", "os.idle", None, at, Some(9_999_999_999)).unwrap();
+        assert_eq!(
+            (idle.state, idle.confidence, idle.key.as_str()),
+            ("IDLE", 70, "row")
+        );
+        assert_eq!(
+            idle.end - idle.start,
+            Duration::hours(1),
+            "capped at an hour"
+        );
         assert!(legacy_from_event(None, "r", "app.focus", Some("site"), at, Some(5)).is_none());
         assert!(legacy_from_event(None, "r", "page.view", None, at, Some(5)).is_none());
         assert!(legacy_from_event(None, "r", "os.idle", None, at, Some(0)).is_none());
@@ -820,8 +979,17 @@ mod tests {
     fn derived_ids_are_deterministic_and_tenant_scoped() {
         let device = Some(Uuid::from_u128(5));
         let a = legacy_interval_uuid("org1", "user1", device, "legacy_os", "k");
-        assert_eq!(a, legacy_interval_uuid("org1", "user1", device, "legacy_os", "k"));
-        assert_ne!(a, legacy_interval_uuid("org2", "user1", device, "legacy_os", "k"));
-        assert_ne!(a, legacy_interval_uuid("org1", "user1", None, "legacy_os", "k"));
+        assert_eq!(
+            a,
+            legacy_interval_uuid("org1", "user1", device, "legacy_os", "k")
+        );
+        assert_ne!(
+            a,
+            legacy_interval_uuid("org2", "user1", device, "legacy_os", "k")
+        );
+        assert_ne!(
+            a,
+            legacy_interval_uuid("org1", "user1", None, "legacy_os", "k")
+        );
     }
 }

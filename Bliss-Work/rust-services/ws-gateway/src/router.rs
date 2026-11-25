@@ -59,7 +59,9 @@ const PUSH_ATTEMPTS: u32 = 3;
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// Full-jitter exponential delay, `backoff.Policy.Delay`: uniform in `[0, min(max, base * 2^(attempt-1)))`.
@@ -82,7 +84,11 @@ pub struct Keys {
 
 impl Keys {
     fn tag(&self, id: &str) -> String {
-        if self.clustered { format!("{{{id}}}") } else { id.to_owned() }
+        if self.clustered {
+            format!("{{{id}}}")
+        } else {
+            id.to_owned()
+        }
     }
     pub fn outbox(&self, user_id: &str) -> String {
         format!("outbox:user:{}", self.tag(user_id))
@@ -136,7 +142,12 @@ pub fn chunk(ids: &[String], size: usize) -> Vec<Vec<String>> {
 /// `chunks` minus `drop`, re-chunked. Empty when nothing remains.
 pub fn without(chunks: &[Vec<String>], drop: &[String]) -> Vec<Vec<String>> {
     let gone: HashSet<&String> = drop.iter().collect();
-    let keep: Vec<String> = chunks.iter().flatten().filter(|user| !gone.contains(user)).cloned().collect();
+    let keep: Vec<String> = chunks
+        .iter()
+        .flatten()
+        .filter(|user| !gone.contains(user))
+        .cloned()
+        .collect();
     chunk(&keep, OUTBOX_CHUNK)
 }
 
@@ -160,7 +171,14 @@ pub fn group_by_node(
 }
 
 pub fn count_routed(nodes_by_user: &HashMap<String, Vec<String>>, recipients: &[String]) -> usize {
-    recipients.iter().filter(|user| nodes_by_user.get(*user).is_some_and(|nodes| !nodes.is_empty())).count()
+    recipients
+        .iter()
+        .filter(|user| {
+            nodes_by_user
+                .get(*user)
+                .is_some_and(|nodes| !nodes.is_empty())
+        })
+        .count()
 }
 
 /// Node ids from a presence ZSET's `nodeId:connId` members, first-seen order, no duplicates, no malformed.
@@ -168,7 +186,9 @@ pub fn nodes_of_members(members: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for member in members {
-        let Some((node, _)) = member.split_once(':') else { continue };
+        let Some((node, _)) = member.split_once(':') else {
+            continue;
+        };
         if node.is_empty() || !seen.insert(node) {
             continue;
         }
@@ -182,10 +202,16 @@ pub fn nodes_of_members(members: &[String]) -> Vec<String> {
 pub enum ChunkOutcome {
     Ok,
     /// Some users' commands failed, the rest landed: exactly these are still owed.
-    Partial { failed: Vec<String>, rejected: Vec<String>, error: String },
+    Partial {
+        failed: Vec<String>,
+        rejected: Vec<String>,
+        error: String,
+    },
     /// The pipeline itself failed (connection, timeout): every user of the chunk is owed, and nothing is
     /// known to have landed.
-    Whole { error: String },
+    Whole {
+        error: String,
+    },
 }
 
 /// The new owed set after one `persist` attempt.
@@ -207,7 +233,11 @@ pub fn fold_outcomes(chunks: &[Vec<String>], outcomes: Vec<ChunkOutcome>) -> Fol
     for (chunk, outcome) in chunks.iter().zip(outcomes) {
         match outcome {
             ChunkOutcome::Ok => landed = true,
-            ChunkOutcome::Partial { failed, rejected: rej, error } => {
+            ChunkOutcome::Partial {
+                failed,
+                rejected: rej,
+                error,
+            } => {
                 first_error.get_or_insert(error);
                 if failed.len() < chunk.len() {
                     landed = true;
@@ -224,7 +254,12 @@ pub fn fold_outcomes(chunks: &[Vec<String>], outcomes: Vec<ChunkOutcome>) -> Fol
     if !exact.is_empty() {
         owed.extend(chunk(&exact, OUTBOX_CHUNK));
     }
-    Folded { owed, landed, rejected, first_error }
+    Folded {
+        owed,
+        landed,
+        rejected,
+        first_error,
+    }
 }
 
 /// Node id to base URL, cached for a third of the node TTL. A node id is a fresh UUID minted at process
@@ -244,11 +279,15 @@ impl AddrCache {
     }
 
     pub fn put(&self, node: &str, addr: &str) {
-        let Ok(mut entries) = self.entries.lock() else { return };
-        if entries.len() >= NODE_ADDR_CACHE_MAX {
+        let Ok(mut entries) = self.entries.lock() else {
+            return;
+        };
+        // Full AND a new key: prune expired entries, then (like Go's ttlcache) drop everything rather than
+        // refuse to cache the newest node for as long as stale ones sit in the map. A miss is one Redis read.
+        if entries.len() >= NODE_ADDR_CACHE_MAX && !entries.contains_key(node) {
             entries.retain(|_, (_, stored)| stored.elapsed() < NODE_ADDR_CACHE_TTL);
             if entries.len() >= NODE_ADDR_CACHE_MAX {
-                return;
+                entries.clear();
             }
         }
         entries.insert(node.to_owned(), (addr.to_owned(), Instant::now()));
@@ -280,11 +319,24 @@ pub struct AsyncPush {
 }
 
 impl AsyncPush {
-    pub fn new(pusher: Arc<PushClient>, cache: Arc<AddrCache>, shutdown: watch::Receiver<bool>) -> Arc<Self> {
-        Arc::new(Self { pusher, cache, nodes: Mutex::new(HashMap::new()), shutdown })
+    pub fn new(
+        pusher: Arc<PushClient>,
+        cache: Arc<AddrCache>,
+        shutdown: watch::Receiver<bool>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            pusher,
+            cache,
+            nodes: Mutex::new(HashMap::new()),
+            shutdown,
+        })
     }
 
-    pub fn dispatch(self: &Arc<Self>, by_node: HashMap<String, Vec<Delivery>>, addrs: &HashMap<String, String>) {
+    pub fn dispatch(
+        self: &Arc<Self>,
+        by_node: HashMap<String, Vec<Delivery>>,
+        addrs: &HashMap<String, String>,
+    ) {
         for (node_id, deliveries) in by_node {
             let count = deliveries.len() as u64;
             let Some(addr) = addrs.get(&node_id) else {
@@ -293,7 +345,11 @@ impl AsyncPush {
                 metrics::counter!(m::PUSH_NODE_EXPIRED).increment(count);
                 continue;
             };
-            if !self.enqueue(PushJob { node_id, addr: addr.clone(), deliveries }) {
+            if !self.enqueue(PushJob {
+                node_id,
+                addr: addr.clone(),
+                deliveries,
+            }) {
                 metrics::counter!(m::PUSH_SHED).increment(count);
                 metrics::counter!(m::PUSH_REQUESTS, "result" => "error").increment(1);
             }
@@ -304,7 +360,9 @@ impl AsyncPush {
         if *self.shutdown.borrow() {
             return false;
         }
-        let Ok(mut nodes) = self.nodes.lock() else { return false };
+        let Ok(mut nodes) = self.nodes.lock() else {
+            return false;
+        };
         let sender = match nodes.get(&job.node_id) {
             Some(sender) => sender.clone(),
             None => {
@@ -336,7 +394,9 @@ impl AsyncPush {
                     // Idle: retire, but only if nothing slipped in. `enqueue` holds this same lock while it
                     // inserts and sends, so no job can be lost between the check and the removal.
                     let leftover = {
-                        let Ok(mut nodes) = self.nodes.lock() else { return };
+                        let Ok(mut nodes) = self.nodes.lock() else {
+                            return;
+                        };
                         match queue.try_recv() {
                             Ok(job) => Some(job),
                             Err(_) => {
@@ -369,13 +429,19 @@ impl AsyncPush {
                 Err(error) => {
                     m::stage_error(m::STAGE_PUSH, error.is_timeout());
                     self.cache.forget(&job.node_id);
-                    let stop = attempt == PUSH_ATTEMPTS || !error.retryable() || *self.shutdown.borrow();
+                    let stop =
+                        attempt == PUSH_ATTEMPTS || !error.retryable() || *self.shutdown.borrow();
                     last_error = Some(error);
                     if stop {
                         break;
                     }
                     metrics::counter!(m::PUSH_RETRIES).increment(1);
-                    tokio::time::sleep(jittered_delay(Duration::from_millis(100), Duration::from_secs(1), attempt)).await;
+                    tokio::time::sleep(jittered_delay(
+                        Duration::from_millis(100),
+                        Duration::from_secs(1),
+                        attempt,
+                    ))
+                    .await;
                 }
             }
         }
@@ -401,14 +467,19 @@ pub struct OutboxWriter {
 
 impl OutboxWriter {
     pub fn new(redis: Arc<Redis>, clustered: bool) -> Self {
-        Self { redis, keys: Keys { clustered }, last_ok_ms: AtomicI64::new(0) }
+        Self {
+            redis,
+            keys: Keys { clustered },
+            last_ok_ms: AtomicI64::new(0),
+        }
     }
 
     /// Evidence that Redis is taking writes: what separates "this recipient's key is broken" from "Redis is
     /// down".
     pub fn recently_wrote(&self, within: Duration) -> bool {
         let last = self.last_ok_ms.load(Ordering::Relaxed);
-        last > 0 && now_ms().saturating_sub(last) < i64::try_from(within.as_millis()).unwrap_or(i64::MAX)
+        last > 0
+            && now_ms().saturating_sub(last) < i64::try_from(within.as_millis()).unwrap_or(i64::MAX)
     }
 
     async fn write_chunk(&self, users: &[String], score: i64, outbox: &[u8]) -> ChunkOutcome {
@@ -418,12 +489,25 @@ impl OutboxWriter {
             .redis
             .append_outbox_pipeline(&keys, score, outbox, OUTBOX_MAX_ENTRIES, OUTBOX_TTL_SECONDS)
             .await;
-        m::observe_redis(m::PURPOSE_OUTBOX, started, result.is_ok());
+        // Go's `observe` sees the returned error, and a partially failed pipeline returns one (OutboxError).
+        m::observe_redis(
+            m::PURPOSE_OUTBOX,
+            started,
+            result
+                .as_ref()
+                .is_ok_and(|per_key| per_key.iter().all(Option::is_none)),
+        );
         match result {
             Err(error) => {
-                metrics::counter!(m::OUTBOX_WRITES, "result" => "error").increment(users.len() as u64);
-                m::stage_error(m::STAGE_FANOUT_PERSIST, error.to_string().contains("timed out"));
-                ChunkOutcome::Whole { error: error.to_string() }
+                metrics::counter!(m::OUTBOX_WRITES, "result" => "error")
+                    .increment(users.len() as u64);
+                m::stage_error(
+                    m::STAGE_FANOUT_PERSIST,
+                    error.to_string().contains("timed out"),
+                );
+                ChunkOutcome::Whole {
+                    error: error.to_string(),
+                }
             }
             Ok(per_key) => {
                 let mut failed = Vec::new();
@@ -438,13 +522,19 @@ impl OutboxWriter {
                         failed.push(user.clone());
                     }
                 }
-                metrics::counter!(m::OUTBOX_WRITES, "result" => "ok").increment((users.len() - failed.len()) as u64);
+                metrics::counter!(m::OUTBOX_WRITES, "result" => "ok")
+                    .increment((users.len() - failed.len()) as u64);
                 match first {
                     None => ChunkOutcome::Ok,
                     Some(error) => {
-                        metrics::counter!(m::OUTBOX_WRITES, "result" => "error").increment(failed.len() as u64);
+                        metrics::counter!(m::OUTBOX_WRITES, "result" => "error")
+                            .increment(failed.len() as u64);
                         m::stage_error(m::STAGE_FANOUT_PERSIST, false);
-                        ChunkOutcome::Partial { failed, rejected, error }
+                        ChunkOutcome::Partial {
+                            failed,
+                            rejected,
+                            error,
+                        }
                     }
                 }
             }
@@ -453,13 +543,22 @@ impl OutboxWriter {
 
     /// Write every chunk (all are attempted even if one fails: the write is an idempotent ZADD) and fold the
     /// outcomes into what is still owed. Cancel-safe: nothing is recorded until every chunk has finished.
-    pub async fn persist_chunks(&self, chunks: &[Vec<String>], score: i64, outbox: &[u8]) -> Folded {
-        let outcomes: Vec<ChunkOutcome> = futures_util::stream::iter(
-            chunks.iter().map(|users| self.write_chunk(users, score, outbox)),
-        )
-        .buffered(OUTBOX_PARALLEL)
-        .collect()
-        .await;
+    pub async fn persist_chunks(
+        &self,
+        chunks: &[Vec<String>],
+        score: i64,
+        outbox: &[u8],
+    ) -> Folded {
+        // Futures are built into a Vec first: a closure inside `stream::iter(..).map(..)` makes the future's `Send`
+        // bound unprovable for `tokio::spawn` (higher-ranked lifetime inference), which a plain Vec does not.
+        let mut writes = Vec::with_capacity(chunks.len());
+        for users in chunks {
+            writes.push(self.write_chunk(users, score, outbox));
+        }
+        let outcomes: Vec<ChunkOutcome> = futures_util::stream::iter(writes)
+            .buffered(OUTBOX_PARALLEL)
+            .collect()
+            .await;
         let folded = fold_outcomes(chunks, outcomes);
         if folded.landed {
             self.last_ok_ms.store(now_ms(), Ordering::Relaxed);
@@ -477,11 +576,22 @@ pub struct Router {
 }
 
 impl Router {
-    pub fn new(redis: Arc<Redis>, clustered: bool, pusher: Arc<PushClient>, shutdown: watch::Receiver<bool>) -> Self {
+    pub fn new(
+        redis: Arc<Redis>,
+        clustered: bool,
+        pusher: Arc<PushClient>,
+        shutdown: watch::Receiver<bool>,
+    ) -> Self {
         let cache = Arc::new(AddrCache::default());
         let push = AsyncPush::new(pusher, Arc::clone(&cache), shutdown);
         let writer = OutboxWriter::new(Arc::clone(&redis), clustered);
-        Self { redis, keys: Keys { clustered }, cache, push, writer }
+        Self {
+            redis,
+            keys: Keys { clustered },
+            cache,
+            push,
+            writer,
+        }
     }
 
     /// Evidence that Redis is taking writes: what separates "this recipient's key is broken" from "Redis is
@@ -538,7 +648,10 @@ impl Router {
             return Ok(());
         }
         let chunks = job.pending.clone();
-        let folded = self.writer.persist_chunks(&chunks, job.score, &job.outbox).await;
+        let folded = self
+            .writer
+            .persist_chunks(&chunks, job.score, &job.outbox)
+            .await;
         job.pending = folded.owed;
         job.had_success = folded.landed;
         job.refusals = if folded.rejected.is_empty() {
@@ -548,14 +661,24 @@ impl Router {
         };
         match folded.first_error {
             None => Ok(()),
-            Some(error) => Err(format!("append outbox for {} recipients: {error}", job.owed())),
+            Some(error) => Err(format!(
+                "append outbox for {} recipients: {error}",
+                job.owed()
+            )),
         }
     }
 
-    async fn nodes_for_users(&self, recipients: &[String]) -> Result<HashMap<String, Vec<String>>, String> {
+    async fn nodes_for_users(
+        &self,
+        recipients: &[String],
+    ) -> Result<HashMap<String, Vec<String>>, String> {
         let started = Instant::now();
-        let cutoff = now_ms().saturating_sub(i64::try_from(PRESENCE_STALE.as_millis()).unwrap_or(0)) as f64;
-        let keys: Vec<String> = recipients.iter().map(|user| self.keys.presence(user)).collect();
+        let cutoff =
+            now_ms().saturating_sub(i64::try_from(PRESENCE_STALE.as_millis()).unwrap_or(0)) as f64;
+        let keys: Vec<String> = recipients
+            .iter()
+            .map(|user| self.keys.presence(user))
+            .collect();
         let result = self.redis.zrangebyscore_pipeline(&keys, cutoff).await;
         m::observe_redis(m::PURPOSE_NODES, started, result.is_ok());
         let per_user = result.map_err(|error| error.to_string())?;
@@ -605,7 +728,12 @@ impl Router {
         let nodes_by_user = self
             .nodes_for_users(&job.recipients)
             .await
-            .map_err(|error| format!("routing lookup for {} recipients: {error}", job.recipients.len()))?;
+            .map_err(|error| {
+                format!(
+                    "routing lookup for {} recipients: {error}",
+                    job.recipients.len()
+                )
+            })?;
         // Recipients with no live node anywhere: the ordinary state of an offline user, not a fault.
         let unroutable = job.recipients.len() - count_routed(&nodes_by_user, &job.recipients);
         if unroutable > 0 {
@@ -616,10 +744,9 @@ impl Router {
             return Ok(()); // the whole audience is offline
         }
         let node_ids: Vec<String> = by_node.keys().cloned().collect();
-        let addrs = self
-            .node_addrs(&node_ids)
-            .await
-            .map_err(|error| format!("node address lookup for {} nodes: {error}", node_ids.len()))?;
+        let addrs = self.node_addrs(&node_ids).await.map_err(|error| {
+            format!("node address lookup for {} nodes: {error}", node_ids.len())
+        })?;
         // Producer stamp to handed-to-the-push-stage (durable, routed, about to be sent).
         if let Some(occurred) = contract::parse_rfc3339_ms(&job.event.occurred_at) {
             metrics::histogram!(m::DELIVERY_LATENCY).record((now_ms() - occurred) as f64 / 1000.0);
@@ -657,7 +784,10 @@ mod tests {
     fn chunking_covers_everyone_in_bounded_groups() {
         let ids = users(0..1201);
         let chunks = chunk(&ids, OUTBOX_CHUNK);
-        assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), [500, 500, 201]);
+        assert_eq!(
+            chunks.iter().map(Vec::len).collect::<Vec<_>>(),
+            [500, 500, 201]
+        );
         assert_eq!(chunks.concat(), ids);
         assert_eq!(chunk(&[], OUTBOX_CHUNK).len(), 0);
     }
@@ -666,7 +796,10 @@ mod tests {
     fn without_removes_the_parked_and_rechunks() {
         let chunks = chunk(&users(0..10), 4);
         let rest = without(&chunks, &["u1".to_owned(), "u9".to_owned()]);
-        assert_eq!(rest.concat(), ["u0", "u2", "u3", "u4", "u5", "u6", "u7", "u8"]);
+        assert_eq!(
+            rest.concat(),
+            ["u0", "u2", "u3", "u4", "u5", "u6", "u7", "u8"]
+        );
         assert!(without(&chunks, &users(0..10)).is_empty());
     }
 
@@ -677,12 +810,27 @@ mod tests {
         table.insert("u0".to_owned(), vec!["a".to_owned()]);
         table.insert("u1".to_owned(), vec!["a".to_owned(), "b".to_owned()]);
         let batches = group_by_node(&recipients, &table, &payload());
-        assert_eq!(batches["a"].iter().map(|d| d.user_id.as_str()).collect::<Vec<_>>(), ["u0", "u1"]);
-        assert_eq!(batches["b"].iter().map(|d| d.user_id.as_str()).collect::<Vec<_>>(), ["u1"]);
+        assert_eq!(
+            batches["a"]
+                .iter()
+                .map(|d| d.user_id.as_str())
+                .collect::<Vec<_>>(),
+            ["u0", "u1"]
+        );
+        assert_eq!(
+            batches["b"]
+                .iter()
+                .map(|d| d.user_id.as_str())
+                .collect::<Vec<_>>(),
+            ["u1"]
+        );
         assert_eq!(batches.len(), 2);
         assert_eq!(count_routed(&table, &recipients), 2);
         // one shared payload, never copied per recipient
-        assert!(Arc::ptr_eq(&batches["a"][0].payload, &batches["b"][0].payload));
+        assert!(Arc::ptr_eq(
+            &batches["a"][0].payload,
+            &batches["b"][0].payload
+        ));
     }
 
     #[test]
@@ -697,7 +845,14 @@ mod tests {
         let chunks = chunk(&users(0..6), 3);
         let folded = fold_outcomes(
             &chunks,
-            vec![ChunkOutcome::Whole { error: "down".into() }, ChunkOutcome::Whole { error: "down2".into() }],
+            vec![
+                ChunkOutcome::Whole {
+                    error: "down".into(),
+                },
+                ChunkOutcome::Whole {
+                    error: "down2".into(),
+                },
+            ],
         );
         assert_eq!(folded.owed, chunks);
         assert!(!folded.landed);
@@ -726,7 +881,11 @@ mod tests {
         let chunks = chunk(&users(0..2), 2);
         let folded = fold_outcomes(
             &chunks,
-            vec![ChunkOutcome::Partial { failed: users(0..2), rejected: vec![], error: "x".into() }],
+            vec![ChunkOutcome::Partial {
+                failed: users(0..2),
+                rejected: vec![],
+                error: "x".into(),
+            }],
         );
         assert!(!folded.landed);
     }
@@ -745,10 +904,20 @@ mod tests {
             &chunks,
             vec![
                 ChunkOutcome::Whole { error: "e".into() },
-                ChunkOutcome::Partial { failed: vec!["u4".into()], rejected: vec![], error: "e2".into() },
+                ChunkOutcome::Partial {
+                    failed: vec!["u4".into()],
+                    rejected: vec![],
+                    error: "e2".into(),
+                },
             ],
         );
-        assert_eq!(folded.owed, vec![vec!["u0".to_owned(), "u1".into(), "u2".into()], vec!["u4".to_owned()]]);
+        assert_eq!(
+            folded.owed,
+            vec![
+                vec!["u0".to_owned(), "u1".into(), "u2".into()],
+                vec!["u4".to_owned()]
+            ]
+        );
         assert!(folded.landed);
     }
 
@@ -781,6 +950,6 @@ mod tests {
         // `Router::prepare` needs a Redis handle to construct; its pure parts are covered in
         // `contract` (routing, stripping, compact, score) and above (chunking). A construction-level test
         // belongs in the Redis-backed suite (tests/redis.rs).
-        assert!(OUTBOX_CHUNK > 0 && OUTBOX_PARALLEL > 0);
+        const { assert!(OUTBOX_CHUNK > 0 && OUTBOX_PARALLEL > 0) };
     }
 }

@@ -29,13 +29,20 @@
 //! First start reads from the END of the topics (`LastOffset` in Go): a brand-new deployment must not replay
 //! the topics' whole retention into everyone's outbox. After that, committed offsets take over.
 //!
+//! Known difference: rdkafka enforces `max.poll.interval.ms` (5 min by default) and this loop does not poll
+//! while a record is being retried, so an outage longer than that makes the consumer leave the group and
+//! rejoin (Go's reader heartbeats independently). Nothing is lost: the stuck record was never committed.
+//! Needs a consumer-config knob in `bliss-kafka` (see REQUESTS.md).
+//!
 //! Not ported: OpenTelemetry consumer spans; `ws_fanout_commit_outstanding_records` /
 //! `ws_fanout_consumer_paused` / `ws_fanout_persist_*` (they belong to the broadcast consumer, which this
 //! binary does not implement).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bliss_kafka::consumer::{Consumer, ReceivedMessage};
@@ -45,7 +52,7 @@ use tokio::sync::watch;
 
 use crate::contract::FANOUT_TOPICS;
 use crate::metrics as m;
-use crate::park::{KafkaParker, ParkPolicy, Record, PARKED_VERSION};
+use crate::park::{KafkaParker, PARKED_VERSION, ParkPolicy, Record};
 use crate::router::{Job, Router, jittered_delay};
 
 /// The shared group id for routed delivery.
@@ -75,12 +82,21 @@ pub struct Parking {
 pub struct RouteConsumer {
     router: Router,
     parking: Option<Parking>,
+    /// Unix ms at which the record being retried first failed; 0 when not blocked (Go `stuckSince`). A 1 s
+    /// ticker in [`spawn`] turns it into `ws_route_stuck_seconds`, so the gauge keeps climbing during a single
+    /// call that hangs (Go reads it at scrape time).
+    stuck_since_ms: AtomicI64,
 }
+
+/// Offsets are committed at most this often (Go `CommitInterval`: `CommitMessages` is an enqueue).
+const COMMIT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// Log on the first failure and then at doubling intervals, so a long outage leaves a readable trail instead
@@ -98,12 +114,38 @@ async fn wait_for(shutdown: &mut watch::Receiver<bool>, delay: Duration) -> bool
 
 impl RouteConsumer {
     pub fn new(router: Router, parking: Option<Parking>) -> Self {
-        Self { router, parking }
+        Self {
+            router,
+            parking,
+            stuck_since_ms: AtomicI64::new(0),
+        }
+    }
+
+    /// Note that the current record has started failing (only the first failure counts: the persist and
+    /// route stages of one record share one blocked-since time, as Go's `CompareAndSwap(0, ..)`).
+    fn mark_stuck(&self, started: Instant) {
+        let since =
+            unix_ms().saturating_sub(i64::try_from(started.elapsed().as_millis()).unwrap_or(0));
+        let _ =
+            self.stuck_since_ms
+                .compare_exchange(0, since, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Seconds the current record has been blocked (0 when it is not).
+    pub fn stuck_seconds(&self) -> f64 {
+        match self.stuck_since_ms.load(Ordering::Relaxed) {
+            0 => 0.0,
+            since => (unix_ms().saturating_sub(since)).max(0) as f64 / 1000.0,
+        }
     }
 
     /// Take one record to a finished state; `true` once its offset may move (durable and routed, or skipped
     /// because no retry could ever make it deliverable), `false` only when shutdown arrived first.
-    async fn deliver(&self, shutdown: &mut watch::Receiver<bool>, message: &ReceivedMessage) -> bool {
+    async fn deliver(
+        &self,
+        shutdown: &mut watch::Receiver<bool>,
+        message: &ReceivedMessage,
+    ) -> bool {
         // Once per event, not per attempt, so retries do not inflate it.
         metrics::counter!(m::EVENTS_CONSUMED).increment(1);
         let Some(raw) = message.payload.as_deref() else {
@@ -112,18 +154,26 @@ impl RouteConsumer {
         let Some(mut job) = self.router.prepare(raw) else {
             return true;
         };
-        let done = self.persist(shutdown, message, &mut job).await && self.route(shutdown, &job).await;
+        let done =
+            self.persist(shutdown, message, &mut job).await && self.route(shutdown, &job).await;
+        self.stuck_since_ms.store(0, Ordering::Relaxed);
         metrics::gauge!(m::ROUTE_STUCK_SECONDS).set(0.0);
         done
     }
 
     /// Make the event durable for every recipient, retrying what failed.
-    async fn persist(&self, shutdown: &mut watch::Receiver<bool>, message: &ReceivedMessage, job: &mut Job) -> bool {
+    async fn persist(
+        &self,
+        shutdown: &mut watch::Receiver<bool>,
+        message: &ReceivedMessage,
+        job: &mut Job,
+    ) -> bool {
         let started = Instant::now();
         let mut attempt: u32 = 0;
         loop {
             attempt = attempt.saturating_add(1);
-            let outcome = tokio::time::timeout(PERSIST_ATTEMPT_TIMEOUT, self.router.persist(job)).await;
+            let outcome =
+                tokio::time::timeout(PERSIST_ATTEMPT_TIMEOUT, self.router.persist(job)).await;
             let error = match outcome {
                 Ok(Ok(())) => return true,
                 Ok(Err(error)) => error,
@@ -135,7 +185,7 @@ impl RouteConsumer {
             if *shutdown.borrow() {
                 return false;
             }
-            metrics::gauge!(m::ROUTE_STUCK_SECONDS).set(started.elapsed().as_secs_f64());
+            self.mark_stuck(started);
             metrics::counter!(m::ROUTE_RETRIES).increment(1);
             if should_log(attempt) {
                 tracing::error!(
@@ -148,10 +198,19 @@ impl RouteConsumer {
                     "outbox write failed; retrying without committing the offset"
                 );
             }
-            if self.try_park(message, job, attempt, started.elapsed()).await && job.owed() == 0 {
+            if self
+                .try_park(message, job, attempt, started.elapsed())
+                .await
+                && job.owed() == 0
+            {
                 return true;
             }
-            if wait_for(shutdown, jittered_delay(ROUTE_RETRY_BASE, ROUTE_RETRY_MAX, attempt)).await {
+            if wait_for(
+                shutdown,
+                jittered_delay(ROUTE_RETRY_BASE, ROUTE_RETRY_MAX, attempt),
+            )
+            .await
+            {
                 return false;
             }
         }
@@ -159,12 +218,20 @@ impl RouteConsumer {
 
     /// Park the owed recipients the policy gives up on. A recipient leaves the owed set only after the record
     /// carrying its write has been durably produced.
-    async fn try_park(&self, message: &ReceivedMessage, job: &mut Job, attempts: u32, age: Duration) -> bool {
+    async fn try_park(
+        &self,
+        message: &ReceivedMessage,
+        job: &mut Job,
+        attempts: u32,
+        age: Duration,
+    ) -> bool {
         let Some(parking) = &self.parking else {
             return false;
         };
         let healthy = job.had_success() || self.router.recently_wrote(HEALTHY_WINDOW);
-        let selected = parking.policy.select(age, healthy, &job.owed_users(), job.refusals());
+        let selected = parking
+            .policy
+            .select(age, healthy, &job.owed_users(), job.refusals());
         if selected.is_empty() {
             return false;
         }
@@ -203,7 +270,8 @@ impl RouteConsumer {
                 return false;
             }
         }
-        metrics::counter!(m::PARKED_RECIPIENTS, "reason" => reason).increment(selected.len() as u64);
+        metrics::counter!(m::PARKED_RECIPIENTS, "reason" => reason)
+            .increment(selected.len() as u64);
         tracing::error!(
             kind = %job.event.kind,
             event_id = %job.event.event_id,
@@ -225,7 +293,8 @@ impl RouteConsumer {
         let mut attempt: u32 = 0;
         loop {
             attempt = attempt.saturating_add(1);
-            let outcome = tokio::time::timeout(LOOKUP_ATTEMPT_TIMEOUT, self.router.dispatch(job)).await;
+            let outcome =
+                tokio::time::timeout(LOOKUP_ATTEMPT_TIMEOUT, self.router.dispatch(job)).await;
             let error = match outcome {
                 Ok(Ok(())) => return true,
                 Ok(Err(error)) => error,
@@ -234,7 +303,7 @@ impl RouteConsumer {
             if *shutdown.borrow() {
                 return false;
             }
-            metrics::gauge!(m::ROUTE_STUCK_SECONDS).set(started.elapsed().as_secs_f64());
+            self.mark_stuck(started);
             metrics::counter!(m::ROUTE_RETRIES).increment(1);
             if started.elapsed() >= ROUTE_GIVE_UP_AFTER {
                 metrics::counter!(m::ROUTE_ABANDONED).increment(1);
@@ -256,7 +325,12 @@ impl RouteConsumer {
                     "routing lookup failed; retrying without committing the offset"
                 );
             }
-            if wait_for(shutdown, jittered_delay(ROUTE_RETRY_BASE, ROUTE_RETRY_MAX, attempt)).await {
+            if wait_for(
+                shutdown,
+                jittered_delay(ROUTE_RETRY_BASE, ROUTE_RETRY_MAX, attempt),
+            )
+            .await
+            {
                 return false;
             }
         }
@@ -283,32 +357,59 @@ impl RouteConsumer {
                 continue;
             }
             stuck.on_batch_fetched(&batch);
-            for message in &batch {
+            // Offsets are committed after each record is finished, but paced like Go's CommitInterval: the
+            // highest finished offset per partition is flushed at most once a second, at the end of a batch
+            // and before leaving on shutdown. (A flush per record would be one OffsetCommit request per event.)
+            let mut finished: HashMap<(String, i32), i64> = HashMap::new();
+            let mut last_flush = Instant::now();
+            let mut flushed_topics: Vec<&str> = Vec::new();
+            let mut stopped = false;
+            for (index, message) in batch.iter().enumerate() {
                 if let Some(timestamp) = message.timestamp.filter(|ts| *ts > 0) {
                     metrics::histogram!(m::EVENT_AGE, "topic" => message.topic.clone())
                         .record(((unix_ms() - timestamp).max(0)) as f64 / 1000.0);
                 }
                 if !self.deliver(shutdown, message).await {
                     // Shutting down mid-retry: the event is NOT processed, so its offset must not move; the
-                    // next start re-reads it from the committed one.
-                    return Ok(());
+                    // next start re-reads it from the committed one. Earlier finished records still commit.
+                    stopped = true;
+                    break;
                 }
-                match consumer.commit_offset(&message.topic, message.partition, message.offset) {
-                    Ok(()) => stuck.on_commit(std::iter::once(message.topic.as_str())),
-                    Err(error) => {
-                        m::stage_error(m::STAGE_FANOUT_COMMIT, false);
-                        tracing::warn!(
-                            topic = %message.topic,
-                            partition = message.partition,
-                            offset = message.offset,
-                            error = %error,
-                            "kafka commit failed; event will be re-read"
-                        );
-                    }
+                finished.insert((message.topic.clone(), message.partition), message.offset);
+                flushed_topics.push(message.topic.as_str());
+                // Records still waiting in this batch are the ones in flight: keep the stuck-consumer age
+                // gauge on the oldest of THEM instead of clearing it when the first record commits.
+                stuck.on_batch_fetched(&batch[index + 1..]);
+                if last_flush.elapsed() >= COMMIT_INTERVAL {
+                    self.flush_commits(consumer, &mut finished);
+                    last_flush = Instant::now();
                 }
             }
+            self.flush_commits(consumer, &mut finished);
+            if stopped {
+                return Ok(());
+            }
+            stuck.on_commit(flushed_topics.iter().copied());
         }
         Ok(())
+    }
+
+    /// Commit the highest finished offset of each partition. A failure is logged and not retried: the next
+    /// successful commit carries the offset, and blocking would stall delivery for a bookkeeping error whose
+    /// worst case is re-reading an event clients already dedupe.
+    fn flush_commits(&self, consumer: &Consumer, finished: &mut HashMap<(String, i32), i64>) {
+        for ((topic, partition), offset) in finished.drain() {
+            if let Err(error) = consumer.commit_offset(&topic, partition, offset) {
+                m::stage_error(m::STAGE_FANOUT_COMMIT, false);
+                tracing::warn!(
+                    topic = %topic,
+                    partition,
+                    offset,
+                    error = %error,
+                    "kafka commit failed; event will be re-read"
+                );
+            }
+        }
     }
 }
 
@@ -323,16 +424,39 @@ pub fn spawn(
     tokio::spawn(async move {
         let mut stuck = StuckTracker::new("delivery-svc", CONSUMER_GROUP);
         let mut attempt: u32 = 0;
+        // `ws_route_stuck_seconds` is a scrape-time gauge in Go; refresh it every second so it keeps climbing
+        // while one call hangs.
+        let ticker = {
+            let consumer = Arc::clone(&consumer);
+            let mut stop = shutdown.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                loop {
+                    tokio::select! {
+                        _ = stop.changed() => return,
+                        _ = tick.tick() => metrics::gauge!(m::ROUTE_STUCK_SECONDS).set(consumer.stuck_seconds()),
+                    }
+                }
+            })
+        };
         tracing::info!(group = CONSUMER_GROUP, topics = ?FANOUT_TOPICS, "routed delivery consumer started");
         while !*shutdown.borrow() {
-            let connected =
-                Consumer::with_offset_reset(&brokers, CONSUMER_GROUP, &FANOUT_TOPICS, security.clone(), "latest");
+            let connected = Consumer::with_offset_reset(
+                &brokers,
+                CONSUMER_GROUP,
+                &FANOUT_TOPICS,
+                security.clone(),
+                "latest",
+            );
             let connection = match connected {
                 Ok(connection) => connection,
                 Err(error) => {
                     attempt = attempt.saturating_add(1);
                     let delay = RECONNECT_BASE
-                        .saturating_mul(1u32.checked_shl(attempt.saturating_sub(1).min(5)).unwrap_or(32))
+                        .saturating_mul(
+                            1u32.checked_shl(attempt.saturating_sub(1).min(5))
+                                .unwrap_or(32),
+                        )
                         .min(RECONNECT_MAX);
                     tracing::warn!(attempt, delay_s = delay.as_secs(), error = %error, "kafka_connect_retry");
                     if wait_for(&mut shutdown, delay).await {
@@ -342,7 +466,10 @@ pub fn spawn(
                 }
             };
             attempt = 0;
-            if let Err(error) = consumer.run_connected(&connection, &mut stuck, &mut shutdown).await {
+            if let Err(error) = consumer
+                .run_connected(&connection, &mut stuck, &mut shutdown)
+                .await
+            {
                 tracing::error!(error = %error, "kafka read failed");
                 if wait_for(&mut shutdown, Duration::from_secs(1)).await {
                     break;
@@ -350,6 +477,7 @@ pub fn spawn(
             }
         }
         stuck.on_shutdown();
+        let _ = ticker.await;
         metrics::gauge!(m::ROUTE_STUCK_SECONDS).set(0.0);
         tracing::info!("routed delivery consumer stopped");
     })

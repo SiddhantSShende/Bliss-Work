@@ -24,8 +24,17 @@ impl<V: Clone> TtlCache<V> {
     }
 
     /// Tests inject a clock.
-    pub fn with_clock(ttl: Duration, max: usize, now: Box<dyn Fn() -> Instant + Send + Sync>) -> Self {
-        Self { ttl, max: max.max(1), entries: RwLock::new(HashMap::new()), now }
+    pub fn with_clock(
+        ttl: Duration,
+        max: usize,
+        now: Box<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Self {
+        Self {
+            ttl,
+            max: max.max(1),
+            entries: RwLock::new(HashMap::new()),
+            now,
+        }
     }
 
     pub fn get(&self, key: &str) -> Option<V> {
@@ -36,7 +45,9 @@ impl<V: Clone> TtlCache<V> {
 
     pub fn put(&self, key: &str, value: V) {
         let now = (self.now)();
-        let Ok(mut entries) = self.entries.write() else { return };
+        let Ok(mut entries) = self.entries.write() else {
+            return;
+        };
         if !entries.contains_key(key) && entries.len() >= self.max {
             entries.retain(|_, (_, expires)| now < *expires);
             if entries.len() >= self.max {
@@ -71,7 +82,10 @@ mod tests {
         let origin = Instant::now();
         let offset = Arc::new(AtomicU64::new(0));
         let shared = Arc::clone(&offset);
-        (offset, Box::new(move || origin + Duration::from_secs(shared.load(Ordering::SeqCst))))
+        (
+            offset,
+            Box::new(move || origin + Duration::from_secs(shared.load(Ordering::SeqCst))),
+        )
     }
 
     #[test]

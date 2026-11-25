@@ -1,32 +1,69 @@
 [package]
 name = "auth-svc"
-description = "Rust port of auth-svc: the pieces that do not depend on the open JWT-aud / D-04 / D-07 / BW2-03 decisions. Source only; no HTTP server, database or Kafka wiring yet."
+description = "Rust implementation of auth-svc (identity keystone); legacy Python remains the rollback path."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# STATUS: written without a compiler; never compiled or executed. Not yet a workspace member:
-# the lead adds "auth-svc" to rust-services/Cargo.toml `members` and the matching
-# [[package]] entry to Cargo.lock (see docs/migration/rust/auth-svc-migration.md, section
-# "Needed by the lead").
+# STATUS: written without a compiler; never compiled or executed. NOT a workspace member yet:
+# the lead adds "auth-svc" to rust-services/Cargo.toml `members` and the matching [[package]]
+# entry (with the dependency list below) to Cargo.lock; see REQUESTS.md `## LOCK-EDITS`.
+
+[lib]
+name = "auth_svc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "auth-svc"
+path = "src/main.rs"
 
 [dependencies]
 argon2 = { workspace = true }
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
 base64 = "0.22"
+# CAPTCHA renderer (owner instruction 2026-11-25, resolves Q-CAPTCHA): glyph rasterizer + PNG writer. flate2 and crc32fast
+# are already in the lock (flate2 with the zlib-rs backend only); ab_glyph is new (MIT/Apache-2.0, pure Rust).
+ab_glyph = "0.2"
+crc32fast = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+bliss-auth = { path = "../crates/bliss-auth" }
 bliss-authz = { path = "../crates/bliss-authz" }
 bliss-config = { path = "../crates/bliss-config" }
+bliss-crypto = { path = "../crates/bliss-crypto", features = ["postgres"] }
+bliss-db = { path = "../crates/bliss-db", features = ["system-scope"] }
+bliss-error = { path = "../crates/bliss-error", features = ["axum"] }
+bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
+bliss-internal-auth = { path = "../crates/bliss-internal-auth" }
+bliss-kafka = { path = "../crates/bliss-kafka" }
 bliss-observability = { path = "../crates/bliss-observability" }
+bliss-outbox = { path = "../crates/bliss-outbox" }
+bliss-redis = { path = "../crates/bliss-redis" }
+form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false }
 getrandom = { workspace = true }
 hmac = { workspace = true }
+metrics = { workspace = true }
+metrics-exporter-prometheus = "0.16"
+percent-encoding = "2"
+redis = { version = "1.8", default-features = false, features = ["script", "tokio-comp", "tokio-rustls-comp"] }
 regex = { workspace = true }
+reqwest = { workspace = true }
 ring = "0.17"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha1 = "0.10"
 sha2 = { workspace = true }
+sqlx = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

@@ -37,7 +37,10 @@ use tokio::sync::Semaphore;
 use crate::gateway::Hub;
 use crate::metrics::{CACHE_HIT, CACHE_MISS, CACHE_NODE_ADDR, ROUTE_CACHE};
 use crate::presence_store::{self, now_ms, stale_before};
-use crate::push::{CALLER_GATEWAY_PEER, CALLER_HEADER, PATH, PUSH_JWT_HEADER, SigningKey, TOKEN_HEADER, mint_push_jwt};
+use crate::push::{
+    CALLER_GATEWAY_PEER, CALLER_HEADER, PATH, PUSH_JWT_HEADER, SigningKey, TOKEN_HEADER,
+    mint_push_jwt,
+};
 use crate::router::{AddrCache, nodes_of_members};
 use crate::ws_metrics;
 
@@ -45,9 +48,33 @@ use crate::ws_metrics;
 pub const MAX_PARALLEL_PUSHES: usize = 16;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Makes an advertise address usable as a base URL (`normalizeAddr`).
+///
+/// The value is joined to a path and used as a URL, so a bare `host:port` (the most natural thing to write, and what
+/// a Kubernetes downward-API fieldRef yields on its own) would produce `10.1.2.3/internal/push`, which is not a URL and
+/// fails at request-build time rather than anywhere informative. The scheme is supplied (`http://`) unless one is
+/// present (matched case-sensitively, as Go does), and ALL trailing slashes are trimmed because the path is appended
+/// and `//internal/push` is a different route. Empty (after trimming) stays empty: no address advertised.
+pub fn normalize_addr(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        return String::new();
+    }
+    let with_scheme = if value.starts_with("http://") || value.starts_with("https://") {
+        value.to_owned()
+    } else {
+        format!("http://{value}")
+    };
+    with_scheme.trim_end_matches('/').to_owned()
+}
+
 /// `node:<id>`, hash-tagged under a cluster.
 pub fn node_key(clustered: bool, node_id: &str) -> String {
-    if clustered { format!("node:{{{node_id}}}") } else { format!("node:{node_id}") }
+    if clustered {
+        format!("node:{{{node_id}}}")
+    } else {
+        format!("node:{node_id}")
+    }
 }
 
 /// Where the users NOT served locally must be pushed.
@@ -64,7 +91,12 @@ pub struct Plan {
 ///
 /// A user with sockets on two peers is ONE reachable recipient, not two (a set, not a count: otherwise a
 /// two-device user would mask an unroutable one); this node's id is skipped (already delivered locally).
-pub fn plan(user_ids: &[String], local_served: &HashSet<String>, nodes_per_user: &[Vec<String>], self_node: &str) -> Plan {
+pub fn plan(
+    user_ids: &[String],
+    local_served: &HashSet<String>,
+    nodes_per_user: &[Vec<String>],
+    self_node: &str,
+) -> Plan {
     let mut served: HashSet<&str> = local_served.iter().map(String::as_str).collect();
     let mut order: Vec<String> = Vec::new();
     let mut groups: HashMap<String, Vec<String>> = HashMap::new();
@@ -109,7 +141,12 @@ struct BroadcastInner<'a> {
 
 /// The exact bytes of one broadcast request. The credential is bound to them, so serialize once and send these.
 pub fn broadcast_body(users: &[String], payload: &RawValue) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(&BroadcastBody { broadcast: BroadcastInner { user_ids: users, payload } })
+    serde_json::to_vec(&BroadcastBody {
+        broadcast: BroadcastInner {
+            user_ids: users,
+            payload,
+        },
+    })
 }
 
 struct Remote {
@@ -135,8 +172,19 @@ pub struct PeerFanout {
 
 impl PeerFanout {
     /// Local-only delivery (no advertised address).
-    pub fn local_only(hub: Arc<Hub>, redis: Arc<Redis>, clustered: bool, self_node: String) -> Arc<Self> {
-        Arc::new(Self { hub, redis, clustered, self_node, remote: None })
+    pub fn local_only(
+        hub: Arc<Hub>,
+        redis: Arc<Redis>,
+        clustered: bool,
+        self_node: String,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            hub,
+            redis,
+            clustered,
+            self_node,
+            remote: None,
+        })
     }
 
     /// Cross-node delivery. `signing_key` `None` means the deprecated unsigned form, which the caller must have
@@ -160,7 +208,12 @@ impl PeerFanout {
             redis,
             clustered,
             self_node,
-            remote: Some(Remote { http, token: internal_token, signing_key, addrs: AddrCache::default() }),
+            remote: Some(Remote {
+                http,
+                token: internal_token,
+                signing_key,
+                addrs: AddrCache::default(),
+            }),
         }))
     }
 
@@ -197,15 +250,30 @@ impl PeerFanout {
 
     /// Step 2 of [`PeerFanout::deliver`] alone: push to the nodes holding `user_ids` other than this one.
     /// `local_served` are the users already served in-process (they only drive the unroutable count).
-    pub async fn deliver_remote(self: &Arc<Self>, user_ids: &[String], payload: &[u8], local_served: &HashSet<String>) {
+    pub async fn deliver_remote(
+        self: &Arc<Self>,
+        user_ids: &[String],
+        payload: &[u8],
+        local_served: &HashSet<String>,
+    ) {
         if self.remote.is_none() {
             return;
         }
         // 2. Everyone else, via the nodes that actually hold them.
-        let keys: Vec<String> = user_ids.iter().map(|id| presence_store::user_key(self.clustered, id)).collect();
+        let keys: Vec<String> = user_ids
+            .iter()
+            .map(|id| presence_store::user_key(self.clustered, id))
+            .collect();
         let lookup_started = std::time::Instant::now();
-        let lookup = self.redis.zrangebyscore_pipeline(&keys, stale_before(now_ms()) as f64).await;
-        crate::metrics::observe_redis(crate::metrics::PURPOSE_NODES, lookup_started, lookup.is_ok());
+        let lookup = self
+            .redis
+            .zrangebyscore_pipeline(&keys, stale_before(now_ms()) as f64)
+            .await;
+        crate::metrics::observe_redis(
+            crate::metrics::PURPOSE_NODES,
+            lookup_started,
+            lookup.is_ok(),
+        );
         let members = match lookup {
             Ok(members) => members,
             Err(error) => {
@@ -213,7 +281,8 @@ impl PeerFanout {
                 return;
             }
         };
-        let nodes_per_user: Vec<Vec<String>> = members.iter().map(|m| nodes_of_members(m)).collect();
+        let nodes_per_user: Vec<Vec<String>> =
+            members.iter().map(|m| nodes_of_members(m)).collect();
         let plan = plan(user_ids, local_served, &nodes_per_user, &self.self_node);
         // Reachable nowhere: usually a peer who disconnected between the presence read and now, but on a fleet
         // with no advertised address it is EVERY non-local recipient, and this counter is the only thing that
@@ -224,7 +293,10 @@ impl PeerFanout {
         if plan.by_node.is_empty() {
             return;
         }
-        let Ok(raw) = String::from_utf8(payload.to_vec()).map_err(|_| ()).and_then(|text| RawValue::from_string(text).map_err(|_| ())) else {
+        let Ok(raw) = String::from_utf8(payload.to_vec())
+            .map_err(|_| ())
+            .and_then(|text| RawValue::from_string(text).map_err(|_| ()))
+        else {
             tracing::warn!("peer fanout payload is not valid JSON; not pushed");
             return;
         };
@@ -260,20 +332,38 @@ impl PeerFanout {
                 tracing::warn!(node = %node, users = users.len(), error = %error, "fanout push failed");
             }
         }
-        ws_metrics::node_fanout_request(if matches!(result, Ok(())) { "ok" } else { "error" });
+        ws_metrics::node_fanout_request(if matches!(result, Ok(())) {
+            "ok"
+        } else {
+            "error"
+        });
     }
 
     async fn resolve(&self, remote: &Remote, node: &str) -> Result<Option<String>, String> {
         if let Some(addr) = remote.addrs.get(node) {
-            metrics::counter!(ROUTE_CACHE, "cache" => CACHE_NODE_ADDR, "result" => CACHE_HIT).increment(1);
+            metrics::counter!(ROUTE_CACHE, "cache" => CACHE_NODE_ADDR, "result" => CACHE_HIT)
+                .increment(1);
             return Ok(Some(addr));
         }
-        metrics::counter!(ROUTE_CACHE, "cache" => CACHE_NODE_ADDR, "result" => CACHE_MISS).increment(1);
+        metrics::counter!(ROUTE_CACHE, "cache" => CACHE_NODE_ADDR, "result" => CACHE_MISS)
+            .increment(1);
         let fetch_started = std::time::Instant::now();
-        let fetched = self.redis.get_pipeline(&[node_key(self.clustered, node)]).await;
-        crate::metrics::observe_redis(crate::metrics::PURPOSE_NODES, fetch_started, fetched.is_ok());
+        let fetched = self
+            .redis
+            .get_pipeline(&[node_key(self.clustered, node)])
+            .await;
+        crate::metrics::observe_redis(
+            crate::metrics::PURPOSE_NODES,
+            fetch_started,
+            fetched.is_ok(),
+        );
         let fetched = fetched.map_err(|error| error.to_string())?;
-        match fetched.into_iter().next().flatten().filter(|addr| !addr.is_empty()) {
+        match fetched
+            .into_iter()
+            .next()
+            .flatten()
+            .filter(|addr| !addr.is_empty())
+        {
             Some(addr) => {
                 remote.addrs.put(node, &addr);
                 Ok(Some(addr))
@@ -284,7 +374,12 @@ impl PeerFanout {
         }
     }
 
-    async fn send(&self, node: &str, users: &[String], payload: &RawValue) -> Result<(), SendError> {
+    async fn send(
+        &self,
+        node: &str,
+        users: &[String],
+        payload: &RawValue,
+    ) -> Result<(), SendError> {
         let Some(remote) = &self.remote else {
             return Err(SendError::Unreachable);
         };
@@ -293,7 +388,8 @@ impl PeerFanout {
             Ok(None) => return Err(SendError::Unreachable),
             Err(error) => return Err(SendError::Failed(format!("resolve node {node}: {error}"))),
         };
-        let body = broadcast_body(users, payload).map_err(|error| SendError::Failed(format!("marshal: {error}")))?;
+        let body = broadcast_body(users, payload)
+            .map_err(|error| SendError::Failed(format!("marshal: {error}")))?;
         let mut request = remote
             .http
             .post(format!("{}{PATH}", addr.trim_end_matches('/')))
@@ -311,7 +407,10 @@ impl PeerFanout {
             Ok(response) if response.status().as_u16() == 200 => Ok(()),
             Ok(response) => {
                 remote.addrs.forget(node);
-                Err(SendError::Failed(format!("status {}", response.status().as_u16())))
+                Err(SendError::Failed(format!(
+                    "status {}",
+                    response.status().as_u16()
+                )))
             }
             Err(error) => {
                 // A push that failed is the strongest evidence a cached address no longer points at a live pod.
@@ -332,6 +431,27 @@ mod tests {
 
     fn nodes(ids: &[&[&str]]) -> Vec<Vec<String>> {
         ids.iter().map(|group| users(group)).collect()
+    }
+
+    #[test]
+    fn an_advertise_address_becomes_a_base_url() {
+        assert_eq!(normalize_addr("10.1.2.3:8080"), "http://10.1.2.3:8080");
+        assert_eq!(
+            normalize_addr("  gw-1.internal:8080  "),
+            "http://gw-1.internal:8080"
+        );
+        assert_eq!(
+            normalize_addr("http://10.1.2.3:8080/"),
+            "http://10.1.2.3:8080"
+        );
+        assert_eq!(
+            normalize_addr("https://gw.example///"),
+            "https://gw.example"
+        );
+        assert_eq!(normalize_addr(""), "");
+        assert_eq!(normalize_addr("   "), "");
+        // The scheme check is case-sensitive, as in Go: an upper-case scheme gets a second one prefixed.
+        assert_eq!(normalize_addr("HTTP://h:1"), "http://HTTP://h:1");
     }
 
     #[test]
@@ -361,10 +481,18 @@ mod tests {
     #[test]
     fn users_are_grouped_per_remote_node_in_first_seen_order() {
         let ids = users(&["a", "b", "c"]);
-        let result = plan(&ids, &HashSet::new(), &nodes(&[&["n2"], &["n1"], &["n2", "n1"]]), "me");
+        let result = plan(
+            &ids,
+            &HashSet::new(),
+            &nodes(&[&["n2"], &["n1"], &["n2", "n1"]]),
+            "me",
+        );
         assert_eq!(
             result.by_node,
-            [("n2".to_owned(), users(&["a", "c"])), ("n1".to_owned(), users(&["b", "c"]))]
+            [
+                ("n2".to_owned(), users(&["a", "c"])),
+                ("n1".to_owned(), users(&["b", "c"]))
+            ]
         );
         assert_eq!(result.unroutable, 0);
     }
@@ -396,7 +524,8 @@ mod tests {
 
     #[test]
     fn the_broadcast_wire_form_is_the_peer_protocol_with_a_verbatim_payload() {
-        let payload = RawValue::from_string(r#"{"type":"presence.online","n":1.50}"#.to_owned()).unwrap();
+        let payload =
+            RawValue::from_string(r#"{"type":"presence.online","n":1.50}"#.to_owned()).unwrap();
         let body = broadcast_body(&users(&["u1", "u2"]), &payload).unwrap();
         assert_eq!(
             String::from_utf8(body).unwrap(),
@@ -408,7 +537,10 @@ mod tests {
     fn a_node_answer_other_than_200_is_a_failure_but_unregistered_is_not() {
         // The classification lives in `push_to_node`: Unreachable counts as unroutable, Failed is logged.
         assert!(matches!(SendError::Unreachable, SendError::Unreachable));
-        assert!(matches!(SendError::Failed("x".into()), SendError::Failed(_)));
+        assert!(matches!(
+            SendError::Failed("x".into()),
+            SendError::Failed(_)
+        ));
         assert_eq!(MAX_PARALLEL_PUSHES, 16);
     }
 }

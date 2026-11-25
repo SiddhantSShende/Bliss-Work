@@ -27,6 +27,12 @@ pub struct Config {
     pub data_kek_passphrase: String,
     pub data_kek_salt: String,
     pub data_blind_index_key: String,
+    /// `DATA_KEK_VERSION` (legacy `data_kek_version`, default 1): the KEK version new DEKs are wrapped under.
+    pub data_kek_version: i64,
+    /// `DATA_DEK_CACHE_TTL_SECONDS` (legacy `data_dek_cache_ttl_seconds`, default 300.0).
+    pub data_dek_cache_ttl: Duration,
+    /// `OTEL_EXPORTER_OTLP_ENDPOINT` set and non-empty (see `trace.rs`).
+    pub tracing_enabled: bool,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -115,6 +121,19 @@ impl Config {
             )));
         }
 
+        // pydantic-settings: a variable that is set and cannot be parsed as its type fails startup.
+        let data_kek_version = value(env, "DATA_KEK_VERSION", "1")
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| ConfigError("invalid DATA_KEK_VERSION".into()))?;
+        let data_dek_cache_ttl = value(env, "DATA_DEK_CACHE_TTL_SECONDS", "300.0")
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+            .map(Duration::from_secs_f64)
+            .ok_or_else(|| ConfigError("invalid DATA_DEK_CACHE_TTL_SECONDS".into()))?;
+
         let brokers = value(env, "KAFKA_BROKERS", "kafka:9092");
         let kafka_brokers: Vec<String> = brokers
             .split(',')
@@ -166,6 +185,9 @@ impl Config {
             data_kek_passphrase,
             data_kek_salt,
             data_blind_index_key,
+            data_kek_version,
+            data_dek_cache_ttl,
+            tracing_enabled: crate::trace::enabled(env),
         })
     }
 
@@ -248,6 +270,21 @@ mod tests {
                 "{key}={bad:?} must be refused"
             );
         }
+    }
+
+    #[test]
+    fn kek_version_and_dek_cache_ttl_are_read_like_the_legacy_settings() {
+        let config = Config::from_env(&prod(&[])).unwrap();
+        assert_eq!(config.data_kek_version, 1);
+        assert_eq!(config.data_dek_cache_ttl, Duration::from_secs(300));
+        let config = Config::from_env(&prod(&[
+            ("DATA_KEK_VERSION", "2"),
+            ("DATA_DEK_CACHE_TTL_SECONDS", "12.5"),
+        ]))
+        .unwrap();
+        assert_eq!(config.data_kek_version, 2);
+        assert_eq!(config.data_dek_cache_ttl, Duration::from_millis(12_500));
+        assert!(Config::from_env(&prod(&[("DATA_KEK_VERSION", "x")])).is_err());
     }
 
     #[test]

@@ -122,3 +122,48 @@ Rollback remains the existing Python image/service and unchanged database schema
 
 The HTTP metrics layer above was first wired with `route_layer` plus a wrapped fallback, which sits INSIDE the rate-limit and auth middleware and so would not have counted their 401/429 responses (the ones the credential-stuffing and rate-limit alerts read). It is now `bliss_http_metrics::instrument(app)`, the outermost layer, applied last in `main.rs`. The stuck tracker is created once per consumer task (outside the reconnect loop) and zeroed only on deliberate shutdown, because the stuck-consumer alert has `for: 30m`.
 
+
+## Re-audit and source-gap closure, 2026-11-23 (source only; never compiled or executed)
+
+Every route, the consumer, the outbox, org purge, retention and the middleware stack were re-read against `services/sticky-svc/app/*` (working copy; see the note on `auth.py` below). Business logic (transitions, pin/unpin transaction, watchdog claim and ladder, dedup, version gate, purge tables, outbox ack-before-mark, retention targets) was found equivalent. Changes made (all in `rust-services/sticky-svc/`):
+
+| Gap | Change | Files |
+|---|---|---|
+| `http_request_size_bytes` / `http_response_size_bytes` missing | service-local count/sum summaries appended to `/metrics`; exact spec for a shared implementation in `REQUESTS.md` (the shared `size.rs` is not wired into `bliss-http-metrics/lib.rs`) | `src/http_size.rs`, `main.rs`, `app.rs::metrics` |
+| Kafka `traceparent`: Rust ALWAYS emitted one, built from a `u128` formatted `{:016x}` (up to 32 hex digits = an invalid W3C header); legacy emits nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, then a fresh sampled root `traceparent` per record, never `tracestate` | env-gated header, valid format, W3C parse/child helpers for a future HTTP/consumer hop; spans/export need OTel crates (REQUESTS.md) | `src/trace.rs`, `workers.rs`, `config.rs`, `main.rs` |
+| `/docs`, `/redoc`, `/openapi.json` (served outside production, 404 in production) | routes registered only when not production; hand-written OpenAPI 3.1 document, Swagger/ReDoc HTML from FastAPI's templates. Semantically intended, never diffed against real FastAPI output; `/docs/oauth2-redirect` not reproduced | `src/docs.rs`, `app.rs::router` |
+| 405 had no `Allow` header and an ad-hoc fallback answered 405 for ANY path under `/api/v1/sticky/pins/` (legacy: 404 for unknown sub-paths) | Starlette shape (`{"detail":"Method Not Allowed"}`, sorted `Allow`, no implicit HEAD), unknown paths 404 | `app.rs::json_405`, `middleware.rs::wrap_allow` |
+| `redirect_slashes`: `/api/v1/sticky/pins/` etc. answered 405; Starlette answers 307 to the stripped route | 307 `Location: http://<host><stripped>?<query>` for stripped paths that are routes | `app.rs::not_found_or_redirect` |
+| CORS: preflight answer shape, `Vary: Origin` on every response, 413 body drain | ported from integrations-svc, whose differential verified them against the same Starlette `CORSMiddleware` configuration | `middleware.rs` |
+| slowapi never limits a request that matches no route (404s) | rate limiter skips requests without `MatchedPath` | `middleware.rs` |
+| `includeUnpinned` accepted only 1/true/on/yes and 0/false/off/no | pydantic-core also accepts `t`, `y`, `f`, `n` (case-insensitive) | `app.rs::parse_list_query` |
+| Consumer edge semantics: `org.deleted` with an unparsable id counted as `id_not_a_uuid` (legacy: DB DataError, `rejected_by_db`); non-string truthy ids; `statusVersion` outside int4 rejected before the dedup claim (legacy: only when a write is reached) | aligned | `workers.rs`, `domain.rs` (`plan_transition` takes `i64`) |
+| Production config validation stopped at the first problem; set-but-empty variables were treated as unset | aggregated message like the legacy validator; pydantic empty-string semantics; `a or b` for the two Redis URLs | `config.rs` |
+| Log format was `tracing` default JSON | structlog JSON lines via `bliss_observability::log::Logger::structlog` (service-local layer) | `src/structlog_layer.rs`, `main.rs` |
+| `/metrics` content type | `text/plain; version=0.0.4; charset=utf-8` | `app.rs::metrics` |
+
+### Found, NOT fixable here (shared crate): Kafka partitioner
+
+The shared `bliss_kafka::Producer` assigns kafka-go `Hash` (FNV-1a) partitions, but this service's legacy producer is aiokafka (murmur2). About 91 % of UUID keys land on a different partition at 12 partitions, so a mixed rollout or a rollback splits a key across partitions. Spec and vectors: `rust-services/sticky-svc/REQUESTS.md` item 3. The earlier integrations differential did not catch it (its two keys coincide under both functions at 3 partitions).
+
+### D-06 compatibility notes (rate limiting; not decided)
+
+What the Rust limiter does versus the legacy slowapi limiter (`app/rate_limit.py`). Items marked (L) come from my knowledge of slowapi 0.1.9 / `limits`, not from this repository, and must be confirmed on a disposable Redis with the legacy image before D-06 is answered:
+
+1. Key rule: identical (verified principal `user:<sub>`, else `ip:<X-Forwarded-For entry from the right skipping TRUSTED_PROXY_HOPS>`, else peer). `rate_limit_ip` in `middleware.rs`.
+2. Scope (L): slowapi's default limit is applied per route (bucket = key + endpoint function), not one counter per caller; Rust uses ONE counter per caller across all routes. So Rust is stricter for a caller using several endpoints, and a mixed rollout does not share counters at all.
+3. Window (L): `limits` fixed-window starts at the caller's first hit (TTL from the first `INCR`); Rust uses clock-aligned minute windows (`sticky-svc:ratelimit:<key>:<window>`), plus `EXPIRE 61`.
+4. Redis keys (L): slowapi/`limits` use `LIMITER/<key>/<scope>/600/1/minute`-style keys, never `sticky-svc:ratelimit:...`: buckets are not shared with Python replicas.
+5. Headers: slowapi sets `X-RateLimit-Limit/Remaining/Reset` and `Retry-After` on every decorated response; Rust sets the three `X-RateLimit-*` headers, and `Retry-After` only on 429 (same observation as D-I2). The `Reset` value is an epoch in Rust.
+6. 429 body/headers: identical (`rate_limited` envelope, `Retry-After: 60`, `X-Request-Id`).
+7. Failure mode: both fail open on Redis errors.
+8. Unmatched routes: neither limits a request matching no route (aligned in this pass). A wrong-method request on a known path is counted by Rust; legacy (L) does not count a PARTIAL route match.
+9. `http_rate_limited_total{service}` is a Rust-only counter (no legacy equivalent).
+
+### Legacy-source observation
+
+The working copy's `services/sticky-svc/app/auth.py` has no UUID-claim validation, while the Python parity row above says one was added; the production checkout shows an uncommitted `auth.py` change. The Rust answer for non-UUID `org_id`/`sub` is 401 `missing claims`; which legacy it must match is a question in `REQUESTS.md`.
+
+### Remaining (unchanged) and new unverified code
+
+Python-vs-Rust differential for valid-JWT routes, events and the new CORS/redirect/docs behaviour; Redis authz and distributed rate limiting; rebalance/outage/TLS-SASL Kafka tests; pydantic accepting `"1.0"` for an int query (possibly true in pydantic-core 2.27, `strip_decimal_zeros`; Rust rejects it; not changed without a legacy run). All files listed above are uncompiled: `http_size.rs`, `trace.rs`, `docs.rs`, `structlog_layer.rs`, and edits to `app.rs`, `middleware.rs`, `workers.rs`, `domain.rs`, `config.rs`, `main.rs`, `lib.rs`, `Cargo.toml`. The earlier "check/clippy/tests pass" evidence in this document predates all of it.

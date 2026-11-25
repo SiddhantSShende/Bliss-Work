@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rdkafka::producer::{FutureProducer, FutureRecord, Producer as RdkafkaProducer};
 
-use crate::partitioner::hash_partition;
+use crate::partitioner::Partitioner;
 use crate::security::SecurityConfig;
 
 pub const DEFAULT_RETRY_DEADLINE: Duration = Duration::from_secs(10);
@@ -36,6 +36,7 @@ pub struct Producer {
     brokers: Vec<String>,
     security: SecurityConfig,
     client_id: String,
+    partitioner: Partitioner,
 }
 
 impl Producer {
@@ -67,7 +68,15 @@ impl Producer {
             brokers,
             security,
             client_id: "bliss-producer".to_owned(),
+            partitioner: Partitioner::default(),
         }
+    }
+
+    /// Select the legacy key-to-partition mapping (default: kafka-go `Hash`; use `Partitioner::Murmur2` where the
+    /// service being replaced is a Python/aiokafka producer).
+    pub fn partitioner(mut self, partitioner: Partitioner) -> Self {
+        self.partitioner = partitioner;
+        self
     }
 
     pub fn retry_deadline(mut self, deadline: Duration) -> Self {
@@ -138,7 +147,7 @@ impl Producer {
         let count = self.partitions().await?;
         let mut first_error = None;
         for message in messages {
-            let partition = hash_partition(&message.key, count);
+            let partition = self.partitioner.partition(&message.key, count);
             let record = FutureRecord::to(&self.topic)
                 .payload(&message.value)
                 .key(&message.key)
@@ -168,7 +177,7 @@ impl Producer {
         let count = self.partitions().await?;
         let mut first_error = None;
         for message in messages {
-            let partition = hash_partition(&message.key, count);
+            let partition = self.partitioner.partition(&message.key, count);
             let mut owned_headers = rdkafka::message::OwnedHeaders::new();
             for header in headers {
                 owned_headers = owned_headers.insert(rdkafka::message::Header {

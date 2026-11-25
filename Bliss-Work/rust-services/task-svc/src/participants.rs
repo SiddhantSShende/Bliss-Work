@@ -181,7 +181,10 @@ pub async fn add_participants(
     let me = parse_user(&principal.user_id)?;
     let (org_id, me_id) = (org.as_uuid(), me.as_uuid());
     if body.user_ids.is_empty() && body.channel_ids.is_empty() {
-        return Err(ApiError::new(400, "at least one person or channel required"));
+        return Err(ApiError::new(
+            400,
+            "at least one person or channel required",
+        ));
     }
 
     // Everyone each channel currently holds, resolved before the transaction opens (network call).
@@ -481,8 +484,8 @@ pub async fn withdraw_participant(
             "only the allocator can withdraw a participant",
         ));
     }
-    let assignee_uuid = Uuid::parse_str(assignee_id)
-        .map_err(|_| ApiError::new(422, "invalid assignee id"))?;
+    let assignee_uuid =
+        Uuid::parse_str(assignee_id).map_err(|_| ApiError::new(422, "invalid assignee id"))?;
     let status_version = sqlx::query_scalar::<_, i32>(
         "DELETE FROM task_assignees \
          WHERE org_id = $1 AND task_id = $2 AND assignee_id = $3 \
@@ -577,7 +580,10 @@ mod tests {
             (json!({"userIds": ["nope"]}), vec!["value_error"]),
             (json!({"channelIds": ["nope"]}), vec!["value_error"]),
             (json!({"userIds": "x"}), vec!["list_type"]),
-            (json!({"userIds": [1, 2]}), vec!["string_type", "string_type"]),
+            (
+                json!({"userIds": [1, 2]}),
+                vec!["string_type", "string_type"],
+            ),
             (
                 json!({"channelIds": (0..21).map(|n| Uuid::from_u128(n).to_string()).collect::<Vec<_>>()}),
                 vec!["too_long"],

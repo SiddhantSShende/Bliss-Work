@@ -393,7 +393,10 @@ pub fn rows_to_intervals(loaded: &Loaded, meeting_stint_max_hours: i64) -> Vec<(
 /// Per person, the facts anomaly detection needs that the reconciled timeline cannot carry.
 fn meta(intervals: &[IntervalRow]) -> HashMap<Pair, (i64, HashSet<Uuid>)> {
     let mut out: HashMap<Pair, (i64, HashSet<Uuid>)> = HashMap::new();
-    for row in intervals.iter().filter(|row| row.source == "cursor_primary") {
+    for row in intervals
+        .iter()
+        .filter(|row| row.source == "cursor_primary")
+    {
         let entry = out.entry((row.org, row.user)).or_default();
         if matches!(row.state.as_str(), "ACTIVE" | "FOCUS")
             && let Some(device) = row.device
@@ -422,7 +425,9 @@ pub fn compute(
         let mut totals = summarize(&segments, zone);
         let cursor: Vec<(i64, i64)> = segments
             .iter()
-            .filter(|s| s.source == "cursor_primary" && matches!(s.state.as_str(), "ACTIVE" | "FOCUS"))
+            .filter(|s| {
+                s.source == "cursor_primary" && matches!(s.state.as_str(), "ACTIVE" | "FOCUS")
+            })
             .map(|s| (s.start, s.end))
             .collect();
         let connections: Vec<(i64, i64)> = ivs
@@ -537,7 +542,13 @@ pub fn totals_json(totals: &Totals) -> (Value, Value, Value, Value) {
     )
 }
 
-async fn write(tx: &mut Tx, org: Uuid, user: Uuid, day: NaiveDate, totals: &Totals) -> Result<(), ApiError> {
+async fn write(
+    tx: &mut Tx,
+    org: Uuid,
+    user: Uuid,
+    day: NaiveDate,
+    totals: &Totals,
+) -> Result<(), ApiError> {
     let (by_source, by_hour, by_task, anomalies) = totals_json(totals);
     sqlx::query(
         "INSERT INTO activity_daily ( \
@@ -667,9 +678,19 @@ mod tests {
     use crate::reconcile::UtcZone;
 
     const MIN: i64 = 60_000;
-    const SETTINGS: StoreSettings = StoreSettings { meeting_stint_max_hours: 8, late_keep_days: 6 };
+    const SETTINGS: StoreSettings = StoreSettings {
+        meeting_stint_max_hours: 8,
+        late_keep_days: 6,
+    };
 
-    fn interval(org: u128, user: u128, source: &str, state: &str, start: i64, end: i64) -> IntervalRow {
+    fn interval(
+        org: u128,
+        user: u128,
+        source: &str,
+        state: &str,
+        start: i64,
+        end: i64,
+    ) -> IntervalRow {
         IntervalRow {
             org: Uuid::from_u128(org),
             user: Uuid::from_u128(user),
@@ -701,13 +722,21 @@ mod tests {
     fn only_people_with_intervals_are_reconciled_and_sessions_floor_them() {
         let mut data = loaded(vec![interval(1, 1, "cursor_primary", "ACTIVE", 10, 20)]);
         data.sessions.push(SessionRow {
-            org: Uuid::from_u128(1), user: Uuid::from_u128(1), id: Uuid::from_u128(5),
-            device: None, started: 0, stop: 60 * MIN,
+            org: Uuid::from_u128(1),
+            user: Uuid::from_u128(1),
+            id: Uuid::from_u128(5),
+            device: None,
+            started: 0,
+            stop: 60 * MIN,
         });
         // A session for someone with NO intervals never creates a reconciled day.
         data.sessions.push(SessionRow {
-            org: Uuid::from_u128(1), user: Uuid::from_u128(2), id: Uuid::from_u128(6),
-            device: None, started: 0, stop: 60 * MIN,
+            org: Uuid::from_u128(1),
+            user: Uuid::from_u128(2),
+            id: Uuid::from_u128(6),
+            device: None,
+            started: 0,
+            stop: 60 * MIN,
         });
         let totals = compute(&data, 0, 60 * MIN, &UtcZone, &SETTINGS);
         assert_eq!(totals.len(), 1);
@@ -720,14 +749,27 @@ mod tests {
     fn meeting_stints_are_capped_overlaid_and_need_a_sync_watermark_when_open() {
         let mut data = loaded(vec![interval(1, 1, "cursor_primary", "IDLE", 0, 600)]);
         let key = (Uuid::from_u128(1), Uuid::from_u128(1));
-        data.stints.push(StintRow { org: key.0, user: key.1, joined: 60 * MIN, left: Some(90 * MIN) });
-        data.stints.push(StintRow { org: key.0, user: key.1, joined: 120 * MIN, left: None });
+        data.stints.push(StintRow {
+            org: key.0,
+            user: key.1,
+            joined: 60 * MIN,
+            left: Some(90 * MIN),
+        });
+        data.stints.push(StintRow {
+            org: key.0,
+            user: key.1,
+            joined: 120 * MIN,
+            left: None,
+        });
         // Without a successful sync watermark an open stint is skipped.
         let no_watermark = compute(&data, 0, 600 * MIN, &UtcZone, &SETTINGS);
         assert_eq!(no_watermark[&key].meeting_ms, 30 * MIN);
         // With one it runs only as far as the watermark, and never past the 8 hour cap.
         data.open_until = Some(150 * MIN);
-        assert_eq!(compute(&data, 0, 600 * MIN, &UtcZone, &SETTINGS)[&key].meeting_ms, 60 * MIN);
+        assert_eq!(
+            compute(&data, 0, 600 * MIN, &UtcZone, &SETTINGS)[&key].meeting_ms,
+            60 * MIN
+        );
         data.open_until = Some(700 * MIN);
         assert_eq!(
             compute(&data, 0, 600 * MIN, &UtcZone, &SETTINGS)[&key].meeting_ms,
@@ -735,7 +777,12 @@ mod tests {
             "an open stint is capped at 8 hours even when the watermark is later"
         );
         // A stint for someone with no intervals is ignored.
-        data.stints.push(StintRow { org: key.0, user: Uuid::from_u128(7), joined: 0, left: Some(60 * MIN) });
+        data.stints.push(StintRow {
+            org: key.0,
+            user: Uuid::from_u128(7),
+            joined: 0,
+            left: Some(60 * MIN),
+        });
         assert_eq!(compute(&data, 0, 600 * MIN, &UtcZone, &SETTINGS).len(), 1);
     }
 
@@ -744,18 +791,32 @@ mod tests {
         let mut late = interval(1, 1, "cursor_primary", "ACTIVE", 0, 180);
         late.received = late.ended + 2 * DAY_MS;
         let mut data = loaded(vec![late]);
-        data.counters.insert((Uuid::from_u128(1), Uuid::from_u128(1)), CounterRow { accepted: 5, rejected: 0, quota_hits: 1 });
-        data.shared.insert((Uuid::from_u128(1), Uuid::from_u128(1)), 1);
+        data.counters.insert(
+            (Uuid::from_u128(1), Uuid::from_u128(1)),
+            CounterRow {
+                accepted: 5,
+                rejected: 0,
+                quota_hits: 1,
+            },
+        );
+        data.shared
+            .insert((Uuid::from_u128(1), Uuid::from_u128(1)), 1);
         let totals = compute(&data, 0, 600 * MIN, &UtcZone, &SETTINGS);
         let codes: Vec<String> = totals[&(Uuid::from_u128(1), Uuid::from_u128(1))]
             .anomalies
             .iter()
             .map(|a| a["code"].as_str().unwrap().to_owned())
             .collect();
-        assert!(codes.contains(&"late_bulk_delivery".to_owned()), "{codes:?}");
+        assert!(
+            codes.contains(&"late_bulk_delivery".to_owned()),
+            "{codes:?}"
+        );
         assert!(codes.contains(&"daily_quota_reached".to_owned()));
         assert!(codes.contains(&"shared_device".to_owned()));
-        assert!(codes.contains(&"active_without_connection".to_owned()), "no session corroborates the activity");
+        assert!(
+            codes.contains(&"active_without_connection".to_owned()),
+            "no session corroborates the activity"
+        );
     }
 
     #[test]
@@ -766,10 +827,18 @@ mod tests {
         for index in 0..25 {
             totals.by_task.insert(format!("t{index:02}"), 100 + index);
         }
-        totals.by_source.entry("cursor_primary".into()).or_default().insert("ACTIVE".into(), 5);
+        totals
+            .by_source
+            .entry("cursor_primary".into())
+            .or_default()
+            .insert("ACTIVE".into(), 5);
         let (by_source, by_hour, by_task, anomalies) = totals_json(&totals);
         assert_eq!(by_source, json!({"cursor_primary": {"ACTIVE": 5}}));
-        assert_eq!(by_hour, json!({"9": 5}), "only non-zero hours, keyed by hour number");
+        assert_eq!(
+            by_hour,
+            json!({"9": 5}),
+            "only non-zero hours, keyed by hour number"
+        );
         assert_eq!(by_task.as_object().unwrap().len(), 20, "the top 20 tasks");
         assert!(by_task.get("t24").is_some() && by_task.get("t04").is_none());
         assert_eq!(anomalies, json!([]));

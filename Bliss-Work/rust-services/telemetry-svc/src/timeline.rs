@@ -48,7 +48,14 @@ use crate::validate::{Errors, int_field, string_field};
 
 /// The timeline's "Outside Activity" filter value and the stable action verbs it adds to the `app` category.
 pub const OUTSIDE_FILTER: &str = "outside";
-pub const OUTSIDE_ACTIONS: [&str; 6] = ["app.focus", "blur", "focus", "idle.end", "idle.start", "os.idle"];
+pub const OUTSIDE_ACTIONS: [&str; 6] = [
+    "app.focus",
+    "blur",
+    "focus",
+    "idle.end",
+    "idle.start",
+    "os.idle",
+];
 
 // ---------------------------------------------------------------------------------------------
 // Cursor
@@ -64,7 +71,9 @@ pub fn encode_cursor(iso: &str, row_id: &str) -> String {
 pub fn decode_cursor(raw: &str) -> Option<(DateTime<FixedOffset>, Uuid)> {
     if raw.is_empty()
         || raw.len() > 128
-        || !raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        || !raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return None;
     }
@@ -180,7 +189,11 @@ fn last_params(params: &[(String, String)]) -> Map<String, Value> {
 /// The roster's three-state presence. A session stays open while a tab is open but the person is away from
 /// the keyboard; the sweeper eventually turns that into offline, and `idle` in between is the difference
 /// between "their laptop is on" and "they are working".
-pub fn presence_state(has_open: bool, age_seconds: Option<f64>, timeout_seconds: i64) -> &'static str {
+pub fn presence_state(
+    has_open: bool,
+    age_seconds: Option<f64>,
+    timeout_seconds: i64,
+) -> &'static str {
     let Some(age) = age_seconds else {
         return "offline";
     };
@@ -236,7 +249,8 @@ fn page_params(
     let base = vec![bliss_error::Loc::from("query")];
     let mut errors: Errors = Vec::new();
     let cursor = string_field(&map, &base, "cursor", 0, 128, false, &mut errors);
-    let limit = int_field(&map, &base, "limit", 1, max_limit, false, &mut errors).unwrap_or(default_limit);
+    let limit =
+        int_field(&map, &base, "limit", 1, max_limit, false, &mut errors).unwrap_or(default_limit);
     let category = if with_category {
         string_field(&map, &base, "category", 0, 32, false, &mut errors)
     } else {
@@ -273,9 +287,15 @@ pub async fn roster_route(
     let principal = authenticate(&state, &headers, "GET").await?;
     require_admin(&principal)?;
     let org = parse_claim(&principal.org_id)?;
-    roster(&state.db, org, Utc::now(), state.visible_window_days, state.session_timeout_seconds)
-        .await
-        .map(Json)
+    roster(
+        &state.db,
+        org,
+        Utc::now(),
+        state.visible_window_days,
+        state.session_timeout_seconds,
+    )
+    .await
+    .map(Json)
 }
 
 /// Who is here right now and how much they have worked today. User ids only: this service holds no names
@@ -334,18 +354,24 @@ pub async fn roster(
     .fetch_all(tx.conn())
     .await
     .map_err(read)?;
-    let mut last_auth: std::collections::HashMap<Uuid, (Option<String>, Option<String>)> = Default::default();
+    let mut last_auth: std::collections::HashMap<Uuid, (Option<String>, Option<String>)> =
+        Default::default();
     for row in &logins {
         last_auth.insert(
             row.try_get("user_id").map_err(read)?,
-            (row.try_get("last_login").map_err(read)?, row.try_get("last_logout").map_err(read)?),
+            (
+                row.try_get("last_login").map_err(read)?,
+                row.try_get("last_logout").map_err(read)?,
+            ),
         );
     }
 
     // Reconciled figures replace the summed session counters, which count a second open device twice.
     let day = today();
     let week_day = day
-        .checked_sub_days(chrono::Days::new(u64::try_from(window_days - 1).unwrap_or(0)))
+        .checked_sub_days(chrono::Days::new(
+            u64::try_from(window_days - 1).unwrap_or(0),
+        ))
         .unwrap_or(day);
     let reconciled = sqlx::query(
         "SELECT user_id, \
@@ -365,10 +391,15 @@ pub async fn roster(
     for row in &reconciled {
         rec.insert(
             row.try_get("user_id").map_err(read)?,
-            (row.try_get("today_active").map_err(read)?, row.try_get("week_active").map_err(read)?),
+            (
+                row.try_get("today_active").map_err(read)?,
+                row.try_get("week_active").map_err(read)?,
+            ),
         );
     }
-    tx.commit().await.map_err(|error| db_error("commit roster", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| db_error("commit roster", error))?;
 
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -419,8 +450,16 @@ pub async fn timeline_route(
     let org = parse_claim(&principal.org_id)?;
     let cryptor = state.cryptor.as_ref().ok_or_else(ApiError::internal)?;
     timeline(
-        &state.db, cryptor, org, &subject, before, limit, category.as_deref(),
-        &state.in_app_executables, state.visible_window_days, Utc::now(),
+        &state.db,
+        cryptor,
+        org,
+        &subject,
+        before,
+        limit,
+        category.as_deref(),
+        &state.in_app_executables,
+        state.visible_window_days,
+        Utc::now(),
     )
     .await
     .map(Json)
@@ -443,10 +482,14 @@ pub async fn timeline(
     let outside = category == Some(OUTSIDE_FILTER);
     let category = if outside { None } else { category };
     // An unparsable subject id reaches PostgreSQL in the legacy service and fails there (HTTP 500).
-    let user = Uuid::parse_str(subject).map_err(|error| db_error("timeline for a non-UUID user id", error))?;
+    let user = Uuid::parse_str(subject)
+        .map_err(|error| db_error("timeline for a non-UUID user id", error))?;
     let hidden: Vec<&str> = NON_EVENT_ACTIONS.to_vec();
     let mirror: Vec<&str> = {
-        let mut names: Vec<&str> = FILE_SECURITY_ACTIONS.iter().map(|(_, mirrored)| *mirrored).collect();
+        let mut names: Vec<&str> = FILE_SECURITY_ACTIONS
+            .iter()
+            .map(|(_, mirrored)| *mirrored)
+            .collect();
         names.sort_unstable();
         names
     };
@@ -498,7 +541,10 @@ pub async fn timeline(
         let id: Uuid = row.try_get("id").map_err(read)?;
         let blob: Option<Vec<u8>> = row.try_get("detail_enc").map_err(read)?;
         let detail = decrypt_detail(&mut tx, cryptor, &org_text, blob.as_deref()).await;
-        last = Some((python_iso(&row.try_get::<String, _>("occurred_us").map_err(read)?), id.to_string()));
+        last = Some((
+            python_iso(&row.try_get::<String, _>("occurred_us").map_err(read)?),
+            id.to_string(),
+        ));
         entries.push(TimelineEntry {
             id: id.to_string(),
             occurred_at: row.try_get("occurred_z").map_err(read)?,
@@ -512,11 +558,17 @@ pub async fn timeline(
             detail,
         });
     }
-    tx.commit().await.map_err(|error| db_error("commit timeline", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| db_error("commit timeline", error))?;
     let more = rows.len() > keep && !entries.is_empty();
     Ok(TimelinePage {
         entries,
-        next_cursor: if more { last.map(|(iso, id)| encode_cursor(&iso, &id)) } else { None },
+        next_cursor: if more {
+            last.map(|(iso, id)| encode_cursor(&iso, &id))
+        } else {
+            None
+        },
     })
 }
 
@@ -535,9 +587,17 @@ pub async fn sessions_route(
     let subject = resolve_subject(&principal, Some(&user_id))?;
     let before = cursor_or_400(cursor.as_deref())?;
     let org = parse_claim(&principal.org_id)?;
-    sessions_for(&state.db, org, &subject, before, limit, state.visible_window_days, Utc::now())
-        .await
-        .map(Json)
+    sessions_for(
+        &state.db,
+        org,
+        &subject,
+        before,
+        limit,
+        state.visible_window_days,
+        Utc::now(),
+    )
+    .await
+    .map(Json)
 }
 
 pub async fn sessions_for(
@@ -549,7 +609,8 @@ pub async fn sessions_for(
     window_days: i64,
     now: DateTime<Utc>,
 ) -> Result<SessionPage, ApiError> {
-    let user = Uuid::parse_str(subject).map_err(|error| db_error("sessions for a non-UUID user id", error))?;
+    let user = Uuid::parse_str(subject)
+        .map_err(|error| db_error("sessions for a non-UUID user id", error))?;
     let mut tx = db
         .begin(Tenant::new(OrgId::new(org)))
         .await
@@ -580,19 +641,30 @@ pub async fn sessions_for(
         .fetch_all(tx.conn())
         .await
         .map_err(read)?;
-    tx.commit().await.map_err(|error| db_error("commit sessions", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| db_error("commit sessions", error))?;
     let keep = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut sessions = Vec::new();
     let mut last: Option<(String, String)> = None;
     for row in rows.iter().take(keep) {
         let id: Uuid = row.try_get("id").map_err(read)?;
-        last = Some((python_iso(&row.try_get::<String, _>("started_us").map_err(read)?), id.to_string()));
+        last = Some((
+            python_iso(&row.try_get::<String, _>("started_us").map_err(read)?),
+            id.to_string(),
+        ));
         sessions.push(SessionDto {
             id: id.to_string(),
             source: row.try_get("source").map_err(read)?,
             device_label: row.try_get("device_label").map_err(read)?,
-            started_at: row.try_get::<Option<String>, _>("started_z").map_err(read)?.unwrap_or_default(),
-            last_seen_at: row.try_get::<Option<String>, _>("seen_z").map_err(read)?.unwrap_or_default(),
+            started_at: row
+                .try_get::<Option<String>, _>("started_z")
+                .map_err(read)?
+                .unwrap_or_default(),
+            last_seen_at: row
+                .try_get::<Option<String>, _>("seen_z")
+                .map_err(read)?
+                .unwrap_or_default(),
             ended_at: row.try_get("ended_z").map_err(read)?,
             end_reason: row.try_get("end_reason").map_err(read)?,
             active_ms: row.try_get("active_ms").map_err(read)?,
@@ -603,7 +675,11 @@ pub async fn sessions_for(
     let more = rows.len() > keep && !sessions.is_empty();
     Ok(SessionPage {
         sessions,
-        next_cursor: if more { last.map(|(iso, id)| encode_cursor(&iso, &id)) } else { None },
+        next_cursor: if more {
+            last.map(|(iso, id)| encode_cursor(&iso, &id))
+        } else {
+            None
+        },
     })
 }
 
@@ -627,8 +703,16 @@ mod tests {
         let not_uuid = encode_cursor("2026-11-20T12:00:00+00:00", "nope");
         let no_sep = URL_SAFE_NO_PAD.encode("hello");
         let too_long = "A".repeat(129);
-        // Non-canonical trailing bits: the final character carries bits that re-encoding would clear.
-        let noncanonical = format!("{}B", &cursor[..cursor.len() - 1]);
+        // Non-canonical trailing bits: the final character carries bits that re-encoding would clear. That needs a payload
+        // whose length is not a multiple of 3 (this one is 25 + 1 + 36 = 62 bytes, so the last char holds 4 data bits and
+        // 2 zero bits); with a 3-aligned payload there are no spare bits and a changed last char is just another cursor.
+        let canonical = encode_cursor("2026-11-20T12:00:00+00:00", &id.to_string());
+        assert!(decode_cursor(&canonical).is_some());
+        let noncanonical = format!("{}B", &canonical[..canonical.len() - 1]);
+        assert_ne!(
+            noncanonical, canonical,
+            "'B' has non-zero low bits, so it can never be the canonical last char"
+        );
         for bad in [
             "",
             wrong_alphabet.as_str(),
@@ -641,30 +725,53 @@ mod tests {
         ] {
             assert!(decode_cursor(bad).is_none(), "{bad}");
         }
-        assert!(decode_cursor(&noncanonical).is_none() || noncanonical == cursor);
+        assert!(
+            decode_cursor(&noncanonical).is_none(),
+            "non-canonical trailing bits are rejected like the legacy re-encode check"
+        );
     }
 
     #[test]
     fn python_isoformat_drops_a_zero_fraction() {
-        assert_eq!(python_iso("2026-11-20T12:00:00.000000"), "2026-11-20T12:00:00+00:00");
-        assert_eq!(python_iso("2026-11-20T12:00:00.250000"), "2026-11-20T12:00:00.250000+00:00");
+        assert_eq!(
+            python_iso("2026-11-20T12:00:00.000000"),
+            "2026-11-20T12:00:00+00:00"
+        );
+        assert_eq!(
+            python_iso("2026-11-20T12:00:00.250000"),
+            "2026-11-20T12:00:00.250000+00:00"
+        );
     }
 
     #[test]
     fn presence_has_three_states() {
         assert_eq!(presence_state(true, Some(30.0), 180), "online");
         assert_eq!(presence_state(true, Some(121.0), 180), "idle");
-        assert_eq!(presence_state(true, Some(181.0), 180), "offline", "past the timeout it is gone");
-        assert_eq!(presence_state(false, Some(10.0), 180), "offline", "no open session");
+        assert_eq!(
+            presence_state(true, Some(181.0), 180),
+            "offline",
+            "past the timeout it is gone"
+        );
+        assert_eq!(
+            presence_state(false, Some(10.0), 180),
+            "offline",
+            "no open session"
+        );
         assert_eq!(presence_state(true, None, 180), "offline");
     }
 
     #[test]
     fn page_parameters_follow_the_legacy_bounds() {
         let p = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
         };
-        assert_eq!(page_params(&p(&[]), 50, 200, true).unwrap(), (None, 50, None));
+        assert_eq!(
+            page_params(&p(&[]), 50, 200, true).unwrap(),
+            (None, 50, None)
+        );
         assert_eq!(
             page_params(&p(&[("limit", "200"), ("category", "app")]), 50, 200, true).unwrap(),
             (None, 200, Some("app".to_owned()))
@@ -676,28 +783,61 @@ mod tests {
         ] {
             let error = page_params(&p(&pairs), 50, 200, true).unwrap_err();
             assert_eq!(error.status(), 422);
-            assert_eq!(error.body("")["error"]["details"]["fields"][0]["type"], kind);
+            assert_eq!(
+                error.body("")["error"]["details"]["fields"][0]["type"],
+                kind
+            );
         }
         let long = "x".repeat(129);
         let error = page_params(&p(&[("cursor", &long)]), 25, 100, false).unwrap_err();
-        assert_eq!(error.body("")["error"]["details"]["fields"][0]["type"], "string_too_long");
-        assert_eq!(error.body("")["error"]["details"]["fields"][0]["loc"], serde_json::json!(["query", "cursor"]));
-        assert_eq!(page_params(&p(&[("limit", "100")]), 25, 100, false).unwrap().1, 100);
+        assert_eq!(
+            error.body("")["error"]["details"]["fields"][0]["type"],
+            "string_too_long"
+        );
+        assert_eq!(
+            error.body("")["error"]["details"]["fields"][0]["loc"],
+            serde_json::json!(["query", "cursor"])
+        );
+        assert_eq!(
+            page_params(&p(&[("limit", "100")]), 25, 100, false)
+                .unwrap()
+                .1,
+            100
+        );
         assert!(page_params(&p(&[("limit", "101")]), 25, 100, false).is_err());
     }
 
     #[test]
     fn a_bad_cursor_is_a_400_with_the_legacy_message() {
         let error = cursor_or_400(Some("%%%")).unwrap_err();
-        assert_eq!((error.status(), error.body("")["error"]["message"].as_str().unwrap()), (400, "malformed cursor"));
+        assert_eq!(
+            (
+                error.status(),
+                error.body("")["error"]["message"].as_str().unwrap()
+            ),
+            (400, "malformed cursor")
+        );
         assert_eq!(cursor_or_400(None).unwrap(), None);
     }
 
     #[test]
     fn the_outside_filter_is_the_documented_verb_set() {
-        assert_eq!(OUTSIDE_ACTIONS, ["app.focus", "blur", "focus", "idle.end", "idle.start", "os.idle"]);
+        assert_eq!(
+            OUTSIDE_ACTIONS,
+            [
+                "app.focus",
+                "blur",
+                "focus",
+                "idle.end",
+                "idle.start",
+                "os.idle"
+            ]
+        );
         let mut sorted = OUTSIDE_ACTIONS.to_vec();
         sorted.sort_unstable();
-        assert_eq!(sorted, OUTSIDE_ACTIONS, "bound in sorted order, as the legacy `sorted(...)`");
+        assert_eq!(
+            sorted, OUTSIDE_ACTIONS,
+            "bound in sorted order, as the legacy `sorted(...)`"
+        );
     }
 }

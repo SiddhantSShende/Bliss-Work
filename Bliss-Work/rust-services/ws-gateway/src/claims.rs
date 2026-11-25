@@ -84,7 +84,9 @@ fn authz_version(value: &Value) -> i64 {
                 return if int >= 1 { int } else { 0 };
             }
             match number.as_f64() {
-                Some(f) if f >= 1.0 && f.is_finite() && f == f.trunc() && f < i64::MAX as f64 => f as i64,
+                Some(f) if f >= 1.0 && f.is_finite() && f == f.trunc() && f < i64::MAX as f64 => {
+                    f as i64
+                }
                 _ => 0,
             }
         }
@@ -107,7 +109,10 @@ pub fn normalize_memberships(raw: Option<&Value>, org_id: &str, user_id: &str) -
     let mut out = Vec::new();
     let mut seen: HashSet<Membership> = HashSet::new();
     let mut add = |membership: Membership| {
-        if membership.org_id.is_empty() || membership.user_id.is_empty() || seen.contains(&membership) {
+        if membership.org_id.is_empty()
+            || membership.user_id.is_empty()
+            || seen.contains(&membership)
+        {
             return;
         }
         seen.insert(membership.clone());
@@ -148,8 +153,14 @@ mod tests {
     #[test]
     fn an_absent_claim_falls_back_to_the_single_current_membership() {
         assert_eq!(normalize_memberships(None, "o1", "u1"), [m("o1", "u1")]);
-        assert_eq!(normalize_memberships(Some(&json!("garbage")), "o1", "u1"), [m("o1", "u1")]);
-        assert_eq!(normalize_memberships(Some(&json!({"o": "x"})), "o1", "u1"), [m("o1", "u1")]);
+        assert_eq!(
+            normalize_memberships(Some(&json!("garbage")), "o1", "u1"),
+            [m("o1", "u1")]
+        );
+        assert_eq!(
+            normalize_memberships(Some(&json!({"o": "x"})), "o1", "u1"),
+            [m("o1", "u1")]
+        );
     }
 
     #[test]

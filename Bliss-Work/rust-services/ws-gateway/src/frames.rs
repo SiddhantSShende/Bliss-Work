@@ -120,24 +120,21 @@ impl UserBudget {
             .buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !buckets.contains_key(user) {
-            if buckets.len() >= self.max {
-                buckets.retain(|_, entry| now.saturating_duration_since(entry.seen) <= self.idle);
-                if buckets.len() >= self.max {
-                    buckets.clear();
-                }
-            }
-            buckets.insert(
-                user.to_owned(),
-                UserBucket {
-                    bucket: TokenBucket::new(self.rate, self.burst, now),
-                    seen: now,
-                },
-            );
+        if let Some(entry) = buckets.get_mut(user) {
+            entry.seen = now;
+            return entry.bucket.allow(now);
         }
-        let entry = buckets.get_mut(user).expect("inserted above");
-        entry.seen = now;
-        entry.bucket.allow(now)
+        if buckets.len() >= self.max {
+            buckets.retain(|_, entry| now.saturating_duration_since(entry.seen) <= self.idle);
+            if buckets.len() >= self.max {
+                buckets.clear();
+            }
+        }
+        // A fresh bucket takes this frame's token, exactly as the previous insert-then-lookup did.
+        let mut bucket = TokenBucket::new(self.rate, self.burst, now);
+        let allowed = bucket.allow(now);
+        buckets.insert(user.to_owned(), UserBucket { bucket, seen: now });
+        allowed
     }
 
     pub fn len(&self) -> usize {
@@ -242,10 +239,16 @@ pub enum Decision {
     Queue(FrameKind),
     Ignored,
     /// Refused. `close` is set when the violation budget is exhausted: close with [`CLOSE_REASON_ABUSE`].
-    Refused { verdict: Verdict, close: bool },
+    Refused {
+        verdict: Verdict,
+        close: bool,
+    },
     /// A repeated hello inside [`HELLO_MIN_INTERVAL`]: tell a capable client when to retry
     /// (`replay.failed` too-soon, `since` is the time since the last hello), then refuse as a duplicate.
-    HelloTooSoon { since: Duration, close: bool },
+    HelloTooSoon {
+        since: Duration,
+        close: bool,
+    },
     /// The per-user hello budget is spent: close with [`CLOSE_REASON_HELLO_LIMIT`] (1013, "try again later").
     /// Costs no violation.
     HelloUserBudget,
@@ -464,6 +467,10 @@ impl<T> WorkerQueue<T> {
 
     /// Next frame in arrival order. The hello/renew flag stays set until [`WorkerQueue::finished`], so a second
     /// one is refused while the first is still RUNNING, not only while it is queued.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "domain method with the legacy name; the std trait does not fit (fallible/unit semantics)"
+    )]
     pub fn next(&mut self) -> Option<(FrameKind, T)> {
         if self.closed {
             return None;
@@ -570,54 +577,114 @@ mod tests {
     fn cheap_frames_run_inline_and_slow_ones_are_queued() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        assert_eq!(lim.admit(text("ping", 20), None, t0), Decision::Inline(FrameKind::Ping));
-        assert_eq!(lim.admit(text("message.ack", 200), None, t0), Decision::Inline(FrameKind::MessageAck));
-        assert_eq!(lim.admit(text("hello", 40), None, t0), Decision::Queue(FrameKind::Hello));
-        assert_eq!(lim.admit(text("auth.renew", 900), None, t0), Decision::Queue(FrameKind::AuthRenew));
-        assert_eq!(lim.admit(text("rtc.offer", 30_000), None, t0), Decision::Queue(FrameKind::Relay));
-        assert_eq!(lim.admit(text("subscribe", 20), None, t0), Decision::Ignored);
+        assert_eq!(
+            lim.admit(text("ping", 20), None, t0),
+            Decision::Inline(FrameKind::Ping)
+        );
+        assert_eq!(
+            lim.admit(text("message.ack", 200), None, t0),
+            Decision::Inline(FrameKind::MessageAck)
+        );
+        assert_eq!(
+            lim.admit(text("hello", 40), None, t0),
+            Decision::Queue(FrameKind::Hello)
+        );
+        assert_eq!(
+            lim.admit(text("auth.renew", 900), None, t0),
+            Decision::Queue(FrameKind::AuthRenew)
+        );
+        assert_eq!(
+            lim.admit(text("rtc.offer", 30_000), None, t0),
+            Decision::Queue(FrameKind::Relay)
+        );
+        assert_eq!(
+            lim.admit(text("subscribe", 20), None, t0),
+            Decision::Ignored
+        );
     }
 
     #[test]
     fn typing_is_a_queued_relay_frame() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        assert_eq!(lim.admit(text("typing", 50), None, t0), Decision::Queue(FrameKind::Relay));
+        assert_eq!(
+            lim.admit(text("typing", 50), None, t0),
+            Decision::Queue(FrameKind::Relay)
+        );
     }
 
     #[test]
     fn binary_malformed_and_oversize_frames_are_refused_as_violations() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        let binary = Inbound { is_text: false, frame_type: None, len: 10 };
-        assert_eq!(lim.admit(binary, None, t0), Decision::Refused { verdict: Verdict::Binary, close: false });
-        let malformed = Inbound { is_text: true, frame_type: None, len: 10 };
-        assert_eq!(lim.admit(malformed, None, t0), Decision::Refused { verdict: Verdict::Malformed, close: false });
+        let binary = Inbound {
+            is_text: false,
+            frame_type: None,
+            len: 10,
+        };
+        assert_eq!(
+            lim.admit(binary, None, t0),
+            Decision::Refused {
+                verdict: Verdict::Binary,
+                close: false
+            }
+        );
+        let malformed = Inbound {
+            is_text: true,
+            frame_type: None,
+            len: 10,
+        };
+        assert_eq!(
+            lim.admit(malformed, None, t0),
+            Decision::Refused {
+                verdict: Verdict::Malformed,
+                close: false
+            }
+        );
         assert_eq!(
             lim.admit(text("ping", MAX_PING_FRAME_BYTES + 1), None, t0),
-            Decision::Refused { verdict: Verdict::Oversize, close: false }
+            Decision::Refused {
+                verdict: Verdict::Oversize,
+                close: false
+            }
         );
         assert_eq!(
             lim.admit(text("message.ack", MAX_ACK_FRAME_BYTES + 1), None, t0),
-            Decision::Refused { verdict: Verdict::Oversize, close: false }
+            Decision::Refused {
+                verdict: Verdict::Oversize,
+                close: false
+            }
         );
         assert_eq!(
             lim.admit(text("hello", MAX_HELLO_FRAME_BYTES + 1), None, t0),
-            Decision::Refused { verdict: Verdict::Oversize, close: false }
+            Decision::Refused {
+                verdict: Verdict::Oversize,
+                close: false
+            }
         );
         assert_eq!(
             lim.admit(text("auth.renew", MAX_RENEW_FRAME_BYTES + 1), None, t0),
-            Decision::Refused { verdict: Verdict::Oversize, close: false }
+            Decision::Refused {
+                verdict: Verdict::Oversize,
+                close: false
+            }
         );
         // At the ceiling is accepted.
-        assert_eq!(lim.admit(text("ping", MAX_PING_FRAME_BYTES), None, t0), Decision::Inline(FrameKind::Ping));
+        assert_eq!(
+            lim.admit(text("ping", MAX_PING_FRAME_BYTES), None, t0),
+            Decision::Inline(FrameKind::Ping)
+        );
     }
 
     #[test]
     fn a_flood_of_garbage_exhausts_the_violation_budget_and_closes_the_connection() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        let garbage = Inbound { is_text: true, frame_type: None, len: 5 };
+        let garbage = Inbound {
+            is_text: true,
+            frame_type: None,
+            len: 5,
+        };
         let mut closed_at = None;
         for n in 1..=200 {
             if let Decision::Refused { close: true, .. } = lim.admit(garbage, None, t0) {
@@ -633,16 +700,29 @@ mod tests {
     fn violations_refill_so_an_occasional_bug_is_forgiven() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        let garbage = Inbound { is_text: true, frame_type: None, len: 5 };
+        let garbage = Inbound {
+            is_text: true,
+            frame_type: None,
+            len: 5,
+        };
         for _ in 0..50 {
-            assert!(matches!(lim.admit(garbage, None, t0), Decision::Refused { close: false, .. }));
+            assert!(matches!(
+                lim.admit(garbage, None, t0),
+                Decision::Refused { close: false, .. }
+            ));
         }
         // 2 per second: after 10 s there are 20 more.
         let later = secs(t0, 10.0);
         for _ in 0..20 {
-            assert!(matches!(lim.admit(garbage, None, later), Decision::Refused { close: false, .. }));
+            assert!(matches!(
+                lim.admit(garbage, None, later),
+                Decision::Refused { close: false, .. }
+            ));
         }
-        assert!(matches!(lim.admit(garbage, None, later), Decision::Refused { close: true, .. }));
+        assert!(matches!(
+            lim.admit(garbage, None, later),
+            Decision::Refused { close: true, .. }
+        ));
     }
 
     #[test]
@@ -650,14 +730,23 @@ mod tests {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
         for _ in 0..PING_BURST {
-            assert_eq!(lim.admit(text("ping", 20), None, t0), Decision::Inline(FrameKind::Ping));
+            assert_eq!(
+                lim.admit(text("ping", 20), None, t0),
+                Decision::Inline(FrameKind::Ping)
+            );
         }
         assert_eq!(
             lim.admit(text("ping", 20), None, t0),
-            Decision::Refused { verdict: Verdict::RateLimited, close: false }
+            Decision::Refused {
+                verdict: Verdict::RateLimited,
+                close: false
+            }
         );
         // One every 2 s is sustained.
-        assert_eq!(lim.admit(text("ping", 20), None, secs(t0, 2.0)), Decision::Inline(FrameKind::Ping));
+        assert_eq!(
+            lim.admit(text("ping", 20), None, secs(t0, 2.0)),
+            Decision::Inline(FrameKind::Ping)
+        );
     }
 
     #[test]
@@ -666,11 +755,17 @@ mod tests {
         let mut lim = FrameLimits::new(t0);
         for _ in 0..ALL_FRAMES_BURST {
             // Unknown frames still draw from the global bucket.
-            assert_eq!(lim.admit(text("subscribe", 10), None, t0), Decision::Ignored);
+            assert_eq!(
+                lim.admit(text("subscribe", 10), None, t0),
+                Decision::Ignored
+            );
         }
         assert_eq!(
             lim.admit(text("subscribe", 10), None, t0),
-            Decision::Refused { verdict: Verdict::RateLimited, close: false }
+            Decision::Refused {
+                verdict: Verdict::RateLimited,
+                close: false
+            }
         );
     }
 
@@ -679,22 +774,37 @@ mod tests {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
         for _ in 0..RENEW_BURST {
-            assert_eq!(lim.admit(text("auth.renew", 900), None, t0), Decision::Queue(FrameKind::AuthRenew));
+            assert_eq!(
+                lim.admit(text("auth.renew", 900), None, t0),
+                Decision::Queue(FrameKind::AuthRenew)
+            );
         }
         assert_eq!(
             lim.admit(text("auth.renew", 900), None, t0),
-            Decision::Refused { verdict: Verdict::RateLimited, close: false }
+            Decision::Refused {
+                verdict: Verdict::RateLimited,
+                close: false
+            }
         );
-        assert_eq!(lim.admit(text("auth.renew", 900), None, secs(t0, 10.0)), Decision::Queue(FrameKind::AuthRenew));
+        assert_eq!(
+            lim.admit(text("auth.renew", 900), None, secs(t0, 10.0)),
+            Decision::Queue(FrameKind::AuthRenew)
+        );
     }
 
     #[test]
     fn a_second_hello_inside_ten_seconds_is_told_when_to_retry_then_a_deliberate_resync_passes() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        assert_eq!(lim.admit(text("hello", 40), None, t0), Decision::Queue(FrameKind::Hello));
+        assert_eq!(
+            lim.admit(text("hello", 40), None, t0),
+            Decision::Queue(FrameKind::Hello)
+        );
         // The worker accepted it.
-        assert_eq!(lim.queue_outcome(FrameKind::Hello, Submit::Ok, t0), QueueOutcome::Queued);
+        assert_eq!(
+            lim.queue_outcome(FrameKind::Hello, Submit::Ok, t0),
+            QueueOutcome::Queued
+        );
         let again = secs(t0, 3.0);
         match lim.admit(text("hello", 40), None, again) {
             Decision::HelloTooSoon { since, close } => {
@@ -703,16 +813,25 @@ mod tests {
             }
             other => panic!("expected HelloTooSoon, got {other:?}"),
         }
-        assert_eq!(lim.admit(text("hello", 40), None, secs(t0, 10.0)), Decision::Queue(FrameKind::Hello));
+        assert_eq!(
+            lim.admit(text("hello", 40), None, secs(t0, 10.0)),
+            Decision::Queue(FrameKind::Hello)
+        );
     }
 
     #[test]
     fn a_hello_the_worker_never_accepted_does_not_start_the_interval_clock() {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
-        assert_eq!(lim.admit(text("hello", 40), None, t0), Decision::Queue(FrameKind::Hello));
+        assert_eq!(
+            lim.admit(text("hello", 40), None, t0),
+            Decision::Queue(FrameKind::Hello)
+        );
         // No queue_outcome(Ok): e.g. the queue was full.
-        assert_eq!(lim.admit(text("hello", 40), None, secs(t0, 1.0)), Decision::Queue(FrameKind::Hello));
+        assert_eq!(
+            lim.admit(text("hello", 40), None, secs(t0, 1.0)),
+            Decision::Queue(FrameKind::Hello)
+        );
     }
 
     #[test]
@@ -729,7 +848,10 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
-        assert_eq!(allowed, USER_HELLO_BURST as usize, "the burst fits a reconnect storm, no more");
+        assert_eq!(
+            allowed, USER_HELLO_BURST as usize,
+            "the burst fits a reconnect storm, no more"
+        );
         // Another user is unaffected.
         let mut lim = FrameLimits::new(t0);
         assert_eq!(
@@ -762,7 +884,10 @@ mod tests {
         assert!(budget.allow("new", secs(t0, 101.0)));
         assert_eq!(budget.len(), 2, "only the idle 'old' bucket was dropped");
         // Losing a bucket only gives that user a fresh budget (fail-open for the budget, bounded memory).
-        assert!(!budget.allow("fresh", secs(t0, 101.0)), "fresh was kept and is spent");
+        assert!(
+            !budget.allow("fresh", secs(t0, 101.0)),
+            "fresh was kept and is spent"
+        );
     }
 
     #[test]
@@ -770,9 +895,18 @@ mod tests {
         let t0 = Instant::now();
         let mut lim = FrameLimits::new(t0);
         match lim.queue_outcome(FrameKind::Hello, Submit::Duplicate, t0) {
-            QueueOutcome::Refused { tell_hello, decision } => {
+            QueueOutcome::Refused {
+                tell_hello,
+                decision,
+            } => {
                 assert_eq!(tell_hello, Some(HelloRefusal::TooSoon));
-                assert_eq!(decision, Decision::Refused { verdict: Verdict::Duplicate, close: false });
+                assert_eq!(
+                    decision,
+                    Decision::Refused {
+                        verdict: Verdict::Duplicate,
+                        close: false
+                    }
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -781,13 +915,25 @@ mod tests {
             other => panic!("{other:?}"),
         }
         match lim.queue_outcome(FrameKind::Hello, Submit::Full, t0) {
-            QueueOutcome::Refused { tell_hello, decision } => {
+            QueueOutcome::Refused {
+                tell_hello,
+                decision,
+            } => {
                 assert_eq!(tell_hello, Some(HelloRefusal::Unavailable));
-                assert_eq!(decision, Decision::Refused { verdict: Verdict::QueueFull, close: false });
+                assert_eq!(
+                    decision,
+                    Decision::Refused {
+                        verdict: Verdict::QueueFull,
+                        close: false
+                    }
+                );
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(lim.queue_outcome(FrameKind::Relay, Submit::Closed, t0), QueueOutcome::Ignored);
+        assert_eq!(
+            lim.queue_outcome(FrameKind::Relay, Submit::Closed, t0),
+            QueueOutcome::Ignored
+        );
     }
 
     #[test]
@@ -796,7 +942,10 @@ mod tests {
         let mut lim = FrameLimits::new(t0);
         for _ in 0..500 {
             match lim.queue_outcome(FrameKind::Relay, Submit::Full, t0) {
-                QueueOutcome::Refused { decision: Decision::Refused { close, .. }, .. } => assert!(!close),
+                QueueOutcome::Refused {
+                    decision: Decision::Refused { close, .. },
+                    ..
+                } => assert!(!close),
                 other => panic!("{other:?}"),
             }
         }
@@ -810,7 +959,11 @@ mod tests {
         }
         assert_eq!(queue.submit(FrameKind::Relay, 10, 99), Submit::Full);
         for n in 0..WORKER_QUEUE_FRAMES as u32 {
-            assert_eq!(queue.next().map(|(_, item)| item), Some(n), "strict arrival order");
+            assert_eq!(
+                queue.next().map(|(_, item)| item),
+                Some(n),
+                "strict arrival order"
+            );
         }
         assert!(queue.next().is_none());
         assert_eq!(queue.queued_bytes(), 0);
@@ -819,7 +972,10 @@ mod tests {
     #[test]
     fn the_worker_queue_is_bounded_in_bytes() {
         let mut queue: WorkerQueue<()> = WorkerQueue::new();
-        assert_eq!(queue.submit(FrameKind::Relay, WORKER_QUEUE_BYTES - 10, ()), Submit::Ok);
+        assert_eq!(
+            queue.submit(FrameKind::Relay, WORKER_QUEUE_BYTES - 10, ()),
+            Submit::Ok
+        );
         assert_eq!(queue.submit(FrameKind::Relay, 11, ()), Submit::Full);
         assert_eq!(queue.submit(FrameKind::Relay, 10, ()), Submit::Ok);
         assert_eq!(queue.queued_bytes(), WORKER_QUEUE_BYTES);
@@ -833,7 +989,10 @@ mod tests {
         assert_eq!(queue.submit(FrameKind::Hello, 40, "h1"), Submit::Ok);
         assert_eq!(queue.submit(FrameKind::Hello, 40, "h2"), Submit::Duplicate);
         assert_eq!(queue.submit(FrameKind::AuthRenew, 900, "r1"), Submit::Ok);
-        assert_eq!(queue.submit(FrameKind::AuthRenew, 900, "r2"), Submit::Duplicate);
+        assert_eq!(
+            queue.submit(FrameKind::AuthRenew, 900, "r2"),
+            Submit::Duplicate
+        );
         // The hello is now RUNNING (popped) but not finished: still a duplicate.
         assert_eq!(queue.next(), Some((FrameKind::Hello, "h1")));
         assert_eq!(queue.submit(FrameKind::Hello, 40, "h3"), Submit::Duplicate);

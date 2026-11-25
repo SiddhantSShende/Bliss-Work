@@ -105,7 +105,11 @@ pub enum RenewDecision {
 /// the session-scoped revoke would no longer find it. A replacement that expires EARLIER than the held token
 /// would shorten the session and, because its membership list is older, roll membership (and presence) back;
 /// an equal expiry is the same token sent twice, which is harmless.
-pub fn decide_renewal(old: &Claims, new: &Claims, connection_session: Option<&str>) -> RenewDecision {
+pub fn decide_renewal(
+    old: &Claims,
+    new: &Claims,
+    connection_session: Option<&str>,
+) -> RenewDecision {
     if new.user_id != old.user_id {
         return RenewDecision::CloseIdentity;
     }
@@ -151,8 +155,10 @@ pub struct MembershipDelta {
 }
 
 pub fn membership_delta(old: &[Membership], new: &[Membership]) -> MembershipDelta {
-    let old_by_org: HashMap<&str, &Membership> = old.iter().map(|m| (m.org_id.as_str(), m)).collect();
-    let new_by_org: HashMap<&str, &Membership> = new.iter().map(|m| (m.org_id.as_str(), m)).collect();
+    let old_by_org: HashMap<&str, &Membership> =
+        old.iter().map(|m| (m.org_id.as_str(), m)).collect();
+    let new_by_org: HashMap<&str, &Membership> =
+        new.iter().map(|m| (m.org_id.as_str(), m)).collect();
     // Iterate the original slices (not the maps) so the result order is deterministic.
     MembershipDelta {
         added: new
@@ -196,9 +202,18 @@ mod tests {
 
     #[test]
     fn the_lead_is_floored_at_two_ping_intervals_and_zero_switches_renewal_off() {
-        assert_eq!(effective_renew_lead(Duration::from_secs(60), PING), Duration::from_secs(60));
-        assert_eq!(effective_renew_lead(Duration::from_secs(10), PING), Duration::from_secs(40));
-        assert_eq!(effective_renew_lead(Duration::from_secs(40), PING), Duration::from_secs(40));
+        assert_eq!(
+            effective_renew_lead(Duration::from_secs(60), PING),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            effective_renew_lead(Duration::from_secs(10), PING),
+            Duration::from_secs(40)
+        );
+        assert_eq!(
+            effective_renew_lead(Duration::from_secs(40), PING),
+            Duration::from_secs(40)
+        );
         assert_eq!(effective_renew_lead(Duration::ZERO, PING), Duration::ZERO);
     }
 
@@ -238,8 +253,14 @@ mod tests {
     #[test]
     fn the_same_user_and_session_with_a_later_or_equal_expiry_is_accepted() {
         let old = claims("u1", "s1", Some(1_000));
-        assert_eq!(decide_renewal(&old, &claims("u1", "s1", Some(1_300)), Some("s1")), RenewDecision::Accept);
-        assert_eq!(decide_renewal(&old, &claims("u1", "s1", Some(1_000)), Some("s1")), RenewDecision::Accept);
+        assert_eq!(
+            decide_renewal(&old, &claims("u1", "s1", Some(1_300)), Some("s1")),
+            RenewDecision::Accept
+        );
+        assert_eq!(
+            decide_renewal(&old, &claims("u1", "s1", Some(1_000)), Some("s1")),
+            RenewDecision::Accept
+        );
     }
 
     #[test]
@@ -268,8 +289,14 @@ mod tests {
     #[test]
     fn a_socket_opened_without_a_session_accepts_any_session_of_the_same_user() {
         let old = claims("u1", "", Some(1_000));
-        assert_eq!(decide_renewal(&old, &claims("u1", "s9", Some(1_300)), None), RenewDecision::Accept);
-        assert_eq!(decide_renewal(&old, &claims("u1", "s9", Some(1_300)), Some("")), RenewDecision::Accept);
+        assert_eq!(
+            decide_renewal(&old, &claims("u1", "s9", Some(1_300)), None),
+            RenewDecision::Accept
+        );
+        assert_eq!(
+            decide_renewal(&old, &claims("u1", "s9", Some(1_300)), Some("")),
+            RenewDecision::Accept
+        );
     }
 
     #[test]
@@ -309,14 +336,27 @@ mod tests {
             renew_failed_frame(RENEW_AUTHZ),
             json!({"type":"auth.renew_failed","reason":"authorization_changed"})
         );
-        assert_eq!(renewed_frame(1_300), json!({"type":"auth.renewed","expiresAt":1300}));
+        assert_eq!(
+            renewed_frame(1_300),
+            json!({"type":"auth.renewed","expiresAt":1300})
+        );
         assert_eq!(
             serde_json::from_str::<Value>(RENEW_REQUIRED_FRAME).unwrap(),
             json!({"type":"token.refresh.required"})
         );
         assert_eq!(
-            [RENEW_INVALID, RENEW_IDENTITY_MISMATCH, RENEW_SESSION_MISMATCH, RENEW_AUTHZ],
-            ["invalid", "identity_mismatch", "session_mismatch", "authorization_changed"]
+            [
+                RENEW_INVALID,
+                RENEW_IDENTITY_MISMATCH,
+                RENEW_SESSION_MISMATCH,
+                RENEW_AUTHZ
+            ],
+            [
+                "invalid",
+                "identity_mismatch",
+                "session_mismatch",
+                "authorization_changed"
+            ]
         );
     }
 

@@ -1,0 +1,13 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/email-worker
+!services/email-worker/migrations
+!services/email-worker/migrations/**
+rust-services/target
+**/tests
+**/*.env
+**/.env*
+**/*.pem
+**/*.key

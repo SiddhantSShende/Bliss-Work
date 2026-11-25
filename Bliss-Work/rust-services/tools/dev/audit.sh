@@ -14,11 +14,12 @@ for crate in rsa libsqlite3-sys sqlx-mysql sqlx-sqlite; do
   fi
 done
 # chrono (RUSTSEC-2026-0543, unmaintained) IS in the build graph and is ignored on one condition:
-# its only direct dependent is rskafka. Anything new that starts using it must be looked at.
+# its only direct dependents are telemetry-svc and integrations-svc (owner decision D-C1; rskafka left the workspace with the rdkafka
+# switch, D-10). Anything new that starts using it must be looked at.
 dependents="$(cargo tree --workspace --all-features --target all -i chrono -e normal --depth 1 2>/dev/null | grep -E '^[|` ]*[├└]' | sed -E 's/^[^a-zA-Z]*([a-zA-Z0-9_-]+) .*/\1/' | sort -u | tr '\n' ' ')"
-if [ "$dependents" != "rskafka " ]; then
-  echo "FAIL: chrono's direct dependents are now: ${dependents:-<none>} (expected only rskafka); the RUSTSEC-2026-0543 ignore no longer applies" >&2
+if [ "$dependents" != "integrations-svc telemetry-svc " ]; then
+  echo "FAIL: chrono's direct dependents are now: ${dependents:-<none>} (expected only integrations-svc and telemetry-svc); the RUSTSEC-2026-0543 ignore no longer applies" >&2
   exit 1
 fi
-echo "ignored advisories apply only to crates absent from the build graph (verified); chrono only via rskafka (verified)"
+echo "ignored advisories apply only to crates absent from the build graph (verified); chrono only via integrations-svc and telemetry-svc (verified)"
 cargo audit

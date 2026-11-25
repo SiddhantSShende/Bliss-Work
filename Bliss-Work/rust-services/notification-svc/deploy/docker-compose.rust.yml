@@ -1,0 +1,7 @@
+# Non-production overlay for an isolated notification-svc Rust candidate.
+services:
+  notification-svc:
+    build:
+      context: .
+      dockerfile: rust-services/notification-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/notification-svc-rust:${IMAGE_TAG:-dev}

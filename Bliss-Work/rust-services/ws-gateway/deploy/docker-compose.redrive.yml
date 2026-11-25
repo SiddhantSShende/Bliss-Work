@@ -34,6 +34,10 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
       WS_GATEWAY_INTERNAL_TOKEN: ${WS_GATEWAY_INTERNAL_TOKEN:?set WS_GATEWAY_INTERNAL_TOKEN}
+      # Added after the delivery-svc audit (finding 26): delivery-svc refuses to start with neither a signing key
+      # nor this flag. Non-production overlay only; production uses WS_GATEWAY_PUSH_SIGNING_KEY here and the
+      # matching WS_GATEWAY_PUSH_VERIFY_KEY_DELIVERY_SVC on the gateway.
+      WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH: "true"
   ws-outbox-redrive:
     build:
       context: .

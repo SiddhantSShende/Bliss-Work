@@ -92,7 +92,9 @@ impl UtcTime {
 
     pub fn add_days(self, days: i64) -> Self {
         Self {
-            micros: self.micros.saturating_add(days.saturating_mul(MICROS_PER_DAY)),
+            micros: self
+                .micros
+                .saturating_add(days.saturating_mul(MICROS_PER_DAY)),
         }
     }
 
@@ -165,7 +167,10 @@ impl UtcTime {
         let year: i64 = dp.next()?.parse().ok()?;
         let month: u32 = dp.next()?.parse().ok()?;
         let day: u32 = dp.next()?.parse().ok()?;
-        if dp.next().is_some() || !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month)
+        if dp.next().is_some()
+            || !(1..=12).contains(&month)
+            || day < 1
+            || day > days_in_month(year, month)
         {
             return None;
         }
@@ -174,7 +179,10 @@ impl UtcTime {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
         };
-        if !matches!(zone, "" | "Z" | "+00" | "+00:00" | "+0000" | "-00" | "-00:00") {
+        if !matches!(
+            zone,
+            "" | "Z" | "+00" | "+00:00" | "+0000" | "-00" | "-00:00"
+        ) {
             return None;
         }
         let (hms, frac) = match clock.split_once('.') {
@@ -211,7 +219,10 @@ mod tests {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
-        assert_eq!(civil_from_days(days_from_civil(2026, 11, 23)), (2026, 11, 23));
+        assert_eq!(
+            civil_from_days(days_from_civil(2026, 11, 23)),
+            (2026, 11, 23)
+        );
         assert_eq!(days_in_month(2024, 2), 29);
         assert_eq!(days_in_month(2100, 2), 28);
         assert_eq!(days_in_month(2000, 2), 29);
@@ -229,7 +240,8 @@ mod tests {
 
     #[test]
     fn parse_postgres_and_iso_forms() {
-        let want = UtcTime::from_ymd(2026, 11, 23).add_micros((3600 + 120 + 3) * 1_000_000 + 123_456);
+        let want =
+            UtcTime::from_ymd(2026, 11, 23).add_micros((3600 + 120 + 3) * 1_000_000 + 123_456);
         for s in [
             "2026-11-23 01:02:03.123456+00",
             "2026-11-23T01:02:03.123456+00:00",

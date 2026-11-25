@@ -154,11 +154,12 @@ async fn comments_are_encrypted_at_rest_and_paginate_newest_first_with_a_stable_
             .begin_system(SystemPurpose::CrossOrgWorker)
             .await
             .unwrap();
-        let blob = sqlx::query_scalar::<_, Vec<u8>>("SELECT body_enc FROM task_comments WHERE id = $1")
-            .bind(Uuid::parse_str(&posted[0].id).unwrap())
-            .fetch_one(tx.conn())
-            .await
-            .unwrap();
+        let blob =
+            sqlx::query_scalar::<_, Vec<u8>>("SELECT body_enc FROM task_comments WHERE id = $1")
+                .bind(Uuid::parse_str(&posted[0].id).unwrap())
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
         tx.commit().await.unwrap();
         blob
     };
@@ -174,7 +175,14 @@ async fn comments_are_encrypted_at_rest_and_paginate_newest_first_with_a_stable_
     assert_eq!(first.comments.len(), 3);
     assert!(first.has_more);
     let ids: Vec<&str> = first.comments.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, [posted[4].id.as_str(), posted[3].id.as_str(), posted[2].id.as_str()]);
+    assert_eq!(
+        ids,
+        [
+            posted[4].id.as_str(),
+            posted[3].id.as_str(),
+            posted[2].id.as_str()
+        ]
+    );
     assert_eq!(first.comments[0].author_display_name, "Sender Name");
 
     // A comment posted while the thread is open must not shift the page already loaded.
@@ -303,7 +311,12 @@ async fn non_participants_and_other_orgs_get_404_and_nothing_is_written() {
     assert_eq!(unknown.status(), 404);
 
     assert_eq!(
-        count_rows(&h, "SELECT count(*) FROM task_comments WHERE task_id = $1", f.task).await,
+        count_rows(
+            &h,
+            "SELECT count(*) FROM task_comments WHERE task_id = $1",
+            f.task
+        )
+        .await,
         0
     );
     assert_eq!(
@@ -326,9 +339,16 @@ async fn the_event_is_signal_only_sorted_and_written_atomically_with_the_comment
     let sender = principal(f.sender, f.org, "sender");
     let task = f.task.to_string();
 
-    let root = add_comment(&h.app, &h.cryptor, &sender, &task, None, "top secret text".to_owned())
-        .await
-        .unwrap();
+    let root = add_comment(
+        &h.app,
+        &h.cryptor,
+        &sender,
+        &task,
+        None,
+        "top secret text".to_owned(),
+    )
+    .await
+    .unwrap();
     let reply = add_comment(
         &h.app,
         &h.cryptor,
@@ -374,7 +394,11 @@ async fn the_event_is_signal_only_sorted_and_written_atomically_with_the_comment
         (&root.id, Value::Null),
         (&reply.id, Value::String(root.id.clone())),
     ]) {
-        assert_eq!(key, &f.task.to_string(), "keyed by task id, like the legacy producer");
+        assert_eq!(
+            key,
+            &f.task.to_string(),
+            "keyed by task id, like the legacy producer"
+        );
         assert!(!payload.contains("secret") && !payload.contains("private"));
         let event: Value = serde_json::from_str(payload).unwrap();
         assert_eq!(event["type"], "task.comment_created");

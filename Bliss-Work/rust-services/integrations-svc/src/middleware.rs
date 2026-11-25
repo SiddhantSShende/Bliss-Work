@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::extract::State;
 use axum::extract::connect_info::ConnectInfo;
+use axum::extract::{MatchedPath, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use axum::middleware::Next;
 use bliss_error::request_id;
@@ -106,6 +106,11 @@ pub async fn rate_limit_middleware(
     request: Request<Body>,
     next: Next,
 ) -> Response<Body> {
+    // slowapi's middleware only limits a request that matches a registered route (`handler is None` =>
+    // `call_next`): a 404 for an unknown path never spends budget. The router sets `MatchedPath` for matches.
+    if request.extensions().get::<MatchedPath>().is_none() {
+        return next.run(request).await;
+    }
     let window = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -148,6 +153,18 @@ pub async fn rate_limit_middleware(
     }
     let mut response = next.run(request).await;
     if let Some(count) = count {
+        if crate::legacy_exact::D_I2_RETRY_AFTER_ON_SUCCESS {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let reset = window.saturating_add(1) * RATE_WINDOW_SECONDS;
+            insert_header(
+                response.headers_mut(),
+                "retry-after",
+                &reset.saturating_sub(now).to_string(),
+            );
+        }
         insert_header(response.headers_mut(), "x-ratelimit-limit", "600");
         insert_header(
             response.headers_mut(),

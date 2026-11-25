@@ -1,0 +1,11 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/messaging-svc
+!services/messaging-svc/migrations
+!services/messaging-svc/migrations/**
+rust-services/target
+**/tests
+**/*.env
+**/.env*

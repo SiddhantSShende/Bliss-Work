@@ -21,7 +21,12 @@ use uuid::Uuid;
 
 fn deps(h: &Harness) -> ConsumerDeps {
     // The cryptor is shared by Arc in the service; build a second instance with the same key material.
-    let kek = bliss_crypto::DevKekProvider::new("telemetry-test-passphrase", b"telemetry-test-salt-01234", 1).unwrap();
+    let kek = bliss_crypto::DevKekProvider::new(
+        "telemetry-test-passphrase",
+        b"telemetry-test-salt-01234",
+        1,
+    )
+    .unwrap();
     let cryptor = bliss_crypto::Cryptor::new(
         kek,
         bliss_crypto::pg::PgDekStore,
@@ -63,8 +68,16 @@ fn completed(org: Uuid, user: Uuid, event: Uuid, task: &str) -> Value {
 }
 
 async fn count(h: &Harness, sql: &str, org: Uuid) -> i64 {
-    let mut tx = h.admin.begin_system(SystemPurpose::CrossOrgWorker).await.unwrap();
-    let n = sqlx::query_scalar::<_, i64>(sql).bind(org).fetch_one(tx.conn()).await.unwrap();
+    let mut tx = h
+        .admin
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .unwrap();
+    let n = sqlx::query_scalar::<_, i64>(sql)
+        .bind(org)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     n
 }
@@ -80,19 +93,40 @@ async fn events_become_rows_once_even_when_redelivered_or_duplicated_in_a_fetch(
         msg(0, &completed(org, user, a, "t1")),
         msg(1, &completed(org, user, a, "t1")), // a producer retry inside ONE fetch
         msg(2, &completed(org, user, b, "t2")),
-        msg(3, &json!({"eventId": Uuid::now_v7().to_string(), "type": "notification.created", "orgId": org.to_string()})), // unmapped
+        msg(
+            3,
+            &json!({"eventId": Uuid::now_v7().to_string(), "type": "notification.created", "orgId": org.to_string()}),
+        ), // unmapped
         raw(4, Some(b"not json".to_vec())),
         raw(5, None),
-        msg(6, &json!({"eventId": "poison", "type": "task.completed", "orgId": org.to_string(), "assigneeId": user.to_string()})),
+        msg(
+            6,
+            &json!({"eventId": "poison", "type": "task.completed", "orgId": org.to_string(), "assigneeId": user.to_string()}),
+        ),
     ];
-    assert!(process_messages(&d, &batch).await, "skippable messages never fail the batch");
+    assert!(
+        process_messages(&d, &batch).await,
+        "skippable messages never fail the batch"
+    );
     let sql = "SELECT count(*) FROM activity_events WHERE org_id = $1 AND source = 'server'";
-    assert_eq!(count(&h, sql, org).await, 2, "two distinct events, the duplicate and the junk skipped");
+    assert_eq!(
+        count(&h, sql, org).await,
+        2,
+        "two distinct events, the duplicate and the junk skipped"
+    );
 
     // The whole fetch redelivered (an uncommitted offset): nothing is written twice.
     assert!(process_messages(&d, &batch).await);
     assert_eq!(count(&h, sql, org).await, 2);
-    assert_eq!(count(&h, "SELECT count(*) FROM consumed_events WHERE event_id = ANY(ARRAY[$1::uuid])", Uuid::nil()).await, 0);
+    assert_eq!(
+        count(
+            &h,
+            "SELECT count(*) FROM consumed_events WHERE event_id = ANY(ARRAY[$1::uuid])",
+            Uuid::nil()
+        )
+        .await,
+        0
+    );
 }
 
 #[tokio::test]
@@ -105,9 +139,17 @@ async fn one_row_the_database_rejects_is_skipped_and_cannot_wedge_its_partition(
     // A NUL byte in a text column is a permanent rejection (SQLSTATE 22021): retrying can never succeed.
     let bad = completed(org, user, Uuid::now_v7(), "bad\u{0}task");
     let batch = vec![msg(0, &completed(org, user, good, "ok")), msg(1, &bad)];
-    assert!(process_messages(&d, &batch).await, "the offsets advance past the poison row");
+    assert!(
+        process_messages(&d, &batch).await,
+        "the offsets advance past the poison row"
+    );
     assert_eq!(
-        count(&h, "SELECT count(*) FROM activity_events WHERE org_id = $1", org).await,
+        count(
+            &h,
+            "SELECT count(*) FROM activity_events WHERE org_id = $1",
+            org
+        )
+        .await,
         1,
         "the good row landed; the rejected one was skipped"
     );
@@ -120,7 +162,16 @@ async fn org_deleted_purges_after_the_rows_before_it_and_before_the_rows_after_i
     let d = deps(&h);
     let (org, other, user) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     // Before: a row for `org` and one for another org (which the purge must never touch).
-    assert!(process_messages(&d, &[msg(0, &completed(org, user, Uuid::now_v7(), "t")), msg(1, &completed(other, user, Uuid::now_v7(), "t"))]).await);
+    assert!(
+        process_messages(
+            &d,
+            &[
+                msg(0, &completed(org, user, Uuid::now_v7(), "t")),
+                msg(1, &completed(other, user, Uuid::now_v7(), "t"))
+            ]
+        )
+        .await
+    );
     let deleted = json!({"eventId": Uuid::now_v7().to_string(), "type": "org.deleted", "orgId": org.to_string()});
     // One fetch: [row, org.deleted, row]. The purge flushes the first row, wipes the org, and the LAST row
     // (which belongs to the same org) is written after it.
@@ -131,8 +182,16 @@ async fn org_deleted_purges_after_the_rows_before_it_and_before_the_rows_after_i
     ];
     assert!(process_messages(&d, &batch).await);
     let sql = "SELECT count(*) FROM activity_events WHERE org_id = $1";
-    assert_eq!(count(&h, sql, org).await, 1, "only the row that FOLLOWED the purge remains");
-    assert_eq!(count(&h, sql, other).await, 1, "another org is never touched");
+    assert_eq!(
+        count(&h, sql, org).await,
+        1,
+        "only the row that FOLLOWED the purge remains"
+    );
+    assert_eq!(
+        count(&h, sql, other).await,
+        1,
+        "another org is never touched"
+    );
 
     // A redelivered purge is a harmless no-op, and a non-UUID orgId is skipped rather than wedging the group.
     assert!(process_messages(&d, &[msg(5, &deleted)]).await);

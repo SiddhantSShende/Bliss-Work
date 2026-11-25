@@ -74,7 +74,10 @@ pub struct Frame {
     pub candidate: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reason: String,
-    #[serde(rename = "resumeFromChunkIndex", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "resumeFromChunkIndex",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub resume_from_chunk_index: Option<i64>,
     #[serde(rename = "conversationId", skip_serializing_if = "String::is_empty")]
     pub conversation_id: String,
@@ -94,12 +97,15 @@ pub fn marshal(frame: &Frame) -> Vec<u8> {
 
 /// `rtc.peer.unreachable`: the destination is offline, cross-org, blocked or could not be checked.
 pub fn unreachable_frame(offer_id: &str, reason: &str) -> Vec<u8> {
-    serde_json::to_vec(&json!({"type": "rtc.peer.unreachable", "offerId": offer_id, "reason": reason}))
-        .unwrap_or_default()
+    serde_json::to_vec(
+        &json!({"type": "rtc.peer.unreachable", "offerId": offer_id, "reason": reason}),
+    )
+    .unwrap_or_default()
 }
 
 pub fn rate_limited_frame(retry_after_ms: u64) -> Vec<u8> {
-    serde_json::to_vec(&json!({"type": "rtc.rate_limited", "retryAfterMs": retry_after_ms})).unwrap_or_default()
+    serde_json::to_vec(&json!({"type": "rtc.rate_limited", "retryAfterMs": retry_after_ms}))
+        .unwrap_or_default()
 }
 
 /// Sliding-window limiter: at most [`MAX_RATE_PER_SEC`] frames in any one second. One per connection, owned by
@@ -141,12 +147,21 @@ pub fn relay_fields_ok(frame: &ClientFrame) -> bool {
 
 /// Whether a user is freshly online in an org (`PresenceChecker`).
 pub trait PresenceChecker: Send + Sync + 'static {
-    fn is_online_in_org(&self, org_id: &str, user_id: &str) -> impl Future<Output = Result<bool, String>> + Send;
+    fn is_online_in_org(
+        &self,
+        org_id: &str,
+        user_id: &str,
+    ) -> impl Future<Output = Result<bool, String>> + Send;
 }
 
 /// Whether either side has blocked the other (`BlockChecker`). An error is an ERROR: the caller must not guess.
 pub trait BlockChecker: Send + Sync + 'static {
-    fn is_blocked(&self, org_id: &str, user_a: &str, user_b: &str) -> impl Future<Output = Result<bool, String>> + Send;
+    fn is_blocked(
+        &self,
+        org_id: &str,
+        user_a: &str,
+        user_b: &str,
+    ) -> impl Future<Output = Result<bool, String>> + Send;
 }
 
 /// Delivery to a user's sockets: in-process first, then other nodes.
@@ -187,7 +202,8 @@ impl Deliverer for Arc<crate::peer::PeerFanout> {
     async fn remote(&self, user_id: &str, payload: &[u8]) {
         let ids = [user_id.to_owned()];
         // The local attempt already failed: only the registry lookup and the pushes remain.
-        self.deliver_remote(&ids, payload, &std::collections::HashSet::new()).await;
+        self.deliver_remote(&ids, payload, &std::collections::HashSet::new())
+            .await;
     }
 }
 
@@ -241,12 +257,22 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
 
     /// A call invite always asks the authority (no cache): an invite is rare and a stale "not blocked" would
     /// ring a person who has blocked the caller.
-    pub async fn call_invite_allowed(&self, org_id: &str, from_user: &str, to_user: &str) -> Result<bool, String> {
+    pub async fn call_invite_allowed(
+        &self,
+        org_id: &str,
+        from_user: &str,
+        to_user: &str,
+    ) -> Result<bool, String> {
         Ok(!self.blocks.is_blocked(org_id, from_user, to_user).await?)
     }
 
     /// The cached block check for ordinary relay frames, both outcomes cached 5 s.
-    async fn forward_allowed(&self, org_id: &str, from_user: &str, to_user: &str) -> Result<bool, String> {
+    async fn forward_allowed(
+        &self,
+        org_id: &str,
+        from_user: &str,
+        to_user: &str,
+    ) -> Result<bool, String> {
         let key = format!("{org_id}\0{from_user}\0{to_user}");
         if let Some(blocked) = self.blocked.get(&key) {
             cache_metric(CACHE_BLOCK, true);
@@ -261,7 +287,13 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
     /// Relay a frame to `to_user`. `true` when it was handed to the user's sockets (here or, best effort, on
     /// another node); `false` when the destination is out of the sender's org, offline, blocked or a check
     /// failed. The server stamps `fromUserId` and clears `toUserId`.
-    pub async fn forward(&self, sender_org: &str, from_user: &str, to_user: &str, mut frame: Frame) -> bool {
+    pub async fn forward(
+        &self,
+        sender_org: &str,
+        from_user: &str,
+        to_user: &str,
+        mut frame: Frame,
+    ) -> bool {
         match self.peer_allowed(sender_org, to_user).await {
             Err(error) => {
                 tracing::warn!(from = %from_user, to = %to_user, error = %error, "rtc org check failed");
@@ -314,7 +346,13 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
     }
 
     /// `rtc.offer|answer|ice|cancel`. `Some(frame)` is a reply for the SENDER's own socket.
-    pub async fn handle_signalling(&self, who: &Sender, limiter: &mut Limiter, now: Instant, frame: &ClientFrame) -> Option<Vec<u8>> {
+    pub async fn handle_signalling(
+        &self,
+        who: &Sender,
+        limiter: &mut Limiter,
+        now: Instant,
+        frame: &ClientFrame,
+    ) -> Option<Vec<u8>> {
         if !limiter.allow(now) {
             return Some(rate_limited_frame(RATE_WINDOW.as_millis() as u64));
         }
@@ -333,7 +371,10 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
             resume_from_chunk_index: frame.resume_from_chunk_index,
             ..Frame::default()
         };
-        if self.forward(&who.org_id, &who.user_id, &frame.to_user_id, relayed).await {
+        if self
+            .forward(&who.org_id, &who.user_id, &frame.to_user_id, relayed)
+            .await
+        {
             None
         } else {
             Some(unreachable_frame(&frame.offer_id, "offline"))
@@ -341,7 +382,13 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
     }
 
     /// `typing`: silent on every failure (a lost typing indicator costs nothing).
-    pub async fn handle_typing(&self, who: &Sender, limiter: &mut Limiter, now: Instant, frame: &ClientFrame) {
+    pub async fn handle_typing(
+        &self,
+        who: &Sender,
+        limiter: &mut Limiter,
+        now: Instant,
+        frame: &ClientFrame,
+    ) {
         if !limiter.allow(now) {
             return;
         }
@@ -360,15 +407,26 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
             state: frame.state.clone(),
             ..Frame::default()
         };
-        let _ = self.forward(&who.org_id, &who.user_id, &frame.to_user_id, relayed).await;
+        let _ = self
+            .forward(&who.org_id, &who.user_id, &frame.to_user_id, relayed)
+            .await;
     }
 
     /// `call.invite|accept|decline|cancel|end`. `Some(frame)` is a reply for the SENDER's own socket.
-    pub async fn handle_call(&self, who: &Sender, limiter: &mut Limiter, now: Instant, frame: &ClientFrame) -> Option<Vec<u8>> {
+    pub async fn handle_call(
+        &self,
+        who: &Sender,
+        limiter: &mut Limiter,
+        now: Instant,
+        frame: &ClientFrame,
+    ) -> Option<Vec<u8>> {
         if !limiter.allow(now) {
             return None;
         }
-        if frame.to_user_id.is_empty() || frame.to_user_id == who.user_id || frame.call_id.is_empty() {
+        if frame.to_user_id.is_empty()
+            || frame.to_user_id == who.user_id
+            || frame.call_id.is_empty()
+        {
             return None;
         }
         if !relay_fields_ok(frame) {
@@ -376,7 +434,10 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
         }
         let invite = frame.kind == "call.invite";
         if invite {
-            let allowed = match self.call_invite_allowed(&who.org_id, &who.user_id, &frame.to_user_id).await {
+            let allowed = match self
+                .call_invite_allowed(&who.org_id, &who.user_id, &frame.to_user_id)
+                .await
+            {
                 Ok(allowed) => allowed,
                 Err(error) => {
                     tracing::warn!(from = %who.user_id, to = %frame.to_user_id, error = %error, "call block check failed");
@@ -394,7 +455,9 @@ impl<P: PresenceChecker, B: BlockChecker, D: Deliverer> Dispatcher<P, B, D> {
             from_name: who.username.clone(),
             ..Frame::default()
         };
-        let delivered = self.forward(&who.org_id, &who.user_id, &frame.to_user_id, relayed).await;
+        let delivered = self
+            .forward(&who.org_id, &who.user_id, &frame.to_user_id, relayed)
+            .await;
         let reply = (!delivered && invite).then(|| unreachable_frame(&frame.call_id, "offline"));
         if frame.kind == "call.accept" || frame.kind == "call.decline" {
             self.echo_to_self(
@@ -418,7 +481,10 @@ pub fn is_signalling(kind: &str) -> bool {
 }
 
 pub fn is_call(kind: &str) -> bool {
-    matches!(kind, "call.invite" | "call.accept" | "call.decline" | "call.cancel" | "call.end")
+    matches!(
+        kind,
+        "call.invite" | "call.accept" | "call.decline" | "call.cancel" | "call.end"
+    )
 }
 
 /// A reply frame as a JSON value, for the socket loop.
@@ -460,7 +526,12 @@ mod tests {
             if *self.0.fail_presence.lock().unwrap() {
                 return Err("redis down".to_owned());
             }
-            Ok(self.0.online.lock().unwrap().contains(&(org.to_owned(), user.to_owned())))
+            Ok(self
+                .0
+                .online
+                .lock()
+                .unwrap()
+                .contains(&(org.to_owned(), user.to_owned())))
         }
     }
 
@@ -471,14 +542,18 @@ mod tests {
                 return Err("messaging down".to_owned());
             }
             let blocked = self.0.blocked.lock().unwrap();
-            Ok(blocked.contains(&(a.to_owned(), b.to_owned())) || blocked.contains(&(b.to_owned(), a.to_owned())))
+            Ok(blocked.contains(&(a.to_owned(), b.to_owned()))
+                || blocked.contains(&(b.to_owned(), a.to_owned())))
         }
     }
 
     impl Deliverer for Fake {
         async fn local(&self, user: &str, payload: &[u8]) -> bool {
             if self.0.local_users.lock().unwrap().contains(user) {
-                self.0.delivered_local.lock().unwrap().push((user.to_owned(), String::from_utf8_lossy(payload).into_owned()));
+                self.0.delivered_local.lock().unwrap().push((
+                    user.to_owned(),
+                    String::from_utf8_lossy(payload).into_owned(),
+                ));
                 return true;
             }
             false
@@ -487,28 +562,46 @@ mod tests {
             *self.0.peers.lock().unwrap()
         }
         async fn remote(&self, user: &str, payload: &[u8]) {
-            self.0.delivered_remote.lock().unwrap().push((user.to_owned(), String::from_utf8_lossy(payload).into_owned()));
+            self.0.delivered_remote.lock().unwrap().push((
+                user.to_owned(),
+                String::from_utf8_lossy(payload).into_owned(),
+            ));
         }
     }
 
     fn world() -> (Fake, Dispatcher<Fake, Fake, Fake>) {
         let fake = Fake::default();
-        (fake.clone(), Dispatcher::new(fake.clone(), fake.clone(), fake))
+        (
+            fake.clone(),
+            Dispatcher::new(fake.clone(), fake.clone(), fake),
+        )
     }
 
     fn me() -> Sender {
-        Sender { org_id: "org".to_owned(), user_id: "alice".to_owned(), username: "Alice A".to_owned() }
+        Sender {
+            org_id: "org".to_owned(),
+            user_id: "alice".to_owned(),
+            username: "Alice A".to_owned(),
+        }
     }
 
     fn online(fake: &Fake, org: &str, user: &str, local: bool) {
-        fake.0.online.lock().unwrap().insert((org.to_owned(), user.to_owned()));
+        fake.0
+            .online
+            .lock()
+            .unwrap()
+            .insert((org.to_owned(), user.to_owned()));
         if local {
             fake.0.local_users.lock().unwrap().insert(user.to_owned());
         }
     }
 
     fn client(kind: &str, to: &str) -> ClientFrame {
-        ClientFrame { kind: kind.to_owned(), to_user_id: to.to_owned(), ..ClientFrame::default() }
+        ClientFrame {
+            kind: kind.to_owned(),
+            to_user_id: to.to_owned(),
+            ..ClientFrame::default()
+        }
     }
 
     fn parsed(raw: &str) -> Value {
@@ -523,7 +616,9 @@ mod tests {
         offer.offer_id = "o1".to_owned();
         offer.sdp = "v=0".to_owned();
         // A client cannot choose who it appears to be from: there is no client-supplied `from` field at all.
-        let reply = dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer).await;
+        let reply = dispatcher
+            .handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer)
+            .await;
         assert_eq!(reply, None);
         let sent = fake.0.delivered_local.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
@@ -532,7 +627,10 @@ mod tests {
         assert_eq!(frame["fromUserId"], "alice");
         assert_eq!(frame["offerId"], "o1");
         assert_eq!(frame["sdp"], "v=0");
-        assert!(frame.get("toUserId").is_none(), "the destination is stripped");
+        assert!(
+            frame.get("toUserId").is_none(),
+            "the destination is stripped"
+        );
     }
 
     #[tokio::test]
@@ -541,13 +639,24 @@ mod tests {
         online(&fake, "other-org", "carol", true); // online, but in ANOTHER org
         let mut offer = client("rtc.offer", "carol");
         offer.offer_id = "o2".to_owned();
-        let reply = dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer).await.unwrap();
+        let reply = dispatcher
+            .handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer)
+            .await
+            .unwrap();
         let reply = parsed(&String::from_utf8(reply).unwrap());
-        assert_eq!(reply, json!({"type": "rtc.peer.unreachable", "offerId": "o2", "reason": "offline"}));
+        assert_eq!(
+            reply,
+            json!({"type": "rtc.peer.unreachable", "offerId": "o2", "reason": "offline"})
+        );
         assert!(fake.0.delivered_local.lock().unwrap().is_empty());
         let mut offer = client("rtc.offer", "nobody");
         offer.offer_id = "o3".to_owned();
-        assert!(dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer).await.is_some());
+        assert!(
+            dispatcher
+                .handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer)
+                .await
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -556,30 +665,68 @@ mod tests {
         online(&fake, "org", "alice", true);
         let mut limiter = Limiter::default();
         let now = Instant::now();
-        assert_eq!(dispatcher.handle_signalling(&me(), &mut limiter, now, &client("rtc.offer", "alice")).await, None);
-        assert_eq!(dispatcher.handle_signalling(&me(), &mut limiter, now, &client("rtc.offer", "")).await, None);
+        assert_eq!(
+            dispatcher
+                .handle_signalling(&me(), &mut limiter, now, &client("rtc.offer", "alice"))
+                .await,
+            None
+        );
+        assert_eq!(
+            dispatcher
+                .handle_signalling(&me(), &mut limiter, now, &client("rtc.offer", ""))
+                .await,
+            None
+        );
         let mut big = client("rtc.ice", "bob");
         big.candidate = "x".repeat(MAX_RELAY_CANDIDATE_LEN + 1);
-        assert_eq!(dispatcher.handle_signalling(&me(), &mut limiter, now, &big).await, None);
+        assert_eq!(
+            dispatcher
+                .handle_signalling(&me(), &mut limiter, now, &big)
+                .await,
+            None
+        );
         assert!(fake.0.delivered_local.lock().unwrap().is_empty());
-        assert_eq!(fake.0.presence_calls.load(Ordering::SeqCst), 0, "rejected before any lookup");
+        assert_eq!(
+            fake.0.presence_calls.load(Ordering::SeqCst),
+            0,
+            "rejected before any lookup"
+        );
     }
 
     #[tokio::test]
     async fn a_blocked_pair_cannot_signal_in_either_direction_and_a_failed_check_never_guesses() {
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", true);
-        fake.0.blocked.lock().unwrap().insert(("bob".to_owned(), "alice".to_owned()));
+        fake.0
+            .blocked
+            .lock()
+            .unwrap()
+            .insert(("bob".to_owned(), "alice".to_owned()));
         let offer = client("rtc.offer", "bob");
-        assert!(dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer).await.is_some());
+        assert!(
+            dispatcher
+                .handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer)
+                .await
+                .is_some()
+        );
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", true);
         *fake.0.fail_blocks.lock().unwrap() = true;
-        assert!(dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer).await.is_some());
+        assert!(
+            dispatcher
+                .handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer)
+                .await
+                .is_some()
+        );
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", true);
         *fake.0.fail_presence.lock().unwrap() = true;
-        assert!(dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer).await.is_some());
+        assert!(
+            dispatcher
+                .handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &offer)
+                .await
+                .is_some()
+        );
         assert!(fake.0.delivered_local.lock().unwrap().is_empty());
     }
 
@@ -588,14 +735,31 @@ mod tests {
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", false); // online, but no socket on this node
         *fake.0.peers.lock().unwrap() = true;
-        let reply = dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &client("rtc.answer", "bob")).await;
+        let reply = dispatcher
+            .handle_signalling(
+                &me(),
+                &mut Limiter::default(),
+                Instant::now(),
+                &client("rtc.answer", "bob"),
+            )
+            .await;
         assert_eq!(reply, None);
         assert!(fake.0.delivered_local.lock().unwrap().is_empty());
         assert_eq!(fake.0.delivered_remote.lock().unwrap().len(), 1);
         // With no peers the same destination is unreachable.
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", false);
-        assert!(dispatcher.handle_signalling(&me(), &mut Limiter::default(), Instant::now(), &client("rtc.answer", "bob")).await.is_some());
+        assert!(
+            dispatcher
+                .handle_signalling(
+                    &me(),
+                    &mut Limiter::default(),
+                    Instant::now(),
+                    &client("rtc.answer", "bob")
+                )
+                .await
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -605,14 +769,26 @@ mod tests {
         let mut limiter = Limiter::default();
         let now = Instant::now();
         for _ in 0..3 {
-            dispatcher.handle_signalling(&me(), &mut limiter, now, &client("rtc.ice", "bob")).await;
+            dispatcher
+                .handle_signalling(&me(), &mut limiter, now, &client("rtc.ice", "bob"))
+                .await;
         }
-        assert_eq!(fake.0.presence_calls.load(Ordering::SeqCst), 1, "a positive answer is cached");
+        assert_eq!(
+            fake.0.presence_calls.load(Ordering::SeqCst),
+            1,
+            "a positive answer is cached"
+        );
         assert_eq!(fake.0.block_calls.load(Ordering::SeqCst), 1);
         for _ in 0..3 {
-            dispatcher.handle_signalling(&me(), &mut limiter, now, &client("rtc.ice", "ghost")).await;
+            dispatcher
+                .handle_signalling(&me(), &mut limiter, now, &client("rtc.ice", "ghost"))
+                .await;
         }
-        assert_eq!(fake.0.presence_calls.load(Ordering::SeqCst), 4, "an offline answer is asked again: a peer who just came online must be reachable at once");
+        assert_eq!(
+            fake.0.presence_calls.load(Ordering::SeqCst),
+            4,
+            "an offline answer is asked again: a peer who just came online must be reachable at once"
+        );
     }
 
     #[tokio::test]
@@ -622,11 +798,32 @@ mod tests {
         let mut limiter = Limiter::default();
         let t0 = Instant::now();
         for _ in 0..MAX_RATE_PER_SEC {
-            assert_eq!(dispatcher.handle_signalling(&me(), &mut limiter, t0, &client("rtc.ice", "bob")).await, None);
+            assert_eq!(
+                dispatcher
+                    .handle_signalling(&me(), &mut limiter, t0, &client("rtc.ice", "bob"))
+                    .await,
+                None
+            );
         }
-        let limited = dispatcher.handle_signalling(&me(), &mut limiter, t0, &client("rtc.ice", "bob")).await.unwrap();
-        assert_eq!(parsed(&String::from_utf8(limited).unwrap()), json!({"type": "rtc.rate_limited", "retryAfterMs": 1000}));
-        assert_eq!(dispatcher.handle_signalling(&me(), &mut limiter, t0 + Duration::from_secs(1), &client("rtc.ice", "bob")).await, None);
+        let limited = dispatcher
+            .handle_signalling(&me(), &mut limiter, t0, &client("rtc.ice", "bob"))
+            .await
+            .unwrap();
+        assert_eq!(
+            parsed(&String::from_utf8(limited).unwrap()),
+            json!({"type": "rtc.rate_limited", "retryAfterMs": 1000})
+        );
+        assert_eq!(
+            dispatcher
+                .handle_signalling(
+                    &me(),
+                    &mut limiter,
+                    t0 + Duration::from_secs(1),
+                    &client("rtc.ice", "bob")
+                )
+                .await,
+            None
+        );
     }
 
     #[tokio::test]
@@ -638,15 +835,24 @@ mod tests {
         let mut typing = client("typing", "bob");
         typing.conversation_id = "c1".to_owned();
         typing.state = "start".to_owned();
-        dispatcher.handle_typing(&me(), &mut limiter, now, &typing).await;
+        dispatcher
+            .handle_typing(&me(), &mut limiter, now, &typing)
+            .await;
         typing.state = "paused".to_owned();
-        dispatcher.handle_typing(&me(), &mut limiter, now, &typing).await;
+        dispatcher
+            .handle_typing(&me(), &mut limiter, now, &typing)
+            .await;
         typing.state = "stop".to_owned();
         typing.to_user_id = "ghost".to_owned();
-        dispatcher.handle_typing(&me(), &mut limiter, now, &typing).await;
+        dispatcher
+            .handle_typing(&me(), &mut limiter, now, &typing)
+            .await;
         let sent = fake.0.delivered_local.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
-        assert_eq!(parsed(&sent[0].1), json!({"type": "typing", "fromUserId": "alice", "conversationId": "c1", "state": "start"}));
+        assert_eq!(
+            parsed(&sent[0].1),
+            json!({"type": "typing", "fromUserId": "alice", "conversationId": "c1", "state": "start"})
+        );
     }
 
     #[tokio::test]
@@ -656,7 +862,9 @@ mod tests {
         let mut invite = client("call.invite", "bob");
         invite.call_id = "call-1".to_owned();
         invite.media = "video".to_owned();
-        let reply = dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &invite).await;
+        let reply = dispatcher
+            .handle_call(&me(), &mut Limiter::default(), Instant::now(), &invite)
+            .await;
         assert_eq!(reply, None);
         let sent = fake.0.delivered_local.lock().unwrap().clone();
         assert_eq!(
@@ -666,28 +874,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_invite_to_a_blocked_or_unreachable_or_unverifiable_callee_is_answered_unreachable() {
+    async fn an_invite_to_a_blocked_or_unreachable_or_unverifiable_callee_is_answered_unreachable()
+    {
         let call = |to: &str| {
             let mut frame = client("call.invite", to);
             frame.call_id = "call-2".to_owned();
             frame
         };
-        let expect = json!({"type": "rtc.peer.unreachable", "offerId": "call-2", "reason": "offline"});
+        let expect =
+            json!({"type": "rtc.peer.unreachable", "offerId": "call-2", "reason": "offline"});
         // Blocked: no relay at all.
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", true);
-        fake.0.blocked.lock().unwrap().insert(("alice".to_owned(), "bob".to_owned()));
-        let reply = dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &call("bob")).await.unwrap();
+        fake.0
+            .blocked
+            .lock()
+            .unwrap()
+            .insert(("alice".to_owned(), "bob".to_owned()));
+        let reply = dispatcher
+            .handle_call(&me(), &mut Limiter::default(), Instant::now(), &call("bob"))
+            .await
+            .unwrap();
         assert_eq!(parsed(&String::from_utf8(reply).unwrap()), expect);
         assert!(fake.0.delivered_local.lock().unwrap().is_empty());
         // The block check cannot be performed: never guess.
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", true);
         *fake.0.fail_blocks.lock().unwrap() = true;
-        assert!(dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &call("bob")).await.is_some());
+        assert!(
+            dispatcher
+                .handle_call(&me(), &mut Limiter::default(), Instant::now(), &call("bob"))
+                .await
+                .is_some()
+        );
         // Offline callee.
         let (_fake, dispatcher) = world();
-        assert!(dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &call("bob")).await.is_some());
+        assert!(
+            dispatcher
+                .handle_call(&me(), &mut Limiter::default(), Instant::now(), &call("bob"))
+                .await
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -696,18 +923,27 @@ mod tests {
         for kind in ["call.accept", "call.decline", "call.cancel", "call.end"] {
             let mut frame = client(kind, "bob");
             frame.call_id = "c".to_owned();
-            assert_eq!(dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &frame).await, None, "{kind}");
+            assert_eq!(
+                dispatcher
+                    .handle_call(&me(), &mut Limiter::default(), Instant::now(), &frame)
+                    .await,
+                None,
+                "{kind}"
+            );
         }
     }
 
     #[tokio::test]
-    async fn accept_and_decline_echo_call_resolved_to_the_senders_own_devices_so_they_stop_ringing() {
+    async fn accept_and_decline_echo_call_resolved_to_the_senders_own_devices_so_they_stop_ringing()
+    {
         let (fake, dispatcher) = world();
         online(&fake, "org", "bob", true);
         online(&fake, "org", "alice", true);
         let mut accept = client("call.accept", "bob");
         accept.call_id = "call-3".to_owned();
-        dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &accept).await;
+        dispatcher
+            .handle_call(&me(), &mut Limiter::default(), Instant::now(), &accept)
+            .await;
         let sent = fake.0.delivered_local.lock().unwrap().clone();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].0, "bob");
@@ -722,7 +958,9 @@ mod tests {
         online(&fake, "org", "alice", true);
         let mut end = client("call.end", "bob");
         end.call_id = "call-3".to_owned();
-        dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &end).await;
+        dispatcher
+            .handle_call(&me(), &mut Limiter::default(), Instant::now(), &end)
+            .await;
         assert_eq!(fake.0.delivered_local.lock().unwrap().len(), 1);
     }
 
@@ -730,7 +968,16 @@ mod tests {
     async fn the_echo_goes_to_other_nodes_when_this_one_holds_no_socket_of_the_sender() {
         let (fake, dispatcher) = world();
         *fake.0.peers.lock().unwrap() = true;
-        dispatcher.echo_to_self("alice", Frame { kind: "call.resolved".to_owned(), call_id: "c".to_owned(), ..Frame::default() }).await;
+        dispatcher
+            .echo_to_self(
+                "alice",
+                Frame {
+                    kind: "call.resolved".to_owned(),
+                    call_id: "c".to_owned(),
+                    ..Frame::default()
+                },
+            )
+            .await;
         assert_eq!(fake.0.delivered_remote.lock().unwrap().len(), 1);
     }
 
@@ -738,10 +985,22 @@ mod tests {
     async fn a_call_frame_needs_a_call_id_and_a_destination() {
         let (_fake, dispatcher) = world();
         let mut frame = client("call.invite", "bob");
-        assert_eq!(dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &frame).await, None, "no callId");
+        assert_eq!(
+            dispatcher
+                .handle_call(&me(), &mut Limiter::default(), Instant::now(), &frame)
+                .await,
+            None,
+            "no callId"
+        );
         frame.call_id = "c".to_owned();
         frame.to_user_id = "alice".to_owned();
-        assert_eq!(dispatcher.handle_call(&me(), &mut Limiter::default(), Instant::now(), &frame).await, None, "to self");
+        assert_eq!(
+            dispatcher
+                .handle_call(&me(), &mut Limiter::default(), Instant::now(), &frame)
+                .await,
+            None,
+            "to self"
+        );
         let _ = HashMap::<String, String>::new();
     }
 
@@ -778,9 +1037,15 @@ mod tests {
         assert!(relay_fields_ok(&frame));
         frame.offer_id = "x".repeat(65);
         assert!(!relay_fields_ok(&frame));
-        frame = ClientFrame { media: "x".repeat(17), ..ClientFrame::default() };
+        frame = ClientFrame {
+            media: "x".repeat(17),
+            ..ClientFrame::default()
+        };
         assert!(!relay_fields_ok(&frame));
-        frame = ClientFrame { reason: "x".repeat(65), ..ClientFrame::default() };
+        frame = ClientFrame {
+            reason: "x".repeat(65),
+            ..ClientFrame::default()
+        };
         assert!(!relay_fields_ok(&frame));
         assert!(is_signalling("rtc.ice") && !is_signalling("rtc.peer.unreachable"));
         assert!(is_call("call.end") && !is_call("call.resolved"));

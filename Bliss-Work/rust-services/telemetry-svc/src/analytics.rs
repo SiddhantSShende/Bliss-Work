@@ -18,7 +18,8 @@
 //! interprets "last week". "Today" and day boundaries are in the rollup time zone, which this port only
 //! supports as UTC (owner decision D-T1; see `config.rs`).
 //!
-//! NOT PORTED: slowapi's `10/minute` budget on `/telemetry/export` (owner decision D-06). Approximation:
+//! The slowapi `10/minute` budget on `/telemetry/export` is enforced (`ratelimit.rs`; bucket compatibility is owner
+//! decision D-06). Approximation:
 //! `from`/`to` accept `YYYY-MM-DD` optionally followed by a time part, not every `fromisoformat` form.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
@@ -305,7 +306,8 @@ pub fn summary_from_rollup(
     apps: Vec<NamedCount>,
 ) -> SummaryDto {
     let mut days: Vec<DayBucket> = rows.iter().map(bucket_from_row).collect();
-    let (mut by_surface, mut by_action, mut by_task) = (Counts::default(), Counts::default(), Counts::default());
+    let (mut by_surface, mut by_action, mut by_task) =
+        (Counts::default(), Counts::default(), Counts::default());
     let mut shares: Vec<SourceShare> = Vec::new();
     // code -> (level, days, value), insertion ordered.
     let mut flags: Vec<(String, String, i64, i64)> = Vec::new();
@@ -329,7 +331,10 @@ pub fn summary_from_rollup(
         }
         if let Some(rec) = &row.rec {
             for anomaly in &rec.anomalies {
-                let code = anomaly.get("code").and_then(Value::as_str).unwrap_or_default();
+                let code = anomaly
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 let value = anomaly.get("value").map_or(0, int_of);
                 let review = anomaly.get("level").and_then(Value::as_str) == Some("review");
                 match flags.iter_mut().find(|flag| flag.0 == code) {
@@ -364,7 +369,10 @@ pub fn summary_from_rollup(
                 }
             }
         } else {
-            let position = match shares.iter().position(|share| share.source == "legacy_unreconciled") {
+            let position = match shares
+                .iter()
+                .position(|share| share.source == "legacy_unreconciled")
+            {
                 Some(position) => position,
                 None => {
                     shares.push(SourceShare::new("legacy_unreconciled"));
@@ -379,7 +387,9 @@ pub fn summary_from_rollup(
     if let Some(live) = live {
         let existing = days.iter().position(|day| day.day == live.day);
         match existing {
-            Some(index) if days[index].measurement == "reconciled" && live.measurement != "reconciled" => {
+            Some(index)
+                if days[index].measurement == "reconciled" && live.measurement != "reconciled" =>
+            {
                 // Today already has a reconciled row (the roller refreshes it every few minutes). The live
                 // bucket is the LEGACY computation: it must not replace the better number, but its fresher
                 // session/event counts may.
@@ -394,7 +404,10 @@ pub fn summary_from_rollup(
         }
     }
 
-    let reconciled: Vec<&DayBucket> = days.iter().filter(|day| day.measurement == "reconciled").collect();
+    let reconciled: Vec<&DayBucket> = days
+        .iter()
+        .filter(|day| day.measurement == "reconciled")
+        .collect();
     let measurement = if reconciled.is_empty() {
         "legacy"
     } else if reconciled.len() == days.len() {
@@ -427,11 +440,21 @@ pub fn summary_from_rollup(
         source_breakdown: shares,
         anomalies: flags
             .into_iter()
-            .map(|(code, level, days, value)| AnomalyIndicator { code, level, days, value })
+            .map(|(code, level, days, value)| AnomalyIndicator {
+                code,
+                level,
+                days,
+                value,
+            })
             .collect(),
         by_task: by_task_top
             .into_iter()
-            .map(|(key, value)| NamedCount { key, label: String::new(), value_ms: value, count: value })
+            .map(|(key, value)| NamedCount {
+                key,
+                label: String::new(),
+                value_ms: value,
+                count: value,
+            })
             .collect(),
         days,
         by_surface: named(by_surface),
@@ -446,13 +469,23 @@ const SUMMED: usize = 9;
 /// The org-wide per-day totals: each day summed across members. A day is only "reconciled" if every
 /// member's was; one legacy member means the total mixes two bases.
 pub fn merge_days(members: &[SummaryDto]) -> Vec<DayBucket> {
-    let mut sums: std::collections::BTreeMap<String, ([i64; SUMMED], Vec<String>)> = Default::default();
+    let mut sums: std::collections::BTreeMap<String, ([i64; SUMMED], Vec<String>)> =
+        Default::default();
     for member in members {
         for day in &member.days {
-            let entry = sums.entry(day.day.clone()).or_insert(([0; SUMMED], Vec::new()));
+            let entry = sums
+                .entry(day.day.clone())
+                .or_insert(([0; SUMMED], Vec::new()));
             let values = [
-                day.active_ms, day.idle_ms, day.online_ms, day.sessions, day.events, day.away_ms,
-                day.meeting_ms, day.task_active_ms, day.unknown_ms,
+                day.active_ms,
+                day.idle_ms,
+                day.online_ms,
+                day.sessions,
+                day.events,
+                day.away_ms,
+                day.meeting_ms,
+                day.task_active_ms,
+                day.unknown_ms,
             ];
             for (slot, value) in entry.0.iter_mut().zip(values) {
                 *slot += value;
@@ -474,7 +507,11 @@ pub fn merge_days(members: &[SummaryDto]) -> Vec<DayBucket> {
             meeting_ms: v[6],
             task_active_ms: v[7],
             unknown_ms: v[8],
-            measurement: if kinds.len() == 1 { kinds[0].clone() } else { "mixed".to_owned() },
+            measurement: if kinds.len() == 1 {
+                kinds[0].clone()
+            } else {
+                "mixed".to_owned()
+            },
         })
         .collect()
 }
@@ -490,7 +527,13 @@ pub fn slim_member(member: &SummaryDto) -> Value {
         if let Some(Value::Array(days)) = map.get_mut("days") {
             for day in days {
                 if let Value::Object(day) = day {
-                    for field in ["awayMs", "meetingMs", "taskActiveMs", "unknownMs", "measurement"] {
+                    for field in [
+                        "awayMs",
+                        "meetingMs",
+                        "taskActiveMs",
+                        "unknownMs",
+                        "measurement",
+                    ] {
                         day.remove(field);
                     }
                 }
@@ -536,13 +579,16 @@ fn parse_day(value: Option<&str>) -> Option<NaiveDate> {
 /// The range, defaulting to the last 30 days and bounding its width.
 pub fn range(from: Option<&str>, to: Option<&str>, today: NaiveDate) -> (NaiveDate, NaiveDate) {
     let end = parse_day(to).unwrap_or(today);
-    let mut start = parse_day(from).unwrap_or_else(|| end.checked_sub_days(Days::new(29)).unwrap_or(end));
+    let mut start =
+        parse_day(from).unwrap_or_else(|| end.checked_sub_days(Days::new(29)).unwrap_or(end));
     let mut end = end;
     if start > end {
         std::mem::swap(&mut start, &mut end);
     }
     if (end - start).num_days() > MAX_RANGE_DAYS {
-        start = end.checked_sub_days(Days::new(MAX_RANGE_DAYS as u64)).unwrap_or(start);
+        start = end
+            .checked_sub_days(Days::new(MAX_RANGE_DAYS as u64))
+            .unwrap_or(start);
     }
     (start, end)
 }
@@ -609,7 +655,10 @@ fn daily_from_row(row: &sqlx::postgres::PgRow, with_user: bool) -> Result<DailyR
         .map_err(|error| db_error("parse activity_daily day", error))?;
     let reconciled: bool = row.try_get("reconciled").map_err(read)?;
     let opt = |name: &str| -> Result<i64, ApiError> {
-        Ok(row.try_get::<Option<i64>, _>(name).map_err(read)?.unwrap_or(0))
+        Ok(row
+            .try_get::<Option<i64>, _>(name)
+            .map_err(read)?
+            .unwrap_or(0))
     };
     let rec = if reconciled {
         let anomalies: Option<String> = row.try_get("rec_anomalies").map_err(read)?;
@@ -636,7 +685,11 @@ fn daily_from_row(row: &sqlx::postgres::PgRow, with_user: bool) -> Result<DailyR
         None
     };
     Ok(DailyRow {
-        user_id: if with_user { Some(row.try_get("user_id").map_err(read)?) } else { None },
+        user_id: if with_user {
+            Some(row.try_get("user_id").map_err(read)?)
+        } else {
+            None
+        },
         day,
         active_ms: opt("active_ms")?,
         idle_ms: opt("idle_ms")?,
@@ -785,6 +838,10 @@ async fn top_apps(
 
 /// A member's summary: the rollup rows, today topped up live (and reconciled from stored intervals when
 /// there are any), the top applications.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the legacy Go signature; a parameter struct is a refactor for after parity validation"
+)]
 pub async fn member_summary_for(
     db: &Db,
     state_zone: &dyn ZoneRules,
@@ -832,7 +889,9 @@ pub async fn member_summary_for(
         // Today is not rolled up yet (the roller trails by up to its interval), so for ONE member it is
         // reconciled live from the stored intervals and substituted as a row. With no intervals today
         // nothing changes and today keeps reading its legacy numbers.
-        if let Some(totals) = reconcile_user_day(&mut tx, state_zone, store, org, user, today).await? {
+        if let Some(totals) =
+            reconcile_user_day(&mut tx, state_zone, store, org, user, today).await?
+        {
             let stored = rows.iter().find(|row| row.day == today).cloned();
             let base = stored.unwrap_or(DailyRow {
                 user_id: None,
@@ -848,8 +907,12 @@ pub async fn member_summary_for(
                 rec: None,
             });
             let row = DailyRow {
-                sessions_count: live.as_ref().map_or(base.sessions_count, |bucket| bucket.sessions),
-                events_count: live.as_ref().map_or(base.events_count, |bucket| bucket.events),
+                sessions_count: live
+                    .as_ref()
+                    .map_or(base.sessions_count, |bucket| bucket.sessions),
+                events_count: live
+                    .as_ref()
+                    .map_or(base.events_count, |bucket| bucket.events),
                 rec: Some(rec_from_totals(&totals)),
                 ..base
             };
@@ -862,7 +925,9 @@ pub async fn member_summary_for(
     tx.commit()
         .await
         .map_err(|error| db_error("commit member summary", error))?;
-    Ok(summary_from_rollup(user_text, start, end, &rows, live, apps))
+    Ok(summary_from_rollup(
+        user_text, start, end, &rows, live, apps,
+    ))
 }
 
 fn rec_from_totals(totals: &Totals) -> RecColumns {
@@ -881,9 +946,16 @@ fn rec_from_totals(totals: &Totals) -> RecColumns {
         task_active_ms: totals.task_active_ms,
         unknown_ms: totals.unknown_ms,
         online_ms: online_ms(totals),
-        by_source: json!(totals.by_source).as_object().cloned().unwrap_or_default(),
+        by_source: json!(totals.by_source)
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
         by_hour,
-        by_task: totals.by_task.iter().map(|(task, ms)| (task.clone(), json!(ms))).collect(),
+        by_task: totals
+            .by_task
+            .iter()
+            .map(|(task, ms)| (task.clone(), json!(ms)))
+            .collect(),
         anomalies: totals.anomalies.clone(),
     }
 }
@@ -967,7 +1039,14 @@ pub async fn org_summary_for(
         .iter()
         .map(|user| {
             let rows = by_user.remove(user).unwrap_or_default();
-            summary_from_rollup(&user.to_string(), start, end, &rows, live.remove(user), Vec::new())
+            summary_from_rollup(
+                &user.to_string(),
+                start,
+                end,
+                &rows,
+                live.remove(user),
+                Vec::new(),
+            )
         })
         .collect();
     let days = merge_days(&members);
@@ -1018,12 +1097,19 @@ pub async fn export_rows(
         .map(|row| {
             let reconciled: bool = row.try_get("reconciled").map_err(read)?;
             let value = |name: &str| -> Result<i64, ApiError> {
-                Ok(row.try_get::<Option<i64>, _>(name).map_err(read)?.unwrap_or(0))
+                Ok(row
+                    .try_get::<Option<i64>, _>(name)
+                    .map_err(read)?
+                    .unwrap_or(0))
             };
             // A reconciled day exports its deduplicated figures; any other day exports the legacy counters
             // exactly as recorded. `measurement` says which.
             let pick = |rec: &str, legacy: &str| -> Result<i64, ApiError> {
-                if reconciled { value(rec) } else { value(legacy) }
+                if reconciled {
+                    value(rec)
+                } else {
+                    value(legacy)
+                }
             };
             Ok(ExportRow {
                 user_id: row.try_get::<Uuid, _>("user_id").map_err(read)?.to_string(),
@@ -1037,8 +1123,16 @@ pub async fn export_rows(
                 last_seen_at: row.try_get("last_seen").map_err(read)?,
                 top_surface: top_key(&json_map(row.try_get("by_surface").map_err(read)?)),
                 away_ms: if reconciled { value("rec_away_ms")? } else { 0 },
-                meeting_ms: if reconciled { value("rec_meeting_ms")? } else { 0 },
-                task_active_ms: if reconciled { value("rec_task_active_ms")? } else { 0 },
+                meeting_ms: if reconciled {
+                    value("rec_meeting_ms")?
+                } else {
+                    0
+                },
+                task_active_ms: if reconciled {
+                    value("rec_task_active_ms")?
+                } else {
+                    0
+                },
                 measurement: if reconciled { "reconciled" } else { "legacy" }.to_owned(),
             })
         })
@@ -1066,10 +1160,22 @@ pub async fn member_summary_route(
     let principal = authenticate(&state, &headers, "GET").await?;
     let subject = resolve_subject(&principal, Some(&user_id))?;
     let today = today();
-    let (start, end) = range(query_value(&params, "from"), query_value(&params, "to"), today);
+    let (start, end) = range(
+        query_value(&params, "from"),
+        query_value(&params, "to"),
+        today,
+    );
     let org = parse_claim(&principal.org_id)?;
     member_summary_for(
-        &state.db, &UtcZone, &state.store, &state.in_app_executables, org, &subject, start, end, today,
+        &state.db,
+        &UtcZone,
+        &state.store,
+        &state.in_app_executables,
+        org,
+        &subject,
+        start,
+        end,
+        today,
     )
     .await
     .map(Json)
@@ -1083,7 +1189,11 @@ pub async fn org_summary_route(
     let principal = authenticate(&state, &headers, "GET").await?;
     require_admin(&principal)?;
     let today = today();
-    let (start, end) = range(query_value(&params, "from"), query_value(&params, "to"), today);
+    let (start, end) = range(
+        query_value(&params, "from"),
+        query_value(&params, "to"),
+        today,
+    );
     let org = parse_claim(&principal.org_id)?;
     let (members, days) = org_summary_for(&state.db, &UtcZone, org, start, end, today).await?;
     Ok(Json(json!({
@@ -1113,8 +1223,21 @@ pub async fn export_route(
         )
         .with_ctx(ctx)]));
     }
+    // slowapi `10/minute` (decorator: after authentication and query validation, before `_range` and the role check).
+    state
+        .enforce_route_limit(
+            "GET",
+            "/telemetry/export",
+            &principal.user_id,
+            crate::ratelimit::EXPORT_PER_MINUTE,
+        )
+        .await?;
     let today = today();
-    let (start, end) = range(query_value(&params, "from"), query_value(&params, "to"), today);
+    let (start, end) = range(
+        query_value(&params, "from"),
+        query_value(&params, "to"),
+        today,
+    );
     let subject = if scope == "org" {
         require_admin(&principal)?;
         None
@@ -1126,7 +1249,9 @@ pub async fn export_route(
         })?)
     };
     let org = parse_claim(&principal.org_id)?;
-    export_rows(&state.db, org, subject, start, end).await.map(Json)
+    export_rows(&state.db, org, subject, start, end)
+        .await
+        .map(Json)
 }
 
 #[cfg(test)]
@@ -1148,7 +1273,10 @@ mod tests {
             events_count: 5,
             by_surface: json!({"chat": 7, "tasks": 9}).as_object().cloned().unwrap(),
             by_action: json!({"page.view": 3}).as_object().cloned().unwrap(),
-            by_hour: json!({"9": 100, "25": 1, "x": 2}).as_object().cloned().unwrap(),
+            by_hour: json!({"9": 100, "25": 1, "x": 2})
+                .as_object()
+                .cloned()
+                .unwrap(),
             rec: None,
         }
     }
@@ -1176,12 +1304,36 @@ mod tests {
     #[test]
     fn a_legacy_range_reads_the_counters_and_labels_the_source() {
         // 2026-11-16 is a Monday.
-        let summary = summary_from_rollup("u1", d("2026-11-16"), d("2026-11-17"), &[legacy("2026-11-16", 1000), legacy("2026-11-17", 500)], None, vec![]);
-        assert_eq!((summary.total_active_ms, summary.total_idle_ms, summary.total_online_ms), (1500, 20, 1520));
-        assert_eq!((summary.measurement.as_str(), summary.sessions, summary.events), ("legacy", 4, 10));
+        let summary = summary_from_rollup(
+            "u1",
+            d("2026-11-16"),
+            d("2026-11-17"),
+            &[legacy("2026-11-16", 1000), legacy("2026-11-17", 500)],
+            None,
+            vec![],
+        );
+        assert_eq!(
+            (
+                summary.total_active_ms,
+                summary.total_idle_ms,
+                summary.total_online_ms
+            ),
+            (1500, 20, 1520)
+        );
+        assert_eq!(
+            (
+                summary.measurement.as_str(),
+                summary.sessions,
+                summary.events
+            ),
+            ("legacy", 4, 10)
+        );
         assert_eq!(summary.source_breakdown.len(), 1);
         assert_eq!(summary.source_breakdown[0].source, "legacy_unreconciled");
-        assert_eq!(summary.hourly[0][9], 100, "Monday-first grid; out-of-range and non-numeric hours are ignored");
+        assert_eq!(
+            summary.hourly[0][9], 100,
+            "Monday-first grid; out-of-range and non-numeric hours are ignored"
+        );
         assert_eq!(summary.hourly[1][9], 100);
         assert_eq!(summary.hourly[0].iter().sum::<i64>(), 100);
         let surfaces: Vec<&str> = summary.by_surface.iter().map(|n| n.key.as_str()).collect();
@@ -1192,68 +1344,214 @@ mod tests {
 
     #[test]
     fn a_reconciled_day_reads_rec_columns_and_feeds_breakdowns() {
-        let summary = summary_from_rollup("u1", d("2026-11-16"), d("2026-11-16"), &[reconciled("2026-11-16", 1000)], None, vec![]);
-        assert_eq!((summary.total_active_ms, summary.total_away_ms, summary.total_meeting_ms), (1000, 30, 40));
-        assert_eq!((summary.total_task_active_ms, summary.total_unattributed_active_ms, summary.total_unknown_ms), (50, 950, 60));
+        let summary = summary_from_rollup(
+            "u1",
+            d("2026-11-16"),
+            d("2026-11-16"),
+            &[reconciled("2026-11-16", 1000)],
+            None,
+            vec![],
+        );
+        assert_eq!(
+            (
+                summary.total_active_ms,
+                summary.total_away_ms,
+                summary.total_meeting_ms
+            ),
+            (1000, 30, 40)
+        );
+        assert_eq!(
+            (
+                summary.total_task_active_ms,
+                summary.total_unattributed_active_ms,
+                summary.total_unknown_ms
+            ),
+            (50, 950, 60)
+        );
         assert_eq!(summary.measurement, "reconciled");
-        assert_eq!(summary.hourly[0][14], 1000, "a reconciled day's heatmap is its rec_by_hour");
+        assert_eq!(
+            summary.hourly[0][14], 1000,
+            "a reconciled day's heatmap is its rec_by_hour"
+        );
         let share = &summary.source_breakdown[0];
-        assert_eq!((share.source.as_str(), share.active_ms, share.idle_ms, share.away_ms, share.meeting_rest_ms, share.unknown_ms), ("cursor_primary", 1000, 20, 30, 5, 7));
-        assert_eq!(summary.by_task[0].key, "task-b", "largest first, with an empty label");
+        assert_eq!(
+            (
+                share.source.as_str(),
+                share.active_ms,
+                share.idle_ms,
+                share.away_ms,
+                share.meeting_rest_ms,
+                share.unknown_ms
+            ),
+            ("cursor_primary", 1000, 20, 30, 5, 7)
+        );
+        assert_eq!(
+            summary.by_task[0].key, "task-b",
+            "largest first, with an empty label"
+        );
         assert_eq!(summary.by_task[0].label, "");
-        assert_eq!((summary.anomalies[0].code.as_str(), summary.anomalies[0].days, summary.anomalies[0].value), ("many_devices", 1, 6));
+        assert_eq!(
+            (
+                summary.anomalies[0].code.as_str(),
+                summary.anomalies[0].days,
+                summary.anomalies[0].value
+            ),
+            ("many_devices", 1, 6)
+        );
     }
 
     #[test]
     fn today_live_numbers_never_replace_a_better_reconciled_row() {
-        let live = DayBucket { active_ms: 5, sessions: 9, events: 11, ..DayBucket::new("2026-11-16") };
-        let summary = summary_from_rollup("u1", d("2026-11-16"), d("2026-11-16"), &[reconciled("2026-11-16", 1000)], Some(live.clone()), vec![]);
-        assert_eq!((summary.days[0].active_ms, summary.days[0].sessions, summary.days[0].events), (1000, 9, 11), "only the fresher counts are taken");
+        let live = DayBucket {
+            active_ms: 5,
+            sessions: 9,
+            events: 11,
+            ..DayBucket::new("2026-11-16")
+        };
+        let summary = summary_from_rollup(
+            "u1",
+            d("2026-11-16"),
+            d("2026-11-16"),
+            &[reconciled("2026-11-16", 1000)],
+            Some(live.clone()),
+            vec![],
+        );
+        assert_eq!(
+            (
+                summary.days[0].active_ms,
+                summary.days[0].sessions,
+                summary.days[0].events
+            ),
+            (1000, 9, 11),
+            "only the fresher counts are taken"
+        );
         // A legacy stored row IS replaced by the live bucket, and the days stay sorted.
-        let summary = summary_from_rollup("u1", d("2026-11-15"), d("2026-11-16"), &[legacy("2026-11-15", 1), legacy("2026-11-16", 2)], Some(live), vec![]);
+        let summary = summary_from_rollup(
+            "u1",
+            d("2026-11-15"),
+            d("2026-11-16"),
+            &[legacy("2026-11-15", 1), legacy("2026-11-16", 2)],
+            Some(live),
+            vec![],
+        );
         assert_eq!(summary.days.len(), 2);
-        assert_eq!((summary.days[1].day.as_str(), summary.days[1].active_ms), ("2026-11-16", 5));
+        assert_eq!(
+            (summary.days[1].day.as_str(), summary.days[1].active_ms),
+            ("2026-11-16", 5)
+        );
         // Mixed ranges are labelled as such.
-        let mixed = summary_from_rollup("u1", d("2026-11-15"), d("2026-11-16"), &[legacy("2026-11-15", 1), reconciled("2026-11-16", 2)], None, vec![]);
+        let mixed = summary_from_rollup(
+            "u1",
+            d("2026-11-15"),
+            d("2026-11-16"),
+            &[legacy("2026-11-15", 1), reconciled("2026-11-16", 2)],
+            None,
+            vec![],
+        );
         assert_eq!(mixed.measurement, "mixed");
     }
 
     #[test]
     fn org_days_sum_members_and_mark_mixed_bases() {
-        let a = summary_from_rollup("a", d("2026-11-16"), d("2026-11-16"), &[legacy("2026-11-16", 100)], None, vec![]);
-        let b = summary_from_rollup("b", d("2026-11-16"), d("2026-11-16"), &[reconciled("2026-11-16", 200)], None, vec![]);
+        let a = summary_from_rollup(
+            "a",
+            d("2026-11-16"),
+            d("2026-11-16"),
+            &[legacy("2026-11-16", 100)],
+            None,
+            vec![],
+        );
+        let b = summary_from_rollup(
+            "b",
+            d("2026-11-16"),
+            d("2026-11-16"),
+            &[reconciled("2026-11-16", 200)],
+            None,
+            vec![],
+        );
         let days = merge_days(&[a.clone(), b.clone()]);
         assert_eq!(days.len(), 1);
-        assert_eq!((days[0].active_ms, days[0].sessions, days[0].measurement.as_str()), (300, 4, "mixed"));
+        assert_eq!(
+            (
+                days[0].active_ms,
+                days[0].sessions,
+                days[0].measurement.as_str()
+            ),
+            (300, 4, "mixed")
+        );
         assert_eq!(merge_days(&[b.clone(), b]).len(), 1);
         assert_eq!(merge_days(&[]).len(), 0);
     }
 
     #[test]
     fn the_org_grid_member_is_slimmed_exactly_as_the_legacy_exclude() {
-        let member = summary_from_rollup("u", d("2026-11-16"), d("2026-11-16"), &[reconciled("2026-11-16", 10)], None, vec![]);
+        let member = summary_from_rollup(
+            "u",
+            d("2026-11-16"),
+            d("2026-11-16"),
+            &[reconciled("2026-11-16", 10)],
+            None,
+            vec![],
+        );
         let slim = slim_member(&member);
         let object = slim.as_object().unwrap();
         assert!(!object.contains_key("sourceBreakdown") && !object.contains_key("byTask"));
-        assert!(object.contains_key("anomalies") && object.contains_key("hourly") && object.contains_key("topApps"));
+        assert!(
+            object.contains_key("anomalies")
+                && object.contains_key("hourly")
+                && object.contains_key("topApps")
+        );
         let day = object["days"][0].as_object().unwrap();
         let keys: Vec<&str> = day.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["day", "activeMs", "idleMs", "onlineMs", "sessions", "events"]);
+        assert_eq!(
+            keys,
+            [
+                "day", "activeMs", "idleMs", "onlineMs", "sessions", "events"
+            ]
+        );
         assert!(object.contains_key("from") && !object.contains_key("from_"));
         // The unslimmed model keeps everything, with `from` in the second position.
         let full = serde_json::to_value(&member).unwrap();
-        let keys: Vec<&str> = full.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = full
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(&keys[..3], ["userId", "from", "to"]);
     }
 
     #[test]
     fn ranges_default_swap_and_are_bounded() {
         let today = d("2026-11-20");
-        assert_eq!(range(None, None, today), (d("2026-10-22"), today), "the last 30 days");
-        assert_eq!(range(Some("2026-11-10"), Some("2026-11-12"), today), (d("2026-11-10"), d("2026-11-12")));
-        assert_eq!(range(Some("2026-11-12"), Some("2026-11-10"), today), (d("2026-11-10"), d("2026-11-12")), "swapped");
-        assert_eq!(range(Some("2026-11-10T23:30:00+05:00"), Some("2026-11-12T01:00:00Z"), today), (d("2026-11-10"), d("2026-11-12")), "the date as written");
-        assert_eq!(range(Some("garbage"), Some("2026-11-12"), today), (d("2026-10-14"), d("2026-11-12")), "an unparsable bound is ignored");
+        assert_eq!(
+            range(None, None, today),
+            (d("2026-10-22"), today),
+            "the last 30 days"
+        );
+        assert_eq!(
+            range(Some("2026-11-10"), Some("2026-11-12"), today),
+            (d("2026-11-10"), d("2026-11-12"))
+        );
+        assert_eq!(
+            range(Some("2026-11-12"), Some("2026-11-10"), today),
+            (d("2026-11-10"), d("2026-11-12")),
+            "swapped"
+        );
+        assert_eq!(
+            range(
+                Some("2026-11-10T23:30:00+05:00"),
+                Some("2026-11-12T01:00:00Z"),
+                today
+            ),
+            (d("2026-11-10"), d("2026-11-12")),
+            "the date as written"
+        );
+        assert_eq!(
+            range(Some("garbage"), Some("2026-11-12"), today),
+            (d("2026-10-14"), d("2026-11-12")),
+            "an unparsable bound is ignored"
+        );
         let (start, end) = range(Some("2020-01-01"), Some("2026-11-12"), today);
         assert_eq!((end - start).num_days(), 400, "never wider than 400 days");
     }
@@ -1272,13 +1570,25 @@ mod tests {
             assert_eq!(resolve_subject(&member, own).unwrap(), "me-id");
         }
         let denied = resolve_subject(&member, Some("someone-else")).unwrap_err();
-        assert_eq!((denied.status(), denied.body("")["error"]["message"].as_str().unwrap()), (403, "you can only view your own activity"));
-        assert_eq!(resolve_subject(&principal(&["org_admin"]), Some("someone-else")).unwrap(), "someone-else");
+        assert_eq!(
+            (
+                denied.status(),
+                denied.body("")["error"]["message"].as_str().unwrap()
+            ),
+            (403, "you can only view your own activity")
+        );
+        assert_eq!(
+            resolve_subject(&principal(&["org_admin"]), Some("someone-else")).unwrap(),
+            "someone-else"
+        );
     }
 
     #[test]
     fn export_top_surface_is_the_largest_key_first_on_ties() {
-        let blob = json!({"a": 5, "b": 9, "c": 9}).as_object().cloned().unwrap();
+        let blob = json!({"a": 5, "b": 9, "c": 9})
+            .as_object()
+            .cloned()
+            .unwrap();
         assert_eq!(top_key(&blob).as_deref(), Some("b"));
         assert_eq!(top_key(&Map::new()), None);
     }

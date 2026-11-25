@@ -7,9 +7,9 @@
 //!
 //! Every legacy setting is accounted for in the report's mapping table. Settings that exist in Python but
 //! are deliberately NOT read here:
-//! * `SLOWAPI_STORAGE_URI` and the slowapi budgets (default 600/min, beacon 120/min, export 10/min): owner
-//!   decision D-06. The one limiter that exists (per-user 60/min on `/telemetry/intervals`) uses
-//!   `AUTHZ_REDIS_URL` / `REDIS_URL`.
+//! * Rate limits: the legacy numbers and scopes are reproduced in `ratelimit.rs` (default 600/min, beacon 120/min,
+//!   intervals 60/min, export 10/min); only slowapi BUCKET compatibility is open (owner decision D-06). The store URL
+//!   follows the legacy rule `SLOWAPI_STORAGE_URI`, else `REDIS_URL`, else in-process (`rate_limit_redis_url`).
 //! * `DATA_KEK_VERSION`, `DATA_DEK_CACHE_TTL_SECONDS`, `DATA_KMS_BACKEND`, `DATA_KMS_KEY_ID`, `VAULT_ADDR`,
 //!   `VAULT_TOKEN`: only the dev KEK provider is wired in this crate (D-03), so a `DATA_KEK_PROVIDER` other
 //!   than `dev` is refused at startup instead of decrypting with the wrong key hierarchy.
@@ -37,13 +37,16 @@ pub struct Config {
     /// `WEB_ORIGIN`: the one browser origin allowed by CORS besides the desktop (`app://`, `file://`, `null`)
     /// origins (and `localhost` outside production).
     pub web_origin: String,
-    /// `TRUSTED_PROXY_HOPS`: reverse-proxy hops in front of the service. Only per-IP controls read it, and
-    /// the only limiter here is per user (D-06), so today it is parsed and carried, not consumed.
+    /// `TRUSTED_PROXY_HOPS`: reverse-proxy hops in front of the service; the rate limiter's per-IP key skips this many
+    /// `X-Forwarded-For` entries from the right.
     pub trusted_proxy_hops: i64,
+    /// Rate-limit store: `SLOWAPI_STORAGE_URI`, else `REDIS_URL`; empty (or `memory://...`) means in-process per replica,
+    /// as `storage_uri=settings.slowapi_storage_uri or settings.redis_url or "memory://"` in the legacy `rate_limit.py`.
+    pub rate_limit_redis_url: String,
     /// `LOG_LEVEL` (default `info`): the `tracing` filter directive.
     pub log_level: String,
     /// `OTEL_EXPORTER_OTLP_ENDPOINT`. The legacy service wires OpenTelemetry only when this is set; here it
-    /// only switches W3C `traceparent` pass-through on (see `trace.rs`). Spans are NOT exported.
+    /// only switches W3C `traceparent` propagation on (see `trace.rs`). Spans are NOT exported.
     pub otel_endpoint: String,
     pub task_internal_base: String,
     pub task_internal_token: String,
@@ -185,9 +188,12 @@ impl Config {
             reader.problem("DERIVED_INTERVAL_RETENTION_DAYS must be at least 1");
         }
         if derived_interval_retention_days > interval_retention_days {
-            reader.problem("DERIVED_INTERVAL_RETENTION_DAYS must not exceed INTERVAL_RETENTION_DAYS");
+            reader
+                .problem("DERIVED_INTERVAL_RETENTION_DAYS must not exceed INTERVAL_RETENTION_DAYS");
         }
-        reader.finish().map_err(|error| ConfigError(error.to_string()))?;
+        reader
+            .finish()
+            .map_err(|error| ConfigError(error.to_string()))?;
 
         // Legacy `_enforce_prod_safety`: the same checks, in the same order, with the same wording.
         let mut problems: Vec<String> = Vec::new();
@@ -202,19 +208,25 @@ impl Config {
         }
         if auth_internal_token.is_empty() || auth_internal_token.starts_with("dev-internal-token") {
             problems.push(
-                "AUTH_INTERNAL_TOKEN must be set to a real value (file-access audit forwarding)".to_owned(),
+                "AUTH_INTERNAL_TOKEN must be set to a real value (file-access audit forwarding)"
+                    .to_owned(),
             );
         }
         if database_url.contains("taskboard_dev_pw") {
             problems.push("TELEMETRY_DATABASE_URL still uses the dev password".to_owned());
         }
         if !database_url.contains("sslmode=verify-full") {
-            problems.push("TELEMETRY_DATABASE_URL must use sslmode=verify-full in production".to_owned());
+            problems.push(
+                "TELEMETRY_DATABASE_URL must use sslmode=verify-full in production".to_owned(),
+            );
         }
         if kek_provider != "dev" && kek_provider != "kms" {
-            problems.push(format!("DATA_KEK_PROVIDER must be 'dev' or 'kms' (got {kek_provider:?})"));
+            problems.push(format!(
+                "DATA_KEK_PROVIDER must be 'dev' or 'kms' (got {kek_provider:?})"
+            ));
         }
-        refuse_insecure_in_production(&tb_env, problems).map_err(|error| ConfigError(error.to_string()))?;
+        refuse_insecure_in_production(&tb_env, problems)
+            .map_err(|error| ConfigError(error.to_string()))?;
         // `kms` is a valid legacy provider that this crate does not implement (D-03): never decrypt with the
         // wrong key hierarchy. A KMS deployment stays on the Python service.
         if kek_provider != "dev" {
@@ -224,6 +236,17 @@ impl Config {
             )));
         }
 
+        let rate_limit_redis_url = {
+            let configured = env
+                .get_ci("SLOWAPI_STORAGE_URI")
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| env.get_ci("REDIS_URL").unwrap_or(""));
+            if configured.starts_with("memory:") {
+                String::new()
+            } else {
+                configured.to_owned()
+            }
+        };
         let authz_redis_url = env
             .get_ci("AUTHZ_REDIS_URL")
             .filter(|value| !value.is_empty())
@@ -250,6 +273,7 @@ impl Config {
                 .unwrap_or("http://localhost:5173")
                 .to_owned(),
             trusted_proxy_hops,
+            rate_limit_redis_url,
             log_level: env.get_ci("LOG_LEVEL").unwrap_or("info").to_owned(),
             otel_endpoint: env
                 .get("OTEL_EXPORTER_OTLP_ENDPOINT")
@@ -289,7 +313,8 @@ impl Config {
             max_clock_skew_future_seconds,
             max_clock_backdate_seconds,
             partition_days_ahead,
-            max_intervals_per_user_day: usize::try_from(max_intervals_per_user_day).unwrap_or(10_000),
+            max_intervals_per_user_day: usize::try_from(max_intervals_per_user_day)
+                .unwrap_or(10_000),
             max_devices_per_user: usize::try_from(max_devices_per_user).unwrap_or(20),
             rollup_timezone,
             raw_retention_days,
@@ -321,7 +346,9 @@ impl Config {
 impl Config {
     /// The settings the background workers and maintenance jobs read.
     pub fn worker_settings(&self) -> crate::workers::WorkerSettings {
-        let positive = |seconds: i64| std::time::Duration::from_secs(u64::try_from(seconds.max(1)).unwrap_or(1));
+        let positive = |seconds: i64| {
+            std::time::Duration::from_secs(u64::try_from(seconds.max(1)).unwrap_or(1))
+        };
         crate::workers::WorkerSettings {
             rollup_timezone: self.rollup_timezone.clone(),
             rollup_interval: positive(self.rollup_interval_seconds),
@@ -369,7 +396,10 @@ mod tests {
             ("TELEMETRY_DATABASE_URL", GOOD_DB),
             ("DATA_MASTER_PASSPHRASE", "a-real-passphrase"),
             ("DATA_MASTER_SALT", "a-real-salt-of-sixteen-plus-bytes"),
-            ("DATA_BLIND_INDEX_KEY", "a-real-blind-index-key-of-32-plus-bytes"),
+            (
+                "DATA_BLIND_INDEX_KEY",
+                "a-real-blind-index-key-of-32-plus-bytes",
+            ),
             ("AUTH_INTERNAL_TOKEN", "a-real-token"),
         ];
         pairs.extend_from_slice(extra);
@@ -380,20 +410,22 @@ mod tests {
     fn production_requires_verified_database_tls() {
         let env = Env::from_pairs([
             ("TB_ENV", "production"),
-            ("TELEMETRY_DATABASE_URL", "postgresql://taskboard:pw@db/telemetrydb"),
+            (
+                "TELEMETRY_DATABASE_URL",
+                "postgresql://taskboard:pw@db/telemetrydb",
+            ),
         ]);
         let error = Config::from_env(&env).unwrap_err().to_string();
         assert!(error.starts_with("refusing to start in production with insecure configuration:"));
-        assert!(error.contains("TELEMETRY_DATABASE_URL must use sslmode=verify-full in production"));
+        assert!(
+            error.contains("TELEMETRY_DATABASE_URL must use sslmode=verify-full in production")
+        );
         assert!(Config::from_env(&production(&[])).is_ok());
     }
 
     #[test]
     fn production_refuses_dev_sentinels_and_a_missing_internal_token() {
-        let env = Env::from_pairs([
-            ("TB_ENV", "prod"),
-            ("TELEMETRY_DATABASE_URL", GOOD_DB),
-        ]);
+        let env = Env::from_pairs([("TB_ENV", "prod"), ("TELEMETRY_DATABASE_URL", GOOD_DB)]);
         let error = Config::from_env(&env).unwrap_err().to_string();
         for needle in [
             "DATA_MASTER_PASSPHRASE is still the dev default",
@@ -423,6 +455,28 @@ mod tests {
     }
 
     #[test]
+    fn the_rate_limit_store_follows_the_legacy_precedence() {
+        let url = |pairs: &[(&str, &str)]| {
+            Config::from_env(&Env::from_pairs(pairs.iter().copied()))
+                .unwrap()
+                .rate_limit_redis_url
+        };
+        assert_eq!(url(&[]), "");
+        assert_eq!(
+            url(&[("REDIS_URL", "redis://r:6379/0")]),
+            "redis://r:6379/0"
+        );
+        assert_eq!(
+            url(&[
+                ("REDIS_URL", "redis://r:6379/0"),
+                ("SLOWAPI_STORAGE_URI", "redis://s:6379/1")
+            ]),
+            "redis://s:6379/1"
+        );
+        assert_eq!(url(&[("SLOWAPI_STORAGE_URI", "memory://")]), "");
+    }
+
+    #[test]
     fn a_set_but_unparseable_number_fails_startup_naming_only_the_variable() {
         let env = Env::from_pairs([("SESSION_TIMEOUT_SECONDS", "soon")]);
         let error = Config::from_env(&env).unwrap_err().to_string();
@@ -437,9 +491,18 @@ mod tests {
             ("DERIVED_INTERVAL_RETENTION_DAYS", "11"),
         ]);
         let error = Config::from_env(&env).unwrap_err().to_string();
-        assert!(error.contains("DERIVED_INTERVAL_RETENTION_DAYS must not exceed INTERVAL_RETENTION_DAYS"));
+        assert!(
+            error.contains(
+                "DERIVED_INTERVAL_RETENTION_DAYS must not exceed INTERVAL_RETENTION_DAYS"
+            )
+        );
         let env = Env::from_pairs([("INTERVAL_RETENTION_DAYS", "0")]);
-        assert!(Config::from_env(&env).unwrap_err().to_string().contains("must be at least 1"));
+        assert!(
+            Config::from_env(&env)
+                .unwrap_err()
+                .to_string()
+                .contains("must be at least 1")
+        );
     }
 
     #[test]
@@ -447,20 +510,38 @@ mod tests {
         let off = Env::from_pairs([("MEETING_SYNC_ENABLED", "off")]);
         assert!(!Config::from_env(&off).unwrap().meeting_sync_enabled);
         let junk = Env::from_pairs([("MEETING_SYNC_ENABLED", "maybe")]);
-        assert!(Config::from_env(&junk).unwrap_err().to_string().contains("MEETING_SYNC_ENABLED"));
+        assert!(
+            Config::from_env(&junk)
+                .unwrap_err()
+                .to_string()
+                .contains("MEETING_SYNC_ENABLED")
+        );
     }
 
     #[test]
     fn only_utc_and_the_dev_kek_provider_are_accepted() {
         let tz = Env::from_pairs([("ROLLUP_TIMEZONE", "Europe/Paris")]);
-        assert!(Config::from_env(&tz).unwrap_err().to_string().contains("D-T1"));
+        assert!(
+            Config::from_env(&tz)
+                .unwrap_err()
+                .to_string()
+                .contains("D-T1")
+        );
         let kms = Env::from_pairs([("DATA_KEK_PROVIDER", "kms")]);
-        assert!(Config::from_env(&kms).unwrap_err().to_string().contains("D-03"));
+        assert!(
+            Config::from_env(&kms)
+                .unwrap_err()
+                .to_string()
+                .contains("D-03")
+        );
     }
 
     #[test]
     fn in_app_executables_are_lowercased_sorted_and_deduplicated() {
-        let env = Env::from_pairs([("IN_APP_EXECUTABLES", " Electron.exe, blisswork.exe,ELECTRON.EXE,")]);
+        let env = Env::from_pairs([(
+            "IN_APP_EXECUTABLES",
+            " Electron.exe, blisswork.exe,ELECTRON.EXE,",
+        )]);
         let config = Config::from_env(&env).unwrap();
         assert_eq!(config.in_app_executables, ["blisswork.exe", "electron.exe"]);
     }

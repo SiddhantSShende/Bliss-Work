@@ -36,7 +36,7 @@ import { bootstrapApp } from "./bootstrap";
 
 // Service endpoints for the ws-process (single WS + task REST client). A
 // PACKAGED build (app.isPackaged) targets the hosted BlissWork backend on
-// communication.rnrtechs.com so a downloaded installer works with no config;
+// app.blissworknetwork.com so a downloaded installer works with no config;
 // dev (running from node_modules/electron) targets the local compose stack.
 // TB_* env overrides win for custom deployments. Defaults live in
 // src/shared/endpoints.ts — shared verbatim with the renderer (src/renderer/

@@ -52,18 +52,32 @@ pub fn file_audit_event(
     event.insert("eventId".into(), json!(event_id));
     event.insert("actorId".into(), json!(row.user_id.to_string()));
     event.insert("action".into(), json!(row.action));
-    event.insert("occurredAt".into(), json!(python_isoformat(&row.occurred_at)));
+    event.insert(
+        "occurredAt".into(),
+        json!(python_isoformat(&row.occurred_at)),
+    );
     event.insert("platform".into(), json!(text(Some(&row.source), 16)));
     event.insert("fileId".into(), json!(text(row.target_id.as_deref(), 128)));
     event.insert("fileName".into(), json!(detail("filename", 255)));
-    event.insert("contextKind".into(), json!(if in_context { kind } else { None }));
+    event.insert(
+        "contextKind".into(),
+        json!(if in_context { kind } else { None }),
+    );
     event.insert(
         "contextId".into(),
-        json!(if in_context { detail("contextId", 128) } else { None }),
+        json!(if in_context {
+            detail("contextId", 128)
+        } else {
+            None
+        }),
     );
     event.insert(
         "contextName".into(),
-        json!(if in_context { detail("contextName", 255) } else { None }),
+        json!(if in_context {
+            detail("contextName", 255)
+        } else {
+            None
+        }),
     );
     event.insert(
         "activitySessionId".into(),
@@ -92,17 +106,22 @@ pub async fn forward_file_events(
         tracing::warn!(events = events.len(), "file_audit_forward_skipped_no_token");
         return Ok(());
     }
-    let url = format!("{}/internal/audit/file-events", auth_base.trim_end_matches('/'));
-    let response = client
-        .post(&url)
-        .header("X-Internal-Token", auth_token)
-        .json(&json!({"orgId": org_id, "events": events}))
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(error = %error, events = events.len(), "file_audit_forward_failed");
-            AuditError::Unavailable
-        })?;
+    let url = format!(
+        "{}/internal/audit/file-events",
+        auth_base.trim_end_matches('/')
+    );
+    let response = crate::trace::apply(
+        client
+            .post(&url)
+            .header("X-Internal-Token", auth_token)
+            .json(&json!({"orgId": org_id, "events": events})),
+    )
+    .send()
+    .await
+    .map_err(|error| {
+        tracing::warn!(error = %error, events = events.len(), "file_audit_forward_failed");
+        AuditError::Unavailable
+    })?;
     let status = response.status().as_u16();
     if matches!(status, 400 | 422) {
         tracing::error!(status, events = events.len(), "file_audit_forward_invalid");
@@ -151,7 +170,10 @@ mod tests {
             target_kind: Some("file".into()),
             target_id: Some("file-1".into()),
             duration_ms: None,
-            detail: detail.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>(),
+            detail: detail
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect::<BTreeMap<_, _>>(),
             client_event_id: None,
         }
     }
@@ -159,22 +181,48 @@ mod tests {
     #[test]
     fn the_event_has_the_legacy_keys_in_order_and_bounded_text() {
         let event = file_audit_event(
-            &row(&[("filename", "a.pdf"), ("contextKind", "channel"), ("contextId", "c1"), ("contextName", "eng")]),
+            &row(&[
+                ("filename", "a.pdf"),
+                ("contextKind", "channel"),
+                ("contextId", "c1"),
+                ("contextName", "eng"),
+            ]),
             "evt-1",
             Some("sid"),
             Some("203.0.113.9"),
             Some("agent"),
             Some("req"),
         );
-        let keys: Vec<&str> = event.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = event
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             keys,
             [
-                "eventId", "actorId", "action", "occurredAt", "platform", "fileId", "fileName", "contextKind",
-                "contextId", "contextName", "activitySessionId", "sessionId", "ip", "userAgent", "requestId"
+                "eventId",
+                "actorId",
+                "action",
+                "occurredAt",
+                "platform",
+                "fileId",
+                "fileName",
+                "contextKind",
+                "contextId",
+                "contextName",
+                "activitySessionId",
+                "sessionId",
+                "ip",
+                "userAgent",
+                "requestId"
             ]
         );
-        assert_eq!(event["occurredAt"], "2026-11-20T12:00:00+02:00", "the client's own offset is kept, as isoformat() does");
+        assert_eq!(
+            event["occurredAt"], "2026-11-20T12:00:00+02:00",
+            "the client's own offset is kept, as isoformat() does"
+        );
         assert_eq!(event["contextKind"], "channel");
         assert_eq!(event["contextName"], "eng");
         assert_eq!(event["activitySessionId"], Uuid::from_u128(3).to_string());
@@ -183,7 +231,11 @@ mod tests {
     #[test]
     fn an_unknown_context_kind_leaves_the_context_out() {
         let event = file_audit_event(
-            &row(&[("contextKind", "weird"), ("contextId", "c1"), ("contextName", "x")]),
+            &row(&[
+                ("contextKind", "weird"),
+                ("contextId", "c1"),
+                ("contextName", "x"),
+            ]),
             "e",
             None,
             None,

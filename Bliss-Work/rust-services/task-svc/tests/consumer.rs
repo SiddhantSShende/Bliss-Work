@@ -64,12 +64,18 @@ async fn user_created_projects_once_and_is_deduplicated() {
     let d = deps(&h);
     let created = user_created(event, org, user, "ada", "2026-11-20T10:00:00Z");
     handle(&d, &created).await.unwrap();
-    assert_eq!(projection(&h, org, user).await, Some(("ada".to_owned(), true)));
+    assert_eq!(
+        projection(&h, org, user).await,
+        Some(("ada".to_owned(), true))
+    );
 
     // Same event id again with different content: claimed already, so nothing changes.
     let replay = user_created(event, org, user, "changed", "2026-11-20T11:00:00Z");
     handle(&d, &replay).await.unwrap();
-    assert_eq!(projection(&h, org, user).await, Some(("ada".to_owned(), true)));
+    assert_eq!(
+        projection(&h, org, user).await,
+        Some(("ada".to_owned(), true))
+    );
 }
 
 #[tokio::test]
@@ -78,21 +84,47 @@ async fn membership_changes_apply_only_when_newer_and_keep_the_row() {
     let h = harness().await;
     let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
     let d = deps(&h);
-    handle(&d, &user_created(Uuid::now_v7(), org, user, "grace", "2026-11-20T10:00:00Z")).await.unwrap();
+    handle(
+        &d,
+        &user_created(Uuid::now_v7(), org, user, "grace", "2026-11-20T10:00:00Z"),
+    )
+    .await
+    .unwrap();
 
     let membership = |kind: &str, at: &str| {
         json!({"eventId": Uuid::now_v7().to_string(), "orgId": org.to_string(),
                "userId": user.to_string(), "type": kind, "occurredAt": at})
     };
-    handle(&d, &membership("user.deactivated", "2026-11-20T12:00:00Z")).await.unwrap();
-    assert_eq!(projection(&h, org, user).await, Some(("grace".to_owned(), false)));
+    handle(&d, &membership("user.deactivated", "2026-11-20T12:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(
+        projection(&h, org, user).await,
+        Some(("grace".to_owned(), false))
+    );
     // An older reactivation is ignored.
-    handle(&d, &membership("user.reactivated", "2026-11-20T11:00:00Z")).await.unwrap();
-    assert_eq!(projection(&h, org, user).await, Some(("grace".to_owned(), false)));
-    handle(&d, &membership("user.reactivated", "2026-11-20T13:00:00Z")).await.unwrap();
-    assert_eq!(projection(&h, org, user).await, Some(("grace".to_owned(), true)));
-    handle(&d, &membership("user.removed", "2026-11-20T14:00:00Z")).await.unwrap();
-    assert_eq!(projection(&h, org, user).await, Some(("grace".to_owned(), false)), "removed keeps the row");
+    handle(&d, &membership("user.reactivated", "2026-11-20T11:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(
+        projection(&h, org, user).await,
+        Some(("grace".to_owned(), false))
+    );
+    handle(&d, &membership("user.reactivated", "2026-11-20T13:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(
+        projection(&h, org, user).await,
+        Some(("grace".to_owned(), true))
+    );
+    handle(&d, &membership("user.removed", "2026-11-20T14:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(
+        projection(&h, org, user).await,
+        Some(("grace".to_owned(), false)),
+        "removed keeps the row"
+    );
 }
 
 #[tokio::test]
@@ -100,9 +132,16 @@ async fn membership_changes_apply_only_when_newer_and_keep_the_row() {
 async fn unknown_and_incomplete_events_are_safe_skips() {
     let h = harness().await;
     let d = deps(&h);
-    handle(&d, &json!({"type": "something.else"})).await.unwrap();
+    handle(&d, &json!({"type": "something.else"}))
+        .await
+        .unwrap();
     handle(&d, &json!([1, 2])).await.unwrap();
-    handle(&d, &json!({"type": "user.created", "eventId": "", "orgId": "x"})).await.unwrap();
+    handle(
+        &d,
+        &json!({"type": "user.created", "eventId": "", "orgId": "x"}),
+    )
+    .await
+    .unwrap();
     // A non-UUID id is a handler FAILURE (retried, then given up), not a skip.
     let bad = json!({"type": "user.created", "eventId": "nope", "orgId": Uuid::now_v7().to_string(),
                      "userId": Uuid::now_v7().to_string(), "occurredAt": "2026-11-20T10:00:00Z"});
@@ -119,15 +158,34 @@ async fn failing_message_is_retried_then_given_up_without_blocking_the_partition
     let batch = [message(5, &bad)];
     let mut attempts = HashMap::new();
     for expected in 1..task_svc::consumer::MAX_HANDLER_ATTEMPTS {
-        assert_eq!(process_messages(&d, &batch, &mut attempts).await, Outcome::Retry);
-        assert_eq!(attempts.get(&("auth.events".to_owned(), 0, 5)), Some(&expected));
+        assert_eq!(
+            process_messages(&d, &batch, &mut attempts).await,
+            Outcome::Retry
+        );
+        assert_eq!(
+            attempts.get(&("auth.events".to_owned(), 0, 5)),
+            Some(&expected)
+        );
     }
-    assert_eq!(process_messages(&d, &batch, &mut attempts).await, Outcome::Commit, "8th failure gives up");
-    assert!(attempts.is_empty(), "the ledger holds only currently failing messages");
+    assert_eq!(
+        process_messages(&d, &batch, &mut attempts).await,
+        Outcome::Commit,
+        "8th failure gives up"
+    );
+    assert!(
+        attempts.is_empty(),
+        "the ledger holds only currently failing messages"
+    );
 
     // Malformed JSON is skippable on the first delivery.
-    let garbage = ReceivedMessage { payload: Some(b"{not json".to_vec()), ..message(6, &json!({})) };
-    assert_eq!(process_messages(&d, &[garbage], &mut HashMap::new()).await, Outcome::Commit);
+    let garbage = ReceivedMessage {
+        payload: Some(b"{not json".to_vec()),
+        ..message(6, &json!({}))
+    };
+    assert_eq!(
+        process_messages(&d, &[garbage], &mut HashMap::new()).await,
+        Outcome::Commit
+    );
 }
 
 async fn seed_org(h: &Harness, org: Uuid) -> Uuid {
@@ -147,7 +205,10 @@ async fn seed_org(h: &Harness, org: Uuid) -> Uuid {
 async fn count(h: &Harness, org: Uuid, table: &str) -> i64 {
     let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
     let n = sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE org_id = $1"))
-        .bind(org).fetch_one(tx.conn()).await.unwrap();
+        .bind(org)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     n
 }
@@ -167,14 +228,23 @@ async fn org_purge_removes_only_the_named_org_and_is_idempotent() {
     assert_eq!(first.get("user_projection"), Some(&1));
     for table in ["tasks", "task_assignees", "user_projection"] {
         assert_eq!(count(&h, gone, table).await, 0, "{table}");
-        assert_eq!(count(&h, kept, table).await, 1, "{table} of the other org is untouched");
+        assert_eq!(
+            count(&h, kept, table).await,
+            1,
+            "{table} of the other org is untouched"
+        );
     }
     // Redelivery of org.deleted re-runs the purge over nothing.
     assert!(purge_org(&h.app, &cryptor, gone).await.unwrap().is_empty());
     assert_eq!(PURGE_TABLES.len(), 9);
 
     // And through the event path.
-    handle(&deps(&h), &json!({"type": "org.deleted", "orgId": kept.to_string()})).await.unwrap();
+    handle(
+        &deps(&h),
+        &json!({"type": "org.deleted", "orgId": kept.to_string()}),
+    )
+    .await
+    .unwrap();
     assert_eq!(count(&h, kept, "tasks").await, 0);
 }
 
@@ -182,13 +252,24 @@ async fn org_purge_removes_only_the_named_org_and_is_idempotent() {
 #[ignore = "requires throwaway PostgreSQL; run tests/run-postgres-tests.sh"]
 async fn channel_join_assigns_active_tasks_once_with_an_outbox_event() {
     let h = harness().await;
-    let (org, channel, joiner, sender) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let (org, channel, joiner, sender) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
     let cryptor = common::cryptor();
     let (active, missed, no_live) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     {
         let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
-        let title = cryptor.encrypt(&mut tx, &org.to_string(), Some("Ship it")).await.unwrap();
-        let body = cryptor.encrypt(&mut tx, &org.to_string(), Some("now")).await.unwrap();
+        let title = cryptor
+            .encrypt(&mut tx, &org.to_string(), Some("Ship it"))
+            .await
+            .unwrap();
+        let body = cryptor
+            .encrypt(&mut tx, &org.to_string(), Some("now"))
+            .await
+            .unwrap();
         for (id, deadline, status) in [
             (active, "now() + interval '1 day'", "SENT"),
             (missed, "now() - interval '1 hour'", "SENT"),
@@ -205,8 +286,10 @@ async fn channel_join_assigns_active_tasks_once_with_an_outbox_event() {
         }
         tx.commit().await.unwrap();
     }
-    let event = |id: Uuid| json!({"eventId": id.to_string(), "orgId": org.to_string(), "type": "channel.member.joined",
-                                  "channelId": channel.to_string(), "channelName": "general", "userId": joiner.to_string()});
+    let event = |id: Uuid| {
+        json!({"eventId": id.to_string(), "orgId": org.to_string(), "type": "channel.member.joined",
+                                  "channelId": channel.to_string(), "channelName": "general", "userId": joiner.to_string()})
+    };
     let d = deps(&h);
     let first = Uuid::now_v7();
     handle(&d, &event(first)).await.unwrap();
@@ -214,17 +297,31 @@ async fn channel_join_assigns_active_tasks_once_with_an_outbox_event() {
     handle(&d, &event(Uuid::now_v7())).await.unwrap(); // new event, already an assignee
 
     let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
-    let assigned: Vec<Uuid> = sqlx::query_scalar("SELECT task_id FROM task_assignees WHERE assignee_id = $1")
-        .bind(joiner).fetch_all(tx.conn()).await.unwrap();
+    let assigned: Vec<Uuid> =
+        sqlx::query_scalar("SELECT task_id FROM task_assignees WHERE assignee_id = $1")
+            .bind(joiner)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
     assert_eq!(assigned, vec![active], "only the live, undue task");
     tx.commit().await.unwrap();
 
-    let mut sys = h.admin.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
-    let payloads: Vec<(String, String)> = sqlx::query_as(
-        "SELECT topic, CAST(payload AS text) FROM outbox WHERE kafka_key = $1",
-    )
-    .bind(active.to_string()).fetch_all(sys.conn()).await.unwrap();
-    assert_eq!(payloads.len(), 1, "one task.assigned event, not one per delivery");
+    let mut sys = h
+        .admin
+        .begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker)
+        .await
+        .unwrap();
+    let payloads: Vec<(String, String)> =
+        sqlx::query_as("SELECT topic, CAST(payload AS text) FROM outbox WHERE kafka_key = $1")
+            .bind(active.to_string())
+            .fetch_all(sys.conn())
+            .await
+            .unwrap();
+    assert_eq!(
+        payloads.len(),
+        1,
+        "one task.assigned event, not one per delivery"
+    );
     let payload: Value = serde_json::from_str(&payloads[0].1).unwrap();
     assert_eq!(payloads[0].0, "task.events.v1");
     assert_eq!(payload["type"], "task.assigned");

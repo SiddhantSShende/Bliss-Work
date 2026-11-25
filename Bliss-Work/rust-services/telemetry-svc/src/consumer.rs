@@ -33,12 +33,14 @@
 //! Connect failures back off exponentially (1 s to 30 s) and keep reconnecting; the consumer does not
 //! connect at startup because the broker may not be up yet when the daemon restarts containers.
 //!
-//! Not ported (observability only, no semantics): OpenTelemetry spans per message. The stuck-consumer gauges
-//! (`bliss_kafka::stuck`) are published.
+//! Not ported (observability only, no semantics): the OpenTelemetry CONSUMER span per message (no OpenTelemetry crate is
+//! in `Cargo.lock`); `trace::from_kafka_headers` implements the `traceparent` extraction the legacy `extract_context`
+//! does, and nothing here produces Kafka messages, so there is no producer-side injection to port. The stuck-consumer
+//! gauges (`bliss_kafka::stuck`) are published.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -101,13 +103,19 @@ pub fn spawn_consumer(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-    // Observation only (stuck-consumer gauges the PythonConsumerStuckOnOneEvent alert reads; `for: 30m`): no
-    // commit, retry or seek-back decision depends on it. ONE tracker spans reconnects; it is zeroed only on
-    // deliberate shutdown.
-    let mut stuck = StuckTracker::new("telemetry-svc", GROUP_ID);
+        // Observation only (stuck-consumer gauges the PythonConsumerStuckOnOneEvent alert reads; `for: 30m`): no
+        // commit, retry or seek-back decision depends on it. ONE tracker spans reconnects; it is zeroed only on
+        // deliberate shutdown.
+        let mut stuck = StuckTracker::new("telemetry-svc", GROUP_ID);
         let mut attempt = 0u32;
         while !*shutdown.borrow() {
-            let consumer = match Consumer::with_offset_reset(&brokers, GROUP_ID, &TOPICS, security.clone(), "latest") {
+            let consumer = match Consumer::with_offset_reset(
+                &brokers,
+                GROUP_ID,
+                &TOPICS,
+                security.clone(),
+                "latest",
+            ) {
                 Ok(consumer) => consumer,
                 Err(error) => {
                     attempt = attempt.saturating_add(1);
@@ -256,10 +264,15 @@ fn decode_event(message: &ReceivedMessage) -> Option<Value> {
 }
 
 /// `_flush`, but one row the database rejects cannot fail the batch (see the module docs).
-async fn flush_isolating(deps: &ConsumerDeps, pending: &[(ActivityRow, Uuid)]) -> Result<(), ConsumeError> {
+async fn flush_isolating(
+    deps: &ConsumerDeps,
+    pending: &[(ActivityRow, Uuid)],
+) -> Result<(), ConsumeError> {
     match flush(deps, pending).await {
         Ok(()) => return Ok(()),
-        Err(error) if !error.is_permanent() => return Err(ConsumeError::Database(error.to_string())),
+        Err(error) if !error.is_permanent() => {
+            return Err(ConsumeError::Database(error.to_string()));
+        }
         Err(error) => {
             tracing::warn!(rows = pending.len(), sqlstate = ?error.sqlstate(), "event_batch_rejected_isolating");
         }
@@ -268,7 +281,8 @@ async fn flush_isolating(deps: &ConsumerDeps, pending: &[(ActivityRow, Uuid)]) -
         match flush(deps, std::slice::from_ref(item)).await {
             Ok(()) => {}
             Err(error) if error.is_permanent() => {
-                metrics::counter!("telemetry_events_skipped_total", "reason" => "rejected_by_db").increment(1);
+                metrics::counter!("telemetry_events_skipped_total", "reason" => "rejected_by_db")
+                    .increment(1);
                 tracing::error!(
                     reason = "rejected_by_db", sqlstate = ?error.sqlstate(), event_id = %item.1, "event_skipped"
                 );
@@ -336,7 +350,11 @@ async fn handle_control(deps: &ConsumerDeps, event: &Value) -> Result<(), Consum
     if event.get("type").and_then(Value::as_str) != Some("org.deleted") {
         return Ok(());
     }
-    let Some(raw) = event.get("orgId").and_then(Value::as_str).filter(|text| !text.is_empty()) else {
+    let Some(raw) = event
+        .get("orgId")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    else {
         return Ok(());
     };
     match Uuid::parse_str(raw) {
@@ -345,7 +363,8 @@ async fn handle_control(deps: &ConsumerDeps, event: &Value) -> Result<(), Consum
             .map(|_| ())
             .map_err(|error| ConsumeError::Database(error.to_string())),
         Err(_) => {
-            metrics::counter!("telemetry_events_skipped_total", "reason" => "id_not_a_uuid").increment(1);
+            metrics::counter!("telemetry_events_skipped_total", "reason" => "id_not_a_uuid")
+                .increment(1);
             tracing::warn!(field = "orgId", "event_id_not_a_uuid");
             Ok(())
         }
@@ -392,15 +411,33 @@ mod tests {
         ];
         let grouped = by_partition(&batch);
         let keys: Vec<(&str, i32)> = grouped.iter().map(|((t, p), _)| (t.as_str(), *p)).collect();
-        assert_eq!(keys, [("auth.events", 1), ("task.events.v1", 0), ("auth.events", 0)], "first-seen order");
+        assert_eq!(
+            keys,
+            [
+                ("auth.events", 1),
+                ("task.events.v1", 0),
+                ("auth.events", 0)
+            ],
+            "first-seen order"
+        );
         let offsets: Vec<i64> = grouped[0].1.iter().map(|m| m.offset).collect();
-        assert_eq!(offsets, [5, 7], "offset order within a partition, so the last one is the commit point");
+        assert_eq!(
+            offsets,
+            [5, 7],
+            "offset order within a partition, so the last one is the commit point"
+        );
     }
 
     #[test]
     fn only_a_json_object_is_an_event() {
         assert!(decode_event(&message("t", 0, 0, Some(r#"{"type":"x"}"#))).is_some());
-        for bad in [Some("[1,2]"), Some("\"str\""), Some("not json"), Some(""), None] {
+        for bad in [
+            Some("[1,2]"),
+            Some("\"str\""),
+            Some("not json"),
+            Some(""),
+            None,
+        ] {
             assert!(decode_event(&message("t", 0, 0, bad)).is_none(), "{bad:?}");
         }
     }
@@ -416,7 +453,13 @@ mod tests {
         assert_eq!(GROUP_ID, "telemetry-svc");
         assert_eq!(
             TOPICS,
-            ["auth.events", "task.events.v1", "messaging.events.v1", "notification.events.v1", "integration.events.v1"]
+            [
+                "auth.events",
+                "task.events.v1",
+                "messaging.events.v1",
+                "notification.events.v1",
+                "integration.events.v1"
+            ]
         );
         assert_eq!(CONTROL_TYPES, ["org.deleted"]);
     }

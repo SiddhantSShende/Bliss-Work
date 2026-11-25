@@ -181,7 +181,9 @@ fn per_device(intervals: &[Iv]) -> Vec<Seg> {
         let Some(winner) = tier_group.iter().copied().min_by_key(|iv| key(iv, false)) else {
             continue;
         };
-        let meeting = tier_group.iter().any(|iv| iv.meeting || iv.state == "MEETING");
+        let meeting = tier_group
+            .iter()
+            .any(|iv| iv.meeting || iv.state == "MEETING");
         segs.push(Seg {
             start,
             end,
@@ -390,7 +392,7 @@ impl Totals {
 
 /// Local-time arithmetic the hour heatmap and day windows need. Implemented here only for UTC and fixed
 /// offsets; a real zone database is owner decision D-T1.
-pub trait ZoneRules {
+pub trait ZoneRules: Send + Sync {
     /// The UTC offset (milliseconds east) in effect at `epoch_ms`.
     fn utc_offset_ms(&self, epoch_ms: i64) -> i64;
     /// The UTC instant (epoch ms) of local midnight at the start of `date`.
@@ -513,7 +515,14 @@ mod tests {
     fn states(segments: &[Segment]) -> Vec<(i64, i64, &str, &str)> {
         segments
             .iter()
-            .map(|s| (s.start / MIN, s.end / MIN, s.state.as_str(), s.source.as_str()))
+            .map(|s| {
+                (
+                    s.start / MIN,
+                    s.end / MIN,
+                    s.state.as_str(),
+                    s.source.as_str(),
+                )
+            })
             .collect()
     }
 
@@ -566,7 +575,11 @@ mod tests {
         let segments = reconcile(&[server_a, server_b, observed], 0, 60 * MIN);
         let totals = summarize(&segments, &UtcZone);
         assert_eq!(totals.active_ms, 10 * MIN);
-        assert_eq!(totals.unknown_ms, 50 * MIN, "two concurrent sessions are one hour, not two");
+        assert_eq!(
+            totals.unknown_ms,
+            50 * MIN,
+            "two concurrent sessions are one hour, not two"
+        );
     }
 
     #[test]
@@ -576,7 +589,11 @@ mod tests {
         let meeting = iv("server_meeting", "MEETING", 5, 20, "call", 95);
         let totals = summarize(&reconcile(&[active, meeting], 0, 30 * MIN), &UtcZone);
         assert_eq!(totals.active_ms, 10 * MIN);
-        assert_eq!(totals.meeting_ms, 20 * MIN - 5 * MIN, "ACTIVE inside the call counts in both");
+        assert_eq!(
+            totals.meeting_ms,
+            20 * MIN - 5 * MIN,
+            "ACTIVE inside the call counts in both"
+        );
         assert_eq!(totals.task_active_ms, 10 * MIN);
         assert_eq!(totals.by_task["task-1"], 10 * MIN);
         assert_eq!(totals.idle_ms, 0, "sitting in a call is not idleness");
@@ -588,7 +605,10 @@ mod tests {
         away.reason = Some("break".into());
         let idle = iv("cursor_primary", "IDLE", 0, 10, "d2", 90);
         let totals = summarize(&reconcile(&[away, idle], 0, 10 * MIN), &UtcZone);
-        assert_eq!((totals.away_ms, totals.break_ms, totals.idle_ms), (10 * MIN, 10 * MIN, 0));
+        assert_eq!(
+            (totals.away_ms, totals.break_ms, totals.idle_ms),
+            (10 * MIN, 10 * MIN, 0)
+        );
     }
 
     #[test]
@@ -619,6 +639,10 @@ mod tests {
         assert_eq!(end - start, 86_400_000);
         assert_eq!(start % 86_400_000, 0);
         let (ist_start, _) = day_window(day, &FixedZone(5 * 3_600_000 + 30 * MIN));
-        assert_eq!(start - ist_start, 5 * 3_600_000 + 30 * MIN, "local midnight is earlier in UTC east of Greenwich");
+        assert_eq!(
+            start - ist_start,
+            5 * 3_600_000 + 30 * MIN,
+            "local midnight is earlier in UTC east of Greenwich"
+        );
     }
 }

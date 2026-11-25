@@ -16,6 +16,10 @@ pub(crate) struct TaskContext {
     pub description_enc: Option<Vec<u8>>,
     /// `COALESCE(deadline_at <= now(), false)`.
     pub past_deadline: bool,
+    #[allow(
+        dead_code,
+        reason = "selected with the row for parity with the Go struct; not read by any Rust path yet"
+    )]
     pub project_id: Option<Uuid>,
     pub project_channel_id: Option<Uuid>,
 }

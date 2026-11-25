@@ -80,7 +80,58 @@ pub struct Redis {
     conn: Mutex<Option<MultiplexedConnection>>,
 }
 
+/// Extra TLS settings for `rediss://` (the Go gateway's `REDIS_CA_CERT` / `REDIS_TLS_SKIP_VERIFY`).
+///
+/// `rediss://` validates against the SYSTEM roots by default, so a private or self-signed Redis CA will not verify.
+/// A PEM bundle given here is trusted in addition to the system roots; `insecure` disables verification entirely and is
+/// for TESTING ONLY, never production. Both are ignored for a plain `redis://` URL.
+///
+/// STATUS: written without a compiler against the `redis` 1.x `TlsCertificates` / `build_with_tls` API; unverified.
+#[derive(Clone, Debug, Default)]
+pub struct TlsOptions {
+    pub root_ca_pem: Option<Vec<u8>>,
+    pub insecure: bool,
+}
+
 impl Redis {
+    /// As [`Redis::open`], with the extra TLS settings above. Never connects.
+    pub fn open_with_tls(cfg: RedisConfig, tls: TlsOptions) -> Result<Self, RedisError> {
+        if tls.root_ca_pem.is_none() && !tls.insecure {
+            return Self::open(cfg);
+        }
+        install_crypto_provider();
+        let mut info = redis::IntoConnectionInfo::into_connection_info(cfg.url.as_str())
+            .map_err(|_| RedisError("invalid redis URL".to_owned()))?;
+        if tls.insecure
+            && let redis::ConnectionAddr::TcpTls {
+                host,
+                port,
+                tls_params,
+                ..
+            } = info.addr().clone()
+        {
+            info = info.set_addr(redis::ConnectionAddr::TcpTls {
+                host,
+                port,
+                insecure: true,
+                tls_params,
+            });
+        }
+        let client = redis::Client::build_with_tls(
+            info,
+            redis::TlsCertificates {
+                client_tls: None,
+                root_cert: tls.root_ca_pem,
+            },
+        )
+        .map_err(|_| RedisError("invalid redis TLS configuration".to_owned()))?;
+        Ok(Self {
+            client,
+            cfg,
+            conn: Mutex::new(None),
+        })
+    }
+
     /// Parse the URL. Never connects.
     pub fn open(cfg: RedisConfig) -> Result<Self, RedisError> {
         install_crypto_provider();
@@ -381,14 +432,19 @@ impl Redis {
         pipe.ignore_errors();
         for key in keys {
             pipe.cmd("ZADD").arg(key).arg(score_ms).arg(raw);
-            pipe.cmd("ZREMRANGEBYRANK").arg(key).arg(0).arg(-(max_entries + 1));
+            pipe.cmd("ZREMRANGEBYRANK")
+                .arg(key)
+                .arg(0)
+                .arg(-(max_entries + 1));
             pipe.cmd("EXPIRE").arg(key).arg(ttl_seconds);
         }
         let replies: Vec<redis::RedisResult<redis::Value>> = self
             .run(async |mut c| pipe.query_async(&mut c).await)
             .await?;
         if replies.len() != keys.len() * 3 {
-            return Err(RedisError("redis pipeline returned a short reply".to_owned()));
+            return Err(RedisError(
+                "redis pipeline returned a short reply".to_owned(),
+            ));
         }
         Ok(replies
             .chunks(3)
@@ -436,7 +492,10 @@ impl Redis {
         let replies: Vec<redis::RedisResult<Option<String>>> = self
             .run(async |mut c| pipe.query_async(&mut c).await)
             .await?;
-        Ok(replies.into_iter().map(|reply| reply.ok().flatten()).collect())
+        Ok(replies
+            .into_iter()
+            .map(|reply| reply.ok().flatten())
+            .collect())
     }
 
     /// Idempotently append one replay-outbox record for a user.
@@ -499,7 +558,8 @@ impl Redis {
             .arg(user_key)
             .arg(ttl_seconds)
             .ignore();
-        self.run(async |mut c| pipe.query_async::<()>(&mut c).await).await
+        self.run(async |mut c| pipe.query_async::<()>(&mut c).await)
+            .await
     }
 
     /// One heartbeat (`TouchPresence`): re-stamp the connection in the user's set and the user in the org's
@@ -538,7 +598,8 @@ impl Redis {
                 .arg(ttl_seconds)
                 .ignore();
         }
-        self.run(async |mut c| pipe.query_async::<()>(&mut c).await).await
+        self.run(async |mut c| pipe.query_async::<()>(&mut c).await)
+            .await
     }
 
     /// Mark `user_id` online in the org set; `true` only on the absent-to-present transition (the user's FIRST
@@ -758,10 +819,11 @@ impl Redis {
     /// Open a pub/sub connection and subscribe to `channels`. Never reuses the command connection: a
     /// subscribed connection can do nothing else.
     pub async fn subscribe(&self, channels: &[&str]) -> Result<Subscription, RedisError> {
-        let mut pubsub = tokio::time::timeout(self.cfg.connect_timeout, self.client.get_async_pubsub())
-            .await
-            .map_err(|_| RedisError::timeout("connect"))?
-            .map_err(|e| RedisError::from_redis(&e))?;
+        let mut pubsub =
+            tokio::time::timeout(self.cfg.connect_timeout, self.client.get_async_pubsub())
+                .await
+                .map_err(|_| RedisError::timeout("connect"))?
+                .map_err(|e| RedisError::from_redis(&e))?;
         for channel in channels {
             pubsub
                 .subscribe(*channel)
@@ -772,6 +834,8 @@ impl Redis {
             let payload: String = message.get_payload().unwrap_or_default();
             (message.get_channel_name().to_owned(), payload)
         });
-        Ok(Subscription { stream: Box::pin(stream) })
+        Ok(Subscription {
+            stream: Box::pin(stream),
+        })
     }
 }

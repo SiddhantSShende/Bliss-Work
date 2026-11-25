@@ -93,3 +93,22 @@ At about 04:50 UTC the host's root disk reached 100% because `rust-services/targ
 ## Files changed
 
 `rust-services/integrations-svc/`: `Cargo.toml`, `src/{lib,main,config,app,creds,events,finish,internal,maintenance,middleware,oauth_routes,outbound,pyjson,refresh,validate,workers}.rs`, `src/provider/{mod,http,oauth,slack,gmail,microsoft}.rs`, `tests/{common/mod,common/fake,oauth_flow,lifecycle,delivery}.rs`, `tests/run-postgres-tests.sh`, `tests/differential/{run-differential.sh,driver.py,fake_provider.py,compare.py,migrate.py}`. `rust-services/crates/bliss-auth/src/authenticate.rs` (additive `verify_bearer_with_claims`). `rust-services/Cargo.lock` (new integrations-svc dependencies already in the lock graph). Legacy code untouched.
+
+## Re-audit and source-gap closure, 2026-11-23 (source only; never compiled or executed)
+
+Independent re-read of `app/main.py`, `middleware.py`, `rate_limit.py`, `config.py`, `db.py`, `errors.py`, `events.py`, `org_consumer.py`, `outbox.py`/`outbox_drain.py`/`shared/outbox_dlq`, `refresh_worker.py`, `routes/integrations*.py`, `jobs/prune_event_tables.py` and the shared `org_purge_tables`, `prune_events`, `kafka_lazy_producer` against the Rust source. Routes, refresh phases A/B/C (claim, guarded terminal/persist updates, backoff `min(3600, 30*2^min(n,7))`), outbox drain (advisory lock key, batch 100, oversize quarantine on the same transaction, one charged attempt, 600 attempts), `org.deleted` purge order and DEK-cache purge, and retention targets were found equivalent. Gaps found and closed in source:
+
+| Gap | Change | Files |
+|---|---|---|
+| `DATA_KEK_VERSION` and `DATA_DEK_CACHE_TTL_SECONDS` ignored (KEK version hard-coded 1, TTL fixed 300 s): a deployment that sets either would wrap/unwrap with the wrong version | read with pydantic semantics (set-but-unparsable fails startup) | `config.rs`, `main.rs` |
+| `db_pool_checked_out/idle/max_capacity` gauges never started (alerts read them; sticky-svc did start them) | `db.spawn_pool_gauges(15 s)` | `main.rs` |
+| Log format `tracing` default JSON | structlog JSON lines (service-local layer; shared home requested) | `src/structlog_layer.rs`, `main.rs` |
+| Kafka headers: legacy adds `traceparent` only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | env-gated fresh valid header (default none, unchanged) | `src/trace.rs`, `workers.rs`, `config.rs`, `main.rs` |
+| `redirect_slashes` (trailing slash on a route => 307) | implemented in the fallback | `app.rs::method_or_not_found` |
+| slowapi never limits requests matching no route | limiter skips requests without `MatchedPath` | `middleware.rs` |
+| Refresh persist: non-numeric string `expires_in` was silently 0 (legacy `int()` raises, persist retried then backoff) | error | `refresh.rs` |
+| D-I1/D-I2/D-I7/D-I9 exact-legacy alternatives | compile-time switches, all `false` (defaults unchanged) | `src/legacy_exact.rs`, `workers.rs::ORG_CONSUMER_LEGACY_OFFSET_RESET` |
+
+Decision records for D-I1..D-I10: [`decisions/D-I-integrations.md`](decisions/D-I-integrations.md). None decided.
+
+Not done / found: `/docs`, `/redoc`, `/openapi.json` outside production (legacy serves them; here 404, REQUESTS.md question 2); the shared Kafka producer's FNV-1a partitioner differs from the legacy aiokafka murmur2 (spec in `sticky-svc/REQUESTS.md` item 3; the differential's two keys coincide at 3 partitions, so it never saw it; affects `integration.events.v1` per-key ordering in a mixed rollout); `http_request_size_bytes`/`http_response_size_bytes` (no alert reads them); uvicorn access log lines and Python tracebacks in logs; `X-Forwarded-Proto` scheme rewriting (only affects the 307 URL). Uncompiled new/edited files: `config.rs`, `main.rs`, `app.rs`, `middleware.rs`, `workers.rs`, `refresh.rs`, `lib.rs`, `Cargo.toml`, `src/{legacy_exact,trace,structlog_layer}.rs`. The "40 unit / 33 postgres / 215-step differential" evidence above predates this pass and was not rerun.

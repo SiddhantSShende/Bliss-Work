@@ -113,8 +113,7 @@ pub async fn reassign_whole_task(
     let me = parse_user(&principal.user_id)?;
     let (org_id, me_id) = (org.as_uuid(), me.as_uuid());
     // An unparsable id is a 404 here (the legacy route checks it before touching the database).
-    let task_uuid =
-        Uuid::parse_str(task_id).map_err(|_| ApiError::new(404, "task not found"))?;
+    let task_uuid = Uuid::parse_str(task_id).map_err(|_| ApiError::new(404, "task not found"))?;
     let mut tx = db
         .begin(Tenant::new(org))
         .await
@@ -172,8 +171,11 @@ pub async fn reassign_whole_task(
 
     let sender_id = task.sender_id;
     let member_ids = dedupe_in_order(
-        std::iter::once(sender_id.to_string())
-            .chain(reopened.iter().map(|(assignee_id, _)| assignee_id.to_string())),
+        std::iter::once(sender_id.to_string()).chain(
+            reopened
+                .iter()
+                .map(|(assignee_id, _)| assignee_id.to_string()),
+        ),
     );
     enqueue_reassigned_events(
         &mut tx,
@@ -190,7 +192,10 @@ pub async fn reassign_whole_task(
         .await
         .map_err(|error| internal_db_error("commit reassign", error))?;
 
-    let reassigned: Vec<Uuid> = reopened.iter().map(|(assignee_id, _)| *assignee_id).collect();
+    let reassigned: Vec<Uuid> = reopened
+        .iter()
+        .map(|(assignee_id, _)| *assignee_id)
+        .collect();
     let sync_failed = match task.project_channel_id {
         Some(channel_id) if !reassigned.is_empty() => messaging
             .sync_channel_members(org_id, channel_id, me_id, &reassigned)
@@ -402,7 +407,11 @@ mod tests {
             (&[], None),
         ];
         for (input, expected) in cases {
-            assert_eq!(whole_task_reopen_status(&statuses(input)), expected, "{input:?}");
+            assert_eq!(
+                whole_task_reopen_status(&statuses(input)),
+                expected,
+                "{input:?}"
+            );
         }
     }
 }

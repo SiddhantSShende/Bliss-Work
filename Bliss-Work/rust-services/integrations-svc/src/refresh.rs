@@ -349,7 +349,10 @@ impl RefreshWorker {
                 .as_i64()
                 .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
                 .unwrap_or(0),
-            Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
+            // `int("abc")` raises in the legacy: the persist attempt fails (retried, then the retry backoff).
+            Some(Value::String(s)) if !s.is_empty() => s.trim().parse::<i64>().map_err(|_| {
+                RefreshError::Crypto("token response expires_in is not an integer".into())
+            })?,
             _ => 0,
         };
         // `status = 'connected' AND refresh_token_enc = $rt`: the row must still be the connection

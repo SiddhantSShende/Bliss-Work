@@ -16,14 +16,15 @@ pub struct PinRow {
 pub struct Transition {
     pub status: &'static str,
     pub assignee_status: String,
-    pub status_version: i32,
+    /// Wide on purpose: the event may carry a value outside int4; the caller rejects it only when it writes.
+    pub status_version: i64,
     pub close_reason: Option<&'static str>,
 }
 
 pub fn plan_transition(
     current: Option<&PinRow>,
     event_type: &str,
-    version: i32,
+    version: i64,
 ) -> Option<Transition> {
     let close_reason = match event_type {
         "task.completed" => Some("COMPLETED"),
@@ -44,7 +45,7 @@ pub fn plan_transition(
         });
     };
 
-    if version <= current.status_version && event_type != ASSIGNED {
+    if version <= i64::from(current.status_version) && event_type != ASSIGNED {
         return None;
     }
     if event_type == ASSIGNED {

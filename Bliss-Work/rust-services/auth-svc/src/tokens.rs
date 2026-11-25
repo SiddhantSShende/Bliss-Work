@@ -110,7 +110,10 @@ mod tests {
         let s = new_secret().unwrap();
         assert_eq!(s.len(), 43);
         assert!(!s.contains('='));
-        assert!(s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        assert!(
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
     }
 
     #[test]
@@ -129,7 +132,11 @@ mod tests {
         for c in &codes {
             assert_eq!(c.len(), 11);
             assert_eq!(c.as_bytes()[5], b'-');
-            assert!(c.bytes().enumerate().all(|(i, b)| i == 5 || b.is_ascii_hexdigit()));
+            assert!(
+                c.bytes()
+                    .enumerate()
+                    .all(|(i, b)| i == 5 || b.is_ascii_hexdigit())
+            );
             assert!(c.bytes().all(|b| !b.is_ascii_uppercase()));
         }
     }

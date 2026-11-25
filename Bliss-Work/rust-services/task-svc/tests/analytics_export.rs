@@ -1,0 +1,90 @@
+//! PostgreSQL-side date arithmetic of the analytics overview and the export query, against real
+//! PostgreSQL (owner decision D-C1: this is the arithmetic that replaces a date-time crate). Run through
+//! `tests/run-postgres-tests.sh`.
+//!
+//! STATUS: written without a compiler on the production host; never compiled or executed.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use bliss_db::{OrgId, Tenant};
+use common::harness;
+use sqlx::Row;
+use task_svc::analytics::RANGE_SQL;
+use task_svc::export::{Scope, export_sql};
+use uuid::Uuid;
+
+async fn range(
+    h: &common::Harness,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> (String, String, String, String, String) {
+    let mut tx = h
+        .app
+        .begin(Tenant::new(OrgId::new(Uuid::now_v7())))
+        .await
+        .unwrap();
+    let row = sqlx::query(RANGE_SQL)
+        .bind(from)
+        .bind(to)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    let get = |name: &str| row.try_get::<String, _>(name).unwrap();
+    (
+        get("start_day"),
+        get("end_day"),
+        get("start_ts"),
+        get("end_ts"),
+        get("prev_start_ts"),
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs the isolated PostgreSQL from run-postgres-tests.sh"]
+async fn overview_range_defaults_swaps_caps_and_builds_the_previous_window() {
+    let h = harness().await;
+    // Explicit range: the end bound is the midnight AFTER the last day; the previous window is equally long.
+    let (s, e, st, et, prev) = range(&h, Some("2026-11-01"), Some("2026-11-10")).await;
+    assert_eq!((s.as_str(), e.as_str()), ("2026-11-01", "2026-11-10"));
+    assert!(st.starts_with("2026-11-01 00:00:00") && et.starts_with("2026-11-11 00:00:00"));
+    assert!(prev.starts_with("2026-10-22 00:00:00"), "{prev}");
+    // Reversed pair is swapped.
+    let (s, e, ..) = range(&h, Some("2026-11-10"), Some("2026-11-01")).await;
+    assert_eq!((s.as_str(), e.as_str()), ("2026-11-01", "2026-11-10"));
+    // Over 400 days keeps the last 400.
+    let (s, e, ..) = range(&h, Some("2020-01-01"), Some("2026-11-10")).await;
+    assert_eq!(e, "2026-11-10");
+    assert_eq!(s, "2025-10-06");
+    // Only `to`: 30 days ending there (start = end - 29). Only `from`: ends today (UTC), 30 days default
+    // does not apply to the start.
+    let (s, e, ..) = range(&h, None, Some("2026-11-30")).await;
+    assert_eq!((s.as_str(), e.as_str()), ("2026-11-01", "2026-11-30"));
+    // A leap day is a real date for PostgreSQL as it is for Python.
+    let (s, ..) = range(&h, Some("2028-02-29"), Some("2028-03-01")).await;
+    assert_eq!(s, "2028-02-29");
+}
+
+#[tokio::test]
+#[ignore = "needs the isolated PostgreSQL from run-postgres-tests.sh"]
+async fn export_sql_prepares_for_every_scope_and_bound_combination() {
+    let h = harness().await;
+    let org = Uuid::now_v7();
+    let me = Uuid::now_v7();
+    for scope in [Scope::Sent, Scope::Received, Scope::All] {
+        for (from, to) in [(false, false), (true, false), (false, true), (true, true)] {
+            let sql = export_sql(scope, from, to);
+            let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
+            let mut query = sqlx::query(&sql).bind(org).bind(me).bind(5000_i64);
+            if from {
+                query = query.bind("2026-11-01 00:00:00.000000+00:00");
+            }
+            if to {
+                query = query.bind("2026-11-30 00:00:00.000000+00:00");
+            }
+            let rows = query.fetch_all(tx.conn()).await.unwrap();
+            assert!(rows.is_empty());
+        }
+    }
+}

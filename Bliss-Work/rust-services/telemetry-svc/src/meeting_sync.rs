@@ -66,29 +66,43 @@ async fn fetch(
     after_id: &str,
 ) -> Result<(Vec<Value>, DateTime<FixedOffset>, String), MeetingSyncError> {
     if config.token.is_empty() {
-        return Err(MeetingSyncError("MESSAGING_INTERNAL_TOKEN is not configured".into()));
+        return Err(MeetingSyncError(
+            "MESSAGING_INTERNAL_TOKEN is not configured".into(),
+        ));
     }
-    let url = format!("{}/internal/calls/stints", config.base.trim_end_matches('/'));
+    let url = format!(
+        "{}/internal/calls/stints",
+        config.base.trim_end_matches('/')
+    );
     let mut stints: Vec<Value> = Vec::new();
     let (mut cursor, mut cursor_id) = (after, after_id.to_owned());
     for _ in 0..config.max_pages {
-        let response = http
-            .get(&url)
-            .header("X-Internal-Token", &config.token)
-            .query(&[
-                ("afterUpdatedAt", python_isoformat(&cursor)),
-                ("afterId", cursor_id.clone()),
-                ("limit", config.page_size.to_string()),
-            ])
-            .send()
-            .await
-            .map_err(|error| MeetingSyncError(format!("messaging-svc unreachable: {}", short(&error))))?;
+        let response = crate::trace::apply(
+            http.get(&url)
+                .header("X-Internal-Token", &config.token)
+                .query(&[
+                    ("afterUpdatedAt", python_isoformat(&cursor)),
+                    ("afterId", cursor_id.clone()),
+                    ("limit", config.page_size.to_string()),
+                ]),
+        )
+        .send()
+        .await
+        .map_err(|error| {
+            MeetingSyncError(format!("messaging-svc unreachable: {}", short(&error)))
+        })?;
         if response.status().as_u16() != 200 {
-            return Err(MeetingSyncError(format!("messaging-svc answered {}", response.status().as_u16())));
+            return Err(MeetingSyncError(format!(
+                "messaging-svc answered {}",
+                response.status().as_u16()
+            )));
         }
         let malformed = || MeetingSyncError("messaging-svc returned a malformed page".into());
         let body: Value = response.json().await.map_err(|_| malformed())?;
-        let page = body.get("stints").and_then(Value::as_array).ok_or_else(malformed)?;
+        let page = body
+            .get("stints")
+            .and_then(Value::as_array)
+            .ok_or_else(malformed)?;
         let next = body
             .get("nextUpdatedAt")
             .and_then(Value::as_str)
@@ -129,7 +143,11 @@ fn short(error: &reqwest::Error) -> &'static str {
 
 /// One pull. `Some(written)` on success, `None` when disabled or failed (the failure is recorded in
 /// `meeting_sync_state` and logged; it NEVER raises into the roller).
-pub async fn sync_meeting_stints(db: &Db, http: &reqwest::Client, config: &MeetingSyncConfig) -> Option<usize> {
+pub async fn sync_meeting_stints(
+    db: &Db,
+    http: &reqwest::Client,
+    config: &MeetingSyncConfig,
+) -> Option<usize> {
     if !config.enabled {
         return None;
     }
@@ -143,10 +161,17 @@ pub async fn sync_meeting_stints(db: &Db, http: &reqwest::Client, config: &Meeti
     }
 }
 
-async fn run(db: &Db, http: &reqwest::Client, config: &MeetingSyncConfig) -> Result<usize, MeetingSyncError> {
+async fn run(
+    db: &Db,
+    http: &reqwest::Client,
+    config: &MeetingSyncConfig,
+) -> Result<usize, MeetingSyncError> {
     let failed = |error: &dyn std::fmt::Display| MeetingSyncError(format!("database: {error}"));
     let state = {
-        let mut tx = db.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(|e| failed(&e))?;
+        let mut tx = db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(|e| failed(&e))?;
         let row = sqlx::query_as::<_, (String, String)>(
             "SELECT to_char(after_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), \
                     after_id::text FROM meeting_sync_state WHERE id = 1",
@@ -163,7 +188,10 @@ async fn run(db: &Db, http: &reqwest::Client, config: &MeetingSyncConfig) -> Res
     let start = state.after_updated_at - chrono::Duration::seconds(config.overlap_seconds);
     let (stints, cursor, cursor_id) = fetch(http, config, start, ZERO_UUID).await?;
 
-    let mut tx = db.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(|e| failed(&e))?;
+    let mut tx = db
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(|e| failed(&e))?;
     let mut written = 0;
     for chunk in stints.chunks(UPSERT_CHUNK) {
         sqlx::query(
@@ -211,11 +239,13 @@ async fn record_failure(db: &Db, message: &str) {
         return;
     };
     let cut: String = message.chars().take(300).collect();
-    if sqlx::query("UPDATE meeting_sync_state SET last_error = $1, last_error_at = now() WHERE id = 1")
-        .bind(cut)
-        .execute(tx.conn())
-        .await
-        .is_ok()
+    if sqlx::query(
+        "UPDATE meeting_sync_state SET last_error = $1, last_error_at = now() WHERE id = 1",
+    )
+    .bind(cut)
+    .execute(tx.conn())
+    .await
+    .is_ok()
     {
         let _ = tx.commit().await;
     }
@@ -237,28 +267,48 @@ mod tests {
     async fn serve(pages: Vec<Value>, status: u16) -> (String, Seen) {
         let seen: Seen = Arc::default();
         let queue = Arc::new(Mutex::new(pages));
+        #[allow(clippy::type_complexity, reason = "one-off nested test state tuple")]
         async fn handler(
             AxumState((queue, seen, status)): AxumState<(Arc<Mutex<Vec<Value>>>, Seen, u16)>,
             headers: HeaderMap,
             Query(query): Query<HashMap<String, String>>,
         ) -> (axum::http::StatusCode, Json<Value>) {
-            let token = headers.get("x-internal-token").and_then(|v| v.to_str().ok()).map(str::to_owned);
+            let token = headers
+                .get("x-internal-token")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             seen.lock().unwrap().push((token, query));
             let mut pages = queue.lock().unwrap();
-            let body = if pages.is_empty() { json!({}) } else { pages.remove(0) };
-            (axum::http::StatusCode::from_u16(status).unwrap(), Json(body))
+            let body = if pages.is_empty() {
+                json!({})
+            } else {
+                pages.remove(0)
+            };
+            (
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                Json(body),
+            )
         }
         let app = Router::new()
             .route("/internal/calls/stints", get(handler))
             .with_state((queue, Arc::clone(&seen), status));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
         (format!("http://{address}/"), seen)
     }
 
     fn config(base: &str, token: &str) -> MeetingSyncConfig {
-        MeetingSyncConfig { enabled: true, base: base.into(), token: token.into(), overlap_seconds: 300, page_size: 2, max_pages: 3 }
+        MeetingSyncConfig {
+            enabled: true,
+            base: base.into(),
+            token: token.into(),
+            overlap_seconds: 300,
+            page_size: 2,
+            max_pages: 3,
+        }
     }
 
     fn page(ids: &[&str], next: &str, more: bool) -> Value {
@@ -268,10 +318,19 @@ mod tests {
 
     #[tokio::test]
     async fn pages_are_followed_from_the_cursor_with_the_internal_token_until_the_feed_ends() {
-        let (base, seen) = serve(vec![page(&["a", "b"], "2026-11-20T10:00:00Z", true), page(&["c"], "2026-11-20T10:05:00Z", false)], 200).await;
+        let (base, seen) = serve(
+            vec![
+                page(&["a", "b"], "2026-11-20T10:00:00Z", true),
+                page(&["c"], "2026-11-20T10:05:00Z", false),
+            ],
+            200,
+        )
+        .await;
         let http = client().unwrap();
         let after = DateTime::parse_from_rfc3339("2026-11-20T09:00:00+00:00").unwrap();
-        let (stints, cursor, cursor_id) = fetch(&http, &config(&base, "tok"), after, ZERO_UUID).await.unwrap();
+        let (stints, cursor, cursor_id) = fetch(&http, &config(&base, "tok"), after, ZERO_UUID)
+            .await
+            .unwrap();
         assert_eq!(stints.len(), 3);
         assert_eq!(python_isoformat(&cursor), "2026-11-20T10:05:00+00:00");
         assert_eq!(cursor_id, "00000000-0000-0000-0000-0000000000ff");
@@ -281,26 +340,61 @@ mod tests {
         assert_eq!(calls[0].1["afterUpdatedAt"], "2026-11-20T09:00:00+00:00");
         assert_eq!(calls[0].1["afterId"], ZERO_UUID);
         assert_eq!(calls[0].1["limit"], "2");
-        assert_eq!(calls[1].1["afterUpdatedAt"], "2026-11-20T10:00:00+00:00", "the second page starts at the first page's cursor");
+        assert_eq!(
+            calls[1].1["afterUpdatedAt"], "2026-11-20T10:00:00+00:00",
+            "the second page starts at the first page's cursor"
+        );
     }
 
     #[tokio::test]
     async fn the_read_is_bounded_and_failures_are_honest() {
-        let endless: Vec<Value> = (0..10).map(|_| page(&["x"], "2026-11-20T10:00:00Z", true)).collect();
+        let endless: Vec<Value> = (0..10)
+            .map(|_| page(&["x"], "2026-11-20T10:00:00Z", true))
+            .collect();
         let (base, seen) = serve(endless, 200).await;
         let http = client().unwrap();
         let after = DateTime::parse_from_rfc3339("2026-11-20T09:00:00+00:00").unwrap();
-        fetch(&http, &config(&base, "tok"), after, ZERO_UUID).await.unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 3, "at most MEETING_SYNC_MAX_PAGES pages per pull");
+        fetch(&http, &config(&base, "tok"), after, ZERO_UUID)
+            .await
+            .unwrap();
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            3,
+            "at most MEETING_SYNC_MAX_PAGES pages per pull"
+        );
 
         let (base, _) = serve(vec![], 503).await;
-        let error = fetch(&http, &config(&base, "tok"), after, ZERO_UUID).await.unwrap_err();
+        let error = fetch(&http, &config(&base, "tok"), after, ZERO_UUID)
+            .await
+            .unwrap_err();
         assert_eq!(error.0, "messaging-svc answered 503");
         let (base, _) = serve(vec![json!({"stints": "nope"})], 200).await;
-        assert_eq!(fetch(&http, &config(&base, "tok"), after, ZERO_UUID).await.unwrap_err().0, "messaging-svc returned a malformed page");
-        let error = fetch(&http, &config("http://127.0.0.1:1", "tok"), after, ZERO_UUID).await.unwrap_err();
-        assert!(error.0.starts_with("messaging-svc unreachable: "), "{}", error.0);
-        let error = fetch(&http, &config(&base, ""), after, ZERO_UUID).await.unwrap_err();
-        assert_eq!(error.0, "MESSAGING_INTERNAL_TOKEN is not configured", "no secret: never a fallback to client claims");
+        assert_eq!(
+            fetch(&http, &config(&base, "tok"), after, ZERO_UUID)
+                .await
+                .unwrap_err()
+                .0,
+            "messaging-svc returned a malformed page"
+        );
+        let error = fetch(
+            &http,
+            &config("http://127.0.0.1:1", "tok"),
+            after,
+            ZERO_UUID,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.0.starts_with("messaging-svc unreachable: "),
+            "{}",
+            error.0
+        );
+        let error = fetch(&http, &config(&base, ""), after, ZERO_UUID)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.0, "MESSAGING_INTERNAL_TOKEN is not configured",
+            "no secret: never a fallback to client claims"
+        );
     }
 }

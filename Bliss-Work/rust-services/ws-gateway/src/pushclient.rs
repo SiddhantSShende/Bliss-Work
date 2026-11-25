@@ -26,7 +26,17 @@ const MAX_RESPONSE_BYTES: usize = 64 << 10;
 #[serde(rename_all = "camelCase")]
 pub struct Delivery {
     pub user_id: String,
+    #[serde(serialize_with = "serialize_shared_payload")]
     pub payload: Arc<RawValue>,
+}
+
+/// `Arc<T>: Serialize` needs serde's `rc` feature, which the workspace does not enable; serialize the
+/// shared raw JSON through the reference instead so no manifest change is needed.
+fn serialize_shared_payload<S: serde::Serializer>(
+    payload: &Arc<RawValue>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&**payload, serializer)
 }
 
 #[derive(Serialize)]
@@ -118,10 +128,18 @@ impl PushClient {
                 .map_err(|error| PushError::Permanent(format!("push: mint credential: {error}")))?;
             request = request.header(PUSH_JWT_HEADER, jwt);
         }
-        let response = request.body(body).send().await.map_err(|error| PushError::Transport {
-            addr: addr.to_owned(),
-            message: if error.is_timeout() { "timed out".to_owned() } else { error.to_string() },
-        })?;
+        let response = request
+            .body(body)
+            .send()
+            .await
+            .map_err(|error| PushError::Transport {
+                addr: addr.to_owned(),
+                message: if error.is_timeout() {
+                    "timed out".to_owned()
+                } else {
+                    error.to_string()
+                },
+            })?;
         let status = response.status();
         if status.as_u16() != 200 {
             return Err(PushError::Status {
@@ -133,7 +151,10 @@ impl PushClient {
         // batch as accepted (Go does the same).
         let bytes = response.bytes().await.unwrap_or_default();
         let limited = &bytes[..bytes.len().min(MAX_RESPONSE_BYTES)];
-        Ok(serde_json::from_slice(limited).unwrap_or(PushResult { accepted: count, missing: 0 }))
+        Ok(serde_json::from_slice(limited).unwrap_or(PushResult {
+            accepted: count,
+            missing: 0,
+        }))
     }
 }
 
@@ -151,8 +172,14 @@ mod tests {
     #[test]
     fn the_batch_wire_form_is_camel_case_with_a_verbatim_payload() {
         let shared = delivery("u1", r#"{"type":"x","n":1.50}"#);
-        let two = Delivery { user_id: "u2".into(), payload: Arc::clone(&shared.payload) };
-        let body = serde_json::to_string(&Batch { deliveries: &[shared, two] }).unwrap();
+        let two = Delivery {
+            user_id: "u2".into(),
+            payload: Arc::clone(&shared.payload),
+        };
+        let body = serde_json::to_string(&Batch {
+            deliveries: &[shared, two],
+        })
+        .unwrap();
         assert_eq!(
             body,
             r#"{"deliveries":[{"userId":"u1","payload":{"type":"x","n":1.50}},{"userId":"u2","payload":{"type":"x","n":1.50}}]}"#
@@ -161,14 +188,23 @@ mod tests {
 
     #[test]
     fn retry_classification_matches_go() {
-        let status = |status| PushError::Status { addr: "a".into(), status };
+        let status = |status| PushError::Status {
+            addr: "a".into(),
+            status,
+        };
         assert!(status(429).retryable());
         assert!(status(500).retryable());
         assert!(status(503).retryable());
         assert!(!status(400).retryable());
         assert!(!status(401).retryable());
         assert!(!status(403).retryable());
-        assert!(PushError::Transport { addr: "a".into(), message: "reset".into() }.retryable());
+        assert!(
+            PushError::Transport {
+                addr: "a".into(),
+                message: "reset".into()
+            }
+            .retryable()
+        );
         assert!(!PushError::Permanent("sign".into()).retryable());
     }
 
@@ -176,8 +212,14 @@ mod tests {
     fn a_node_answer_decodes_and_defaults() {
         assert_eq!(
             serde_json::from_str::<PushResult>(r#"{"accepted":3,"missing":1}"#).unwrap(),
-            PushResult { accepted: 3, missing: 1 }
+            PushResult {
+                accepted: 3,
+                missing: 1
+            }
         );
-        assert_eq!(serde_json::from_str::<PushResult>("{}").unwrap(), PushResult::default());
+        assert_eq!(
+            serde_json::from_str::<PushResult>("{}").unwrap(),
+            PushResult::default()
+        );
     }
 }

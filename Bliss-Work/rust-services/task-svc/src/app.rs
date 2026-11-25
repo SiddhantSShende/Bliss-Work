@@ -20,23 +20,84 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::deadline_rules::TimeZoneResolver;
 use crate::messaging::MessagingClient;
-use crate::{availability, comments, create, internal, participants, projects, reads, reassign, reviews, schedules};
+use crate::middleware::RateLimiter;
+use crate::{
+    analytics, availability, comments, create, export, internal, participants, projects, reads,
+    reassign, reviews, schedules,
+};
 
 pub type AuthFlow = Authenticator<HttpJwksFetcher, Redis>;
 pub type AuthResult = Result<Principal, AuthFailure>;
+
+tokio::task_local! {
+    /// The bearer verification the principal middleware already performed for THIS request:
+    /// `(authorization header, method, result)`.
+    pub(crate) static VERIFIED: (Option<String>, String, AuthResult);
+}
+
+/// The authenticator as handlers see it: `verify_bearer` returns the result the principal middleware
+/// already computed for the same header and method (legacy `require_principal` reuses
+/// `request.state.principal`), and only verifies again when called outside a request or with other
+/// inputs. Everything else (`guard`, ...) is the underlying [`AuthFlow`] through `Deref`.
+pub struct CachedAuth {
+    pub inner: Arc<AuthFlow>,
+}
+
+impl CachedAuth {
+    pub fn new(inner: Arc<AuthFlow>) -> Self {
+        Self { inner }
+    }
+
+    pub async fn verify_bearer(
+        &self,
+        authorization: Option<&str>,
+        method: &str,
+        request_id: Option<&str>,
+    ) -> AuthResult {
+        let cached = VERIFIED
+            .try_with(|(header, verified_method, result)| {
+                (header.as_deref() == authorization && verified_method == method)
+                    .then(|| result.clone())
+            })
+            .ok()
+            .flatten();
+        match cached {
+            Some(result) => result,
+            None => {
+                self.inner
+                    .verify_bearer(authorization, method, request_id)
+                    .await
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for CachedAuth {
+    type Target = AuthFlow;
+    fn deref(&self) -> &AuthFlow {
+        &self.inner
+    }
+}
 
 pub type TaskCryptor = Cryptor<DevKekProvider, PgDekStore>;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
-    pub auth: Arc<AuthFlow>,
+    pub auth: Arc<CachedAuth>,
     pub cryptor: Arc<TaskCryptor>,
     pub messaging: Arc<MessagingClient>,
     pub internal_token: Arc<str>,
     pub image_tag: Arc<str>,
     pub metrics: PrometheusHandle,
+    pub web_origin: Arc<str>,
+    pub production: bool,
+    pub trusted_proxy_hops: usize,
+    pub rate_limiter: Arc<RateLimiter>,
+    /// IANA time-zone resolution (owner decision D-T1): `UnconfiguredResolver` until it is decided.
+    pub zones: Arc<dyn TimeZoneResolver>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,7 +201,10 @@ pub fn router(state: AppState) -> Router {
             get(projects::list_projects).post(projects::create_project),
         )
         .route("/api/v1/projects/by-name", get(projects::project_by_name))
-        .route("/api/v1/projects/{project_id}", get(projects::project_detail))
+        .route(
+            "/api/v1/projects/{project_id}",
+            get(projects::project_detail),
+        )
         .route(
             "/api/v1/projects/{project_id}/complete",
             post(projects::complete_project),
@@ -177,7 +241,27 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/tasks/{task_id}/assignees/{assignee_id}/review",
             post(reviews::review_assignment),
         )
-        .route("/api/v1/tasks/availability", get(availability::get_availability))
+        .route("/api/v1/tasks/export", get(export::export_tasks))
+        .route(
+            "/api/v1/tasks/analytics/overview",
+            get(analytics::workspace_overview),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/analytics",
+            get(analytics::task_analytics),
+        )
+        .route(
+            "/api/v1/tasks/channels/{channel_id}/analytics",
+            get(analytics::channel_analytics),
+        )
+        .route(
+            "/api/v1/tasks/projects/{project_id}/analytics",
+            get(analytics::project_analytics),
+        )
+        .route(
+            "/api/v1/tasks/availability",
+            get(availability::get_availability),
+        )
         .route(
             "/api/v1/tasks/availability/hidden",
             post(availability::hide_user_route),
@@ -186,7 +270,10 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/tasks/availability/hidden/{user_id}",
             delete(availability::unhide_user_route),
         )
-        .route("/api/v1/tasks/schedules", get(schedules::list_schedules_route))
+        .route(
+            "/api/v1/tasks/schedules",
+            get(schedules::list_schedules_route),
+        )
         .route(
             "/api/v1/tasks/schedules/{schedule_id}",
             delete(schedules::cancel_schedule_route).patch(schedules::update_schedule_route),
@@ -207,7 +294,10 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/internal/tasks/by-title/{title}",
             delete(internal::delete_by_title_route),
         )
-        .route("/api/v1/tasks/{task_id}/reassign", post(reassign::reassign_task))
+        .route(
+            "/api/v1/tasks/{task_id}/reassign",
+            post(reassign::reassign_task),
+        )
         .route(
             "/api/v1/tasks/{task_id}/assignees/{assignee_id}/reassign",
             post(reassign::reassign_member),
@@ -220,18 +310,25 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn readyz(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let mut tx = state
-        .db
-        .begin_system(SystemPurpose::CrossOrgWorker)
+    // Legacy: `asyncio.wait_for(SELECT 1, 3.0)`; any failure or timeout is 503 `database unavailable`.
+    let check = async {
+        let mut tx = state
+            .db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(|_| ApiError::new(503, "database unavailable"))?;
+        sqlx::query("SELECT 1")
+            .execute(tx.conn())
+            .await
+            .map_err(|_| ApiError::new(503, "database unavailable"))?;
+        tx.commit()
+            .await
+            .map_err(|_| ApiError::new(503, "database unavailable"))?;
+        Ok::<(), ApiError>(())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), check)
         .await
-        .map_err(|_| ApiError::new(503, "database unavailable"))?;
-    sqlx::query("SELECT 1")
-        .execute(tx.conn())
-        .await
-        .map_err(|_| ApiError::new(503, "database unavailable"))?;
-    tx.commit()
-        .await
-        .map_err(|_| ApiError::new(503, "database unavailable"))?;
+        .map_err(|_| ApiError::new(503, "database unavailable"))??;
     Ok(Json(json!({"status":"ready"})))
 }
 
@@ -353,6 +450,7 @@ pub async fn apply_task_transition(
         .fetch_optional(tx.conn())
         .await
         .map_err(|error| internal_db_error("resolve assignee username", error))?
+        .filter(|name: &String| !name.is_empty())
         .unwrap_or_else(|| principal.username.clone());
         let occurred_at = database_timestamp(&mut tx).await?;
         let payload = transition_event(TransitionEvent {

@@ -84,96 +84,127 @@ pub struct UndeliveredPinDto {
 
 pub fn router(state: AppState) -> Router {
     let public = Router::new()
-        .route(
-            "/sticky/pins",
-            get(list_pins)
-                .post(wrong_method)
-                .put(wrong_method)
-                .delete(wrong_method)
-                .patch(wrong_method),
-        )
-        .route(
-            "/sticky/pins/{task_id}/ack-delivery",
-            post(ack_delivery)
-                .get(wrong_method)
-                .put(wrong_method)
-                .delete(wrong_method)
-                .patch(wrong_method),
-        )
-        .route(
-            "/sticky/pins/{task_id}",
-            put(pin_task)
-                .delete(unpin_task)
-                .get(wrong_method)
-                .post(wrong_method)
-                .patch(wrong_method),
-        );
-    Router::new()
+        .route("/sticky/pins", get(list_pins))
+        .route("/sticky/pins/{task_id}/ack-delivery", post(ack_delivery))
+        .route("/sticky/pins/{task_id}", put(pin_task).delete(unpin_task));
+    let mut router = Router::new()
         .nest("/api/v1", public)
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
-        .route(
-            "/internal/pins/undelivered",
-            get(undelivered)
-                .post(wrong_method)
-                .put(wrong_method)
-                .delete(wrong_method)
-                .patch(wrong_method),
-        )
-        .fallback(method_or_not_found)
+        .route("/internal/pins/undelivered", get(undelivered));
+    if !state.production {
+        // Legacy: `docs_url`/`redoc_url`/`openapi_url` are None in production (plain 404 there).
+        router = router
+            .route(
+                "/openapi.json",
+                get(|| async { Json(crate::docs::openapi()) }),
+            )
+            .route(
+                "/docs",
+                get(|| async { axum::response::Html(crate::docs::swagger_html()) }),
+            )
+            .route(
+                "/redoc",
+                get(|| async { axum::response::Html(crate::docs::redoc_html()) }),
+            );
+    }
+    router
+        .fallback(not_found_or_redirect)
+        .layer(axum::middleware::map_response(json_405))
         .with_state(state)
 }
 
-async fn wrong_method() -> impl IntoResponse {
-    let mut response = (
-        StatusCode::METHOD_NOT_ALLOWED,
-        Json(json!({"detail": "Method Not Allowed"})),
-    )
-        .into_response();
-    insert_security_headers(response.headers_mut());
-    response
-}
-
-async fn method_or_not_found(_method: axum::http::Method, uri: Uri) -> impl IntoResponse {
-    let path = uri.path();
-    if path == "/api/v1/sticky/pins" || path.starts_with("/api/v1/sticky/pins/") {
-        let mut response = (
+/// axum answers a wrong method on a KNOWN path with an empty 405 from the per-route method router (never
+/// reaching the fallback). Starlette answers `{"detail": "Method Not Allowed"}` with a sorted `Allow` that
+/// lists no implicit HEAD. (Same shape as integrations-svc; its differential covered it.)
+async fn json_405(response: axum::response::Response) -> axum::response::Response {
+    if response.status() == StatusCode::METHOD_NOT_ALLOWED
+        && !response.headers().contains_key("content-type")
+    {
+        let allow = response
+            .headers()
+            .get("allow")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| {
+                let mut methods: Vec<&str> = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|m| *m != "HEAD")
+                    .collect();
+                methods.sort_unstable();
+                methods.join(", ")
+            })
+            .and_then(|v| axum::http::HeaderValue::from_str(&v).ok());
+        let mut replaced = (
             StatusCode::METHOD_NOT_ALLOWED,
             Json(json!({"detail": "Method Not Allowed"})),
         )
             .into_response();
-        insert_security_headers(response.headers_mut());
-        return response;
+        if let Some(allow) = allow {
+            replaced.headers_mut().insert("allow", allow);
+        }
+        return replaced;
     }
-    let mut response =
-        (StatusCode::NOT_FOUND, Json(json!({"detail": "Not Found"}))).into_response();
-    insert_security_headers(response.headers_mut());
     response
 }
 
-fn insert_security_headers(headers: &mut axum::http::HeaderMap) {
-    for (name, value) in [
-        (
-            "strict-transport-security",
-            "max-age=31536000; includeSubDomains",
-        ),
-        ("x-content-type-options", "nosniff"),
-        ("x-frame-options", "DENY"),
-        ("referrer-policy", "strict-origin-when-cross-origin"),
-        (
-            "permissions-policy",
-            "camera=(), microphone=(), geolocation=()",
-        ),
-        (
-            "content-security-policy",
-            "default-src 'none'; frame-ancestors 'none'",
-        ),
-    ] {
-        if let Ok(value) = axum::http::HeaderValue::from_str(value) {
-            headers.insert(name, value);
+/// Routes the legacy app answers (so a trailing-slash request can be redirected to them).
+fn known_path(path: &str, production: bool) -> bool {
+    const FIXED: [&str; 5] = [
+        "/healthz",
+        "/readyz",
+        "/metrics",
+        "/api/v1/sticky/pins",
+        "/internal/pins/undelivered",
+    ];
+    if FIXED.contains(&path) {
+        return true;
+    }
+    if !production && ["/docs", "/redoc", "/openapi.json"].contains(&path) {
+        return true;
+    }
+    match path.strip_prefix("/api/v1/sticky/pins/") {
+        Some(rest) if !rest.is_empty() => {
+            let mut segments = rest.split('/');
+            let first = segments.next().unwrap_or_default();
+            match (segments.next(), segments.next()) {
+                (None, _) => !first.is_empty(),
+                (Some("ack-delivery"), None) => !first.is_empty(),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Unknown path: `{"detail": "Not Found"}`. Starlette's `redirect_slashes` first: a path with trailing slashes
+/// whose stripped form is a route answers 307 to `scheme://host/stripped?query` (scheme is `http`: uvicorn only
+/// rewrites it from `X-Forwarded-Proto` for trusted peers, which this does not model).
+async fn not_found_or_redirect(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: Uri,
+) -> impl IntoResponse {
+    let path = uri.path();
+    if path != "/" && path.ends_with('/') {
+        let stripped = path.trim_end_matches('/');
+        if !stripped.is_empty() && known_path(stripped, state.production) {
+            let host = headers
+                .get("host")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("localhost");
+            let query = uri.query().map_or_else(String::new, |q| format!("?{q}"));
+            if let Ok(location) =
+                axum::http::HeaderValue::from_str(&format!("http://{host}{stripped}{query}"))
+            {
+                let mut response = StatusCode::TEMPORARY_REDIRECT.into_response();
+                response.headers_mut().insert("location", location);
+                return response;
+            }
         }
     }
+    (StatusCode::NOT_FOUND, Json(json!({"detail": "Not Found"}))).into_response()
 }
 
 async fn healthz(State(state): State<AppState>) -> Json<Value> {
@@ -202,8 +233,19 @@ async fn readyz(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
     Ok(Json(json!({"status": "ready"})))
 }
 
-async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
-    state.metrics.render()
+async fn metrics(
+    State(state): State<AppState>,
+) -> ([(axum::http::header::HeaderName, &'static str); 1], String) {
+    // prometheus_client's content type; the two size summaries are appended (see `http_size.rs`).
+    let mut body = state.metrics.render();
+    body.push_str(&crate::http_size::render_summaries());
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
 }
 
 pub async fn list_pins(
@@ -527,8 +569,9 @@ fn parse_list_query(
     let include_unpinned = match values.get("includeUnpinned") {
         None => false,
         Some(raw) => match raw.to_ascii_lowercase().as_str() {
-            "1" | "true" | "on" | "yes" => true,
-            "0" | "false" | "off" | "no" => false,
+            // pydantic-core `str_as_bool`: 0/off/f/false/n/no and 1/on/t/true/y/yes, case-insensitive.
+            "1" | "true" | "on" | "yes" | "t" | "y" => true,
+            "0" | "false" | "off" | "no" | "f" | "n" => false,
             _ => {
                 return Err(ApiError::validation(&[FieldError::new(
                     "bool_parsing",
@@ -695,18 +738,30 @@ mod tests {
     fn list_query_defaults_and_boolean_spellings_match_fastapi() {
         let empty = std::collections::HashMap::new();
         assert_eq!(parse_list_query(&empty).unwrap(), (50, 0, false));
-        for value in ["true", "1", "on", "yes", "TRUE"] {
+        for value in ["true", "1", "on", "yes", "TRUE", "t", "Y"] {
             let query = [("includeUnpinned".to_owned(), value.to_owned())]
                 .into_iter()
                 .collect();
             assert!(parse_list_query(&query).unwrap().2, "{value}");
         }
-        for value in ["false", "0", "off", "no", "FALSE"] {
+        for value in ["false", "0", "off", "no", "FALSE", "f", "N"] {
             let query = [("includeUnpinned".to_owned(), value.to_owned())]
                 .into_iter()
                 .collect();
             assert!(!parse_list_query(&query).unwrap().2, "{value}");
         }
+    }
+
+    #[test]
+    fn trailing_slash_redirects_only_for_known_routes() {
+        assert!(known_path("/api/v1/sticky/pins", true));
+        assert!(known_path("/api/v1/sticky/pins/abc", true));
+        assert!(known_path("/api/v1/sticky/pins/abc/ack-delivery", true));
+        assert!(!known_path("/api/v1/sticky/pins/abc/other", true));
+        assert!(!known_path("/api/v1/sticky/pins/a/b/c", true));
+        assert!(!known_path("/docs", true));
+        assert!(known_path("/docs", false));
+        assert!(!known_path("/nope", false));
     }
 
     #[test]

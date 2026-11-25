@@ -61,17 +61,30 @@ pub struct KafkaPublisher {
     brokers: Vec<String>,
     security: SecurityConfig,
     client_id: String,
+    partitioner: bliss_kafka::partitioner::Partitioner,
     producers: Mutex<HashMap<String, Producer>>,
 }
 
 impl KafkaPublisher {
-    pub fn new(brokers: Vec<String>, security: SecurityConfig, client_id: impl Into<String>) -> Self {
+    pub fn new(
+        brokers: Vec<String>,
+        security: SecurityConfig,
+        client_id: impl Into<String>,
+    ) -> Self {
         Self {
             brokers,
             security,
             client_id: client_id.into(),
+            partitioner: bliss_kafka::partitioner::Partitioner::default(),
             producers: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Reproduce the legacy producer's key-to-partition mapping: `Murmur2` where the service being replaced is
+    /// Python/aiokafka, the default (kafka-go `Hash`) where it is Go.
+    pub fn partitioner(mut self, partitioner: bliss_kafka::partitioner::Partitioner) -> Self {
+        self.partitioner = partitioner;
+        self
     }
 }
 
@@ -81,8 +94,13 @@ impl Publish for KafkaPublisher {
         if !producers.contains_key(topic) {
             producers.insert(
                 topic.to_owned(),
-                Producer::new(self.brokers.clone(), topic.to_owned(), self.security.clone())
-                    .client_id(&self.client_id),
+                Producer::new(
+                    self.brokers.clone(),
+                    topic.to_owned(),
+                    self.security.clone(),
+                )
+                .client_id(&self.client_id)
+                .partitioner(self.partitioner),
             );
         }
         let producer = producers
@@ -226,10 +244,12 @@ impl<P: Publish + 'static> OutboxWorker<P> {
             // On THIS transaction, deliberately: it holds FOR UPDATE locks on the whole batch, so a second
             // connection UPDATEing these rows would wait on them (self-deadlock), and committing here would
             // release the locks and the drain lock on the rest of the batch while it is still queued.
-            let count = OutboxTx::quarantine_oversize(tx.conn(), &oversized, self.config.max_publish_bytes)
-                .await
-                .map_err(db_error)?;
-            metrics::counter!(DEAD_LETTER_METRIC, "service" => service, "reason" => "oversize").increment(count);
+            let count =
+                OutboxTx::quarantine_oversize(tx.conn(), &oversized, self.config.max_publish_bytes)
+                    .await
+                    .map_err(db_error)?;
+            metrics::counter!(DEAD_LETTER_METRIC, "service" => service, "reason" => "oversize")
+                .increment(count);
         }
         let oversized_set: HashSet<Uuid> = oversized.iter().copied().collect();
         let mut published: Vec<Uuid> = Vec::new();
@@ -268,14 +288,16 @@ impl<P: Publish + 'static> OutboxWorker<P> {
             .await
             .map_err(db_error)?;
             if dead_lettered {
-                metrics::counter!(DEAD_LETTER_METRIC, "service" => service, "reason" => "poison").increment(1);
+                metrics::counter!(DEAD_LETTER_METRIC, "service" => service, "reason" => "poison")
+                    .increment(1);
             }
         }
         tx.commit().await.map_err(db_error)?;
         if !oversized.is_empty() {
             // ERROR, not warning: events a user's action produced that no consumer will ever see.
             tracing::error!(
-                count = oversized.len(), limit_bytes = self.config.max_publish_bytes,
+                count = oversized.len(),
+                limit_bytes = self.config.max_publish_bytes,
                 "outbox_dead_lettered_oversize: events accepted but never published"
             );
         }
@@ -311,7 +333,10 @@ mod tests {
         let config = WorkerConfig::new("svc", "taskboard:svc:outbox-drain");
         assert_eq!(config.max_publish_bytes, 1 << 20);
         assert_eq!(config.max_publish_attempts, 600);
-        assert_eq!((config.batch, config.poll), (100, Duration::from_millis(500)));
+        assert_eq!(
+            (config.batch, config.poll),
+            (100, Duration::from_millis(500))
+        );
         assert_eq!(config.backoff_max, Duration::from_secs(30));
     }
 
@@ -323,6 +348,9 @@ mod tests {
             seen.push(backoff.as_millis());
             backoff = backoff.saturating_mul(2).min(DEFAULT_BACKOFF_MAX);
         }
-        assert_eq!(seen, [500, 1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000]);
+        assert_eq!(
+            seen,
+            [500, 1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000]
+        );
     }
 }

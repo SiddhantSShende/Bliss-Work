@@ -56,16 +56,24 @@ impl CommitTracker {
                 .push_back((offset, false));
             inner.outstanding += 1;
         }
-        Entry { topic: topic.to_owned(), partition, offset }
+        Entry {
+            topic: topic.to_owned(),
+            partition,
+            offset,
+        }
     }
 
     /// Mark `entry` done. Returns the commit for the finished contiguous prefix when it advanced, `None` when
     /// an earlier record of the partition is still running (or the entry is unknown / already finished).
     pub fn finish(&self, entry: &Entry) -> Option<Commit> {
-        let Ok(mut inner) = self.inner.lock() else { return None };
+        let Ok(mut inner) = self.inner.lock() else {
+            return None;
+        };
         let key = (entry.topic.clone(), entry.partition);
         let queue = inner.parts.get_mut(&key)?;
-        let slot = queue.iter_mut().find(|(offset, _)| *offset == entry.offset)?;
+        let slot = queue
+            .iter_mut()
+            .find(|(offset, _)| *offset == entry.offset)?;
         slot.1 = true;
         let mut last = None;
         while queue.front().is_some_and(|(_, done)| *done) {
@@ -81,7 +89,11 @@ impl CommitTracker {
         inner.outstanding = inner.parts.values().map(VecDeque::len).sum();
         drop(inner);
         self.changed.notify_waiters();
-        Some(Commit { topic: entry.topic.clone(), partition: entry.partition, offset: last })
+        Some(Commit {
+            topic: entry.topic.clone(),
+            partition: entry.partition,
+            offset: last,
+        })
     }
 
     /// Records fetched but not yet released for commit.
@@ -147,9 +159,15 @@ mod tests {
         let tracker = CommitTracker::new();
         let a = tracker.begin("t", 0, 5);
         let b = tracker.begin("t", 1, 7);
-        assert_eq!(tracker.finish(&b).map(|c| (c.partition, c.offset)), Some((1, 7)));
+        assert_eq!(
+            tracker.finish(&b).map(|c| (c.partition, c.offset)),
+            Some((1, 7))
+        );
         assert_eq!(tracker.outstanding(), 1);
-        assert_eq!(tracker.finish(&a).map(|c| (c.partition, c.offset)), Some((0, 5)));
+        assert_eq!(
+            tracker.finish(&a).map(|c| (c.partition, c.offset)),
+            Some((0, 5))
+        );
     }
 
     #[test]
@@ -158,7 +176,14 @@ mod tests {
         let a = tracker.begin("t", 0, 1);
         assert!(tracker.finish(&a).is_some());
         assert_eq!(tracker.finish(&a), None);
-        assert_eq!(tracker.finish(&Entry { topic: "x".into(), partition: 9, offset: 9 }), None);
+        assert_eq!(
+            tracker.finish(&Entry {
+                topic: "x".into(),
+                partition: 9,
+                offset: 9
+            }),
+            None
+        );
     }
 
     #[tokio::test]

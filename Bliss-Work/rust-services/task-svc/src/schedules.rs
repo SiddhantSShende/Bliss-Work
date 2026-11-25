@@ -4,9 +4,10 @@
 //! * `DELETE /api/v1/tasks/schedules/{schedule_id}` cancel (404 unless it is the caller's ACTIVE one)
 //! * `PATCH  /api/v1/tasks/schedules/{schedule_id}` move `nextRunAt` (409 past the task's deadline)
 //!
-//! Creation of schedules lives in task creation and the occurrence logic in the schedule worker, which
-//! both need time-zone arithmetic (decision packet D-T1) and are not ported yet. Reading a stored
-//! deadline RULE back needs none: the rule columns are returned as stored.
+//! Creation of schedules lives in task creation (`create.rs`) and the occurrence logic in
+//! `schedule_worker.rs`; only deadline-rule resolution needs a time-zone resolver (D-T1, see
+//! `deadline_rules.rs`). Reading a stored deadline RULE back needs none: the columns are returned as
+//! stored. Calendar primitives (leap years, epoch days) come from `calendar.rs` (D-C1).
 //!
 //! `UpdateScheduleRequest.nextRunAt` is a pydantic `datetime`. Fixed-offset ISO-8601 is parsed by
 //! hand here (no library needed): it must carry an offset ("must include a timezone") and lie in
@@ -30,9 +31,8 @@ use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::app::{
-    AppState, TaskCryptor, authenticated, internal_db_error, parse_org, parse_user,
-};
+use crate::app::{AppState, TaskCryptor, authenticated, internal_db_error, parse_org, parse_user};
+use crate::calendar::{days_from_civil, days_in_month};
 use crate::comments::{RawBody, bearer, parse_uuid, python_iso, read_body, timestamp_text};
 use crate::validate::{body_object, validation_error};
 
@@ -204,8 +204,9 @@ pub async fn list_schedules(
         if channel_ids.is_empty() {
             channel_ids.extend(channel_id.map(|value| value.to_string()));
         }
-        let assignees: Value = serde_json::from_str(&row.try_get::<String, _>("assignees").map_err(read)?)
-            .map_err(|error| internal_db_error("decode schedule assignees", error))?;
+        let assignees: Value =
+            serde_json::from_str(&row.try_get::<String, _>("assignees").map_err(read)?)
+                .map_err(|error| internal_db_error("decode schedule assignees", error))?;
         let deadline_kind: Option<String> = row.try_get("deadline_kind").map_err(read)?;
         let deadline_rule = match deadline_kind {
             None => None,
@@ -361,7 +362,10 @@ pub(crate) fn now_micros() -> i128 {
 
 /// Validate `{"nextRunAt": <ISO-8601 with an offset, in the future>}` and return the normalised
 /// `YYYY-MM-DDTHH:MM:SS.ffffff+HH:MM` text PostgreSQL will parse identically.
-pub(crate) fn validate_update_schedule(raw: &RawBody, now_micros: i128) -> Result<String, ApiError> {
+pub(crate) fn validate_update_schedule(
+    raw: &RawBody,
+    now_micros: i128,
+) -> Result<String, ApiError> {
     let map = body_object(raw).map_err(|error| validation_error(vec![error]))?;
     let loc = || vec![Loc::from("body"), Loc::from("nextRunAt")];
     let Some(value) = map.get("nextRunAt") else {
@@ -429,18 +433,18 @@ pub(crate) fn validate_update_schedule(raw: &RawBody, now_micros: i128) -> Resul
     ))
 }
 
-struct ParsedDateTime {
-    year: i64,
-    month: i64,
-    day: i64,
-    hour: i64,
-    minute: i64,
-    second: i64,
-    micros: i64,
+pub(crate) struct ParsedDateTime {
+    pub(crate) year: i64,
+    pub(crate) month: i64,
+    pub(crate) day: i64,
+    pub(crate) hour: i64,
+    pub(crate) minute: i64,
+    pub(crate) second: i64,
+    pub(crate) micros: i64,
     /// `None` when the text carries no offset (a naive datetime).
-    offset_minutes: Option<i32>,
+    pub(crate) offset_minutes: Option<i32>,
     /// Microseconds since the unix epoch of the wall-clock fields read as if they were UTC.
-    local_micros: i128,
+    pub(crate) local_micros: i128,
 }
 
 fn all_digits(bytes: &[u8]) -> bool {
@@ -454,33 +458,9 @@ fn number(bytes: &[u8]) -> Option<i64> {
     std::str::from_utf8(bytes).ok()?.parse().ok()
 }
 
-fn is_leap(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-fn days_in_month(year: i64, month: i64) -> i64 {
-    match month {
-        2 if is_leap(year) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 /// `YYYY-MM-DD[T| |t|_]HH:MM[:SS[.f{1,9}]][Z|z|±HH[:]MM|±HH]`, the forms pydantic accepts for a
 /// datetime string. Returns `None` for anything else (including out-of-range fields).
-fn parse_iso_datetime(text: &str) -> Option<ParsedDateTime> {
+pub(crate) fn parse_iso_datetime(text: &str) -> Option<ParsedDateTime> {
     let bytes = text.trim().as_bytes();
     if bytes.len() < 16 || !text.is_ascii() {
         return None;
@@ -600,8 +580,14 @@ mod tests {
             (format!("{later}+05:30"), "2027-06-01T10:30:00.000000+05:30"),
             (format!("{later}-0800"), "2027-06-01T10:30:00.000000-08:00"),
             (format!("{later}+02"), "2027-06-01T10:30:00.000000+02:00"),
-            ("2027-06-01 10:30:00.1234567Z".to_owned(), "2027-06-01T10:30:00.123456+00:00"),
-            ("2027-06-01t10:30z".to_owned(), "2027-06-01T10:30:00.000000+00:00"),
+            (
+                "2027-06-01 10:30:00.1234567Z".to_owned(),
+                "2027-06-01T10:30:00.123456+00:00",
+            ),
+            (
+                "2027-06-01t10:30z".to_owned(),
+                "2027-06-01T10:30:00.000000+00:00",
+            ),
         ] {
             assert_eq!(
                 validate_update_schedule(&body(json!({"nextRunAt": input})), NOW).unwrap(),
@@ -622,8 +608,11 @@ mod tests {
         assert_eq!(kinds(&error), ["value_error"]);
         // The same wall clock at -01:00 is 09:30Z: in the future.
         assert!(
-            validate_update_schedule(&body(json!({"nextRunAt": "2027-01-15T08:30:00-01:00"})), NOW)
-                .is_ok()
+            validate_update_schedule(
+                &body(json!({"nextRunAt": "2027-01-15T08:30:00-01:00"})),
+                NOW
+            )
+            .is_ok()
         );
         // Exactly now is not "in the future".
         assert!(
@@ -635,10 +624,19 @@ mod tests {
     #[test]
     fn refusals_match_the_legacy_validator_shapes() {
         let cases = [
-            (body(json!({"nextRunAt": "2027-06-01T10:30:00"})), "value_error"),
+            (
+                body(json!({"nextRunAt": "2027-06-01T10:30:00"})),
+                "value_error",
+            ),
             (body(json!({"nextRunAt": "not a date"})), "datetime_parsing"),
-            (body(json!({"nextRunAt": "2027-02-30T10:30:00Z"})), "datetime_parsing"),
-            (body(json!({"nextRunAt": "2027-06-01T25:30:00Z"})), "datetime_parsing"),
+            (
+                body(json!({"nextRunAt": "2027-02-30T10:30:00Z"})),
+                "datetime_parsing",
+            ),
+            (
+                body(json!({"nextRunAt": "2027-06-01T25:30:00Z"})),
+                "datetime_parsing",
+            ),
             (body(json!({"nextRunAt": 12345})), "datetime_type"),
             (body(json!({})), "missing"),
             (RawBody::Empty, "missing"),
@@ -648,8 +646,9 @@ mod tests {
             assert_eq!(error.status(), 422);
             assert_eq!(kinds(&error), [kind]);
         }
-        let naive = validate_update_schedule(&body(json!({"nextRunAt": "2027-06-01T10:30:00"})), NOW)
-            .unwrap_err();
+        let naive =
+            validate_update_schedule(&body(json!({"nextRunAt": "2027-06-01T10:30:00"})), NOW)
+                .unwrap_err();
         assert_eq!(
             naive.body("")["error"]["details"]["fields"][0]["msg"],
             "Value error, nextRunAt must include a timezone"

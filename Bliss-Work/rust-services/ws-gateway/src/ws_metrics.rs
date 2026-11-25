@@ -58,10 +58,18 @@ pub const TURN_OFFERED: &str = "offered";
 pub const TURN_UNAVAILABLE: &str = "unavailable";
 
 /// `outcome` label values of `ws_replay_outcomes_total`.
-pub const REPLAY_OUTCOMES: [&str; 6] =
-    ["ok", "unavailable", "auth", "bad_request", "too_soon", "cancelled"];
+pub const REPLAY_OUTCOMES: [&str; 6] = [
+    "ok",
+    "unavailable",
+    "auth",
+    "bad_request",
+    "too_soon",
+    "cancelled",
+];
 
-const SEND_BUFFER_BUCKETS: [f64; 12] = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 48.0, 64.0, 128.0, 256.0, 512.0];
+const SEND_BUFFER_BUCKETS: [f64; 12] = [
+    0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 48.0, 64.0, 128.0, 256.0, 512.0,
+];
 const REDIS_OP_BUCKETS: [f64; 11] = [
     0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0,
 ];
@@ -73,7 +81,8 @@ const DELIVERY_LATENCY_BUCKETS: [f64; 11] = [
 ];
 const ACK_POST_BUCKETS: [f64; 8] = [0.005, 0.025, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0];
 const HELLO_BUCKETS: [f64; 10] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0];
-const PRESENCE_RECIPIENT_BUCKETS: [f64; 8] = [1.0, 5.0, 25.0, 100.0, 500.0, 2000.0, 10000.0, 50000.0];
+const PRESENCE_RECIPIENT_BUCKETS: [f64; 8] =
+    [1.0, 5.0, 25.0, 100.0, 500.0, 2000.0, 10000.0, 50000.0];
 
 /// Install the global recorder with the request-duration buckets and every `ws_*` histogram's buckets.
 pub fn install_recorder() -> Result<PrometheusHandle, BuildError> {
@@ -82,7 +91,10 @@ pub fn install_recorder() -> Result<PrometheusHandle, BuildError> {
         (SEND_BUFFER_DEPTH, &SEND_BUFFER_BUCKETS[..]),
         (REDIS_OP_DURATION_SECONDS, &REDIS_OP_BUCKETS[..]),
         (FANOUT_EVENT_AGE_SECONDS, &EVENT_AGE_BUCKETS[..]),
-        (FANOUT_DELIVERY_LATENCY_SECONDS, &DELIVERY_LATENCY_BUCKETS[..]),
+        (
+            FANOUT_DELIVERY_LATENCY_SECONDS,
+            &DELIVERY_LATENCY_BUCKETS[..],
+        ),
         (ACK_POST_DURATION_SECONDS, &ACK_POST_BUCKETS[..]),
         (HELLO_DURATION_SECONDS, &HELLO_BUCKETS[..]),
         (PRESENCE_EVENT_RECIPIENTS, &PRESENCE_RECIPIENT_BUCKETS[..]),
@@ -155,7 +167,13 @@ pub fn preinit() {
         metrics::counter!(PRESENCE_SNAPSHOT_READS_TOTAL, "result" => result).absolute(0);
     }
     metrics::counter!(TOKEN_EXPIRY_CLOSES_TOTAL).absolute(0);
-    for result in ["success", "invalid", "identity_mismatch", "session_mismatch", "authorization_changed"] {
+    for result in [
+        "success",
+        "invalid",
+        "identity_mismatch",
+        "session_mismatch",
+        "authorization_changed",
+    ] {
         metrics::counter!(TOKEN_RENEWALS_TOTAL, "result" => result).absolute(0);
     }
 }

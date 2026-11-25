@@ -46,7 +46,7 @@ use crate::commit_tracker::{CommitTracker, Entry};
 use crate::contract::{self, Event, FANOUT_TOPICS};
 use crate::metrics as m;
 use crate::park::{PARKED_VERSION, Record, next_refusals};
-use crate::retrier::{Job, RetryHandler, Retrier};
+use crate::retrier::{Job, Retrier, RetryHandler};
 use crate::route_consumer::Parking;
 use crate::router::{OUTBOX_CHUNK, OutboxWriter, chunk, jittered_delay, without};
 
@@ -65,7 +65,9 @@ const BATCH_LINGER: Duration = Duration::from_millis(250);
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// `WS_BROADCAST_GROUP_ID`, else `ws-gateway-<hostname>`; `None` when neither is available (the caller must
@@ -87,8 +89,8 @@ pub trait LiveHub: Send + Sync + 'static {
 }
 
 impl LiveHub for crate::gateway::Hub {
-    fn fanout(&self, user_id: &str, payload: &[u8]) -> impl Future<Output = bool> + Send {
-        async move { self.deliver_to_user(user_id, payload).await > 0 }
+    async fn fanout(&self, user_id: &str, payload: &[u8]) -> bool {
+        self.deliver_to_user(user_id, payload).await > 0
     }
 }
 
@@ -185,9 +187,16 @@ struct Core<H: LiveHub> {
 
 impl<H: LiveHub> Core<H> {
     fn commit(&self, entry: &Entry) {
-        let Ok(_guard) = self.commit_lock.lock() else { return };
-        let Some(commit) = self.tracker.finish(entry) else { return };
-        if let Err(error) = self.consumer.commit_offset(&commit.topic, commit.partition, commit.offset) {
+        let Ok(_guard) = self.commit_lock.lock() else {
+            return;
+        };
+        let Some(commit) = self.tracker.finish(entry) else {
+            return;
+        };
+        if let Err(error) =
+            self.consumer
+                .commit_offset(&commit.topic, commit.partition, commit.offset)
+        {
             m::stage_error(m::STAGE_FANOUT_COMMIT, false);
             tracing::warn!(
                 topic = %commit.topic,
@@ -226,7 +235,10 @@ impl<H: LiveHub> Core<H> {
         if prep.pending.is_empty() {
             return Ok(());
         }
-        let folded = self.writer.persist_chunks(&prep.pending, prep.score, &prep.outbox).await;
+        let folded = self
+            .writer
+            .persist_chunks(&prep.pending, prep.score, &prep.outbox)
+            .await;
         prep.had_success = folded.landed;
         prep.refusals = if folded.rejected.is_empty() {
             HashMap::new()
@@ -234,7 +246,11 @@ impl<H: LiveHub> Core<H> {
             next_refusals(&prep.refusals, &folded.rejected)
         };
         let healthy = prep.had_success || self.writer.recently_wrote(HEALTHY_WINDOW);
-        prep.pending = if isolate && healthy { isolate_chunks(folded.owed) } else { folded.owed };
+        prep.pending = if isolate && healthy {
+            isolate_chunks(folded.owed)
+        } else {
+            folded.owed
+        };
         folded.first_error.map_or(Ok(()), Err)
     }
 
@@ -246,7 +262,12 @@ impl<H: LiveHub> Core<H> {
                 Err(error) => last = error,
             }
             if attempt < INLINE_PERSIST_ATTEMPTS {
-                tokio::time::sleep(jittered_delay(Duration::from_millis(20), Duration::from_millis(200), attempt)).await;
+                tokio::time::sleep(jittered_delay(
+                    Duration::from_millis(20),
+                    Duration::from_millis(200),
+                    attempt,
+                ))
+                .await;
             }
         }
         Err(last)
@@ -256,7 +277,11 @@ impl<H: LiveHub> Core<H> {
         if self.writer.recently_wrote(HEALTHY_WINDOW) {
             return; // someone's write just landed: this was one bad recipient, not an outage
         }
-        if self.store_down.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        if self
+            .store_down
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
             self.down_since_ms.store(now_ms(), Ordering::SeqCst);
             tracing::warn!(
                 topic = %entry.topic,
@@ -274,7 +299,11 @@ impl<H: LiveHub> Core<H> {
         for user in &prep.offline {
             let _ = self.hub.fanout(user, &prep.payload).await;
         }
-        if self.store_down.compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        if self
+            .store_down
+            .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
             let since_ms = now_ms() - self.down_since_ms.load(Ordering::SeqCst);
             tracing::info!(outage_ms = since_ms, attempts, "replay outbox recovered");
         }
@@ -282,7 +311,9 @@ impl<H: LiveHub> Core<H> {
 
     /// Park the owed recipients the policy gives up on; `true` only when nothing is owed afterwards.
     async fn try_park(&self, job: &mut Job<Prep>) -> bool {
-        let Some(parking) = &self.parking else { return false };
+        let Some(parking) = &self.parking else {
+            return false;
+        };
         let prep = &mut job.data;
         let healthy = prep.had_success || self.writer.recently_wrote(HEALTHY_WINDOW);
         let age = job.enqueued.elapsed();
@@ -326,7 +357,8 @@ impl<H: LiveHub> Core<H> {
                 return false;
             }
         }
-        metrics::counter!(m::PARKED_RECIPIENTS, "reason" => reason).increment(selected.len() as u64);
+        metrics::counter!(m::PARKED_RECIPIENTS, "reason" => reason)
+            .increment(selected.len() as u64);
         tracing::error!(
             kind = %prep.kind,
             event_id = %prep.event_id,
@@ -348,7 +380,9 @@ impl<H: LiveHub> Core<H> {
         shutdown: &mut watch::Receiver<bool>,
         message: &ReceivedMessage,
     ) {
-        let entry = self.tracker.begin(&message.topic, message.partition, message.offset);
+        let entry = self
+            .tracker
+            .begin(&message.topic, message.partition, message.offset);
         metrics::counter!(m::EVENTS_CONSUMED).increment(1);
         if let Some(timestamp) = message.timestamp.filter(|ts| *ts > 0) {
             metrics::histogram!(m::EVENT_AGE, "topic" => message.topic.clone())
@@ -380,7 +414,22 @@ impl<H: LiveHub> RetryHandler<Prep> for Core<H> {
     async fn attempt(&self, job: &mut Job<Prep>) -> bool {
         let isolate = job.attempts >= 2;
         // `data` is borrowed mutably by persist; take it out so `job` can be used by try_park afterwards.
-        let result = self.persist(&mut job.data, isolate).await;
+        // Only the Redis write is bounded by the 5 s attempt budget (Go: the attempt context); parking has its
+        // own 15 s budget and must not be cut off by it.
+        let result = match tokio::time::timeout(
+            PERSIST_ATTEMPT_TIMEOUT,
+            self.persist(&mut job.data, isolate),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                m::stage_error(m::STAGE_FANOUT_PERSIST, true);
+                Err(format!(
+                    "outbox write timed out after {PERSIST_ATTEMPT_TIMEOUT:?}"
+                ))
+            }
+        };
         let error = match result {
             Ok(()) => {
                 self.recovered(&job.data, job.attempts).await;
@@ -431,7 +480,14 @@ impl<H: LiveHub> Fanout<H> {
         security: SecurityConfig,
         parking: Option<Parking>,
     ) -> Self {
-        Self { hub, writer, parking: parking.map(Arc::new), brokers, group_id, security }
+        Self {
+            hub,
+            writer,
+            parking: parking.map(Arc::new),
+            brokers,
+            group_id,
+            security,
+        }
     }
 
     /// Run until `shutdown`; connect and read failures reconnect with a 1 s pause (as Go's reader loop does).
@@ -458,7 +514,10 @@ impl<H: LiveHub> Fanout<H> {
                         continue;
                     }
                 };
-                if let Err(error) = self.run_connected(consumer, &mut stuck, &mut shutdown).await {
+                if let Err(error) = self
+                    .run_connected(consumer, &mut stuck, &mut shutdown)
+                    .await
+                {
                     tracing::error!(error = %error, "kafka read failed");
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(1)) => {}
@@ -493,17 +552,22 @@ impl<H: LiveHub> Fanout<H> {
             RETRY_WORKERS,
             Duration::from_millis(100),
             Duration::from_secs(5),
-            PERSIST_ATTEMPT_TIMEOUT,
+            // persist (5 s) + park (15 s) + margin: the handler bounds each of them itself.
+            PERSIST_ATTEMPT_TIMEOUT + PARK_ATTEMPT_TIMEOUT + Duration::from_secs(5),
         );
         let _ = core.retrier.set(Arc::clone(&retrier));
-        let mut tasks = vec![tokio::spawn(Arc::clone(&retrier).run(shutdown.clone()))];
+        // The helper tasks stop on THIS connection's signal, not only on process shutdown: when the fetch loop
+        // ends because Kafka failed, they must stop too or `run_connected` would wait for them forever and the
+        // consumer would never reconnect.
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let mut tasks = vec![tokio::spawn(Arc::clone(&retrier).run(stop_rx.clone()))];
 
         let (queue, receiver) = mpsc::channel::<InlineJob>(PERSIST_QUEUE_CAP);
         let receiver = Arc::new(tokio::sync::Mutex::new(receiver));
         for _ in 0..PERSIST_WORKERS {
             let core = Arc::clone(&core);
             let receiver = Arc::clone(&receiver);
-            let mut stop = shutdown.clone();
+            let mut stop = stop_rx.clone();
             tasks.push(tokio::spawn(async move {
                 loop {
                     let job = {
@@ -514,7 +578,12 @@ impl<H: LiveHub> Fanout<H> {
                         }
                     };
                     let Some(mut job) = job else { return };
-                    match tokio::time::timeout(INLINE_PERSIST_BUDGET, core.persist_quickly(&mut job.prep)).await {
+                    match tokio::time::timeout(
+                        INLINE_PERSIST_BUDGET,
+                        core.persist_quickly(&mut job.prep),
+                    )
+                    .await
+                    {
                         Ok(Ok(())) => core.commit(&job.entry),
                         failure => {
                             let error = match failure {
@@ -533,7 +602,7 @@ impl<H: LiveHub> Fanout<H> {
         {
             let core = Arc::clone(&core);
             let retrier = Arc::clone(&retrier);
-            let mut stop = shutdown.clone();
+            let mut stop = stop_rx.clone();
             tasks.push(tokio::spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_secs(1));
                 loop {
@@ -552,6 +621,7 @@ impl<H: LiveHub> Fanout<H> {
 
         let result = self.fetch_loop(&core, &queue, stuck, shutdown).await;
         drop(queue);
+        let _ = stop_tx.send(true);
         metrics::gauge!(m::CONSUMER_PAUSED).set(0.0);
         for task in tasks {
             let _ = task.await;
@@ -578,7 +648,10 @@ impl<H: LiveHub> Fanout<H> {
                     "fan-out consumption paused: too many records are uncommittable"
                 );
             }
-            let ok = core.tracker.wait_below(MAX_OUTSTANDING_RECORDS, shutdown).await;
+            let ok = core
+                .tracker
+                .wait_below(MAX_OUTSTANDING_RECORDS, shutdown)
+                .await;
             metrics::gauge!(m::CONSUMER_PAUSED).set(0.0);
             if !ok {
                 return Ok(());
@@ -615,10 +688,23 @@ mod tests {
 
     #[test]
     fn the_group_id_is_the_env_value_else_the_hostname_else_nothing() {
-        assert_eq!(broadcast_group_id(Some(" custom "), Some("host")).as_deref(), Some("custom"));
-        assert_eq!(broadcast_group_id(None, Some("pod-1 ")).as_deref(), Some("ws-gateway-pod-1"));
-        assert_eq!(broadcast_group_id(Some("  "), Some("pod-1")).as_deref(), Some("ws-gateway-pod-1"));
-        assert_eq!(broadcast_group_id(None, None), None, "an empty id must make the caller refuse to start");
+        assert_eq!(
+            broadcast_group_id(Some(" custom "), Some("host")).as_deref(),
+            Some("custom")
+        );
+        assert_eq!(
+            broadcast_group_id(None, Some("pod-1 ")).as_deref(),
+            Some("ws-gateway-pod-1")
+        );
+        assert_eq!(
+            broadcast_group_id(Some("  "), Some("pod-1")).as_deref(),
+            Some("ws-gateway-pod-1")
+        );
+        assert_eq!(
+            broadcast_group_id(None, None),
+            None,
+            "an empty id must make the caller refuse to start"
+        );
         assert_eq!(broadcast_group_id(None, Some("  ")), None);
     }
 
@@ -634,7 +720,11 @@ mod tests {
         assert_eq!(prep.recipients, ["a", "b"]);
         assert_eq!(prep.score, 2000);
         assert_eq!(prep.occurred_ms, Some(2000));
-        assert!(!String::from_utf8(prep.payload.clone()).unwrap().contains("members"));
+        assert!(
+            !String::from_utf8(prep.payload.clone())
+                .unwrap()
+                .contains("members")
+        );
         assert_eq!(prep.pending.concat(), ["a", "b"]);
         assert_eq!(prep.owed(), 2);
     }
@@ -644,7 +734,11 @@ mod tests {
         let raw = br#"{"type":"message.created","recipientId":"r","senderId":"s","eventId":"11111111-1111-4111-8111-111111111111","messageId":"22222222-2222-4222-8222-222222222222","body":"hello"}"#;
         let prep = prepare(raw).unwrap();
         assert!(contract::is_compact_ref(&prep.outbox));
-        assert!(String::from_utf8(prep.payload.clone()).unwrap().contains("hello"));
+        assert!(
+            String::from_utf8(prep.payload.clone())
+                .unwrap()
+                .contains("hello")
+        );
         assert_eq!(prep.recipients, ["r", "s"]);
     }
 

@@ -1,0 +1,23 @@
+# Rust build of integrations-svc. Layered over docker-compose.prod.yml by `make prod-deploy`
+# (see DEPLOY_RUST_SERVICES in the Makefile); NEVER used on its own.
+#
+# Only what differs from the legacy service is overridden: the image, how it is
+# built, and the healthcheck (the Rust runtime image has no python/wget). Env,
+# env_file, networks, volumes, replicas, limits and depends_on are inherited
+# unchanged from the legacy definition, so the Rust and legacy builds are
+# interchangeable under the same service name -- which is what makes the
+# per-service fallback to the Go/Python image possible.
+#
+# The Rust image is tagged <svc>-rust so it can never be mistaken for, or
+# overwrite, the legacy <svc>:<tag> image that rollback relies on.
+services:
+  integrations-svc:
+    build:
+      context: .
+      dockerfile: rust-services/integrations-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/integrations-svc-rust:${IMAGE_TAG:-latest}
+    healthcheck:
+      test: ["CMD", "/app/integrations-svc", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 20

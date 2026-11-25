@@ -164,11 +164,19 @@ mod tests {
     #[test]
     fn a_user_announcement_is_the_id_and_a_positive_version_after_the_last_colon() {
         assert_eq!(parse_announcement("u1:7"), Some(("u1", 7)));
-        assert_eq!(parse_announcement("a:b:12"), Some(("a:b", 12)), "split on the LAST colon");
+        assert_eq!(
+            parse_announcement("a:b:12"),
+            Some(("a:b", 12)),
+            "split on the LAST colon"
+        );
         assert_eq!(parse_announcement("u1:0"), None, "versions start at 1");
         assert_eq!(parse_announcement("u1:-3"), None);
         assert_eq!(parse_announcement("u1:x"), None);
-        assert_eq!(parse_announcement(":5"), None, "an empty user id is not an announcement");
+        assert_eq!(
+            parse_announcement(":5"),
+            None,
+            "an empty user id is not an announcement"
+        );
         assert_eq!(parse_announcement("nocolon"), None);
         assert_eq!(parse_announcement(""), None);
         assert_eq!(parse_announcement("u1:"), None);
@@ -179,7 +187,11 @@ mod tests {
         assert_eq!(parse_org_announcement("o1:1"), Some(("o1", true)));
         assert_eq!(parse_org_announcement("o1:0"), Some(("o1", false)));
         assert_eq!(parse_org_announcement("o1:2"), None);
-        assert_eq!(parse_org_announcement("o1:10"), None, "the flag is exactly one character");
+        assert_eq!(
+            parse_org_announcement("o1:10"),
+            None,
+            "the flag is exactly one character"
+        );
         assert_eq!(parse_org_announcement(":1"), None);
         assert_eq!(parse_org_announcement("o1"), None);
         assert_eq!(parse_org_announcement("o1:"), None);
@@ -187,10 +199,23 @@ mod tests {
 
     #[test]
     fn only_a_suspension_closes_an_org_and_only_a_valid_version_closes_a_user() {
-        assert_eq!(classify(USER_CHANNEL, "u1:4"), Action::CloseUserBelow { user_id: "u1", version: 4 });
+        assert_eq!(
+            classify(USER_CHANNEL, "u1:4"),
+            Action::CloseUserBelow {
+                user_id: "u1",
+                version: 4
+            }
+        );
         assert_eq!(classify(USER_CHANNEL, "garbage"), Action::Ignore);
-        assert_eq!(classify(ORG_CHANNEL, "o1:1"), Action::CloseOrg { org_id: "o1" });
-        assert_eq!(classify(ORG_CHANNEL, "o1:0"), Action::Ignore, "a restore needs no action");
+        assert_eq!(
+            classify(ORG_CHANNEL, "o1:1"),
+            Action::CloseOrg { org_id: "o1" }
+        );
+        assert_eq!(
+            classify(ORG_CHANNEL, "o1:0"),
+            Action::Ignore,
+            "a restore needs no action"
+        );
         assert_eq!(classify("something:else", "u1:4"), Action::Ignore);
     }
 
@@ -203,7 +228,11 @@ mod tests {
             let (outbound, _receiver) = tokio::sync::mpsc::channel(4);
             let connection = Connection {
                 conn_id: conn.to_owned(),
-                principal: Principal { user_id: "u1".to_owned(), org_id: "o1".to_owned(), session_id: None },
+                principal: Principal {
+                    user_id: "u1".to_owned(),
+                    org_id: "o1".to_owned(),
+                    session_id: None,
+                },
                 outbound,
                 close: Default::default(),
                 authz_version: Arc::new(AtomicI64::new(version)),
@@ -214,7 +243,11 @@ mod tests {
         let (new_close, renewed) = make("renewed", 5);
         assert!(hub.add(old, 10, 10).await);
         assert!(hub.add(renewed, 10, 10).await);
-        assert_eq!(hub.close_user_below("u1", 5).await, 1, "the connection already at version 5 is untouched");
+        assert_eq!(
+            hub.close_user_below("u1", 5).await,
+            1,
+            "the connection already at version 5 is untouched"
+        );
         assert_eq!(old_close.requested().await, "authorization changed");
         // Idempotent: repeating the announcement closes the same (already signalled) connection but never the renewed one.
         assert_eq!(hub.close_user_below("u1", 5).await, 1);
@@ -230,7 +263,11 @@ mod tests {
             let (outbound, _receiver) = tokio::sync::mpsc::channel(4);
             let connection = Connection {
                 conn_id: format!("c-{user}"),
-                principal: Principal { user_id: user.to_owned(), org_id: org.to_owned(), session_id: None },
+                principal: Principal {
+                    user_id: user.to_owned(),
+                    org_id: org.to_owned(),
+                    session_id: None,
+                },
                 outbound,
                 close: Default::default(),
                 authz_version: Default::default(),

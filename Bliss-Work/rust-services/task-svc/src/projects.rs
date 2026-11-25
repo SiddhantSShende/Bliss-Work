@@ -35,9 +35,9 @@
 //! STATUS: written without a compiler; never compiled or executed.
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Request, StatusCode};
-use axum::body::Body;
 use bliss_db::{Tenant, Tx};
 use bliss_error::{ApiError, FieldError, Loc};
 use serde::Serialize;
@@ -73,6 +73,11 @@ fn is_py_space(ch: char) -> bool {
     ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
 }
 
+/// Python `str.strip()`: trims `is_py_space` characters (Rust `trim` misses U+001C..U+001F).
+pub(crate) fn py_strip(text: &str) -> &str {
+    text.trim_matches(is_py_space)
+}
+
 /// `re.sub(r"\s+", " ", name.strip())`.
 pub fn normalize_project_name(name: &str) -> String {
     name.split(is_py_space)
@@ -86,7 +91,7 @@ pub fn normalize_project_name(name: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// `_AUTHORIZED_PROJECT` with the caller bound at `$me` (a placeholder such as `$2`).
-fn authorized_project(me: &str) -> String {
+pub(crate) fn authorized_project(me: &str) -> String {
     format!(
         "(p.created_by = {me} \
           OR EXISTS (SELECT 1 FROM tasks t \
@@ -215,7 +220,12 @@ pub async fn list_projects(
     Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ProjectDto>>, ApiError> {
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "GET", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "GET", None)
+            .await,
+    )?;
     let limit = limit_value(&params, DEFAULT_LIMIT, MAX_LIMIT);
     let offset = offset_value(&params);
     let (limit, offset) = match (limit, offset) {
@@ -247,7 +257,10 @@ pub async fn list_projects(
         .fetch_all(tx.conn())
         .await
         .map_err(|error| internal_db_error("list projects", error))?;
-    let projects = rows.iter().map(project_row).collect::<Result<Vec<_>, _>>()?;
+    let projects = rows
+        .iter()
+        .map(project_row)
+        .collect::<Result<Vec<_>, _>>()?;
     let ids: Vec<Uuid> = projects.iter().map(|project| project.id).collect();
     let channel_rows = sqlx::query(
         "SELECT project_id, channel_id FROM project_channels \
@@ -258,7 +271,8 @@ pub async fn list_projects(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| internal_db_error("list project channels", error))?;
-    let mut by_project: std::collections::HashMap<Uuid, Vec<String>> = std::collections::HashMap::new();
+    let mut by_project: std::collections::HashMap<Uuid, Vec<String>> =
+        std::collections::HashMap::new();
     for row in &channel_rows {
         let project: Uuid = row
             .try_get("project_id")
@@ -266,11 +280,20 @@ pub async fn list_projects(
         let channel: Uuid = row
             .try_get("channel_id")
             .map_err(|error| internal_db_error("read project channel", error))?;
-        by_project.entry(project).or_default().push(channel.to_string());
+        by_project
+            .entry(project)
+            .or_default()
+            .push(channel.to_string());
     }
     let mut out = Vec::with_capacity(projects.len());
     for project in projects {
-        let name = decrypt_name(&state.cryptor, &mut tx, org.as_uuid(), project.name_enc.clone()).await?;
+        let name = decrypt_name(
+            &state.cryptor,
+            &mut tx,
+            org.as_uuid(),
+            project.name_enc.clone(),
+        )
+        .await?;
         out.push(ProjectDto {
             id: project.id.to_string(),
             name,
@@ -293,7 +316,12 @@ pub async fn project_by_name(
     Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> Result<Json<ProjectDto>, ApiError> {
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "GET", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "GET", None)
+            .await,
+    )?;
     let loc = || vec![Loc::from("query"), Loc::from("name")];
     let Some(raw) = last_param(&params, "name") else {
         return Err(validation_error(vec![FieldError::new(
@@ -307,24 +335,28 @@ pub async fn project_by_name(
     if length < 1 {
         let mut ctx = Map::new();
         ctx.insert("min_length".to_owned(), json!(1));
-        return Err(validation_error(vec![FieldError::new(
-            "string_too_short",
-            loc(),
-            "String should have at least 1 character",
-            json!(raw),
-        )
-        .with_ctx(ctx)]));
+        return Err(validation_error(vec![
+            FieldError::new(
+                "string_too_short",
+                loc(),
+                "String should have at least 1 character",
+                json!(raw),
+            )
+            .with_ctx(ctx),
+        ]));
     }
     if length > 200 {
         let mut ctx = Map::new();
         ctx.insert("max_length".to_owned(), json!(200));
-        return Err(validation_error(vec![FieldError::new(
-            "string_too_long",
-            loc(),
-            "String should have at most 200 characters",
-            json!(raw),
-        )
-        .with_ctx(ctx)]));
+        return Err(validation_error(vec![
+            FieldError::new(
+                "string_too_long",
+                loc(),
+                "String should have at most 200 characters",
+                json!(raw),
+            )
+            .with_ctx(ctx),
+        ]));
     }
     let normalized = normalize_project_name(raw);
     if normalized.is_empty() {
@@ -351,7 +383,15 @@ pub async fn project_by_name(
         .await
         .map_err(|error| internal_db_error("project by name", error))?
         .ok_or_else(project_not_found)?;
-    let dto = project_dto(&state, &mut tx, org.as_uuid(), project_row(&row)?, me.as_uuid(), &principal.roles).await?;
+    let dto = project_dto(
+        &state,
+        &mut tx,
+        org.as_uuid(),
+        project_row(&row)?,
+        me.as_uuid(),
+        &principal.roles,
+    )
+    .await?;
     tx.commit()
         .await
         .map_err(|error| internal_db_error("commit project lookup", error))?;
@@ -363,7 +403,12 @@ pub async fn project_detail(
     Path(project_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<ProjectDto>, ApiError> {
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "GET", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "GET", None)
+            .await,
+    )?;
     let project = canonical_project_id(&project_id)?;
     let org = parse_org(&principal.org_id)?;
     let me = parse_user(&principal.user_id)?;
@@ -385,7 +430,15 @@ pub async fn project_detail(
         .await
         .map_err(|error| internal_db_error("project detail", error))?
         .ok_or_else(project_not_found)?;
-    let dto = project_dto(&state, &mut tx, org.as_uuid(), project_row(&row)?, me.as_uuid(), &principal.roles).await?;
+    let dto = project_dto(
+        &state,
+        &mut tx,
+        org.as_uuid(),
+        project_row(&row)?,
+        me.as_uuid(),
+        &principal.roles,
+    )
+    .await?;
     tx.commit()
         .await
         .map_err(|error| internal_db_error("commit project detail", error))?;
@@ -401,7 +454,12 @@ pub async fn complete_project(
     Path(project_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<ProjectDto>, ApiError> {
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "POST", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "POST", None)
+            .await,
+    )?;
     let project_uuid = canonical_project_id(&project_id)?;
     let org = parse_org(&principal.org_id)?;
     let me = parse_user(&principal.user_id)?;
@@ -456,9 +514,18 @@ pub async fn complete_project(
         return Err(ApiError::new(409, "project has no tasks"));
     }
     if abandoned > 0 || incomplete > 0 {
-        return Err(ApiError::new(409, "project has tasks that are not completed"));
+        return Err(ApiError::new(
+            409,
+            "project has tasks that are not completed",
+        ));
     }
-    let name = decrypt_name(&state.cryptor, &mut tx, org.as_uuid(), project.name_enc.clone()).await?;
+    let name = decrypt_name(
+        &state.cryptor,
+        &mut tx,
+        org.as_uuid(),
+        project.name_enc.clone(),
+    )
+    .await?;
     let updated: Option<String> = sqlx::query_scalar(
         "UPDATE projects SET status = 'COMPLETED', completed_at = now(), completed_by = $3 \
           WHERE id = $1 AND org_id = $2 AND status = 'ACTIVE' RETURNING CAST(status AS text)",
@@ -492,7 +559,12 @@ pub async fn link_project_channel(
     request: Request<Body>,
 ) -> Result<Json<ProjectDto>, ApiError> {
     let (headers, raw) = read_body(request).await?;
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "POST", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "POST", None)
+            .await,
+    )?;
     let channel_text = validate_link_body(&raw)?;
     // Either id failing to parse is the same 404 in legacy.
     let project_uuid = canonical_project_id(&project_id)?;
@@ -541,7 +613,13 @@ pub async fn link_project_channel(
     .execute(tx.conn())
     .await
     .map_err(|error| internal_db_error("link project channel", error))?;
-    let name = decrypt_name(&state.cryptor, &mut tx, org.as_uuid(), project.name_enc.clone()).await?;
+    let name = decrypt_name(
+        &state.cryptor,
+        &mut tx,
+        org.as_uuid(),
+        project.name_enc.clone(),
+    )
+    .await?;
     let channels = channel_ids(&mut tx, org.as_uuid(), project_uuid).await?;
     tx.commit()
         .await
@@ -568,9 +646,12 @@ fn validate_create_body(raw: &RawBody) -> Result<(String, Vec<String>), ApiError
     let map = body_object(raw).map_err(|error| validation_error(vec![error]))?;
     let mut errors = Vec::new();
     let name = match body_string(map, "name", 1, 200) {
-        Ok(name) if name.trim().is_empty() => {
+        Ok(name) if py_strip(&name).is_empty() => {
             let mut ctx = Map::new();
-            ctx.insert("error".to_owned(), json!("name must not be empty or whitespace-only"));
+            ctx.insert(
+                "error".to_owned(),
+                json!("name must not be empty or whitespace-only"),
+            );
             errors.push(
                 FieldError::new(
                     "value_error",
@@ -582,7 +663,7 @@ fn validate_create_body(raw: &RawBody) -> Result<(String, Vec<String>), ApiError
             );
             None
         }
-        Ok(name) => Some(name.trim().to_owned()),
+        Ok(name) => Some(py_strip(&name).to_owned()),
         Err(error) => {
             errors.push(error);
             None
@@ -633,7 +714,12 @@ pub async fn create_project(
     request: Request<Body>,
 ) -> Result<(StatusCode, Json<ProjectDto>), ApiError> {
     let (headers, raw) = read_body(request).await?;
-    let principal = authenticated(state.auth.verify_bearer(bearer(&headers), "POST", None).await)?;
+    let principal = authenticated(
+        state
+            .auth
+            .verify_bearer(bearer(&headers), "POST", None)
+            .await,
+    )?;
     let (raw_name, requested) = validate_create_body(&raw)?;
     let org = parse_org(&principal.org_id)?;
     let me = parse_user(&principal.user_id)?;
@@ -702,7 +788,13 @@ pub async fn create_project(
         .map_err(|error| internal_db_error("read existing project", error))?
         .ok_or_else(ApiError::internal)?;
         let existing = project_row(&row)?;
-        let existing_name = decrypt_name(&state.cryptor, &mut tx, org.as_uuid(), existing.name_enc.clone()).await?;
+        let existing_name = decrypt_name(
+            &state.cryptor,
+            &mut tx,
+            org.as_uuid(),
+            existing.name_enc.clone(),
+        )
+        .await?;
         let existing_channels = channel_ids(&mut tx, org.as_uuid(), existing.id).await?;
         tx.commit()
             .await
@@ -711,7 +803,11 @@ pub async fn create_project(
             StatusCode::CREATED,
             Json(ProjectDto {
                 id: existing.id.to_string(),
-                name: if existing_name.is_empty() { name } else { existing_name },
+                name: if existing_name.is_empty() {
+                    name
+                } else {
+                    existing_name
+                },
                 channel_id: existing.channel_id.to_string(),
                 channel_ids: existing_channels,
                 status: existing.status.clone(),
@@ -827,7 +923,10 @@ pub(crate) async fn resolve_or_create_project(
             let read = |error: sqlx::Error| internal_db_error("read project row", error);
             let channel: Option<Uuid> = row.try_get("channel_id").map_err(read)?;
             let Some(channel) = channel else {
-                return Err(ApiError::new(503, "project channel is not ready; retry task creation"));
+                return Err(ApiError::new(
+                    503,
+                    "project channel is not ready; retry task creation",
+                ));
             };
             let id: Uuid = row.try_get("id").map_err(read)?;
             let name_enc: Option<Vec<u8>> = row.try_get("name_enc").map_err(read)?;
@@ -838,7 +937,11 @@ pub(crate) async fn resolve_or_create_project(
                 .map_err(|error| internal_db_error("commit project resolve", error))?;
             return Ok(ProjectResolution {
                 project_id: id,
-                name: if existing_name.is_empty() { name } else { existing_name },
+                name: if existing_name.is_empty() {
+                    name
+                } else {
+                    existing_name
+                },
                 channel_id: channel,
             });
         }
@@ -861,19 +964,28 @@ pub(crate) async fn resolve_or_create_project(
     .execute(tx.conn())
     .await
     .map_err(|error| internal_db_error("insert project", error))?;
-    let channel = state.messaging.create_project_channel(org, creator, &name).await?;
-    sqlx::query("UPDATE projects SET channel_id = $1, updated_at = now() WHERE id = $2 AND org_id = $3")
-        .bind(channel)
-        .bind(project)
-        .bind(org)
-        .execute(tx.conn())
-        .await
-        .map_err(|error| internal_db_error("set project channel", error))?;
+    let channel = state
+        .messaging
+        .create_project_channel(org, creator, &name)
+        .await?;
+    sqlx::query(
+        "UPDATE projects SET channel_id = $1, updated_at = now() WHERE id = $2 AND org_id = $3",
+    )
+    .bind(channel)
+    .bind(project)
+    .bind(org)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| internal_db_error("set project channel", error))?;
     ensure_project_channel_link(&mut tx, org, project, channel).await?;
     tx.commit()
         .await
         .map_err(|error| internal_db_error("commit project create", error))?;
-    Ok(ProjectResolution { project_id: project, name, channel_id: channel })
+    Ok(ProjectResolution {
+        project_id: project,
+        name,
+        channel_id: channel,
+    })
 }
 
 /// `link_channels_to_project`: every channel that went into a NEW project's scope is linked into its
@@ -888,7 +1000,11 @@ pub(crate) async fn link_channels_to_project(
     caller: Uuid,
 ) -> Result<(), ApiError> {
     for channel in channels {
-        let Ok(members) = state.messaging.fetch_channel_members(*channel, org, caller).await else {
+        let Ok(members) = state
+            .messaging
+            .fetch_channel_members(*channel, org, caller)
+            .await
+        else {
             continue;
         };
         if members.len() < 2 {
@@ -901,10 +1017,12 @@ pub(crate) async fn link_channels_to_project(
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 #[cfg(test)]
@@ -920,10 +1038,21 @@ mod tests {
 
     #[test]
     fn names_are_stripped_and_whitespace_collapsed_like_python() {
-        assert_eq!(normalize_project_name("  Q4   Launch \t\n Plan "), "Q4 Launch Plan");
-        assert_eq!(normalize_project_name("a\u{a0}b\u{1f}c"), "a b c", "NBSP and U+001F are Python whitespace");
+        assert_eq!(
+            normalize_project_name("  Q4   Launch \t\n Plan "),
+            "Q4 Launch Plan"
+        );
+        assert_eq!(
+            normalize_project_name("a\u{a0}b\u{1f}c"),
+            "a b c",
+            "NBSP and U+001F are Python whitespace"
+        );
         assert_eq!(normalize_project_name(" \t "), "");
-        assert_eq!(normalize_project_name("Ünï  Çode"), "Ünï Çode", "case and accents are kept");
+        assert_eq!(
+            normalize_project_name("Ünï  Çode"),
+            "Ünï Çode",
+            "case and accents are kept"
+        );
     }
 
     #[test]
@@ -937,13 +1066,15 @@ mod tests {
     #[test]
     fn the_read_gate_binds_the_caller_everywhere() {
         let sql = authorized_project("$2");
-        assert_eq!(sql.matches("$2").count(), 6);
+        // Legacy `_AUTHORIZED_PROJECT` names `:me` five times: created_by, t.sender_id, ta.assignee_id, s.sender_id, `= ANY`.
+        assert_eq!(sql.matches("$2").count(), 5);
         assert!(sql.contains("task_schedules") && sql.contains("= ANY(s.assignee_ids)"));
     }
 
     #[test]
     fn create_body_reports_every_failing_field_with_pydantic_shapes() {
-        let error = validate_create_body(&RawBody::Json(json!({"name": "  ", "channelIds": []}))).unwrap_err();
+        let error = validate_create_body(&RawBody::Json(json!({"name": "  ", "channelIds": []})))
+            .unwrap_err();
         assert_eq!(error.status(), 422);
         let found = fields(&error);
         assert_eq!(found[0]["type"], "value_error");
@@ -955,29 +1086,68 @@ mod tests {
         assert_eq!(fields(&missing)[0]["type"], "missing");
 
         let too_many: Vec<String> = (0..21).map(|n| n.to_string()).collect();
-        let long = validate_create_body(&RawBody::Json(json!({"name": "ok", "channelIds": too_many}))).unwrap_err();
+        let long = validate_create_body(&RawBody::Json(
+            json!({"name": "ok", "channelIds": too_many}),
+        ))
+        .unwrap_err();
         assert_eq!(fields(&long)[0]["type"], "too_long");
 
-        let (name, channels) =
-            validate_create_body(&RawBody::Json(json!({"name": "  Roadmap  ", "channelIds": ["a", "b"]}))).unwrap();
-        assert_eq!((name.as_str(), channels.len()), ("Roadmap", 2), "the validator stores the trimmed name");
+        let (name, channels) = validate_create_body(&RawBody::Json(
+            json!({"name": "  Roadmap  ", "channelIds": ["a", "b"]}),
+        ))
+        .unwrap();
+        assert_eq!(
+            (name.as_str(), channels.len()),
+            ("Roadmap", 2),
+            "the validator stores the trimmed name"
+        );
     }
 
     #[test]
     fn link_body_requires_a_bounded_channel_id() {
         assert!(validate_link_body(&RawBody::Json(json!({"channelId": "c"}))).is_ok());
-        for bad in [json!({}), json!({"channelId": ""}), json!({"channelId": "x".repeat(65)}), json!({"channelId": 5})] {
-            assert_eq!(validate_link_body(&RawBody::Json(bad)).unwrap_err().status(), 422);
+        for bad in [
+            json!({}),
+            json!({"channelId": ""}),
+            json!({"channelId": "x".repeat(65)}),
+            json!({"channelId": 5}),
+        ] {
+            assert_eq!(
+                validate_link_body(&RawBody::Json(bad))
+                    .unwrap_err()
+                    .status(),
+                422
+            );
         }
     }
 
     #[test]
     fn project_json_keeps_the_pydantic_field_order() {
         let dto = ProjectDto {
-            id: "i".into(), name: "n".into(), channel_id: "c".into(), channel_ids: vec![],
-            status: "ACTIVE".into(), can_complete: true,
+            id: "i".into(),
+            name: "n".into(),
+            channel_id: "c".into(),
+            channel_ids: vec![],
+            status: "ACTIVE".into(),
+            can_complete: true,
         };
-        let keys: Vec<String> = serde_json::to_value(&dto).unwrap().as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["id", "name", "channelId", "channelIds", "status", "canComplete"]);
+        let keys: Vec<String> = serde_json::to_value(&dto)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "name",
+                "channelId",
+                "channelIds",
+                "status",
+                "canComplete"
+            ]
+        );
     }
 }

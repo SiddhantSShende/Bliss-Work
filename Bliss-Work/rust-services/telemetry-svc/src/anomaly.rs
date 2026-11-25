@@ -121,16 +121,32 @@ pub fn detect(input: &DetectInput<'_>) -> Vec<Indicator> {
     // typing notes. Past eight hours it is rare enough to say so.
     let run = longest_active_run_ms(input.segments, RUN_GAP_MS);
     if run >= 8 * H {
-        out.push(Indicator { code: "continuous_active", level: "review", value: run });
+        out.push(Indicator {
+            code: "continuous_active",
+            level: "review",
+            value: run,
+        });
     } else if run >= 5 * H {
-        out.push(Indicator { code: "continuous_active", level: "info", value: run });
+        out.push(Indicator {
+            code: "continuous_active",
+            level: "info",
+            value: run,
+        });
     }
     // A very long active day overall. Innocent: a long shift, a crunch, or several devices.
     let active = input.totals.active_ms;
     if active >= 16 * H {
-        out.push(Indicator { code: "very_long_active_day", level: "review", value: active });
+        out.push(Indicator {
+            code: "very_long_active_day",
+            level: "review",
+            value: active,
+        });
     } else if active >= 12 * H {
-        out.push(Indicator { code: "very_long_active_day", level: "info", value: active });
+        out.push(Indicator {
+            code: "very_long_active_day",
+            level: "info",
+            value: active,
+        });
     }
     // Activity claimed while the server saw no authenticated connection. Innocent: offline work delivered
     // later, which is what the outbox is for.
@@ -144,23 +160,43 @@ pub fn detect(input: &DetectInput<'_>) -> Vec<Indicator> {
     }
     // A large share of the day arrived more than a day after it happened. Innocent: offline recovery.
     if input.late_bulk_ms >= 2 * H {
-        out.push(Indicator { code: "late_bulk_delivery", level: "info", value: input.late_bulk_ms });
+        out.push(Indicator {
+            code: "late_bulk_delivery",
+            level: "info",
+            value: input.late_bulk_ms,
+        });
     }
     // Many distinct devices claiming activity in one day. Innocent: several browsers and machines.
     if input.active_devices >= 6 {
-        out.push(Indicator { code: "many_devices", level: "info", value: input.active_devices });
+        out.push(Indicator {
+            code: "many_devices",
+            level: "info",
+            value: input.active_devices,
+        });
     }
     // A device id that other people in the organisation also use. Innocent: a shared computer.
     if input.shared_devices >= 1 {
-        out.push(Indicator { code: "shared_device", level: "info", value: input.shared_devices });
+        out.push(Indicator {
+            code: "shared_device",
+            level: "info",
+            value: input.shared_devices,
+        });
     }
     // The server refused a lot of what this person's client sent. Innocent: a version mismatch.
     if input.rejected >= 100 || (input.rejected >= 20 && input.rejected >= input.accepted) {
-        out.push(Indicator { code: "many_rejected_intervals", level: "review", value: input.rejected });
+        out.push(Indicator {
+            code: "many_rejected_intervals",
+            level: "review",
+            value: input.rejected,
+        });
     }
     // The daily storage quota was reached. Innocent: almost never; an honest client emits hundreds a day.
     if input.quota_hits >= 1 {
-        out.push(Indicator { code: "daily_quota_reached", level: "review", value: input.quota_hits });
+        out.push(Indicator {
+            code: "daily_quota_reached",
+            level: "review",
+            value: input.quota_hits,
+        });
     }
     out
 }
@@ -200,8 +236,16 @@ mod tests {
     #[test]
     fn a_run_survives_small_pauses_but_not_long_ones() {
         let segments = [active(0, 60), active(63, 120), active(130, 140)];
-        assert_eq!(longest_active_run_ms(&segments, RUN_GAP_MS), 120 * MIN, "a 3 minute pause is not a break");
-        assert_eq!(longest_active_run_ms(&segments, 2 * MIN), 60 * MIN, "with a tight gap the blocks are separate runs and the longest is the first");
+        assert_eq!(
+            longest_active_run_ms(&segments, RUN_GAP_MS),
+            120 * MIN,
+            "a 3 minute pause is not a break"
+        );
+        assert_eq!(
+            longest_active_run_ms(&segments, 2 * MIN),
+            60 * MIN,
+            "with a tight gap the blocks are separate runs and the longest is the first"
+        );
         assert_eq!(longest_active_run_ms(&[], RUN_GAP_MS), 0);
     }
 
@@ -210,7 +254,10 @@ mod tests {
         // A 10:00-11:00 connection, padded by 3 minutes either side; 09:00-12:00 of activity.
         let active_spans = [(9 * H, 12 * H)];
         let sessions = [(10 * H, 11 * H)];
-        assert_eq!(uncorroborated_ms(&active_spans, &sessions), 3 * H - (H + 6 * MIN));
+        assert_eq!(
+            uncorroborated_ms(&active_spans, &sessions),
+            3 * H - (H + 6 * MIN)
+        );
         assert_eq!(uncorroborated_ms(&active_spans, &[]), 3 * H);
         assert_eq!(uncorroborated_ms(&[], &sessions), 0);
     }
@@ -220,12 +267,20 @@ mod tests {
         let quiet = Totals::default();
         assert!(detect(&input(&[], &quiet)).is_empty());
 
-        let mut long = Totals::default();
-        long.active_ms = 13 * H;
+        let long = Totals {
+            active_ms: 13 * H,
+            ..Totals::default()
+        };
         let segments = [active(0, 6 * 60)];
         let found = detect(&input(&segments, &long));
         let codes: Vec<(&str, &str)> = found.iter().map(|i| (i.code, i.level)).collect();
-        assert_eq!(codes, [("continuous_active", "info"), ("very_long_active_day", "info")]);
+        assert_eq!(
+            codes,
+            [
+                ("continuous_active", "info"),
+                ("very_long_active_day", "info")
+            ]
+        );
 
         let mut busy = input(&segments, &long);
         busy.cursor_active_ms = 4 * H;

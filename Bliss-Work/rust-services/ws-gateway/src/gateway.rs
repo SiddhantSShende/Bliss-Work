@@ -104,7 +104,10 @@ impl Closer {
     /// Ask the socket to close with `reason` (the first reason wins).
     pub fn request(&self, reason: &'static str) {
         {
-            let mut current = self.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut current = self
+                .reason
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if current.is_empty() {
                 *current = reason;
             }
@@ -114,7 +117,10 @@ impl Closer {
 
     pub async fn requested(&self) -> &'static str {
         self.notify.notified().await;
-        let reason = *self.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reason = *self
+            .reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if reason.is_empty() { "closed" } else { reason }
     }
 }
@@ -206,7 +212,11 @@ impl Hub {
         };
         let mut closed = 0;
         for connection in conns.values() {
-            if connection.authz_version.load(std::sync::atomic::Ordering::SeqCst) < version {
+            if connection
+                .authz_version
+                .load(std::sync::atomic::Ordering::SeqCst)
+                < version
+            {
                 connection.close.request("authorization changed");
                 closed += 1;
             }
@@ -242,7 +252,9 @@ impl Hub {
         if let Some(conns) = users.get_mut(user_id) {
             conns.retain(|_, conn| {
                 // Queued messages on the connection's outbound buffer at enqueue time.
-                crate::ws_metrics::send_buffer_depth((conn.outbound.max_capacity() - conn.outbound.capacity()) as f64);
+                crate::ws_metrics::send_buffer_depth(
+                    (conn.outbound.max_capacity() - conn.outbound.capacity()) as f64,
+                );
                 match conn.outbound.try_send(payload.to_vec()) {
                     Ok(()) => {
                         accepted += 1;
@@ -288,7 +300,9 @@ impl Hub {
                 if conn.principal.org_id != org_id {
                     return true;
                 }
-                crate::ws_metrics::send_buffer_depth((conn.outbound.max_capacity() - conn.outbound.capacity()) as f64);
+                crate::ws_metrics::send_buffer_depth(
+                    (conn.outbound.max_capacity() - conn.outbound.capacity()) as f64,
+                );
                 match conn.outbound.try_send(payload.to_vec()) {
                     Ok(()) => {
                         accepted += 1;

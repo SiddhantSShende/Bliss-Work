@@ -183,7 +183,13 @@ async fn assigned_events(h: &Harness, w: &World) -> Vec<Value> {
 async fn whole_task_reassign_reopens_only_completed_rows_and_keeps_reviews() {
     let h = harness().await;
     let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let w = world(&h, &[(a, "COMPLETED"), (b, "COMPLETED"), (c, "LEFT")], false, false).await;
+    let w = world(
+        &h,
+        &[(a, "COMPLETED"), (b, "COMPLETED"), (c, "LEFT")],
+        false,
+        false,
+    )
+    .await;
     let me = principal(w.sender, w.org, "allocator");
 
     let response = reassign_whole_task(
@@ -208,12 +214,23 @@ async fn whole_task_reassign_reopens_only_completed_rows_and_keeps_reviews() {
         assert_eq!(r.status, "SENT");
         assert_eq!(r.status_version, 2, "counter only ever goes up");
         assert_eq!(r.reassign_count, 1);
-        assert!(!r.completed_at_set && !r.acknowledged_at_set, "stamps cleared");
-        assert_eq!(r.review_rating, Some(4), "the allocator's review is left alone");
+        assert!(
+            !r.completed_at_set && !r.acknowledged_at_set,
+            "stamps cleared"
+        );
+        assert_eq!(
+            r.review_rating,
+            Some(4),
+            "the allocator's review is left alone"
+        );
     }
     let left = row(&h, &w, c).await;
     assert_eq!(
-        (left.status.as_str(), left.status_version, left.reassign_count),
+        (
+            left.status.as_str(),
+            left.status_version,
+            left.reassign_count
+        ),
         ("LEFT", 1, 0),
         "an individual outcome that is not the reopened one stands"
     );
@@ -240,9 +257,15 @@ async fn whole_task_reassign_reopens_only_completed_rows_and_keeps_reviews() {
     }
 
     // A second click finds the rows already SENT and is refused rather than reopening them twice.
-    let again = reassign_whole_task(&h.app, &h.cryptor, &dead_messaging(), &me, &w.task.to_string())
-        .await
-        .unwrap_err();
+    let again = reassign_whole_task(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &me,
+        &w.task.to_string(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(again.status(), 409);
     assert_eq!(again.body("")["error"]["message"], "task is not completed");
     assert_eq!(assigned_events(&h, &w).await.len(), 2, "no new events");
@@ -253,11 +276,27 @@ async fn whole_task_reassign_reopens_only_completed_rows_and_keeps_reviews() {
 async fn whole_task_reassign_refusals_match_the_legacy_rules() {
     let h = harness().await;
     let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+    #[allow(clippy::type_complexity, reason = "one-off table of test cases")]
     let cases: [(&[(Uuid, &str)], bool, u16, &str); 4] = [
-        (&[(a, "LEFT"), (b, "IGNORED")], false, 409, "task has nothing to reassign"),
+        (
+            &[(a, "LEFT"), (b, "IGNORED")],
+            false,
+            409,
+            "task has nothing to reassign",
+        ),
         (&[(a, "MISSED")], false, 409, "task has nothing to reassign"),
-        (&[(a, "COMPLETED"), (b, "ACKNOWLEDGED")], false, 409, "task is not completed"),
-        (&[(a, "COMPLETED")], true, 409, "cannot reassign after the task's deadline"),
+        (
+            &[(a, "COMPLETED"), (b, "ACKNOWLEDGED")],
+            false,
+            409,
+            "task is not completed",
+        ),
+        (
+            &[(a, "COMPLETED")],
+            true,
+            409,
+            "cannot reassign after the task's deadline",
+        ),
     ];
     for (rows, past_deadline, status, message) in cases {
         let w = world(&h, rows, past_deadline, false).await;
@@ -270,8 +309,17 @@ async fn whole_task_reassign_refusals_match_the_legacy_rules() {
         )
         .await
         .unwrap_err();
-        assert_eq!((error.status(), error.body("")["error"]["message"].as_str().unwrap()), (status, message));
-        assert!(assigned_events(&h, &w).await.is_empty(), "{message}: nothing written");
+        assert_eq!(
+            (
+                error.status(),
+                error.body("")["error"]["message"].as_str().unwrap()
+            ),
+            (status, message)
+        );
+        assert!(
+            assigned_events(&h, &w).await.is_empty(),
+            "{message}: nothing written"
+        );
     }
 
     // A unanimous LEFT task is handed back in full.
@@ -296,11 +344,20 @@ async fn only_the_allocator_in_the_same_org_can_reassign() {
     let w = world(&h, &[(a, "COMPLETED")], false, false).await;
     let task = w.task.to_string();
 
-    let assignee = reassign_whole_task(&h.app, &h.cryptor, &dead_messaging(), &principal(a, w.org, "a"), &task)
-        .await
-        .unwrap_err();
+    let assignee = reassign_whole_task(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &principal(a, w.org, "a"),
+        &task,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(assignee.status(), 403);
-    assert_eq!(assignee.body("")["error"]["message"], "only the allocator can reassign a task");
+    assert_eq!(
+        assignee.body("")["error"]["message"],
+        "only the allocator can reassign a task"
+    );
 
     // The allocator's user id in ANOTHER org sees no such task (RLS + org filter), never a 403.
     let foreign = reassign_whole_task(
@@ -314,10 +371,22 @@ async fn only_the_allocator_in_the_same_org_can_reassign() {
     .unwrap_err();
     assert_eq!(foreign.status(), 404);
 
-    let invalid = reassign_whole_task(&h.app, &h.cryptor, &dead_messaging(), &principal(w.sender, w.org, "x"), "not-a-uuid")
-        .await
-        .unwrap_err();
-    assert_eq!((invalid.status(), invalid.body("")["error"]["message"].as_str().unwrap()), (404, "task not found"));
+    let invalid = reassign_whole_task(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &principal(w.sender, w.org, "x"),
+        "not-a-uuid",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (
+            invalid.status(),
+            invalid.body("")["error"]["message"].as_str().unwrap()
+        ),
+        (404, "task not found")
+    );
     assert_eq!(row(&h, &w, a).await.status, "COMPLETED", "nothing changed");
 }
 
@@ -331,32 +400,84 @@ async fn member_reassign_reopens_one_row_without_touching_the_rest_or_the_counte
     let me = principal(w.sender, w.org, "allocator");
     let task = w.task.to_string();
 
-    let response = reassign_one_member(&h.app, &h.cryptor, &dead_messaging(), &me, &task, &a.to_string())
-        .await
-        .unwrap();
-    assert_eq!(response, json!({"taskId": task, "assigneeId": a.to_string()}));
+    let response = reassign_one_member(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &me,
+        &task,
+        &a.to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        response,
+        json!({"taskId": task, "assigneeId": a.to_string()})
+    );
     let reopened = row(&h, &w, a).await;
-    assert_eq!((reopened.status.as_str(), reopened.status_version), ("SENT", 2));
-    assert_eq!(reopened.reassign_count, 0, "the member route does not bump reassign_count (legacy SQL)");
+    assert_eq!(
+        (reopened.status.as_str(), reopened.status_version),
+        ("SENT", 2)
+    );
+    assert_eq!(
+        reopened.reassign_count, 0,
+        "the member route does not bump reassign_count (legacy SQL)"
+    );
     let untouched = row(&h, &w, b).await;
-    assert_eq!((untouched.status.as_str(), untouched.status_version), ("ACKNOWLEDGED", 1));
+    assert_eq!(
+        (untouched.status.as_str(), untouched.status_version),
+        ("ACKNOWLEDGED", 1)
+    );
 
     let events = assigned_events(&h, &w).await;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["assigneeId"], a.to_string());
 
     // `a` is SENT now: nothing left to reassign; an unknown member and a non-allocator are refused.
-    let again = reassign_one_member(&h.app, &h.cryptor, &dead_messaging(), &me, &task, &a.to_string())
-        .await
-        .unwrap_err();
-    assert_eq!((again.status(), again.body("")["error"]["message"].as_str().unwrap()), (409, "member has nothing to reassign"));
-    let unknown = reassign_one_member(&h.app, &h.cryptor, &dead_messaging(), &me, &task, &Uuid::now_v7().to_string())
-        .await
-        .unwrap_err();
-    assert_eq!((unknown.status(), unknown.body("")["error"]["message"].as_str().unwrap()), (404, "assignee not found on this task"));
-    let forbidden = reassign_one_member(&h.app, &h.cryptor, &dead_messaging(), &principal(b, w.org, "b"), &task, &a.to_string())
-        .await
-        .unwrap_err();
+    let again = reassign_one_member(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &me,
+        &task,
+        &a.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (
+            again.status(),
+            again.body("")["error"]["message"].as_str().unwrap()
+        ),
+        (409, "member has nothing to reassign")
+    );
+    let unknown = reassign_one_member(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &me,
+        &task,
+        &Uuid::now_v7().to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (
+            unknown.status(),
+            unknown.body("")["error"]["message"].as_str().unwrap()
+        ),
+        (404, "assignee not found on this task")
+    );
+    let forbidden = reassign_one_member(
+        &h.app,
+        &h.cryptor,
+        &dead_messaging(),
+        &principal(b, w.org, "b"),
+        &task,
+        &a.to_string(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(forbidden.status(), 403);
 }
 
@@ -377,6 +498,10 @@ async fn a_failed_project_channel_sync_is_reported_but_the_reopening_is_kept() {
     .unwrap();
     assert_eq!(response["projectChannelSyncFailed"], true);
     assert_eq!(response["reassignedUserIds"], json!([a.to_string()]));
-    assert_eq!(row(&h, &w, a).await.status, "SENT", "the sync runs after commit and cannot undo it");
+    assert_eq!(
+        row(&h, &w, a).await.status,
+        "SENT",
+        "the sync runs after commit and cannot undo it"
+    );
     assert_eq!(assigned_events(&h, &w).await.len(), 1);
 }

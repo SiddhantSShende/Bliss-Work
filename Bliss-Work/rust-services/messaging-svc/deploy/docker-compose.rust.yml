@@ -1,0 +1,7 @@
+# Non-production overlay for an isolated messaging-svc Rust candidate. Never built or run.
+services:
+  messaging-svc:
+    build:
+      context: .
+      dockerfile: rust-services/messaging-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/messaging-svc-rust:${IMAGE_TAG:-dev}

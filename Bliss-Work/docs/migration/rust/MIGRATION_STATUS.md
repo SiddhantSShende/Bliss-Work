@@ -1,5 +1,29 @@
 # Rust migration status
 
+> **2026-11-23 implementation phase (supersedes the per-service rows below where they conflict).** Programme state: **BLOCKED** — open owner decisions (`OWNER_DECISIONS_REGISTER.md`) and no validation of any kind has been run on this phase's source. All 16 inventory entries now have a recorded disposition; see `INVENTORY_16_COMPLETION_MATRIX.md` (per-entry detail), `MIGRATION_COMPLETION_REPORT.md`, `REMAINING_IMPLEMENTATION_GAPS.md`, `UNVALIDATED_SOURCE_CHANGES.md`, `CROSS_SERVICE_CONTRACT_AUDIT.md`, `NEXT_VALIDATION_PLAN.md`. Phase states used: `SOURCE_IMPLEMENTED_UNVALIDATED`, `SOURCE_COMPLETE_PENDING_REVIEW`, `BLOCKED_BY_OWNER_DECISION`, `RETAINED_NON_RUST_APPROVED` — none is PARITY_VALIDATED, CI_VALIDATED or DEPLOYED, and the earlier ladder evidence below predates this phase and does not cover the new source. This phase's work is in the working copy `/home/blisswork/work/rust-migration-wc` (not merged into the production repo tree, not committed).
+>
+> | # | Entry | State |
+> |---|---|---|
+> | 1 | auth-svc | SOURCE_IMPLEMENTED_UNVALIDATED (captcha image blocked on a crate) |
+> | 2 | billing-svc | SOURCE_IMPLEMENTED_UNVALIDATED (D-01 isolation layer not implemented) |
+> | 3 | doc-converter | SOURCE_COMPLETE_PENDING_REVIEW |
+> | 4 | email-worker | SOURCE_IMPLEMENTED_UNVALIDATED (D-02a; SMTP needs `lettre`) |
+> | 5 | graph-gw | RETAINED_NON_RUST_APPROVED (no signed record located) |
+> | 6 | integrations-svc | SOURCE_IMPLEMENTED_UNVALIDATED (D-I1..D-I10 open) |
+> | 7 | messaging-svc | SOURCE_IMPLEMENTED_UNVALIDATED (BW2-03; recurring meetings 501 on D-T1; recordings/S3 refused) |
+> | 8 | notification-svc | SOURCE_IMPLEMENTED_UNVALIDATED (D-02b) |
+> | 9 | region-bridge | BLOCKED_BY_OWNER_DECISION |
+> | 10 | sticky-relay | SOURCE_COMPLETE_PENDING_REVIEW |
+> | 11 | sticky-svc | SOURCE_IMPLEMENTED_UNVALIDATED |
+> | 12 | task-svc | SOURCE_IMPLEMENTED_UNVALIDATED (D-T1 blocks recurrence deadline rules) |
+> | 13 | telemetry-svc | SOURCE_IMPLEMENTED_UNVALIDATED (legacy desktop-sampler/ingest-token code does not exist) |
+> | 14 | ws-gateway | SOURCE_IMPLEMENTED_UNVALIDATED |
+> | 15 | delivery-svc | SOURCE_IMPLEMENTED_UNVALIDATED (independent audit: 27 findings, 20 fixed) |
+> | 16 | outbox-redrive | SOURCE_IMPLEMENTED_UNVALIDATED |
+>
+> Shared crates changed in source this phase: `bliss-kafka` (selectable partitioner, murmur2), `bliss-outbox-worker` (`KafkaPublisher::partitioner`), `bliss-redis` (`TlsOptions`, `open_with_tls`). Workspace: 29 members; `Cargo.lock` 401 packages, hand-edited, never verified by Cargo.
+
+
 Last updated 2026-11-23 (source-only increment appended at the end; the table rows below predate it). This file states what is **actually** done and evidenced. A status advances past a step only when that step's evidence exists; the ladder is never skipped.
 
 Ladder: `NOT_STARTED` → `ANALYSIS_COMPLETE` → `CONTRACT_CAPTURED` → `IMPLEMENTATION_IN_PROGRESS` → `IMPLEMENTED` → `UNIT_TESTED` → `INTEGRATION_TESTED` → `PARITY_VALIDATED` → `CI_VALIDATED` → `SHADOW_VALIDATED` → `CUTOVER_COMPLETE` → `LEGACY_REMOVAL_APPROVED`

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::extract::State;
 use axum::extract::connect_info::ConnectInfo;
+use axum::extract::{MatchedPath, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use axum::middleware::Next;
 use bliss_error::request_id;
@@ -97,6 +97,11 @@ pub async fn rate_limit_middleware(
     request: Request<Body>,
     next: Next,
 ) -> Response<Body> {
+    // slowapi's middleware only limits a request that matches a registered route (`handler is None` =>
+    // `call_next`), so a 404 for an unknown path never spends budget. The router sets `MatchedPath` for matches.
+    if request.extensions().get::<MatchedPath>().is_none() {
+        return next.run(request).await;
+    }
     let window = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -171,14 +176,53 @@ pub async fn cors_middleware(
             .headers()
             .contains_key("access-control-request-method")
     {
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::OK;
+        // Starlette CORSMiddleware preflight: a plain-text 200 "OK" for an allowed origin, a plain-text
+        // 400 "Disallowed CORS origin" otherwise. Credentials, methods and max-age are always sent;
+        // the origin and (echoed) requested headers only for an allowed origin.
+        let allowed = allowed_origin.is_some();
+        let mut response = Response::new(Body::from(if allowed {
+            "OK"
+        } else {
+            "Disallowed CORS origin"
+        }));
+        *response.status_mut() = if allowed {
+            StatusCode::OK
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        let headers = response.headers_mut();
+        insert_header(headers, "content-type", "text/plain; charset=utf-8");
+        insert_header(
+            headers,
+            "access-control-allow-methods",
+            "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY",
+        );
+        insert_header(headers, "access-control-max-age", "600");
+        insert_header(headers, "access-control-allow-credentials", "true");
+        headers.append(
+            "vary",
+            HeaderValue::from_static(
+                "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+            ),
+        );
         if let Some(origin) = allowed_origin {
-            set_cors_headers(response.headers_mut(), &origin, request.headers());
+            insert_header(headers, "access-control-allow-origin", &origin);
+            if let Some(requested) = request
+                .headers()
+                .get("access-control-request-headers")
+                .and_then(|v| v.to_str().ok())
+            {
+                insert_header(headers, "access-control-allow-headers", requested);
+            }
         }
         return response;
     }
     let mut response = next.run(request).await;
+    // Starlette's CORSMiddleware (credentials + explicit origins) stamps `Vary: Origin` on every
+    // response, with or without an Origin header.
+    response
+        .headers_mut()
+        .append("vary", HeaderValue::from_static("Origin"));
     if let Some(origin) = allowed_origin {
         set_cors_headers(response.headers_mut(), &origin, &HeaderMap::new());
     }
@@ -220,6 +264,13 @@ pub async fn body_size_middleware(request: Request<Body>, next: Next) -> Respons
             return raw_error(StatusCode::BAD_REQUEST, "invalid content-length");
         };
         if size > MAX_BODY_BYTES {
+            // Drain (a bounded amount of) the body before answering: replying while the client is
+            // still sending resets the connection, and the client sees a broken pipe, not a 413.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                axum::body::to_bytes(request.into_body(), 16 << 20),
+            )
+            .await;
             return raw_error(StatusCode::PAYLOAD_TOO_LARGE, "request entity too large");
         }
     }
@@ -283,7 +334,8 @@ fn allowed_origin(origin: &str, web_origin: &str, production: bool) -> bool {
     })
 }
 
-fn set_cors_headers(headers: &mut HeaderMap, origin: &str, request_headers: &HeaderMap) {
+fn set_cors_headers(headers: &mut HeaderMap, origin: &str, _request_headers: &HeaderMap) {
+    // Simple (non-preflight) responses: Starlette adds only these.
     insert_header(headers, "access-control-allow-origin", origin);
     insert_header(headers, "access-control-allow-credentials", "true");
     insert_header(
@@ -291,21 +343,6 @@ fn set_cors_headers(headers: &mut HeaderMap, origin: &str, request_headers: &Hea
         "access-control-expose-headers",
         "X-Request-Id, Retry-After",
     );
-    insert_header(headers, "access-control-max-age", "600");
-    if let Some(requested) = request_headers
-        .get("access-control-request-headers")
-        .and_then(|value| value.to_str().ok())
-    {
-        insert_header(headers, "access-control-allow-headers", requested);
-    } else {
-        insert_header(headers, "access-control-allow-headers", "*");
-    }
-    insert_header(
-        headers,
-        "access-control-allow-methods",
-        "GET, HEAD, POST, PUT, DELETE, OPTIONS, PATCH",
-    );
-    headers.append("vary", HeaderValue::from_static("Origin"));
 }
 
 fn error_response(
@@ -338,5 +375,70 @@ fn insert_header(headers: &mut HeaderMap, name: &'static str, value: &str) {
         HeaderValue::from_str(value),
     ) {
         headers.insert(name, value);
+    }
+}
+
+/// axum attaches `Allow` to a 405 AFTER the layers of the router that produced it, so rewriting it has
+/// to happen from a layer on an OUTER router that treats the whole application as its fallback.
+pub fn wrap_allow(inner: axum::Router) -> axum::Router {
+    axum::Router::new()
+        .fallback_service(inner)
+        .layer(axum::middleware::from_fn(allow_header_middleware))
+}
+
+/// Outermost: make `Allow` look like Starlette's (sorted, `", "`-separated, no implicit HEAD) on every
+/// 405, and never present on a CORS preflight answer.
+pub async fn allow_header_middleware(request: Request<Body>, next: Next) -> Response<Body> {
+    let preflight = request.method() == Method::OPTIONS
+        && request
+            .headers()
+            .contains_key("access-control-request-method");
+    let mut response = next.run(request).await;
+    if preflight {
+        response.headers_mut().remove("allow");
+    } else if response.status() == StatusCode::METHOD_NOT_ALLOWED
+        && let Some(raw) = response
+            .headers()
+            .get("allow")
+            .and_then(|v| v.to_str().ok())
+    {
+        let mut methods: Vec<&str> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|m| *m != "HEAD")
+            .collect();
+        methods.sort_unstable();
+        if let Ok(value) = HeaderValue::from_str(&methods.join(", ")) {
+            response.headers_mut().insert("allow", value);
+        }
+    }
+    response
+}
+
+#[cfg(test)]
+mod allow_tests {
+    use super::*;
+    use axum::Router;
+    use axum::routing::get;
+    use tower::ServiceExt as _;
+
+    async fn call(method: Method, preflight: bool) -> Response<Body> {
+        let app = wrap_allow(Router::new().route("/x", get(|| async { "ok" })));
+        let mut builder = Request::builder().method(method).uri("/x");
+        if preflight {
+            builder = builder.header("access-control-request-method", "GET");
+        }
+        app.oneshot(builder.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn allow_matches_starlette_on_405_and_is_absent_on_preflight() {
+        let r = call(Method::POST, false).await;
+        assert_eq!(r.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(r.headers()["allow"], "GET");
+        let r = call(Method::OPTIONS, true).await;
+        assert!(r.headers().get("allow").is_none());
     }
 }

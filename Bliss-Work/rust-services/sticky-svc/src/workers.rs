@@ -38,6 +38,8 @@ pub struct OutboxWorker {
     batch_size: i64,
     max_payload_bytes: usize,
     max_attempts: i32,
+    /// Legacy `OTEL_EXPORTER_OTLP_ENDPOINT` set: stamp a W3C `traceparent` on every record (see `trace.rs`).
+    trace_headers: bool,
 }
 
 impl OutboxWorker {
@@ -56,7 +58,14 @@ impl OutboxWorker {
             batch_size: config.batch_size,
             max_payload_bytes: config.max_payload_bytes,
             max_attempts,
+            trace_headers: false,
         }
+    }
+
+    /// Enable the legacy tracing-on behaviour (a fresh `traceparent` per record). Default: no headers.
+    pub fn with_trace_headers(mut self, enabled: bool) -> Self {
+        self.trace_headers = enabled;
+        self
     }
 
     pub fn spawn(self, shutdown: watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
@@ -218,31 +227,34 @@ impl OutboxWorker {
                 topic.to_owned(),
                 self.security.clone(),
             )
-            .client_id("sticky-svc-outbox");
+            .client_id("sticky-svc-outbox")
+            // Legacy producer is Python/aiokafka (murmur2); keeps per-key ordering across a mixed rollout or rollback.
+            .partitioner(bliss_kafka::partitioner::Partitioner::Murmur2);
             producers.insert(topic.to_owned(), producer);
         }
         let producer = producers
             .get(topic)
             .ok_or_else(|| "Kafka producer construction failed".to_owned())?;
-        let trace_id = Uuid::now_v7().as_simple().to_string();
-        let span_id = Uuid::new_v4();
-        let traceparent = format!(
-            "00-{trace_id}-{:016x}-01",
-            u128::from_le_bytes(span_id.as_bytes()[0..16].try_into().unwrap_or([0; 16]))
-        );
-        producer
-            .publish_with_headers(
-                &[Message {
-                    key: key.to_vec(),
-                    value: payload.to_vec(),
-                }],
-                &[Header {
-                    key: "traceparent".to_owned(),
-                    value: traceparent.into_bytes(),
-                }],
-            )
-            .await
-            .map_err(|error| error.to_string())
+        let message = [Message {
+            key: key.to_vec(),
+            value: payload.to_vec(),
+        }];
+        let result = if self.trace_headers
+            && let Some(traceparent) = crate::trace::new_traceparent()
+        {
+            producer
+                .publish_with_headers(
+                    &message,
+                    &[Header {
+                        key: "traceparent".to_owned(),
+                        value: traceparent.into_bytes(),
+                    }],
+                )
+                .await
+        } else {
+            producer.publish(&message).await
+        };
+        result.map_err(|error| error.to_string())
     }
 }
 
@@ -412,12 +424,14 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
         .and_then(Value::as_str)
         .unwrap_or_default();
     if event_type == ORG_DELETED {
-        let Some(org) = object.get("orgId").and_then(Value::as_str) else {
+        // Legacy: `if org_id: await purge_org(str(org_id))` with no UUID check, so a malformed id is a database
+        // DataError, classified permanent and counted as `rejected_by_db` (not `id_not_a_uuid`).
+        let Some(org) = object.get("orgId").filter(|value| truthy(value)) else {
             return Ok(());
         };
-        let org_id = match Uuid::parse_str(org) {
-            Ok(id) => id,
-            Err(_) => return Err(ProcessError::Permanent("id_not_a_uuid")),
+        let org_id = match org.as_str().map(Uuid::parse_str) {
+            Some(Ok(id)) => id,
+            _ => return Err(ProcessError::Permanent("rejected_by_db")),
         };
         let mut tx = db
             .begin_system(SystemPurpose::CrossOrgWorker)
@@ -432,30 +446,32 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
         return Ok(());
     }
 
-    let string = |key: &str| object.get(key).and_then(Value::as_str);
+    // Legacy: `if not (event_id and org_id and task_id and assignee_id): return` (Python truthiness), then every
+    // present id must satisfy `uuid.UUID(str(value))`; a truthy non-string never does in practice.
+    let field = |key: &str| object.get(key).filter(|value| truthy(value));
     let (Some(event_id), Some(org), Some(task), Some(assignee)) = (
-        string("eventId"),
-        string("orgId"),
-        string("taskId"),
-        string("assigneeId"),
+        field("eventId"),
+        field("orgId"),
+        field("taskId"),
+        field("assigneeId"),
     ) else {
         return Ok(());
     };
-    let event_id = parse_uuid(event_id)?;
-    let org_id = parse_uuid(org)?;
-    let task_id = parse_uuid(task)?;
-    let assignee_id = parse_uuid(assignee)?;
+    let event_id = parse_uuid_value(event_id)?;
+    let org_id = parse_uuid_value(org)?;
+    let task_id = parse_uuid_value(task)?;
+    let assignee_id = parse_uuid_value(assignee)?;
     let sender_id = match object.get("senderId") {
         None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(parse_uuid(value)?),
-        Some(_) => return Err(ProcessError::Permanent("id_not_a_uuid")),
+        Some(value) => Some(parse_uuid_value(value)?),
     };
-    let version = match object.get("statusVersion") {
+    // `version if isinstance(version, int) else 0` (bool is an int). Kept wide: a value that does not fit the
+    // int4 column is only an error if the plan reaches a write (as in the legacy, where the claim rolls back).
+    let version: i64 = match object.get("statusVersion") {
         Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
         Some(Value::Bool(true)) => 1,
         _ => 0,
     };
-    let version = i32::try_from(version).map_err(|_| ProcessError::Permanent("version_invalid"))?;
 
     let mut tx = db
         .begin_system(SystemPurpose::CrossOrgWorker)
@@ -496,6 +512,11 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
         tx.commit().await.map_err(ProcessError::transient)?;
         return Ok(());
     };
+    // int4 column: a larger value is a database DataError in the legacy (permanent, claim rolled back with the
+    // dropped transaction), counted as `rejected_by_db`.
+    let Ok(new_version) = i32::try_from(plan.status_version) else {
+        return Err(ProcessError::Permanent("rejected_by_db"));
+    };
 
     if current.is_none() {
         sqlx::query(
@@ -510,7 +531,7 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
         .bind(sender_id)
         .bind(plan.status)
         .bind(plan.assignee_status)
-        .bind(plan.status_version)
+        .bind(new_version)
         .execute(tx.conn())
         .await
         .map_err(ProcessError::database)?;
@@ -531,7 +552,7 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
         )
         .bind(plan.status)
         .bind(plan.assignee_status)
-        .bind(plan.status_version)
+        .bind(new_version)
         .bind(plan.close_reason)
         .bind(is_assignment)
         .bind(org_id)
@@ -545,8 +566,24 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
     Ok(())
 }
 
-fn parse_uuid(value: &str) -> Result<Uuid, ProcessError> {
-    Uuid::parse_str(value).map_err(|_| ProcessError::Permanent("id_not_a_uuid"))
+/// Python truthiness of a JSON value (`if value:`).
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_none_or(|f| f != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// `uuid.UUID(str(value))`: a string must parse; any other JSON type is skipped as `id_not_a_uuid`.
+fn parse_uuid_value(value: &Value) -> Result<Uuid, ProcessError> {
+    value
+        .as_str()
+        .and_then(|text| Uuid::parse_str(text).ok())
+        .ok_or(ProcessError::Permanent("id_not_a_uuid"))
 }
 
 async fn wait_for(shutdown: &mut watch::Receiver<bool>, duration: Duration) -> bool {

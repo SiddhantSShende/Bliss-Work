@@ -1,12 +1,12 @@
 #![allow(clippy::result_large_err)]
 
-use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::{Body, to_bytes};
 use axum::extract::{Json, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Request};
 use axum::routing::{get, post};
 use axum::{Router, http::StatusCode};
 use bliss_auth::authenticate::{AuthFailure, Authenticator, Principal};
@@ -19,7 +19,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::config::Config;
-use crate::intervals::{IntervalAck, IntervalBatch, ingest_batch};
+use crate::interval_wire::validate_interval_batch;
+use crate::intervals::{IntervalAck, ingest_batch};
+use crate::ratelimit::{self, RateLimiter};
 
 pub type AuthFlow = Authenticator<HttpJwksFetcher, Redis>;
 pub type TelemetryCryptor =
@@ -34,9 +36,6 @@ pub struct WriteLimits {
     pub max_clock_backdate_seconds: i64,
     pub partition_days_ahead: i32,
 }
-
-const INTERVAL_RATE_LIMIT: u64 = 60;
-const RATE_WINDOW_SECONDS: u64 = 60;
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -58,7 +57,12 @@ pub struct ApiState {
     /// Org-DEK cryptor for encrypted columns (beacon detail, session IP / user agent). `None` until
     /// `main` installs it; routes that need it answer 500 without one.
     pub cryptor: Option<Arc<TelemetryCryptor>>,
-    interval_rate_limiter: IntervalRateLimiter,
+    /// slowapi-equivalent budgets (see `ratelimit.rs`): the default is enforced by `http_layer`, the route budgets by
+    /// the handlers through [`ApiState::enforce_route_limit`].
+    pub rate_limiter: RateLimiter,
+    /// `WEB_ORIGIN` and the production flag for the CORS layer.
+    pub web_origin: Arc<str>,
+    pub production: bool,
 }
 
 impl ApiState {
@@ -68,10 +72,10 @@ impl ApiState {
         task_client: reqwest::Client,
         config: &Config,
     ) -> Self {
-        let rate_limit_redis = if config.authz_redis_url.is_empty() {
+        let rate_limit_redis = if config.rate_limit_redis_url.is_empty() {
             None
         } else {
-            match Redis::open(RedisConfig::guard(config.authz_redis_url.clone())) {
+            match Redis::open(RedisConfig::guard(config.rate_limit_redis_url.clone())) {
                 Ok(redis) => Some(Arc::new(redis)),
                 Err(error) => {
                     tracing::warn!(error = %error, "telemetry rate limiter using local fallback");
@@ -108,11 +112,30 @@ impl ApiState {
             session_timeout_seconds: config.session_timeout_seconds,
             in_app_executables: Arc::from(config.in_app_executables.clone()),
             cryptor: None,
-            interval_rate_limiter: IntervalRateLimiter {
-                redis: rate_limit_redis,
-                local: Arc::new(Mutex::new(HashMap::new())),
-            },
+            rate_limiter: RateLimiter::new(rate_limit_redis, config.trusted_proxy_hops),
+            web_origin: Arc::from(config.web_origin.as_str()),
+            production: bliss_config::py::is_production(&config.tb_env),
         }
+    }
+
+    /// A route budget (the slowapi decorator): checked by the handler AFTER authentication and request validation.
+    /// Over the limit this returns a 429 placeholder; `http_layer` renders the canonical body, `Retry-After: 60` and
+    /// the inbound request id. A store failure fails open.
+    pub async fn enforce_route_limit(
+        &self,
+        method: &str,
+        template: &str,
+        user_id: &str,
+        per_minute: u64,
+    ) -> Result<(), ApiError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let scope = format!("{}:{template}", method.to_lowercase());
+        self.rate_limiter
+            .check_route(&scope, user_id, per_minute, now)
+            .await
+            .map_err(|()| ApiError::new(429, "too many requests").with_header("Retry-After", "60"))
     }
 
     pub async fn allowed_tasks(
@@ -137,27 +160,28 @@ impl ApiState {
             .iter()
             .filter_map(|task_id| Uuid::parse_str(task_id).ok())
             .collect();
-        let response = self
-            .task_client
-            .post(format!(
-                "{}/api/v1/internal/tasks/attribution",
-                self.task_internal_base.trim_end_matches('/')
-            ))
-            .header("X-Internal-Token", self.task_internal_token.as_ref())
-            .json(&AttributionRequest {
-                org_id: org_id.to_string(),
-                user_id: user_id.to_string(),
-                task_ids,
-            })
-            .send()
-            .await
-            .map_err(|error| {
-                tracing::warn!(error = %error, "task attribution request failed");
-                ApiError::new(
-                    StatusCode::SERVICE_UNAVAILABLE.as_u16(),
-                    "task validation unavailable, retry",
-                )
-            })?;
+        let response = crate::trace::apply(
+            self.task_client
+                .post(format!(
+                    "{}/api/v1/internal/tasks/attribution",
+                    self.task_internal_base.trim_end_matches('/')
+                ))
+                .header("X-Internal-Token", self.task_internal_token.as_ref())
+                .json(&AttributionRequest {
+                    org_id: org_id.to_string(),
+                    user_id: user_id.to_string(),
+                    task_ids,
+                }),
+        )
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(error = %error, "task attribution request failed");
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                "task validation unavailable, retry",
+            )
+        })?;
         if response.status() != StatusCode::OK {
             tracing::warn!(
                 status = response.status().as_u16(),
@@ -192,47 +216,6 @@ impl ApiState {
     }
 }
 
-#[derive(Clone)]
-struct IntervalRateLimiter {
-    redis: Option<Arc<Redis>>,
-    local: Arc<Mutex<HashMap<(Uuid, u64), u64>>>,
-}
-
-impl IntervalRateLimiter {
-    async fn is_limited(&self, user_id: Uuid, now: chrono::DateTime<chrono::Utc>) -> bool {
-        let window = now.timestamp().max(0) as u64 / RATE_WINDOW_SECONDS;
-        let key = format!("telemetry-svc:ratelimit:user:{user_id}:{window}");
-        let count = if let Some(redis) = &self.redis {
-            match redis
-                .increment_with_expiry(&key, RATE_WINDOW_SECONDS + 1)
-                .await
-            {
-                Ok(count) => count,
-                Err(error) => {
-                    tracing::warn!(error = %error, "telemetry rate limit Redis unavailable; failing open");
-                    return false;
-                }
-            }
-        } else {
-            let Ok(mut buckets) = self.local.lock() else {
-                tracing::warn!("telemetry local rate limiter lock poisoned; failing open");
-                return false;
-            };
-            if buckets.len() > 4096 {
-                buckets.retain(|(_, stored_window), _| *stored_window == window);
-            }
-            if buckets.len() >= 4096 && !buckets.contains_key(&(user_id, window)) {
-                tracing::warn!("telemetry local rate limiter capacity reached; failing open");
-                return false;
-            }
-            let count = buckets.entry((user_id, window)).or_default();
-            *count = count.saturating_add(1);
-            *count
-        };
-        count > INTERVAL_RATE_LIMIT
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AttributionRequest {
@@ -262,7 +245,10 @@ pub fn router(state: ApiState) -> Router {
             "/telemetry/members/{user_id}/summary",
             get(crate::analytics::member_summary_route),
         )
-        .route("/telemetry/org/summary", get(crate::analytics::org_summary_route))
+        .route(
+            "/telemetry/org/summary",
+            get(crate::analytics::org_summary_route),
+        )
         .route("/telemetry/export", get(crate::analytics::export_route))
         .route("/telemetry/members", get(crate::timeline::roster_route))
         .route(
@@ -280,24 +266,28 @@ pub fn router(state: ApiState) -> Router {
         .with_state(state)
 }
 
+/// `POST /telemetry/intervals`. FastAPI order: malformed JSON (422) -> authentication (401) -> body validation (422,
+/// pydantic shapes, `interval_wire.rs`) -> the slowapi `60/minute` budget (429) -> the handler.
 async fn post_intervals(
     State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Result<Json<IntervalBatch>, axum::extract::rejection::JsonRejection>,
+    request: Request<Body>,
 ) -> Result<Json<IntervalAck>, ApiError> {
-    let principal = authenticate(&state, &headers, "POST").await?;
-    let user_id = parse_claim(&principal.user_id)?;
-    if state
-        .interval_rate_limiter
-        .is_limited(user_id, chrono::Utc::now())
+    let (parts, body) = request.into_parts();
+    let bytes = to_bytes(body, 1 << 20)
         .await
-    {
-        return Err(ApiError::new(429, "too many requests").with_header("Retry-After", "60"));
-    }
-    let Json(batch) = body.map_err(|error| {
-        tracing::debug!(error = %error, "invalid telemetry interval request");
-        ApiError::new(422, "request validation failed")
-    })?;
+        .map_err(|_| ApiError::new(413, "request entity too large"))?;
+    let raw = crate::settings::read_json(&bytes)?;
+    let principal = authenticate(&state, &parts.headers, "POST").await?;
+    let batch = validate_interval_batch(&raw)?;
+    let user_id = parse_claim(&principal.user_id)?;
+    state
+        .enforce_route_limit(
+            "POST",
+            "/telemetry/intervals",
+            &principal.user_id,
+            ratelimit::INTERVALS_PER_MINUTE,
+        )
+        .await?;
     let org_id = parse_claim(&principal.org_id)?;
     let ack = ingest_batch(
         &state,
@@ -364,12 +354,21 @@ pub(crate) async fn authenticate(
     headers: &HeaderMap,
     method: &str,
 ) -> Result<Principal, ApiError> {
+    // `require_principal`: reuse what the principal middleware verified, else verify (which yields the 401/503).
+    if let Some(principal) = crate::http_layer::verified_principal() {
+        return Ok(principal);
+    }
     let authorization = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok());
-    let request_id = headers
-        .get("x-request-id")
-        .and_then(|value| value.to_str().ok());
+    let resolved = bliss_error::request_id::current();
+    let request_id = Some(resolved.as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+        });
     state
         .auth
         .verify_bearer(authorization, method, request_id)
@@ -394,75 +393,4 @@ pub fn task_client() -> Result<reqwest::Client, String> {
         .timeout(Duration::from_secs(3))
         .build()
         .map_err(|error| format!("task attribution HTTP client configuration failed: {error}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    use bliss_redis::RedisConfig;
-
-    #[tokio::test]
-    async fn interval_rate_limit_is_per_user_and_resets_each_minute() {
-        let limiter = IntervalRateLimiter {
-            redis: None,
-            local: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let user = Uuid::from_u128(1);
-        let other_user = Uuid::from_u128(2);
-        let now = chrono::DateTime::from_timestamp(120, 0).unwrap();
-        for _ in 0..INTERVAL_RATE_LIMIT {
-            assert!(!limiter.is_limited(user, now).await);
-        }
-        assert!(limiter.is_limited(user, now).await);
-        assert!(!limiter.is_limited(other_user, now).await);
-        assert!(
-            !limiter
-                .is_limited(user, chrono::DateTime::from_timestamp(180, 0).unwrap())
-                .await
-        );
-    }
-
-    #[tokio::test]
-    #[ignore = "requires isolated throwaway Redis; use tests/run-redis-tests.sh"]
-    async fn interval_rate_limit_is_shared_across_redis_backed_instances() {
-        let url = std::env::var("BLISS_TEST_TELEMETRY_REDIS")
-            .expect("BLISS_TEST_TELEMETRY_REDIS must name an isolated Redis");
-        assert!(
-            url.contains("telemetry-redis-test"),
-            "Redis DSN must name an isolated test host"
-        );
-        let redis = Arc::new(Redis::open(RedisConfig::guard(url)).expect("valid Redis URL"));
-        let limiter_a = IntervalRateLimiter {
-            redis: Some(redis.clone()),
-            local: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let limiter_b = IntervalRateLimiter {
-            redis: Some(redis.clone()),
-            local: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let now_seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock after Unix epoch")
-            .as_secs();
-        let user = Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("telemetry-rate-limit-test-{now_seconds}").as_bytes(),
-        );
-        let other_user = Uuid::new_v5(&user, b"other-user");
-        let now = chrono::DateTime::from_timestamp(now_seconds as i64, 0).unwrap();
-        for _ in 0..INTERVAL_RATE_LIMIT {
-            assert!(!limiter_a.is_limited(user, now).await);
-        }
-        assert!(limiter_b.is_limited(user, now).await);
-        assert!(!limiter_b.is_limited(other_user, now).await);
-        redis
-            .del(&format!(
-                "telemetry-svc:ratelimit:user:{user}:{}",
-                now_seconds / RATE_WINDOW_SECONDS
-            ))
-            .await
-            .expect("remove test rate bucket");
-    }
 }

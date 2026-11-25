@@ -129,7 +129,10 @@ pub fn reference_ids(entries: &[Vec<u8>]) -> Vec<String> {
 
 /// Swap every compact reference for its reconstruction, same order; references with no resolution are dropped;
 /// anything else passes through untouched.
-pub fn assemble(entries: Vec<Vec<u8>>, resolved: &HashMap<String, WireMessageCreated>) -> Vec<Vec<u8>> {
+pub fn assemble(
+    entries: Vec<Vec<u8>>,
+    resolved: &HashMap<String, WireMessageCreated>,
+) -> Vec<Vec<u8>> {
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let Some((event_id, message_id)) = decode_compact_ref(&entry) else {
@@ -215,7 +218,10 @@ impl Hydrator {
         Err(HydrateError::Failed(last))
     }
 
-    async fn fetch(&self, ids: &[String]) -> Result<HashMap<String, WireMessageCreated>, FetchError> {
+    async fn fetch(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, WireMessageCreated>, FetchError> {
         let mut request = self
             .client
             .post(format!("{}/internal/messages/hydrate", self.base_url))
@@ -297,7 +303,8 @@ mod tests {
     }
 
     #[test]
-    fn entries_come_back_in_order_with_plain_events_untouched_and_event_ids_taken_from_the_reference() {
+    fn entries_come_back_in_order_with_plain_events_untouched_and_event_ids_taken_from_the_reference()
+     {
         let plain = br#"{"type":"message.read","eventId":"p"}"#.to_vec();
         let entries = vec![compact(EID_1, MID_1), plain.clone(), compact(EID_2, MID_2)];
         let mut resolved = HashMap::new();
@@ -350,7 +357,10 @@ mod tests {
             "body",
             "occurredAt",
         ] {
-            assert!(object.contains_key(required), "{required} must always be present");
+            assert!(
+                object.contains_key(required),
+                "{required} must always be present"
+            );
         }
         for omitted in [
             "threadId",
@@ -361,7 +371,10 @@ mod tests {
             "isForward",
             "forwardPlatform",
         ] {
-            assert!(!object.contains_key(omitted), "{omitted} is omitted when empty");
+            assert!(
+                !object.contains_key(omitted),
+                "{omitted} is omitted when empty"
+            );
         }
         found.is_forward = true;
         found.thread_id = "t".to_owned();
@@ -372,7 +385,8 @@ mod tests {
 
     #[test]
     fn the_servers_response_decodes_with_missing_and_null_fields_as_zero_values() {
-        let body = format!(r#"{{"{MID_1}":{{"orgId":"o","body":null,"seq":3,"extra":"ignored"}}}}"#);
+        let body =
+            format!(r#"{{"{MID_1}":{{"orgId":"o","body":null,"seq":3,"extra":"ignored"}}}}"#);
         let resolved: HashMap<String, WireMessageCreated> = serde_json::from_str(&body).unwrap();
         let found = &resolved[MID_1];
         assert_eq!(found.org_id, "o");

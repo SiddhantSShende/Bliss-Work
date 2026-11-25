@@ -1,0 +1,2827 @@
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/.cargo/audit.toml /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/.cargo/audit.toml
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/.cargo/audit.toml	2026-11-23 05:33:25.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/.cargo/audit.toml	2026-11-25 08:21:16.125463630 +0000
+@@ -6,5 +6,5 @@
+ ignore = [
+     "RUSTSEC-2023-0071", # rsa (Marvin timing attack): only via sqlx-mysql, not compiled
+     "RUSTSEC-2026-0459", # libsqlite3-sys (bundled SQLite CVE): only via sqlx-sqlite, not compiled
+-    "RUSTSEC-2026-0543", # chrono unmaintained (informational): only via rskafka; see deny.toml for the reason
++    "RUSTSEC-2026-0543", # chrono unmaintained (informational): direct dep of telemetry-svc/integrations-svc (D-C1); see deny.toml
+ ]
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/Cargo.toml /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/Cargo.toml
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/Cargo.toml	2026-11-23 05:46:37.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/Cargo.toml	2026-11-25 07:49:19.735420226 +0000
+@@ -22,6 +22,11 @@
+ argon2 = { workspace = true }
+ axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+ base64 = "0.22"
++# CAPTCHA renderer (owner instruction 2026-11-25, resolves Q-CAPTCHA): glyph rasterizer + PNG writer. flate2 and crc32fast
++# are already in the lock (flate2 with the zlib-rs backend only); ab_glyph is new (MIT/Apache-2.0, pure Rust).
++ab_glyph = "0.2"
++crc32fast = "1"
++flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ bliss-auth = { path = "../crates/bliss-auth" }
+ bliss-authz = { path = "../crates/bliss-authz" }
+ bliss-config = { path = "../crates/bliss-config" }
+Binary files /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/assets/fonts/DejaVuSans-Bold.ttf and /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/assets/fonts/DejaVuSans-Bold.ttf differ
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/assets/fonts/LICENSE-DejaVu.txt /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/assets/fonts/LICENSE-DejaVu.txt
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/assets/fonts/LICENSE-DejaVu.txt	1970-01-01 00:00:00.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/assets/fonts/LICENSE-DejaVu.txt	2026-11-25 07:46:47.386015704 +0000
+@@ -0,0 +1,48 @@
++DejaVu Sans Bold (DejaVuSans-Bold.ttf), bundled UNMODIFIED for the CAPTCHA renderer
++(app/routes/captcha_image.py). Source: https://dejavu-fonts.github.io/
++
++Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved.
++Bitstream Vera is a trademark of Bitstream, Inc. DejaVu changes are in public domain.
++
++License: bitstream-vera
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of the fonts accompanying this license ("Fonts") and associated
++documentation files (the "Font Software"), to reproduce and distribute the
++Font Software, including without limitation the rights to use, copy, merge,
++publish, distribute, and/or sell copies of the Font Software, and to permit
++persons to whom the Font Software is furnished to do so, subject to the
++following conditions:
++
++The above copyright and trademark notices and this permission notice shall
++be included in all copies of one or more of the Font Software typefaces.
++
++The Font Software may be modified, altered, or added to, and in particular
++the designs of glyphs or characters in the Fonts may be modified and
++additional glyphs or characters may be added to the Fonts, only if the fonts
++are renamed to names not containing either the words "Bitstream" or the word
++"Vera".
++
++This License becomes null and void to the extent applicable to Fonts or Font
++Software that has been modified and is distributed under the "Bitstream
++Vera" names.
++
++The Font Software may be sold as part of a larger software package but no
++copy of one or more of the Font Software typefaces may be sold by itself.
++
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
++OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
++TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
++FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
++ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
++WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
++THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
++FONT SOFTWARE.
++
++Except as contained in this notice, the names of Gnome, the Gnome
++Foundation, and Bitstream Inc., shall not be used in advertising or
++otherwise to promote the sale, use or other dealings in this Font Software
++without prior written authorization from the Gnome Foundation or Bitstream
++Inc., respectively. For further information, contact: fonts at gnome dot
++org.
++
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha.rs	2026-11-25 07:21:31.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha.rs	2026-11-25 07:50:31.130635156 +0000
+@@ -6,10 +6,11 @@
+ //! one guess and consumes a correct captcha; any Redis failure FAILS CLOSED (rejects). The answer is whitespace-trimmed,
+ //! otherwise case-sensitive. ANY failure is the same 400 `invalid or expired captcha`.
+ //!
+-//! NOT ported here: the PNG renderer (`captcha_image.py`, Pillow + DejaVu font) and `GET /auth/captcha`; no font/raster
+-//! crate is in the lock (REQUESTS.md: NEW-CRATES-NEEDED). [`Store::put`] and [`generate_value`] are ready for that route.
++//! Generation lives here ([`generate_challenge`], the legacy `generate_challenge`: CSPRNG value, SHA-256 stored, optional
++//! `replaces` invalidation) and the PNG in [`crate::captcha_image`]; the route is `routes/captcha.rs`.
+ //!
+-//! STATUS: written without a compiler; never compiled or executed.
++//! STATUS: compiled and unit-tested (in-process store; see `tests`). The Redis-backed store has not been exercised against
++//! a live Redis (the atomic Lua validate script is unchanged from legacy and needs the isolated Redis suite).
+ 
+ use std::collections::HashMap;
+ use std::sync::Mutex;
+@@ -211,6 +212,49 @@
+     }
+ }
+ 
++/// `generate_challenge`: `(captcha_id, png, ttl_seconds)`. Also the "regenerate" path: the id of the challenge being
++/// discarded (`replaces`) is invalidated here, so a refresh cannot leave an older image answerable alongside the new one.
++/// Knowing the id is the only authority needed (it is an unguessable one-time value only the page that holds it has seen).
++/// The plaintext exists only in this function, only long enough to hash it and draw it; it is never logged.
++pub async fn generate_challenge(
++    settings: &Settings,
++    store: &Store,
++    replaces: Option<&str>,
++) -> ApiResult<(String, Vec<u8>, i64)> {
++    if let Some(old) = replaces.filter(|s| !s.is_empty()) {
++        store.invalidate(old).await;
++    }
++    let length = usize::try_from(settings.captcha_length).unwrap_or(0).max(1);
++    let value = generate_value(length).map_err(|_| ApiErr::internal())?;
++    issue(settings, store, value).await
++}
++
++/// Store the hash of `value`, draw it, and return `(captcha_id, png, ttl)`. Split from [`generate_challenge`] only so the
++/// tests can know the answer; the public path always uses a fresh CSPRNG value.
++async fn issue(
++    settings: &Settings,
++    store: &Store,
++    value: String,
++) -> ApiResult<(String, Vec<u8>, i64)> {
++    let digest = tokens::sha256_bytes(&value);
++    // Drawing is CPU work (tens of ms): keep it off the async workers.
++    let png = tokio::task::spawn_blocking(move || {
++        crate::captcha_image::render(&value, &mut crate::captcha_image::Rng::from_os())
++    })
++    .await
++    .ok()
++    .flatten()
++    .ok_or_else(|| {
++        tracing::error!("captcha_render_failed");
++        ApiErr::internal()
++    })?;
++    let captcha_id = crate::dbx::new_uuid().to_string();
++    store
++        .put(&captcha_id, &digest, settings.captcha_ttl_seconds)
++        .await;
++    Ok((captcha_id, png, settings.captcha_ttl_seconds))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -284,4 +328,172 @@
+                 .is_ok()
+         );
+     }
++
++    // ── Challenge lifecycle (in-process store) ─────────────────────────────────────────────────────────────────────
++
++    fn settings_with(extra: &[(&str, &str)]) -> Settings {
++        let mut pairs = vec![("TB_ENV", "development")];
++        pairs.extend_from_slice(extra);
++        Settings::from_env(&Env::from_pairs(pairs)).expect("settings")
++    }
++
++    async fn verify(s: &Settings, store: &Store, id: &str, value: &str) -> bool {
++        verify_and_consume(s, store, Some(id), Some(value), None)
++            .await
++            .is_ok()
++    }
++
++    #[tokio::test]
++    async fn a_challenge_is_answerable_once_and_only_once() {
++        let s = settings_with(&[]);
++        let store = Store::new(&s);
++        let (id, png, ttl) = issue(&s, &store, "Ab34dE".to_owned())
++            .await
++            .expect("issued");
++        assert_eq!(ttl, 300);
++        assert_eq!(&png[..4], &[0x89, b'P', b'N', b'G']);
++        assert!(verify(&s, &store, &id, "Ab34dE").await, "right answer");
++        assert!(
++            !verify(&s, &store, &id, "Ab34dE").await,
++            "replay of a consumed challenge is refused"
++        );
++    }
++
++    #[tokio::test]
++    async fn the_answer_is_case_sensitive_but_surrounding_whitespace_is_ignored() {
++        let s = settings_with(&[]);
++        let store = Store::new(&s);
++        let (id, _, _) = issue(&s, &store, "Ab34dE".to_owned())
++            .await
++            .expect("issued");
++        assert!(!verify(&s, &store, &id, "ab34de").await, "wrong case");
++        let (id, _, _) = issue(&s, &store, "Ab34dE".to_owned())
++            .await
++            .expect("issued");
++        assert!(
++            verify(&s, &store, &id, "  Ab34dE \n").await,
++            "autocomplete whitespace is trimmed"
++        );
++    }
++
++    #[tokio::test]
++    async fn attempts_are_capped_and_a_correct_answer_after_exhaustion_is_refused() {
++        let s = settings_with(&[("CAPTCHA_MAX_ATTEMPTS", "3")]);
++        let store = Store::new(&s);
++        let (id, _, _) = issue(&s, &store, "Ab34dE".to_owned())
++            .await
++            .expect("issued");
++        for _ in 0..3 {
++            assert!(!verify(&s, &store, &id, "wrong1").await);
++        }
++        assert!(
++            !verify(&s, &store, &id, "Ab34dE").await,
++            "the challenge was burned by the failed guesses"
++        );
++    }
++
++    #[tokio::test]
++    async fn an_expired_challenge_is_refused() {
++        let s = settings_with(&[("CAPTCHA_TTL_SECONDS", "0")]);
++        let store = Store::new(&s);
++        let (id, _, ttl) = issue(&s, &store, "Ab34dE".to_owned())
++            .await
++            .expect("issued");
++        assert_eq!(ttl, 0);
++        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
++        assert!(!verify(&s, &store, &id, "Ab34dE").await);
++    }
++
++    #[tokio::test]
++    async fn unknown_missing_and_empty_inputs_all_fail_with_the_same_400() {
++        let s = settings_with(&[]);
++        let store = Store::new(&s);
++        for (id, value) in [
++            (None, None),
++            (Some("nope"), Some("x")),
++            (Some("nope"), None),
++            (None, Some("x")),
++            (Some(""), Some("")),
++        ] {
++            let err = verify_and_consume(&s, &store, id, value, None)
++                .await
++                .expect_err("refused");
++            assert_eq!(
++                (err.status, err.message.as_str()),
++                (400, "invalid or expired captcha"),
++                "{id:?} {value:?}"
++            );
++        }
++    }
++
++    #[tokio::test]
++    async fn refreshing_invalidates_the_replaced_challenge() {
++        let s = settings_with(&[]);
++        let store = Store::new(&s);
++        let (old, _, _) = issue(&s, &store, "Ab34dE".to_owned())
++            .await
++            .expect("issued");
++        let (new, png, _) = generate_challenge(&s, &store, Some(&old))
++            .await
++            .expect("regenerated");
++        assert_ne!(old, new);
++        assert_eq!(&png[1..4], b"PNG");
++        assert!(
++            !verify(&s, &store, &old, "Ab34dE").await,
++            "the replaced challenge can no longer be answered"
++        );
++    }
++
++    #[tokio::test]
++    async fn generated_challenges_have_distinct_ids_and_the_configured_length() {
++        let s = settings_with(&[("CAPTCHA_LENGTH", "8")]);
++        let store = Store::new(&s);
++        let (a, _, _) = generate_challenge(&s, &store, None).await.expect("a");
++        let (b, _, _) = generate_challenge(&s, &store, None).await.expect("b");
++        assert_ne!(a, b);
++        assert!(uuid::Uuid::parse_str(&a).is_ok(), "ids are UUIDs");
++        assert_eq!(generate_value(8).expect("value").chars().count(), 8);
++    }
++
++    #[tokio::test]
++    async fn the_gate_is_a_noop_when_disabled_or_for_an_exempt_platform_only() {
++        let off = settings_with(&[("CAPTCHA_ENABLED", "false")]);
++        let store = Store::new(&off);
++        assert!(
++            verify_and_consume(&off, &store, None, None, None)
++                .await
++                .is_ok()
++        );
++        let on = settings_with(&[]);
++        let store = Store::new(&on);
++        assert!(
++            verify_and_consume(&on, &store, None, None, Some(" iOS "))
++                .await
++                .is_ok(),
++            "exempt, trimmed and case-folded"
++        );
++        assert!(
++            verify_and_consume(&on, &store, None, None, Some("android"))
++                .await
++                .is_err()
++        );
++        assert!(
++            verify_and_consume(&on, &store, None, None, None)
++                .await
++                .is_err()
++        );
++    }
++
++    #[test]
++    fn generated_values_never_contain_an_excluded_lookalike() {
++        let excluded = "0Oo1IilL2Zz5SsWwXxCcVvKkJj";
++        for _ in 0..500 {
++            let v = generate_value(6).expect("value");
++            assert!(
++                v.chars()
++                    .all(|c| alphabet().contains(&c) && !excluded.contains(c)),
++                "{v}"
++            );
++        }
++    }
+ }
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha_image.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha_image.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha_image.rs	1970-01-01 00:00:00.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/captcha_image.rs	2026-11-25 08:03:11.033660543 +0000
+@@ -0,0 +1,898 @@
++//! CAPTCHA rendering pipeline: a plaintext value in, distorted PNG bytes out (port of `routes/captcha_image.py`).
++//!
++//! WHAT MAKES IT HARD FOR A MACHINE (unchanged from legacy): the image is a randomized pipeline, not one fixed look. One
++//! of eight background/interference STYLES is chosen per call and, inside it, line counts and angles, curve amplitude, dot
++//! density, grid spacing, the background split, per-character rotation / baseline offset / spacing / colour / width /
++//! slant / ripple and the global ripple are all re-randomized independently.
++//!
++//! WHAT STAYS EASY FOR A PERSON (unchanged from legacy): one legible font (DejaVu Sans Bold, bundled UNMODIFIED in
++//! `assets/fonts`, licence beside it) at one size per image, one shared baseline, NO per-character height change (the answer
++//! is case-sensitive: "c or C" is read from size next to neighbours; descenders hang below the baseline), glyphs laid out by
++//! real ink width with a guaranteed gap, rotation within +-8 degrees, a 1-2 px global ripple, interference drawn BEHIND the
++//! glyphs, and two connector curves behind the word so "cut at the empty columns" finds one blob, not six pieces.
++//!
++//! COSMETIC vs SECURITY-RELEVANT: every random draw in this module is cosmetic (which style, where a line goes, how a glyph
++//! is rotated). The ANSWER is chosen by [`crate::captcha::generate_value`] from the OS CSPRNG before `render` is called;
++//! this module never sees a seed that decides a character. A predictable [`Rng`] here would make the picture predictable,
++//! never the answer. The plaintext is never logged or returned.
++//!
++//! DIFFERENCES FROM THE PILLOW ORIGINAL (pixels cannot be identical: every draw is random): bilinear instead of bicubic
++//! resampling, a square "pen" for 1-3 px lines instead of Pillow's, and FreeType-via-`ab_glyph` coverage anti-aliasing. The
++//! contract that matters to clients is unchanged: a 300x90 RGB PNG, rendered at that aspect ratio.
++//!
++//! STATUS: compiled and unit-tested (PNG validity, determinism per seed, variation across seeds, legibility sanity). Not
++//! yet compared against a human reader or an OCR baseline; that review is part of the release checklist.
++
++use std::f32::consts::TAU;
++use std::io::Write as _;
++
++use ab_glyph::{Font, FontRef, PxScale, point};
++
++pub const WIDTH: usize = 300;
++pub const HEIGHT: usize = 90;
++const MARGIN: i32 = 14;
++const FONT_SIZE: i32 = 44;
++const MIN_FONT_SIZE: i32 = 34;
++const GAP_RANGE: (i32, i32) = (9, 14);
++const MAX_ROTATION: f32 = 8.0;
++const BASELINE_Y: i32 = 62;
++const BASELINE_JITTER: i32 = 2;
++const GLYPH_PAD: i32 = 14;
++const WIDTH_SCALE: (f32, f32) = (0.9, 1.1);
++const SHEAR: (f32, f32) = (-0.18, 0.18);
++const GLYPH_RIPPLE: (f32, f32) = (1.0, 2.5);
++
++static FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf");
++
++type Rgb = [u8; 3];
++
++// ── Cosmetic randomness ───────────────────────────────────────────────────────────────────────────────────────────────
++
++/// SplitMix64. Cosmetic only (see the module docs); seedable so tests are deterministic.
++pub struct Rng(u64);
++
++impl Rng {
++    pub fn seeded(seed: u64) -> Self {
++        Self(seed)
++    }
++
++    /// Seeded from the OS, with a clock fallback (the picture, not the answer, depends on this).
++    pub fn from_os() -> Self {
++        let seed = crate::tokens::random_bytes::<8>()
++            .map(u64::from_le_bytes)
++            .unwrap_or_else(|_| {
++                std::time::SystemTime::now()
++                    .duration_since(std::time::UNIX_EPOCH)
++                    .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
++            });
++        Self(seed)
++    }
++
++    fn next_u64(&mut self) -> u64 {
++        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
++        let mut z = self.0;
++        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++        z ^ (z >> 31)
++    }
++
++    /// `[0, 1)`.
++    fn unit(&mut self) -> f32 {
++        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
++    }
++
++    /// `random.uniform(lo, hi)`.
++    fn uniform(&mut self, lo: f32, hi: f32) -> f32 {
++        lo + (hi - lo) * self.unit()
++    }
++
++    /// `random.randint(lo, hi)`, inclusive.
++    fn int(&mut self, lo: i32, hi: i32) -> i32 {
++        if hi <= lo {
++            return lo;
++        }
++        lo + (self.next_u64() % (hi - lo + 1) as u64) as i32
++    }
++
++    fn chance(&mut self, p: f32) -> bool {
++        self.unit() < p
++    }
++
++    fn rgb(&mut self, lo: i32, hi: i32) -> Rgb {
++        [
++            self.int(lo, hi) as u8,
++            self.int(lo, hi) as u8,
++            self.int(lo, hi) as u8,
++        ]
++    }
++}
++
++// ── Opaque RGB canvas ─────────────────────────────────────────────────────────────────────────────────────────────────
++
++struct Canvas {
++    px: Vec<Rgb>,
++}
++
++impl Canvas {
++    fn filled(color: Rgb) -> Self {
++        Self {
++            px: vec![color; WIDTH * HEIGHT],
++        }
++    }
++
++    fn set(&mut self, x: i32, y: i32, c: Rgb) {
++        if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
++            self.px[y as usize * WIDTH + x as usize] = c;
++        }
++    }
++
++    fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Rgb) {
++        for y in y0.max(0)..=y1.min(HEIGHT as i32 - 1) {
++            for x in x0.max(0)..=x1.min(WIDTH as i32 - 1) {
++                self.set(x, y, c);
++            }
++        }
++    }
++
++    /// A square pen `width` px across, centred on `(x, y)`.
++    fn stamp(&mut self, x: f32, y: f32, width: i32, c: Rgb) {
++        let (cx, cy) = (x.round() as i32, y.round() as i32);
++        let lo = -((width - 1) / 2);
++        let hi = width / 2;
++        for dy in lo..=hi {
++            for dx in lo..=hi {
++                self.set(cx + dx, cy + dy, c);
++            }
++        }
++    }
++
++    fn line(&mut self, a: (f32, f32), b: (f32, f32), width: i32, c: Rgb) {
++        let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0) as i32;
++        for i in 0..=steps {
++            let t = i as f32 / steps as f32;
++            self.stamp(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, width, c);
++        }
++    }
++
++    fn polyline(&mut self, points: &[(f32, f32)], width: i32, c: Rgb) {
++        for pair in points.windows(2) {
++            self.line(pair[0], pair[1], width, c);
++        }
++    }
++}
++
++// ── Styles and background-layer interference ──────────────────────────────────────────────────────────────────────────
++
++const STYLES: [&str; 8] = [
++    "NOISE",
++    "LINES",
++    "CURVES",
++    "GRID",
++    "DOTS",
++    "WAVE",
++    "DISTORTION",
++    "MIXED",
++];
++
++fn light_color(rng: &mut Rng) -> Rgb {
++    rng.rgb(215, 248)
++}
++
++fn background(style: &str, rng: &mut Rng) -> Canvas {
++    let mut canvas = Canvas::filled(light_color(rng));
++    // A split (two-tone) background on about a third of renders, always for MIXED.
++    if style == "MIXED" || rng.chance(0.35) {
++        let color2 = light_color(rng);
++        if rng.chance(0.5) {
++            let split = rng.int(WIDTH as i32 / 3, WIDTH as i32 * 2 / 3);
++            canvas.rect(split, 0, WIDTH as i32, HEIGHT as i32, color2);
++        } else {
++            let split = rng.int(HEIGHT as i32 / 3, HEIGHT as i32 * 2 / 3);
++            canvas.rect(0, split, WIDTH as i32, HEIGHT as i32, color2);
++        }
++    }
++    canvas
++}
++
++fn noise_dots(c: &mut Canvas, rng: &mut Rng, density: (i32, i32)) {
++    for _ in 0..rng.int(density.0, density.1) {
++        let (x, y) = (rng.int(0, WIDTH as i32 - 1), rng.int(0, HEIGHT as i32 - 1));
++        let color = rng.rgb(165, 210);
++        c.set(x, y, color);
++    }
++}
++
++fn straight_lines(c: &mut Canvas, rng: &mut Rng, count: (i32, i32)) {
++    for _ in 0..rng.int(count.0, count.1) {
++        let a = (
++            rng.int(0, WIDTH as i32) as f32,
++            rng.int(0, HEIGHT as i32) as f32,
++        );
++        let b = (
++            rng.int(0, WIDTH as i32) as f32,
++            rng.int(0, HEIGHT as i32) as f32,
++        );
++        let (color, width) = (rng.rgb(135, 195), rng.int(1, 2));
++        c.line(a, b, width, color);
++    }
++}
++
++fn curved_lines(c: &mut Canvas, rng: &mut Rng, count: (i32, i32)) {
++    for _ in 0..rng.int(count.0, count.1) {
++        let (x1, y1) = (
++            rng.int(0, WIDTH as i32 / 4) as f32,
++            rng.int(0, HEIGHT as i32) as f32,
++        );
++        let (x2, y2) = (
++            rng.int(WIDTH as i32 * 3 / 4, WIDTH as i32) as f32,
++            rng.int(0, HEIGHT as i32) as f32,
++        );
++        let (amp, freq, phase) = (
++            rng.uniform(5.0, 18.0),
++            rng.uniform(1.0, 3.0),
++            rng.uniform(0.0, TAU),
++        );
++        let steps = 24;
++        let points: Vec<(f32, f32)> = (0..=steps)
++            .map(|i| {
++                let t = i as f32 / steps as f32;
++                (
++                    x1 + (x2 - x1) * t,
++                    y1 + (y2 - y1) * t + amp * (freq * t * TAU + phase).sin(),
++                )
++            })
++            .collect();
++        let (color, width) = (rng.rgb(135, 195), rng.int(1, 2));
++        c.polyline(&points, width, color);
++    }
++}
++
++fn grid(c: &mut Canvas, rng: &mut Rng) {
++    let spacing = rng.int(18, 30);
++    let color = rng.rgb(190, 225);
++    let mut x = rng.int(0, spacing);
++    while x < WIDTH as i32 {
++        c.line((x as f32, 0.0), (x as f32, HEIGHT as f32), 1, color);
++        x += spacing;
++    }
++    let mut y = rng.int(0, spacing);
++    while y < HEIGHT as i32 {
++        c.line((0.0, y as f32), (WIDTH as f32, y as f32), 1, color);
++        y += spacing;
++    }
++}
++
++fn dotted_pattern(c: &mut Canvas, rng: &mut Rng) {
++    let spacing = rng.int(8, 14);
++    let color = rng.rgb(170, 210);
++    let mut x = 0;
++    while x < WIDTH as i32 {
++        let mut y = 0;
++        while y < HEIGHT as i32 {
++            if rng.chance(0.5) {
++                c.stamp(x as f32, y as f32, 3, color);
++            }
++            y += spacing;
++        }
++        x += spacing;
++    }
++}
++
++fn wave_lines(c: &mut Canvas, rng: &mut Rng, count: (i32, i32)) {
++    for _ in 0..rng.int(count.0, count.1) {
++        let (amp, freq, phase) = (
++            rng.uniform(6.0, 16.0),
++            rng.uniform(1.5, 4.0),
++            rng.uniform(0.0, TAU),
++        );
++        let y0 = rng.int(10, HEIGHT as i32 - 10) as f32;
++        let points: Vec<(f32, f32)> = (0..WIDTH as i32)
++            .step_by(4)
++            .map(|x| {
++                (
++                    x as f32,
++                    y0 + amp * (freq * (x as f32 / WIDTH as f32) * TAU + phase).sin(),
++                )
++            })
++            .collect();
++        let color = rng.rgb(135, 195);
++        c.polyline(&points, 1, color);
++    }
++}
++
++fn arcs(c: &mut Canvas, rng: &mut Rng, count: (i32, i32)) {
++    for _ in 0..rng.int(count.0, count.1) {
++        let (x0, y0) = (
++            rng.int(-40, WIDTH as i32 - 40) as f32,
++            rng.int(-40, HEIGHT as i32 - 20) as f32,
++        );
++        let (w, h) = (rng.int(60, 140) as f32, rng.int(40, 100) as f32);
++        let start = rng.int(0, 360) as f32;
++        let sweep = rng.int(60, 180) as f32;
++        let (color, width) = (rng.rgb(135, 195), rng.int(1, 2));
++        let steps = 40;
++        let points: Vec<(f32, f32)> = (0..=steps)
++            .map(|i| {
++                let angle = (start + sweep * i as f32 / steps as f32).to_radians();
++                (
++                    x0 + w / 2.0 + w / 2.0 * angle.cos(),
++                    y0 + h / 2.0 + h / 2.0 * angle.sin(),
++                )
++            })
++            .collect();
++        c.polyline(&points, width, color);
++    }
++}
++
++/// One of the seven techniques by index, with its default ranges (what MIXED samples from).
++fn technique(c: &mut Canvas, rng: &mut Rng, index: usize) {
++    match index {
++        0 => noise_dots(c, rng, (60, 140)),
++        1 => straight_lines(c, rng, (3, 7)),
++        2 => curved_lines(c, rng, (2, 5)),
++        3 => grid(c, rng),
++        4 => dotted_pattern(c, rng),
++        5 => wave_lines(c, rng, (2, 4)),
++        _ => arcs(c, rng, (1, 3)),
++    }
++}
++
++fn background_interference(c: &mut Canvas, rng: &mut Rng, style: &str) {
++    match style {
++        "MIXED" => {
++            // `random.sample(techniques, k=2)`: two distinct techniques.
++            let first = rng.int(0, 6) as usize;
++            let mut second = rng.int(0, 5) as usize;
++            if second >= first {
++                second += 1;
++            }
++            technique(c, rng, first);
++            technique(c, rng, second);
++        }
++        "NOISE" => noise_dots(c, rng, (80, 140)),
++        "LINES" => straight_lines(c, rng, (3, 5)),
++        "CURVES" => {
++            curved_lines(c, rng, (2, 3));
++            arcs(c, rng, (1, 1));
++        }
++        "GRID" => grid(c, rng),
++        "DOTS" => dotted_pattern(c, rng),
++        "WAVE" => wave_lines(c, rng, (2, 3)),
++        _ => {
++            // DISTORTION
++            noise_dots(c, rng, (30, 70));
++            straight_lines(c, rng, (2, 3));
++        }
++    }
++    // A light dusting of dots regardless of style.
++    noise_dots(c, rng, (15, 35));
++}
++
++// ── Characters ────────────────────────────────────────────────────────────────────────────────────────────────────────
++
++/// Independently randomized per character: mostly dark grey, occasionally one tinted channel; never light.
++fn readable_dark_color(rng: &mut Rng) -> Rgb {
++    if rng.chance(0.25) {
++        let mut base = [
++            rng.int(15, 70) as u8,
++            rng.int(15, 70) as u8,
++            rng.int(15, 70) as u8,
++        ];
++        let channel = rng.int(0, 2) as usize;
++        base[channel] = rng.int(70, 130) as u8;
++        return base;
++    }
++    let v = rng.int(15, 75) as u8;
++    [v, v, v]
++}
++
++struct Layout {
++    sizes: Vec<i32>,
++    scales: Vec<f32>,
++    gaps: Vec<i32>,
++    /// Unscaled ink box `(left, right)` per character, baseline origin.
++    ink: Vec<(i32, i32)>,
++    total: i32,
++}
++
++fn font() -> Option<FontRef<'static>> {
++    FontRef::try_from_slice(FONT_BYTES).ok()
++}
++
++/// `(left, right)` of the glyph's ink at `size`, relative to its origin, like `getbbox(ch, anchor="ls")`.
++fn ink_extent(font: &FontRef<'_>, ch: char, size: i32) -> (i32, i32) {
++    let scale = font
++        .pt_to_px_scale(size as f32)
++        .unwrap_or(PxScale::from(size as f32));
++    let glyph = font
++        .glyph_id(ch)
++        .with_scale_and_position(scale, point(0.0, 0.0));
++    font.outline_glyph(glyph).map_or((0, 0), |g| {
++        let b = g.px_bounds();
++        (b.min.x.floor() as i32, b.max.x.ceil() as i32)
++    })
++}
++
++fn fit_layout(font: &FontRef<'_>, value: &[char], rng: &mut Rng) -> Layout {
++    let mut gaps: Vec<i32> = value
++        .iter()
++        .skip(1)
++        .map(|_| rng.int(GAP_RANGE.0, GAP_RANGE.1))
++        .collect();
++    let scales: Vec<f32> = value
++        .iter()
++        .map(|_| rng.uniform(WIDTH_SCALE.0, WIDTH_SCALE.1))
++        .collect();
++    // +-1 px of size: not enough to blur the case cue.
++    let jitter: Vec<i32> = value.iter().map(|_| rng.int(-1, 1)).collect();
++    let mut base = FONT_SIZE;
++    loop {
++        let sizes: Vec<i32> = jitter.iter().map(|j| base + j).collect();
++        let ink: Vec<(i32, i32)> = value
++            .iter()
++            .zip(&sizes)
++            .map(|(ch, sz)| ink_extent(font, *ch, *sz))
++            .collect();
++        let width: f32 = ink
++            .iter()
++            .zip(&scales)
++            .map(|((l, r), sx)| (r - l) as f32 * sx)
++            .sum();
++        let total = (width + gaps.iter().sum::<i32>() as f32).round() as i32;
++        if total <= WIDTH as i32 - 2 * MARGIN {
++            return Layout {
++                sizes,
++                scales,
++                gaps,
++                ink,
++                total,
++            };
++        }
++        if base <= MIN_FONT_SIZE {
++            // Smallest type and still too wide: spend the random slack in the gaps.
++            gaps = vec![GAP_RANGE.0; gaps.len()];
++            let total = (width + gaps.iter().sum::<i32>() as f32).round() as i32;
++            return Layout {
++                sizes,
++                scales,
++                gaps,
++                ink,
++                total,
++            };
++        }
++        base -= 2;
++    }
++}
++
++// ── Premultiplied RGBA layer (one glyph, or the whole image for the warp) ────────────────────────────────────────────
++
++struct Layer {
++    w: usize,
++    h: usize,
++    /// Premultiplied, 0..255 colour and 0..1 alpha.
++    px: Vec<[f32; 4]>,
++}
++
++impl Layer {
++    fn transparent(w: usize, h: usize) -> Self {
++        Self {
++            w,
++            h,
++            px: vec![[0.0; 4]; w * h],
++        }
++    }
++
++    fn get(&self, x: i32, y: i32) -> [f32; 4] {
++        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
++            [0.0; 4]
++        } else {
++            self.px[y as usize * self.w + x as usize]
++        }
++    }
++
++    /// Bilinear sample; integer coordinates are pixel centres; outside the layer is transparent.
++    fn sample(&self, x: f32, y: f32) -> [f32; 4] {
++        let (x0, y0) = (x.floor(), y.floor());
++        let (fx, fy) = (x - x0, y - y0);
++        let (ix, iy) = (x0 as i32, y0 as i32);
++        let (a, b, c, d) = (
++            self.get(ix, iy),
++            self.get(ix + 1, iy),
++            self.get(ix, iy + 1),
++            self.get(ix + 1, iy + 1),
++        );
++        let mut out = [0.0; 4];
++        for k in 0..4 {
++            let top = a[k] * (1.0 - fx) + b[k] * fx;
++            let bottom = c[k] * (1.0 - fx) + d[k] * fx;
++            out[k] = top * (1.0 - fy) + bottom * fy;
++        }
++        out
++    }
++
++    /// Output pixel `(x, y)` is read from `map(x, y)` in this layer.
++    fn remap(&self, map: impl Fn(f32, f32) -> (f32, f32)) -> Layer {
++        let mut out = Layer::transparent(self.w, self.h);
++        for y in 0..self.h {
++            for x in 0..self.w {
++                let (sx, sy) = map(x as f32, y as f32);
++                out.px[y * self.w + x] = self.sample(sx, sy);
++            }
++        }
++        out
++    }
++
++    /// A horizontal sine ripple: each row is shifted sideways by a row-dependent SUB-PIXEL amount (bilinear), so curves
++    /// stay smooth. What the shift uncovers at the edges is transparent, never a stripe of the wrong colour.
++    fn ripple(&self, amplitude: f32, period: f32, rng: &mut Rng) -> Layer {
++        let phase = rng.uniform(0.0, TAU);
++        self.remap(|x, y| (x - amplitude * (TAU * y / period + phase).sin(), y))
++    }
++}
++
++fn draw_characters(
++    canvas: &mut Canvas,
++    font: &FontRef<'_>,
++    value: &[char],
++    layout: &Layout,
++    x0: f32,
++    rng: &mut Rng,
++) {
++    let mut x = x0;
++    for (i, ch) in value.iter().enumerate() {
++        let (left, right) = layout.ink[i];
++        let sx = layout.scales[i];
++        let ink_w = right - left;
++        let layer_w = (ink_w as f32 * WIDTH_SCALE.1) as i32 + 2 * GLYPH_PAD;
++        let mut glyph = Layer::transparent(layer_w as usize, HEIGHT);
++        let color = readable_dark_color(rng);
++        // Every glyph is drawn on the SAME baseline, whatever its height.
++        let scale = font
++            .pt_to_px_scale(layout.sizes[i] as f32)
++            .unwrap_or(PxScale::from(layout.sizes[i] as f32));
++        let origin = point(
++            (layer_w - ink_w) as f32 / 2.0 - left as f32,
++            BASELINE_Y as f32,
++        );
++        if let Some(outlined) =
++            font.outline_glyph(font.glyph_id(*ch).with_scale_and_position(scale, origin))
++        {
++            let bounds = outlined.px_bounds();
++            outlined.draw(|gx, gy, coverage| {
++                let (px, py) = (
++                    bounds.min.x as i32 + gx as i32,
++                    bounds.min.y as i32 + gy as i32,
++                );
++                if px >= 0 && py >= 0 && px < layer_w && py < HEIGHT as i32 {
++                    let a = coverage.clamp(0.0, 1.0);
++                    glyph.px[py as usize * layer_w as usize + px as usize] = [
++                        color[0] as f32 * a,
++                        color[1] as f32 * a,
++                        color[2] as f32 * a,
++                        a,
++                    ];
++                }
++            });
++        }
++        // Width scale about the glyph's centre plus a slant about the baseline (inverse map: output -> input).
++        let (cx, shear) = (layer_w as f32 / 2.0, rng.uniform(SHEAR.0, SHEAR.1));
++        let baseline = BASELINE_Y as f32;
++        glyph = glyph.remap(|x, y| ((x - cx) / sx + cx + shear * (y - baseline), y));
++        // Each letter gets its OWN ripple, so no two letters are bent alike.
++        let (amplitude, period) = (
++            rng.uniform(GLYPH_RIPPLE.0, GLYPH_RIPPLE.1),
++            rng.uniform(24.0, 40.0),
++        );
++        glyph = glyph.ripple(amplitude, period, rng);
++        // Rotation about the layer centre.
++        let angle = rng.uniform(-MAX_ROTATION, MAX_ROTATION).to_radians();
++        let (sin, cos) = angle.sin_cos();
++        let (rx, ry) = (glyph.w as f32 / 2.0, glyph.h as f32 / 2.0);
++        glyph = glyph.remap(|x, y| {
++            let (dx, dy) = (x - rx, y - ry);
++            (rx + dx * cos - dy * sin, ry + dx * sin + dy * cos)
++        });
++        let dy = rng.int(-BASELINE_JITTER, BASELINE_JITTER);
++        let scaled_w = ink_w as f32 * sx;
++        let ox = (x + scaled_w / 2.0 - layer_w as f32 / 2.0).round() as i32;
++        composite_over(canvas, &glyph, ox, dy);
++        x += scaled_w + layout.gaps.get(i).copied().unwrap_or(0) as f32;
++    }
++}
++
++/// Alpha-composite a premultiplied layer onto the opaque canvas at `(ox, oy)`.
++fn composite_over(canvas: &mut Canvas, layer: &Layer, ox: i32, oy: i32) {
++    for ly in 0..layer.h as i32 {
++        for lx in 0..layer.w as i32 {
++            let p = layer.px[ly as usize * layer.w + lx as usize];
++            if p[3] <= 0.0 {
++                continue;
++            }
++            let (cx, cy) = (ox + lx, oy + ly);
++            if cx < 0 || cy < 0 || cx >= WIDTH as i32 || cy >= HEIGHT as i32 {
++                continue;
++            }
++            let dst = &mut canvas.px[cy as usize * WIDTH + cx as usize];
++            for k in 0..3 {
++                dst[k] = (p[k] + dst[k] as f32 * (1.0 - p[3]))
++                    .round()
++                    .clamp(0.0, 255.0) as u8;
++            }
++        }
++    }
++}
++
++// ── Connector curves (drawn BEHIND the characters) ────────────────────────────────────────────────────────────────────
++
++/// Two curves running the whole width of the word so it is one connected blob of ink: a dark 3 px one hugging the
++/// baseline (an underline, hidden behind round letters) and a thin one in the text band. Never through the letters' middle.
++fn connector_curves(canvas: &mut Canvas, rng: &mut Rng, left: f32, right: f32) {
++    let span = (right - left).max(1.0);
++    let thick_y = (BASELINE_Y - rng.int(2, 5)) as f32;
++    let thin_y = rng.int(BASELINE_Y - 28, BASELINE_Y - 8) as f32;
++    let curves = [
++        (3, rng.int(60, 85), thick_y, rng.uniform(1.5, 3.5)),
++        (
++            rng.int(1, 2),
++            rng.int(60, 105),
++            thin_y,
++            rng.uniform(3.0, 8.0),
++        ),
++    ];
++    for (width, shade, y0, amp) in curves {
++        let (freq, phase) = (rng.uniform(0.8, 1.8), rng.uniform(0.0, TAU));
++        let points: Vec<(f32, f32)> = ((left as i32 - 6)..(right as i32 + 7))
++            .step_by(2)
++            .map(|x| {
++                (
++                    x as f32,
++                    y0 + amp * (freq * ((x as f32 - left) / span) * TAU + phase).sin(),
++                )
++            })
++            .collect();
++        let shade = shade as u8;
++        canvas.polyline(&points, width, [shade, shade, shade]);
++    }
++}
++
++/// A gentle ripple across the whole composited image; uncovered edges take the top-left pixel's colour.
++fn warp(canvas: &Canvas, rng: &mut Rng) -> Canvas {
++    let fill = canvas.px[0];
++    let mut layer = Layer::transparent(WIDTH, HEIGHT);
++    for (dst, src) in layer.px.iter_mut().zip(&canvas.px) {
++        *dst = [src[0] as f32, src[1] as f32, src[2] as f32, 1.0];
++    }
++    let (amplitude, period) = (rng.uniform(1.0, 2.0), rng.uniform(28.0, 48.0));
++    let rippled = layer.ripple(amplitude, period, rng);
++    let mut out = Canvas::filled(fill);
++    composite_over(&mut out, &rippled, 0, 0);
++    out
++}
++
++// ── PNG ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
++
++fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
++    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
++    out.extend_from_slice(kind);
++    out.extend_from_slice(data);
++    let mut crc = crc32fast::Hasher::new();
++    crc.update(kind);
++    crc.update(data);
++    out.extend_from_slice(&crc.finalize().to_be_bytes());
++}
++
++/// 8-bit RGB, no interlace, filter 0. `None` only if the deflate stream cannot be written (it writes to memory).
++pub fn encode_png(canvas_px: &[Rgb], width: usize, height: usize) -> Option<Vec<u8>> {
++    let mut raw = Vec::with_capacity(height * (1 + width * 3));
++    for row in canvas_px.chunks(width) {
++        raw.push(0);
++        for p in row {
++            raw.extend_from_slice(p);
++        }
++    }
++    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
++    z.write_all(&raw).ok()?;
++    let compressed = z.finish().ok()?;
++    let mut ihdr = Vec::with_capacity(13);
++    ihdr.extend_from_slice(&(width as u32).to_be_bytes());
++    ihdr.extend_from_slice(&(height as u32).to_be_bytes());
++    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
++    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
++    png_chunk(&mut out, b"IHDR", &ihdr);
++    png_chunk(&mut out, b"IDAT", &compressed);
++    png_chunk(&mut out, b"IEND", &[]);
++    Some(out)
++}
++
++/// PNG bytes for `value` in a randomly chosen style with independently randomized parameters. `None` only if the bundled
++/// font cannot be parsed or the PNG cannot be written (both are bugs, not input errors).
++pub fn render(value: &str, rng: &mut Rng) -> Option<Vec<u8>> {
++    let font = font()?;
++    let chars: Vec<char> = value.chars().collect();
++    let style = STYLES[rng.int(0, STYLES.len() as i32 - 1) as usize];
++    let mut canvas = background(style, rng);
++    background_interference(&mut canvas, rng, style);
++    let layout = fit_layout(&font, &chars, rng);
++    let x0 = (WIDTH as i32 - layout.total) as f32 / 2.0 + rng.uniform(-4.0, 4.0);
++    connector_curves(&mut canvas, rng, x0, x0 + layout.total as f32);
++    draw_characters(&mut canvas, &font, &chars, &layout, x0, rng);
++    let canvas = warp(&canvas, rng);
++    encode_png(&canvas.px, WIDTH, HEIGHT)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Independent PNG reader: checks the signature, every chunk CRC, IHDR, and inflates the pixels.
++    fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
++        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
++        let (mut pos, mut idat, mut dims) = (8, Vec::new(), (0, 0));
++        let mut kinds = Vec::new();
++        while pos < png.len() {
++            let len =
++                u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
++            let kind = &png[pos + 4..pos + 8];
++            let data = &png[pos + 8..pos + 8 + len];
++            let crc = u32::from_be_bytes([
++                png[pos + 8 + len],
++                png[pos + 9 + len],
++                png[pos + 10 + len],
++                png[pos + 11 + len],
++            ]);
++            let mut h = crc32fast::Hasher::new();
++            h.update(kind);
++            h.update(data);
++            assert_eq!(
++                h.finalize(),
++                crc,
++                "crc of {}",
++                String::from_utf8_lossy(kind)
++            );
++            kinds.push(String::from_utf8_lossy(kind).into_owned());
++            match kind {
++                b"IHDR" => {
++                    dims = (
++                        u32::from_be_bytes([data[0], data[1], data[2], data[3]]),
++                        u32::from_be_bytes([data[4], data[5], data[6], data[7]]),
++                    );
++                    assert_eq!(&data[8..], &[8, 2, 0, 0, 0], "8-bit RGB, no interlace");
++                }
++                b"IDAT" => idat.extend_from_slice(data),
++                _ => {}
++            }
++            pos += 12 + len;
++        }
++        assert_eq!(kinds, ["IHDR", "IDAT", "IEND"]);
++        let mut raw = Vec::new();
++        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&idat[..]), &mut raw)
++            .expect("valid zlib stream");
++        (dims.0, dims.1, raw)
++    }
++
++    #[test]
++    fn output_is_a_valid_300x90_rgb_png() {
++        let png = render("Ab34dE", &mut Rng::seeded(1)).expect("renders");
++        let (w, h, raw) = decode(&png);
++        assert_eq!((w as usize, h as usize), (WIDTH, HEIGHT));
++        assert_eq!(raw.len(), HEIGHT * (1 + WIDTH * 3));
++        assert!(
++            raw.chunks(1 + WIDTH * 3).all(|row| row[0] == 0),
++            "filter type 0 on every row"
++        );
++    }
++
++    #[test]
++    fn same_seed_same_picture_different_seed_different_picture() {
++        let a = render("Ab34dE", &mut Rng::seeded(7)).expect("a");
++        let b = render("Ab34dE", &mut Rng::seeded(7)).expect("b");
++        let c = render("Ab34dE", &mut Rng::seeded(8)).expect("c");
++        assert_eq!(a, b);
++        assert_ne!(a, c, "the pipeline is randomized per call");
++    }
++
++    #[test]
++    fn every_style_is_reachable_and_renders() {
++        let mut seen = std::collections::HashSet::new();
++        for seed in 0..64 {
++            let mut rng = Rng::seeded(seed);
++            seen.insert(STYLES[rng.int(0, STYLES.len() as i32 - 1) as usize]);
++            assert!(render("qPy349", &mut Rng::seeded(seed)).is_some());
++        }
++        assert_eq!(
++            seen.len(),
++            STYLES.len(),
++            "all styles occur across seeds: {seen:?}"
++        );
++    }
++
++    #[test]
++    fn text_is_dark_and_present_not_a_blank_or_unreadable_image() {
++        // The glyph colours are <= 130 per channel; the background is >= 215 and interference >= 135. So a legible word
++        // leaves a real quantity of DARK pixels (< 100) in the text band, and almost none outside it.
++        for seed in 0..16 {
++            let png = render("MmGgBb", &mut Rng::seeded(seed)).expect("renders");
++            let (_, _, raw) = decode(&png);
++            let dark = |y: usize| -> usize {
++                raw[y * (1 + WIDTH * 3) + 1..(y + 1) * (1 + WIDTH * 3)]
++                    .chunks(3)
++                    .filter(|p| p.iter().all(|c| *c < 100))
++                    .count()
++            };
++            let band: usize = (30..70).map(dark).sum();
++            let top: usize = (0..8).map(dark).sum();
++            assert!(
++                band > 1200,
++                "seed {seed}: only {band} dark pixels in the text band"
++            );
++            assert!(
++                top < 120,
++                "seed {seed}: {top} dark pixels in the top margin (text must be centred)"
++            );
++        }
++    }
++
++    #[test]
++    fn wide_strings_shrink_to_fit_without_leaving_the_canvas() {
++        let font = font().expect("font parses");
++        let value: Vec<char> = "MMMMMM".chars().collect();
++        let layout = fit_layout(&font, &value, &mut Rng::seeded(3));
++        assert!(
++            layout.total <= WIDTH as i32 - 2 * MARGIN + 2,
++            "total {}",
++            layout.total
++        );
++        assert!(layout.sizes.iter().all(|s| *s >= MIN_FONT_SIZE - 1));
++        assert!(render("MMMMMM", &mut Rng::seeded(3)).is_some());
++    }
++
++    #[test]
++    fn the_bundled_font_has_every_alphabet_glyph() {
++        let font = font().expect("font parses");
++        for ch in crate::captcha::alphabet() {
++            let (l, r) = ink_extent(&font, ch, FONT_SIZE);
++            assert!(r > l, "{ch} has no ink");
++        }
++    }
++
++    #[test]
++    fn case_cue_is_preserved_lowercase_is_shorter_than_uppercase() {
++        // The answer is case-sensitive; height is the cue and must never be randomized away.
++        let font = font().expect("font parses");
++        let height = |ch: char| {
++            let scale = font.pt_to_px_scale(FONT_SIZE as f32).expect("scale");
++            let g = font
++                .outline_glyph(
++                    font.glyph_id(ch)
++                        .with_scale_and_position(scale, point(0.0, 0.0)),
++                )
++                .expect("glyph");
++            let b = g.px_bounds();
++            b.max.y - b.min.y
++        };
++        assert!(
++            height('m') < height('M') * 0.85,
++            "m {} vs M {}",
++            height('m'),
++            height('M')
++        );
++        assert!(height('n') < height('N') * 0.85);
++    }
++
++    /// Developer utility, not a check: `CAPTCHA_DUMP_DIR=/some/dir cargo test -p auth-svc dump_samples -- --ignored` writes a
++    /// handful of sample images so a human can judge legibility (the release checklist asks for this review).
++    #[test]
++    #[ignore = "writes files; run by hand with CAPTCHA_DUMP_DIR set"]
++    fn dump_samples() {
++        let Ok(dir) = std::env::var("CAPTCHA_DUMP_DIR") else {
++            return;
++        };
++        for (n, value) in ["Ab34dE", "MmGgBb", "qPy349", "UuYy8h", "Rt6Nf9", "pQ3dAe"]
++            .iter()
++            .enumerate()
++        {
++            let png = render(value, &mut Rng::seeded(100 + n as u64)).expect("renders");
++            std::fs::write(format!("{dir}/sample-{n}-{value}.png"), png).expect("write");
++        }
++    }
++}
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/lib.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/lib.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/lib.rs	2026-11-23 09:02:07.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/lib.rs	2026-11-25 07:49:19.736271183 +0000
+@@ -25,7 +25,7 @@
+ //! (audit archive/reconcile), `aeiv` (billing), `exemptions`; routes under `routes/` (`account`, `admin` (partial), `billing`, `internal`, `invites`,
+ //! `invites_batch`, `members`, `mfa`, `org`, `orgs`, `ownership`, `super_admin`).
+ //!
+-//! NOT ported yet (see `docs/migration/rust/auth-svc-migration.md`): CAPTCHA image + `GET /auth/captcha` (no raster/font crate).
++//! CAPTCHA: `GET /auth/captcha` + the PNG renderer are ported ([`captcha_image`], `ab_glyph` + bundled DejaVu Sans Bold).
+ //! The `/admin/v1/*` read models live in `adminsrc` (read-only telemetrydb/billingdb pools boundary), `admin_reads`, `admin_ops`, `routes::admin_reads`.
+ //!
+ //! STATUS: written without a compiler; never compiled or executed.
+@@ -40,6 +40,7 @@
+ pub mod authz_publish;
+ pub mod billing;
+ pub mod captcha;
++pub mod captcha_image;
+ pub mod config;
+ pub mod dbx;
+ pub mod error;
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/captcha.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/captcha.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/captcha.rs	1970-01-01 00:00:00.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/captcha.rs	2026-11-25 07:50:30.846497172 +0000
+@@ -0,0 +1,88 @@
++//! `GET /auth/captcha` (`routes/captcha.py`): mint a fresh CAPTCHA challenge for login / registration.
++//!
++//! No authentication (both callers are pre-session) and no CSRF guard (a GET that sets no cookie: CSRF matters for
++//! cookie-bearing state changes, not for handing out a public, single-use, short-lived challenge). Rate-limited per IP by the
++//! generic sensitive limiter (`ratelimit::sensitive_rule`, `CAPTCHA_RATE_LIMIT_PER_MINUTE`), not a second limiter.
++//!
++//! Query: `replaces` (optional, at most 64 characters): the id of the challenge a refresh is replacing; it is invalidated.
++//! Response 200: `{"captchaId", "captchaImage": "data:image/png;base64,...", "expiresIn": <seconds>}` with
++//! `Cache-Control: no-store` (a one-time challenge is never cached). Too-long `replaces` is the FastAPI 422 envelope.
++//!
++//! STATUS: compiled and unit-tested (query validation, response shape); the handler itself needs the assembled-stack suite.
++
++use axum::Json;
++use axum::extract::State;
++use axum::http::{HeaderName, Uri, header};
++use base64::Engine as _;
++use base64::engine::general_purpose::STANDARD;
++use serde_json::{Value, json};
++
++use crate::captcha;
++use crate::error::{ApiErr, ApiResult, FieldIssue};
++use crate::routes::auth::query_pairs;
++use crate::state::AppState;
++
++/// `replaces: str | None = Query(default=None, max_length=64)`.
++pub fn replaces_param(uri: &Uri) -> ApiResult<Option<String>> {
++    match query_pairs(uri).into_iter().find(|(k, _)| k == "replaces") {
++        None => Ok(None),
++        Some((_, v)) if v.chars().count() > 64 => Err(ApiErr::validation(vec![FieldIssue::new(
++            "string_too_long",
++            &["query", "replaces"],
++            "String should have at most 64 characters",
++        )])),
++        Some((_, v)) => Ok(Some(v)),
++    }
++}
++
++pub fn challenge_body(captcha_id: &str, png: &[u8], expires_in: i64) -> Value {
++    json!({
++        "captchaId": captcha_id,
++        "captchaImage": format!("data:image/png;base64,{}", STANDARD.encode(png)),
++        "expiresIn": expires_in,
++    })
++}
++
++pub async fn get_captcha(
++    State(state): State<AppState>,
++    uri: Uri,
++) -> ApiResult<([(HeaderName, &'static str); 1], Json<Value>)> {
++    let replaces = replaces_param(&uri)?;
++    let (captcha_id, png, ttl) =
++        captcha::generate_challenge(&state.settings, &state.captcha, replaces.as_deref()).await?;
++    Ok((
++        [(header::CACHE_CONTROL, "no-store")],
++        Json(challenge_body(&captcha_id, &png, ttl)),
++    ))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn uri(q: &str) -> Uri {
++        format!("/auth/captcha{q}").parse().expect("uri")
++    }
++
++    #[test]
++    fn replaces_is_optional_and_capped_at_64_characters() {
++        assert_eq!(replaces_param(&uri("")).expect("none"), None);
++        assert_eq!(
++            replaces_param(&uri("?replaces=abc")).expect("some"),
++            Some("abc".to_owned())
++        );
++        assert!(replaces_param(&uri(&format!("?replaces={}", "a".repeat(64)))).is_ok());
++        let err =
++            replaces_param(&uri(&format!("?replaces={}", "a".repeat(65)))).expect_err("too long");
++        assert_eq!(err.status, 422);
++    }
++
++    #[test]
++    fn body_has_exactly_the_legacy_dto_fields_in_order() {
++        let body = challenge_body("id-1", &[1, 2, 3], 300).to_string();
++        assert_eq!(
++            body,
++            r#"{"captchaId":"id-1","captchaImage":"data:image/png;base64,AQID","expiresIn":300}"#
++        );
++    }
++}
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/mod.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/mod.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/mod.rs	2026-11-25 07:21:31.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/auth-svc/src/routes/mod.rs	2026-11-25 07:49:19.763506748 +0000
+@@ -8,6 +8,7 @@
+ pub mod admin_reads;
+ pub mod auth;
+ pub mod billing;
++pub mod captcha;
+ pub mod internal;
+ pub mod invites;
+ pub mod invites_batch;
+@@ -33,6 +34,7 @@
+         .route("/readyz", get(public::readyz))
+         .route("/metrics", get(public::metrics))
+         .route("/auth/login", post(auth::login))
++        .route("/auth/captcha", get(captcha::get_captcha))
+         .route("/admin/v1/me", get(admin::admin_me))
+         .route("/admin/v1/audit", get(admin::audit_log))
+         .route("/admin/v1/audit/verify", get(admin::audit_verify))
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/src/security.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/src/security.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/src/security.rs	2026-11-23 05:33:25.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/src/security.rs	2026-11-25 07:56:55.986039932 +0000
+@@ -143,10 +143,19 @@
+                 config.set("security.protocol", "sasl_ssl");
+             }
+         }
+-        if let Some(ca) = self.ca_location.as_deref().filter(|ca| !ca.is_empty()) {
++        if matches!(self.protocol, Protocol::Ssl | Protocol::SaslSsl) {
++            // Certificate AND hostname verification are librdkafka's defaults; they are set explicitly so that no default
++            // change and no stray environment/`ClientConfig` layering can quietly turn them off. They are never relaxed.
+             config
+-                .set("ssl.minimum.tls.version", "TLSv1.2")
+-                .set("ssl.ca.location", ca);
++                .set("enable.ssl.certificate.verification", "true")
++                .set("ssl.endpoint.identification.algorithm", "https");
++        }
++        if let Some(ca) = self.ca_location.as_deref().filter(|ca| !ca.is_empty()) {
++            // NOTE: there is deliberately no `ssl.minimum.tls.version` here. It is not a librdkafka property (2.12.1:
++            // `ClientConfig::create` fails with "No such configuration property"). librdkafka has no protocol-floor knob; it
++            // only disables SSLv3 and defers to OpenSSL, whose bundled 3.x default refuses TLS 1.0/1.1 (the Go config's
++            // `MinVersion: tls.VersionTLS12`). That is proven against the real client in `tests/tls_floor.rs`.
++            config.set("ssl.ca.location", ca);
+         }
+         if let (Some(user), Some(pass), Some(mechanism)) = (
+             &self.sasl_username,
+@@ -183,8 +192,8 @@
+     }
+ }
+ 
+-/// System roots unless `KAFKA_SSL_CA_LOCATION` names a PEM bundle (a private CA). TLS 1.2 or
+-/// newer, like the Go config's `MinVersion: tls.VersionTLS12`.
++/// System roots unless `KAFKA_SSL_CA_LOCATION` names a PEM bundle (a private CA). TLS 1.2 or newer, like the Go config's
++/// `MinVersion: tls.VersionTLS12`: enforced by the bundled OpenSSL 3.x defaults, not by a property (see `apply_to`).
+ fn ca_location(env: &Env) -> Result<String, SecurityError> {
+     let ca_path = env.get("KAFKA_SSL_CA_LOCATION").unwrap_or("");
+     if ca_path.is_empty() {
+@@ -314,4 +323,137 @@
+         );
+         assert!(shown.contains("PLAIN"));
+     }
++
++    // ── Property validation against the REAL librdkafka (2.12.1), offline: `create` does not connect ──────────────────
++
++    const TEST_CA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/test-ca.pem");
++
++    fn applied(pairs: &[(&str, &str)]) -> ClientConfig {
++        let mut config = ClientConfig::new();
++        config
++            .set("bootstrap.servers", "127.0.0.1:1")
++            .set("group.id", "validation");
++        SecurityConfig::from_env(&env(pairs))
++            .unwrap()
++            .apply_to(&mut config);
++        config
++    }
++
++    fn accepted_by_librdkafka(config: &ClientConfig) -> Result<(), String> {
++        config
++            .create::<rdkafka::consumer::BaseConsumer>()
++            .map(|_| ())
++            .map_err(|e| e.to_string())?;
++        config
++            .create::<rdkafka::producer::BaseProducer>()
++            .map(|_| ())
++            .map_err(|e| e.to_string())
++    }
++
++    #[test]
++    fn the_removed_property_is_not_a_librdkafka_property() {
++        // The defect this replaces: with a CA configured, the old code set this and every client failed to build.
++        let mut config = ClientConfig::new();
++        config
++            .set("bootstrap.servers", "127.0.0.1:1")
++            .set("ssl.minimum.tls.version", "TLSv1.2");
++        let err =
++            accepted_by_librdkafka(&config).expect_err("librdkafka rejects an unknown property");
++        assert!(err.contains("ssl.minimum.tls.version"), "{err}");
++    }
++
++    #[test]
++    fn every_security_protocol_produces_properties_librdkafka_accepts() {
++        for pairs in [
++            vec![],
++            vec![("KAFKA_SECURITY_PROTOCOL", "ssl")],
++            vec![
++                ("KAFKA_SECURITY_PROTOCOL", "SSL"),
++                ("KAFKA_SSL_CA_LOCATION", TEST_CA),
++            ],
++            vec![
++                ("KAFKA_SECURITY_PROTOCOL", "sasl_plaintext"),
++                ("KAFKA_SASL_USERNAME", "u"),
++                ("KAFKA_SASL_PASSWORD", "p"),
++            ],
++            vec![
++                ("KAFKA_SECURITY_PROTOCOL", "SASL_SSL"),
++                ("KAFKA_SASL_USERNAME", "u"),
++                ("KAFKA_SASL_PASSWORD", "p"),
++                ("KAFKA_SASL_MECHANISM", "scram-sha-256"),
++                ("KAFKA_SSL_CA_LOCATION", TEST_CA),
++            ],
++            vec![
++                ("KAFKA_SECURITY_PROTOCOL", "SASL_SSL"),
++                ("KAFKA_SASL_USERNAME", "u"),
++                ("KAFKA_SASL_PASSWORD", "p"),
++                ("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512"),
++            ],
++        ] {
++            let config = applied(&pairs);
++            accepted_by_librdkafka(&config).unwrap_or_else(|e| panic!("{pairs:?}: {e}"));
++        }
++    }
++
++    #[test]
++    fn tls_protocols_always_verify_the_certificate_and_the_hostname() {
++        for protocol in ["ssl", "sasl_ssl"] {
++            let mut pairs = vec![
++                ("KAFKA_SECURITY_PROTOCOL", protocol),
++                ("KAFKA_SSL_CA_LOCATION", TEST_CA),
++            ];
++            if protocol == "sasl_ssl" {
++                pairs.extend([("KAFKA_SASL_USERNAME", "u"), ("KAFKA_SASL_PASSWORD", "p")]);
++            }
++            let config = applied(&pairs);
++            assert_eq!(
++                config.get("enable.ssl.certificate.verification"),
++                Some("true"),
++                "{protocol}"
++            );
++            assert_eq!(
++                config.get("ssl.endpoint.identification.algorithm"),
++                Some("https"),
++                "{protocol}"
++            );
++            assert_eq!(config.get("ssl.ca.location"), Some(TEST_CA));
++            assert_eq!(config.get("ssl.minimum.tls.version"), None);
++        }
++    }
++
++    #[test]
++    fn non_tls_protocols_set_no_tls_properties_and_plaintext_no_credentials() {
++        for (protocol, creds) in [("plaintext", true), ("sasl_plaintext", false)] {
++            let mut pairs = vec![
++                ("KAFKA_SECURITY_PROTOCOL", protocol),
++                ("KAFKA_SASL_USERNAME", "u"),
++                ("KAFKA_SASL_PASSWORD", "p"),
++            ];
++            if creds {
++                pairs.push(("KAFKA_SSL_CA_LOCATION", TEST_CA));
++            }
++            let config = applied(&pairs);
++            for key in [
++                "enable.ssl.certificate.verification",
++                "ssl.endpoint.identification.algorithm",
++                "ssl.ca.location",
++            ] {
++                assert_eq!(config.get(key), None, "{protocol}: {key}");
++            }
++            assert_eq!(
++                config.get("sasl.username").is_some(),
++                protocol == "sasl_plaintext"
++            );
++        }
++    }
++
++    #[test]
++    fn an_unreadable_ca_is_a_startup_error_not_a_silent_fallback_to_the_system_roots() {
++        let err = SecurityConfig::from_env(&env(&[
++            ("KAFKA_SECURITY_PROTOCOL", "ssl"),
++            ("KAFKA_SSL_CA_LOCATION", "/nonexistent/ca.pem"),
++        ]))
++        .unwrap_err();
++        assert!(err.to_string().contains("KAFKA_SSL_CA_LOCATION"), "{err}");
++    }
+ }
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/data/test-ca.pem /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/data/test-ca.pem
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/data/test-ca.pem	1970-01-01 00:00:00.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/data/test-ca.pem	2026-11-25 07:56:55.822452247 +0000
+@@ -0,0 +1,11 @@
++-----BEGIN CERTIFICATE-----
++MIIBkjCCATmgAwIBAgIUbzGjwY3dmbWSO4UMYcLy0CZBD/wwCgYIKoZIzj0EAwIw
++HjEcMBoGA1UEAwwTYmxpc3Mta2Fma2EtdGVzdC1jYTAgFw0yNjExMjUwNzU2NTVa
++GA8yMTI2MTEwMTA3NTY1NVowHjEcMBoGA1UEAwwTYmxpc3Mta2Fma2EtdGVzdC1j
++YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNAVymSa25/hGmHuvWfhisb1N8r5
++tevwNnPG17uwUGpSfTs054DkAYlsyrUxt82Hsf9TaHdSpW+gG8yMBmaY/wajUzBR
++MB0GA1UdDgQWBBS15PL6QD4FpXdZKV4ds4sZnE731zAfBgNVHSMEGDAWgBS15PL6
++QD4FpXdZKV4ds4sZnE731zAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cA
++MEQCIDAENBbtfNOEp2cJbwvTXDxFQUhtI1AGzrpvYfV4v/jfAiAi0jPAKqZpJpE6
++zOLVVpCkKMVrtzf7GSS5+TrEMqA8Pg==
++-----END CERTIFICATE-----
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/tls_floor.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/tls_floor.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/tls_floor.rs	1970-01-01 00:00:00.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/crates/bliss-kafka/tests/tls_floor.rs	2026-11-25 08:03:58.504693582 +0000
+@@ -0,0 +1,238 @@
++//! Does the real client (rdkafka 0.38 / librdkafka 2.12.1 with the bundled OpenSSL) enforce a TLS 1.2 floor, given that
++//! librdkafka has no protocol-floor property? Loopback only: an `openssl s_server` on 127.0.0.1 is pinned to ONE protocol
++//! version and our own `SecurityConfig` drives the client. Needs the `openssl` CLI, so it is `#[ignore]`d:
++//!
++//!     cargo test -p bliss-kafka --test tls_floor -- --ignored --nocapture
++//!
++//! The s_server is not a Kafka broker: a successful TLS handshake is followed by a Kafka-level failure, which is exactly the
++//! distinction the assertions use (librdkafka logs the negotiated protocol only after a good handshake).
++
++#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
++
++use std::net::TcpListener;
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command, Stdio};
++use std::sync::{Arc, Mutex};
++use std::time::Duration;
++
++use bliss_config::Env;
++use bliss_kafka::security::SecurityConfig;
++use rdkafka::ClientConfig;
++use rdkafka::client::ClientContext;
++use rdkafka::config::RDKafkaLogLevel;
++use rdkafka::consumer::{BaseConsumer, Consumer, ConsumerContext};
++
++#[derive(Clone, Default)]
++struct Logs(Arc<Mutex<Vec<String>>>);
++
++impl ClientContext for Logs {
++    fn log(&self, _level: RDKafkaLogLevel, fac: &str, message: &str) {
++        if let Ok(mut g) = self.0.lock() {
++            g.push(format!("{fac}: {message}"));
++        }
++    }
++}
++impl ConsumerContext for Logs {}
++
++struct Server(Child);
++impl Drop for Server {
++    fn drop(&mut self) {
++        let _ = self.0.kill();
++        let _ = self.0.wait();
++    }
++}
++
++fn free_port() -> u16 {
++    TcpListener::bind("127.0.0.1:0")
++        .expect("bind")
++        .local_addr()
++        .expect("addr")
++        .port()
++}
++
++fn cert(dir: &Path, san: &str) -> (PathBuf, PathBuf) {
++    let (c, k) = (dir.join("cert.pem"), dir.join("key.pem"));
++    let status = Command::new("openssl")
++        .args([
++            "req",
++            "-x509",
++            "-newkey",
++            "rsa:2048",
++            "-nodes",
++            "-days",
++            "2",
++            "-subj",
++            "/CN=localhost",
++        ])
++        .args(["-addext", &format!("subjectAltName={san}")])
++        .arg("-keyout")
++        .arg(&k)
++        .arg("-out")
++        .arg(&c)
++        .stdout(Stdio::null())
++        .stderr(Stdio::null())
++        .status()
++        .expect("openssl req");
++    assert!(status.success());
++    (c, k)
++}
++
++fn serve(cert: &Path, key: &Path, port: u16, only: &str) -> Server {
++    let child = Command::new("openssl")
++        .arg("s_server")
++        .args(["-accept", &format!("127.0.0.1:{port}")])
++        .arg("-cert")
++        .arg(cert)
++        .arg("-key")
++        .arg(key)
++        .arg(only)
++        // Let the SERVER speak legacy versions at all; the CLIENT's policy is what is under test.
++        .args(["-cipher", "ALL:@SECLEVEL=0"])
++        .stdin(Stdio::piped())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null())
++        .spawn()
++        .expect("openssl s_server");
++    std::thread::sleep(Duration::from_millis(600));
++    Server(child)
++}
++
++/// Try one connection with the repo's own security config; return the client's log lines.
++fn attempt(port: u16, ca: &Path, hostname_target: &str) -> Vec<String> {
++    let env = Env::from_pairs([
++        ("KAFKA_SECURITY_PROTOCOL", "ssl"),
++        ("KAFKA_SSL_CA_LOCATION", ca.to_str().expect("utf8")),
++    ]);
++    let security = SecurityConfig::from_env(&env).expect("security config");
++    let mut config = ClientConfig::new();
++    config
++        .set("bootstrap.servers", format!("{hostname_target}:{port}"))
++        .set("group.id", "tls-floor")
++        .set("debug", "security,broker,protocol,generic")
++        .set("socket.connection.setup.timeout.ms", "3000")
++        .set_log_level(RDKafkaLogLevel::Debug); // rdkafka drops lines below this client-side; debug lines carry "Connected"
++    security.apply_to(&mut config);
++    let logs = Logs::default();
++    let consumer: BaseConsumer<Logs> = config
++        .create_with_context(logs.clone())
++        .expect("client builds with our properties");
++    let started = std::time::Instant::now();
++    let outcome = consumer.fetch_metadata(None, Duration::from_secs(4));
++    println!(
++        "fetch_metadata after {:?}: {:?}",
++        started.elapsed(),
++        outcome.err()
++    );
++    std::thread::sleep(Duration::from_millis(500)); // let librdkafka's threads flush their log lines
++    drop(consumer);
++    logs.0.lock().map(|g| g.clone()).unwrap_or_default()
++}
++
++fn handshake_succeeded(logs: &[String]) -> bool {
++    // TCP "Connected" is logged BEFORE the handshake, so it proves nothing. A completed TLS handshake is the broker state
++    // moving on to the Kafka ApiVersion query (the s_server then never answers it, which is expected).
++    logs.iter()
++        .any(|l| l.contains("SSL_HANDSHAKE -> APIVERSION_QUERY"))
++}
++
++fn tls_error(logs: &[String]) -> Option<&String> {
++    logs.iter().find(|l| {
++        let l = l.to_ascii_lowercase();
++        l.contains("ssl handshake failed")
++            || l.contains("wrong version")
++            || l.contains("unsupported protocol")
++            || l.contains("no protocols available")
++            || l.contains("alert")
++    })
++}
++
++#[test]
++#[ignore = "needs the openssl CLI; loopback only"]
++fn the_client_refuses_tls_below_1_2_and_accepts_1_2_and_1_3() {
++    let dir = std::env::temp_dir().join(format!("bliss-tls-floor-{}", std::process::id()));
++    std::fs::create_dir_all(&dir).expect("tmp dir");
++    let (c, k) = cert(&dir, "IP:127.0.0.1,DNS:localhost");
++    let mut report = Vec::new();
++    for (flag, version, must_connect) in [
++        ("-tls1", "TLS 1.0", false),
++        ("-tls1_1", "TLS 1.1", false),
++        ("-tls1_2", "TLS 1.2", true),
++        ("-tls1_3", "TLS 1.3", true),
++    ] {
++        let port = free_port();
++        let server = serve(&c, &k, port, flag);
++        let logs = attempt(port, &c, "127.0.0.1");
++        drop(server);
++        let ok = handshake_succeeded(&logs);
++        report.push(format!(
++            "{version}: handshake_ok={ok} tls_error={:?}",
++            tls_error(&logs)
++        ));
++        println!("---- {version} ----");
++        for l in logs.iter().filter(|l| {
++            let l = l.to_ascii_lowercase();
++            l.contains("ssl") || l.contains("tls") || l.contains("connect")
++        }) {
++            println!("{l}");
++        }
++        assert_eq!(
++            ok,
++            must_connect,
++            "{version}: expected handshake_ok={must_connect}\n{}",
++            logs.join("\n")
++        );
++        if !must_connect {
++            assert!(
++                tls_error(&logs).is_some(),
++                "{version}: the refusal must be a TLS error\n{}",
++                logs.join("\n")
++            );
++        }
++    }
++    let _ = std::fs::remove_dir_all(&dir);
++    println!("{}", report.join("\n"));
++}
++
++#[test]
++#[ignore = "needs the openssl CLI; loopback only"]
++fn hostname_verification_is_on_a_certificate_for_another_name_is_refused() {
++    let dir = std::env::temp_dir().join(format!("bliss-tls-host-{}", std::process::id()));
++    std::fs::create_dir_all(&dir).expect("tmp dir");
++    // The cert is TRUSTED (it is the CA we hand the client) but names another host: the chain verifies, the NAME must not.
++    let (c, k) = cert(&dir, "DNS:other.example");
++    let port = free_port();
++    let server = serve(&c, &k, port, "-tls1_2");
++    let mismatch = attempt(port, &c, "127.0.0.1");
++    drop(server);
++    assert!(
++        !handshake_succeeded(&mismatch),
++        "a certificate for another name must be refused\n{}",
++        mismatch.join("\n")
++    );
++    let error = tls_error(&mismatch)
++        .cloned()
++        .unwrap_or_default()
++        .to_ascii_lowercase();
++    assert!(
++        error.contains("verify")
++            || error.contains("mismatch")
++            || error.contains("hostname")
++            || error.contains("ip address"),
++        "{error}"
++    );
++    println!("mismatch refused: {error}");
++
++    // Control: the SAME setup with a certificate that names the dialled address connects, so the refusal above is the name
++    // check and not something else in the environment.
++    let (c2, k2) = cert(&dir, "IP:127.0.0.1");
++    let port = free_port();
++    let server = serve(&c2, &k2, port, "-tls1_2");
++    let ok = attempt(port, &c2, "127.0.0.1");
++    drop(server);
++    assert!(
++        handshake_succeeded(&ok),
++        "control: a matching certificate connects\n{}",
++        ok.join("\n")
++    );
++    let _ = std::fs::remove_dir_all(&dir);
++}
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/deny.toml /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/deny.toml
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/deny.toml	2026-11-23 05:33:25.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/deny.toml	2026-11-25 08:21:16.123666970 +0000
+@@ -10,7 +10,7 @@
+ yanked = "deny"
+ # Every ignore needs an advisory id AND a reason.
+ ignore = [
+-    { id = "RUSTSEC-2026-0543", reason = "chrono is UNMAINTAINED (informational; no vulnerability is reported). It is in the build graph only through rskafka (the Kafka client of bliss-kafka), which uses it for record timestamps; no untrusted input reaches it. tools/dev/audit.sh fails if anything other than rskafka starts depending on chrono, so this cannot mask new exposure. Revisit when rskafka drops chrono or the Kafka client is replaced (tracked in docs/migration/rust/MIGRATION_STATUS.md)." },
++    { id = "RUSTSEC-2026-0543", reason = "chrono is UNMAINTAINED (informational; no vulnerability is reported). Since the Kafka client became rdkafka (D-10) rskafka is gone from the workspace; chrono is now a DIRECT dependency of exactly telemetry-svc and integrations-svc (owner decision D-C1: date handling). Both use it for timestamp parsing and formatting of trusted and validated values, not for network parsing; the advisory is informational (unmaintained), no vulnerability. tools/dev/audit.sh fails if any other crate starts depending on chrono, so this cannot mask new exposure. Revisit with D-C1 (replace chrono or keep)." },
+ ]
+ 
+ [licenses]
+@@ -34,6 +34,9 @@
+     "Zlib",
+     "MPL-2.0",
+     "CC0-1.0",
++    # BSD Zero Clause: permissive, OSI-approved, no attribution or copyleft obligations. Added 2026-11-25 for
++    # quoted_printable 0.5.2, a dependency of lettre 0.11 (email-worker SMTP, Q-LETTRE).
++    "0BSD",
+ ]
+ 
+ [bans]
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/Cargo.toml /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/Cargo.toml
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/Cargo.toml	2026-11-23 08:33:12.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/Cargo.toml	2026-11-25 08:10:55.080137018 +0000
+@@ -15,11 +15,11 @@
+ path = "src/main.rs"
+ 
+ [features]
+-default = []
+-# The real SMTP transport (lettre). NOT usable until the lead adds the `lettre` crate (REQUESTS.md,
+-# NEW-CRATES-NEEDED) and changes this line to `smtp-lettre = ["dep:lettre"]`. Without it the binary refuses to
+-# start rather than pretend to send mail.
+-smtp-lettre = []
++# SMTP is on by default: a build without it compiles but REFUSES TO START (see `mail::build_transport`).
++default = ["smtp-lettre"]
++# The real SMTP transport (lettre). Q-LETTRE approved by the owner 2026-11-25. Without this feature the binary
++# refuses to start rather than pretend to send mail.
++smtp-lettre = ["dep:lettre"]
+ 
+ [dependencies]
+ base64 = "0.22"
+@@ -29,6 +29,8 @@
+ bliss-redis = { path = "../crates/bliss-redis" }
+ futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+ getrandom = { workspace = true }
++# TLS stack matches the workspace (rustls + ring + native roots, as reqwest/sqlx).
++lettre = { version = "0.11", optional = true, default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-native-certs"] }
+ metrics-exporter-prometheus = "0.16"
+ reqwest = { workspace = true }
+ serde_json = { workspace = true }
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/Dockerfile /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/Dockerfile
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/Dockerfile	2026-11-23 08:32:28.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/Dockerfile	2026-11-25 08:08:51.316107078 +0000
+@@ -1,7 +1,8 @@
+ # Build from the repository root:
+ #   docker build -f rust-services/email-worker/Dockerfile -t email-worker-rust:dev .
+-# NOTE: add `--features smtp-lettre` below once the lead has added the `lettre` crate (REQUESTS.md); without it
+-# the binary refuses to start (no SMTP transport).
++# SMTP: `smtp-lettre` (lettre 0.11, owner-approved Q-LETTRE 2026-11-25) is a DEFAULT feature in Cargo.toml AND is passed
++# explicitly below. A build without it compiles but REFUSES TO START (`mail::build_transport`), so the flag is repeated here
++# on purpose: dropping it from the default set must not silently produce an image that cannot send mail.
+ FROM rust:trixie@sha256:0b0ea86881537b3f645aace7e8e39556289f8787db057317c8d4978548213b9e AS build
+ ARG CARGO_BUILD_JOBS=3
+ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} CARGO_TERM_COLOR=never
+@@ -15,7 +16,7 @@
+ RUN --mount=type=cache,target=/usr/local/cargo/registry \
+     --mount=type=cache,target=/usr/local/cargo/git \
+     --mount=type=cache,target=/src/target \
+-    cargo build --release --locked -p email-worker \
++    cargo build --release --locked -p email-worker --features smtp-lettre \
+  && install -D target/release/email-worker /out/email-worker
+ 
+ FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/REQUESTS.md /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/REQUESTS.md
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/REQUESTS.md	2026-11-23 08:33:32.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/REQUESTS.md	2026-11-25 08:08:51.797366588 +0000
+@@ -18,7 +18,7 @@
+ * NOT used (deliberately): `chrono`/`time` (D-C1), `regex`, `async-trait`, `rand`.
+ 
+ Root `Cargo.toml`: add `"email-worker"` to `[workspace] members` (the comment there already lists it as phase 3).
+-Optional feature `smtp-lettre = []` is declared EMPTY on purpose; see NEW-CRATES-NEEDED.
++Feature `smtp-lettre = ["dep:lettre"]` is a DEFAULT feature (lettre 0.11, approved 2026-11-25); see NEW-CRATES-NEEDED (resolved).
+ 
+ ## SHARED-CRATE-REQUESTS
+ 
+@@ -39,18 +39,16 @@
+ 
+ ## NEW-CRATES-NEEDED
+ 
+-* **`lettre` (SMTP client + MIME builder)**: there is no SMTP/MIME crate in `Cargo.lock` (checked: no `lettre`,
+-  `mail-builder`, `mail-send`, `smtp*`). The legacy service uses `aiosmtplib` (+ `email.message.EmailMessage`).
+-  email-worker implements the whole worker against the `mail::MailTransport` trait and ships a reference adapter in
+-  `src/lettre_transport.rs` behind the `smtp-lettre` feature, written from memory of lettre 0.11 and needing review.
+-  To enable: add `lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport",
+-  "tokio1", "tokio1-rustls", ...] }` (pick the rustls root-store/crypto-provider features to match the workspace's
+-  `rustls` + `ring` setup, and run `cargo deny`), then change `smtp-lettre = []` to `smtp-lettre = ["dep:lettre"]` in
+-  `email-worker/Cargo.toml` and build with `--features smtp-lettre` (or make it the default). **Until then the binary
+-  refuses to start** (`mail::build_transport`) rather than drop mail. No SMTP protocol or MIME encoder is hand-written.
+-  aiosmtplib specifics the adapter must keep: implicit TLS on 465, STARTTLS required on 587 or `SMTP_STARTTLS`,
+-  otherwise opportunistic STARTTLS (Mailpit plain on 1025), AUTH only with a username, 20 s timeout, explicit
+-  envelope sender/recipient, per-recipient 5xx classification.
++* **`lettre` (SMTP client + MIME builder)**: RESOLVED 2026-11-25 (owner approval, Q-LETTRE). `lettre = { version = "0.11",
++  optional = true, default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring",
++  "rustls-native-certs"] }` (matches the workspace's rustls + ring + native-roots stack); `smtp-lettre = ["dep:lettre"]`, enabled
++  by default and passed explicitly in `Dockerfile`. Lock delta: +6 packages (async-trait, email-encoding, email_address, lettre
++  0.11.24, nom 8.0.0, quoted_printable), no other change. `src/lettre_transport.rs` compiles, is clippy-clean and is tested against an
++  in-process loopback SMTP server. Without the feature the binary still refuses to start (`mail::build_transport`) rather than drop
++  mail. aiosmtplib specifics kept: implicit TLS on 465, STARTTLS required on 587 or `SMTP_STARTTLS`, otherwise opportunistic,
++  AUTH only with a username, 20 s timeout, explicit envelope sender/recipient, per-recipient 5xx classification.
++  INTENTIONAL SECURITY DEVIATION: configured credentials force STARTTLS (legacy would send them in cleartext to a server that did not
++  offer it). Not yet exercised: real STARTTLS/implicit-TLS handshakes, AUTH over TLS, the 20 s timeout.
+ 
+ ## QUESTIONS
+ 
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/dlq.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/dlq.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/dlq.rs	2026-11-25 07:21:32.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/dlq.rs	2026-11-25 07:40:25.216324332 +0000
+@@ -5,16 +5,20 @@
+ //! * Relay (`source: "relay"`): an ALLOW-list. Only opaque identifiers and the event's type/time survive; string
+ //!   values are cut to 128 characters; the outbound `envelope` address becomes `envelopeHash` (16 hex of the
+ //!   SHA-256 of the stripped, lower-cased address); `reason` is address-redacted and cut to 300 characters.
+-//! * Worker (`source: "invite"`): a DENY-list. Only [`SECRET_URL_FIELDS`] are removed. Everything else rides to
+-//!   Kafka, INCLUDING the invitee/user `email` of invite / reset / verification events, and `reason` is NOT
+-//!   redacted (legacy `test_dlq_never_carries_the_raw_secret_url` asserts the email survives). Reproduced
+-//!   exactly; flagged in the migration doc as a recommendation for the owner, not changed here.
++//! * Worker (`source: "invite"`): a DENY-list for secrets PLUS personal-data scrubbing. [`SECRET_URL_FIELDS`] are
++//!   removed (as in legacy); INTENTIONAL SECURITY DEVIATION FROM LEGACY (2026-11-25, owner-approved): every field whose
++//!   name ends in `email` (case-insensitive: `email`, `ownerEmail`, `recipientEmail`) is dropped, every remaining string
++//!   value (at any depth) and `reason` have e-mail addresses replaced by `<email>`, and the envelope carries
++//!   `"schema": 2`. Legacy copied the invitee/user `email` and the raw SMTP reply (which usually quotes the recipient)
++//!   to Kafka, which has no ACLs. Correlation and replay need only `eventId`/`type` (+ org/user ids): the single-use
++//!   secrets and the recipient are re-read from the outbox row / auth-svc by `eventId`, never from the DLQ. Records
++//!   written before this change (no `schema` key) keep their old shape and are read the same way; they are NOT rewritten.
+ //!
+ //! Legacy `json.dumps` writes `", "` / `": "` separators and ASCII-escapes non-ASCII; `serde_json` writes
+ //! compact UTF-8. Both are the same JSON. The message key is the event id (legacy sent no key); the Kafka
+ //! trace-context header is not injected (OpenTelemetry is not ported).
+ //!
+-//! STATUS: written without a compiler; never compiled or executed.
++//! STATUS: compiled and unit-tested (see `tests` below and `testkit.rs`); not exercised against a broker.
+ 
+ use bliss_kafka::producer::{Message, Producer};
+ use bliss_kafka::security::SecurityConfig;
+@@ -84,15 +88,40 @@
+         .into_bytes()
+ }
+ 
++/// A DLQ field that holds an e-mail address by name (`email`, `ownerEmail`, `recipientEmail`, ...).
++fn is_email_field(key: &str) -> bool {
++    key.to_ascii_lowercase().ends_with("email")
++}
++
++/// Recursively redact addresses inside string values. Numbers, booleans and structure are untouched.
++fn scrub_value(value: &Value) -> Value {
++    match value {
++        Value::String(s) => Value::String(redact_email_addresses(s)),
++        Value::Array(items) => Value::Array(items.iter().map(scrub_value).collect()),
++        Value::Object(map) => Value::Object(
++            map.iter()
++                .filter(|(k, _)| !is_email_field(k))
++                .map(|(k, v)| (k.clone(), scrub_value(v)))
++                .collect(),
++        ),
++        other => other.clone(),
++    }
++}
++
+ pub fn worker_dlq_envelope(event: &Event, error: &str) -> Vec<u8> {
+     let safe: Map<String, Value> = event
+         .iter()
+-        .filter(|(k, _)| !SECRET_URL_FIELDS.contains(&k.as_str()))
+-        .map(|(k, v)| (k.clone(), v.clone()))
++        .filter(|(k, _)| !SECRET_URL_FIELDS.contains(&k.as_str()) && !is_email_field(k))
++        .map(|(k, v)| (k.clone(), scrub_value(v)))
+         .collect();
+-    json!({"reason": error, "source": "invite", "event": Value::Object(safe)})
+-        .to_string()
+-        .into_bytes()
++    json!({
++        "reason": redact_email_addresses(error),
++        "source": "invite",
++        "schema": 2,
++        "event": Value::Object(safe),
++    })
++    .to_string()
++    .into_bytes()
+ }
+ 
+ pub struct KafkaDlq {
+@@ -183,26 +212,84 @@
+     }
+ 
+     #[test]
+-    fn worker_deny_list_strips_only_the_secret_fields() {
++    fn worker_envelope_drops_secrets_and_every_email_field() {
+         let e = ev(json!({
+             "eventId": "e", "type": "password.reset.requested", "userId": "u", "email": "a@b.test",
+             "resetUrl": "https://app/reset?token=SUPER-SECRET", "ownerEmail": "o@x.com", "recipientEmail": "r@x.com",
+-            "inviteUrl": "i", "verifyUrl": "v"
++            "inviteUrl": "i", "verifyUrl": "v", "orgId": "o1", "inviteeEMAIL": "caps@x.com"
+         }));
+         let raw = worker_dlq_envelope(&e, "smtp connection refused");
+         let text = String::from_utf8_lossy(&raw).into_owned();
+-        assert!(
+-            !text.contains("SUPER-SECRET")
+-                && !text.contains("o@x.com")
+-                && !text.contains("r@x.com")
+-        );
++        for leaked in [
++            "SUPER-SECRET",
++            "o@x.com",
++            "r@x.com",
++            "a@b.test",
++            "caps@x.com",
++        ] {
++            assert!(
++                !text.contains(leaked),
++                "{leaked} must not reach the DLQ: {text}"
++            );
++        }
+         let env: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+         assert_eq!(env["source"], "invite");
++        assert_eq!(
++            env["schema"], 2,
++            "new records are marked so tooling can tell them from legacy ones"
++        );
++        // Correlation and replay identifiers survive.
++        assert_eq!(env["event"]["eventId"], "e");
++        assert_eq!(env["event"]["type"], "password.reset.requested");
+         assert_eq!(env["event"]["userId"], "u");
++        assert_eq!(env["event"]["orgId"], "o1");
+         assert_eq!(
+-            env["event"]["email"], "a@b.test",
+-            "legacy keeps the invitee/user email"
++            env["reason"], "smtp connection refused",
++            "a reason without an address is unchanged"
+         );
+-        assert_eq!(env["reason"], "smtp connection refused");
++    }
++
++    #[test]
++    fn worker_envelope_redacts_addresses_in_reason_and_in_nested_values() {
++        let e = ev(json!({
++            "eventId": "e", "orgName": "Acme", "note": "contact jane@acme.test please",
++            "nested": {"deep": ["x", "mail bob@acme.test now"], "inviterEmail": "z@acme.test", "n": 7, "ok": true}
++        }));
++        let raw = worker_dlq_envelope(&e, "550 5.1.1 <jane@acme.test>: user unknown");
++        let text = String::from_utf8_lossy(&raw).into_owned();
++        for leaked in ["jane@acme.test", "bob@acme.test", "z@acme.test"] {
++            assert!(!text.contains(leaked), "{leaked}: {text}");
++        }
++        let env: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
++        assert_eq!(
++            env["event"]["orgName"], "Acme",
++            "ordinary text is untouched"
++        );
++        assert_eq!(env["event"]["nested"]["n"], 7);
++        assert_eq!(env["event"]["nested"]["ok"], true);
++        assert!(
++            env["reason"]
++                .as_str()
++                .is_some_and(|r| r.contains("user unknown") && r.starts_with("550 5.1.1"))
++        );
++    }
++
++    /// Records already on the topic were written by the legacy worker (no `schema`, address present). The envelope keys are
++    /// unchanged, so anything that reads `reason` / `source` / `event.eventId` keeps working on both generations.
++    #[test]
++    fn legacy_records_and_new_records_share_the_envelope_shape() {
++        let legacy = r#"{"reason": "smtp down", "source": "invite", "event": {"eventId": "e", "type": "invite.created", "email": "a@b.test"}}"#;
++        let old: Value = serde_json::from_str(legacy).unwrap_or(Value::Null);
++        let new: Value = serde_json::from_slice(&worker_dlq_envelope(
++            &ev(json!({"eventId": "e", "type": "invite.created", "email": "a@b.test"})),
++            "smtp down",
++        ))
++        .unwrap_or(Value::Null);
++        for key in ["reason", "source", "event"] {
++            assert!(old.get(key).is_some() && new.get(key).is_some(), "{key}");
++        }
++        assert_eq!(old["event"]["eventId"], new["event"]["eventId"]);
++        assert_eq!(old["event"]["type"], new["event"]["type"]);
++        assert!(old.get("schema").is_none() && new["schema"] == 2);
+     }
+ }
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/lettre_transport.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/lettre_transport.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/lettre_transport.rs	2026-11-25 07:21:32.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/lettre_transport.rs	2026-11-25 07:39:09.901440225 +0000
+@@ -1,21 +1,21 @@
+-//! The real SMTP transport, on `lettre` (async, tokio, rustls). NOT part of the default build: it is compiled
+-//! only with the `smtp-lettre` feature, which needs the `lettre` crate added to the workspace lock
+-//! (`REQUESTS.md`, `NEW-CRATES-NEEDED`: `lettre = { version = "0.11", default-features = false, features =
+-//! ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots" or "rustls-native-certs"] }`;
+-//! the lead picks the TLS root feature set to match the workspace).
+-//!
+-//! REVIEW BEFORE ENABLING: this was written from memory of the lettre 0.11 API, never compiled, and the exact
+-//! feature names / method signatures must be checked against the locked version. No SMTP protocol or MIME
+-//! encoding is hand-written: lettre does both.
++//! The real SMTP transport, on `lettre` 0.11 (async, tokio, rustls + ring + native roots). Compiled only with the
++//! `smtp-lettre` feature (owner approval Q-LETTRE, 2026-11-25; features `builder smtp-transport tokio1 tokio1-rustls ring
++//! rustls-native-certs`, no pool: one connection per send, like `aiosmtplib.send`). No SMTP protocol or MIME encoding is
++//! hand-written: lettre does both. Certificate and hostname verification are lettre's defaults and are never relaxed.
+ //!
+ //! Mapping to the legacy `aiosmtplib.send(...)`:
+-//!   port 465            -> implicit TLS (`use_tls=True`)            -> `Tls::Wrapper`
+-//!   SMTP_STARTTLS / 587 -> STARTTLS required (`start_tls=True`)     -> `Tls::Required`
+-//!   otherwise           -> `start_tls=None`: upgrade if offered     -> `Tls::Opportunistic` (Mailpit: plain)
++//!   port 465            -> implicit TLS (`use_tls=True`)            -> `TlsMode::Wrapper`
++//!   SMTP_STARTTLS / 587 -> STARTTLS required (`start_tls=True`)     -> `TlsMode::Required`
++//!   otherwise           -> `start_tls=None`: upgrade if offered     -> `TlsMode::Opportunistic` (Mailpit: plain)
+ //!   envelope sender / recipient are explicit (`Envelope`), never derived from the headers.
+ //!   timeout 20 s; AUTH only when SMTP_USERNAME is set.
+ //!
+-//! STATUS: written without a compiler; never compiled or executed.
++//! INTENTIONAL SECURITY DEVIATION: configured credentials force STARTTLS (see [`tls_mode`]); legacy would send them in
++//! cleartext to a server that did not offer it.
++//!
++//! STATUS: compiled, clippy-clean and unit-tested against an in-process loopback SMTP server (plaintext, AUTH refusal,
++//! 5xx classification, refused connection). NOT yet exercised: a real STARTTLS / implicit-TLS handshake, AUTH success over
++//! TLS, the 20 s timeout, and Mailpit/real relays (needs a TLS-capable test server on an isolated host).
+ 
+ use lettre::address::Envelope;
+ use lettre::message::header::{ContentType, HeaderName, HeaderValue};
+@@ -27,6 +27,34 @@
+ use crate::mail::{MailTransport, OutgoingMail, SMTP_TIMEOUT, SmtpFailure};
+ use crate::ports::BoxFuture;
+ 
++/// How the connection is secured.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum TlsMode {
++    /// Implicit TLS from the first byte (port 465).
++    Wrapper,
++    /// STARTTLS is mandatory: no TLS, no mail, no credentials.
++    Required,
++    /// Upgrade when the server offers it, else stay in plaintext (a local catcher such as Mailpit).
++    Opportunistic,
++}
++
++/// Legacy mapping (`aiosmtplib.send`): 465 -> implicit TLS; `SMTP_STARTTLS` or 587 -> STARTTLS required; otherwise
++/// opportunistic.
++///
++/// INTENTIONAL SECURITY DEVIATION FROM LEGACY: when SMTP credentials are configured, an "opportunistic" connection is
++/// upgraded to STARTTLS-required. Legacy `aiosmtplib` would still log in on a server that did not offer STARTTLS, i.e.
++/// send the password in cleartext; lettre behaves the same. A deployment that authenticates against a server without
++/// STARTTLS must now fix the server (or use 465); there is no override on purpose.
++pub fn tls_mode(implicit_tls: bool, starttls: bool, has_credentials: bool) -> TlsMode {
++    if implicit_tls {
++        TlsMode::Wrapper
++    } else if starttls || has_credentials {
++        TlsMode::Required
++    } else {
++        TlsMode::Opportunistic
++    }
++}
++
+ pub struct LettreTransport {
+     transport: AsyncSmtpTransport<Tokio1Executor>,
+ }
+@@ -41,12 +69,10 @@
+         implicit_tls: bool,
+     ) -> Result<Self, String> {
+         let params = TlsParameters::new(host.to_owned()).map_err(|e| format!("smtp tls: {e}"))?;
+-        let tls = if implicit_tls {
+-            Tls::Wrapper(params)
+-        } else if starttls {
+-            Tls::Required(params)
+-        } else {
+-            Tls::Opportunistic(params)
++        let tls = match tls_mode(implicit_tls, starttls, !username.is_empty()) {
++            TlsMode::Wrapper => Tls::Wrapper(params),
++            TlsMode::Required => Tls::Required(params),
++            TlsMode::Opportunistic => Tls::Opportunistic(params),
+         };
+         let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
+             .port(port)
+@@ -169,3 +195,254 @@
+         })
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::mail::{Mailbox as Mb, OutgoingAttachment};
++    use std::sync::{Arc, Mutex};
++    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
++    use tokio::net::TcpListener;
++
++    fn mail() -> OutgoingMail {
++        OutgoingMail {
++            envelope_sender: "bounce@mail.example".into(),
++            envelope_recipient: "real@dest.example".into(),
++            from: Mb {
++                name: "Bliss".into(),
++                address: "noreply@mail.example".into(),
++            },
++            to_header: "shown@list.example".into(),
++            cc_header: None,
++            reply_to: None,
++            subject: "Hello \u{e9}".into(),
++            message_id: "<abc@mail.example>".into(),
++            list_unsubscribe: None,
++            text_body: "plain body".into(),
++            html_body: "<p>html body</p>".into(),
++            attachments: vec![],
++        }
++    }
++
++    #[test]
++    fn tls_mode_matches_legacy_and_never_sends_credentials_in_cleartext() {
++        use TlsMode::*;
++        // (implicit, starttls, has_credentials) -> mode
++        assert_eq!(tls_mode(true, false, false), Wrapper);
++        assert_eq!(tls_mode(true, true, true), Wrapper);
++        assert_eq!(tls_mode(false, true, false), Required);
++        assert_eq!(
++            tls_mode(false, false, false),
++            Opportunistic,
++            "Mailpit-style plain catcher keeps working"
++        );
++        assert_eq!(
++            tls_mode(false, false, true),
++            Required,
++            "credentials force STARTTLS (security deviation)"
++        );
++    }
++
++    #[test]
++    fn message_has_explicit_envelope_alternative_body_and_attachments() {
++        let mut m = mail();
++        m.attachments = vec![
++            OutgoingAttachment {
++                filename: "a.pdf".into(),
++                maintype: "application".into(),
++                subtype: "pdf".into(),
++                data: vec![1, 2, 3],
++            },
++            OutgoingAttachment {
++                filename: "weird".into(),
++                maintype: "no spaces".into(),
++                subtype: "x".into(),
++                data: vec![9],
++            },
++        ];
++        let msg = build_message(&m).expect("builds");
++        assert_eq!(
++            msg.envelope()
++                .to()
++                .iter()
++                .map(ToString::to_string)
++                .collect::<Vec<_>>(),
++            vec!["real@dest.example"]
++        );
++        assert_eq!(
++            msg.envelope().from().map(ToString::to_string).as_deref(),
++            Some("bounce@mail.example")
++        );
++        let raw = String::from_utf8_lossy(&msg.formatted()).into_owned();
++        assert!(raw.contains("multipart/mixed") && raw.contains("multipart/alternative"));
++        assert!(
++            raw.contains("To: shown@list.example"),
++            "display To is not the envelope"
++        );
++        assert!(
++            raw.contains("application/octet-stream"),
++            "an unusable type falls back to octet-stream"
++        );
++        assert!(raw.contains("Message-ID: <abc@mail.example>"));
++    }
++
++    #[test]
++    fn header_injection_through_list_unsubscribe_cannot_add_a_header() {
++        let mut m = mail();
++        m.list_unsubscribe = Some("https://x/u>\r\nBcc: evil@x.example".into());
++        // Either refused or neutralised, but never a new header line.
++        if let Ok(msg) = build_message(&m) {
++            let raw = String::from_utf8_lossy(&msg.formatted()).into_owned();
++            assert!(
++                !raw.contains("\r\nBcc:"),
++                "CRLF in List-Unsubscribe must not start a header: {raw}"
++            );
++        }
++    }
++
++    #[test]
++    fn unparseable_addresses_are_permanent_build_failures() {
++        let mut m = mail();
++        m.to_header = "not an address".into();
++        assert!(build_message(&m).is_err());
++    }
++
++    /// A minimal single-connection SMTP server on loopback (no TLS, no STARTTLS offered). It records every command line.
++    async fn fake_smtp(rcpt_reply: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
++        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
++        let port = listener.local_addr().expect("addr").port();
++        let log = Arc::new(Mutex::new(Vec::new()));
++        let seen = Arc::clone(&log);
++        tokio::spawn(async move {
++            // Serve every connection until the test ends (lettre may open more than one).
++            while let Ok((sock, _)) = listener.accept().await {
++                let seen = Arc::clone(&seen);
++                tokio::spawn(async move {
++                    let (r, mut w) = sock.into_split();
++                    let mut r = BufReader::new(r);
++                    let _ = w.write_all(b"220 fake ESMTP\r\n").await;
++                    let mut in_data = false;
++                    let mut line = String::new();
++                    loop {
++                        line.clear();
++                        if r.read_line(&mut line).await.unwrap_or(0) == 0 {
++                            break;
++                        }
++                        let l = line.trim_end().to_owned();
++                        if in_data {
++                            if l == "." {
++                                in_data = false;
++                                let _ = w.write_all(b"250 queued\r\n").await;
++                            } else if let Ok(mut g) = seen.lock() {
++                                g.push(format!("DATA| {l}"));
++                            }
++                            continue;
++                        }
++                        if let Ok(mut g) = seen.lock() {
++                            g.push(l.clone());
++                        }
++                        let up = l.to_ascii_uppercase();
++                        let reply: &str = if up.starts_with("EHLO") {
++                            "250-fake\r\n250 AUTH PLAIN LOGIN\r\n"
++                        } else if up.starts_with("MAIL FROM") {
++                            "250 ok\r\n"
++                        } else if up.starts_with("RCPT TO") {
++                            rcpt_reply
++                        } else if up.starts_with("DATA") {
++                            in_data = true;
++                            "354 go\r\n"
++                        } else if up.starts_with("AUTH") {
++                            "235 ok\r\n"
++                        } else if up.starts_with("QUIT") {
++                            let _ = w.write_all(b"221 bye\r\n").await;
++                            break;
++                        } else {
++                            "250 ok\r\n"
++                        };
++                        let _ = w.write_all(reply.as_bytes()).await;
++                    }
++                });
++            }
++        });
++        (port, log)
++    }
++
++    #[tokio::test]
++    async fn delivers_in_plaintext_without_auth_when_no_credentials_are_configured() {
++        let (port, log) = fake_smtp("250 ok\r\n").await;
++        let t = LettreTransport::new("127.0.0.1", port, "", "", false, false).expect("transport");
++        t.send(&mail()).await.expect("delivered");
++        let log = log.lock().expect("log").clone();
++        assert!(
++            log.iter().any(|l| l == "MAIL FROM:<bounce@mail.example>"),
++            "{log:?}"
++        );
++        assert!(
++            log.iter().any(|l| l == "RCPT TO:<real@dest.example>"),
++            "{log:?}"
++        );
++        assert!(
++            !log.iter()
++                .any(|l| l.to_ascii_uppercase().starts_with("AUTH")),
++            "no credentials, no AUTH"
++        );
++        assert!(
++            log.iter().any(|l| l.starts_with("DATA| Subject:")),
++            "the message body was sent"
++        );
++    }
++
++    #[tokio::test]
++    async fn a_recipient_refusal_is_classified_with_its_smtp_code() {
++        let (port, _log) = fake_smtp("550 5.1.1 <real@dest.example>: user unknown\r\n").await;
++        let t = LettreTransport::new("127.0.0.1", port, "", "", false, false).expect("transport");
++        let failure = t.send(&mail()).await.expect_err("refused");
++        assert_eq!(failure.code, Some(550));
++        assert_eq!(
++            crate::mail::permanent_smtp_code(&failure),
++            Some(550),
++            "5xx is permanent"
++        );
++    }
++
++    #[tokio::test]
++    async fn credentials_are_never_sent_to_a_server_that_does_not_offer_starttls() {
++        let (port, log) = fake_smtp("250 ok\r\n").await;
++        let t = LettreTransport::new("127.0.0.1", port, "user", "hunter2-password", false, false)
++            .expect("transport");
++        let failure = t
++            .send(&mail())
++            .await
++            .expect_err("must refuse to continue in plaintext");
++        assert!(
++            crate::mail::permanent_smtp_code(&failure).is_none(),
++            "a TLS failure is not a 5xx reply: it is retried, not dead-lettered"
++        );
++        let log = log.lock().expect("log").clone();
++        assert!(
++            !log.iter()
++                .any(|l| l.to_ascii_uppercase().starts_with("AUTH")),
++            "AUTH must not be attempted: {log:?}"
++        );
++        assert!(
++            !log.iter()
++                .any(|l| l.contains("hunter2") || l.contains("aHVudGVyMi")),
++            "password never on the wire"
++        );
++        assert!(
++            !failure.message.contains("hunter2-password"),
++            "the secret is not in the error text"
++        );
++    }
++
++    #[tokio::test]
++    async fn a_refused_connection_is_a_transient_failure_without_a_code() {
++        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
++        let port = listener.local_addr().expect("addr").port();
++        drop(listener); // nothing listens any more
++        let t = LettreTransport::new("127.0.0.1", port, "", "", false, false).expect("transport");
++        let failure = t.send(&mail()).await.expect_err("connection refused");
++        assert_eq!(failure.code, None);
++        assert!(crate::mail::permanent_smtp_code(&failure).is_none());
++    }
++}
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/mail.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/mail.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/mail.rs	2026-11-25 07:21:32.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/mail.rs	2026-11-25 08:11:32.719178999 +0000
+@@ -5,8 +5,8 @@
+ //!   envelope is, header sanitising, the Reply-To / List-Unsubscribe rules, MIME type fallback, permanent vs
+ //!   transient classification, and the bounded retry chain (5 attempts, 0.5 s doubling to 8 s).
+ //! * The wire part is the [`MailTransport`] trait. NO SMTP protocol or MIME encoder is hand-written here: the
+-//!   workspace has no SMTP crate, so the only implementation is `lettre_transport` behind the `smtp-lettre`
+-//!   feature (REQUESTS.md `NEW-CRATES-NEEDED`). Without it the binary refuses to start ([`build_transport`]).
++//!   the only implementation is `lettre_transport` (lettre 0.11) behind the `smtp-lettre` feature, which is a DEFAULT feature and
++//!   is also passed explicitly by the Dockerfile. A build without it refuses to start ([`build_transport`]) rather than drop mail.
+ //!
+ //! The SMTP ENVELOPE sender is always the deployment's authenticated address and the envelope recipient is this
+ //! one copy's address, whoever the headers name (legacy `sender=` / `recipients=[to]`).
+@@ -259,7 +259,7 @@
+     #[cfg(not(feature = "smtp-lettre"))]
+     {
+         let _ = settings;
+-        Err("this build has no SMTP transport (feature `smtp-lettre` needs the `lettre` crate; see REQUESTS.md NEW-CRATES-NEEDED); refusing to start rather than drop mail".to_owned())
++        Err("this build has no SMTP transport (built without the default `smtp-lettre` feature); refusing to start rather than drop mail".to_owned())
+     }
+ }
+ 
+@@ -436,4 +436,43 @@
+         );
+         assert_eq!(t.1.lock().map(|n| *n).unwrap_or(0), 2);
+     }
++
++    fn default_settings() -> Settings {
++        Settings::from_env(&bliss_config::Env::from_pairs(
++            Vec::<(String, String)>::new(),
++        ))
++        .expect("default settings")
++    }
++
++    /// The production image must be able to send mail: the DEFAULT build includes the SMTP transport.
++    #[cfg(feature = "smtp-lettre")]
++    #[test]
++    fn a_build_with_smtp_starts_a_transport() {
++        assert!(build_transport(&default_settings()).is_ok());
++    }
++
++    /// A build WITHOUT the feature must refuse to start, never run as a worker that silently drops mail.
++    #[cfg(not(feature = "smtp-lettre"))]
++    #[test]
++    fn a_build_without_smtp_refuses_to_start() {
++        let Err(error) = build_transport(&default_settings()) else {
++            panic!("a build without SMTP must not produce a transport");
++        };
++        assert!(error.contains("refusing to start"), "{error}");
++    }
++
++    /// Guards the Dockerfile/manifest contract: `smtp-lettre` is a default feature of this crate.
++    #[test]
++    fn smtp_lettre_is_a_default_feature() {
++        let manifest = include_str!("../Cargo.toml");
++        assert!(
++            manifest.contains("default = [\"smtp-lettre\"]"),
++            "smtp-lettre must stay in the default feature set"
++        );
++        let dockerfile = include_str!("../Dockerfile");
++        assert!(
++            dockerfile.contains("--features smtp-lettre"),
++            "the Dockerfile must build with SMTP explicitly"
++        );
++    }
+ }
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/testkit.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/testkit.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/testkit.rs	2026-11-25 07:28:32.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/email-worker/src/testkit.rs	2026-11-25 07:40:25.307325880 +0000
+@@ -556,41 +556,84 @@
+         .lock()
+         .map(|g| g.clone())
+         .unwrap_or_default();
+-    // LEGACY PARITY (owner decision Q-LEGACY-FLAWS, default "reproduced as legacy"): `_to_dlq` strips only the secret
+-    // URL fields and publishes `reason` and the rest of the event as they are, so the owner's address DOES ride the DLQ
+-    // today, exactly as in the Python worker. The first version of this test asserted the FIXED behaviour; that is kept
+-    // below as an ignored test until the owner decides.
++    // INTENTIONAL SECURITY DEVIATION FROM LEGACY (owner-approved 2026-11-25): neither the event's address fields nor the
++    // address inside the raw SMTP failure text ride the DLQ. The legacy worker copied both.
+     let envelope = String::from_utf8_lossy(&published[0].1).into_owned();
+     assert!(
+-        envelope.contains("owner@example.com"),
+-        "legacy parity: the address is not redacted from the DLQ envelope"
++        !envelope.contains("owner@example.com"),
++        "the owner address never rides the DLQ: {envelope}"
++    );
++    let parsed: Value = serde_json::from_slice(&published[0].1).unwrap_or(Value::Null);
++    assert_eq!(parsed["event"]["eventId"], EVENT, "correlation id survives");
++    assert_eq!(parsed["source"], "invite");
++    assert_eq!(parsed["schema"], 2);
++    assert!(
++        parsed["reason"]
++            .as_str()
++            .is_some_and(|r| r.starts_with("smtp down for ")),
++        "reason keeps its meaning"
+     );
+ }
+ 
++/// Captures formatted tracing output so a test can assert nothing personal was logged.
++#[derive(Clone, Default)]
++struct LogSink(Arc<Mutex<Vec<u8>>>);
++
++impl std::io::Write for LogSink {
++    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
++        if let Ok(mut g) = self.0.lock() {
++            g.extend_from_slice(buf);
++        }
++        Ok(buf.len())
++    }
++    fn flush(&mut self) -> std::io::Result<()> {
++        Ok(())
++    }
++}
++
++impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogSink {
++    type Writer = LogSink;
++    fn make_writer(&'a self) -> Self::Writer {
++        self.clone()
++    }
++}
++
+ #[tokio::test(start_paused = true)]
+-#[ignore = "Q-LEGACY-FLAWS: asserts the FIXED behaviour (no personal address in the DLQ); enable only if the owner chooses to fix the legacy leak"]
+-async fn the_owner_address_never_rides_the_dlq_if_the_flaw_is_fixed() {
++async fn no_personal_address_reaches_the_logs_on_the_failure_to_dlq_path() {
++    let sink = LogSink::default();
++    let subscriber = tracing_subscriber::fmt()
++        .with_writer(sink.clone())
++        .with_max_level(tracing::Level::TRACE)
++        .finish();
++    let _guard = tracing::subscriber::set_default(subscriber);
+     let r = rig();
+     if let Ok(mut f) = r.mailer.fail.lock() {
+         *f = Some(MailError {
+             message: "smtp down for owner@example.com".into(),
+-            permanent: true,
++            permanent: false,
+         });
+     }
+     let ev = bytes(
+         json!({"type": "org.delete_requested", "eventId": EVENT, "ownerUserId": USER, "ownerEmail": "owner@example.com",
+         "orgName": "Acme", "purgeAfter": "2026-12-12T05:00:00Z"}),
+     );
+-    r.worker.handle_message(&ev).await;
+-    let published = r
+-        .dlq
+-        .published
+-        .lock()
+-        .map(|g| g.clone())
+-        .unwrap_or_default();
++    for _ in 0..3 {
++        r.worker.handle_message(&ev).await;
++    }
++    assert_eq!(
++        r.dlq_count(),
++        1,
++        "the path under test (failure -> DLQ) actually ran"
++    );
++    let logs =
++        String::from_utf8_lossy(&sink.0.lock().map(|g| g.clone()).unwrap_or_default()).into_owned();
++    assert!(
++        logs.contains("invite_routed_to_dlq") || logs.contains("invite_email_failed"),
++        "logs were captured: {logs}"
++    );
+     assert!(
+-        !String::from_utf8_lossy(&published[0].1).contains("owner@example.com"),
+-        "the Owner address never rides the DLQ"
++        !logs.contains("owner@example.com"),
++        "address leaked into logs: {logs}"
+     );
+ }
+ 
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/messaging-svc/src/gojson.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/messaging-svc/src/gojson.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/messaging-svc/src/gojson.rs	2026-11-25 07:21:32.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/messaging-svc/src/gojson.rs	2026-11-25 07:41:03.742067018 +0000
+@@ -185,4 +185,15 @@
+             "{\"m\":\"a\\u003cb\\u003e\\u0026c\\u2028\"}"
+         );
+     }
++
++    /// Go 1.26 `encoding/json` string escaping: `\b`/`\f`/`\n`/`\r`/`\t` short forms, other C0 controls as lowercase
++    /// `\u00xx`, DEL and non-ASCII literal (UTF-8), `<>&` and U+2028/2029 as `\uXXXX`.
++    #[test]
++    fn marshal_matches_go_on_controls_separators_and_unicode() {
++        let value = serde_json::json!({"m": "\u{8}\u{c}\n\r\t\u{1}\u{1f}\u{7f}é😀\u{2029}&/\"\\"});
++        assert_eq!(
++            String::from_utf8(marshal(&value)).unwrap(),
++            "{\"m\":\"\\b\\f\\n\\r\\t\\u0001\\u001f\u{7f}é😀\\u2029\\u0026/\\\"\\\\\"}"
++        );
++    }
+ }
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/telemetry-svc/src/activity.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/telemetry-svc/src/activity.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/telemetry-svc/src/activity.rs	2026-11-25 07:28:33.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/telemetry-svc/src/activity.rs	2026-11-25 07:41:51.129770331 +0000
+@@ -168,7 +168,7 @@
+                 '\u{8}' => out.push_str("\\b"),
+                 '\u{c}' => out.push_str("\\f"),
+                 c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+-                c if (c as u32) < 0x7f || c == '\u{7f}' => out.push(c),
++                c if (c as u32) < 0x7f => out.push(c), // CPython escapes DEL (0x7f) too: ESCAPE_ASCII = [^ -~]
+                 c => {
+                     let mut units = [0u16; 2];
+                     for unit in c.encode_utf16(&mut units) {
+@@ -522,6 +522,28 @@
+         assert_eq!(python_json_sorted(&BTreeMap::new()), "{}");
+     }
+ 
++    /// Differential against CPython: `expected` was produced by running
++    /// `json.dumps(d, separators=(",", ":"), sort_keys=True)` (ensure_ascii default) on the same pairs.
++    #[test]
++    fn detail_json_matches_cpython_on_hard_characters() {
++        let detail = BTreeMap::from([
++            ("k1".to_owned(), "\u{e9}".to_owned()),
++            ("k2".to_owned(), "\u{1f600}".to_owned()),
++            ("k3".to_owned(), "\u{2028}\u{2029}".to_owned()),
++            ("k4".to_owned(), "\u{7f}".to_owned()),
++            ("k5".to_owned(), "\u{1}\u{1f}\u{8}\u{c}".to_owned()),
++            ("k6".to_owned(), "a\"b\\c/d".to_owned()),
++            ("k7".to_owned(), "<&>".to_owned()),
++            ("k8".to_owned(), "\u{ffff}\u{d7ff}\u{10ffff}".to_owned()),
++            ("k9".to_owned(), "tab\u{9}here\u{d}\u{a}".to_owned()),
++            ("\u{e9}".to_owned(), "key-nonascii".to_owned()),
++            ("B".to_owned(), "b".to_owned()),
++            ("a".to_owned(), "a".to_owned()),
++        ]);
++        let expected = r#"{"B":"b","a":"a","k1":"\u00e9","k2":"\ud83d\ude00","k3":"\u2028\u2029","k4":"\u007f","k5":"\u0001\u001f\b\f","k6":"a\"b\\c/d","k7":"<&>","k8":"\uffff\ud7ff\udbff\udfff","k9":"tab\there\r\n","\u00e9":"key-nonascii"}"#;
++        assert_eq!(python_json_sorted(&detail), expected);
++    }
++
+     #[test]
+     fn isoformat_and_timestamp_parsing_follow_python() {
+         assert_eq!(
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/tools/dev/audit.sh /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/tools/dev/audit.sh
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/tools/dev/audit.sh	2026-11-23 05:33:25.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/tools/dev/audit.sh	2026-11-25 08:21:16.125157998 +0000
+@@ -14,11 +14,12 @@
+   fi
+ done
+ # chrono (RUSTSEC-2026-0543, unmaintained) IS in the build graph and is ignored on one condition:
+-# its only direct dependent is rskafka. Anything new that starts using it must be looked at.
++# its only direct dependents are telemetry-svc and integrations-svc (owner decision D-C1; rskafka left the workspace with the rdkafka
++# switch, D-10). Anything new that starts using it must be looked at.
+ dependents="$(cargo tree --workspace --all-features --target all -i chrono -e normal --depth 1 2>/dev/null | grep -E '^[|` ]*[├└]' | sed -E 's/^[^a-zA-Z]*([a-zA-Z0-9_-]+) .*/\1/' | sort -u | tr '\n' ' ')"
+-if [ "$dependents" != "rskafka " ]; then
+-  echo "FAIL: chrono's direct dependents are now: ${dependents:-<none>} (expected only rskafka); the RUSTSEC-2026-0543 ignore no longer applies" >&2
++if [ "$dependents" != "integrations-svc telemetry-svc " ]; then
++  echo "FAIL: chrono's direct dependents are now: ${dependents:-<none>} (expected only integrations-svc and telemetry-svc); the RUSTSEC-2026-0543 ignore no longer applies" >&2
+   exit 1
+ fi
+-echo "ignored advisories apply only to crates absent from the build graph (verified); chrono only via rskafka (verified)"
++echo "ignored advisories apply only to crates absent from the build graph (verified); chrono only via integrations-svc and telemetry-svc (verified)"
+ cargo audit
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/ack.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/ack.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/ack.rs	2026-11-25 07:27:41.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/ack.rs	2026-11-25 07:42:10.933123311 +0000
+@@ -511,6 +511,53 @@
+         assert_eq!(retry_delay(1, -1.0), Duration::ZERO);
+     }
+ 
++    /// Failure 6 (2026-11-25): the window is half-open `[0, capped)` for EVERY attempt and every draw, including the
++    /// draws that used to round up to exactly `capped`, NaN and out-of-range input, and attempt counts that overflow.
++    #[test]
++    fn retry_delay_never_reaches_its_window_and_never_overflows() {
++        let draws = [
++            0.0,
++            f64::MIN_POSITIVE,
++            0.5,
++            0.999_999,
++            1.0 - f64::EPSILON,
++            1.0,
++            7.0,
++            f64::INFINITY,
++            f64::NAN,
++            -0.0,
++            -3.0,
++        ];
++        let mut previous_window = Duration::ZERO;
++        for attempt in (0..=70).chain([300, 4096, u32::MAX - 1, u32::MAX]) {
++            // The window is what a draw just below 1.0 can reach; it must be monotone and capped.
++            let window = (RETRY_BASE.as_secs_f64()
++                * 2f64.powi(attempt.saturating_sub(1).min(32) as i32))
++            .min(RETRY_MAX.as_secs_f64());
++            let window = Duration::from_secs_f64(window);
++            assert!(
++                window >= previous_window && window <= RETRY_MAX,
++                "attempt {attempt}"
++            );
++            previous_window = window;
++            for draw in draws {
++                let delay = retry_delay(attempt, draw);
++                assert!(
++                    delay < window,
++                    "attempt {attempt} draw {draw}: {delay:?} must be < {window:?}"
++                );
++            }
++            assert_eq!(
++                retry_delay(attempt, 0.0),
++                Duration::ZERO,
++                "attempt {attempt}"
++            );
++        }
++        assert_eq!(previous_window, RETRY_MAX, "the cap is reached");
++        // attempt 0 is treated as attempt 1 (1-based like backoff.Policy.Delay).
++        assert_eq!(retry_delay(0, 0.25), retry_delay(1, 0.25));
++    }
++
+     #[test]
+     fn only_429_5xx_and_transport_errors_are_retried() {
+         assert_eq!(classify_status(200), Attempt::Delivered);
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/bin/ws-gateway.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/bin/ws-gateway.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/bin/ws-gateway.rs	2026-11-25 07:21:33.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/bin/ws-gateway.rs	2026-11-25 08:10:31.388524651 +0000
+@@ -1737,11 +1737,12 @@
+ 
+     let shutdown_hub = hub.clone();
+     let shutdown_signal = shutdown_tx.clone();
++    // SIGTERM (docker stop / Kubernetes) as well as Ctrl-C: see `ws_gateway::shutdown` (F-ws-01).
++    let signal = ws_gateway::shutdown::shutdown_signal();
+     let shutdown = async move {
+-        if tokio::signal::ctrl_c().await.is_ok() {
+-            let _ = shutdown_signal.send(true);
+-            shutdown_hub.close_all().await;
+-        }
++        signal.await;
++        let _ = shutdown_signal.send(true);
++        shutdown_hub.close_all().await;
+     };
+     let server_result = axum::serve(listener, app(state))
+         .with_graceful_shutdown(shutdown)
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/lib.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/lib.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/lib.rs	2026-11-25 07:21:33.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/lib.rs	2026-11-25 08:11:32.861181127 +0000
+@@ -22,6 +22,7 @@
+ pub mod revoke;
+ pub mod route_consumer;
+ pub mod router;
++pub mod shutdown;
+ pub mod signalling;
+ pub mod ttlcache;
+ pub mod turn;
+diff -ruN -x target -x Cargo.lock /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/shutdown.rs /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/shutdown.rs
+--- /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/0acc76d2-51e2-4d47-a227-bdf3cb772bd7/scratchpad/base2/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/shutdown.rs	1970-01-01 00:00:00.000000000 +0000
++++ /home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services/ws-gateway/src/shutdown.rs	2026-11-25 08:14:08.609515233 +0000
+@@ -0,0 +1,68 @@
++//! Process shutdown signal for the gateway (audit finding F-ws-01).
++//!
++//! `docker stop` / Kubernetes send **SIGTERM**; a terminal sends SIGINT. The gateway used to wait for Ctrl-C (SIGINT) only, so a
++//! container stop skipped the graceful path (sockets closed, presence withdrawn, outbox flushed) and was SIGKILLed after the grace
++//! period. This future completes on EITHER signal.
++//!
++//! The SIGTERM handler is registered when [`shutdown_signal`] is CALLED, not when the future is first polled, so there is no window
++//! in which a signal arriving between "decided to listen" and "started listening" takes the default action (terminate).
++
++use std::future::Future;
++
++/// Completes when the process receives SIGTERM or SIGINT (Ctrl-C). If the SIGTERM handler cannot be installed it falls back to
++/// SIGINT alone, as before. Must be called inside a Tokio runtime.
++pub fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
++    #[cfg(unix)]
++    let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
++    async move {
++        #[cfg(unix)]
++        {
++            match terminate {
++                Some(mut terminate) => {
++                    tokio::select! {
++                        _ = tokio::signal::ctrl_c() => {}
++                        _ = terminate.recv() => {}
++                    }
++                }
++                None => {
++                    tokio::signal::ctrl_c().await.ok();
++                }
++            }
++        }
++        #[cfg(not(unix))]
++        {
++            tokio::signal::ctrl_c().await.ok();
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::time::Duration;
++
++    /// ONE sequential test, on purpose: signals are process-wide, so two tests that each register a listener and one of which
++    /// sends SIGTERM would wake each other (the second listener would see the first test's signal).
++    ///
++    /// Sends the test process a real SIGTERM (via `kill`; `unsafe` is forbidden in this workspace). The handler is already
++    /// installed because `shutdown_signal()` registers eagerly, so the default "terminate the process" action cannot fire.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn pending_until_a_real_sigterm_arrives_then_completes() {
++        let mut shutdown = Box::pin(shutdown_signal());
++        // No signal yet: the future must stay pending (a shutdown future that returns at once would stop the server at boot).
++        assert!(
++            tokio::time::timeout(Duration::from_millis(200), &mut shutdown)
++                .await
++                .is_err()
++        );
++        let status = std::process::Command::new("kill")
++            .args(["-TERM", &std::process::id().to_string()])
++            .status()
++            .expect("kill is available");
++        assert!(status.success());
++        tokio::time::timeout(Duration::from_secs(5), shutdown)
++            .await
++            .expect("SIGTERM must complete the shutdown future");
++    }
++}

@@ -1,0 +1,54 @@
+00-metadata	0	0s	cargo metadata --locked --format-version 1
+01-ws-check	0	34s	cargo check --workspace --all-targets --locked
+02-ws-check-allfeat	0	50s	cargo check --workspace --all-features --all-targets --locked
+10-check-auth-svc	0	12s	cargo check -p auth-svc --all-targets --locked
+11-check-allfeat-auth-svc	0	0s	cargo check -p auth-svc --all-features --all-targets --locked
+10-check-billing-svc	0	7s	cargo check -p billing-svc --all-targets --locked
+11-check-allfeat-billing-svc	0	6s	cargo check -p billing-svc --all-features --all-targets --locked
+10-check-doc-converter	0	6s	cargo check -p doc-converter --all-targets --locked
+11-check-allfeat-doc-converter	0	22s	cargo check -p doc-converter --all-features --all-targets --locked
+10-check-email-worker	0	3s	cargo check -p email-worker --all-targets --locked
+11-check-allfeat-email-worker	0	1s	cargo check -p email-worker --all-features --all-targets --locked
+10-check-integrations-svc	0	3s	cargo check -p integrations-svc --all-targets --locked
+11-check-allfeat-integrations-svc	0	1s	cargo check -p integrations-svc --all-features --all-targets --locked
+10-check-messaging-svc	0	12s	cargo check -p messaging-svc --all-targets --locked
+11-check-allfeat-messaging-svc	0	3s	cargo check -p messaging-svc --all-features --all-targets --locked
+10-check-notification-svc	0	8s	cargo check -p notification-svc --all-targets --locked
+11-check-allfeat-notification-svc	0	2s	cargo check -p notification-svc --all-features --all-targets --locked
+10-check-sticky-relay	0	19s	cargo check -p sticky-relay --all-targets --locked
+11-check-allfeat-sticky-relay	0	0s	cargo check -p sticky-relay --all-features --all-targets --locked
+10-check-sticky-svc	0	2s	cargo check -p sticky-svc --all-targets --locked
+11-check-allfeat-sticky-svc	0	1s	cargo check -p sticky-svc --all-features --all-targets --locked
+10-check-task-svc	0	5s	cargo check -p task-svc --all-targets --locked
+11-check-allfeat-task-svc	0	1s	cargo check -p task-svc --all-features --all-targets --locked
+10-check-telemetry-svc	0	10s	cargo check -p telemetry-svc --all-targets --locked
+11-check-allfeat-telemetry-svc	0	0s	cargo check -p telemetry-svc --all-features --all-targets --locked
+10-check-ws-gateway	0	6s	cargo check -p ws-gateway --all-targets --locked
+11-check-allfeat-ws-gateway	0	0s	cargo check -p ws-gateway --all-features --all-targets --locked
+03-ws-release	0	864s	cargo build --workspace --release --locked
+04-ws-release-allfeat	0	638s	cargo build --workspace --release --all-features --locked
+20-release-auth-svc	0	143s	cargo build -p auth-svc --release --locked
+21-release-allfeat-auth-svc	0	1s	cargo build -p auth-svc --release --all-features --locked
+20-release-billing-svc	0	66s	cargo build -p billing-svc --release --locked
+21-release-allfeat-billing-svc	0	1s	cargo build -p billing-svc --release --all-features --locked
+20-release-doc-converter	0	18s	cargo build -p doc-converter --release --locked
+21-release-allfeat-doc-converter	0	0s	cargo build -p doc-converter --release --all-features --locked
+20-release-email-worker	0	76s	cargo build -p email-worker --release --locked
+21-release-allfeat-email-worker	0	0s	cargo build -p email-worker --release --all-features --locked
+20-release-integrations-svc	0	52s	cargo build -p integrations-svc --release --locked
+21-release-allfeat-integrations-svc	0	0s	cargo build -p integrations-svc --release --all-features --locked
+20-release-messaging-svc	0	173s	cargo build -p messaging-svc --release --locked
+21-release-allfeat-messaging-svc	0	0s	cargo build -p messaging-svc --release --all-features --locked
+20-release-notification-svc	0	66s	cargo build -p notification-svc --release --locked
+21-release-allfeat-notification-svc	0	1s	cargo build -p notification-svc --release --all-features --locked
+20-release-sticky-relay	0	141s	cargo build -p sticky-relay --release --locked
+21-release-allfeat-sticky-relay	0	0s	cargo build -p sticky-relay --release --all-features --locked
+20-release-sticky-svc	0	41s	cargo build -p sticky-svc --release --locked
+21-release-allfeat-sticky-svc	0	1s	cargo build -p sticky-svc --release --all-features --locked
+20-release-task-svc	0	65s	cargo build -p task-svc --release --locked
+21-release-allfeat-task-svc	0	1s	cargo build -p task-svc --release --all-features --locked
+20-release-telemetry-svc	0	68s	cargo build -p telemetry-svc --release --locked
+21-release-allfeat-telemetry-svc	0	1s	cargo build -p telemetry-svc --release --all-features --locked
+20-release-ws-gateway	0	107s	cargo build -p ws-gateway --release --locked
+21-release-allfeat-ws-gateway	0	0s	cargo build -p ws-gateway --release --all-features --locked
+22-release-email-worker-lettre	0	1s	cargo build -p email-worker --release --locked --features smtp-lettre

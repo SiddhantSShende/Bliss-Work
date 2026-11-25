@@ -162,8 +162,59 @@ async fn json_405(response: Response) -> Response {
 
 const KNOWN_PATHS: [&str; 3] = ["/healthz", "/readyz", "/metrics"];
 
-async fn method_or_not_found(_method: Method, uri: Uri) -> Response {
+/// A path (no trailing slash) that is exactly a legacy route template.
+fn is_route(path: &str) -> bool {
+    if KNOWN_PATHS.contains(&path)
+        || path == "/api/v1/integrations"
+        || path == "/api/v1/integrations/app-credentials"
+        || path == "/internal/messages/send"
+    {
+        return true;
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    let single = |s: &&str| !s.is_empty();
+    match segments.as_slice() {
+        ["", "api", "v1", "integrations", id] => single(id),
+        ["", "api", "v1", "integrations", "app-credentials", vendor] => single(vendor),
+        [
+            "",
+            "api",
+            "v1",
+            "integrations",
+            provider,
+            "connect",
+            "start",
+        ] => single(provider),
+        ["", "ext", provider, "oauth", "callback"] => single(provider),
+        _ => false,
+    }
+}
+
+async fn method_or_not_found(
+    _method: Method,
+    headers: axum::http::HeaderMap,
+    uri: Uri,
+) -> Response {
     let path = uri.path();
+    // Starlette `redirect_slashes`: a path with trailing slashes whose stripped form is a route answers 307 to
+    // `http://<host><stripped>?<query>` (scheme `http`: uvicorn rewrites it from X-Forwarded-Proto only for trusted
+    // peers, which is not modelled here).
+    if path != "/" && path.ends_with('/') {
+        let stripped = path.trim_end_matches('/');
+        if !stripped.is_empty() && is_route(stripped) {
+            let host = headers
+                .get("host")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("localhost");
+            let query = uri.query().map_or_else(String::new, |q| format!("?{q}"));
+            if let Ok(location) = HeaderValue::from_str(&format!("http://{host}{stripped}{query}"))
+            {
+                let mut response = StatusCode::TEMPORARY_REDIRECT.into_response();
+                response.headers_mut().insert("location", location);
+                return response;
+            }
+        }
+    }
     let known = KNOWN_PATHS.contains(&path)
         || path == "/api/v1/integrations"
         || path.starts_with("/api/v1/integrations/")
@@ -220,11 +271,21 @@ pub fn caller(result: AuthResult) -> Result<Caller, ApiError> {
 }
 
 pub fn parse_org(value: &str) -> Result<OrgId, ApiError> {
-    OrgId::parse(value).map_err(|_| ApiError::new(401, "missing claims"))
+    OrgId::parse(value).map_err(|_| claim_uuid_error())
 }
 
 pub fn parse_user(value: &str) -> Result<UserId, ApiError> {
-    UserId::parse(value).map_err(|_| ApiError::new(401, "missing claims"))
+    UserId::parse(value).map_err(|_| claim_uuid_error())
+}
+
+/// D-I7: an `org_id`/`sub` claim that is not a UUID. Rust: 401 `missing claims`; legacy: the value is bound to a
+/// uuid column, so the database rejects it (unhandled 500 `internal_error`).
+fn claim_uuid_error() -> ApiError {
+    if crate::legacy_exact::D_I7_INVALID_CLAIM_UUID_IS_500 {
+        ApiError::internal()
+    } else {
+        ApiError::new(401, "missing claims")
+    }
 }
 
 fn is_admin(principal: &Principal) -> bool {
@@ -814,8 +875,14 @@ async fn disconnect_connection(
     let caller = caller(auth)?;
     let org = parse_org(&caller.principal.org_id)?;
     let user = parse_user(&caller.principal.user_id)?;
-    let id =
-        Uuid::parse_str(&connection_id).map_err(|_| ApiError::new(404, "connection not found"))?;
+    // D-I1: a non-UUID id. Rust: 404 `connection not found`; legacy: the str is bound to a uuid column => 500.
+    let id = Uuid::parse_str(&connection_id).map_err(|_| {
+        if crate::legacy_exact::D_I1_NON_UUID_CONNECTION_ID_IS_500 {
+            ApiError::internal()
+        } else {
+            ApiError::new(404, "connection not found")
+        }
+    })?;
     // A user's own connection is always theirs. An org-wide one (owner NULL) needs org_admin;
     // folded into the WHERE so a non-admin gets the same "not found" as a nonexistent id.
     let admin = is_admin(&caller.principal);
