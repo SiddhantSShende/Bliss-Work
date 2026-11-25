@@ -18,13 +18,28 @@ use crate::apierror::StoreError;
 
 pub const PURGE_BATCH_SIZE: i64 = 2000;
 
-/// `orgPurgeTables` (migrations 0001-0045), in the legacy order.
-pub const ORG_PURGE_TABLES: [&str; 28] = [
+/// `orgPurgeTables` (migrations 0001-0048), in the legacy order.
+pub const ORG_PURGE_TABLES: [&str; 40] = [
     "message_reactions",
     "message_hides",
     "message_stars",
     "message_forwards",
     "messages",
+    // External mailboxes (0046/0047_ext_mail*.sql), children first. Local rows only: purging an org never reaches out to a member's
+    // mail provider; the credentials in ext_mail_accounts go with the rows (and, last of all, with org_keys). The tables exist (the
+    // shared migration runner applies the legacy files) and are empty while EXTMAIL_ENABLED is off.
+    "ext_mail_attachments",
+    "ext_mail_send_attempts",
+    "ext_mail_staged_attachments",
+    "ext_mail_audit",
+    "ext_mail_oauth_states",
+    "ext_mail_outgoing",
+    "ext_mail_sync_runs",
+    "ext_mail_messages",
+    "ext_mail_org_usage",
+    "ext_mail_org_state",
+    "ext_mail_folders",
+    "ext_mail_accounts",
     "mail_recipients",
     "mail_deliveries",
     "mail_messages",
@@ -202,7 +217,31 @@ mod tests {
         assert!(position("channel_messages") < position("channels"));
         assert!(position("calls") < position("call_series"));
         assert_eq!(ORG_PURGE_TABLES.last(), Some(&"org_keys"));
-        assert_eq!(ORG_PURGE_TABLES.len(), 28);
+        assert_eq!(ORG_PURGE_TABLES.len(), 40);
+        // External-mail children precede their parents, all precede `messages`' successors, and nothing is listed twice.
+        let ext = [
+            "ext_mail_attachments",
+            "ext_mail_send_attempts",
+            "ext_mail_staged_attachments",
+            "ext_mail_audit",
+            "ext_mail_oauth_states",
+            "ext_mail_outgoing",
+            "ext_mail_sync_runs",
+            "ext_mail_messages",
+            "ext_mail_org_usage",
+            "ext_mail_org_state",
+            "ext_mail_folders",
+            "ext_mail_accounts",
+        ];
+        for pair in ext.windows(2) {
+            assert_eq!(position(pair[1]), position(pair[0]) + 1, "legacy order");
+        }
+        assert!(position("messages") < position("ext_mail_attachments"));
+        assert!(position("ext_mail_accounts") < position("mail_recipients"));
+        let mut sorted = ORG_PURGE_TABLES.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ORG_PURGE_TABLES.len());
     }
 
     #[tokio::test]

@@ -11,7 +11,7 @@ mod common;
 use bliss_db::{OrgId, Tenant};
 use common::harness;
 use sqlx::Row;
-use task_svc::analytics::RANGE_SQL;
+use task_svc::analytics::{ALL_TIME_RANGE_SQL, RANGE_SQL, lifetime_project_sql, open_projects_sql};
 use task_svc::export::{Scope, export_sql};
 use uuid::Uuid;
 
@@ -86,5 +86,71 @@ async fn export_sql_prepares_for_every_scope_and_bound_combination() {
             let rows = query.fetch_all(tx.conn()).await.unwrap();
             assert!(rows.is_empty());
         }
+    }
+}
+
+/// `allTime=true`: with no task visible to the caller the range is the single day `to`, `from` is not a
+/// parameter at all, and the previous window is empty (`prev_start_ts == start_ts`). The earliest-task branch
+/// needs seeded tasks and is covered by the legacy integration tests this ports (see the migration doc).
+#[tokio::test]
+#[ignore = "needs the isolated PostgreSQL from run-postgres-tests.sh"]
+async fn all_time_range_on_an_empty_scope_is_one_day_with_an_empty_baseline() {
+    let h = harness().await;
+    let org = Uuid::now_v7();
+    let me = Uuid::now_v7();
+    for (to, project, is_admin) in [
+        (Some("2026-11-10"), None, true),
+        (Some("2026-11-10"), Some(Uuid::now_v7()), false),
+        (None, None, false),
+    ] {
+        let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
+        let row = sqlx::query(ALL_TIME_RANGE_SQL)
+            .bind(org)
+            .bind(to)
+            .bind(me)
+            .bind(project)
+            .bind(is_admin)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let get = |name: &str| row.try_get::<String, _>(name).unwrap();
+        assert_eq!(get("start_day"), get("end_day"));
+        if let Some(to) = to {
+            assert_eq!(get("end_day"), to);
+            assert!(get("end_ts").starts_with("2026-11-11 00:00:00"));
+        }
+        assert_eq!(get("prev_start_ts"), get("start_ts"));
+    }
+}
+
+/// The two extra project-performance statements prepare and return nothing for an empty org.
+#[tokio::test]
+#[ignore = "needs the isolated PostgreSQL from run-postgres-tests.sh"]
+async fn project_performance_statements_prepare_against_the_schema() {
+    let h = harness().await;
+    let org = Uuid::now_v7();
+    let me = Uuid::now_v7();
+    for is_admin in [true, false] {
+        let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
+        let open = sqlx::query(&open_projects_sql())
+            .bind(org)
+            .bind("2026-11-01 00:00:00+00")
+            .bind("2026-11-08 00:00:00+00")
+            .bind(me)
+            .bind(None::<Uuid>)
+            .bind(is_admin)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        assert!(open.is_empty());
+        let lifetime = sqlx::query(&lifetime_project_sql())
+            .bind(org)
+            .bind(&[Uuid::now_v7()][..])
+            .bind(me)
+            .bind(is_admin)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        assert!(lifetime.is_empty());
     }
 }

@@ -4,7 +4,9 @@
 //!
 //! * The order id is resolved to its purchase through `credit_purchase_attempts` (so a delayed event for a
 //!   superseded order still finds its purchase), then the purchase row is locked `FOR UPDATE` before any
-//!   transition. An order id unknown to purchases is looked up as a donation.
+//!   transition. An order id unknown to purchases is looked up as a donation of the earlier direct-Razorpay flow
+//!   (`payment_provider = 'razorpay'` only): a donation owned by AEIV is settled solely by AEIV's events, so a
+//!   Razorpay event naming its order id is `ignored / unknown order`.
 //! * Org is NEVER read from the payload: settlement uses the stored row (D-01 class S/I statements).
 //! * `payment.captured` is the only settlement signal (`order.paid` / `payment.authorized` are acknowledged);
 //!   `payment.failed` is an ATTEMPT failure and never makes the purchase terminal.
@@ -124,7 +126,7 @@ pub async fn razorpay_webhook(
     let Some(purchase_id) = purchase_id else {
         // Not a purchase order: maybe a donation.
         let Some(donation) =
-            donations::lock_by_gateway_order_id(&mut tx, &gateway_order_id).await?
+            donations::lock_razorpay_by_gateway_order_id(&mut tx, &gateway_order_id).await?
         else {
             tx.commit().await?;
             return Ok(status_json(&[
@@ -141,7 +143,11 @@ pub async fn razorpay_webhook(
                 ]));
             };
             let currency_ok = entity.get("currency") == Some(&Value::String("INR".to_owned()));
-            if !json_eq_i64(entity.get("amount"), donation.amount_inr_paise) || !currency_ok {
+            // Only direct-Razorpay rows reach here, and those always carry an INR amount; a NULL cannot match.
+            let amount_ok = donation
+                .amount_inr_paise
+                .is_some_and(|paise| json_eq_i64(entity.get("amount"), paise));
+            if !amount_ok || !currency_ok {
                 log_event!(
                     error,
                     "razorpay_donation_webhook_amount_mismatch",

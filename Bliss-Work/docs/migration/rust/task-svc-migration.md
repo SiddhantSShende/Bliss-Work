@@ -233,6 +233,17 @@ All overview date maths is PostgreSQL: range defaults, swap, 400-day cap, the eq
 `channel_id` UUID answers 404 (legacy forwards it to messaging-svc), project-ranking ties ordered by project id (legacy order undefined), "today" is the DB clock.
 `tests/analytics_export.rs` (`#[ignore]`d, real PostgreSQL) pins the range SQL and prepares the export SQL for every scope/bound combination.
 
+#### Overview delta 2026-11-25 (legacy `tasks_analytics.py` change)
+
+Ported: `allTime` query param (pydantic lax bool, 422 `bool_parsing` otherwise; `from` ignored; start = earliest task visible to the caller via
+`ALL_TIME_RANGE_SQL`, same project/member scope, clamped to `to`, no 400-day cap/swap; previous window empty so deltas/trends are null);
+Project Performance = tasks in window UNION `status='ACTIVE'` UNION `COMPLETED` with `completed_at` in window (`open_projects_sql`; non-admin held to
+`_AUTHORIZED_PROJECT`), never truncated (`OVERVIEW_PROJECTS_LIMIT` removed), whole-history completed/total for projects included only by the latter two
+(`lifetime_project_sql`), null `trendPct` for them, order = tasks desc, case-folded name, id. Approximation: `casefold` covers the common
+`str.casefold()` cases only. Unit tests: ranking/trend/bool/SQL-shape in `analytics.rs`; `#[ignore]`d PostgreSQL tests in `tests/analytics_export.rs`
+(compiled, not run: no PostgreSQL available without docker). The legacy integration tests (`test_workspace_overview_analytics.py`) that seed data have no
+Rust equivalent yet.
+
 ### Findings of the whole-service re-audit (real gaps found, now fixed)
 
 1. No request-id, security-header, body-size, CORS, 404/405-JSON or rate-limit layer existed. Added (`middleware.rs`).

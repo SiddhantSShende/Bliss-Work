@@ -19,20 +19,33 @@
 //! Percentages are f64 computed exactly as Python does (`n / d * 100`); serde_json prints the shortest
 //! round-trip text like Python's `repr`. Task titles and project names are decrypted per row.
 //!
+//! `allTime=true` (overview): `from` is ignored; the range starts at the earliest task the caller may see
+//! ([`ALL_TIME_RANGE_SQL`]: same project/member scope as every other query, never a global MIN) and ends at
+//! `to` (default today UTC); there is no 400-day cap and no swap. The previous-period baseline is the EMPTY
+//! window `[start, start)`, so every KPI delta and project trend is null instead of invented.
+//!
+//! Project Performance lists every project that (a) has tasks created in the window, or (b) is still ACTIVE
+//! (including a not-started project with no tasks), or (c) was COMPLETED inside the window, subject to the
+//! same visibility rule the Projects list uses for a non-admin ([`authorized_project`]); it is never
+//! truncated. A project included only by (b)/(c) reports its whole-history completed/total and a null trend.
+//!
 //! Known approximations: an invalid UUID in `channel_id` answers 404 (legacy forwards the raw string to
 //! messaging-svc, whose answer is not in this repository); per-project ranking ties are ordered by
-//! project id (legacy order is whatever the unordered `GROUP BY` returned); response timestamps are
+//! project id (legacy order is whatever the unordered `GROUP BY` returned); the project-performance tie-break
+//! uses `str.casefold()`, which [`casefold`] reproduces for the common cases (full Unicode lower-casing plus
+//! `ß`/`ſ`/`ς`/`ﬁ`-style folds), not every special-case mapping; response timestamps are
 //! Python `isoformat()` text from PostgreSQL.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use bliss_error::{ApiError, FieldError};
+use bliss_error::{ApiError, FieldError, Loc};
 use serde::Serialize;
+use serde_json::json;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
@@ -45,7 +58,6 @@ use crate::reads::offset_value;
 
 const DEFAULT_TASKS_LIMIT: i64 = 20;
 const MAX_TASKS_LIMIT: i64 = 100;
-const OVERVIEW_PROJECTS_LIMIT: usize = 10;
 const OVERVIEW_WORKLOAD_LIMIT: i64 = 20;
 
 // ---------------------------------------------------------------------------------------------
@@ -827,11 +839,69 @@ SELECT to_char(s, 'YYYY-MM-DD') AS start_day, \
        to_char(s - (e + 1 - s), 'YYYY-MM-DD') || ' 00:00:00+00' AS prev_start_ts \
 FROM r";
 
+/// The `allTime=true` range, same output columns as [`RANGE_SQL`]. `$1` org, `$2` `to` (nullable date text,
+/// default today UTC), `$3` me, `$4` project (nullable), `$5` is_admin. The start is the earliest
+/// `tasks.created_at` UNDER THE CALLER'S SCOPE (the same project/member predicates as every query below, so an
+/// older task the caller cannot see never shifts the range), clamped to `to`; with no visible task it is `to`
+/// itself. `prev_start_ts` equals `start_ts`: the previous window is empty.
+pub const ALL_TIME_RANGE_SQL: &str = "\
+WITH f AS (SELECT MIN(t.created_at) AS first_at FROM tasks t WHERE t.org_id = $1 \
+             AND ($4::uuid IS NULL OR t.project_id = $4::uuid) \
+             AND ($5::boolean OR (t.sender_id = $3 OR EXISTS (SELECT 1 FROM task_assignees ta_mine \
+                  WHERE ta_mine.org_id = t.org_id AND ta_mine.task_id = t.id AND ta_mine.assignee_id = $3)))), \
+     b AS (SELECT COALESCE(CAST($2 AS date), (now() AT TIME ZONE 'UTC')::date) AS e FROM f), \
+     r AS (SELECT CASE WHEN f.first_at IS NULL THEN b.e \
+                       ELSE LEAST((f.first_at AT TIME ZONE 'UTC')::date, b.e) END AS s, b.e AS e \
+           FROM f, b) \
+SELECT to_char(s, 'YYYY-MM-DD') AS start_day, \
+       to_char(e, 'YYYY-MM-DD') AS end_day, \
+       to_char(s, 'YYYY-MM-DD') || ' 00:00:00+00' AS start_ts, \
+       to_char(e + 1, 'YYYY-MM-DD') || ' 00:00:00+00' AS end_ts, \
+       to_char(s, 'YYYY-MM-DD') || ' 00:00:00+00' AS prev_start_ts \
+FROM r";
+
+/// Projects that belong in Project Performance besides those with tasks in the window: still ACTIVE, or
+/// COMPLETED inside the window. Layout `$1 org, $2 start, $3 end, $4 me, $5 project (nullable), $6 is_admin`
+/// (the admin keeps the org-wide view; a non-admin is held to `_AUTHORIZED_PROJECT`).
+pub fn open_projects_sql() -> String {
+    format!(
+        "SELECT p.id FROM projects p WHERE p.org_id = $1 \
+         AND (p.status = 'ACTIVE' OR \
+              (p.status = 'COMPLETED' AND p.completed_at >= CAST($2 AS timestamptz) \
+                                      AND p.completed_at < CAST($3 AS timestamptz))) \
+         AND ($5::uuid IS NULL OR p.id = $5::uuid) AND ($6::boolean OR {})",
+        authorized_project("$4")
+    )
+}
+
+/// Whole-history per-task completion for projects with no task in the window (no date bound; same member
+/// scoping). `$1 org, $2 project ids, $3 me, $4 is_admin`.
+pub fn lifetime_project_sql() -> String {
+    format!(
+        "SELECT t.project_id, t.id AS task_id, \
+                COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, \
+                COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED') \
+                    AS remaining_incomplete \
+         FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
+         WHERE t.org_id = $1 AND t.project_id = ANY($2) {} \
+         GROUP BY t.project_id, t.id",
+        member_where("$3", "$4")
+    )
+}
+
 /// `member_where` / `project_where` / `workload_where` over the fixed parameter layout
 /// `$1 org, $2 start, $3 end, $4 me, $5 project (nullable), $6 is_admin`.
 const PROJECT_WHERE: &str = "AND ($5::uuid IS NULL OR t.project_id = $5::uuid)";
 const MEMBER_WHERE: &str = "AND ($6::boolean OR (t.sender_id = $4 OR EXISTS (SELECT 1 FROM task_assignees ta_mine \
     WHERE ta_mine.org_id = t.org_id AND ta_mine.task_id = t.id AND ta_mine.assignee_id = $4)))";
+
+/// [`MEMBER_WHERE`] with other placeholders (`member_where("$4", "$6") == MEMBER_WHERE`).
+fn member_where(me: &str, is_admin: &str) -> String {
+    format!(
+        "AND ({is_admin}::boolean OR (t.sender_id = {me} OR EXISTS (SELECT 1 FROM task_assignees ta_mine \
+    WHERE ta_mine.org_id = t.org_id AND ta_mine.task_id = t.id AND ta_mine.assignee_id = {me})))"
+    )
+}
 const WORKLOAD_WHERE: &str = "AND ($6::boolean OR ta.assignee_id = $4)";
 
 struct Window<'a> {
@@ -928,12 +998,73 @@ fn project_totals(rows: &[PgRow]) -> Result<(Vec<Uuid>, HashMap<Uuid, ProjectTot
     Ok((order, totals))
 }
 
-/// The top projects by unique-task count (stable: ties keep `order`).
-fn rank_projects(order: &[Uuid], totals: &HashMap<Uuid, ProjectTotals>) -> Vec<Uuid> {
-    let mut ranked = order.to_vec();
-    ranked.sort_by_key(|id| std::cmp::Reverse(totals.get(id).map_or(0, |t| t.total)));
-    ranked.truncate(OVERVIEW_PROJECTS_LIMIT);
+/// `str.casefold()` for the sort key: full lower-casing plus the folds that differ from it for common text.
+pub fn casefold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{00df}' | '\u{1e9e}' => out.push_str("ss"),
+            '\u{017f}' => out.push('s'),
+            '\u{03c2}' => out.push('\u{03c3}'),
+            '\u{fb00}' => out.push_str("ff"),
+            '\u{fb01}' => out.push_str("fi"),
+            '\u{fb02}' => out.push_str("fl"),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+/// Every project, most unique tasks first; ties (which include every zero-task project) break by
+/// case-folded name, then by id text, so the order never shuffles between requests. Never truncated.
+fn rank_projects(
+    ids: &[Uuid],
+    totals: &HashMap<Uuid, ProjectTotals>,
+    names: &HashMap<Uuid, String>,
+) -> Vec<Uuid> {
+    let mut ranked = ids.to_vec();
+    ranked.sort_by_cached_key(|id| {
+        (
+            std::cmp::Reverse(totals.get(id).map_or(0, |t| t.total)),
+            casefold(names.get(id).map_or("", String::as_str)),
+            id.to_string(),
+        )
+    });
     ranked
+}
+
+/// The per-project trend: the rate change against the previous window, null for a project reported over its
+/// whole history (no like-for-like window) or with no previous tasks.
+fn project_trend(
+    id: &Uuid,
+    totals: &ProjectTotals,
+    lifetime_only: &HashSet<Uuid>,
+    prev_totals: &HashMap<Uuid, ProjectTotals>,
+) -> Option<f64> {
+    if lifetime_only.contains(id) {
+        return None;
+    }
+    prev_totals
+        .get(id)
+        .filter(|p| p.total > 0)
+        .map(|p| rate(totals.completed, totals.total) - rate(p.completed, p.total))
+}
+
+/// pydantic lax `bool` for the `allTime` query parameter.
+fn all_time_value(params: &[(String, String)]) -> Result<bool, FieldError> {
+    let Some(raw) = last_param(params, "allTime") else {
+        return Ok(false);
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "t" | "yes" | "y" | "on" => Ok(true),
+        "0" | "false" | "f" | "no" | "n" | "off" => Ok(false),
+        _ => Err(FieldError::new(
+            "bool_parsing",
+            vec![Loc::from("query"), Loc::from("allTime")],
+            "Input should be a valid boolean, unable to interpret input",
+            json!(raw),
+        )),
+    }
 }
 
 pub async fn workspace_overview(
@@ -951,6 +1082,7 @@ pub async fn workspace_overview(
     let me = parse_user(&principal.user_id)?;
     let org_id = org.as_uuid();
     let is_admin = principal.roles.iter().any(|role| role == "org_admin");
+    let all_time = all_time_value(&params).map_err(|error| ApiError::validation(&[error]))?;
     let from_day = overview_day(last_param(&params, "from"));
     let to_day = overview_day(last_param(&params, "to"));
     // `if projectId:` (empty is absent); a non-UUID reaches PostgreSQL in legacy and fails there (500).
@@ -964,12 +1096,24 @@ pub async fn workspace_overview(
         .begin(bliss_db::Tenant::new(org))
         .await
         .map_err(|error| internal_db_error("begin overview", error))?;
-    let range = sqlx::query(RANGE_SQL)
-        .bind(from_day)
-        .bind(to_day)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|error| internal_db_error("resolve overview range", error))?;
+    let range = if all_time {
+        // `from` is ignored; the start is the earliest task this caller may see.
+        sqlx::query(ALL_TIME_RANGE_SQL)
+            .bind(org_id)
+            .bind(to_day)
+            .bind(me.as_uuid())
+            .bind(project_filter)
+            .bind(is_admin)
+            .fetch_one(tx.conn())
+            .await
+    } else {
+        sqlx::query(RANGE_SQL)
+            .bind(from_day)
+            .bind(to_day)
+            .fetch_one(tx.conn())
+            .await
+    }
+    .map_err(|error| internal_db_error("resolve overview range", error))?;
     let start_day: String = range.try_get("start_day").map_err(read)?;
     let end_day: String = range.try_get("end_day").map_err(read)?;
     let start_ts: String = range.try_get("start_ts").map_err(read)?;
@@ -1036,15 +1180,56 @@ pub async fn workspace_overview(
         .await
         .map_err(|error| internal_db_error("overview day series", error))?;
 
-    let (order, totals) = project_totals(&per_project)?;
+    let (order, mut totals) = project_totals(&per_project)?;
     let (_, prev_totals) = project_totals(&prev_per_project)?;
-    let ranked = rank_projects(&order, &totals);
+
+    // Every project that belongs in the list: tasks created in the window, UNION still-ACTIVE projects,
+    // UNION projects completed inside the window. A project matching several reasons appears once.
+    let open_rows = sqlx::query(&open_projects_sql())
+        .bind(org_id)
+        .bind(current.start)
+        .bind(current.end)
+        .bind(me.as_uuid())
+        .bind(project_filter)
+        .bind(is_admin)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| internal_db_error("overview open projects", error))?;
+    let mut ids = order;
+    let mut lifetime_ids: Vec<Uuid> = Vec::new();
+    for row in &open_rows {
+        let id: Uuid = row.try_get("id").map_err(read)?;
+        if !totals.contains_key(&id) && !lifetime_ids.contains(&id) {
+            lifetime_ids.push(id);
+        }
+    }
+    // No task of its own in the window: report the project's whole history (same per-task completion rule,
+    // same member scoping, no date bound) rather than a misleading 0/0.
+    if !lifetime_ids.is_empty() {
+        let lifetime_rows = sqlx::query(&lifetime_project_sql())
+            .bind(org_id)
+            .bind(&lifetime_ids[..])
+            .bind(me.as_uuid())
+            .bind(is_admin)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| internal_db_error("overview lifetime projects", error))?;
+        for id in &lifetime_ids {
+            totals.insert(*id, ProjectTotals::default());
+            ids.push(*id);
+        }
+        let (_, lifetime_totals) = project_totals(&lifetime_rows)?;
+        for (id, t) in lifetime_totals {
+            totals.insert(id, t);
+        }
+    }
+    let lifetime_only: HashSet<Uuid> = lifetime_ids.into_iter().collect();
     let mut names: HashMap<Uuid, String> = HashMap::new();
-    if !ranked.is_empty() {
+    if !ids.is_empty() {
         let rows =
             sqlx::query("SELECT id, name_enc FROM projects WHERE org_id = $1 AND id = ANY($2)")
                 .bind(org_id)
-                .bind(&ranked[..])
+                .bind(&ids[..])
                 .fetch_all(tx.conn())
                 .await
                 .map_err(|error| internal_db_error("load project names", error))?;
@@ -1064,6 +1249,7 @@ pub async fn workspace_overview(
         .await
         .map_err(|error| internal_db_error("commit overview", error))?;
 
+    let ranked = rank_projects(&ids, &totals, &names);
     let (breakdown, total_assignments, completed_assignments) =
         breakdown_from_counts(&count_rows(&status_rows)?);
     let (total_unique, completed_unique, overdue_unique, in_progress_unique, _) =
@@ -1077,10 +1263,7 @@ pub async fn workspace_overview(
         .map(|id| {
             let t = totals.get(id);
             let (total, completed) = t.map_or((0, 0), |t| (t.total, t.completed));
-            let trend = prev_totals
-                .get(id)
-                .filter(|p| p.total > 0)
-                .map(|p| rate(completed, total) - rate(p.completed, p.total));
+            let trend = t.and_then(|t| project_trend(id, t, &lifetime_only, &prev_totals));
             ProjectPerformance {
                 project_id: id.to_string(),
                 name: names.get(id).cloned().unwrap_or_default(),
@@ -1241,32 +1424,170 @@ mod tests {
         assert_eq!(overview_day(Some("yesterday")), None);
     }
 
+    fn totals(entries: &[(Uuid, i64, i64)]) -> HashMap<Uuid, ProjectTotals> {
+        entries
+            .iter()
+            .map(|&(id, total, completed)| (id, ProjectTotals { total, completed }))
+            .collect()
+    }
+
     #[test]
-    fn ranking_is_by_unique_task_count_and_keeps_order_on_ties() {
+    fn ranking_is_by_unique_task_count_then_name_then_id() {
         let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
-        let mut totals = HashMap::new();
-        totals.insert(
-            a,
-            ProjectTotals {
-                total: 2,
-                completed: 0,
-            },
-        );
-        totals.insert(
-            b,
-            ProjectTotals {
-                total: 5,
-                completed: 1,
-            },
-        );
-        totals.insert(
-            c,
-            ProjectTotals {
-                total: 2,
-                completed: 2,
-            },
-        );
-        assert_eq!(rank_projects(&[a, b, c], &totals), vec![b, a, c]);
+        let t = totals(&[(a, 2, 0), (b, 5, 1), (c, 2, 2)]);
+        let names: HashMap<Uuid, String> = [(a, "zeta"), (b, "x"), (c, "Alpha")]
+            .into_iter()
+            .map(|(id, n)| (id, n.to_owned()))
+            .collect();
+        // b first (most tasks); a/c tie on 2 and break by case-folded name: "alpha" < "zeta".
+        assert_eq!(rank_projects(&[a, b, c], &t, &names), vec![b, c, a]);
+        // Same names: the id text decides, whatever the input order.
+        let same: HashMap<Uuid, String> = [(a, "p"), (c, "P")]
+            .into_iter()
+            .map(|(id, n)| (id, n.to_owned()))
+            .collect();
+        let t2 = totals(&[(a, 1, 0), (c, 1, 0)]);
+        assert_eq!(rank_projects(&[c, a], &t2, &same), vec![a, c]);
+    }
+
+    /// Legacy `test_every_project_is_returned_not_just_ten`: 25 projects, nothing truncated.
+    #[test]
+    fn ranking_is_never_truncated() {
+        let ids: Vec<Uuid> = (1..=25u128).map(Uuid::from_u128).collect();
+        let t: HashMap<Uuid, ProjectTotals> = ids
+            .iter()
+            .map(|id| {
+                (
+                    *id,
+                    ProjectTotals {
+                        total: 1,
+                        completed: 0,
+                    },
+                )
+            })
+            .collect();
+        let ranked = rank_projects(&ids, &t, &HashMap::new());
+        assert_eq!(ranked.len(), 25);
+        assert_eq!(ranked.iter().collect::<HashSet<_>>().len(), 25);
+    }
+
+    /// Legacy `test_not_started_project_with_no_tasks_is_listed`: zero-task projects rank last, by name.
+    #[test]
+    fn zero_task_projects_sort_after_projects_with_tasks_and_by_name() {
+        let (busy, b, a) = (Uuid::from_u128(9), Uuid::from_u128(1), Uuid::from_u128(2));
+        let t = totals(&[(busy, 1, 0), (b, 0, 0), (a, 0, 0)]);
+        let names: HashMap<Uuid, String> = [(busy, "z"), (b, "B project"), (a, "a project")]
+            .into_iter()
+            .map(|(id, n)| (id, n.to_owned()))
+            .collect();
+        assert_eq!(rank_projects(&[b, a, busy], &t, &names), vec![busy, a, b]);
+    }
+
+    #[test]
+    fn casefold_matches_python_for_common_text() {
+        assert_eq!(casefold("Stra\u{df}e"), "strasse");
+        assert_eq!(casefold("ALPHA"), "alpha");
+        assert_eq!(casefold("\u{3a3}\u{3af}\u{3c2}"), "\u{3c3}\u{3af}\u{3c3}");
+        assert_eq!(casefold(""), "");
+    }
+
+    #[test]
+    fn trend_is_null_for_lifetime_only_projects_and_projects_with_no_previous_tasks() {
+        let (id, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let current = ProjectTotals {
+            total: 4,
+            completed: 3,
+        };
+        let prev = totals(&[(id, 4, 1)]);
+        let none = HashSet::new();
+        // (3/4 - 1/4) * 100 = 50 points.
+        assert_eq!(project_trend(&id, &current, &none, &prev), Some(50.0));
+        // Included only by the ACTIVE / completed-in-window rule: never a trend.
+        let lifetime: HashSet<Uuid> = [id].into_iter().collect();
+        assert_eq!(project_trend(&id, &current, &lifetime, &prev), None);
+        // No tasks in the previous window (or an empty one: allTime): null, not 0.
+        assert_eq!(project_trend(&other, &current, &none, &prev), None);
+        assert_eq!(project_trend(&id, &current, &none, &HashMap::new()), None);
+        let zero = totals(&[(id, 0, 0)]);
+        assert_eq!(project_trend(&id, &current, &none, &zero), None);
+    }
+
+    #[test]
+    fn all_time_parses_like_pydantic_bool_and_defaults_to_false() {
+        let q = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+            v.iter()
+                .map(|(k, x)| ((*k).to_owned(), (*x).to_owned()))
+                .collect()
+        };
+        assert!(!all_time_value(&q(&[])).unwrap());
+        assert!(all_time_value(&q(&[("allTime", "")])).is_err());
+        for yes in ["true", "TRUE", "True", "1", "yes", "on", "t", "y"] {
+            assert!(all_time_value(&q(&[("allTime", yes)])).unwrap(), "{yes}");
+        }
+        for no in ["false", "0", "no", "off", "f", "n"] {
+            assert!(!all_time_value(&q(&[("allTime", no)])).unwrap(), "{no}");
+        }
+        let error = all_time_value(&q(&[("allTime", "maybe")])).unwrap_err();
+        assert_eq!(error.kind, "bool_parsing");
+        // The last occurrence wins, like the other query readers here.
+        assert!(all_time_value(&q(&[("allTime", "false"), ("allTime", "true")])).unwrap());
+    }
+
+    /// The legacy `prev_start = start if allTime else start - (end - start)` and the range rules live in
+    /// SQL (D-C1), so their contract is asserted on the statements.
+    #[test]
+    fn all_time_range_has_an_empty_baseline_and_no_cap_or_swap() {
+        let sql = ALL_TIME_RANGE_SQL;
+        // The previous window starts where the current one starts: [start, start) is empty.
+        assert!(sql.contains("to_char(s, 'YYYY-MM-DD') || ' 00:00:00+00' AS prev_start_ts"));
+        assert!(!sql.contains("e + 1 - s"), "no previous-length arithmetic");
+        // The start is clamped to `to` (min(first, end)) and falls back to `to` when nothing is visible.
+        assert!(sql.contains("LEAST((f.first_at AT TIME ZONE 'UTC')::date, b.e)"));
+        assert!(sql.contains("WHEN f.first_at IS NULL THEN b.e"));
+        // `to` defaults to today (UTC); `from` is not a parameter at all.
+        assert!(sql.contains("COALESCE(CAST($2 AS date), (now() AT TIME ZONE 'UTC')::date)"));
+        // No 400-day cap, no from/to swap.
+        assert!(!sql.contains("400") && !sql.contains("GREATEST"));
+        // Scoped: project and member predicates, never a global MIN. Every placeholder 1..=5 is used.
+        assert!(sql.contains("$4::uuid IS NULL OR t.project_id = $4::uuid"));
+        assert!(sql.contains("$5::boolean OR (t.sender_id = $3"));
+        for n in 1..=5 {
+            assert!(sql.contains(&format!("${n}")), "${n} unused");
+        }
+        assert!(!sql.contains("$6"));
+        // The windowed range keeps its previous-length baseline, its cap and its swap.
+        assert!(RANGE_SQL.contains("s - (e + 1 - s)"));
+        assert!(RANGE_SQL.contains("e1 - s1 > 400") && RANGE_SQL.contains("GREATEST(s0, e0)"));
+    }
+
+    #[test]
+    fn member_where_with_the_overview_layout_is_the_constant() {
+        assert_eq!(member_where("$4", "$6"), MEMBER_WHERE);
+    }
+
+    #[test]
+    fn open_projects_query_selects_active_or_completed_in_window_under_the_visibility_rule() {
+        let sql = open_projects_sql();
+        assert!(sql.contains("p.status = 'ACTIVE'"));
+        assert!(sql.contains(
+            "p.status = 'COMPLETED' AND p.completed_at >= CAST($2 AS timestamptz) \
+                                      AND p.completed_at < CAST($3 AS timestamptz)"
+        ));
+        assert!(sql.contains("$5::uuid IS NULL OR p.id = $5::uuid"));
+        // Admin keeps the org-wide view; everyone else goes through `_AUTHORIZED_PROJECT` bound to $4.
+        assert!(sql.contains(&format!("$6::boolean OR {}", authorized_project("$4"))));
+        assert!(!sql.contains("LIMIT"));
+        assert!(!sql.contains("$7"));
+    }
+
+    #[test]
+    fn lifetime_query_has_no_date_bound_and_the_same_member_scope() {
+        let sql = lifetime_project_sql();
+        assert!(sql.contains("t.project_id = ANY($2)"));
+        assert!(!sql.contains("created_at"), "whole history: no window");
+        assert!(sql.contains(&member_where("$3", "$4")));
+        assert!(sql.contains("GROUP BY t.project_id, t.id"));
+        assert!(!sql.contains("$5"));
     }
 
     #[test]

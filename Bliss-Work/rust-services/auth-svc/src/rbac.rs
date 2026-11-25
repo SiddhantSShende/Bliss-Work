@@ -1,12 +1,17 @@
 //! The one place that decides whether a member-role mutation is allowed (`routes/rbac_policy.py`).
 //!
-//! Rules applied by every route that changes a role or a membership's standing (role change, suspend, remove, leave):
+//! Rules applied by every route that changes a role or a membership's standing (role change, suspend, reactivate, remove, leave):
 //! `target == actor`: the owner gets 409 `OWNER_TRANSFER_REQUIRED` (with `details.transferPath`), anyone else 409
-//! `SELF_ROLE_MODIFICATION_NOT_ALLOWED`; `target == owner`: anyone else 403 `INSUFFICIENT_ROLE_PERMISSIONS`. Separately
-//! ([`assert_admin_governance`]) administrators are governed by the Owner alone: a non-owner may not change/suspend/reactivate/remove
-//! an admin nor grant `org_admin` -> 403 `ADMIN_MANAGEMENT_REQUIRES_OWNER`. `owner_id` MUST come from the database inside the
-//! caller's transaction after `members::lock_org_admins`, never from the token; a NULL owner enforces the self rule only.
-//! Errors carry their machine code (`ApiErr::domain`).
+//! `SELF_ROLE_MODIFICATION_NOT_ALLOWED`; `target == owner`: anyone else 403 `INSUFFICIENT_ROLE_PERMISSIONS` (the owner's standing only ever changes by
+//! a transfer).
+//!
+//! That is the WHOLE policy. An Owner and an admin hold the same member-management authority: either may promote a member, demote, suspend,
+//! reactivate or remove any other admin or member, and invite anyone with any role. The ONLY thing that distinguishes the Owner is as a TARGET.
+//! There is deliberately no "only the Owner may administer admins" rule any more (it was F-11): `assert_admin_governance` and its
+//! `ADMIN_MANAGEMENT_REQUIRES_OWNER` code are gone, and nothing should reintroduce an actor-is-Owner test for these actions.
+//!
+//! `owner_id` MUST come from the database inside the caller's transaction after `members::lock_org_admins`, never from the token; a NULL owner
+//! enforces the self rule only. Errors carry their machine code (`ApiErr::domain`).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
@@ -21,7 +26,6 @@ pub const OWNERSHIP_TRANSFER_FAILED: &str = "OWNERSHIP_TRANSFER_FAILED";
 pub const INSUFFICIENT_ROLE_PERMISSIONS: &str = "INSUFFICIENT_ROLE_PERMISSIONS";
 pub const OWNER_REQUIRED: &str = "OWNER_REQUIRED";
 pub const ORG_DELETION_PENDING: &str = "ORG_DELETION_PENDING";
-pub const ADMIN_MANAGEMENT_REQUIRES_OWNER: &str = "ADMIN_MANAGEMENT_REQUIRES_OWNER";
 pub const SUCCESSOR_MFA_REQUIRED: &str = "SUCCESSOR_MFA_REQUIRED";
 pub const OWNER_MFA_REQUIRED: &str = "OWNER_MFA_REQUIRED";
 pub const STEP_UP_REQUIRED: &str = "STEP_UP_REQUIRED";
@@ -72,27 +76,6 @@ pub fn assert_member_mutation_allowed(
     Ok(())
 }
 
-/// `assert_admin_governance`.
-pub fn assert_admin_governance(
-    actor_id: &str,
-    owner_id: Option<&str>,
-    target_is_admin: bool,
-    grants_admin: bool,
-) -> Result<(), ApiErr> {
-    if !(target_is_admin || grants_admin) {
-        return Ok(());
-    }
-    if owner_id == Some(actor_id) {
-        return Ok(());
-    }
-    Err(rbac_error(
-        403,
-        ADMIN_MANAGEMENT_REQUIRES_OWNER,
-        "only the organization owner can change, suspend or remove an administrator or grant the administrator role",
-        None,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,16 +103,94 @@ mod tests {
         assert!(assert_member_mutation_allowed("a", "o", None).is_ok());
     }
 
+    const OWNER: &str = "owner";
+    const ADMIN: &str = "admin";
+    const OTHER_ADMIN: &str = "other-admin";
+    const MEMBER: &str = "member";
+
+    fn code(actor: &str, target: &str, owner: Option<&str>) -> Option<(u16, String)> {
+        assert_member_mutation_allowed(actor, target, owner)
+            .err()
+            .map(|e| (e.status, e.code()))
+    }
+
+    fn denied(status: u16, c: &str) -> Option<(u16, String)> {
+        Some((status, c.to_owned()))
+    }
+
     #[test]
-    fn admin_governance_is_owner_only() {
-        assert!(assert_admin_governance("a", Some("o"), false, false).is_ok());
+    fn the_legacy_matrix() {
         assert_eq!(
-            assert_admin_governance("a", Some("o"), true, false)
-                .unwrap_err()
-                .code(),
-            ADMIN_MANAGEMENT_REQUIRES_OWNER
+            code(OWNER, OWNER, Some(OWNER)),
+            denied(409, OWNER_TRANSFER_REQUIRED)
         );
-        assert!(assert_admin_governance("o", Some("o"), true, true).is_ok());
-        assert!(assert_admin_governance("a", None, false, true).is_err());
+        assert_eq!(
+            code(ADMIN, ADMIN, Some(OWNER)),
+            denied(409, SELF_ROLE_MODIFICATION_NOT_ALLOWED)
+        );
+        assert_eq!(
+            code(MEMBER, MEMBER, Some(OWNER)),
+            denied(409, SELF_ROLE_MODIFICATION_NOT_ALLOWED)
+        );
+        assert_eq!(
+            code(ADMIN, OWNER, Some(OWNER)),
+            denied(403, INSUFFICIENT_ROLE_PERMISSIONS)
+        );
+        assert_eq!(
+            code(OWNER, ADMIN, Some(OWNER)),
+            None,
+            "the owner administers others as any admin does"
+        );
+        assert_eq!(
+            code(ADMIN, OTHER_ADMIN, Some(OWNER)),
+            None,
+            "an admin administers another admin exactly as the Owner does"
+        );
+        assert_eq!(code(ADMIN, MEMBER, Some(OWNER)), None);
+        // An org with no owner on record: the self rule still holds, nothing owner-specific.
+        assert_eq!(
+            code(ADMIN, ADMIN, None),
+            denied(409, SELF_ROLE_MODIFICATION_NOT_ALLOWED)
+        );
+        assert_eq!(code(ADMIN, OTHER_ADMIN, None), None);
+    }
+
+    #[test]
+    fn owner_and_admins_have_identical_authority_over_admins_and_members() {
+        // Every member-management action (promote, demote, suspend, reactivate, remove) goes through this one function, which takes no "is the
+        // actor the Owner" input for them at all: there is nothing that could make an admin weaker than the Owner.
+        for actor in [OWNER, ADMIN, OTHER_ADMIN] {
+            let admin_target = if actor == OTHER_ADMIN {
+                ADMIN
+            } else {
+                OTHER_ADMIN
+            };
+            assert_eq!(
+                code(actor, admin_target, Some(OWNER)),
+                None,
+                "{actor} -> admin"
+            );
+            assert_eq!(code(actor, MEMBER, Some(OWNER)), None, "{actor} -> member");
+        }
+    }
+
+    #[test]
+    fn nobody_but_a_transfer_touches_the_owner() {
+        for actor in [ADMIN, OTHER_ADMIN, MEMBER] {
+            assert_eq!(
+                code(actor, OWNER, Some(OWNER)),
+                denied(403, INSUFFICIENT_ROLE_PERMISSIONS)
+            );
+        }
+    }
+
+    #[test]
+    fn the_owner_exception_is_about_the_target_not_the_actor() {
+        // Swapping who the Owner is moves the protection with them.
+        assert_eq!(
+            code(ADMIN, OTHER_ADMIN, Some(OTHER_ADMIN)),
+            denied(403, INSUFFICIENT_ROLE_PERMISSIONS)
+        );
+        assert_eq!(code(OTHER_ADMIN, ADMIN, Some(OTHER_ADMIN)), None);
     }
 }

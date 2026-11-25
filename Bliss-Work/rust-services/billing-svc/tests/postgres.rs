@@ -13,17 +13,20 @@ use std::sync::Arc;
 
 use billing_svc::commitment::{self, Commitment};
 use billing_svc::config::Settings;
+use billing_svc::donation_sync::{self, Trigger};
 use billing_svc::error::Fail;
 use billing_svc::exemptions::Exemptions;
 use billing_svc::ledger;
 use billing_svc::renewal;
 use billing_svc::settlement;
+use billing_svc::store::donations::{self, NewDonation};
 use billing_svc::store::purchases;
 use billing_svc::store::{Scope, Store, org_scope};
 use billing_svc::timeutil::UtcTime;
 use bliss_config::Env;
 use bliss_db::config::PrivilegedRolePolicy;
 use bliss_db::{Db, DbConfig};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 const MIGRATIONS: &str = "/services/billing-svc/migrations";
@@ -350,4 +353,745 @@ async fn renewal_walks_trial_grace_suspended_and_recovers_without_back_charging(
     );
     tx.commit().await.unwrap();
     let _ = &ex;
+}
+
+// ------------------------------------------------------------------------------------ donations via AEIV
+//
+// Store-level translation of the legacy `tests/integration/test_donations.py` and `test_donation_events.py`
+// (the HTTP layer needs a JWT and the internal token, so what is covered here is the SQL and the apply rules
+// those tests exercise; the HTTP status codes are NOT exercised by any test that can run without Postgres, and
+// these need Postgres too).
+
+const ORDER: &str = "ord_01J8Z3TESTVEC7R0000000000Q";
+
+async fn create_donation(store: &Store, org: &str, user: &str, amount: &str, key: &str) -> String {
+    let id = Uuid::now_v7();
+    let mut tx = store.begin(org_scope(org).unwrap()).await.unwrap();
+    let row = donations::insert_pending(
+        &mut tx,
+        &NewDonation {
+            id,
+            user_id: user.to_owned(),
+            org_id: org.to_owned(),
+            amount_usd: amount.to_owned(),
+            idempotency_key: key.to_owned(),
+            receipt: format!("donation_{id}"),
+        },
+    )
+    .await
+    .unwrap()
+    .expect("inserted");
+    tx.commit().await.unwrap();
+    assert_eq!(row.id, id.to_string());
+    row.id
+}
+
+async fn sql(store: &Store, statement: &str) {
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+        .await
+        .unwrap();
+    sqlx::query(statement).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn scalar_text(store: &Store, statement: &str) -> String {
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+        .await
+        .unwrap();
+    let text: String = sqlx::query_scalar(statement)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    text
+}
+
+fn snap(id: &str, org: &str, user: &str, status: &str, version: i64, refunded: i64) -> Value {
+    json!({
+        "donation_id": id, "aeiv_order_id": ORDER, "status": status, "amount_minor": 2500, "currency": "USD",
+        "amount_refunded_minor": refunded, "payment_reference": "pay_TESTVECTOR0002",
+        "paid_at": "2027-01-15T08:00:05.000Z", "organization_ref": org, "user_ref": user, "version": version
+    })
+}
+
+/// `POST /internal/v1/billing/donations/apply`, minus HTTP: validation, then the transactional apply.
+async fn apply(
+    store: &Store,
+    data: &Value,
+    trigger: Trigger,
+    event_type: Option<&str>,
+    event_id: Option<&str>,
+) -> String {
+    let data = data.as_object().unwrap();
+    let Ok(snapshot) = donation_sync::validate(trigger, event_type, data) else {
+        return "invalid".to_owned();
+    };
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+        .await
+        .unwrap();
+    let outcome = donation_sync::apply_snapshot(&mut tx, &snapshot, trigger, event_id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    outcome.as_str().to_owned()
+}
+
+async fn donation(store: &Store, id: &str) -> donations::DonationRow {
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+        .await
+        .unwrap();
+    let row = donations::fetch_by_id(&mut tx, id)
+        .await
+        .unwrap()
+        .expect("row");
+    tx.commit().await.unwrap();
+    row
+}
+
+async fn transitions(store: &Store, id: &str) -> Vec<(String, String, i64)> {
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+        .await
+        .unwrap();
+    let rows: Vec<(Option<String>, String, i64)> = sqlx::query_as(
+        "SELECT from_status, to_status, aeiv_version::bigint FROM support_donation_transitions \
+         WHERE donation_id = $1::uuid ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows.into_iter()
+        .map(|(f, t, v)| (f.unwrap_or_default(), t, v))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_paid_event_completes_the_donation_and_duplicates_and_older_events_change_nothing() {
+    let store = store().await;
+    let (org, user) = (org(), org());
+    let id = create_donation(&store, &org, &user, "25.00", "k").await;
+    let paid = snap(&id, &org, &user, "paid", 1, 0);
+    assert_eq!(
+        apply(
+            &store,
+            &paid,
+            Trigger::Event,
+            Some("donation.paid"),
+            Some("evt_1")
+        )
+        .await,
+        "applied"
+    );
+    let row = donation(&store, &id).await;
+    assert_eq!(
+        (
+            row.status.as_str(),
+            row.amount_minor,
+            row.amount_refunded_minor
+        ),
+        ("completed", 2500, 0)
+    );
+    assert_eq!(row.aeiv_order_id.as_deref(), Some(ORDER));
+    assert_eq!(row.payment_reference.as_deref(), Some("pay_TESTVECTOR0002"));
+    assert_eq!(
+        row.completed_at.map(|t| t.isoformat()).as_deref(),
+        Some("2027-01-15T08:00:05+00:00")
+    );
+    assert_eq!(
+        transitions(&store, &id).await,
+        [("pending".to_owned(), "completed".to_owned(), 1)]
+    );
+
+    // duplicate: stale, no side effects
+    assert_eq!(
+        apply(
+            &store,
+            &paid,
+            Trigger::Event,
+            Some("donation.paid"),
+            Some("evt_1")
+        )
+        .await,
+        "stale"
+    );
+    assert_eq!(donation(&store, &id).await, row);
+    assert_eq!(transitions(&store, &id).await.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn refund_totals_replace_never_decrease_and_a_dispute_is_its_own_state() {
+    let store = store().await;
+    let (org, user) = (org(), org());
+    let id = create_donation(&store, &org, &user, "25.00", "k").await;
+    let go = |s: &'static str, v: i64, r: i64, t: &'static str| {
+        let (store, id, org, user) = (store.clone(), id.clone(), org.clone(), user.clone());
+        async move {
+            apply(
+                &store,
+                &snap(&id, &org, &user, s, v, r),
+                Trigger::Event,
+                Some(t),
+                Some("e"),
+            )
+            .await
+        }
+    };
+    assert_eq!(go("paid", 1, 0, "donation.paid").await, "applied");
+    assert_eq!(
+        go("partially_refunded", 2, 1000, "donation.partially_refunded").await,
+        "applied"
+    );
+    assert_eq!(
+        go("partially_refunded", 3, 1500, "donation.partially_refunded").await,
+        "applied"
+    );
+    assert_eq!(donation(&store, &id).await.amount_refunded_minor, 1500);
+    // a higher version that would LOWER the total is refused
+    assert_eq!(
+        go("partially_refunded", 4, 500, "donation.partially_refunded").await,
+        "mismatch"
+    );
+    let row = donation(&store, &id).await;
+    assert_eq!(
+        (row.amount_refunded_minor, row.status.as_str()),
+        (1500, "partially_refunded")
+    );
+    // dispute keeps the refund total; a won dispute is announced as donation.paid and returns to paid/partial
+    assert_eq!(
+        go("disputed", 5, 1500, "donation.disputed").await,
+        "applied"
+    );
+    assert_eq!(donation(&store, &id).await.status, "disputed");
+    assert_eq!(
+        go("refunded", 6, 2500, "donation.refunded").await,
+        "applied"
+    );
+    assert_eq!(donation(&store, &id).await.status, "refunded");
+    // an older event never overwrites the newer state
+    assert_eq!(go("paid", 1, 0, "donation.paid").await, "stale");
+    assert_eq!(donation(&store, &id).await.status, "refunded");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn disagreeing_orphaned_legacy_and_invalid_snapshots_change_nothing() {
+    let store = store().await;
+    let (org_id, user) = (org(), org());
+    let id = create_donation(&store, &org_id, &user, "25.00", "k").await;
+    assert_eq!(
+        apply(
+            &store,
+            &snap(&id, &org_id, &user, "paid", 1, 0),
+            Trigger::Event,
+            Some("donation.paid"),
+            Some("ok")
+        )
+        .await,
+        "applied"
+    );
+    let before = donation(&store, &id).await;
+    let mut wrong_amount = snap(&id, &org_id, &user, "refunded", 2, 2501);
+    wrong_amount["amount_minor"] = json!(2501);
+    let other = org();
+    let mut wrong_order = snap(&id, &org_id, &user, "refunded", 2, 2500);
+    wrong_order["aeiv_order_id"] = json!("ord_SOMETHINGELSE");
+    for bad in [
+        wrong_amount,
+        snap(&id, &other, &user, "refunded", 2, 2500),
+        snap(&id, &org_id, &other, "refunded", 2, 2500),
+        wrong_order,
+    ] {
+        assert_eq!(
+            apply(
+                &store,
+                &bad,
+                Trigger::Event,
+                Some("donation.refunded"),
+                Some("bad")
+            )
+            .await,
+            "mismatch"
+        );
+    }
+    assert_eq!(donation(&store, &id).await, before);
+    assert_eq!(transitions(&store, &id).await.len(), 1);
+
+    // unknown donation: orphaned, creates nothing
+    let ghost = Uuid::now_v7().to_string();
+    assert_eq!(
+        apply(
+            &store,
+            &snap(&ghost, &org_id, &user, "paid", 1, 0),
+            Trigger::Event,
+            Some("donation.paid"),
+            None
+        )
+        .await,
+        "orphaned"
+    );
+
+    // a legacy direct-Razorpay donation is never touched by AEIV
+    let legacy = Uuid::now_v7();
+    sql(&store, &format!(
+        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, \
+         gateway_order_id, idempotency_key, receipt) VALUES ('{legacy}', '{org_id}', '{user}', 25, 225000, 90, \
+         'pending', 'order_LEGACY_{legacy}', 'lk', 'rcpt-{legacy}')")).await;
+    let legacy = legacy.to_string();
+    assert_eq!(
+        apply(
+            &store,
+            &snap(&legacy, &org_id, &user, "paid", 1, 0),
+            Trigger::Event,
+            Some("donation.paid"),
+            None
+        )
+        .await,
+        "mismatch"
+    );
+    let row = donation(&store, &legacy).await;
+    assert_eq!(
+        (row.status.as_str(), row.payment_provider.as_str()),
+        ("pending", "razorpay")
+    );
+
+    // invalid payloads
+    let fresh = create_donation(&store, &org(), &user, "25.00", "k2").await;
+    assert_eq!(
+        apply(
+            &store,
+            &json!({"donation_id": fresh}),
+            Trigger::Event,
+            Some("donation.paid"),
+            None
+        )
+        .await,
+        "invalid"
+    );
+    assert_eq!(donation(&store, &fresh).await.status, "pending");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn pending_pull_snapshots_remember_the_order_and_paid_pulls_are_audited_as_pulls() {
+    let store = store().await;
+    let (org, user) = (org(), org());
+    let id = create_donation(&store, &org, &user, "25.00", "k").await;
+    let mut pending = snap(&id, &org, &user, "pending", 0, 0);
+    pending["payment_reference"] = Value::Null;
+    pending["paid_at"] = Value::Null;
+    assert_eq!(
+        apply(
+            &store,
+            &pending,
+            Trigger::Event,
+            Some("donation.paid"),
+            None
+        )
+        .await,
+        "invalid"
+    );
+    assert_eq!(
+        apply(&store, &pending, Trigger::Pull, None, None).await,
+        "unchanged"
+    );
+    let row = donation(&store, &id).await;
+    assert_eq!(
+        (row.status.as_str(), row.aeiv_order_id.as_deref()),
+        ("pending", Some(ORDER))
+    );
+    assert!(transitions(&store, &id).await.is_empty());
+
+    assert_eq!(
+        apply(
+            &store,
+            &snap(&id, &org, &user, "paid", 1, 0),
+            Trigger::Pull,
+            None,
+            None
+        )
+        .await,
+        "applied"
+    );
+    assert_eq!(
+        scalar_text(
+            &store,
+            &format!("SELECT trigger FROM support_donation_transitions WHERE donation_id = '{id}'")
+        )
+        .await,
+        "pull"
+    );
+    // a pending answer after a settled one cannot undo it; the missed event arriving later is a duplicate
+    assert_eq!(
+        apply(&store, &pending, Trigger::Pull, None, None).await,
+        "unchanged"
+    );
+    assert_eq!(donation(&store, &id).await.status, "completed");
+    assert_eq!(
+        apply(
+            &store,
+            &snap(&id, &org, &user, "paid", 1, 0),
+            Trigger::Event,
+            Some("donation.paid"),
+            Some("late")
+        )
+        .await,
+        "stale"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn concurrent_snapshots_in_any_order_converge_on_the_highest_version() {
+    let store = store().await;
+    let (org, user) = (org(), org());
+    let id = create_donation(&store, &org, &user, "25.00", "k").await;
+    let chain = [
+        ("paid", 1, 0, "donation.paid"),
+        ("partially_refunded", 2, 500, "donation.partially_refunded"),
+        ("partially_refunded", 3, 1000, "donation.partially_refunded"),
+        ("disputed", 4, 1000, "donation.disputed"),
+        ("refunded", 5, 2500, "donation.refunded"),
+    ];
+    for rotation in 0..chain.len() {
+        sql(
+            &store,
+            &format!("DELETE FROM support_donation_transitions WHERE donation_id = '{id}'"),
+        )
+        .await;
+        sql(&store, &format!(
+            "UPDATE support_donations SET status='pending', aeiv_version=0, aeiv_order_id=NULL, payment_reference=NULL, \
+             amount_refunded_minor=0, completed_at=NULL WHERE id = '{id}'")).await;
+        let mut order: Vec<_> = chain.iter().chain(chain.iter().take(2)).collect();
+        order.rotate_left(rotation);
+        order.reverse();
+        let mut tasks = Vec::new();
+        for (n, (status, version, refunded, event_type)) in order.into_iter().enumerate() {
+            let (store, id, org, user) = (store.clone(), id.clone(), org.clone(), user.clone());
+            let (status, version, refunded, event_type) =
+                (*status, *version, *refunded, *event_type);
+            tasks.push(tokio::spawn(async move {
+                apply(
+                    &store,
+                    &snap(&id, &org, &user, status, version, refunded),
+                    Trigger::Event,
+                    Some(event_type),
+                    Some(&format!("e{n}")),
+                )
+                .await
+            }));
+        }
+        for task in tasks {
+            let outcome = task.await.unwrap();
+            assert!(
+                ["applied", "stale", "mismatch"].contains(&outcome.as_str()),
+                "{outcome}"
+            );
+        }
+        let row = donation(&store, &id).await;
+        assert_eq!(
+            (row.status.as_str(), row.amount_refunded_minor),
+            ("refunded", 2500)
+        );
+        let versions: Vec<i64> = transitions(&store, &id)
+            .await
+            .into_iter()
+            .map(|t| t.2)
+            .collect();
+        let mut sorted = versions.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            versions, sorted,
+            "applied transitions are ordered by version"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn creation_idempotency_history_paging_isolation_and_guards() {
+    let store = store().await;
+    let (org_a, user_a, user_b, org_b) = (org(), org(), org(), org());
+    let mut ids = Vec::new();
+    for n in 1..=5 {
+        let id = create_donation(&store, &org_a, &user_a, &n.to_string(), &format!("h{n}")).await;
+        sql(
+            &store,
+            &format!("UPDATE support_donations SET status = 'completed' WHERE id = '{id}'"),
+        )
+        .await;
+        ids.push(id);
+    }
+    create_donation(&store, &org_a, &user_b, "9", "theirs").await;
+    create_donation(&store, &org_b, &user_a, "8", "other-org").await;
+
+    // the same key finds the same donation; another key does not
+    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
+    let again = donations::existing_by_key(&mut tx, &org_a, &user_a, "h3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.id, ids[2]);
+    assert_eq!(
+        (
+            again.amount_usd.as_str(),
+            again.amount_minor,
+            again.currency.as_str()
+        ),
+        ("3.00", 300, "USD")
+    );
+    assert!(
+        donations::existing_by_key(&mut tx, &org_a, &user_a, "nope")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // a second insert under the same key is the idempotency race: None
+    let dup = donations::insert_pending(
+        &mut tx,
+        &NewDonation {
+            id: Uuid::now_v7(),
+            user_id: user_a.clone(),
+            org_id: org_a.clone(),
+            amount_usd: "3".into(),
+            idempotency_key: "h3".into(),
+            receipt: format!("donation_{}", Uuid::now_v7()),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(dup.is_none());
+
+    // newest first, keyset paging, only the caller's rows
+    let newest_first: Vec<String> = ids.iter().rev().cloned().collect();
+    let all = donations::list(&mut tx, &user_a, &org_a, 20, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        all.iter().map(|d| d.id.clone()).collect::<Vec<_>>(),
+        newest_first
+    );
+    let first = donations::list(&mut tx, &user_a, &org_a, 2, None)
+        .await
+        .unwrap();
+    let second = donations::list(&mut tx, &user_a, &org_a, 2, Some(&first[1].id))
+        .await
+        .unwrap();
+    let third = donations::list(&mut tx, &user_a, &org_a, 2, Some(&second[1].id))
+        .await
+        .unwrap();
+    let paged: Vec<String> = first
+        .iter()
+        .chain(&second)
+        .chain(&third)
+        .map(|d| d.id.clone())
+        .collect();
+    assert_eq!(paged, newest_first);
+    assert!(
+        donations::list(&mut tx, &user_a, &org_a, 2, Some(&third[0].id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // someone else's id as a cursor yields nothing, and fetch is scoped to user and org
+    let theirs = donations::list(&mut tx, &user_b, &org_a, 1, None)
+        .await
+        .unwrap()[0]
+        .id
+        .clone();
+    assert!(
+        donations::list(&mut tx, &user_a, &org_a, 5, Some(&theirs))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        donations::fetch(&mut tx, &ids[0], &user_b, &org_a)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        donations::fetch(&mut tx, &ids[0], &user_a, &org_b)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        donations::fetch(&mut tx, &ids[0], &user_a, &org_a)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // rate-limit input: five rows in the last hour; Retry-After is within the hour
+    let recent = donations::recent_creations(&mut tx, &user_a, &org_a)
+        .await
+        .unwrap();
+    assert_eq!(recent.count, 5);
+    let retry = recent.seconds_until_oldest_expires.unwrap();
+    assert!((3500..=3600).contains(&retry), "{retry}");
+    tx.commit().await.unwrap();
+
+    // open-donation guard: completed rows do not count, a fresh AEIV pending one does, an old one does not, and
+    // a legacy Razorpay pending row never blocks
+    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
+    assert!(
+        !donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let open = create_donation(&store, &org_a, &user_a, "5", "open").await;
+    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
+    assert!(
+        donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !donations::has_open_aeiv_donation(&mut tx, &user_b, &org_b, 30)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 hours' WHERE id = '{open}'")).await;
+    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
+    assert!(
+        !donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let legacy = Uuid::now_v7();
+    sql(&store, &format!(
+        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, \
+         gateway_order_id, idempotency_key, receipt) VALUES ('{legacy}', '{org_a}', '{user_a}', 5, 45000, 90, \
+         'pending', 'order_L_{legacy}', 'legacy', 'rcpt-{legacy}')")).await;
+    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
+    assert!(
+        !donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
+            .await
+            .unwrap()
+    );
+    let listed = donations::list(&mut tx, &user_a, &org_a, 50, None)
+        .await
+        .unwrap();
+    let legacy_row = listed.iter().find(|d| d.id == legacy.to_string()).unwrap();
+    assert_eq!(
+        (
+            legacy_row.payment_provider.as_str(),
+            legacy_row.amount_minor,
+            legacy_row.currency.as_str()
+        ),
+        ("razorpay", 500, "USD")
+    );
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_pending_list_and_the_webhook_lookup_only_see_the_right_rows() {
+    let store = store().await;
+    let org = org();
+    let users: Vec<String> = (0..4).map(|_| Uuid::now_v7().to_string()).collect();
+    let mut ids = Vec::new();
+    for (n, u) in users.iter().enumerate() {
+        ids.push(create_donation(&store, &org, u, "5", &format!("p{n}")).await);
+    }
+    let (young, mid, old, paid) = (&ids[0], &ids[1], &ids[2], &ids[3]);
+    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 minutes' WHERE id = '{young}'")).await;
+    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 hours' WHERE id = '{mid}'")).await;
+    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '45 days' WHERE id = '{old}'")).await;
+    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 hours', status = 'completed' WHERE id = '{paid}'")).await;
+    let legacy = Uuid::now_v7();
+    sql(&store, &format!(
+        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, created_at, \
+         gateway_order_id, idempotency_key, receipt) VALUES ('{legacy}', '{org}', '{}', 5, 45000, 90, 'pending', \
+         now() - interval '2 hours', 'order_LP_{legacy}', 'lk', 'rl-{legacy}')", users[0])).await;
+
+    let mine = |rows: Vec<donations::PendingRow>| -> Vec<String> {
+        rows.into_iter()
+            .filter(|r| r.org_id == org)
+            .map(|r| r.id)
+            .collect()
+    };
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+        .await
+        .unwrap();
+    let default = mine(donations::list_pending(&mut tx, 5, 30, 500).await.unwrap());
+    assert_eq!(
+        default,
+        std::slice::from_ref(mid),
+        "not too young, not abandoned, not paid, not legacy"
+    );
+    let mut wide = mine(donations::list_pending(&mut tx, 1, 60, 500).await.unwrap());
+    wide.sort();
+    let mut want = vec![young.clone(), mid.clone(), old.clone()];
+    want.sort();
+    assert_eq!(wide, want);
+    tx.commit().await.unwrap();
+
+    // The Razorpay webhook resolves only direct-flow rows: an AEIV donation naming the same order id is unknown.
+    sql(&store, &format!("UPDATE support_donations SET gateway_order_id = 'order_AEIVOWNED_{mid}' WHERE id = '{mid}'")).await;
+    let mut tx = store
+        .begin(Scope::System(billing_svc::store::Purpose::Webhook))
+        .await
+        .unwrap();
+    assert!(
+        donations::lock_razorpay_by_gateway_order_id(&mut tx, &format!("order_AEIVOWNED_{mid}"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let found =
+        donations::lock_razorpay_by_gateway_order_id(&mut tx, &format!("order_LP_{legacy}"))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        (found.payment_provider.as_str(), found.amount_inr_paise),
+        ("razorpay", Some(45000))
+    );
+    donations::mark_completed(&mut tx, &found.id, "pay_WEBHOOK1")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        donation(&store, &legacy.to_string()).await.status,
+        "completed"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_database_itself_refuses_an_overlarge_refund_and_a_non_usd_aeiv_donation() {
+    let store = store().await;
+    let (org, user) = (org(), org());
+    let id = create_donation(&store, &org, &user, "25.00", "k").await;
+    for statement in [
+        "UPDATE support_donations SET amount_refunded_minor = amount_minor + 1",
+        "UPDATE support_donations SET amount_refunded_minor = -1",
+        "UPDATE support_donations SET currency = 'INR'",
+        "UPDATE support_donations SET payment_provider = 'stripe'",
+        "UPDATE support_donations SET status = 'weird'",
+    ] {
+        let mut tx = store
+            .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+            .await
+            .unwrap();
+        let result = sqlx::query(&format!("{statement} WHERE id = '{id}'"))
+            .execute(tx.conn())
+            .await;
+        assert!(result.is_err(), "{statement}");
+    }
+    assert_eq!(donation(&store, &id).await.status, "pending");
 }

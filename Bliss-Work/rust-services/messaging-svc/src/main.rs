@@ -238,6 +238,10 @@ async fn run() -> Result<(), String> {
     );
     let gauges = metrics::spawn_backlog_gauges(db.clone(), shutdown_rx);
 
+    // Caps meeting length by the org's subscription (auth-svc is the source of truth).
+    let meeting_limits = Arc::new(messaging_svc::meeting_limits::MeetingLimiter::from_config(
+        &config.meeting_limits,
+    )?);
     let state = AppState {
         store,
         internal_token: Arc::from(config.internal_token.as_str()),
@@ -256,6 +260,7 @@ async fn run() -> Result<(), String> {
         preview_cfg: config.preview.clone(),
         maps,
         livekit,
+        meeting_limits: Some(meeting_limits),
     };
     let app = router(
         state,

@@ -10,7 +10,7 @@
 //! * `warn-expiring-org-deletions`: `routes::org::warn_expiring` (one `org.delete_expiring` per scheduled deletion within 48 h).
 //!
 //! * `purge-orgs`: warn, then purge every org past its grace period (each in its own transaction): crypto-shred `org_keys`, per-table deletes,
-//!   `deleted_orgs` tombstone, `org.deleted` event. `audit-reconcile` lives in `archive.rs`. Not ported yet: `billing_sync`.
+//!   `deleted_orgs` tombstone, `org.deleted` event. `audit-reconcile` lives in `archive.rs`; `billing-sync` is `billing_sync.rs` and `grant-complimentary` is `complimentary.rs`.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 

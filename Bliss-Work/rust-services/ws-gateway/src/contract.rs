@@ -179,7 +179,8 @@ impl Event {
             | "call.waiting"
             | "call.participant_left"
             | "call.screenshare_started"
-            | "call.screenshare_stopped" => members(),
+            | "call.screenshare_stopped"
+            | "call.ending_soon" => members(),
             "mail.delivered" => members(),
             "user.theme_prefs_changed" => dedupe([&self.user_id]),
             // NEVER to a client: carries the mail's subject and body in plaintext. Explicit so it stays
@@ -571,6 +572,7 @@ mod tests {
             "call.participant_left",
             "call.screenshare_started",
             "call.screenshare_stopped",
+            "call.ending_soon",
         ] {
             assert_eq!(
                 route(&format!(

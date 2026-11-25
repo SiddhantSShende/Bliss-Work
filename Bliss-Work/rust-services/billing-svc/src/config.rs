@@ -48,9 +48,29 @@ pub struct Settings {
     pub razorpay_key_secret: String,
     pub razorpay_webhook_secret: String,
     pub checkout_return_url: String,
+    /// `DONATIONS_ENABLED` (default true). Gates donation CREATION only; AEIV snapshots, webhooks and history
+    /// stay available.
+    pub donations_enabled: bool,
+    /// `DONATION_MAX_PER_HOUR` (default 10, ge=1).
+    pub donation_max_per_hour: i64,
+    /// `DONATION_OPEN_MINUTES` (default 30, ge=1).
+    pub donation_open_minutes: i64,
+    /// `DONATION_MAX_USD` (default 5000, 1..=1_000_000), whole USD.
+    pub donation_max_usd: i64,
 }
 
 const DEV_DB_PASSWORD_MARKER: &str = "billing_dev_pw";
+
+/// `Field(default=d, ge=min[, le=max])` on an int setting: a set value that does not parse OR is out of bounds
+/// fails startup (names only, never values), like pydantic-settings.
+fn bounded(r: &mut py::Reader<'_>, name: &str, default: i64, min: i64, max: Option<i64>) -> i64 {
+    let value = r.int(name, default);
+    if value < min || max.is_some_and(|m| value > m) {
+        r.problem(format!("{name} is out of range"));
+        return default;
+    }
+    value
+}
 
 impl Settings {
     pub fn from_env(env: &Env) -> Result<Self, ConfigError> {
@@ -78,6 +98,10 @@ impl Settings {
             "CHECKOUT_RETURN_URL",
             "http://localhost:5173/billing/purchase/return",
         );
+        let donations_enabled = r.boolean("DONATIONS_ENABLED", true);
+        let donation_max_per_hour = bounded(&mut r, "DONATION_MAX_PER_HOUR", 10, 1, None);
+        let donation_open_minutes = bounded(&mut r, "DONATION_OPEN_MINUTES", 30, 1, None);
+        let donation_max_usd = bounded(&mut r, "DONATION_MAX_USD", 5000, 1, Some(1_000_000));
         r.finish()?;
 
         // `_enforce_prod_safety` (model_validator mode="after"), only in production.
@@ -116,6 +140,10 @@ impl Settings {
             razorpay_key_secret,
             razorpay_webhook_secret,
             checkout_return_url,
+            donations_enabled,
+            donation_max_per_hour,
+            donation_open_minutes,
+            donation_max_usd,
         })
     }
 
@@ -238,6 +266,37 @@ mod tests {
         ] {
             let env = Env::from_pairs([(k, v)]);
             assert!(Settings::from_env(&env).is_err(), "{k}={v:?}");
+        }
+    }
+
+    #[test]
+    fn donation_settings_defaults_and_bounds() {
+        let s = Settings::from_env(&Env::from_pairs(Vec::<(String, String)>::new())).unwrap();
+        assert!(s.donations_enabled);
+        assert_eq!(s.donation_max_per_hour, 10);
+        assert_eq!(s.donation_open_minutes, 30);
+        assert_eq!(s.donation_max_usd, 5000);
+        let ok = Env::from_pairs([
+            ("DONATIONS_ENABLED", "false"),
+            ("DONATION_MAX_PER_HOUR", "1"),
+            ("DONATION_OPEN_MINUTES", "1"),
+            ("DONATION_MAX_USD", "1000000"),
+        ]);
+        let s = Settings::from_env(&ok).unwrap();
+        assert!(!s.donations_enabled);
+        assert_eq!(s.donation_max_usd, 1_000_000);
+        for (k, v) in [
+            ("DONATION_MAX_PER_HOUR", "0"),
+            ("DONATION_OPEN_MINUTES", "0"),
+            ("DONATION_MAX_USD", "0"),
+            ("DONATION_MAX_USD", "1000001"),
+            ("DONATION_MAX_USD", ""),
+            ("DONATIONS_ENABLED", "maybe"),
+        ] {
+            assert!(
+                Settings::from_env(&Env::from_pairs([(k, v)])).is_err(),
+                "{k}={v:?}"
+            );
         }
     }
 

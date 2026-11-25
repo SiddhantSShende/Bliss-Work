@@ -1,102 +1,98 @@
-//! Support donations (`routes/donations.py`, `routes/donation_confirmation.py`, `donation_queries.py`). Donations
-//! share the Razorpay gateway but create no `credit_purchases` row and grant no credits. Any authenticated
-//! member may donate; rows are scoped by (org, user).
+//! Support donations, paid on AEIV International's hosted checkout ("Design 1") (`routes/donations.py`,
+//! `routes/donation_confirmation.py`, `donation_queries.py`).
 //!
-//! * Idempotency: `Idempotency-Key` unique per (org, user); insert `ON CONFLICT DO NOTHING` + re-read. The row
-//!   (and its FX-derived INR amount) is committed before the Razorpay call, so a gateway failure leaves a
-//!   recoverable `pending` row; replaying the key retries only order creation, never re-prices.
-//! * Order creation is serialized per donation by `OrderLock` (`donation_order:{id}`, a different key space
-//!   from purchases) and recovers ambiguous outcomes by the SAME persisted receipt (`donation_{id}`).
-//! * A definite, non-ambiguous Razorpay error is reported with Razorpay's own status and
-//!   `donation gateway error`; with the gateway disabled, `create_order` raises and legacy lets it escape (500).
+//! BlissWork owns the donation RECORD and its amount; AEIV owns payment, Razorpay and verification. This module
+//! only creates the pending record and reads the caller's history. It never contacts AEIV or Razorpay and never
+//! decides that a payment succeeded: the donor is handed to AEIV by auth-svc (a signed, short-lived hand-over token
+//! of the amount recorded here), and a donation changes state only when a verified AEIV event or pull snapshot is
+//! applied (`donation_sync`, reached through `routes::donations_internal`). There is NO `confirm` route: returning
+//! from AEIV's checkout settles nothing (`POST /donations/{id}/confirm` is the router's plain 404).
 //!
-//! STATUS: written without a compiler; never compiled or executed.
+//! Routes: `GET /donations/limits`, `POST /donations` (201), `GET /donations` (history, keyset-paged by `before`),
+//! `GET /donations/{id}` (one donation; a malformed id is a 404, not a 500).
+//!
+//! Idempotency: `Idempotency-Key` is unique per (org, user). The insert is `ON CONFLICT DO NOTHING` + re-read, so
+//! concurrent requests with one key resolve to ONE donation row. The amount is fixed at creation: reusing a key
+//! with a different amount is a 409, never a silent reuse of the old amount.
+//!
+//! Gates: `DONATIONS_ENABLED=false` refuses NEW donations only (503; a retry with a known key, history, one-donation
+//! status, AEIV snapshots and webhooks keep working). `DONATION_MAX_USD` is a 422 naming the limit,
+//! `DONATION_MAX_PER_HOUR` a 429 with `Retry-After`, and one open (pending, AEIV, younger than
+//! `DONATION_OPEN_MINUTES`) donation per user a 409. The last two are soft limits (two simultaneous requests can
+//! both pass); the money is protected by AEIV, not by them.
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use bliss_error::ApiError;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::auth;
 use crate::dec::Dec;
-use crate::dto::{ConfirmRequest, DonationRequest, DonationResponse};
+use crate::donation_metrics;
+use crate::donation_sync::py_uuid;
+use crate::dto::{DonationRequest, DonationResponse};
 use crate::error::{Fail, Res};
-use crate::log_event;
-use crate::pricing::round_paise;
-use crate::razorpay::{RzError, is_duplicate_receipt_error};
 use crate::routes::{donation_response, idempotency_key, reject};
 use crate::state::AppState;
 use crate::store::donations::{self, DonationRow, NewDonation};
-use crate::store::{OrderLock, Scope, org_scope};
-use crate::validate::parse_body;
+use crate::store::org_scope;
+use crate::validate::{
+    IntBounds, last_param, parse_body, query_int, query_pairs, query_string_max,
+};
 
-/// `_create_or_recover_order(donation)`: holds NO database connection across the Razorpay call(s).
-async fn create_or_recover_order(state: &AppState, donation: &DonationRow) -> Res<Option<Value>> {
-    let notes = json!({"donation_id": donation.id});
-    match state
-        .razorpay
-        .create_order(donation.amount_inr_paise, &donation.receipt, Some(notes))
-        .await
-    {
-        Ok(order) => Ok(Some(order)),
-        Err(RzError::Api { status, body }) => {
-            if is_duplicate_receipt_error(status, &body) {
-                log_event!(
-                    info,
-                    "razorpay_donation_receipt_already_used_recovering",
-                    donation_id = donation.id
-                );
-                Ok(state
-                    .razorpay
-                    .find_order_by_receipt(&donation.receipt)
-                    .await
-                    .ok()
-                    .flatten())
-            } else {
-                // Definite, non-ambiguous gateway error: nothing was created remotely; the caller sees it now.
-                Err(Fail::http(status, "donation gateway error"))
-            }
-        }
-        Err(RzError::Connect(_)) => {
-            log_event!(
-                warn,
-                "razorpay_donation_create_order_connect_error",
-                donation_id = donation.id,
-                error = "ConnectError"
-            );
-            Ok(None)
-        }
-        Err(RzError::Transport(_)) => {
-            log_event!(
-                warn,
-                "razorpay_donation_create_order_network_error",
-                donation_id = donation.id,
-                error = "HTTPError"
-            );
-            Ok(state
-                .razorpay
-                .find_order_by_receipt(&donation.receipt)
-                .await
-                .ok()
-                .flatten())
-        }
-        Err(other) => Err(other.into()),
-    }
+const MAX_IDEMPOTENCY_KEY: usize = 128;
+const DEFAULT_LIMIT: i64 = 20;
+const MAX_LIMIT: i64 = 50;
+const BEFORE_MAX_LENGTH: usize = 36;
+
+/// `parse_donation_id`: a path/query id as a canonical UUID string, or 404 (the column is a uuid; anything else
+/// would reach Postgres as a type error and surface as a 500).
+pub fn parse_donation_id(value: &str) -> Res<String> {
+    py_uuid(value).ok_or_else(|| Fail::http(404, "donation not found"))
 }
 
-async fn fetch_donation(
+/// `_refuse_if_abusive`: called only before creating a NEW donation (a retry with a known key never gets here).
+async fn refuse_if_abusive(
     state: &AppState,
-    scope: Scope,
-    id: &str,
-    user: &str,
+    tx: &mut bliss_db::Tx,
     org: &str,
-) -> Res<Option<DonationRow>> {
-    let mut tx = state.store.begin(scope).await?;
-    let row = donations::fetch(&mut tx, id, user, org).await?;
-    tx.commit().await?;
-    Ok(row)
+    user: &str,
+) -> Res<()> {
+    let recent = donations::recent_creations(tx, user, org).await?;
+    if recent.count >= state.settings.donation_max_per_hour {
+        donation_metrics::rate_limited();
+        let retry_after = recent.seconds_until_oldest_expires.unwrap_or(1).max(1);
+        return Err(Fail::Api(
+            ApiError::new(429, "too many donations; try again later")
+                .with_header("Retry-After", &retry_after.to_string()),
+        ));
+    }
+    if donations::has_open_aeiv_donation(tx, user, org, state.settings.donation_open_minutes)
+        .await?
+    {
+        donation_metrics::in_progress_refused();
+        return Err(Fail::http(
+            409,
+            "a donation is already in progress; continue to pay it, or wait for it to expire",
+        ));
+    }
+    Ok(())
+}
+
+pub async fn donation_limits(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Res<Json<Value>> {
+    auth::principal(&state, &headers, method.as_str()).await?;
+    Ok(Json(json!({
+        "currency": "USD",
+        "minUsd": 1,
+        "maxUsd": state.settings.donation_max_usd,
+    })))
 }
 
 pub async fn initiate_donation(
@@ -108,37 +104,56 @@ pub async fn initiate_donation(
     let raw = parse_body(&headers, &body)?;
     let principal = auth::principal(&state, &headers, method.as_str()).await?;
     let request = DonationRequest::parse(&raw).map_err(reject)?;
+    if request.amount_usd.gt_i64(state.settings.donation_max_usd) {
+        // A clear, specific refusal: the amount is the problem, not the payment service.
+        return Err(Fail::http(
+            422,
+            format!(
+                "the maximum donation is {} USD",
+                state.settings.donation_max_usd
+            ),
+        ));
+    }
     let key = idempotency_key(&headers);
+    if key.chars().count() > MAX_IDEMPOTENCY_KEY {
+        return Err(Fail::http(400, "Idempotency-Key is too long"));
+    }
     let (org, user) = (principal.org_id.as_str(), principal.user_id.as_str());
-    let scope = org_scope(org)?;
 
-    let mut tx = state.store.begin(scope).await?;
-    let mut donation = match donations::existing_by_key(&mut tx, org, user, &key).await? {
+    let mut tx = state.store.begin(org_scope(org)?).await?;
+    let mut donation = donations::existing_by_key(&mut tx, org, user, &key).await?;
+    if donation.is_none() {
+        if !state.settings.donations_enabled {
+            return Err(Fail::http(503, "donations are temporarily unavailable"));
+        }
+        match refuse_if_abusive(&state, &mut tx, org, user).await {
+            Ok(()) => {}
+            Err(refusal @ Fail::Api(_)) => {
+                // A concurrent request with THIS key may have created the donation an instant ago, and it is
+                // what the guard just saw. A retry of one request is never "another donation": answer with that
+                // one. A genuine refusal (nothing under this key) stays a refusal.
+                donation = donations::existing_by_key(&mut tx, org, user, &key).await?;
+                if donation.is_none() {
+                    return Err(refusal);
+                }
+            }
+            Err(other) => return Err(other),
+        }
+    }
+    let donation: DonationRow = match donation {
         Some(existing) => {
             tx.commit().await?;
             existing
         }
         None => {
-            let (rate, _source, _quoted_at) = state.fx.get_usd_rate(&mut tx, "INR").await?;
-            let rate_dec = Dec::from_float_repr(rate)
-                .ok_or_else(|| Fail::Fx("fx rate is not finite".to_owned()))?;
-            let overflow = || Fail::unexpected("decimal arithmetic out of range");
-            let rupees = round_paise(request.amount_usd.mul(rate_dec).ok_or_else(overflow)?)?;
-            let paise = rupees
-                .times_100()
-                .and_then(Dec::to_integral_half_up)
-                .and_then(|n| i64::try_from(n).ok())
-                .ok_or_else(overflow)?;
-            let donation_id = Uuid::now_v7();
+            let id = Uuid::now_v7();
             let new = NewDonation {
-                id: donation_id,
+                id,
                 user_id: user.to_owned(),
                 org_id: org.to_owned(),
                 amount_usd: request.amount_usd.to_python_string(),
-                amount_inr_paise: paise,
-                fx_rate: bliss_observability::python_float_repr(rate),
                 idempotency_key: key.clone(),
-                receipt: format!("donation_{donation_id}"),
+                receipt: format!("donation_{id}"),
             };
             let inserted = donations::insert_pending(&mut tx, &new).await?;
             tx.commit().await?;
@@ -146,7 +161,7 @@ pub async fn initiate_donation(
                 Some(row) => row,
                 None => {
                     // Another request won the race on the same idempotency key.
-                    let mut reread = state.store.begin(scope).await?;
+                    let mut reread = state.store.begin(org_scope(org)?).await?;
                     let existing = donations::existing_by_key(&mut reread, org, user, &key).await?;
                     reread.commit().await?;
                     existing
@@ -155,50 +170,60 @@ pub async fn initiate_donation(
             }
         }
     };
-
-    if donation.status == "pending" && donation.gateway_order_id.is_none() {
-        let lock_key = format!("donation_order:{}", donation.id);
-        let Some(claim) = OrderLock::try_acquire(&state.store, scope, &lock_key).await? else {
-            // Another request is creating/recovering this order: never race it; return the row as-is.
-            return Ok((
-                StatusCode::CREATED,
-                Json(donation_response(&state.settings, &donation)),
-            ));
-        };
-        let outcome = async {
-            // Re-check under the lock: another request may have resolved the order while we waited.
-            if let Some(fresh) = fetch_donation(&state, scope, &donation.id, user, org).await? {
-                donation = fresh;
-            }
-            if donation.status == "pending"
-                && donation.gateway_order_id.is_none()
-                && let Some(order) = create_or_recover_order(&state, &donation).await?
-            {
-                let order_id = order
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| Fail::unexpected("razorpay order response has no string id"))?
-                    .to_owned();
-                let mut tx = state.store.begin(scope).await?;
-                donations::set_gateway_order_id_if_null(&mut tx, &donation.id, &order_id).await?;
-                tx.commit().await?;
-                donation = fetch_donation(&state, scope, &donation.id, user, org)
-                    .await?
-                    .ok_or_else(|| Fail::unexpected("donation vanished after order creation"))?;
-            }
-            Ok::<(), Fail>(())
-        }
-        .await;
-        claim.release().await;
-        outcome?;
+    let stored = Dec::parse(&donation.amount_usd)
+        .ok_or_else(|| Fail::unexpected("stored donation amount is not a decimal"))?;
+    if stored != request.amount_usd {
+        return Err(Fail::http(
+            409,
+            "Idempotency-Key was already used for a different amount",
+        ));
     }
-
-    Ok((
-        StatusCode::CREATED,
-        Json(donation_response(&state.settings, &donation)),
-    ))
+    Ok((StatusCode::CREATED, Json(donation_response(&donation))))
 }
 
+/// `GET /donations`: the caller's own donations, newest first. Page with `before` = the last id seen.
+pub async fn list_donations(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Res<Json<Vec<DonationResponse>>> {
+    let principal = auth::principal(&state, &headers, method.as_str()).await?;
+    let pairs = query_pairs(uri.query());
+    let mut errors = Vec::new();
+    let limit = query_int(
+        last_param(&pairs, "limit"),
+        "limit",
+        DEFAULT_LIMIT,
+        IntBounds::ge_le(1, MAX_LIMIT),
+    )
+    .map_err(|e| errors.push(e))
+    .ok();
+    let before = query_string_max(last_param(&pairs, "before"), "before", BEFORE_MAX_LENGTH)
+        .map_err(|e| errors.push(e))
+        .ok()
+        .flatten();
+    let (Some(limit), true) = (limit, errors.is_empty()) else {
+        return Err(reject(errors));
+    };
+    // `if before is not None`: an empty value is a (malformed) cursor, a 404, not "no cursor".
+    let before = before.as_deref().map(parse_donation_id).transpose()?;
+
+    let mut tx = state.store.begin(org_scope(&principal.org_id)?).await?;
+    let rows = donations::list(
+        &mut tx,
+        &principal.user_id,
+        &principal.org_id,
+        limit,
+        before.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(rows.iter().map(donation_response).collect()))
+}
+
+/// `GET /donations/{id}`: read-only. Shows what billing-svc has recorded from AEIV's verified events and pull
+/// snapshots and nothing else; while pending the donor sees "waiting for confirmation".
 pub async fn get_donation(
     State(state): State<AppState>,
     method: Method,
@@ -206,114 +231,31 @@ pub async fn get_donation(
     Path(donation_id): Path<String>,
 ) -> Res<Json<DonationResponse>> {
     let principal = auth::principal(&state, &headers, method.as_str()).await?;
-    let scope = org_scope(&principal.org_id)?;
-    match fetch_donation(
-        &state,
-        scope,
-        &donation_id,
-        &principal.user_id,
-        &principal.org_id,
-    )
-    .await?
-    {
-        Some(row) => Ok(Json(donation_response(&state.settings, &row))),
+    let id = parse_donation_id(&donation_id)?;
+    let mut tx = state.store.begin(org_scope(&principal.org_id)?).await?;
+    let row = donations::fetch(&mut tx, &id, &principal.user_id, &principal.org_id).await?;
+    tx.commit().await?;
+    match row {
+        Some(row) => Ok(Json(donation_response(&row))),
         None => Err(Fail::http(404, "donation not found")),
     }
 }
 
-pub async fn confirm_donation(
-    State(state): State<AppState>,
-    method: Method,
-    headers: HeaderMap,
-    Path(donation_id): Path<String>,
-    body: Bytes,
-) -> Res<Json<DonationResponse>> {
-    let raw = parse_body(&headers, &body)?;
-    let principal = auth::principal(&state, &headers, method.as_str()).await?;
-    let request = ConfirmRequest::parse(&raw).map_err(reject)?;
-    let (org, user) = (principal.org_id.as_str(), principal.user_id.as_str());
-    let scope = org_scope(org)?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let Some(row) = fetch_donation(&state, scope, &donation_id, user, org).await? else {
-        return Err(Fail::http(404, "donation not found"));
-    };
-    if row.status == "completed" {
-        return Ok(Json(donation_response(&state.settings, &row)));
-    }
-    if Some(request.razorpay_order_id.as_str()) != row.gateway_order_id.as_deref() {
-        return Err(Fail::http(409, "order id does not match this donation"));
-    }
-    let Some(order_id) = row.gateway_order_id.clone() else {
-        return Err(Fail::http(409, "order id does not match this donation"));
-    };
-    if !state.razorpay.verify_checkout_signature(
-        &order_id,
-        &request.razorpay_payment_id,
-        &request.razorpay_signature,
-    ) {
-        return Err(Fail::http(401, "invalid checkout signature"));
-    }
-
-    let payment = match state
-        .razorpay
-        .get_payment(&request.razorpay_payment_id)
-        .await
-    {
-        Ok(p) => p,
-        Err(error) if error.is_httpx_error() || matches!(error, RzError::Api { .. }) => {
-            log_event!(
-                warn,
-                "razorpay_donation_confirmation_failed",
-                donation_id = donation_id,
-                error = "HTTPError"
-            );
-            return Err(Fail::http(503, "could not verify donation payment yet"));
+    #[test]
+    fn malformed_ids_are_404_not_500() {
+        for bad in ["not-a-uuid", "1' OR '1'='1", "", "0190d7a2"] {
+            match parse_donation_id(bad) {
+                Err(Fail::Api(e)) => assert_eq!(e.status(), 404, "{bad}"),
+                other => panic!("{bad}: {other:?}"),
+            }
         }
-        Err(other) => return Err(other.into()),
-    };
-    let str_of = |key: &str| payment.get(key).and_then(Value::as_str).map(str::to_owned);
-    if str_of("id").as_deref() != Some(request.razorpay_payment_id.as_str())
-        || str_of("order_id").as_deref() != Some(order_id.as_str())
-    {
-        return Err(Fail::http(409, "payment does not match this donation"));
-    }
-    if str_of("status").as_deref() != Some("captured") {
-        if str_of("status").as_deref() == Some("failed") {
-            let mut tx = state.store.begin(scope).await?;
-            donations::mark_failed_if_pending(&mut tx, &donation_id).await?;
-            tx.commit().await?;
-            let refreshed = fetch_donation(&state, scope, &donation_id, user, org)
-                .await?
-                .ok_or_else(|| Fail::unexpected("donation vanished"))?;
-            return Ok(Json(donation_response(&state.settings, &refreshed)));
-        }
-        return Ok(Json(donation_response(&state.settings, &row)));
-    }
-    if !crate::routes::webhook::json_eq_i64(payment.get("amount"), row.amount_inr_paise)
-        || str_of("currency").as_deref() != Some("INR")
-    {
-        log_event!(
-            error,
-            "razorpay_donation_amount_mismatch",
-            donation_id = donation_id
+        assert_eq!(
+            parse_donation_id("0190D7A2-0000-7000-8000-000000000001").unwrap(),
+            "0190d7a2-0000-7000-8000-000000000001"
         );
-        return Err(Fail::http(
-            409,
-            "payment amount does not match this donation",
-        ));
     }
-
-    let mut tx = state.store.begin(scope).await?;
-    let Some(locked) = donations::lock_by_id(&mut tx, &donation_id).await? else {
-        return Err(Fail::http(404, "donation not found"));
-    };
-    if locked.status != "completed" {
-        donations::mark_completed(&mut tx, &donation_id, &request.razorpay_payment_id).await?;
-    }
-    tx.commit().await?;
-    let mut tx = state.store.begin(scope).await?;
-    let refreshed = donations::fetch_by_id(&mut tx, &donation_id).await?;
-    tx.commit().await?;
-    let refreshed = refreshed.ok_or_else(|| Fail::unexpected("donation vanished"))?;
-    Ok(Json(donation_response(&state.settings, &refreshed)))
 }

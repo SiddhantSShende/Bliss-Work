@@ -23,7 +23,8 @@ one in-process worker (outbox poller), two CLI jobs.
 | `GET|POST /packages`, `GET|PATCH /packages/{id}`, `GET /pricing`, `PUT /pricing/{key}` | `routes/catalog.rs` | writes need `platform_operators` row; pricing change also emits `billing.pricing_changed.v1` |
 | `POST /purchases/quote`, `POST /purchases` (201, `Idempotency-Key`), `GET /purchases/{id}` (all org_admin) | `routes/purchases.rs` | quote in `pricing.rs`, FX in `fx.rs` |
 | `POST /purchases/{id}/retry`, `/confirm` (org_admin) | `routes/resolution.rs` | |
-| `POST /donations` (201), `GET /donations/{id}`, `POST /donations/{id}/confirm` (any member) | `routes/donations.rs` | |
+| `GET /donations/limits`, `POST /donations` (201), `GET /donations` (`limit` 1..50 default 20, `before`), `GET /donations/{id}` (any member; no `confirm` route) | `routes/donations.rs` | donations via AEIV, see section 9 |
+| `GET /internal/v1/billing/donations/pending`, `GET .../donations/{id}`, `POST .../donations/apply` | `routes/donations_internal.rs` | `X-Internal-Token`; AEIV state applied by `donation_sync.rs`; section 9 |
 | `POST /webhooks/razorpay` | `routes/webhook.rs` | HMAC over raw bytes |
 | `PUT /internal/v1/billing/orgs/{org_id}/init`, `POST|DELETE .../memberships/{user_id}` | `routes/internal.rs` | `X-Internal-Token` (`BILLING_INTERNAL_TOKEN`), 401 on mismatch / unset |
 | unknown path / wrong method | `routes/mod.rs` | `{"detail":"Not Found"}` / `{"detail":"Method Not Allowed"}` (Starlette bodies, not the error envelope) |
@@ -78,8 +79,10 @@ statements (class I) and cross-org scans (class S). Class I/S statements (the "~
 * attempts (no `org_id` column; all by purchase / attempt / gateway order id): `insert_pending`, `find_ambiguous`,
   `resolve_order_id`, `resolve_purchase_id`, `mark_captured`, `mark_failed`, `captured_order_id`, `latest`,
   `supersede`, `non_final`, `ambiguous_before` (S).
-* donations: `fetch_by_id`, `lock_by_id`, `lock_by_gateway_order_id` (S, webhook), `set_gateway_order_id_if_null`,
-  `mark_completed`, `mark_failed_if_pending`, `mark_failed`.
+* donations (schema of migration 0011): `existing_by_key`, `insert_pending`, `fetch`, `list` (O); `recent_creations`,
+  `has_open_aeiv_donation` (O, abuse guards); `lock_razorpay_by_gateway_order_id` (S, webhook, direct-flow rows only),
+  `mark_completed`, `mark_failed` (I, legacy webhook branch); `list_pending`, `fetch_by_id`, `lock_for_apply`,
+  `remember_order`, `apply_update`, `insert_transition` (S, auth-svc / AEIV apply).
 * memberships: `due_memberships` (S, renewal scan; per-membership work is `(org_id, user_id)`-filtered).
 * ledger: the `before` cursor subselect `SELECT created_at FROM credit_ledger WHERE id = $` has no org predicate
   (the outer query does), preserved.
@@ -115,7 +118,7 @@ Also deferred, not invented: the internal routes still take `org_id` from the UR
 * `FxUnavailableError`, `RazorpayDisabledError` and transport errors escape as `500` wherever legacy has no `except`
   (quote/initiate on FX failure; `retry` on any Razorpay failure; `confirm` on anything but an HTTP >= 400 answer;
   `POST /donations` with the gateway disabled leaves a pending row and answers 500).
-* Donation `create_order` with a definite Razorpay HTTP error returns that status with `donation gateway error`.
+* (Superseded by section 9: donations no longer call Razorpay from billing-svc.)
 * Internal routes: body 422 precedes the token 401; a malformed uuid is a 500 after the token check.
 * Python `or` semantics (`requested_credits or credits`, `total_payable_inr_cents or amount_cents` for the order
   amount but `is None` for settlement), `bool` counting as a number in `billing_pricing` values, `int(float)`
@@ -134,7 +137,44 @@ Also deferred, not invented: the internal routes still take `org_id` from the UR
 * Idempotency keys that must stay byte-identical across a Python-to-Rust cutover: `purchase:{purchase_id}`,
   `membership_renewal:{org}:{user}:{period_start.isoformat()}` (microseconds kept when non-zero),
   `credit-debit:{org}:{key}` (advisory lock), `purchase_order:{id}` / `donation_order:{id}`.
-* Metrics emitted: `http_*` (instrumentator names), `authz_check_total`, `db_pool_*`, `outbox_dead_lettered_total`.
+* Metrics emitted: `http_*` (instrumentator names), `authz_check_total`, `db_pool_*`, `outbox_dead_lettered_total`,
+  `billing_donation_snapshot_mismatch_total`, `billing_donation_snapshots_total{outcome,trigger}`,
+  `billing_donation_rate_limited_total`, `billing_donation_in_progress_refused_total`.
+
+## 9. Donations via AEIV (port of the 2026-11-25 legacy change, migration `0011_donations_via_aeiv.sql`)
+
+Legacy snapshot -> current legacy: `donation_sync.py`, `donation_metrics.py`, `routes/internal_donations.py` (new),
+rewritten `routes/donations.py` / `donation_confirmation.py` / `donation_queries.py`, the `razorpay_webhook.py`
+provider filter, `DonationRequest`/`DonationResponse` schemas and four settings. Ported to `src/donation_sync.rs`,
+`src/donation_metrics.rs`, `src/routes/{donations,donations_internal}.rs`, `src/store/donations.rs`, `dto.rs`,
+`config.rs`, `routes/webhook.rs`. The SQL files are NOT copied: the shared migration runner applies the legacy
+`services/billing-svc/migrations` directory (including 0011) at image build.
+
+Behaviour: billing-svc creates only a `pending` USD record (`payment_provider='aeiv'`); it never contacts AEIV or
+Razorpay for a donation and never settles one from a browser (no `confirm` route: the router answers its plain
+404). A donation changes state only when auth-svc forwards a verified AEIV event or pull snapshot to
+`POST /internal/v1/billing/donations/apply` (versioned, idempotent, refund totals only grow, mismatch refused and
+counted, audit row in `support_donation_transitions`). No outbox rows and no Kafka messages are produced by any of
+this (legacy neither). The Razorpay webhook now resolves only `payment_provider='razorpay'` donations.
+
+Settings (names, defaults and bounds as `app/config.py`; a set value that is unparseable or out of range fails
+startup): `DONATIONS_ENABLED` (default **true**; gates NEW donations only, 503; history, status, a retry with a known
+`Idempotency-Key`, AEIV snapshots and webhooks keep working), `DONATION_MAX_PER_HOUR` (10, >=1), `DONATION_OPEN_MINUTES`
+(30, >=1), `DONATION_MAX_USD` (5000, 1..=1,000,000; OWNER DECISION in legacy: set to the limit AEIV confirms). There is
+no separate AEIV enable flag or AEIV secret in billing-svc.
+
+Known differences (all refuse; none accepts what Python refuses): integers beyond `i64` in a snapshot are `invalid`
+(Python: `mismatch` or a 500); `paid_at` is parsed in the extensible ISO 8601 forms only (not the compact basic forms
+that Python 3.13 `fromisoformat` also takes) and a zoneless `paid_at` is read as UTC; a `donation_id` must be a JSON
+string; the `prometheus_client` `*_created` series are not emitted; `Idempotency-Key` header bytes that are not ASCII
+are treated as absent (as the pre-existing `idempotency_key` helper, shared with purchases).
+
+Tests: unit tests for the snapshot validator/decision table, config bounds, DTOs, response mapper and metrics; 8
+`#[ignore]` PostgreSQL tests in `tests/postgres.rs` translate the legacy `test_donation_events.py` / `test_donations.py`
+at store level (apply flow, refunds, disputes, mismatch/orphan/legacy/invalid, pull, concurrency, idempotent
+creation, paging and isolation, abuse-guard queries, pending list, webhook filter, DB constraints). They have NOT
+been run (no PostgreSQL on this host). Not tested at all: the HTTP status codes and headers of the new routes
+(including 401 vs 422 order, 429 `Retry-After`, 503, 404 for malformed ids), which need a running service with a JWT.
 
 ## 7. Uncompiled files (all of them)
 

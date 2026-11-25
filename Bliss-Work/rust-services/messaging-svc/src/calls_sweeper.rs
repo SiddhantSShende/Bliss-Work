@@ -1,6 +1,7 @@
 //! Calls, slice (c): the two background sweepers of `api/calls_sweepers.go` and the shared `endedCallSideEffects`.
 //!
-//! * call sweeper, every 30 s: due SCHEDULED calls start (`call.started` + `call.ring`), overdue calls end, hostless calls end after the
+//! * call sweeper, every 30 s: due SCHEDULED calls start (`call.started` + `call.ring`), overdue calls end, a LIVE call ten minutes from its
+//!   scheduled end is told once per end time (`call.ending_soon`), hostless calls end after the
 //!   10 s host grace, abandoned calls (empty for 12 h, no end time) end, empty ad-hoc conferences end after 10 s;
 //! * ring sweeper, every 2 s: unanswered rings become `missed` (`call.no_answer` to the inviter, `call.missed` to the invitee); the only
 //!   unanswered ring of a 1:1 ends the call.
@@ -23,15 +24,19 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use uuid::Uuid;
 
-use crate::events::{TYPE_CALL_MISSED, TYPE_CALL_NO_ANSWER, TYPE_CALL_RING, TYPE_CALL_STARTED};
+use crate::events::{
+    TYPE_CALL_ENDING_SOON, TYPE_CALL_MISSED, TYPE_CALL_NO_ANSWER, TYPE_CALL_RING, TYPE_CALL_STARTED,
+};
 use crate::livekit::LiveKit;
 use crate::slog;
 use crate::store::Store;
 use crate::store::calls::CallDto;
 use crate::store::calls_sweep::{
     ABANDONED_CALL_AFTER_SECONDS, CONFERENCE_EMPTY_GRACE_PERIOD_SECONDS, DUE_SWEEP_LIMIT,
-    ExpiredRing, HOST_GRACE_PERIOD_SECONDS, OVERDUE_SWEEP_LIMIT, RING_EXPIRY_SWEEP_LIMIT,
+    ENDING_WARN_WINDOW_SECONDS, ExpiredRing, HOST_GRACE_PERIOD_SECONDS, OVERDUE_SWEEP_LIMIT,
+    RING_EXPIRY_SWEEP_LIMIT,
 };
+use crate::store::calls_write::CallNotice;
 
 pub const CALL_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 pub const RING_SWEEP_INTERVAL: Duration = Duration::from_secs(2);
@@ -49,6 +54,52 @@ fn warn(message: &str, rule: &str, error: &crate::apierror::StoreError) {
         message,
         &[("rule", json!(rule)), ("err", json!(error.to_string()))],
     );
+}
+
+/// `warnEndingSoon`: tell everyone currently in a call that it has ten minutes left. The claim makes it once per end time across
+/// replicas; an emit that fails is un-claimed so the next tick retries it rather than losing the notice.
+pub async fn warn_ending_soon(store: &Store) {
+    let calls = match store
+        .claim_ending_soon_calls(ENDING_WARN_WINDOW_SECONDS, OVERDUE_SWEEP_LIMIT)
+        .await
+    {
+        Ok(calls) => calls,
+        Err(error) => return warn("call sweep failed", "ending_soon", &error),
+    };
+    for call in calls {
+        let notice = CallNotice {
+            kind_type: TYPE_CALL_ENDING_SOON,
+            ..CallNotice::default()
+        };
+        if let Err(error) = store.emit_call_lifecycle(&call, &notice).await {
+            slog::warn(
+                "call ending notice failed; will retry",
+                &[
+                    ("call_id", json!(call.id)),
+                    ("err", json!(error.to_string())),
+                ],
+            );
+            if let Ok(id) = Uuid::parse_str(&call.id)
+                && let Err(release_error) = store.release_ending_warning(id).await
+            {
+                slog::warn(
+                    "call ending notice could not be released",
+                    &[
+                        ("call_id", json!(call.id)),
+                        ("err", json!(release_error.to_string())),
+                    ],
+                );
+            }
+            continue;
+        }
+        slog::info(
+            "call ending soon notice sent",
+            &[
+                ("call_id", json!(call.id)),
+                ("ends_at", json!(call.ends_at)),
+            ],
+        );
+    }
 }
 
 /// `sweepOverdueCalls`.
@@ -102,6 +153,10 @@ pub async fn sweep_calls(store: &Store, livekit: Option<&LiveKit>) {
         }
         Err(error) => warn("call sweep failed", "overdue", &error),
     }
+
+    // "10 minutes left". After the overdue sweep so a call that has just ended is never warned, and before the hostless/abandoned
+    // rules, which are about calls that are already being closed for other reasons.
+    warn_ending_soon(store).await;
 
     // A failure in the three rules below ends the sweep (Go returns), the next tick retries.
     match store

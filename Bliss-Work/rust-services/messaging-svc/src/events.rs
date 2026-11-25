@@ -35,6 +35,9 @@ pub const TYPE_CALL_NO_ANSWER: &str = "call.no_answer";
 pub const TYPE_CALL_MISSED: &str = "call.missed";
 pub const TYPE_CALL_SHARE_STARTED: &str = "call.screenshare_started";
 pub const TYPE_CALL_SHARE_STOPPED: &str = "call.screenshare_stopped";
+/// The "10 minutes left" notice: once per end time, to everyone currently in a LIVE call that has a scheduled end, from the
+/// call sweeper. Transient (a toast), never a bell notification.
+pub const TYPE_CALL_ENDING_SOON: &str = "call.ending_soon";
 pub const TYPE_MAIL_DELIVERED: &str = "mail.delivered";
 pub const TYPE_USER_CREATED: &str = "user.created";
 pub const TYPE_USER_DEACTIVATED: &str = "user.deactivated";
@@ -496,6 +499,10 @@ pub struct CallLifecycle {
     pub status: String,
     #[serde(rename = "scheduledAt", skip_serializing_if = "is_empty_str")]
     pub scheduled_at: String,
+    /// When the call is scheduled to be over (RFC 3339); absent without a scheduled end. What the `call.ending_soon`
+    /// countdown is measured against on the client.
+    #[serde(rename = "endsAt", skip_serializing_if = "is_empty_str")]
+    pub ends_at: String,
     #[serde(skip_serializing_if = "is_empty_str")]
     pub change: String,
     #[serde(rename = "actorId", skip_serializing_if = "is_empty_str")]
@@ -664,6 +671,52 @@ mod tests {
             sender_display_name: String::new(),
             sender_username: "u".into(),
         }
+    }
+
+    fn call_event(ends_at: &str) -> CallLifecycle {
+        CallLifecycle {
+            kind_type: TYPE_CALL_ENDING_SOON.into(),
+            event_id: "e".into(),
+            org_id: "o".into(),
+            occurred_at: "t".into(),
+            call_id: "c".into(),
+            kind: "MEETING".into(),
+            channel_id: String::new(),
+            title: "Standup".into(),
+            media: "video".into(),
+            status: "LIVE".into(),
+            scheduled_at: "2030-01-01T00:00:00.000Z".into(),
+            ends_at: ends_at.into(),
+            change: String::new(),
+            actor_id: String::new(),
+            actor_name: String::new(),
+            participant_count: 0,
+            share_source: String::new(),
+            members: vec!["u".into()],
+        }
+    }
+
+    #[test]
+    fn call_ending_soon_carries_ends_at_after_scheduled_at_and_omits_it_when_absent() {
+        assert_eq!(TYPE_CALL_ENDING_SOON, "call.ending_soon");
+        assert_eq!(
+            keys(&call_event("2030-01-01T01:00:00.000Z")),
+            [
+                "type",
+                "eventId",
+                "orgId",
+                "occurredAt",
+                "callId",
+                "kind",
+                "title",
+                "media",
+                "status",
+                "scheduledAt",
+                "endsAt",
+                "members"
+            ]
+        );
+        assert!(!keys(&call_event("")).contains(&"endsAt".to_owned()));
     }
 
     #[test]

@@ -6,12 +6,15 @@
 //!
 //! written with `json.Encoder` (trailing newline, HTML escaping). It is NOT the FastAPI shape the Python
 //! services use, so `bliss-error` is not used here: the Go code owns codes the shared crate has no setter for
-//! (`call_session_active`, `call_ended`, `share_active`, `payload_too_large`, ...), and `Details` is never emitted.
+//! (`call_session_active`, `call_ended`, `share_active`, `payload_too_large`, ...). `details` (`writeAPIErrorDetails`) is emitted
+//! only by the meeting-length refusal (`meeting_duration_exceeds_plan`); it is a sorted map of integers, like Go's `map[string]any`.
 //!
 //! `map_store_error` is `mapStoreError`: a store error to `(status, code, message)`. Only the sentinels whose
 //! features are ported appear; the rest of the Go table is listed in the migration doc as remaining.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
+
+use std::collections::BTreeMap;
 
 use axum::response::{IntoResponse, Response};
 use bliss_crypto::CryptoError;
@@ -32,6 +35,8 @@ struct Payload<'a> {
     message: &'a str,
     #[serde(rename = "requestId")]
     request_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<&'a BTreeMap<&'static str, i64>>,
 }
 
 /// `httpStatusToCode`: the default code for a status.
@@ -59,6 +64,8 @@ pub struct ApiError {
     pub code: &'static str,
     pub message: String,
     pub retry_after: Option<&'static str>,
+    /// The envelope's machine-readable `details` object (keys sorted, as Go encodes a map).
+    pub details: Option<BTreeMap<&'static str, i64>>,
 }
 
 impl ApiError {
@@ -68,6 +75,7 @@ impl ApiError {
             code: status_to_code(status),
             message: message.into(),
             retry_after: None,
+            details: None,
         }
     }
 
@@ -77,6 +85,20 @@ impl ApiError {
             code,
             message: message.into(),
             retry_after: None,
+            details: None,
+        }
+    }
+
+    /// `writeAPIErrorDetails`.
+    pub fn with_details(
+        status: u16,
+        code: &'static str,
+        message: impl Into<String>,
+        details: BTreeMap<&'static str, i64>,
+    ) -> Self {
+        Self {
+            details: Some(details),
+            ..Self::with_code(status, code, message)
         }
     }
 
@@ -99,6 +121,7 @@ impl ApiError {
             code: "rate_limited",
             message: "too many requests".to_owned(),
             retry_after: Some("60"),
+            details: None,
         }
     }
 
@@ -108,6 +131,7 @@ impl ApiError {
                 code: self.code,
                 message: &self.message,
                 request_id,
+                details: self.details.as_ref(),
             },
         });
         bytes.push(b'\n');
@@ -131,6 +155,7 @@ impl IntoResponse for ApiError {
                     code: self.code,
                     message: &self.message,
                     request_id: &request_id,
+                    details: self.details.as_ref(),
                 },
             },
         );
@@ -406,6 +431,26 @@ mod tests {
         assert_eq!(
             (internal.status, internal.message.as_str()),
             (500, "internal error")
+        );
+    }
+
+    #[test]
+    fn details_follow_request_id_with_sorted_keys_and_are_omitted_when_absent() {
+        let details = BTreeMap::from([("requestedMinutes", 90), ("maxMinutes", 60)]);
+        let error = ApiError::with_details(
+            400,
+            "meeting_duration_exceeds_plan",
+            "Your current plan supports meetings up to 60 minutes.",
+            details,
+        );
+        assert_eq!(
+            String::from_utf8(error.body_bytes("rid")).unwrap(),
+            "{\"error\":{\"code\":\"meeting_duration_exceeds_plan\",\"message\":\"Your current plan supports meetings up to 60 minutes.\",\"requestId\":\"rid\",\"details\":{\"maxMinutes\":60,\"requestedMinutes\":90}}}\n"
+        );
+        assert!(
+            !String::from_utf8(ApiError::bad_request("x").body_bytes("r"))
+                .unwrap()
+                .contains("details")
         );
     }
 

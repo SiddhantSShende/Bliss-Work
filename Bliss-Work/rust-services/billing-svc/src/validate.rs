@@ -116,7 +116,7 @@ fn loc(scope: &str, field: &str) -> Vec<Loc> {
     vec![Loc::from(scope), Loc::from(field)]
 }
 
-fn missing(scope: &str, field: &str, whole: &Map<String, Value>) -> FieldError {
+pub(crate) fn missing(scope: &str, field: &str, whole: &Map<String, Value>) -> FieldError {
     FieldError::new(
         "missing",
         loc(scope, field),
@@ -282,6 +282,21 @@ pub fn query_int(
     let value = Value::String(raw.to_owned());
     let parsed = lax_int(&value, &at)?;
     check_bounds(parsed, bounds, &value, &at)
+}
+
+/// A `str` query parameter with `max_length` (`Query(default=None, max_length=n)`), from its raw value. An absent
+/// parameter is `None`; an empty one is `Some("")`.
+pub fn query_string_max(
+    raw: Option<&str>,
+    field: &str,
+    max: usize,
+) -> Result<Option<String>, FieldError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let value = Value::String(raw.to_owned());
+    check_len(raw, None, Some(max), &loc("query", field), &value)?;
+    Ok(Some(raw.to_owned()))
 }
 
 fn string_error(
@@ -669,5 +684,18 @@ mod tests {
         assert_eq!(opt_bool("body", &m, "c").unwrap_err().kind, "bool_parsing");
         assert_eq!(opt_bool("body", &m, "d").unwrap_err().kind, "bool_type");
         assert_eq!(opt_bool("body", &m, "e").unwrap(), None);
+    }
+
+    #[test]
+    fn a_query_string_is_bounded_in_characters() {
+        assert_eq!(query_string_max(None, "before", 36).unwrap(), None);
+        assert_eq!(
+            query_string_max(Some(""), "before", 36).unwrap().as_deref(),
+            Some("")
+        );
+        assert!(query_string_max(Some(&"é".repeat(36)), "before", 36).is_ok());
+        let e = query_string_max(Some(&"x".repeat(37)), "before", 36).unwrap_err();
+        assert_eq!(e.kind, "string_too_long");
+        assert_eq!(e.msg, "String should have at most 36 characters");
     }
 }

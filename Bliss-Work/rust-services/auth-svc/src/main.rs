@@ -1,6 +1,8 @@
 //! auth-svc binary: `auth-svc` (serve), `auth-svc healthcheck` (container HEALTHCHECK against `/readyz`) and the operational jobs
 //! `auth-svc <prune-refresh-tokens|prune-event-tables|redact-expired-secrets|expire-pending-secrets-once|warn-expiring-org-deletions> [--dry-run]`
-//! (see `jobs.rs`; each connects to the database, does its work and exits, as the legacy `python -m app.jobs.*` entrypoints).
+//! (see `jobs.rs`; each connects to the database, does its work and exits, as the legacy `python -m app.jobs.*` entrypoints), plus
+//! `auth-svc billing-sync [--check [--max-age-minutes N]]` (`billing_sync.rs`) and
+//! `auth-svc grant-complimentary <grant|revoke|show> --org-id ID ...` (`complimentary.rs`; platform-owner CLI, no HTTP route).
 //!
 //! Startup order mirrors the legacy lifespan: migrations (advisory-locked ledger), RLS check, signing key load (fail fast),
 //! cryptor build (fail fast on a bad KEK / blind-index secret), production warnings, outbox poller, authz reconcile loop.
@@ -92,6 +94,7 @@ fn build_state(settings: Settings, db: &Db) -> Result<AppState, String> {
     )?);
     let metrics = bliss_http_metrics::install_recorder()
         .map_err(|e| format!("metrics recorder initialization failed: {e}"))?;
+    auth_svc::routes::billing::init_webhook_metrics();
     let limiter = RateLimiter::new(
         &settings.sensitive_limiter_redis_url(),
         &settings.default_limiter_storage_uri(),
@@ -280,14 +283,53 @@ async fn run_job(command: &str, args: &[String]) -> Result<(), String> {
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e),
         },
-        "billing-sync" => match build_state(settings, &db) {
-            Ok(state) => {
-                let code = auth_svc::aeiv::billing_sync(&state).await;
+        "billing-sync" => {
+            // `billing-sync [--check [--max-age-minutes N]]`: argparse errors are exit code 2.
+            let parsed = match auth_svc::billing_sync::parse_args(args) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("billing-sync: error: {e}");
+                    db.close().await;
+                    std::process::exit(2);
+                }
+            };
+            if parsed.check {
+                // The health check needs only the database (no signing keys, cryptor or Redis).
+                let code = auth_svc::billing_sync::check(&db, parsed.max_age_minutes).await;
                 db.close().await;
-                std::process::exit(code);
+                std::process::exit(code?);
             }
-            Err(e) => Err(e),
-        },
+            match build_state(settings, &db) {
+                Ok(state) => {
+                    let code = auth_svc::billing_sync::run(&state).await;
+                    db.close().await;
+                    std::process::exit(code);
+                }
+                Err(e) => Err(e),
+            }
+        }
+        "grant-complimentary" => {
+            // Owner-only provisioning of complimentary subscriptions. No HTTP route exists for this, by design.
+            let cli = match auth_svc::complimentary::parse_cli(args) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!(
+                        "{}\ngrant-complimentary: error: {e}",
+                        auth_svc::complimentary::USAGE
+                    );
+                    db.close().await;
+                    std::process::exit(2);
+                }
+            };
+            match build_state(settings, &db) {
+                Ok(state) => {
+                    let code = auth_svc::complimentary::run_cli(&state, &cli).await;
+                    db.close().await;
+                    std::process::exit(code);
+                }
+                Err(e) => Err(e),
+            }
+        }
         "purge-orgs" => match build_state(settings, &db) {
             Ok(state) => jobs::purge_orgs(&state, dry_run).await.map(|n| {
                 println!(

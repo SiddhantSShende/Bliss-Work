@@ -12,6 +12,8 @@
 //! * `POST /internal/audit/file-events` (telemetry-svc -> hash chain; idempotent on `meta.eventId`; actors who are not members are rejected;
 //!   `reportedBy: client`) and `POST /internal/audit/org-setting-events` (admin-only actors; `reportedBy: telemetry-svc`).
 //!
+//! * `GET /internal/v1/orgs/{org}/entitlement` (messaging-svc's external-mail worker): `{"orgId","plan","suspended","subscriptionType","access"}`; 404 `unknown org`.
+//!
 //! Not ported yet: `/internal/v1/admin/exemptions/check` (`admin/internal.py`, part of the admin panel).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
@@ -22,6 +24,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
+use sqlx::Row;
 
 use crate::audit::{context_meta, verify_audit_chain, write_audit};
 use crate::dbx;
@@ -137,6 +140,63 @@ pub async fn internal_org_admins(
     Ok(Json(
         json!({"adminUserIds": ids.into_iter().collect::<Vec<_>>()}),
     ))
+}
+
+/// The body of `GET /internal/v1/orgs/{org}/entitlement` (legacy key order). `plan` is the retired `orgs.plan` label (`"free"` when empty);
+/// `suspended` is read from the same states the Redis suspension flag is derived from (`authz_publish::SUSPENDED_STATES`).
+pub fn entitlement_body(
+    org_id: &str,
+    plan: Option<&str>,
+    subscription_status: Option<&str>,
+    subscription_type: &str,
+    access: bool,
+) -> Value {
+    json!({
+        "orgId": org_id,
+        "plan": plan.filter(|p| !p.is_empty()).unwrap_or("free"),
+        "suspended": crate::authz_publish::SUSPENDED_STATES.contains(&subscription_status.unwrap_or("")),
+        "subscriptionType": subscription_type,
+        "access": access,
+    })
+}
+
+/// The org's CURRENT plan and whether its subscription has lapsed into suspension. Built for messaging-svc's external-mail worker, which has no JWT:
+/// a background sync must decide on its own whether the org is still entitled to the mailbox types the member connected. Ids and two enums only, no
+/// names, no PII. 404 `unknown org` so the caller can tell "gone" from "free". `subscriptionType` (`TRIAL | PAID | COMPLIMENTARY`) and `access` come
+/// from the billing entitlement (the source of truth; `orgs.plan` is retired): messaging-svc caps meeting length from these two. Additive keys.
+pub async fn internal_org_entitlement(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_internal_token(&state, &headers)?;
+    let org = dbx::parse_uuid(&org_id)?;
+    let mut tx = dbx::begin_org(&state.db, org).await?;
+    let row = sqlx::query(
+        "SELECT o.plan, s.subscription_status FROM orgs o LEFT JOIN organization_subscriptions s ON s.org_id = o.id WHERE o.id = $1::uuid",
+    )
+    .bind(&org_id)
+    .fetch_optional(tx.conn())
+    .await?;
+    let Some(row) = row else {
+        return Err(ApiErr::not_found("unknown org"));
+    };
+    let plan: Option<String> = row.try_get("plan")?;
+    let status: Option<String> = row.try_get("subscription_status")?;
+    let ent = crate::billing::get_entitlement(
+        &mut tx,
+        &org_id,
+        &crate::billing::Policy::from_settings(&state.settings),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(entitlement_body(
+        &org_id,
+        plan.as_deref(),
+        status.as_deref(),
+        ent.subscription_type(),
+        ent.access,
+    )))
 }
 
 pub async fn internal_outbox_event(
@@ -636,4 +696,83 @@ pub async fn record_org_setting_events(
     Ok(Json(
         json!({"written": written, "duplicates": duplicates, "rejected": rejected}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authz_publish::SUSPENDED_STATES;
+
+    #[test]
+    fn reports_plan_and_not_suspended() {
+        assert_eq!(
+            entitlement_body(
+                "org-1",
+                Some("enterprise"),
+                Some("PAID_ACTIVE"),
+                "TRIAL",
+                true
+            ),
+            json!({"orgId": "org-1", "plan": "enterprise", "suspended": false, "subscriptionType": "TRIAL", "access": true})
+        );
+    }
+
+    #[test]
+    fn every_suspension_state_reads_as_suspended() {
+        for state in SUSPENDED_STATES {
+            assert_eq!(
+                entitlement_body("org-1", Some("enterprise"), Some(state), "TRIAL", true)["suspended"],
+                true,
+                "{state}"
+            );
+        }
+        for state in [
+            "ACTIVE",
+            "TRIAL_ACTIVE",
+            "TRIAL_EXPIRED",
+            "CANCELLED",
+            "PAST_DUE",
+        ] {
+            assert_eq!(
+                entitlement_body("org-1", None, Some(state), "PAID", true)["suspended"],
+                false
+            );
+        }
+    }
+
+    #[test]
+    fn missing_plan_and_missing_subscription_default_safely() {
+        assert_eq!(
+            entitlement_body("org-1", None, None, "TRIAL", true),
+            json!({"orgId": "org-1", "plan": "free", "suspended": false, "subscriptionType": "TRIAL", "access": true})
+        );
+        assert_eq!(
+            entitlement_body("org-1", Some(""), None, "TRIAL", true)["plan"],
+            "free"
+        );
+    }
+
+    #[test]
+    fn reports_the_billing_entitlement_not_the_retired_plan_label() {
+        for (sub_type, access) in [
+            ("PAID", true),
+            ("COMPLIMENTARY", true),
+            ("TRIAL", true),
+            ("PAID", false),
+        ] {
+            let out = entitlement_body("org-1", Some("free"), Some("ACTIVE"), sub_type, access);
+            assert_eq!(out["plan"], "free");
+            assert_eq!(out["subscriptionType"], sub_type);
+            assert_eq!(out["access"], access);
+        }
+        assert_eq!(
+            entitlement_body("o", None, None, "TRIAL", true)
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            ["orgId", "plan", "suspended", "subscriptionType", "access"]
+        );
+    }
 }
