@@ -129,6 +129,7 @@ func (s *Server) recordPlan(r *http.Request, c *auth.Claims) {
 func (s *Server) listExtAccounts(w http.ResponseWriter, r *http.Request) {
 	c, _ := auth.FromContext(r.Context())
 	s.recordPlan(r, c)
+	plan := s.ext.EffectivePlan(r.Context(), c.OrgID, c.Plan)
 	accts, err := s.ext.ListAccounts(r.Context(), c.OrgID, c.UserID)
 	if err != nil {
 		s.extErr(w, r, err)
@@ -138,9 +139,9 @@ func (s *Server) listExtAccounts(w http.ResponseWriter, r *http.Request) {
 		"accounts": accts,
 		// What this plan may connect, so the UI offers only real choices.
 		"entitlements": map[string]bool{
-			oauth.Gmail:     s.ext.Entitled(oauth.Gmail, c.Plan),
-			oauth.Microsoft: s.ext.Entitled(oauth.Microsoft, c.Plan),
-			"imap":          s.ext.Entitled("imap", c.Plan),
+			oauth.Gmail:     s.ext.Entitled(oauth.Gmail, plan),
+			oauth.Microsoft: s.ext.Entitled(oauth.Microsoft, plan),
+			"imap":          s.ext.Entitled("imap", plan),
 		},
 		"available": map[string]bool{
 			oauth.Gmail:     s.ext.OAuth != nil && s.ext.OAuth.Configured(oauth.Gmail),
@@ -173,7 +174,7 @@ func (s *Server) connectExtIMAP(w http.ResponseWriter, r *http.Request) {
 		writeErrR(w, r, http.StatusBadRequest, "invalid body")
 		return
 	}
-	a, err := s.ext.ConnectIMAP(r.Context(), c.OrgID, c.UserID, c.Plan, service.ConnectIMAPRequest{
+	a, err := s.ext.ConnectIMAP(r.Context(), c.OrgID, c.UserID, s.ext.EffectivePlan(r.Context(), c.OrgID, c.Plan), service.ConnectIMAPRequest{
 		Email: b.Email, DisplayName: b.DisplayName, Username: b.Username, Password: b.Password,
 		IMAPHost: b.IMAPHost, IMAPPort: b.IMAPPort, IMAPSecurity: b.IMAPSecurity,
 		SMTPHost: b.SMTPHost, SMTPPort: b.SMTPPort, SMTPSecurity: b.SMTPSecurity})
@@ -267,7 +268,7 @@ func (s *Server) startExtOAuth(w http.ResponseWriter, r *http.Request) {
 		writeErrR(w, r, http.StatusBadRequest, "invalid account id")
 		return
 	}
-	u, session, err := s.ext.StartOAuth(r.Context(), c.OrgID, c.UserID, c.Plan, chi.URLParam(r, "provider"), b.AccountID, b.RedirectAfter)
+	u, session, err := s.ext.StartOAuth(r.Context(), c.OrgID, c.UserID, s.ext.EffectivePlan(r.Context(), c.OrgID, c.Plan), chi.URLParam(r, "provider"), b.AccountID, b.RedirectAfter)
 	if err != nil {
 		s.extErr(w, r, err)
 		return
@@ -500,7 +501,7 @@ func (s *Server) sendExtMail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	id, err := s.ext.QueueSend(r.Context(), c.OrgID, c.UserID, c.Plan, service.SendRequest{
+	id, err := s.ext.QueueSend(r.Context(), c.OrgID, c.UserID, s.ext.EffectivePlan(r.Context(), c.OrgID, c.Plan), service.SendRequest{
 		AccountID: b.AccountID, To: toAddrs(b.To), Cc: toAddrs(b.Cc), Bcc: toAddrs(b.Bcc), Subject: b.Subject,
 		TextBody: b.BodyText, ReplyToMessageID: b.ReplyToMessageID, IdempotencyKey: b.IdempotencyKey, AttachmentIDs: b.AttachmentIDs})
 	if err != nil {
@@ -605,7 +606,7 @@ func (s *Server) uploadExtAttachment(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, r, http.StatusUnprocessableEntity, "attachment_too_large", "the file is too large")
 				return
 			}
-			st, err := s.ext.StageAttachment(r.Context(), c.OrgID, c.UserID, c.Plan, accountID, part.FileName(), part.Header.Get("Content-Type"), data)
+			st, err := s.ext.StageAttachment(r.Context(), c.OrgID, c.UserID, s.ext.EffectivePlan(r.Context(), c.OrgID, c.Plan), accountID, part.FileName(), part.Header.Get("Content-Type"), data)
 			if err != nil {
 				s.extErr(w, r, err)
 				return

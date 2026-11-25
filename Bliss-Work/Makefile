@@ -88,7 +88,7 @@ DEV_COMPOSE  = $(SUDO) docker compose -f docker-compose.yml --env-file .env
 # the deploy ran. Without this, `make prod` would try to put the legacy image back.
 RUST_ACTIVE_NOW := $(shell cat .deploy/rust-active 2>/dev/null)
 PROD_COMPOSE = $(SUDO) env IMAGE_TAG=$(or $(IMAGE_TAG),$(error IMAGE_TAG not set - no .deploy/last-good on this checkout and none passed; run with IMAGE_TAG=<sha> explicitly)) REGISTRY_PREFIX=$(REGISTRY_PREFIX)$(if $(DESKTOP_VERSION), DESKTOP_VERSION=$(DESKTOP_VERSION)) \
-	docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(foreach s,$(RUST_ACTIVE_NOW), -f docker-compose.rust.d/$(s).yml)
+	docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(if $(wildcard docker-compose.extmail.yml), -f docker-compose.extmail.yml)$(foreach s,$(RUST_ACTIVE_NOW), -f docker-compose.rust.d/$(s).yml)
 COMPOSE = $(if $(filter prod,$(env)),$(PROD_COMPOSE),$(DEV_COMPOSE))
 
 # ── Confirmation helper (destructive prod targets) ───────────────────────────
@@ -389,7 +389,7 @@ BACKUP_RETENTION     ?= 3
 DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw caddy
 DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw caddy-waf
 DEPLOY_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw nginx caddy
-DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw
+DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn clamav auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw
 DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc billing-svc ws-gateway graph-gw
 
 # Deliberately EXCLUDES the observability stack (otel-collector, prometheus,
@@ -463,6 +463,13 @@ rust_in_active() {
 rust_apply_args() {
 	local s
 	COMPOSE_ARGS=("$${BASE_COMPOSE_ARGS[@]}")
+	# External-mail overlay (ClamAV + messaging-svc EXTMAIL_* env; every value
+	# defaults OFF, the feature itself is switched by EXTMAIL_ENABLED in .env.prod).
+	# Only if present in THIS checkout: a rollback that resets to an older commit
+	# has no such file, and compose must not be pointed at it.
+	if [ -f docker-compose.extmail.yml ]; then
+		COMPOSE_ARGS+=(-f docker-compose.extmail.yml)
+	fi
 	for s in "$${RUST_ACTIVE[@]}"; do
 		[ -f "docker-compose.rust.d/$$s.yml" ] || die "RUST_SERVICES names '$$s' but docker-compose.rust.d/$$s.yml does not exist."
 		COMPOSE_ARGS+=(-f "docker-compose.rust.d/$$s.yml")
@@ -685,6 +692,13 @@ deploy_build_or_pull_images() {
 			rust_in_active "$$s" || legacy+=("$$s")
 		done
 		compose build "$${legacy[@]}"
+		# External mail: fetch the ClamAV image NOW, before anything in production
+		# is touched (a pull failure inside the rollout would trigger a full rollback).
+		# It has a 300 s first-boot signature download, so it is started with the
+		# core services but deliberately NOT in any health gate (60 s cap).
+		if compose config --services 2>/dev/null | grep -qx clamav; then
+			compose pull clamav || die "cannot pull the ClamAV image (clamav/clamav:stable); nothing in production was changed."
+		fi
 		# Rust-first: a Rust image that will not build costs only that service its
 		# Rust build. This is still BEFORE the first production mutation, so
 		# nothing running has been touched yet.

@@ -452,8 +452,14 @@ type ExtMailConfig struct {
 
 func loadExtMail() ExtMailConfig {
 	var free []string
-	for _, p := range strings.Split(getenv("EXTMAIL_FREE_PROVIDERS", "microsoft"), ",") {
-		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+	rawFree := getenv("EXTMAIL_FREE_PROVIDERS", "microsoft")
+	if strings.EqualFold(strings.TrimSpace(rawFree), "none") {
+		// Paid-only: no provider is free. Non-nil and empty is deliberate: nil means
+		// "use the default (microsoft)" everywhere downstream.
+		free = []string{}
+	}
+	for _, p := range strings.Split(rawFree, ",") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" && p != "none" {
 			free = append(free, p)
 		}
 	}

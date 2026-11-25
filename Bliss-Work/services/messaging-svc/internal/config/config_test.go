@@ -260,3 +260,19 @@ func TestLoadExtMailReadsEveryEntitlementAndQuotaSetting(t *testing.T) {
 		t.Fatal("production without EXTMAIL_AUTH_URL must be refused")
 	}
 }
+
+func TestExtMailFreeProvidersNone(t *testing.T) {
+	t.Setenv("EXTMAIL_FREE_PROVIDERS", "none")
+	got := loadExtMail().FreeProviders
+	if got == nil || len(got) != 0 {
+		t.Fatalf("none must be a non-nil empty list (nil means the microsoft default), got %#v", got)
+	}
+	t.Setenv("EXTMAIL_FREE_PROVIDERS", "")
+	if got := loadExtMail().FreeProviders; len(got) != 1 || got[0] != "microsoft" {
+		t.Fatalf("unset keeps the default, got %#v", got)
+	}
+	t.Setenv("EXTMAIL_FREE_PROVIDERS", "Microsoft, gmail")
+	if got := loadExtMail().FreeProviders; len(got) != 2 {
+		t.Fatalf("list parsing unchanged, got %#v", got)
+	}
+}

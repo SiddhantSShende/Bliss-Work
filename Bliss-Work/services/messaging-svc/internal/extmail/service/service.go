@@ -92,6 +92,9 @@ type Service struct {
 	// Checker answers "may this mailbox be served right now?" (plan, suspension,
 	// member state). Shared with the workers; nil builds a default from Store/Cfg.
 	Checker *entitle.Checker
+	// Auth is auth-svc's internal entitlement endpoint. When configured, request-time
+	// plan decisions come from it (see EffectivePlan), not from the JWT's plan claim.
+	Auth *entitle.AuthClient
 }
 
 func (s *Service) checker() *entitle.Checker {

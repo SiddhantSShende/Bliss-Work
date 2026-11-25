@@ -30,6 +30,9 @@ venv/
 
 # go
 bin/
+# Rust binaries are SOURCE (src/bin/*.rs), not build output: without this, messaging-svc and ws-gateway
+# (delivery-svc, outbox-redrive) cannot be built from a clean checkout.
+!rust-services/**/src/bin/
 
 # env / secrets
 .env

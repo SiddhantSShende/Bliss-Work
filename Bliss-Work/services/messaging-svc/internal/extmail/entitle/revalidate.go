@@ -72,7 +72,7 @@ func (r *Revalidator) org(ctx context.Context, org string) {
 		cancel()
 		switch {
 		case err == nil:
-			if err := r.Store.UpsertExtOrgState(ctx, store.ExtOrgState{OrgID: org, Plan: e.Plan, Suspended: e.Suspended, Source: "auth-svc"}); err != nil {
+			if err := r.Store.UpsertExtOrgState(ctx, store.ExtOrgState{OrgID: org, Plan: PlanFromEntitlement(e), Suspended: e.Suspended, Source: "auth-svc"}); err != nil {
 				r.Log.Warn("entitlement: record failed", "org", org)
 			}
 			metrics.EntitlementChecks.WithLabelValues("ok").Inc()

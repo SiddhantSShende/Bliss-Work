@@ -60,7 +60,7 @@ func Build(cfg config.ExtMailConfig, st *store.Store, log *slog.Logger, suspende
 		log.Warn("EXTMAIL_AUTH_URL / EXTMAIL_AUTH_INTERNAL_TOKEN not set: plan changes can only be learned from members' tokens, so plan-gated mailboxes will pause as 'entitlement_unverified' for orgs nobody has logged into recently")
 	}
 	svc := &service.Service{
-		Store: st, OAuth: oc, Tokens: tokens, Scanner: scanner, Policy: policy, Log: log, Checker: checker,
+		Store: st, OAuth: oc, Tokens: tokens, Scanner: scanner, Policy: policy, Log: log, Checker: checker, Auth: auth,
 		Cfg: service.Config{FreeProviders: cfg.FreeProviders, RedirectBase: cfg.OAuthRedirectBase, WebBase: cfg.WebBase,
 			AttachmentMax: cfg.AttachmentMax, SendPerDay: cfg.SendPerDay, MaxRetentionDays: cfg.MaxRetentionDays,
 			SendAttachmentsMax: cfg.SendAttachmentsMax, OrgStagedMax: cfg.OrgStagedMaxBytes},

@@ -37,6 +37,25 @@ type OrgEntitlement struct {
 	Access           bool   `json:"access"`
 }
 
+// PlanFromEntitlement is the plan the external-mail rules are evaluated against.
+//
+// External mail is a PAID feature: an org has it only while its billing
+// entitlement is PAID or COMPLIMENTARY, grants access, and is not suspended.
+// auth-svc's `plan` field (orgs.plan) is retired and stays "free" for every org
+// under the AEIV billing model, so it must not decide this. An auth-svc that
+// predates subscriptionType leaves it empty; that falls back to the legacy field.
+// Anything not clearly paid is "free" (fail closed).
+func PlanFromEntitlement(e OrgEntitlement) string {
+	t := strings.ToUpper(strings.TrimSpace(e.SubscriptionType))
+	if t == "" {
+		return e.Plan
+	}
+	if (t == "PAID" || t == "COMPLIMENTARY") && e.Access && !e.Suspended {
+		return "enterprise"
+	}
+	return "free"
+}
+
 // Get fetches the entitlement of one org.
 func (c *AuthClient) Get(ctx context.Context, orgID string) (OrgEntitlement, error) {
 	var out OrgEntitlement
