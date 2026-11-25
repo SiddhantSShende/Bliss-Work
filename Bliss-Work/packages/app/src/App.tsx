@@ -96,6 +96,9 @@ const MailWelcome = lazyRoute(() => import("./routes/MailLayout"), "MailWelcome"
 const MailThread = lazyRoute(() => import("./routes/MailThread"), "MailThread");
 const MailTask = lazyRoute(() => import("./routes/MailTask"), "MailTask");
 const MailDetail = lazyRoute(() => import("./routes/MailDetail"), "MailDetail");
+const ExtMailDetail = lazyRoute(() => import("./routes/ExtMailDetail"), "ExtMailDetail");
+const ExtMailCompose = lazyRoute(() => import("./routes/ExtMailCompose"), "ExtMailCompose");
+const ExtMailAccounts = lazyRoute(() => import("./routes/ExtMailAccounts"), "ExtMailAccounts");
 const MailCompose = lazyRoute(() => import("./routes/MailCompose"), "MailCompose");
 const MeetingsLayout = lazyRoute(() => import("./routes/MeetingsLayout"), "MeetingsLayout");
 const MeetingsCalendar = lazyRoute(() => import("./routes/MeetingsCalendar"), "MeetingsCalendar");
@@ -250,6 +253,12 @@ export function App({ config }: { config: PlatformConfig }) {
                       <Route path="all" element={<MailWelcome />} />
                       <Route path="thread/:threadId" element={<MailThread />} />
                       <Route path="message/:mailId" element={<MailDetail />} />
+                      {/* External mail (connected Gmail/Outlook/IMAP mailboxes).
+                          Same layout, same panes — only reachable when the
+                          deployment has external mail enabled. */}
+                      <Route path="ext/:extId" element={<ExtMailDetail />} />
+                      <Route path="ext-compose" element={<ExtMailCompose />} />
+                      <Route path="accounts" element={<ExtMailAccounts />} />
                       {/* The composer takes the SAME pane a mail is read in, so
                           New Mail and opening a mail are the same gesture. */}
                       <Route path="compose" element={<MailCompose />} />

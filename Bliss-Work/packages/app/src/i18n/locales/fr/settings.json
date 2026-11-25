@@ -15,23 +15,44 @@
         "custom": "Personnalisé",
         "customAmountLabel": "Montant personnalisé en USD",
         "customAmountAriaLabel": "Montant de don personnalisé en USD",
-        "amountHelp": "Minimum 1,00 $ ; maximum 1 000 000,00 $.",
+        "amountHelp": "Minimum 1,00 $ ; maximum {{max}} $.",
         "unavailable": "Les dons en ligne sont temporairement indisponibles.",
-        "invalidAmount": "Saisissez un montant en USD valide, de 1,00 $ à 1 000 000,00 $, avec au plus deux décimales.",
-        "checkoutUnavailable": "Le paiement du don n'est pas disponible pour le moment. Veuillez réessayer plus tard.",
-        "paymentConfirmationPending": "La confirmation du paiement est en attente. {{error}}",
-        "checkoutOpenFailed": "Impossible d'ouvrir le paiement. Veuillez réessayer.",
+        "invalidAmount": "Saisissez un montant en USD valide, de 1,00 $ à {{max}} $, avec au plus deux décimales.",
+        "amountAboveLimit": "Le don maximal que nous pouvons accepter en ligne est de {{max}} $. Veuillez saisir un montant plus faible.",
         "startFailed": "Impossible de démarrer votre don. {{error}}",
+        "handoverFailed": "Impossible d'ouvrir la page de paiement. Veuillez réessayer.",
+        "notPayable": "Ce don ne peut plus être payé. Consultez votre historique de dons ci-dessous.",
         "refreshFailed": "Impossible d'actualiser le statut du don.",
         "checkAgain": "Vérifier à nouveau",
         "thankYou": "Merci. Votre don de {{amount}} est confirmé.",
         "paymentFailed": "Le paiement n'a pas été finalisé. Vous pouvez réessayer.",
-        "checkoutClosed": "Paiement fermé. Le statut du paiement est en cours de vérification.",
-        "waitingConfirmation": "En attente de la confirmation du paiement…",
-        "resumePayment": "Reprendre le paiement",
-        "startingCheckout": "Démarrage du paiement…",
+        "waitingConfirmation": "En attente de la confirmation du paiement. Le retour depuis la page de paiement ne confirme pas un don à lui seul.",
+        "continuePayment": "Continuer vers le paiement",
+        "startingCheckout": "Ouverture de la page de paiement…",
         "donateButton": "Faire un don de {{amount}}",
-        "checkoutNote": "Le paiement affichera le montant converti en INR."
+        "checkoutNote": "Les dons se font en dollars américains (USD), par carte (ou PayPal lorsqu'il est disponible). UPI et la banque en ligne ne sont pas proposés. Le paiement est traité par AEIV International sur sa propre page sécurisée.",
+        "rateLimited": "Vous avez lancé plusieurs dons récemment. Veuillez réessayer plus tard.",
+        "resumedExisting": "Vous avez déjà un don en cours. Continuez vers le paiement, ou patientez un peu avant d'en commencer un autre."
+      },
+      "status": {
+        "pending": "En attente",
+        "completed": "Terminé",
+        "failed": "Échoué",
+        "refunded": "Remboursé",
+        "partially_refunded": "Partiellement remboursé",
+        "disputed": "Contesté"
+      },
+      "receipt": {
+        "amount": "Montant",
+        "status": "Statut",
+        "refunded": "Montant remboursé",
+        "reference": "Référence",
+        "date": "Date"
+      },
+      "history": {
+        "title": "Vos dons",
+        "empty": "Vous n'avez pas encore fait de don.",
+        "loadFailed": "Impossible de charger votre historique de dons."
       }
     },
     "onPrem": {

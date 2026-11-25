@@ -24,7 +24,6 @@ function renderDialog(props: Partial<React.ComponentProps<typeof InviteImportDia
     <InviteImportDialog
       open
       onClose={onClose}
-      isOwner={false}
       existingInviteEmails={["already-invited@example.com"]}
       existingMemberEmails={["member@example.com"]}
       onSent={onSent}
@@ -101,6 +100,38 @@ describe("InviteImportDialog", () => {
     await waitFor(() =>
       expect(h.api.createInvitesBatch).toHaveBeenCalledWith(
         expect.objectContaining({ emails: ["keep@example.com"], role: "member" }),
+      ),
+    );
+  });
+
+  it("offers the Admin role to any admin (not only the Owner) and sends it with the batch", async () => {
+    h.api.parseInviteImport.mockResolvedValue({
+      emails: ["boss@example.com"],
+      ambiguousColumns: null,
+      totalRowsSeen: 1,
+      truncated: false,
+    });
+    h.api.createInvitesBatch.mockResolvedValue({
+      batchId: "b3",
+      total: 1,
+      invited: ["boss@example.com"],
+      resentExistingInvite: [],
+      skippedExistingMember: [],
+      skippedDuplicateInBatch: [],
+      failed: [],
+    });
+    const { user } = renderDialog();
+    await pickFile(user, "irrelevant");
+    await screen.findByText("boss@example.com");
+
+    const adminOption = screen.getByRole("option", { name: "Admin" }) as HTMLOptionElement;
+    expect(adminOption.disabled).toBe(false);
+    await user.selectOptions(document.getElementById("import-role") as HTMLSelectElement, "org_admin");
+    await user.click(screen.getByRole("button", { name: /Send invitations/ }));
+
+    await waitFor(() =>
+      expect(h.api.createInvitesBatch).toHaveBeenCalledWith(
+        expect.objectContaining({ emails: ["boss@example.com"], role: "org_admin" }),
       ),
     );
   });

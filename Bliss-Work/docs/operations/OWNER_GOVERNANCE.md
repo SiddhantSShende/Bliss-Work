@@ -11,7 +11,7 @@
 | Every live org has at most one **Owner**; the Owner is an *active admin* with *verified MFA* and cannot switch it off | `orgs.owner_user_id` + triggers on `orgs`, `user_roles`, `users` (0027, 0028) — hold for the application, older replicas and ordinary SQL sessions. **They do not hold against the table owner**: the application's database role owns these tables and can `DISABLE TRIGGER`/`CREATE OR REPLACE` (see §8) |
 | Only the Owner can **delete** the org, cancel the deletion, or **transfer** ownership | API (`require_live_owner`), re-checked from the database inside the transaction |
 | Transfer needs the successor's **verified MFA** and the Owner's **fresh step-up** (password + TOTP/backup code) | API; the successor rule is also a database trigger |
-| Only the Owner can **demote or reactivate** an administrator, **grant admin**, or invite one. Any live admin may **suspend or remove** another admin (amended 2026-11-20); nobody but a transfer can touch the Owner | `rbac_policy.assert_admin_governance(peer_action=…)` after `assert_member_mutation_allowed` (members_service, invites). Admin-to-admin suspend/remove audit rows carry `meta.targetRole = org_admin`. Admins keep full authority over ordinary members |
+| Owner and admins hold **the same member-management authority**: either may promote, demote, suspend, reactivate or remove any other admin or member, and invite with any role (changed 2026-11-23; the earlier "Owner-only admin governance" rule is gone). The one exception is the Owner as a *target*: nobody but an ownership transfer can demote, suspend, remove or otherwise change them, and the Owner cannot do it to themself either | `rbac_policy.assert_member_mutation_allowed` (self → `OWNER_TRANSFER_REQUIRED` / `SELF_ROLE_MODIFICATION_NOT_ALLOWED`; target = Owner → `INSUFFICIENT_ROLE_PERMISSIONS`) in `members_service` (role, suspend, reactivate, remove), plus the DB triggers of 0027. Admin invites are honoured at acceptance only while the issuer is still an active admin (`invites_service.accept_invite_tx`). Admin-to-admin actions are audited with `meta.targetRole = org_admin` |
 | A role/standing/ownership change takes effect **everywhere immediately** | `users.authz_version` bumped by triggers (0029); tokens carry it (`av`); every service checks it against Redis |
 | The audit trail has a gapless per-org sequence and cannot be forked | chain-guard trigger + `audit_append()` (0031); optional privilege separation + external archive |
 | The Owner is told when deletion is requested, cancelled, or about to take effect | `org.delete_*` events → notification-svc (in-app) and email-worker (email) |
@@ -56,7 +56,7 @@ Clients treat the 401 like any expired token (silent refresh → a token with th
 
 ## 4. Coordinated deployment order
 
-Preconditions (all on a **restored copy**, never production): apply 0001–0031 and read `SELECT * FROM org_owner_review` (orgs that need an Owner decided — admin management of an org with no Owner is frozen until one exists); list pending admin invites created by non-Owner admins (`SELECT … FROM invites WHERE status='pending' AND role_id = (SELECT id FROM roles WHERE name='org_admin')` — they remain valid until they expire, an accepted limitation); confirm Redis reachability from the nine services.
+Preconditions (all on a **restored copy**, never production): apply 0001–0031 and read `SELECT * FROM org_owner_review` (orgs that need an Owner decided — an org with no Owner is still administered normally by its admins, but has nobody the Owner protections apply to and nobody who can transfer or delete it in-product); confirm Redis reachability from the nine services.
 
 1. **Redis**: confirm `noeviction`, AOF, password; nothing to change if the compose file is current.
 2. **Database backup.**
@@ -65,7 +65,7 @@ Preconditions (all on a **restored copy**, never production): apply 0001–0031 
 5. **email-worker** (migration 0005; adds the notice handler) and **notification-svc** (adds the notice consumer). Either order.
 6. **Web/desktop client.** Mobile needs no release for safety (guards only); its admin controls follow the server.
 7. **Provision audit privilege separation** (§6) and **the archive**, then schedule the reconcile job.
-8. **Post-deploy checks:** `SELECT count(*) FROM org_owner_review`; a test org: create, invite a second admin as Owner (OK) and as another admin (403 `ADMIN_MANAGEMENT_REQUIRES_OWNER`), demote that admin and watch their old token die on the next request; a transfer with and without the successor's MFA; request and cancel a deletion and read both notifications; `curl` each service's `/metrics` for `authz_check_total{result="ok"}`; confirm no alert in `authorization.yml` is firing.
+8. **Post-deploy checks:** `SELECT count(*) FROM org_owner_review`; a test org: create, invite a second admin as Owner (OK) and as another admin (OK), have one admin demote the other and watch the demoted admin's old token die on the next request, and confirm an admin gets 403 `INSUFFICIENT_ROLE_PERMISSIONS` trying to demote, suspend or remove the Owner; a transfer with and without the successor's MFA; request and cancel a deletion and read both notifications; `curl` each service's `/metrics` for `authz_check_total{result="ok"}`; confirm no alert in `authorization.yml` is firing.
 
 **Do not** roll back auth-svc to an image that does not mint `av` while the other services run this code: every non-super-admin token would be refused. Roll the **verifiers back first**, then auth-svc. Rolling the code back is otherwise safe against the schema (the triggers only add refusals).
 
@@ -127,4 +127,4 @@ Conclusion: **both locks are load-bearing for different reasons; neither is remo
 - TOTP and backup codes are the only second factors (WebAuthn was removed in 0020); an Owner who has neither cannot transfer ownership.
 - The expiry warning is sent by the nightly purge job (05:00): an owner is warned 24–48 h ahead, or at the next run if the grace period is shorter.
 - Mobile has guards only; it has no transfer flow.
-- Pending admin invites created by non-Owner admins before the deploy remain acceptable until they expire.
+- Pending admin invites are honoured at acceptance while their issuer is still an active admin; one whose issuer was demoted, suspended or removed in the meantime is refused like an expired invite.

@@ -72,11 +72,7 @@
       "suspended": "Compte de {{name}} suspendu",
       "removed": "{{name}} a été retiré de l'espace de travail"
     },
-    "selfGuard": "Les administrateurs ne peuvent ni modifier ni réduire leurs propres privilèges dans l'organisation. Contactez le propriétaire de l'organisation si un changement de rôle est nécessaire.",
-    "adminGovernance": {
-      "targetIsAdmin": "Seul le propriétaire de l'organisation peut rétrograder ou réactiver un administrateur.",
-      "grantAdmin": "Seul le propriétaire de l'organisation peut attribuer le rôle d'administrateur."
-    },
+    "selfGuard": "Les administrateurs ne peuvent ni modifier ni réduire leurs propres privilèges dans l'organisation. Demandez à un autre administrateur ou au propriétaire de l'organisation si un changement de rôle est nécessaire.",
     "ownership": {
       "ownerBadge": "Propriétaire",
       "ownerProtected": "{{name}} est propriétaire de cette organisation. Son rôle et ses accès ne peuvent changer que s'il transfère la propriété.",

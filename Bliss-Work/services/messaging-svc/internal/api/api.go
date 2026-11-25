@@ -15,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -24,6 +25,7 @@ import (
 	"github.com/task-board/messaging-svc/internal/blob"
 	"github.com/task-board/messaging-svc/internal/config"
 	"github.com/task-board/messaging-svc/internal/convert"
+	"github.com/task-board/messaging-svc/internal/extmail/service"
 	"github.com/task-board/messaging-svc/internal/livekit"
 	"github.com/task-board/messaging-svc/internal/media"
 	mw "github.com/task-board/messaging-svc/internal/middleware"
@@ -61,8 +63,8 @@ type Server struct {
 	// routes that carry no JWT (signed media links), where the shared authz guard never runs.
 	// Fails open if Redis is unreachable. nil means "never suspended" (tests, no verifier).
 	orgSuspended func(ctx context.Context, orgID string) bool
-	log      *slog.Logger
-	limiter  *mw.Limiter
+	log          *slog.Logger
+	limiter      *mw.Limiter
 
 	// Attachment plumbing: the on-disk blob store, the HMAC signer for
 	// download URLs, and their configuration.
@@ -86,6 +88,13 @@ type Server struct {
 	// to Download.
 	preview    *convert.Service
 	previewCfg config.PreviewConfig
+
+	// External mailboxes. Nil unless EXTMAIL_ENABLED (see WithExtMail), in which
+	// case none of the /mail/ext routes or the OAuth callback are registered.
+	ext    *service.Service
+	extCfg config.ExtMailConfig
+	// planSeen throttles recording a member's plan claim (org → last write).
+	planSeen sync.Map
 }
 
 // NewServer constructs an API server.
@@ -112,13 +121,13 @@ func NewServer(
 		orgSuspended: suspended,
 		store:        st,
 		verifier:     v,
-		log:      log,
-		limiter:  mw.NewLimiter(mw.DefaultLimits),
-		blobs:    blobs,
-		signer:   signer,
-		mediaCfg: mediaCfg,
-		mapsCfg:  mapsCfg,
-		livekit:  lk,
+		log:          log,
+		limiter:      mw.NewLimiter(mw.DefaultLimits),
+		blobs:        blobs,
+		signer:       signer,
+		mediaCfg:     mediaCfg,
+		mapsCfg:      mapsCfg,
+		livekit:      lk,
 		// Zero value = "this deployment does not record", which every recording
 		// path checks for. WithRecorder replaces it where it does.
 		recorder: &livekit.Recorder{},
@@ -297,6 +306,18 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		g.Get("/recordings/{id}", s.downloadRecording)
 	})
 
+	// ── External mail OAuth callback ─────────────────────────────────────────
+	// A browser redirect from Google/Microsoft, so it carries no Authorization
+	// header and sits outside /api/v1 like the signed-media routes. What
+	// authenticates it is the single-use state row plus the HttpOnly cookie set when
+	// the flow started (see service.FinishOAuth). Per-IP limited; GET, no body.
+	if s.ext != nil {
+		r.Group(func(g chi.Router) {
+			g.Use(s.limiter.PerIPMiddleware)
+			g.Get("/ext-mail/oauth/callback/{provider}", s.extOAuthCallback)
+		})
+	}
+
 	// ── LiveKit webhook ──────────────────────────────────────────────────────
 	// The SFU reporting what happened in a room, and how a recording finished.
 	// Outside /api/v1 because LiveKit holds no BlissWork account and cannot
@@ -339,6 +360,10 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		// the small-body group below because a nested MaxBytesReader cannot
 		// widen an outer one.
 		r.Post("/attachments", s.uploadAttachment)
+		// Outgoing attachments for external mail: the second self-capping upload route.
+		if s.ext != nil {
+			r.Post("/mail/ext/attachments", s.uploadExtAttachment)
+		}
 
 		// Everything else keeps the 1 MiB cap.
 		r.Group(func(r chi.Router) {
@@ -594,6 +619,31 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			r.Patch("/mail/drafts/{id}", s.saveMailDraft)
 			r.Delete("/mail/drafts/{id}", s.discardMailDraft)
 			r.Delete("/mail/drafts/{id}/attachments/{attachmentId}", s.removeDraftAttachment)
+			// External mailboxes (EXTMAIL_ENABLED). The unified listing merges
+			// internal and external mail; everything under /mail/ext is the
+			// external side. Registered BEFORE /mail/{id}, which would otherwise
+			// read "unified" or "ext" as a mail id.
+			if s.ext != nil {
+				r.Get("/mail/unified", s.listUnifiedMail)
+				r.Get("/mail/ext/accounts", s.listExtAccounts)
+				r.Post("/mail/ext/accounts", s.connectExtIMAP)
+				r.Patch("/mail/ext/accounts/{id}", s.patchExtAccount)
+				r.Delete("/mail/ext/accounts/{id}", s.deleteExtAccount)
+				r.Put("/mail/ext/accounts/{id}/credentials", s.reconnectExtAccount)
+				r.Post("/mail/ext/oauth/{provider}/start", s.startExtOAuth)
+				r.Get("/mail/ext/messages", s.listExtMessages)
+				r.Get("/mail/ext/messages/{id}", s.getExtMessage)
+				r.Post("/mail/ext/messages/{id}/read", s.extAction("read"))
+				r.Post("/mail/ext/messages/{id}/star", s.extAction("star"))
+				r.Post("/mail/ext/messages/{id}/archive", s.extAction("archive"))
+				r.Post("/mail/ext/messages/{id}/trash", s.extAction("trash"))
+				r.Get("/mail/ext/messages/{id}/attachments/{attId}", s.downloadExtAttachment)
+				r.Post("/mail/ext/send", s.sendExtMail)
+				r.Delete("/mail/ext/attachments/{id}", s.deleteExtStaged)
+				r.Get("/mail/ext/outgoing/{id}", s.getExtOutgoing)
+				r.Post("/mail/ext/outgoing/{id}/resend", s.resolveExtOutgoing("resend"))
+				r.Post("/mail/ext/outgoing/{id}/discard", s.resolveExtOutgoing("discard"))
+			}
 			r.Get("/mail/{id}", s.getMail)
 			// A reader pressed Download on one of this mail's files. Not in the
 			// idempotency group on purpose: two downloads are two events.

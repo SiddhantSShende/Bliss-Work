@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+
 class Settings(BaseSettings):
     """All configuration is sourced from the environment (12-factor)."""
 
@@ -57,6 +58,19 @@ class Settings(BaseSettings):
     # is the correct behaviour for a deployment that has not enabled exemptions.
     auth_internal_base: str = Field(default="http://auth-svc:8001", validation_alias="AUTH_INTERNAL_BASE")
     auth_internal_token: str = Field(default="", validation_alias="AUTH_INTERNAL_TOKEN")
+
+    # Donation abuse guards (app/routes/donations.py). Both count only rows this user created.
+    # This gates creation only; internal AEIV snapshots, webhooks and history remain available.
+    donations_enabled: bool = Field(default=True, validation_alias="DONATIONS_ENABLED")
+    donation_max_per_hour: int = Field(default=10, ge=1, validation_alias="DONATION_MAX_PER_HOUR")
+    # While a donor's earlier donation is still pending and younger than this, a second one is refused
+    # (409, naming the open one) instead of creating another: they continue to pay the first.
+    donation_open_minutes: int = Field(default=30, ge=1, validation_alias="DONATION_OPEN_MINUTES")
+    # Largest single donation we accept, in whole USD. The AEIV contract allows up to 1,000,000, but the
+    # card gateway's per-transaction limit is lower (INR 5 lakh when last reported, roughly USD 5,500), and a
+    # larger amount only fails at checkout. OWNER DECISION: set this to the limit AEIV confirms; the default
+    # is deliberately below it. A donation above it is refused HERE with a clear message, not at the gateway.
+    donation_max_usd: int = Field(default=5000, ge=1, le=1_000_000, validation_alias="DONATION_MAX_USD")
 
     # Razorpay payment gateway — OFF by default (see app/razorpay.py). Real
     # outbound calls only happen when razorpay_enabled is true AND both

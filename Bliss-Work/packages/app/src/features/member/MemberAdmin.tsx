@@ -25,13 +25,10 @@ import { TransferOwnershipDialog } from "./TransferOwnershipDialog";
 export function MemberAdmin({
   member,
   isSelf,
-  viewerIsOwner,
   onChanged,
 }: {
   member: MemberDTO;
   isSelf: boolean;
-  /** Whether the person looking at this page is the organization's Owner. */
-  viewerIsOwner: boolean;
   onChanged: (m: MemberDTO) => void;
 }) {
   const { t } = useTranslation("members");
@@ -87,7 +84,7 @@ export function MemberAdmin({
 
   // Nobody — including an admin on their own page — edits their own role here.
   // The Owner's one route out is an ownership transfer; every other admin is
-  // told to ask the Owner. The server enforces both; this is the explanation.
+  // told to ask another admin. The server enforces both; this is the explanation.
   if (isSelf) {
     return member.isOwner ? (
       <>
@@ -109,8 +106,10 @@ export function MemberAdmin({
     );
   }
 
-  // The Owner's role and access change only through a transfer, so no control
-  // for them is offered to other admins (the server refuses them regardless).
+  // The Owner is the one member an admin cannot manage: their role and access
+  // change only through a transfer, so no control for them is offered (the server
+  // refuses them regardless). Everyone else — admins included — is manageable by
+  // any admin, the Owner or not.
   if (member.isOwner) {
     return (
       <div className="space-y-5">
@@ -126,11 +125,6 @@ export function MemberAdmin({
   const isAdmin = member.roles.includes("org_admin");
   const busy = role.isPending || lifecycle.isPending;
 
-  // Any admin may suspend or remove another admin. Changing an admin's role,
-  // reactivating one, and granting admin stay with the Owner (the server refuses
-  // them for everyone else regardless).
-  const ownerOnlyForAdmin = isAdmin && !viewerIsOwner;
-
   return (
     <div className="space-y-5">
       <Section
@@ -143,7 +137,7 @@ export function MemberAdmin({
             size="sm"
             variant="secondary"
             loading={role.isPending}
-            disabled={busy || member.status !== "active" || !viewerIsOwner}
+            disabled={busy || member.status !== "active"}
             onClick={() => role.mutate(isAdmin ? "member" : "org_admin")}
           >
             {isAdmin ? <ShieldOff size={15} /> : <ShieldCheck size={15} />}
@@ -152,12 +146,6 @@ export function MemberAdmin({
         </div>
         {member.status !== "active" && (
           <p className="text-xs text-muted">{t("members:admin.reactivateFirst")}</p>
-        )}
-        {ownerOnlyForAdmin && (
-          <p className="text-xs text-muted">{t("members:admin.adminGovernance.targetIsAdmin")}</p>
-        )}
-        {!isAdmin && !viewerIsOwner && (
-          <p className="text-xs text-muted">{t("members:admin.adminGovernance.grantAdmin")}</p>
         )}
       </Section>
 
@@ -180,17 +168,15 @@ export function MemberAdmin({
             </>
           ) : (
             <>
-              {!ownerOnlyForAdmin && (
-                <Button
-                  size="sm"
-                  variant="success"
-                  loading={lifecycle.isPending}
-                  disabled={busy}
-                  onClick={() => lifecycle.mutate("reactivate")}
-                >
-                  <UserPlus size={15} /> {t("members:admin.actions.reactivate")}
-                </Button>
-              )}
+              <Button
+                size="sm"
+                variant="success"
+                loading={lifecycle.isPending}
+                disabled={busy}
+                onClick={() => lifecycle.mutate("reactivate")}
+              >
+                <UserPlus size={15} /> {t("members:admin.actions.reactivate")}
+              </Button>
               {member.status === "suspended" && (
                 <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirm("remove")}>
                   <UserMinus size={15} /> {t("members:admin.actions.remove")}

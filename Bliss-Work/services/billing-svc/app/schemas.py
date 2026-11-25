@@ -106,6 +106,10 @@ class PurchaseResponse(BaseModel):
 
 
 class DonationRequest(BaseModel):
+    """Only the amount. Everything else AEIV needs (organisation, donor, e-mail) is read from the
+    authenticated session when the hand-over token is signed, never from this body. The cap that applies
+    is DONATION_MAX_USD (routes/donations.py); 1,000,000 is the contract's own ceiling."""
+
     amountUsd: Decimal = Field(ge=Decimal("1"), le=Decimal("1000000"))
 
     @field_validator("amountUsd")
@@ -118,9 +122,20 @@ class DonationRequest(BaseModel):
 
 class DonationResponse(BaseModel):
     id: str
-    amountUsd: str
-    amountInrPaise: int
+    # pending | completed | refunded | partially_refunded | disputed (| failed: rows of the earlier
+    # direct-Razorpay flow only; AEIV announces no failure).
     status: str
-    gatewayOrderId: str | None = None
-    razorpayKeyId: str | None = None
-    gatewayEnabled: bool
+    amountUsd: str
+    amountMinor: int
+    currency: str
+    amountRefundedMinor: int = 0
+    # AEIV's reference for the payment, and Razorpay's payment id once paid -- the
+    # "transaction reference" the donor sees on the confirmation.
+    aeivReference: str | None = None
+    transactionReference: str | None = None
+    createdAt: str
+    completedAt: str | None = None
+    updatedAt: str
+    # "aeiv" for donations paid on AEIV's hosted checkout; "razorpay" for the earlier direct flow
+    # (history only: those can no longer be paid from here).
+    provider: str = "aeiv"

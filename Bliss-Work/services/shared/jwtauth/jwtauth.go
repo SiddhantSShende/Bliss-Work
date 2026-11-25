@@ -34,6 +34,10 @@ type Claims struct {
 	// AuthzVersion is the `av` claim: the holder's authorization version when the
 	// token was minted. Checked against Redis by Verifier.guard.
 	AuthzVersion int64
+	// Plan is the org's subscription plan as minted into the token ("free",
+	// "enterprise", …). Used only to gate plan-entitled features; "" when the
+	// token carries none, which callers must treat as the lowest plan.
+	Plan string
 }
 
 // Verifier holds a refreshing JWKS cache and validates tokens against it.
@@ -112,6 +116,9 @@ func (v *Verifier) parse(ctx context.Context, raw string) (*Claims, error) {
 				}
 			}
 		}
+	}
+	if pl, ok := tok.Get("plan"); ok {
+		c.Plan, _ = pl.(string)
 	}
 	if av, ok := tok.Get("av"); ok {
 		// JSON numbers decode as float64; anything else is "no usable version".

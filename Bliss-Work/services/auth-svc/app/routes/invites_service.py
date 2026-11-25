@@ -258,27 +258,31 @@ async def accept_invite_tx(
     # invite is itself a reservation, so exclude it from the count.
     await entitlement.reserve_seat(conn, org_id, exclude_invite_id=str(invite.id))
     # An administrator invitation is only honoured while the person who issued it
-    # is STILL the org's Owner (F-11: only the Owner creates administrators). An
-    # invite minted before that rule existed, or by someone who has since been
-    # demoted, suspended, removed or replaced as Owner, is dead. The answer is the
-    # same generic one as for an expired invite.
+    # is STILL an active administrator of this org (and the org is live). An
+    # invite minted by someone who has since been demoted, suspended or removed
+    # is dead, so a demotion cannot be outrun by a pending admin invite. Any
+    # active admin — the Owner or not — may issue one. The answer is the same
+    # generic one as for an expired invite.
     if (
         await conn.execute(text("SELECT name FROM roles WHERE id = :r"), {"r": int(invite.role_id)})
     ).scalar() == "org_admin":
         from .members_service import _lock_org_admins
 
         await _lock_org_admins(conn, org_id)
-        still_owner = (
+        issuer_is_admin = (
             await conn.execute(
                 text(
-                    "SELECT 1 FROM orgs o JOIN users u ON u.id = o.owner_user_id AND u.status = 'active' "
-                    "WHERE o.id = :o AND o.owner_user_id = :by AND o.deleted_at IS NULL"
+                    "SELECT 1 FROM orgs o "
+                    "JOIN users u ON u.id = :by AND u.org_id = o.id AND u.status = 'active' "
+                    "JOIN user_roles ur ON ur.user_id = u.id "
+                    "JOIN roles r ON r.id = ur.role_id AND r.name = 'org_admin' "
+                    "WHERE o.id = :o AND o.deleted_at IS NULL"
                 ),
                 {"o": org_id, "by": invite.invited_by},
             )
         ).first()
-        if still_owner is None:
-            log.warning("admin_invite_refused_issuer_not_owner", invite_id=str(invite.id), org_id=org_id)
+        if issuer_is_admin is None:
+            log.warning("admin_invite_refused_issuer_not_admin", invite_id=str(invite.id), org_id=org_id)
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired invite")
     c = cryptor()
     email_enc = await c.encrypt(conn, org_id, str(invite.email))

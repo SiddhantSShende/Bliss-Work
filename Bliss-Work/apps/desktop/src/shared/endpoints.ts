@@ -32,7 +32,7 @@ export interface Endpoints {
 
 /** A packaged build talks to the hosted BlissWork backend — the SAME origin the
  *  production web app uses — so a downloaded installer works with no config. */
-const PROD_ORIGIN = "https://app.blissworknetwork.com";
+const PROD_ORIGIN = "https://communication.rnrtechs.com";
 
 export const PROD_ENDPOINTS: Endpoints = {
   authBase: `${PROD_ORIGIN}/api/auth`,
@@ -42,7 +42,7 @@ export const PROD_ENDPOINTS: Endpoints = {
   telemetryBase: `${PROD_ORIGIN}/api/telemetry`,
   stickyBase: `${PROD_ORIGIN}/api/sticky`,
   integrationsBase: `${PROD_ORIGIN}/api/integrations`,
-  wsUrl: "wss://app.blissworknetwork.com/ws",
+  wsUrl: "wss://communication.rnrtechs.com/ws",
 };
 
 /** Dev targets the local compose stack (see docker-compose.yml). */

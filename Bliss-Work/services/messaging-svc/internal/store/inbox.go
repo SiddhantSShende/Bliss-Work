@@ -641,3 +641,8 @@ func (s *Store) DeleteTaskInboxItem(
 		return err
 	})
 }
+
+// InboxCursorFor returns the keyset cursor that resumes the feed strictly after
+// the row (lastEventAt, refID). Exported for the unified mail endpoint, which
+// merges this feed with another source and needs to resume each side separately.
+func InboxCursorFor(lastEventAt, refID string) string { return encodeInboxCursor(lastEventAt, refID) }

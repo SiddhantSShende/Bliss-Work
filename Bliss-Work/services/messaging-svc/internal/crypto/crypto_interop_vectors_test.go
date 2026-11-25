@@ -57,7 +57,7 @@ const (
 	ivKEKSalt       = "interop-test-salt-16bytes-min!!!"
 	ivKEKHex        = "6939f78cc09e26a797a45a5b138ab5e2e9e9dc0c2e7b53c0f6ca1e9d8a536d6c"
 
-	ivWrapNonceHex = "6465666768696a6b6c6d6e6f"
+	ivWrapNonceHex  = "6465666768696a6b6c6d6e6f"
 	ivWrappedDEKHex = "6465666768696a6b6c6d6e6f" +
 		"cdc071a949aeb38510652285e1512b1a9e4e168e93fe32c3a1372ddf9eeb257280cc91c0b2491895f62e8b7066abf58a"
 )

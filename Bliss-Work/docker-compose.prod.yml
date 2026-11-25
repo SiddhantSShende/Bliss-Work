@@ -811,6 +811,10 @@ services:
     image: ${REGISTRY_PREFIX:-task-board}/auth-svc:${IMAGE_TAG:-latest}
     environment:
       IMAGE_TAG: ${IMAGE_TAG:-dev}
+      # auth-svc -> billing-svc (X-Internal-Token = BILLING_INTERNAL_TOKEN from .env.prod): donation hand-over
+      # reads the donation's own record, and donation events / reconciliation snapshots are applied there.
+      # In-network service DNS (never the public Caddy route, which 404s /internal/ anyway).
+      BILLING_INTERNAL_BASE: http://billing-svc:8010
     # env_file inherited from x-svc-defaults (.env.prod, which now also
     # carries AUTH_INTERNAL_TOKEN — see the Phase 2 addendum).
     volumes:

@@ -4,10 +4,17 @@ Every 15 minutes (systemd timer, see infra/systemd/README.md). One run:
   1. takes a database advisory lock — only one run is ever active, however many
      replicas or manual invocations there are; a second one exits at once;
   2. retries inbox rows stuck in received/failed (back-off respected);
-  3. GET /events?after=<last stored id> and applies anything a missed webhook left out;
+  3. GET /events?after=<last pulled event id> and applies anything a missed webhook left out, then resumes
+     the persistent late-replay pass; a run that spends a page budget while AEIV still has pages is
+     `degraded` (stats.feed.incomplete), with its progress saved for the next run;
   4. GET /subscriptions/{org} for organizations that look like they should have
      renewed (period ended, still PAYMENT_PENDING / PAST_DUE) — AEIV may already
      know they paid;
+  4b. DONATIONS (AEIV-hosted checkout, a separate business process from subscriptions): donations
+     still `pending` after a few minutes are asked of AEIV (GET /donations/{id}) and each authoritative
+     snapshot is handed to billing-svc, which applies it by version like a webhook; missed refund/dispute
+     events come back through step 3 (the shared events feed). A donation problem never stops 2-4 above
+     or the tick, and an unavailable AEIV is never read as a payment result (billing/reconcile.py);
   5. THE LIFECYCLE TICK: recomputes every organization whose status may have changed
      from its stored facts + the clock (billing/scheduler.py -> lifecycle.recompute,
      the one place stored status is written) and queues the existing notices and
@@ -42,7 +49,7 @@ from sqlalchemy import text
 
 from .. import service
 from ..authz_publish import publisher as authz_publisher
-from ..billing import aeiv_client, events, reconcile, scheduler
+from ..billing import aeiv_client, billing_svc_client, events, reconcile, scheduler
 from ..db import engine
 from ..logging_config import log
 
@@ -88,7 +95,13 @@ async def _aeiv_steps(stats: dict) -> int:
         return failures
     stats["aeiv"] = "ok"
     try:
-        stats["pulled"] = await reconcile.pull_events()
+        feed = await reconcile.pull_feed()
+        stats["pulled"] = feed.applied
+        stats["feed"] = feed.stats()
+        if feed.incomplete:  # a page budget ran out while AEIV still had pages: progress is saved, but this is not "synchronized"
+            log.warning("billing_sync_feed_incomplete", forward_complete=feed.forward_complete,
+                        replay_complete=feed.replay_complete)
+            stats["aeiv"], failures = "feed_incomplete", failures + 1
     except aeiv_client.AeivError as exc:
         log.error("billing_sync_pull_failed", status=exc.status, code=exc.code)
         stats["pulled"], stats["aeiv"], failures = 0, "unreachable", failures + 1
@@ -97,6 +110,7 @@ async def _aeiv_steps(stats: dict) -> int:
         orgs = [str(r[0]) for r in (await conn.execute(
             text("SELECT org_id FROM organization_subscriptions WHERE subscription_status = ANY(:s) LIMIT 500"),
             {"s": list(SNAPSHOT_STATES)})).all()]
+    stats["events_attention"] = await _events_attention()
     stats["snapshots"] = 0
     for org_id in orgs:
         try:
@@ -105,7 +119,47 @@ async def _aeiv_steps(stats: dict) -> int:
         except aeiv_client.AeivError as exc:
             log.error("billing_sync_snapshot_failed", org_id=org_id, status=exc.status)
             stats["aeiv"], failures = "unreachable", failures + 1
+    failures += await _donation_steps(stats)
     return failures
+
+
+EVENTS_ATTENTION_DAYS = 7  # an old orphan (a deleted organisation) must not alert forever
+
+
+async def _events_attention() -> int:
+    """AEIV events of ANY kind (subscription or donation) stored in the last week that a person has to look at:
+    `conflict` (e.g. a second subscription id: AEIV may have charged twice), `orphaned`, or `failed` and still retrying."""
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        return int((await conn.execute(text(
+            "SELECT count(*) FROM billing_events WHERE processing_status IN ('conflict', 'orphaned', 'failed') "
+            "AND received_at > now() - make_interval(days => :d)"), {"d": EVENTS_ATTENTION_DAYS})).scalar() or 0)
+
+
+async def _donation_steps(stats: dict) -> int:
+    """Donations (AEIV-hosted checkout) ride the same run: pending ones are re-asked of AEIV and the
+    snapshot goes to billing-svc. Kept apart from the subscription steps, and never raises, so a
+    donation problem cannot stop subscription reconciliation or the lifecycle tick. Returns failures.
+
+    Without BILLING_INTERNAL_BASE/TOKEN donations cannot be started at all (the hand-over answers 503
+    and the UI says so), so, like "AEIV not configured", that is a reported state and not a failure."""
+    async with engine.begin() as conn:  # visible even when nothing else works: events a person must look at
+        await service.set_bypass_rls(conn)
+        stats["donation_events_attention"] = int((await conn.execute(text(
+            "SELECT count(*) FROM billing_events WHERE event_type LIKE 'donation.%' "
+            "AND processing_status IN ('conflict', 'orphaned', 'failed')"))).scalar() or 0)
+    if not billing_svc_client.is_configured():
+        stats["donations"] = "billing_svc_not_configured"
+        log.warning("billing_sync_billing_svc_not_configured")
+        return 0
+    try:
+        result = await reconcile.reconcile_donations()
+    except Exception as exc:  # noqa: BLE001 - an unexpected bug must not take the tick down with it
+        log.error("billing_sync_donations_failed", error=type(exc).__name__)
+        stats["donations"] = "failed"
+        return 1
+    stats["donations"] = result
+    return int(result["errors"]) + int(result["unapplied"] > 0)
 
 
 async def _execute(run_id: str, stats: dict) -> tuple[str, int]:
@@ -123,12 +177,8 @@ async def _execute(run_id: str, stats: dict) -> tuple[str, int]:
     return ("degraded" if failures else "ok"), failures
 
 
-def _push_metrics(stats: dict, status: str, duration: float) -> None:
-    """Best-effort push to the Pushgateway Prometheus already scrapes. Never raises:
-    metrics must not be able to fail a run that did its job."""
-    import urllib.request
-
-    now = time.time()
+def _metric_lines(stats: dict, status: str, duration: float, now: float) -> list[str]:
+    """The Pushgateway lines for one run (pure, so the names the alert rules rely on are tested)."""
     lines = [
         f"blisswork_billing_sync_last_run_timestamp_seconds {now}",
         f"blisswork_billing_sync_last_run_ok {1 if status == 'ok' else 0}",
@@ -137,9 +187,29 @@ def _push_metrics(stats: dict, status: str, duration: float) -> None:
     if status in ("ok", "degraded"):  # the tick completed
         lines.append(f"blisswork_billing_sync_last_tick_timestamp_seconds {now}")
     for k in ("inspected", "updated", "expirations", "suspensions", "deletions_scheduled", "reactivations",
-              "complimentary_protected", "errors"):
+              "complimentary_protected", "errors", "events_attention"):
         if isinstance(stats.get(k), int):
             lines.append(f"blisswork_billing_sync_{k} {stats[k]}")
+    feed = stats.get("feed")
+    if isinstance(feed, dict):
+        lines.append(f"blisswork_billing_sync_feed_incomplete {int(bool(feed.get('incomplete')))}")
+        for k in ("pages", "late", "cursor_resets", "forward_pages", "replay_pages"):
+            lines.append(f"blisswork_billing_sync_feed_{k} {int(feed.get(k, 0))}")
+    don = stats.get("donations")
+    if isinstance(don, dict):
+        for k in ("checked", "applied", "errors", "unapplied"):
+            lines.append(f"blisswork_billing_sync_donations_{k} {int(don.get(k, 0))}")
+    if isinstance(stats.get("donation_events_attention"), int):
+        lines.append(f"blisswork_billing_sync_donation_events_attention {stats['donation_events_attention']}")
+    return lines
+
+
+def _push_metrics(stats: dict, status: str, duration: float) -> None:
+    """Best-effort push to the Pushgateway Prometheus already scrapes. Never raises:
+    metrics must not be able to fail a run that did its job."""
+    import urllib.request
+
+    lines = _metric_lines(stats, status, duration, time.time())
     try:
         req = urllib.request.Request(f"{PUSHGATEWAY_URL}/metrics/job/blisswork_billing_sync",
                                      data=("\n".join(lines) + "\n").encode(), method="PUT")

@@ -15,23 +15,44 @@
         "custom": "自定义",
         "customAmountLabel": "自定义金额(美元)",
         "customAmountAriaLabel": "自定义捐款金额(美元)",
-        "amountHelp": "最低 1.00 美元；最高 1,000,000.00 美元。",
+        "amountHelp": "最低 $1.00,最高 ${{max}}。",
         "unavailable": "在线捐款暂时不可用。",
-        "invalidAmount": "请输入 1.00 美元到 1,000,000.00 美元之间的有效金额，最多保留两位小数。",
-        "checkoutUnavailable": "捐款结账目前不可用，请稍后再试。",
-        "paymentConfirmationPending": "付款确认尚待处理。{{error}}",
-        "checkoutOpenFailed": "无法打开付款结账，请重试。",
+        "invalidAmount": "请输入 $1.00 至 ${{max}} 之间的有效美元金额,最多保留两位小数。",
+        "amountAboveLimit": "我们在线可接受的单笔捐款上限为 ${{max}}。请输入较小的金额。",
         "startFailed": "无法开始您的捐款。{{error}}",
+        "handoverFailed": "无法打开支付页面,请重试。",
+        "notPayable": "此笔捐款已无法支付,请查看下方的捐款记录。",
         "refreshFailed": "无法刷新捐款状态。",
         "checkAgain": "再次检查",
         "thankYou": "谢谢。您的 {{amount}} 捐款已确认。",
         "paymentFailed": "付款未完成，您可以重试。",
-        "checkoutClosed": "结账已关闭，付款状态正在核实中。",
-        "waitingConfirmation": "正在等待付款确认…",
-        "resumePayment": "继续付款",
-        "startingCheckout": "正在启动结账…",
+        "waitingConfirmation": "正在等待支付确认。仅从支付页面返回并不代表捐款已确认。",
+        "continuePayment": "继续支付",
+        "startingCheckout": "正在打开支付页面…",
         "donateButton": "捐款 {{amount}}",
-        "checkoutNote": "结账页面会显示换算后的印度卢比付款金额。"
+        "checkoutNote": "捐款以美元(USD)计,可使用银行卡(或在可用时使用 PayPal)支付,不支持 UPI 和网银。支付由 AEIV International 在其自有的安全页面上处理。",
+        "rateLimited": "您近期发起了多笔捐款，请稍后再试。",
+        "resumedExisting": "您已有一笔进行中的捐款。请继续支付,或稍等片刻再发起新的捐款。"
+      },
+      "status": {
+        "pending": "待处理",
+        "completed": "已完成",
+        "failed": "失败",
+        "refunded": "已退款",
+        "partially_refunded": "部分退款",
+        "disputed": "争议中"
+      },
+      "receipt": {
+        "amount": "金额",
+        "status": "状态",
+        "refunded": "退款金额",
+        "reference": "参考编号",
+        "date": "日期"
+      },
+      "history": {
+        "title": "您的捐款",
+        "empty": "您还没有捐过款。",
+        "loadFailed": "无法加载您的捐款记录。"
       }
     },
     "onPrem": {

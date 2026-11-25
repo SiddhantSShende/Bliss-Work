@@ -1,0 +1,167 @@
+rule_files:
+- ../../prometheus/rules/billing_sync.yml
+evaluation_interval: 15s
+tests:
+- name: feed incomplete waits an hour, then fires, and clears
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_feed_incomplete{job="blisswork_billing_sync"}
+    values: 1x90 0x20
+  alert_rule_test:
+  - alertname: BillingFeedIncomplete
+    eval_time: 50m
+    exp_alerts: []
+  - alertname: BillingFeedIncomplete
+    eval_time: 75m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: billing-sync has not caught up with AEIV's events feed for an hour
+        description: Every billing-sync run for the last hour ended with pages still unread (stats.feed.forward_complete / replay_complete in billing_sync_runs). Missed subscription and donation events are being recovered more slowly than they arrive. Check blisswork_billing_sync_feed_forward_pages and _replay_pages, AEIV latency, and whether the timer runs.
+  - alertname: BillingFeedIncomplete
+    eval_time: 100m
+    exp_alerts: []
+- name: a catch-up that finishes within the hour never pages
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_feed_incomplete{job="blisswork_billing_sync"}
+    values: 1x40 0x60
+  alert_rule_test:
+  - alertname: BillingFeedIncomplete
+    eval_time: 30m
+    exp_alerts: []
+  - alertname: BillingFeedIncomplete
+    eval_time: 45m
+    exp_alerts: []
+  - alertname: BillingFeedIncomplete
+    eval_time: 80m
+    exp_alerts: []
+- name: a refused cursor alerts at once and clears after the window
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_feed_cursor_resets{job="blisswork_billing_sync"}
+    values: 0x5 1x5 0x80
+  alert_rule_test:
+  - alertname: BillingFeedCursorRefused
+    eval_time: 4m
+    exp_alerts: []
+  - alertname: BillingFeedCursorRefused
+    eval_time: 8m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: AEIV refused an events-feed cursor BlissWork had recorded
+        description: 'billing-sync restarted the events read from the feed''s beginning (log aeiv_feed_cursor_refused). Tell AEIV: either they lost events or changed the cursor contract. Until fixed, every refusal re-reads the feed.'
+  - alertname: BillingFeedCursorRefused
+    eval_time: 60m
+    exp_alerts: []
+- name: a late event alerts at once
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_feed_late{job="blisswork_billing_sync"}
+    values: 0x3 2x5 0x60
+  alert_rule_test:
+  - alertname: BillingFeedLateEvents
+    eval_time: 2m
+    exp_alerts: []
+  - alertname: BillingFeedLateEvents
+    eval_time: 6m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: AEIV served an event behind the events-feed checkpoint
+        description: 'The late-replay pass stored events the forward read never saw (log aeiv_feed_late_events lists the ids). On the commit-ordered feed this should not happen: report the ids to AEIV.'
+- name: one bad run does not fire BillingSyncDegraded
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_last_run_ok{job="blisswork_billing_sync"}
+    values: 1x10 0x10 1x80
+  - series: blisswork_billing_sync_last_run_ok{job="other"}
+    values: 0x5 1x95
+  alert_rule_test:
+  - alertname: BillingSyncDegraded
+    eval_time: 25m
+    exp_alerts: []
+- name: persistent degraded fires
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_last_run_ok{job="blisswork_billing_sync"}
+    values: '0x90'
+  alert_rule_test:
+  - alertname: BillingSyncDegraded
+    eval_time: 50m
+    exp_alerts: []
+  - alertname: BillingSyncDegraded
+    eval_time: 70m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: billing-sync has not had a clean run for an hour
+        description: 'The last runs were degraded or failed. Read the newest rows of billing_sync_runs (status, error, stats) or run: python -m app.jobs.billing_sync --check inside auth-svc.'
+- name: events needing attention wait 30 minutes and clear
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_events_attention{job="blisswork_billing_sync"}
+    values: 0 3x44 0x10
+  alert_rule_test:
+  - alertname: BillingEventsNeedAttention
+    eval_time: 20m
+    exp_alerts: []
+  - alertname: BillingEventsNeedAttention
+    eval_time: 40m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: AEIV billing events are stored but not applied
+        description: 'billing_events has conflict, orphaned or failed rows from the last 7 days. Inspect: select event_id, event_type, processing_status, error from billing_events where processing_status in (''conflict'',''orphaned'',''failed'') order by received_at desc.'
+  - alertname: BillingEventsNeedAttention
+    eval_time: 50m
+    exp_alerts: []
+- name: 'signature rejections: noise under the threshold, alert above it, summed over replicas'
+  interval: 1m
+  input_series:
+  - series: aeiv_webhook_rejected_total{reason="signature",instance="auth-svc-1:8001"}
+    values: 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+  - series: aeiv_webhook_rejected_total{reason="signature",instance="auth-svc-2:8001"}
+    values: 0 0 0 0 0 0 0 0 0 0 0 2 4 4 4 4 4 4 4 4
+  alert_rule_test:
+  - alertname: AeivWebhookSignatureRejections
+    eval_time: 8m
+    exp_alerts: []
+  - alertname: AeivWebhookSignatureRejections
+    eval_time: 14m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: BlissWork is rejecting signed AEIV webhook deliveries
+        description: More than 3 deliveries in 15 minutes failed signature verification (log aeiv_webhook_signature_rejected shows the key id). Likely AEIV_EVENT_SECRETS differs from AEIV's AEIV_TO_BLISSWORK_SECRETS, or a clock skew over 300 s. Events are recovered by the feed pull but arrive late.
+- name: a single 503 to AEIV is critical immediately
+  interval: 1m
+  input_series:
+  - series: aeiv_webhook_rejected_total{reason="unavailable",instance="auth-svc-1:8001"}
+    values: 0 0 0 1 1 1 1 1
+  - series: aeiv_webhook_rejected_total{reason="unavailable",instance="auth-svc-2:8001"}
+    values: 0 0 0 0 0 0 0 0
+  alert_rule_test:
+  - alertname: AeivWebhookUnavailable
+    eval_time: 2m
+    exp_alerts: []
+  - alertname: AeivWebhookUnavailable
+    eval_time: 5m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        summary: BlissWork could not accept an AEIV webhook delivery
+        description: auth-svc answered 503 to AEIV (logs aeiv_event_secrets_missing, aeiv_event_secrets_misconfigured or aeiv_webhook_store_failed). Payment and refund events are not being recorded by webhook; the feed pull is the only path until this is fixed.

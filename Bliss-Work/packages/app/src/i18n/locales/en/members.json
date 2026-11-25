@@ -72,11 +72,7 @@
       "suspended": "{{name}} is suspended",
       "removed": "{{name}} was removed from the workspace"
     },
-    "selfGuard": "Administrators cannot modify or reduce their own organizational privileges. Contact the organization Owner if a role change is required.",
-    "adminGovernance": {
-      "targetIsAdmin": "Only the organization owner can demote or reactivate an administrator.",
-      "grantAdmin": "Only the organization owner can grant the administrator role."
-    },
+    "selfGuard": "Administrators cannot modify or reduce their own organizational privileges. Ask another administrator or the organization Owner if a role change is required.",
     "ownership": {
       "ownerBadge": "Owner",
       "ownerProtected": "{{name}} owns this organization. Their role and access can only change when they transfer ownership.",

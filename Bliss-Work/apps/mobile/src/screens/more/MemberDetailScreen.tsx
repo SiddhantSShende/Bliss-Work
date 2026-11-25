@@ -58,7 +58,6 @@ export function MemberDetailScreen({ navigation, route }: Props) {
 
   const member = members.data?.find((m) => m.id === userId);
   const isSelf = userId === me?.id;
-  const viewerIsOwner = members.data?.some((m) => m.isOwner && m.id === me?.id) ?? false;
   // "me" lets the server resolve the subject to the caller — the same
   // convention web's MemberDetail uses for an admin looking at themselves.
   const subject = isSelf ? 'me' : userId;
@@ -131,7 +130,7 @@ export function MemberDetailScreen({ navigation, route }: Props) {
         {tab === 'activity' ? <ActivityTab subject={subject} /> : null}
         {tab === 'analytics' ? <AnalyticsTab subject={subject} /> : null}
         {tab === 'sessions' ? <SessionsTab member={member} subject={subject} isSelf={isSelf} /> : null}
-        {tab === 'admin' ? <AdminTab member={member} isSelf={isSelf} viewerIsOwner={viewerIsOwner} /> : null}
+        {tab === 'admin' ? <AdminTab member={member} isSelf={isSelf} /> : null}
         {tab === 'security' ? <SecurityTab member={member} members={members.data ?? []} /> : null}
       </View>
     </View>

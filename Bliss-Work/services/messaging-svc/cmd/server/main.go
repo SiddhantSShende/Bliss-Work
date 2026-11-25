@@ -22,6 +22,7 @@ import (
 	"github.com/task-board/messaging-svc/internal/config"
 	"github.com/task-board/messaging-svc/internal/convert"
 	"github.com/task-board/messaging-svc/internal/crypto"
+	"github.com/task-board/messaging-svc/internal/extmail"
 	"github.com/task-board/messaging-svc/internal/kafka"
 	"github.com/task-board/messaging-svc/internal/livekit"
 	"github.com/task-board/messaging-svc/internal/media"
@@ -477,6 +478,20 @@ func main() {
 			FailureTTL:  pc.FailureTTL,
 		}), pc)
 		log.Info("document previews enabled", "max_in_flight", pc.MaxInFlight)
+	}
+
+	// External mailboxes (Gmail / Outlook / IMAP). Entirely absent unless
+	// EXTMAIL_ENABLED: no routes, no workers, no change to existing behaviour.
+	// EXTMAIL_WORKERS=false keeps the sync/send workers off this replica so a
+	// dedicated worker replica (same image) can run them away from request traffic.
+	// NOTE: WithExtMail must precede apiSrv.Router() below — routes are registered there.
+	if cfg.ExtMail.Enabled {
+		ext := extmail.Build(cfg.ExtMail, st, log, verifier.Guard().OrgSuspended)
+		apiSrv.WithExtMail(ext.Service, cfg.ExtMail)
+		if cfg.ExtMail.Workers {
+			trackedGo(ext.Run)
+		}
+		log.Info("external mail enabled", "workers", cfg.ExtMail.Workers)
 	}
 
 	// Ends calls that have run past the time they were scheduled to finish.

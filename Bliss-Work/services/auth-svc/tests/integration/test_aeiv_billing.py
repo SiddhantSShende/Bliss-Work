@@ -37,7 +37,7 @@ async def env(sa_engine, monkeypatch):
     monkeypatch.setattr(settings, "aeiv_api_secrets", f"{API_KID}:{API_SECRET}")
     async with sa_engine.begin() as c:  # fresh inbox per test (event ids restart at 1)
         await service.set_bypass_rls(c)
-        for t in ("billing_events", "organization_deletion_jobs", "subscription_transitions", "billing_handover_tokens",
+        for t in ("billing_events", "billing_feed_checkpoints", "billing_feed_replay", "organization_deletion_jobs", "subscription_transitions", "billing_handover_tokens",
                   "billing_notifications", "organization_subscriptions", "complimentary_grants"):  # subs before grants (FK)
             await c.execute(text(f"DELETE FROM {t}"))
         await c.execute(text("DELETE FROM outbox WHERE payload->>'type' = 'billing.notice'"))

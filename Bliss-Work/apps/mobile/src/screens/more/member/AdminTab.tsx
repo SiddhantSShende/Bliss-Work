@@ -20,7 +20,7 @@ type Lifecycle = 'suspend' | 'reactivate' | 'remove';
  * are rare, consequential actions and a wrong flash that rolls back is worse
  * than waiting for the server. Per-session sign-out lives on the Sessions tab.
  */
-export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO; isSelf: boolean; viewerIsOwner: boolean }) {
+export function AdminTab({ member, isSelf }: { member: MemberDTO; isSelf: boolean }) {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { api } = useRuntime();
@@ -45,7 +45,7 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
 
   // Nobody edits their own role. The Owner steps down only through an ownership
   // transfer (picker + confirmation, in the web and desktop apps); every other
-  // admin is told to ask the Owner. The server enforces both regardless.
+  // admin is told to ask another admin. The server enforces both regardless.
   if (isSelf) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
@@ -53,14 +53,14 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
           <Text style={styles.hint}>
             {member.isOwner
               ? 'You own this organization, so your role cannot be changed here. To step down, transfer ownership to another member from the web or desktop app.'
-              : 'Administrators cannot modify or reduce their own organizational privileges. Contact the organization Owner if a role change is required.'}
+              : 'Administrators cannot modify or reduce their own organizational privileges. Ask another administrator or the organization Owner if a role change is required.'}
           </Text>
         </Card>
       </ScrollView>
     );
   }
 
-  // The Owner's role and access change only through a transfer.
+  // The Owner is the one member an admin cannot manage: their role and access change only through a transfer.
   if (member.isOwner) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
@@ -76,11 +76,6 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
   const isAdmin = member.roles.includes('org_admin');
   const name = member.displayName;
   const adminNote = isAdmin ? ' This person is an administrator. Their administrator access ends with this action.' : '';
-
-  // Any admin may suspend or remove another admin. Changing an admin's role,
-  // reactivating one, and granting admin stay with the Owner; the server refuses
-  // them for everyone else regardless.
-  const ownerOnlyForAdmin = isAdmin && !viewerIsOwner;
 
   const confirmRole = () =>
     Alert.alert(
@@ -111,13 +106,11 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
           <Pill label={roleLabel(member.roles)} tone={isAdmin ? 'accent' : 'neutral'} />
           <ActionButton
             title={role.isPending ? 'Working...' : isAdmin ? 'Demote to member' : 'Make admin'}
-            disabled={busy || member.status !== 'active' || !viewerIsOwner}
+            disabled={busy || member.status !== 'active'}
             onPress={confirmRole}
           />
         </View>
         {member.status !== 'active' ? <Text style={styles.hint}>Reactivate this member before changing their role.</Text> : null}
-        {ownerOnlyForAdmin ? <Text style={styles.hint}>Only the organization owner can demote or reactivate an administrator.</Text> : null}
-        {!isAdmin && !viewerIsOwner ? <Text style={styles.hint}>Only the organization owner can grant the administrator role.</Text> : null}
       </Section>
 
       <Section
@@ -135,9 +128,7 @@ export function AdminTab({ member, isSelf, viewerIsOwner }: { member: MemberDTO;
             </>
           ) : (
             <>
-              {!ownerOnlyForAdmin ? (
-                <ActionButton title={lifecycle.isPending ? 'Working...' : 'Reactivate'} disabled={busy} onPress={() => lifecycle.mutate('reactivate')} />
-              ) : null}
+              <ActionButton title={lifecycle.isPending ? 'Working...' : 'Reactivate'} disabled={busy} onPress={() => lifecycle.mutate('reactivate')} />
               {member.status === 'suspended' ? <ActionButton title="Remove" danger disabled={busy} onPress={() => confirmLifecycle('remove')} /> : null}
             </>
           )}

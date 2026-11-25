@@ -180,6 +180,67 @@ async def test_stale_after_an_admin_ends_a_session(env):
     assert (await http("GET", "/auth/me", old_n)).status_code == 401
 
 
+# The actor is a NON-Owner admin (A): the version bump is made by database
+# triggers, so it must not matter who asked for the change.
+async def test_stale_after_a_non_owner_admin_demotes_an_admin(env):
+    w = env["world"]
+    old_b = await token(w, "B")
+    assert (await http("GET", "/auth/members", old_b)).status_code == 200
+    r = await http("PATCH", _role_path(w, "B"), await token(w, "A"), {"role": "member"})
+    assert r.status_code == 200, r.text
+    stale = await http("GET", "/auth/members", old_b)  # immediately: no sleep, no reconcile
+    assert (stale.status_code, _msg(stale)) == (401, "stale_authorization")
+    # A fresh token carries the new role and no longer opens admin routes...
+    assert (await http("GET", "/auth/members", await token(w, "B", roles=["member"]))).status_code == 403
+    # ...and a claim that still says admin cannot mutate: the database decides.
+    claims_admin = await token(w, "B", roles=["org_admin"])
+    assert (await http("PATCH", _role_path(w, "M"), claims_admin, {"role": "org_admin"})).status_code == 403
+    assert await w.roles("M") == ["member"]
+
+
+async def test_stale_after_a_non_owner_admin_promotes_a_member(env):
+    w = env["world"]
+    old_m = await token(w, "M")
+    assert (await http("GET", "/auth/me", old_m)).status_code == 200
+    r = await http("PATCH", _role_path(w, "M"), await token(w, "A"), {"role": "org_admin"})
+    assert r.status_code == 200, r.text
+    assert (await http("GET", "/auth/me", old_m)).status_code == 401  # the old member-claim token is dead
+
+
+async def test_stale_after_a_non_owner_admin_suspends_and_reactivates_an_admin(env):
+    w = env["world"]
+    old_b = await token(w, "B")
+    assert (await http("POST", f"/auth/members/{w['B']}/deactivate", await token(w, "A"))).status_code == 200
+    assert (await http("GET", "/auth/me", old_b)).status_code == 401
+    assert (await http("POST", f"/auth/members/{w['B']}/reactivate", await token(w, "A"))).status_code == 200
+    # Reactivation restores the ability to sign in, never the old token.
+    assert (await http("GET", "/auth/me", old_b)).status_code == 401
+    assert (await http("GET", "/auth/me", await token(w, "B"))).status_code == 200
+
+
+async def test_stale_after_a_non_owner_admin_removes_an_admin(env):
+    w = env["world"]
+    old_b = await token(w, "B")
+    assert (await http("DELETE", f"/auth/members/{w['B']}", await token(w, "A"))).status_code == 200
+    assert (await http("GET", "/auth/members", old_b)).status_code == 401
+    assert await w.live_tokens("B") == 0
+
+
+async def test_a_non_owner_admin_cannot_change_the_owner_and_the_owners_token_stays_valid(env):
+    w = env["world"]
+    old_o = await token(w, "O")
+    for method, path, body in (
+        ("PATCH", _role_path(w, "O"), {"role": "member"}),
+        ("POST", f"/auth/members/{w['O']}/deactivate", None),
+        ("DELETE", f"/auth/members/{w['O']}", None),
+        ("DELETE", f"/auth/members/{w['O']}/sessions/{w.families['O']}", None),
+    ):
+        r = await http(method, path, await token(w, "A"), body)
+        assert r.status_code == 403, (method, path, r.text)
+    assert (await http("GET", "/auth/members", old_o)).status_code == 200  # nothing was bumped or revoked
+    assert await w.owner() == w["O"]
+
+
 async def test_a_token_without_the_version_claim_is_refused(env):
     w = env["world"]
     t, _ = mint_access_token(user_id=w["A"], org_id=w.org_id, roles=["org_admin"], username="A", session_id=w.families["A"])

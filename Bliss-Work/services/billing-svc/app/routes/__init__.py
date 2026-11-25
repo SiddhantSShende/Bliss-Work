@@ -7,6 +7,7 @@ from . import (
     donation_confirmation,
     donations,
     internal,
+    internal_donations,
     packages,
     pricing,
     purchase_resolution,
@@ -34,5 +35,6 @@ razorpay_webhook_router = razorpay_webhook.router
 # auth, never JWT/principal auth — kept as a separate router so the two
 # auth models are never accidentally merged under one prefix.
 internal_router = internal.router
+internal_donations_router = internal_donations.router
 
-__all__ = ["router", "internal_router", "razorpay_webhook_router"]
+__all__ = ["router", "internal_router", "internal_donations_router", "razorpay_webhook_router"]

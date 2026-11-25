@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, CheckCircle2, ChevronRight, CreditCard, HeartHandshake, LoaderCircle, Send } from "lucide-react";
 import { Button } from "@taskboard/ui";
 import type { ApiClient, BillingDonationDTO } from "@taskboard/shared";
-import { openRazorpayCheckout } from "../lib/razorpayCheckout";
+import { startDonationHandover } from "../lib/billingHandover";
 import { errorText } from "../lib/errorText";
 import { Modal } from "./Modal";
+import { DonationHistory, DonationReceipt, formatMoney } from "./SettingsDonationParts";
 import {
   DONATION_AMOUNTS_USD,
   MAX_DONATION_USD,
@@ -33,113 +34,171 @@ type SupportApi = Pick<ApiClient, "submitSupportRequest">;
 
 type SettingsApi = SupportApi & Pick<
   ApiClient,
-  "billingInitiateDonation" | "billingGetDonation" | "billingConfirmDonation"
+  | "billingInitiateDonation"
+  | "billingGetDonation"
+  | "billingListDonations"
+  | "billingDonationLimits"
+  | "donationHandover"
+  | "donationAvailability"
 >;
 
 type SettingsSupportProps = {
   api: SettingsApi;
   billingConfigured: boolean;
+  /** Desktop only: opens AEIV's page in the system browser (origin re-checked in the main process). */
+  config?: { openBillingHandover?: (url: string) => void };
 };
 
 /** `key` names a `settings:support.donate.form.*` key; `detail` is the raw,
  *  untranslatable backend/network message interpolated into it as `{{error}}`. */
-type DonationCheckoutError = { key: string; detail?: string };
+type DonationError = { key: string; detail?: string };
 
-export function SettingsSupport({ api, billingConfigured }: SettingsSupportProps) {
+export function SettingsSupport({ api, billingConfigured, config = {} }: SettingsSupportProps) {
   return (
     <>
-      <DonationOption api={api} billingConfigured={billingConfigured} />
+      <DonationOption api={api} billingConfigured={billingConfigured} config={config} />
       <OnPremOption api={api} />
       <CustomizationOption api={api} />
     </>
   );
 }
 
+/** A donation the donor has not finished paying is "open" for this long, which is the server's own window
+ *  (DONATION_OPEN_MINUTES): after it, the donor may start a new one and the old one stays in the history. */
+const OPEN_DONATION_WINDOW_MS = 30 * 60 * 1000;
+
+const statusOf = (error: unknown): number | undefined =>
+  typeof error === "object" && error !== null ? (error as { status?: number }).status : undefined;
+
 function DonationOption({
   api,
   billingConfigured,
+  config,
 }: {
   api: SettingsApi;
   billingConfigured: boolean;
+  config: NonNullable<SettingsSupportProps["config"]>;
 }) {
   const [choice, setChoice] = useState<string>("1");
   const [customAmount, setCustomAmount] = useState("");
-  const [donation, setDonation] = useState<BillingDonationDTO | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<DonationCheckoutError | null>(null);
-  const [checkoutDismissed, setCheckoutDismissed] = useState(false);
-  const idempotencyKey = useRef<string | null>(null);
-  const submissionInFlight = useRef(false);
+  const [error, setError] = useState<DonationError | null>(null);
+  // The donation the donor is in the middle of. It is found again from the server's own record, so coming back
+  // from AEIV (a fresh page load) lands on "waiting for confirmation", never on a success the browser invented.
+  const [trackedId, setTrackedId] = useState<string | null>(null);
+  // One key per distinct amount: retrying the SAME donation reuses it (so a double click or a lost response
+  // never creates two donations); changing the amount needs a new one.
+  const idempotency = useRef<{ amount: number; key: string } | null>(null);
+  const inFlight = useRef(false);
   const queryClient = useQueryClient();
+  const { t } = useTranslation("settings");
+
+  const availability = useQuery({
+    queryKey: ["donationAvailability"],
+    queryFn: () => api.donationAvailability(),
+    enabled: billingConfigured,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const limits = useQuery({
+    queryKey: ["donationLimits"],
+    queryFn: () => api.billingDonationLimits(),
+    enabled: billingConfigured,
+    staleTime: 300_000,
+    retry: false,
+  });
+  const history = useQuery({
+    queryKey: ["settingsDonations"],
+    queryFn: () => api.billingListDonations(10),
+    enabled: billingConfigured,
+  });
+  const openFromHistory = history.data?.find(
+    (d) => d.status === "pending" && d.provider === "aeiv" && Date.now() - Date.parse(d.createdAt) < OPEN_DONATION_WINDOW_MS,
+  );
+  useEffect(() => {
+    if (!trackedId && openFromHistory) setTrackedId(openFromHistory.id);
+  }, [trackedId, openFromHistory]);
   const donationQuery = useQuery({
-    queryKey: ["settingsDonation", donation?.id ?? "none"],
-    queryFn: () => api.billingGetDonation(donation!.id),
-    enabled: Boolean(donation?.id),
+    queryKey: ["settingsDonation", trackedId ?? "none"],
+    queryFn: () => api.billingGetDonation(trackedId!),
+    enabled: Boolean(trackedId),
+    // Only the server (a signed AEIV event, or the next reconciliation pass) changes a donation's state, so
+    // keep asking while it is pending. Nothing the browser does here can make it paid.
     refetchInterval: (query) => (query.state.data?.status === "pending" ? 4000 : false),
   });
-  const { t } = useTranslation("settings");
-  const currentDonation = donationQuery.data ?? donation;
-  const amount = choice === "custom" ? parseDonationAmount(customAmount) : parseDonationAmount(choice);
-  const pendingDonation = currentDonation?.status === "pending" ? currentDonation : null;
 
-  async function launchCheckout(target: BillingDonationDTO) {
-    if (!target.gatewayOrderId || !target.razorpayKeyId) {
-      setCheckoutError({ key: "checkoutUnavailable" });
-      return;
-    }
-    setCheckoutError(null);
-    setCheckoutDismissed(false);
+  const max = limits.data?.maxUsd ?? MAX_DONATION_USD;
+  const maxLabel = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(max);
+  const amount = choice === "custom" ? parseDonationAmount(customAmount, max) : parseDonationAmount(choice, max);
+  const current = donationQuery.data ?? null;
+  const pendingDonation = current?.status === "pending" ? current : null;
+  const settledDonation = current && current.status !== "pending" ? current : null;
+  const donationsOff = !billingConfigured || availability.data?.available === false;
+  const locked = Boolean(pendingDonation) || submitting;
+
+  async function pay(donationId: string) {
+    setError(null);
     try {
-      await openRazorpayCheckout({
-        key: target.razorpayKeyId,
-        order_id: target.gatewayOrderId,
-        amount: target.amountInrPaise,
-        currency: "INR",
-        name: "BlissWork",
-        handler: (response) => {
-          void api.billingConfirmDonation(target.id, {
-            razorpayOrderId: response.razorpay_order_id,
-            razorpayPaymentId: response.razorpay_payment_id,
-            razorpaySignature: response.razorpay_signature,
-          }).then((confirmed) => {
-            setDonation(confirmed);
-            queryClient.setQueryData(["settingsDonation", target.id], confirmed);
-          }).catch((error: unknown) => {
-            setCheckoutError({ key: "paymentConfirmationPending", detail: errorText(error) });
-          });
-        },
-        modal: { ondismiss: () => setCheckoutDismissed(true) },
-      });
-    } catch {
-      setCheckoutError({ key: "checkoutOpenFailed" });
+      await startDonationHandover({ api, config }, donationId);
+    } catch (failure) {
+      const status = statusOf(failure);
+      setError(
+        status === 429 ? { key: "rateLimited" }
+          : status === 409 ? { key: "notPayable" }
+          : status === 503 ? { key: "unavailable" }
+          : { key: "handoverFailed" },
+      );
     }
   }
 
   async function submitDonation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!amount || !billingConfigured || submissionInFlight.current || pendingDonation) return;
-    submissionInFlight.current = true;
+    if (!amount || donationsOff || inFlight.current || locked) return;
+    inFlight.current = true;
     setSubmitting(true);
-    setCheckoutError(null);
-    idempotencyKey.current ??= globalThis.crypto.randomUUID();
+    setError(null);
+    if (idempotency.current?.amount !== amount) idempotency.current = { amount, key: globalThis.crypto.randomUUID() };
     try {
-      const created = await api.billingInitiateDonation(amount, idempotencyKey.current);
-      setDonation(created);
-      if (created.status === "pending") await launchCheckout(created);
-      else idempotencyKey.current = null;
-    } catch (error) {
-      setCheckoutError({ key: "startFailed", detail: errorText(error) });
+      const created = await api.billingInitiateDonation(amount, idempotency.current.key);
+      setTrackedId(created.id);
+      queryClient.setQueryData(["settingsDonation", created.id], created);
+      await pay(created.id);
+    } catch (failure) {
+      await explainStartFailure(failure);
     } finally {
-      submissionInFlight.current = false;
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
-  useEffect(() => {
-    if (currentDonation?.status === "completed" || currentDonation?.status === "failed") {
-      idempotencyKey.current = null;
+  /** 409: a donation of this donor's is already open -> offer to continue paying it instead of an error.
+   *  422: above the configured maximum. 429: too many recent donations. Anything else is a plain failure. */
+  async function explainStartFailure(failure: unknown) {
+    const status = statusOf(failure);
+    if (status === 429) return setError({ key: "rateLimited" });
+    if (status === 422 && amount !== null && amount > max) return setError({ key: "amountAboveLimit" });
+    if (status === 409) {
+      try {
+        const open = (await api.billingListDonations(5)).find((d) => d.status === "pending" && d.provider === "aeiv");
+        if (open) {
+          setTrackedId(open.id);
+          void queryClient.invalidateQueries({ queryKey: ["settingsDonation", open.id] });
+          return setError({ key: "resumedExisting" });
+        }
+      } catch {
+        // fall through to the plain error
+      }
     }
-  }, [currentDonation?.status]);
+    setError({ key: "startFailed", detail: errorText(failure) });
+  }
+
+  useEffect(() => {
+    // Once AEIV has reported any final state the next donation is a new one.
+    if (settledDonation) {
+      idempotency.current = null;
+      void queryClient.invalidateQueries({ queryKey: ["settingsDonations"] });
+    }
+  }, [settledDonation, queryClient]);
 
   return (
     <SupportPanel
@@ -148,7 +207,7 @@ function DonationOption({
       description={t("settings:support.donate.description")}
     >
       <form onSubmit={submitDonation} className="space-y-4">
-        <fieldset disabled={!billingConfigured || Boolean(pendingDonation) || submitting}>
+        <fieldset disabled={donationsOff || locked}>
           <legend className="mb-2 text-sm font-medium text-fg">{t("settings:support.donate.form.amountLabel")}</legend>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {DONATION_AMOUNTS_USD.map((suggestion) => (
@@ -197,7 +256,7 @@ function DonationOption({
                 <input
                   type="number"
                   min="1"
-                  max={MAX_DONATION_USD}
+                  max={max}
                   step="0.01"
                   inputMode="decimal"
                   value={customAmount}
@@ -207,23 +266,23 @@ function DonationOption({
                   className="w-full bg-transparent px-2 py-2 text-fg outline-none"
                 />
               </span>
-              <span className="mt-1 block text-xs font-normal text-muted">{t("settings:support.donate.form.amountHelp")}</span>
+              <span className="mt-1 block text-xs font-normal text-muted">{t("settings:support.donate.form.amountHelp", { max: maxLabel })}</span>
             </label>
           )}
         </fieldset>
-        {!billingConfigured && (
+        {donationsOff && (
           <p role="status" className="text-sm text-amber-600">
             {t("settings:support.donate.form.unavailable")}
           </p>
         )}
         {choice === "custom" && customAmount && amount === null && (
           <p role="alert" className="text-sm text-red-500">
-            {t("settings:support.donate.form.invalidAmount")}
+            {t("settings:support.donate.form.invalidAmount", { max: maxLabel })}
           </p>
         )}
-        {checkoutError && (
+        {error && (
           <p role="alert" className="text-sm text-red-500">
-            {t(`settings:support.donate.form.${checkoutError.key}`, checkoutError.detail !== undefined ? { error: checkoutError.detail } : undefined)}
+            {t(`settings:support.donate.form.${error.key}`, { max: maxLabel, ...(error.detail !== undefined ? { error: error.detail } : {}) })}
           </p>
         )}
         {donationQuery.isError && pendingDonation && (
@@ -234,27 +293,25 @@ function DonationOption({
             </Button>
           </div>
         )}
-        {currentDonation?.status === "completed" && (
-          <p role="status" className="flex items-center gap-2 text-sm text-emerald-500">
-            <CheckCircle2 size={16} /> {t("settings:support.donate.form.thankYou", { amount: formatUsd(currentDonation.amountUsd) })}
-          </p>
-        )}
-        {currentDonation?.status === "failed" && (
-          <p role="alert" className="text-sm text-red-500">{t("settings:support.donate.form.paymentFailed")}</p>
+        {settledDonation && (
+          <div className="space-y-2">
+            {settledDonation.status === "completed" && (
+              <p role="status" className="flex items-center gap-2 text-sm text-emerald-500">
+                <CheckCircle2 size={16} /> {t("settings:support.donate.form.thankYou", { amount: formatMoney(settledDonation.amountMinor, settledDonation.currency) })}
+              </p>
+            )}
+            <DonationReceipt donation={settledDonation} />
+          </div>
         )}
         {pendingDonation && (
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span role="status" className="text-muted">
-              {checkoutDismissed
-                ? t("settings:support.donate.form.checkoutClosed")
-                : t("settings:support.donate.form.waitingConfirmation")}
-            </span>
-            <Button type="button" variant="subtle" size="sm" onClick={() => void launchCheckout(pendingDonation)}>
-              {t("settings:support.donate.form.resumePayment")}
+            <span role="status" className="text-muted">{t("settings:support.donate.form.waitingConfirmation")}</span>
+            <Button type="button" variant="subtle" size="sm" disabled={submitting} onClick={() => void pay(pendingDonation.id)}>
+              {t("settings:support.donate.form.continuePayment")}
             </Button>
           </div>
         )}
-        <Button type="submit" disabled={!billingConfigured || !amount || submitting || Boolean(pendingDonation)}>
+        <Button type="submit" disabled={donationsOff || !amount || locked}>
           {submitting ? <LoaderCircle size={16} className="animate-spin" /> : <CreditCard size={16} />}
           {submitting
             ? t("settings:support.donate.form.startingCheckout")
@@ -262,6 +319,7 @@ function DonationOption({
         </Button>
         <p className="text-xs text-muted">{t("settings:support.donate.form.checkoutNote")}</p>
       </form>
+      <DonationHistory api={api} enabled={billingConfigured} />
     </SupportPanel>
   );
 }

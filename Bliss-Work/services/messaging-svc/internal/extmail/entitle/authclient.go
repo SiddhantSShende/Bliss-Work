@@ -1,0 +1,65 @@
+package entitle
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// ErrOrgGone means auth-svc does not know the org (deleted).
+var ErrOrgGone = errors.New("org not found")
+
+// AuthClient reads an org's entitlement from auth-svc's internal API
+// (GET /internal/v1/orgs/{id}/entitlement, X-Internal-Token).
+type AuthClient struct {
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
+}
+
+// Configured reports whether the client can be used.
+func (c *AuthClient) Configured() bool { return c != nil && c.BaseURL != "" && c.Token != "" }
+
+// OrgEntitlement is auth-svc's answer.
+type OrgEntitlement struct {
+	Plan      string `json:"plan"`
+	Suspended bool   `json:"suspended"`
+}
+
+// Get fetches the entitlement of one org.
+func (c *AuthClient) Get(ctx context.Context, orgID string) (OrgEntitlement, error) {
+	var out OrgEntitlement
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 5 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(c.BaseURL, "/")+"/internal/v1/orgs/"+url.PathEscape(orgID)+"/entitlement", nil)
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("X-Internal-Token", c.Token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return out, fmt.Errorf("auth-svc: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return out, ErrOrgGone
+	default:
+		return out, fmt.Errorf("auth-svc: http %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, &out); err != nil || out.Plan == "" {
+		return OrgEntitlement{}, errors.New("auth-svc: malformed entitlement reply")
+	}
+	return out, nil
+}

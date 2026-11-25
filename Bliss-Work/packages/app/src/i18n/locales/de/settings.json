@@ -15,23 +15,44 @@
         "custom": "Benutzerdefiniert",
         "customAmountLabel": "Benutzerdefinierter Betrag in USD",
         "customAmountAriaLabel": "Benutzerdefinierter Spendenbetrag in USD",
-        "amountHelp": "Mindestens 1,00 $; höchstens 1.000.000,00 $.",
+        "amountHelp": "Mindestbetrag 1,00 $; Höchstbetrag {{max}} $.",
         "unavailable": "Online-Spenden sind vorübergehend nicht verfügbar.",
-        "invalidAmount": "Geben Sie einen gültigen USD-Betrag von 1,00 $ bis 1.000.000,00 $ mit bis zu zwei Dezimalstellen ein.",
-        "checkoutUnavailable": "Die Spenden-Kasse ist momentan nicht verfügbar. Bitte versuchen Sie es später erneut.",
-        "paymentConfirmationPending": "Die Zahlungsbestätigung steht noch aus. {{error}}",
-        "checkoutOpenFailed": "Die Zahlungs-Kasse konnte nicht geöffnet werden. Bitte versuchen Sie es erneut.",
+        "invalidAmount": "Geben Sie einen gültigen USD-Betrag von 1,00 $ bis {{max}} $ mit höchstens zwei Dezimalstellen ein.",
+        "amountAboveLimit": "Die höchste Spende, die wir online annehmen können, beträgt {{max}} $. Bitte geben Sie einen kleineren Betrag ein.",
         "startFailed": "Ihre Spende konnte nicht gestartet werden. {{error}}",
+        "handoverFailed": "Die Zahlungsseite konnte nicht geöffnet werden. Bitte versuchen Sie es erneut.",
+        "notPayable": "Diese Spende kann nicht mehr bezahlt werden. Siehe Ihren Spendenverlauf unten.",
         "refreshFailed": "Der Spendenstatus konnte nicht aktualisiert werden.",
         "checkAgain": "Erneut prüfen",
         "thankYou": "Danke. Ihre Spende über {{amount}} ist bestätigt.",
         "paymentFailed": "Die Zahlung wurde nicht abgeschlossen. Sie können es erneut versuchen.",
-        "checkoutClosed": "Kasse geschlossen. Der Zahlungsstatus wird überprüft.",
-        "waitingConfirmation": "Warten auf Zahlungsbestätigung…",
-        "resumePayment": "Zahlung fortsetzen",
-        "startingCheckout": "Kasse wird gestartet…",
+        "waitingConfirmation": "Warte auf die Zahlungsbestätigung. Die Rückkehr von der Zahlungsseite bestätigt eine Spende nicht von selbst.",
+        "continuePayment": "Weiter zur Zahlung",
+        "startingCheckout": "Zahlungsseite wird geöffnet …",
         "donateButton": "{{amount}} spenden",
-        "checkoutNote": "In der Kasse wird der umgerechnete INR-Zahlungsbetrag angezeigt."
+        "checkoutNote": "Spenden erfolgen in US-Dollar (USD) per Karte (oder PayPal, sofern verfügbar). UPI und Online-Banking werden nicht angeboten. Die Zahlung wird von AEIV International auf deren eigener, gesicherter Seite abgewickelt.",
+        "rateLimited": "Sie haben in letzter Zeit mehrere Spenden gestartet. Bitte versuchen Sie es später erneut.",
+        "resumedExisting": "Sie haben bereits eine laufende Spende. Fahren Sie mit der Zahlung fort oder warten Sie etwas, bevor Sie eine weitere beginnen."
+      },
+      "status": {
+        "pending": "Ausstehend",
+        "completed": "Abgeschlossen",
+        "failed": "Fehlgeschlagen",
+        "refunded": "Erstattet",
+        "partially_refunded": "Teilweise erstattet",
+        "disputed": "Angefochten"
+      },
+      "receipt": {
+        "amount": "Betrag",
+        "status": "Status",
+        "refunded": "Erstatteter Betrag",
+        "reference": "Referenz",
+        "date": "Datum"
+      },
+      "history": {
+        "title": "Ihre Spenden",
+        "empty": "Sie haben noch keine Spenden getätigt.",
+        "loadFailed": "Ihr Spendenverlauf konnte nicht geladen werden."
       }
     },
     "onPrem": {

@@ -2137,11 +2137,29 @@ export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;
 
 export const BillingDonationDTO = z.object({
   id: z.string(),
+  // Paid on AEIV International's hosted checkout; billing-svc only mirrors the state AEIV reports. `failed`
+  // exists only on rows from the earlier direct flow: AEIV announces no failure (a failed attempt is not final).
+  status: z.enum(["pending", "completed", "failed", "refunded", "partially_refunded", "disputed"]),
   amountUsd: z.string(),
-  amountInrPaise: z.number().int().positive(),
-  status: z.enum(["pending", "completed", "failed"]),
-  gatewayOrderId: z.string().nullable().default(null),
-  razorpayKeyId: z.string().nullable().default(null),
-  gatewayEnabled: z.boolean(),
+  // Integer minor units (cents) of `currency` (always USD).
+  amountMinor: z.number().int().positive(),
+  currency: z.string(),
+  amountRefundedMinor: z.number().int().default(0),
+  // The reference the donor can quote: AEIV's for the payment, Razorpay's once paid.
+  aeivReference: z.string().nullable().default(null),
+  transactionReference: z.string().nullable().default(null),
+  createdAt: z.string(),
+  completedAt: z.string().nullable().default(null),
+  updatedAt: z.string(),
+  // "razorpay" rows are the earlier direct flow: history only, they can no longer be paid from here.
+  provider: z.enum(["aeiv", "razorpay"]).default("aeiv"),
 });
 export type BillingDonationDTO = z.infer<typeof BillingDonationDTO>;
+
+/** What a donation may be: USD only, from `minUsd` up to the server's configured cap. */
+export const BillingDonationLimitsDTO = z.object({
+  currency: z.literal("USD"),
+  minUsd: z.number(),
+  maxUsd: z.number(),
+});
+export type BillingDonationLimitsDTO = z.infer<typeof BillingDonationLimitsDTO>;

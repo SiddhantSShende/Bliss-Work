@@ -72,14 +72,12 @@ function downloadCsv(filename: string, header: string[], rows: string[][]) {
 export function InviteImportDialog({
   open,
   onClose,
-  isOwner,
   existingInviteEmails,
   existingMemberEmails,
   onSent,
 }: {
   open: boolean;
   onClose: () => void;
-  isOwner: boolean;
   existingInviteEmails: string[];
   existingMemberEmails: string[];
   onSent: () => void;
@@ -217,7 +215,7 @@ export function InviteImportDialog({
               onChange={(e) => setRole(e.target.value as Role)}
             >
               <option value="member">{t("invitePage.roleMember")}</option>
-              <option value="org_admin" disabled={!isOwner}>{t("invitePage.roleAdmin")}</option>
+              <option value="org_admin">{t("invitePage.roleAdmin")}</option>
             </select>
           </div>
           <h3 className="text-sm font-semibold text-fg">{t("invitePage.import.previewTitle")}</h3>

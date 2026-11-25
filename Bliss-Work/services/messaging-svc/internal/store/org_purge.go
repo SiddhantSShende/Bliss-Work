@@ -24,6 +24,22 @@ var orgPurgeTables = []string{
 	// crypto-shred that covers encrypted columns.
 	"message_forwards",
 	"messages",
+	// External mailboxes (0046_ext_mail.sql). Listed children-first and
+	// explicitly, like every cascade here. Local rows only: purging an org
+	// never reaches out to a member's mail provider, and the credentials in
+	// ext_mail_accounts go with the rows (and, last of all, with org_keys).
+	"ext_mail_attachments",
+	"ext_mail_send_attempts",
+	"ext_mail_staged_attachments",
+	"ext_mail_audit",
+	"ext_mail_oauth_states",
+	"ext_mail_outgoing",
+	"ext_mail_sync_runs",
+	"ext_mail_messages",
+	"ext_mail_org_usage",
+	"ext_mail_org_state",
+	"ext_mail_folders",
+	"ext_mail_accounts",
 	// Mail. Recipients and deliveries cascade off mail_messages, but they are
 	// listed explicitly and first: a purge that relies on a cascade is a purge
 	// that silently stops working the day someone drops the foreign key.

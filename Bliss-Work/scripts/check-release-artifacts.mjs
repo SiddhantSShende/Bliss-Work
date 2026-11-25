@@ -36,7 +36,7 @@ let checked = 0;
 // The bug that started all of this. Must be the generic VPS feed; `github` on a
 // private repo is unreadable and fails silently at runtime.
 const EXPECTED_PROVIDER = "generic";
-const EXPECTED_URL = "https://app.blissworknetwork.com/downloads";
+const EXPECTED_URL = "https://communication.rnrtechs.com/downloads";
 
 function checkUpdateYml(path, label) {
   checked++;

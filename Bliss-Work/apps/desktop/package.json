@@ -57,7 +57,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://app.blissworknetwork.com/downloads",
+        "url": "https://communication.rnrtechs.com/downloads",
         "channel": "latest"
       }
     ],

@@ -1,5 +1,6 @@
 export * from "./types/events";
 export * from "./types/domain";
+export * from "./types/extMail";
 export * from "./types/errors";
 export * from "./logging";
 export * from "./policy/stickyPin";

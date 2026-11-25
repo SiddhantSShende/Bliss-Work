@@ -15,23 +15,44 @@
         "custom": "カスタム",
         "customAmountLabel": "USDでのカスタム金額",
         "customAmountAriaLabel": "USDでのカスタム寄付金額",
-        "amountHelp": "最小$1.00、最大$1,000,000.00。",
+        "amountHelp": "最低 $1.00、最高 ${{max}}。",
         "unavailable": "オンライン寄付は現在一時的にご利用いただけません。",
-        "invalidAmount": "$1.00から$1,000,000.00までの有効なUSD金額を、小数点以下2桁まで入力してください。",
-        "checkoutUnavailable": "寄付のチェックアウトは現在ご利用いただけません。しばらくしてから再度お試しください。",
-        "paymentConfirmationPending": "お支払いの確認待ちです。{{error}}",
-        "checkoutOpenFailed": "お支払いのチェックアウトを開けませんでした。再度お試しください。",
+        "invalidAmount": "$1.00 から ${{max}} までの有効な USD 金額を、小数点以下 2 桁までで入力してください。",
+        "amountAboveLimit": "オンラインで受け付けられる寄付の上限は ${{max}} です。より小さい金額を入力してください。",
         "startFailed": "寄付を開始できませんでした。{{error}}",
+        "handoverFailed": "支払いページを開けませんでした。もう一度お試しください。",
+        "notPayable": "この寄付はもうお支払いできません。下の寄付履歴をご確認ください。",
         "refreshFailed": "寄付のステータスを更新できませんでした。",
         "checkAgain": "再確認",
         "thankYou": "ありがとうございます。{{amount}}の寄付が確定しました。",
         "paymentFailed": "お支払いが完了しませんでした。再度お試しいただけます。",
-        "checkoutClosed": "チェックアウトが閉じられました。お支払いのステータスを確認中です。",
-        "waitingConfirmation": "お支払いの確認を待っています…",
-        "resumePayment": "お支払いを再開",
-        "startingCheckout": "チェックアウトを開始しています…",
+        "waitingConfirmation": "支払いの確認を待っています。支払いページから戻っただけでは、寄付は確認されません。",
+        "continuePayment": "支払いに進む",
+        "startingCheckout": "支払いページを開いています…",
         "donateButton": "{{amount}}を寄付する",
-        "checkoutNote": "チェックアウトでは、INRに換算されたお支払い金額が表示されます。"
+        "checkoutNote": "寄付は米ドル(USD)で、カード(利用可能な場合は PayPal)でお支払いいただきます。UPI とネットバンキングはご利用いただけません。お支払いは AEIV International の安全な専用ページで処理されます。",
+        "rateLimited": "短時間に複数の寄付が開始されました。しばらくしてからもう一度お試しください。",
+        "resumedExisting": "進行中の寄付がすでにあります。お支払いに進むか、少し待ってから別の寄付を始めてください。"
+      },
+      "status": {
+        "pending": "保留中",
+        "completed": "完了",
+        "failed": "失敗",
+        "refunded": "返金済み",
+        "partially_refunded": "一部返金済み",
+        "disputed": "異議申し立て中"
+      },
+      "receipt": {
+        "amount": "金額",
+        "status": "ステータス",
+        "refunded": "返金額",
+        "reference": "参照番号",
+        "date": "日付"
+      },
+      "history": {
+        "title": "寄付の履歴",
+        "empty": "まだ寄付はありません。",
+        "loadFailed": "寄付の履歴を読み込めませんでした。"
       }
     },
     "onPrem": {

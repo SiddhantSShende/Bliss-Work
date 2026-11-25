@@ -12,7 +12,7 @@ import { groupConsecutiveByLabel } from "./groupConsecutive";
 import i18n from "../i18n";
 
 /** The folders the folder column lists. */
-export type MailFolder = "inbox" | "sent" | "drafts" | "deleted" | "favorites";
+export type MailFolder = "inbox" | "sent" | "drafts" | "archive" | "deleted" | "favorites";
 
 /** One row of the folder column. */
 export interface FolderSpec {
@@ -24,6 +24,8 @@ export interface FolderSpec {
  *  fresh on every call (not baked into the MAIL_FOLDERS constant below) so it
  *  follows the in-app selected locale even after a language switch. */
 export function folderLabel(key: MailFolder): string {
+  // Archive exists only for connected mailboxes, so its word lives with them.
+  if (key === "archive") return i18n.t("extmail:folders.archive");
   return i18n.t(`mail:folders.box.${key}`);
 }
 
@@ -48,6 +50,7 @@ export const MAIL_FOLDERS: readonly { key: MailFolder }[] = [
   { key: "inbox" },
   { key: "sent" },
   { key: "drafts" },
+  { key: "archive" },
   { key: "deleted" },
   { key: "favorites" },
 ];
@@ -164,7 +167,7 @@ export function listTime(iso: string): string {
  * what a narrow window shows — the list, or the thing that was opened from it.
  */
 export function isMailDetailPath(pathname: string): boolean {
-  return /^\/app\/mail\/(message|thread|task|compose)(\/|$)/.test(pathname);
+  return /^\/app\/mail\/(message|thread|task|compose|ext|ext-compose|accounts)(\/|$)/.test(pathname);
 }
 
 /**

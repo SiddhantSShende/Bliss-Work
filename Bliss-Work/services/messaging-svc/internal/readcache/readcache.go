@@ -254,7 +254,9 @@ func UserKey(orgID, userID string) string { return "mc:up:" + orgID + ":" + user
 // it (MarkMailRead) invalidates this exact key immediately — see
 // store.MarkMailRead. A DRAFT is mutable (autosave) and is never cached at
 // all; see store.GetMail.
-func MailKey(orgID, mailID, userID string) string { return "mc:mail:" + orgID + ":" + mailID + ":" + userID }
+func MailKey(orgID, mailID, userID string) string {
+	return "mc:mail:" + orgID + ":" + mailID + ":" + userID
+}
 
 // MailTTL is a backstop for a lost invalidation (the same role UserTTL
 // plays), not the primary correctness mechanism — MarkMailRead deletes the

@@ -72,11 +72,7 @@
       "suspended": "Acesso de {{name}} suspenso",
       "removed": "Removemos {{name}} do espaço de trabalho"
     },
-    "selfGuard": "Os administradores não podem modificar nem reduzir os próprios privilégios na organização. Entre em contato com o proprietário da organização se for necessária uma alteração de função.",
-    "adminGovernance": {
-      "targetIsAdmin": "Somente o proprietário da organização pode rebaixar ou reativar um administrador.",
-      "grantAdmin": "Somente o proprietário da organização pode conceder a função de administrador."
-    },
+    "selfGuard": "Os administradores não podem modificar nem reduzir os próprios privilégios na organização. Se for necessária uma alteração de função, peça a outro administrador ou ao proprietário da organização.",
     "ownership": {
       "ownerBadge": "Proprietário",
       "ownerProtected": "{{name}} é o proprietário desta organização. A função e o acesso só podem mudar quando a propriedade for transferida.",

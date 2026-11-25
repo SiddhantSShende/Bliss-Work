@@ -21,11 +21,13 @@ export type SupportValidationErrorCode =
 export const DONATION_AMOUNTS_USD = [1, 5, 10, 25] as const;
 export const MAX_DONATION_USD = 1_000_000;
 
-export function parseDonationAmount(input: string): number | null {
+/** `max` is the server's configured cap (GET /api/v1/billing/donations/limits); the default is only the
+ *  contract's own ceiling, used until that answer is known. The server enforces the real limit either way. */
+export function parseDonationAmount(input: string, max: number = MAX_DONATION_USD): number | null {
   const normalized = input.trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
   const amount = Number(normalized);
-  return Number.isFinite(amount) && amount >= 1 && amount <= MAX_DONATION_USD ? amount : null;
+  return Number.isFinite(amount) && amount >= 1 && amount <= max ? amount : null;
 }
 
 export function isValidWorkEmail(input: string): boolean {

@@ -1,4 +1,8 @@
+import { useEffect } from "react";
 import { Outlet, useLocation, useSearchParams, Link } from "react-router-dom";
+import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
+import { extKeys } from "../lib/extMail";
 import { ChevronLeft, MailOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { EmptyState } from "@taskboard/ui";
@@ -21,9 +25,30 @@ import { mailSearch, isMailDetailPath, folderOf, peerOf } from "../lib/mailView"
  * on screen at once and the reading pane holds an empty state until something
  * is selected — the shape every mail client has.
  */
+/** The fixed outcome codes the server's OAuth callback can redirect back with. */
+const OUTCOMES = ["access_denied", "invalid_state", "invalid_request", "exchange_failed", "identity_failed", "imap_denied", "wrong_account", "already_connected", "limit_reached", "internal"];
+
 export function MailLayout() {
   const { t } = useTranslation("mail");
-  const [params] = useSearchParams();
+  const { t: te } = useTranslation("extmail");
+  const [params, setParams] = useSearchParams();
+  const qc = useQueryClient();
+
+  // Back from a provider's sign-in: the server's callback redirects here with
+  // ?extmail=<outcome>, where the outcome is one of its own fixed codes (never
+  // text from the provider). Say what happened, refresh the account list, and
+  // take the parameter back out of the URL so a reload does not repeat the toast.
+  const outcome = params.get("extmail");
+  useEffect(() => {
+    if (!outcome) return;
+    if (outcome === "connected") toast.success(te("accounts.toast.connected"));
+    else toast.error(te(OUTCOMES.includes(outcome) ? `accounts.outcome.${outcome}` : "accounts.outcome.internal"));
+    void qc.invalidateQueries({ queryKey: extKeys.accounts });
+    const next = new URLSearchParams(params);
+    next.delete("extmail");
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outcome]);
   const detailOpen = isMailDetailPath(useLocation().pathname);
   // The way back out of the reading pane returns to the list as it was left,
   // not to an unfiltered mailbox — see lib/mailView on why both filters live

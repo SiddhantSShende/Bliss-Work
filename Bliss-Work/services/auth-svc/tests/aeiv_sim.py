@@ -28,7 +28,14 @@ class AeivSim:
         self.log: list[dict] = []                 # every envelope AEIV "issued", in order
         self.subs: dict[str, dict] = {}           # organization_ref -> current snapshot
         self.deleted: list[str] = []
+        self.donations: dict[str, dict] = {}      # donation_id -> current snapshot (the pull API's answer)
+        self.donation_errors: dict[str, int] = {}  # donation_id -> forced HTTP status ("*" = every donation)
         self.pull_calls: list[str] = []
+        # events feed behaviour a test can steer
+        self.hidden: set[str] = set()              # issued but not yet COMMITTED: not served until `commit()` (late commit)
+        self.feed_afters: list[str | None] = []    # the `after` of every feed request
+        self.feed_forced: httpx.Response | None = None   # answer every feed request with this (errors, bad bodies)
+        self.cursor_code = "unknown_cursor"        # the 400 `error` code for a cursor AEIV does not accept
         self.bad_signature_seen = 0
 
     # ── events ──────────────────────────────────────────────────────────────
@@ -48,8 +55,15 @@ class AeivSim:
                "created_at": iso(datetime.now(timezone.utc)), "data": data}
         if record:
             self.log.append(env)
-            self.subs[data["organization_ref"]] = data
+            if etype.startswith("donation."):
+                self.donations[data["donation_id"]] = data  # a donation event is a whole snapshot, never a subscription
+            else:
+                self.subs[data["organization_ref"]] = data
         return env
+
+    def commit(self, *event_ids: str) -> None:
+        """Make events visible in the feed (they were issued earlier, so they carry LOWER ids than ones already served)."""
+        self.hidden.difference_update(event_ids)
 
     @staticmethod
     def sign(env: dict, *, secret=EVENT_SECRET, kid=EVENT_KID, t: int | None = None, body: str | None = None):
@@ -72,6 +86,15 @@ class AeivSim:
                 return httpx.Response(401, json={"error": "unauthorized"})
             self.pull_calls.append(f"{req.method} {path}")
             rel = path[len("/billing/api/integrations/blisswork"):]
+            m = re.match(r"^/donations/([^/?]+)$", rel)
+            if m and req.method == "GET":
+                forced = self.donation_errors.get(m.group(1)) or self.donation_errors.get("*")
+                if forced:
+                    return httpx.Response(forced, json={"error": "forced"}, headers={"Retry-After": "1"} if forced == 429 else {})
+                snap = self.donations.get(m.group(1))
+                if not snap:
+                    return httpx.Response(404, json={"error": "not_found", "message": "unknown"})
+                return httpx.Response(200, json={"object": "donation", "as_of": iso(datetime.now(timezone.utc)), "donation": snap})
             m = re.match(r"^/subscriptions/([^/?]+)$", rel)
             if m and req.method == "GET":
                 snap = self.subs.get(m.group(1))
@@ -82,10 +105,13 @@ class AeivSim:
             if rel.startswith("/events") and req.method == "GET":
                 q = dict(req.url.params)
                 after, limit = q.get("after"), int(q.get("limit", 50))
-                evs = [e for e in self.log if (not after or e["id"] > after)
+                self.feed_afters.append(after)
+                if self.feed_forced is not None:
+                    return self.feed_forced
+                evs = [e for e in self.log if (not after or e["id"] > after) and e["id"] not in self.hidden
                        and (not q.get("organization_ref") or e["data"]["organization_ref"] == q["organization_ref"])]
-                if after and not any(e["id"] == after for e in self.log) and not after.startswith("snap_"):
-                    return httpx.Response(400, json={"error": "unknown_cursor", "message": "x"})
+                if after and not any(e["id"] == after for e in self.log):
+                    return httpx.Response(400, json={"error": self.cursor_code, "message": "x"})
                 page = evs[:limit]
                 return httpx.Response(200, json={"events": page, "next_cursor": page[-1]["id"] if page else None,
                                                  "has_more": len(evs) > limit})

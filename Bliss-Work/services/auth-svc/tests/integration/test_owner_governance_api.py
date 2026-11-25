@@ -180,7 +180,7 @@ async def test_a_revoked_admin_session_cannot_end_sessions(world, call):
 # ── F-05: one definition of "live admin" ────────────────────────────────────
 async def test_live_admin_matrix(world, call):
     path, body = _role_path(world, "M"), {"role": "org_admin"}
-    # an active admin passes the live check (granting admin is the Owner's alone, F-11)
+    # an active admin passes the live check
     assert (await call("O", "PATCH", path, body)).status_code == 200
     await call("O", "PATCH", path, {"role": "member"})
     # suspended: user_roles rows survive suspension, so the role alone proves nothing

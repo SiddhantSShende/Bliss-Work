@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // setRequiredEnv sets the env vars Load() demands regardless of TB_ENV, so
@@ -156,5 +157,106 @@ func TestLoad_DevelopmentStillAllowsDevKEKProvider(t *testing.T) {
 
 	if _, err := Load(); err != nil {
 		t.Fatalf("Load() with dev KEK provider outside production = %v; want no error", err)
+	}
+}
+
+func TestExtMailIsOffByDefaultAndGuardedInProduction(t *testing.T) {
+	c := loadExtMail()
+	if c.Enabled || c.AllowPrivateHosts || !c.Workers {
+		t.Fatalf("defaults: %+v", c)
+	}
+	if len(c.FreeProviders) != 1 || c.FreeProviders[0] != "microsoft" || c.RetentionDays != 90 {
+		t.Fatalf("defaults: %+v", c)
+	}
+	base := ExtMailConfig{Enabled: true, ClamAVAddr: "clamav:3310", OAuthRedirectBase: "https://app.example/cb", WebBase: "https://app.example", AuthURL: "http://auth-svc:8001", AuthToken: "t"}
+	ok := &Config{ExtMail: base}
+	if err := ok.validateExtMail(true); err != nil {
+		t.Fatalf("valid production config rejected: %v", err)
+	}
+	for name, mut := range map[string]func(*ExtMailConfig){
+		"http redirect":   func(e *ExtMailConfig) { e.OAuthRedirectBase = "http://app.example/cb" },
+		"private hosts":   func(e *ExtMailConfig) { e.AllowPrivateHosts = true },
+		"no scanner":      func(e *ExtMailConfig) { e.ClamAVAddr = "" },
+		"no web base":     func(e *ExtMailConfig) { e.WebBase = "" },
+		"no auth url":     func(e *ExtMailConfig) { e.AuthURL = "" },
+		"no auth token":   func(e *ExtMailConfig) { e.AuthToken = "" },
+		"half google app": func(e *ExtMailConfig) { e.GoogleClientID = "x" },
+		"half ms app":     func(e *ExtMailConfig) { e.MicrosoftClientSecret = "x" },
+	} {
+		e := base
+		mut(&e)
+		if err := (&Config{ExtMail: e}).validateExtMail(true); err == nil {
+			t.Errorf("%s: production config accepted", name)
+		}
+	}
+	// Disabled means nothing is validated: the feature does not exist.
+	if err := (&Config{ExtMail: ExtMailConfig{AllowPrivateHosts: true}}).validateExtMail(true); err != nil {
+		t.Fatalf("disabled feature must not be validated: %v", err)
+	}
+	// Dev may skip the scanner and use http, but still not half-configured apps.
+	if err := (&Config{ExtMail: ExtMailConfig{Enabled: true}}).validateExtMail(false); err != nil {
+		t.Fatalf("dev config rejected: %v", err)
+	}
+}
+
+// The loader must actually READ every EXTMAIL_* setting. The test above builds
+// ExtMailConfig by hand, which is how a field that no code ever assigned (and so
+// silently stayed zero = "unlimited" / "not configured") went unnoticed.
+func TestLoadExtMailReadsEveryEntitlementAndQuotaSetting(t *testing.T) {
+	// Defaults: quotas are ON, not zero.
+	d := loadExtMail()
+	if d.OrgMaxBytes != 20<<30 || d.AccountMaxBytes != 5<<30 || d.OrgStagedMaxBytes != 512<<20 ||
+		d.SendAttachmentsMax != 18<<20 || d.SendPerDay != 500 || d.MaxRetentionDays != 365 {
+		t.Fatalf("default quotas not applied: %+v", d)
+	}
+	if d.EntitlementEvery != 300*time.Second || d.EntitlementWatch != 30*time.Second || d.EntitlementMaxAge != 24*time.Hour {
+		t.Fatalf("default entitlement timings not applied: %+v", d)
+	}
+	if d.AuthURL != "" || d.AuthToken != "" {
+		t.Fatalf("auth-svc must be unset unless configured: %+v", d)
+	}
+
+	t.Setenv("EXTMAIL_AUTH_URL", " http://auth-svc:8001/ ")
+	t.Setenv("EXTMAIL_AUTH_INTERNAL_TOKEN", "tok")
+	t.Setenv("EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS", "120")
+	t.Setenv("EXTMAIL_ENTITLEMENT_WATCH_SECONDS", "10")
+	t.Setenv("EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS", "3600")
+	t.Setenv("EXTMAIL_ORG_MAX_BYTES", "1000")
+	t.Setenv("EXTMAIL_ACCOUNT_MAX_BYTES", "500")
+	t.Setenv("EXTMAIL_MAX_RETENTION_DAYS", "30")
+	t.Setenv("EXTMAIL_ORG_STAGED_MAX_BYTES", "2000")
+	t.Setenv("EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES", "3000")
+	t.Setenv("EXTMAIL_SEND_PER_DAY", "7")
+	c := loadExtMail()
+	if c.AuthURL != "http://auth-svc:8001" || c.AuthToken != "tok" {
+		t.Fatalf("auth-svc settings not read: %q %q", c.AuthURL, c.AuthToken)
+	}
+	if c.EntitlementEvery != 120*time.Second || c.EntitlementWatch != 10*time.Second || c.EntitlementMaxAge != time.Hour {
+		t.Fatalf("entitlement timings not read: %+v", c)
+	}
+	if c.OrgMaxBytes != 1000 || c.AccountMaxBytes != 500 || c.MaxRetentionDays != 30 ||
+		c.OrgStagedMaxBytes != 2000 || c.SendAttachmentsMax != 3000 || c.SendPerDay != 7 {
+		t.Fatalf("quota settings not read: %+v", c)
+	}
+
+	// A zero/negative value must not switch a quota off.
+	t.Setenv("EXTMAIL_ORG_MAX_BYTES", "0")
+	t.Setenv("EXTMAIL_SEND_PER_DAY", "-5")
+	z := loadExtMail()
+	if z.OrgMaxBytes < 1 || z.SendPerDay < 1 {
+		t.Fatalf("a zeroed variable disabled a quota: %+v", z)
+	}
+
+	// End to end: production validation passes from the environment alone.
+	t.Setenv("EXTMAIL_ENABLED", "true")
+	t.Setenv("EXTMAIL_CLAMAV_ADDR", "clamav:3310")
+	t.Setenv("EXTMAIL_OAUTH_REDIRECT_BASE", "https://app.example/cb")
+	t.Setenv("EXTMAIL_WEB_BASE", "https://app.example")
+	if err := (&Config{ExtMail: loadExtMail()}).validateExtMail(true); err != nil {
+		t.Fatalf("a fully configured production environment was refused: %v", err)
+	}
+	t.Setenv("EXTMAIL_AUTH_URL", "")
+	if err := (&Config{ExtMail: loadExtMail()}).validateExtMail(true); err == nil {
+		t.Fatal("production without EXTMAIL_AUTH_URL must be refused")
 	}
 }

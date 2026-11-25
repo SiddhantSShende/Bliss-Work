@@ -86,7 +86,7 @@ export function buildAppMenu(opts: {
     {
       role: "help",
       submenu: [
-        { label: mainT("menu.webHelp"), click: () => void shell.openExternal("https://app.blissworknetwork.com") },
+        { label: mainT("menu.webHelp"), click: () => void shell.openExternal("https://communication.rnrtechs.com") },
         { type: "separator" },
         { label: mainT("menu.aboutItem"), click: about },
       ],

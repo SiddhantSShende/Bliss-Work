@@ -59,6 +59,11 @@ type Config struct {
 	// The SFU that carries group call media. Optional: leave all three unset
 	// and group calls report "not configured" rather than failing obscurely.
 	LiveKit LiveKitConfig
+
+	// External mailboxes (Gmail / Outlook / generic IMAP). OFF by default: with
+	// EXTMAIL_ENABLED unset the routes are not registered and no worker starts,
+	// so this service behaves exactly as it did before the feature existed.
+	ExtMail ExtMailConfig
 }
 
 // LiveKitConfig points at the SFU and holds the secret its room tokens are
@@ -237,6 +242,7 @@ func Load() (*Config, error) {
 	// anything under 10 ms is a busy loop against Postgres rather than a safety net.
 	c.OutboxPollInterval = time.Duration(max(10, getenvInt("OUTBOX_POLL_INTERVAL_MS", 500))) * time.Millisecond
 	c.OutboxListen = getenvBool("OUTBOX_LISTEN", true)
+	c.ExtMail = loadExtMail()
 
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("MESSAGING_DATABASE_URL is required")
@@ -255,6 +261,9 @@ func Load() (*Config, error) {
 	// loudly at boot rather than silently running with no real
 	// confidentiality at rest.
 	tbEnv := strings.ToLower(strings.TrimSpace(getenv("TB_ENV", "development")))
+	if err := c.validateExtMail(tbEnv == "production" || tbEnv == "prod"); err != nil {
+		return nil, err
+	}
 	if tbEnv == "production" || tbEnv == "prod" {
 		if c.Data.MasterPassphrase == "dev-master-passphrase-change-me" {
 			return nil, fmt.Errorf("DATA_MASTER_PASSPHRASE is still the dev default; refusing to start in production")
@@ -378,4 +387,133 @@ func getenvBool(key string, def bool) bool {
 	default:
 		return def
 	}
+}
+
+// ExtMailConfig configures external mailboxes. See docs/external-mail/DEPLOYMENT.md.
+type ExtMailConfig struct {
+	// Enabled registers the /api/v1/mail/ext routes and the OAuth callback.
+	Enabled bool // EXTMAIL_ENABLED (default false)
+	// Workers starts the sync and send workers in THIS process. Set it false on
+	// API-only replicas and true on a dedicated worker replica (same image) to keep
+	// provider I/O off the request path. Only meaningful when Enabled.
+	Workers bool // EXTMAIL_WORKERS (default true)
+
+	SyncInterval    time.Duration // EXTMAIL_SYNC_INTERVAL_SECONDS (default 300)
+	SyncConcurrency int           // EXTMAIL_SYNC_CONCURRENCY (default 4)
+	PerHostLimit    int           // EXTMAIL_PER_HOST_CONNECTIONS (default 2)
+
+	// FreeProviders may be connected on every plan; all others need "enterprise".
+	FreeProviders []string // EXTMAIL_FREE_PROVIDERS (default "microsoft")
+
+	// BlissWork's own OAuth applications (central; customers register nothing).
+	GoogleClientID, GoogleClientSecret       string // EXTMAIL_GOOGLE_CLIENT_ID / _SECRET
+	MicrosoftClientID, MicrosoftClientSecret string // EXTMAIL_MICROSOFT_CLIENT_ID / _SECRET
+	MicrosoftTenant                          string // EXTMAIL_MICROSOFT_TENANT (default "common")
+	// OAuthRedirectBase is the PUBLIC prefix of the callback, e.g.
+	// https://app.example.com/api/messaging/ext-mail/oauth/callback — the
+	// provider name is appended. Must be registered exactly with each provider.
+	OAuthRedirectBase string // EXTMAIL_OAUTH_REDIRECT_BASE
+	// WebBase is the app's public origin; the user is sent back here after OAuth.
+	WebBase string // EXTMAIL_WEB_BASE
+
+	// Malware scanning. Attachments are only ever served after a clean verdict
+	// from this scanner (see internal/extmail/scan); unset means "never".
+	ClamAVAddr    string // EXTMAIL_CLAMAV_ADDR, host:port
+	AttachmentMax int64  // EXTMAIL_ATTACHMENT_MAX_BYTES (default 25 MiB; keep <= clamd StreamMaxLength)
+	RetentionDays int    // EXTMAIL_DEFAULT_RETENTION_DAYS (default 90)
+	MailPerMinute int    // EXTMAIL_CONNECT_PER_HOUR (default 10) — account connects per user per hour
+
+	// Entitlement. The workers have no JWT, so they ask auth-svc (its internal API) what plan an
+	// org is on and whether it is suspended, on an interval, and re-check running work
+	// every EntitlementWatch. Without AuthURL/AuthToken the plan is learned only from members'
+	// tokens, which cannot see an org nobody is logged into — refused in production.
+	AuthURL           string        // EXTMAIL_AUTH_URL, e.g. http://auth-svc:8001
+	AuthToken         string        // EXTMAIL_AUTH_INTERNAL_TOKEN (auth-svc's AUTH_INTERNAL_TOKEN)
+	EntitlementEvery  time.Duration // EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS (default 300)
+	EntitlementWatch  time.Duration // EXTMAIL_ENTITLEMENT_WATCH_SECONDS (default 30)
+	EntitlementMaxAge time.Duration // EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS (default 86400): older plan knowledge is "unverified"
+
+	// Storage quotas for mirrored mail (0 = unlimited) and org-level retention policy.
+	OrgMaxBytes      int64 // EXTMAIL_ORG_MAX_BYTES (default 20 GiB)
+	AccountMaxBytes  int64 // EXTMAIL_ACCOUNT_MAX_BYTES (default 5 GiB)
+	MaxRetentionDays int   // EXTMAIL_MAX_RETENTION_DAYS (default 365)
+	// Outgoing attachments: staged files are held until the message is queued.
+	OrgStagedMaxBytes  int64 // EXTMAIL_ORG_STAGED_MAX_BYTES (default 512 MiB)
+	SendAttachmentsMax int64 // EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES (default 18 MiB per message: Gmail/Outlook cap the ENCODED message at ~25 MB and base64 adds a third)
+	SendPerDay         int   // EXTMAIL_SEND_PER_DAY (default 500)
+
+	// AllowPrivateHosts disables the SSRF guard. DEVELOPMENT ONLY; refused in
+	// production at startup.
+	AllowPrivateHosts bool // EXTMAIL_ALLOW_PRIVATE_HOSTS (default false)
+}
+
+func loadExtMail() ExtMailConfig {
+	var free []string
+	for _, p := range strings.Split(getenv("EXTMAIL_FREE_PROVIDERS", "microsoft"), ",") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			free = append(free, p)
+		}
+	}
+	return ExtMailConfig{
+		Enabled:               getenvBool("EXTMAIL_ENABLED", false),
+		Workers:               getenvBool("EXTMAIL_WORKERS", true),
+		SyncInterval:          time.Duration(max(30, getenvInt("EXTMAIL_SYNC_INTERVAL_SECONDS", 300))) * time.Second,
+		SyncConcurrency:       max(1, getenvInt("EXTMAIL_SYNC_CONCURRENCY", 4)),
+		PerHostLimit:          max(1, getenvInt("EXTMAIL_PER_HOST_CONNECTIONS", 2)),
+		FreeProviders:         free,
+		GoogleClientID:        os.Getenv("EXTMAIL_GOOGLE_CLIENT_ID"),
+		GoogleClientSecret:    os.Getenv("EXTMAIL_GOOGLE_CLIENT_SECRET"),
+		MicrosoftClientID:     os.Getenv("EXTMAIL_MICROSOFT_CLIENT_ID"),
+		MicrosoftClientSecret: os.Getenv("EXTMAIL_MICROSOFT_CLIENT_SECRET"),
+		MicrosoftTenant:       getenv("EXTMAIL_MICROSOFT_TENANT", "common"),
+		OAuthRedirectBase:     strings.TrimRight(os.Getenv("EXTMAIL_OAUTH_REDIRECT_BASE"), "/"),
+		WebBase:               strings.TrimRight(os.Getenv("EXTMAIL_WEB_BASE"), "/"),
+		ClamAVAddr:            strings.TrimSpace(os.Getenv("EXTMAIL_CLAMAV_ADDR")),
+		AttachmentMax:         int64(max(1, getenvInt("EXTMAIL_ATTACHMENT_MAX_BYTES", 25<<20))),
+		RetentionDays:         max(1, min(3650, getenvInt("EXTMAIL_DEFAULT_RETENTION_DAYS", 90))),
+		MailPerMinute:         max(1, getenvInt("EXTMAIL_CONNECT_PER_HOUR", 10)),
+		AllowPrivateHosts:     getenvBool("EXTMAIL_ALLOW_PRIVATE_HOSTS", false),
+
+		AuthURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("EXTMAIL_AUTH_URL")), "/"),
+		AuthToken:         os.Getenv("EXTMAIL_AUTH_INTERNAL_TOKEN"),
+		EntitlementEvery:  time.Duration(max(30, getenvInt("EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS", 300))) * time.Second,
+		EntitlementWatch:  time.Duration(max(5, getenvInt("EXTMAIL_ENTITLEMENT_WATCH_SECONDS", 30))) * time.Second,
+		EntitlementMaxAge: time.Duration(max(60, getenvInt("EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS", 86400))) * time.Second,
+
+		// Byte caps are floored at 1 (not 0): the consumers read 0 as "unlimited", so a
+		// typo'd or zeroed variable must never silently switch a quota off.
+		OrgMaxBytes:        int64(max(1, getenvInt("EXTMAIL_ORG_MAX_BYTES", 20<<30))),
+		AccountMaxBytes:    int64(max(1, getenvInt("EXTMAIL_ACCOUNT_MAX_BYTES", 5<<30))),
+		MaxRetentionDays:   max(1, min(3650, getenvInt("EXTMAIL_MAX_RETENTION_DAYS", 365))),
+		OrgStagedMaxBytes:  int64(max(1, getenvInt("EXTMAIL_ORG_STAGED_MAX_BYTES", 512<<20))),
+		SendAttachmentsMax: int64(max(1, getenvInt("EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES", 18<<20))),
+		SendPerDay:         max(1, getenvInt("EXTMAIL_SEND_PER_DAY", 500)),
+	}
+}
+
+// validateExtMail refuses configurations that would be unsafe in production.
+func (c *Config) validateExtMail(production bool) error {
+	e := c.ExtMail
+	if !e.Enabled {
+		return nil
+	}
+	if e.OAuthRedirectBase != "" && production && !strings.HasPrefix(e.OAuthRedirectBase, "https://") {
+		return fmt.Errorf("EXTMAIL_OAUTH_REDIRECT_BASE must be https:// in production (OAuth codes cross it)")
+	}
+	if production && e.AllowPrivateHosts {
+		return fmt.Errorf("EXTMAIL_ALLOW_PRIVATE_HOSTS must not be set in production (it disables the SSRF guard)")
+	}
+	if production && (e.AuthURL == "" || e.AuthToken == "") {
+		return fmt.Errorf("EXTMAIL_AUTH_URL and EXTMAIL_AUTH_INTERNAL_TOKEN are required when EXTMAIL_ENABLED in production: without them the workers cannot learn that an org was downgraded or suspended")
+	}
+	if production && e.WebBase == "" {
+		return fmt.Errorf("EXTMAIL_WEB_BASE is required when EXTMAIL_ENABLED in production (the OAuth callback redirects relative to it)")
+	}
+	if production && e.ClamAVAddr == "" {
+		return fmt.Errorf("EXTMAIL_CLAMAV_ADDR is required when EXTMAIL_ENABLED in production: attachments are never served without a scanner")
+	}
+	if (e.GoogleClientID == "") != (e.GoogleClientSecret == "") || (e.MicrosoftClientID == "") != (e.MicrosoftClientSecret == "") {
+		return fmt.Errorf("an EXTMAIL OAuth client id and secret must be set together")
+	}
+	return nil
 }

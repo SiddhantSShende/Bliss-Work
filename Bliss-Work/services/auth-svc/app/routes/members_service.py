@@ -13,7 +13,9 @@ hold across the read-then-write window inside one transaction:
      merely according to a JWT claim up to JWT_ACCESS_TTL_SECONDS (300 s) old.
   3. Nobody changes the Owner's role or standing (rbac_policy.py). Migration 0027
      makes the database refuse it too, so this layer is the friendly first line,
-     not the only one.
+     not the only one. That is the ONLY actor-versus-target restriction: any live
+     admin (the Owner included) may promote, demote, suspend, reactivate or remove
+     any other admin or member.
 """
 from __future__ import annotations
 
@@ -34,7 +36,6 @@ from .rbac_policy import (
     OWNER_REQUIRED,
     OWNER_TRANSFER_REQUIRED,
     TRANSFER_PATH,
-    assert_admin_governance,
     assert_member_mutation_allowed,
     insufficient_role,
     rbac_error,
@@ -336,12 +337,6 @@ async def change_role_tx(
         owner_id=await get_owner_id(conn, principal.org_id),
     )
     member = await load_member(conn, principal.org_id, user_id)
-    assert_admin_governance(
-        actor_id=principal.user_id,
-        owner_id=await get_owner_id(conn, principal.org_id),
-        target_is_admin="org_admin" in member.roles,
-        grants_admin=role == "org_admin",
-    )
     if member.status != "active":
         raise HTTPException(
             status.HTTP_409_CONFLICT, "reactivate this member before changing their role"
@@ -468,15 +463,6 @@ async def set_status_tx(
         owner_id=await get_owner_id(conn, principal.org_id),
     )
     member = await load_member(conn, principal.org_id, user_id)
-    assert_admin_governance(
-        actor_id=principal.user_id,
-        owner_id=await get_owner_id(conn, principal.org_id),
-        target_is_admin="org_admin" in member.roles,
-        # Any admin may suspend or remove another admin; reactivating one stays
-        # with the Owner. The Owner as a target was refused above.
-        peer_action=new_status in ("suspended", "removed"),
-        target_id=user_id,
-    )
     if member.status == new_status:
         return member  # idempotent
 

@@ -99,9 +99,15 @@ async def razorpay_webhook(request: Request) -> dict:
     async with session() as db:
         purchase_id = await resolve_purchase_id(db, gateway_order_id)
         if purchase_id is None:
+            # Only donations created by the earlier direct-Razorpay flow. A donation whose
+            # payment_provider is 'aeiv' is settled solely by AEIV (the payment authority) through
+            # its authenticated events; a Razorpay event for such an order must not decide it here.
             donation = (
                 await db.execute(
-                    text("SELECT * FROM support_donations WHERE gateway_order_id = :order_id FOR UPDATE"),
+                    text(
+                        "SELECT * FROM support_donations "
+                        "WHERE gateway_order_id = :order_id AND payment_provider = 'razorpay' FOR UPDATE"
+                    ),
                     {"order_id": gateway_order_id},
                 )
             ).first()

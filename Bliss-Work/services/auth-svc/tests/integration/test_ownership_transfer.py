@@ -60,11 +60,12 @@ async def test_demoted_admins_stale_token_cannot_act(world, call):
     assert await world.roles("A") == ["org_admin"] and await world.roles("B") == ["member"]
 
 
-async def test_only_the_owner_manipulates_admins(world, call):
+async def test_owner_and_admins_manipulate_admins_alike(world, call):
     assert (await call("O", "PATCH", _role_path(world, "B"), {"role": "member"})).status_code == 200
     assert (await call("O", "PATCH", _role_path(world, "B"), {"role": "org_admin"})).status_code == 200
-    r = await call("A", "PATCH", _role_path(world, "B"), {"role": "member"})
-    assert r.status_code == 403 and _code(r) == "ADMIN_MANAGEMENT_REQUIRES_OWNER"
+    # A non-Owner admin has the same authority over another admin.
+    assert (await call("A", "PATCH", _role_path(world, "B"), {"role": "member"})).status_code == 200
+    assert (await call("A", "PATCH", _role_path(world, "B"), {"role": "org_admin"})).status_code == 200
 
 
 # ── B. nobody but a transfer can touch the Owner ────────────────────────────
@@ -156,10 +157,10 @@ async def test_former_owner_loses_owner_only_powers_and_new_owner_has_them(world
     # O is still an org_admin but no longer the Owner.
     denied = await call("O", "POST", TRANSFER, _body(world, "B"))
     assert denied.status_code == 403 and _code(denied) == "OWNER_REQUIRED"
-    # Ordinary admin rules now: O is just another admin, and admins answer to the Owner (A).
-    r = await call("B", "PATCH", _role_path(world, "O"), {"role": "member"})
-    assert r.status_code == 403 and _code(r) == "ADMIN_MANAGEMENT_REQUIRES_OWNER"
-    assert (await call("A", "PATCH", _role_path(world, "O"), {"role": "member"})).status_code == 200
+    # Ordinary admin rules now: O is just another admin. Any admin may demote them
+    # (the protection moved to the new Owner, A) — B is not special, A is.
+    assert (await call("B", "PATCH", _role_path(world, "O"), {"role": "member"})).status_code == 200
+    assert await world.roles("O") == ["member"]
     # New owner is protected and can transfer onward.
     assert (await call("B", "PATCH", _role_path(world, "A"), {"role": "member"})).status_code == 403
     assert (await call("A", "POST", TRANSFER, _body(world, "B", "member"))).status_code == 200
@@ -262,8 +263,7 @@ async def test_concurrent_identical_requests_apply_once(world, call):
 
 
 async def test_transfer_racing_a_role_change_never_leaves_owner_ineligible(world, call):
-    # Only the Owner may demote an admin (F-11), so the race is the Owner against
-    # themself: a transfer to A and a demotion of A, at the same moment.
+    # The Owner transfers to A while A is being demoted, at the same moment.
     rs = await asyncio.gather(
         call("O", "POST", TRANSFER, _body(world, "A", "org_admin")),
         call("O", "PATCH", _role_path(world, "A"), {"role": "member"}),
@@ -363,7 +363,11 @@ def test_every_writer_of_roles_or_standing_takes_the_org_lock_before_its_first_w
         lock = src.index("_lock_org_admins(")
         first_write = min((src.index(w) for w in writes if w in src), default=len(src))
         assert lock < first_write, f"{name}: takes the org lock after its first write"
-    assert "_lock_org_admins(" in inspect.getsource(invites.create_invite)  # the admin-invite path
+    # Invite creation (admin role included) makes no Owner-dependent decision any more and
+    # writes no role or standing, so it sits outside this protocol: a demotion that lands
+    # after an admin invite is minted is caught at acceptance instead (test_invites.py).
+    create_src = inspect.getsource(invites.create_invite)
+    assert "_lock_org_admins(" not in create_src and not any(w in create_src for w in writes)
     # Identity lock (leave) always precedes the org lock; nothing takes them the other way round.
     leave = inspect.getsource(members_service.leave_org_tx)
     assert leave.index("_lock_identity(") < leave.index("_lock_org_admins(")

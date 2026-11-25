@@ -1,0 +1,107 @@
+# External mailboxes (Gmail / Outlook / IMAP) — messaging-svc's extmail_* metrics.
+# NOT loaded until Prometheus is reloaded/recreated with this file (see
+# docs/external-mail/DEPLOYMENT.md). All labels are low-cardinality enums; none
+# names an account, org, user or address.
+groups:
+  - name: extmail
+    rules:
+      # Attachments are refused whenever this is down (fail closed), so mail with
+      # attachments is visibly broken for users while it is.
+      - alert: ExtMailScannerDown
+        expr: extmail_scanner_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "External-mail malware scanner is unreachable"
+          description: "messaging-svc cannot reach clamd. External attachments are being REFUSED (fail closed) until it recovers. Check the clamav container (first boot needs minutes to download signatures; it needs ~1.5 GB RAM) and EXTMAIL_CLAMAV_ADDR."
+
+      # Sync is the product: if almost nothing succeeds over an hour while it is trying, something is systemically wrong
+      # (provider outage, egress blocked, a bad deploy) rather than one member's password.
+      - alert: ExtMailSyncFailing
+        expr: |
+          sum(increase(extmail_sync_runs_total{outcome!="ok"}[30m])) > 20
+          and
+          sum(increase(extmail_sync_runs_total{outcome="ok"}[30m])) < 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "External-mail sync is failing broadly"
+          description: "Many sync passes failed in 30 minutes and none succeeded. Look at the outcome label of extmail_sync_runs_total: unreachable/timeout = network or provider; tls_failed = certificate or egress interception; token_unavailable = OAuth app credentials or provider token endpoint."
+
+      # A burst of auth failures across accounts usually means a provider-side change (revoked app, expired client secret),
+      # not members changing passwords all at once.
+      - alert: ExtMailAuthFailureBurst
+        expr: sum(increase(extmail_sync_runs_total{outcome="auth_failed"}[1h])) > 15
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many mailboxes were just marked 'reconnect needed'"
+          description: "{{ $value | printf \"%.0f\" }} sync passes ended auth_failed in an hour. If this is an OAuth provider, check that the BlissWork OAuth app's client secret has not expired and consent has not been withdrawn."
+
+      - alert: ExtMailOAuthCallbackFailures
+        expr: sum(increase(extmail_oauth_results_total{outcome!~"connected|access_denied"}[30m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mailbox OAuth connections are failing"
+          description: "More than 10 OAuth callbacks in 30 minutes ended in an error other than the user cancelling. Check redirect URI registration, client secrets, and (Microsoft) admin-consent / IMAP-disabled outcomes (imap_denied)."
+
+      # Malware seen in members' mail is worth a human knowing about.
+      - alert: ExtMailMalwareQuarantined
+        expr: increase(extmail_attachment_verdicts_total{verdict="infected"}[1h]) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "An external-mail attachment was quarantined as malware"
+          description: "The scanner flagged {{ $value | printf \"%.0f\" }} attachment(s) in the last hour. Nothing was served. Details are in the ext_mail_audit table (action attachment.refused, detail infected)."
+
+      - alert: ExtMailSendsFailing
+        expr: sum(increase(extmail_send_results_total{result="failed"}[1h])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outgoing external mail is failing"
+          description: "More than 10 sends reached a terminal failure in an hour (auth_failed, rejected, unreachable after retries). See ext_mail_outgoing.last_error."
+
+      # ── Hardening: lifecycle, quotas, delivery ambiguity ──────────────────────
+      # auth-svc is the authority for plan/suspension. If the lookup keeps failing, plan-gated mailboxes first run on the last
+      # known state and then, after EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS, pause as "entitlement_unverified" (fail closed).
+      - alert: ExtMailEntitlementLookupFailing
+        expr: sum(increase(extmail_entitlement_checks_total{result="error"}[30m])) > 5 and sum(increase(extmail_entitlement_checks_total{result="ok"}[30m])) < 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "messaging-svc cannot reach auth-svc's entitlement endpoint"
+          description: "Plan and suspension changes are not being learned. Check EXTMAIL_AUTH_URL / EXTMAIL_AUTH_INTERNAL_TOKEN (must equal auth-svc's AUTH_INTERNAL_TOKEN) and auth-svc health. Enterprise-plan mailboxes pause themselves once the last known state is older than EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS."
+
+      # Pauses are normal after a downgrade; a sudden mass of them for the unverified reason is not.
+      - alert: ExtMailMassUnverifiedPause
+        expr: sum(increase(extmail_entitlement_pauses_total{reason="entitlement_unverified"}[1h])) > 20
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many mailboxes paused because their plan could not be verified"
+          description: "Usually the auth-svc lookup (see ExtMailEntitlementLookupFailing) rather than customers changing plans. Nothing is deleted; syncing resumes by itself once the plan is known again."
+
+      # Not an outage: a customer reached a storage limit. Informational so support can answer "why has my new mail stopped arriving".
+      - alert: ExtMailQuotaReached
+        expr: sum(increase(extmail_quota_blocked_total[1h])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "An external mailbox stopped ingesting at its storage quota"
+          description: "Sync passes stopped at the org or account byte quota (scope label). Older mail ages out by retention; the quota is EXTMAIL_ORG_MAX_BYTES / EXTMAIL_ACCOUNT_MAX_BYTES. Nothing is deleted at the provider."
+
+      # An ambiguous send is a message whose delivery cannot be proven either way (the connection died after the SMTP DATA
+      # terminator). It is never retried automatically; a member decides. Occasional ones are inherent to SMTP; a burst points
+      # at an unstable path to a provider.
+      - alert: ExtMailAmbiguousSends
+        expr: sum(increase(extmail_send_results_total{result="ambiguous"}[1h])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "Several external sends ended with an unconfirmed delivery"
+          description: "The connection failed after the message body was transmitted, so delivery could not be confirmed. Members are asked to resend or discard each one (no automatic retry, to avoid duplicates). Check network stability to the provider's SMTP host."

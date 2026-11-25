@@ -12,6 +12,7 @@ import { z } from "zod";
 import {
   BillingBalanceDTO,
   BillingDonationDTO,
+  BillingDonationLimitsDTO,
   BillingLedgerEntryDTO,
   BillingPackageDTO,
   BillingPricingEntryDTO,
@@ -197,8 +198,9 @@ export class BillingClient {
       BillingPurchaseDTO,
     );
   }
-  /** Starts a one-time USD donation through the existing Razorpay billing
-   *  gateway. Any authenticated user may donate; no org credits are granted. */
+  /** Records a pending one-time USD donation (any authenticated user may donate; no org credits are
+   *  granted). Nothing is paid here: the donor is then handed to AEIV's hosted checkout
+   *  (`donationHandover`), and the donation changes state only when AEIV reports it. */
   billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
     if (!this.cfg.billingBase) {
       return Promise.reject(new Error("billing service is not configured"));
@@ -214,6 +216,25 @@ export class BillingClient {
       BillingDonationDTO,
     );
   }
+  /** USD limits for a donation (min, and the server's configured maximum). */
+  billingDonationLimits() {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.core.req(this.cfg.billingBase, "/api/v1/billing/donations/limits", {}, BillingDonationLimitsDTO);
+  }
+  /** The caller's own donations, newest first. */
+  billingListDonations(limit = 10) {
+    if (!this.cfg.billingBase) {
+      return Promise.reject(new Error("billing service is not configured"));
+    }
+    return this.core.req(
+      this.cfg.billingBase,
+      `/api/v1/billing/donations?limit=${encodeURIComponent(String(limit))}`,
+      {},
+      z.array(BillingDonationDTO),
+    );
+  }
   billingGetDonation(donationId: string) {
     if (!this.cfg.billingBase) {
       return Promise.reject(new Error("billing service is not configured"));
@@ -222,20 +243,6 @@ export class BillingClient {
       this.cfg.billingBase,
       `/api/v1/billing/donations/${encodeURIComponent(donationId)}`,
       {},
-      BillingDonationDTO,
-    );
-  }
-  billingConfirmDonation(
-    donationId: string,
-    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
-  ) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.core.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations/${encodeURIComponent(donationId)}/confirm`,
-      { method: "POST", body: JSON.stringify(body) },
       BillingDonationDTO,
     );
   }

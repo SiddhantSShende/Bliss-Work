@@ -15,23 +15,44 @@
         "custom": "Personalizado",
         "customAmountLabel": "Importe personalizado en USD",
         "customAmountAriaLabel": "Importe de donación personalizado en USD",
-        "amountHelp": "Mínimo 1,00 $; máximo 1.000.000,00 $.",
+        "amountHelp": "Mínimo 1,00 $; máximo {{max}} $.",
         "unavailable": "Las donaciones en línea no están disponibles temporalmente.",
-        "invalidAmount": "Introduce un importe en USD válido de 1,00 $ a 1.000.000,00 $, con hasta dos decimales.",
-        "checkoutUnavailable": "El proceso de pago de la donación no está disponible en este momento. Inténtalo de nuevo más tarde.",
-        "paymentConfirmationPending": "La confirmación del pago está pendiente. {{error}}",
-        "checkoutOpenFailed": "No se pudo abrir el proceso de pago. Inténtalo de nuevo.",
+        "invalidAmount": "Introduzca un importe válido en USD, de 1,00 $ a {{max}} $, con un máximo de dos decimales.",
+        "amountAboveLimit": "La donación máxima que podemos aceptar en línea es de {{max}} $. Introduzca un importe menor.",
         "startFailed": "No se pudo iniciar tu donación. {{error}}",
+        "handoverFailed": "No se pudo abrir la página de pago. Inténtelo de nuevo.",
+        "notPayable": "Esta donación ya no se puede pagar. Consulte su historial de donaciones a continuación.",
         "refreshFailed": "No se pudo actualizar el estado de la donación.",
         "checkAgain": "Comprobar de nuevo",
         "thankYou": "Gracias. Tu donación de {{amount}} está confirmada.",
         "paymentFailed": "El pago no se completó. Puedes intentarlo de nuevo.",
-        "checkoutClosed": "Proceso de pago cerrado. El estado del pago se está verificando.",
-        "waitingConfirmation": "Esperando la confirmación del pago…",
-        "resumePayment": "Reanudar el pago",
-        "startingCheckout": "Iniciando el proceso de pago…",
+        "waitingConfirmation": "Esperando la confirmación del pago. Volver de la página de pago no confirma una donación por sí solo.",
+        "continuePayment": "Continuar al pago",
+        "startingCheckout": "Abriendo la página de pago…",
         "donateButton": "Donar {{amount}}",
-        "checkoutNote": "El proceso de pago mostrará el importe convertido a INR."
+        "checkoutNote": "Las donaciones se realizan en dólares estadounidenses (USD), con tarjeta (o PayPal cuando esté disponible). No se ofrecen UPI ni banca en línea. El pago lo procesa AEIV International en su propia página segura.",
+        "rateLimited": "Has iniciado varias donaciones recientemente. Inténtalo de nuevo más tarde.",
+        "resumedExisting": "Ya tiene una donación en curso. Continúe al pago o espere un poco antes de iniciar otra."
+      },
+      "status": {
+        "pending": "Pendiente",
+        "completed": "Completada",
+        "failed": "Fallida",
+        "refunded": "Reembolsada",
+        "partially_refunded": "Reembolsada parcialmente",
+        "disputed": "En disputa"
+      },
+      "receipt": {
+        "amount": "Importe",
+        "status": "Estado",
+        "refunded": "Importe reembolsado",
+        "reference": "Referencia",
+        "date": "Fecha"
+      },
+      "history": {
+        "title": "Tus donaciones",
+        "empty": "Aún no has hecho ninguna donación.",
+        "loadFailed": "No se pudo cargar tu historial de donaciones."
       }
     },
     "onPrem": {

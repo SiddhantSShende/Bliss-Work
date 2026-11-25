@@ -99,6 +99,18 @@ class Settings(BaseSettings):
     aeiv_api_secrets: str = ""
     # Public app URL AEIV validates `return_url` against (BLISSWORK_APP_URL).
     blisswork_app_url: str = ""
+    # Stops new donation records and hand-over tokens without disabling the
+    # shared AEIV webhook, event feed, or reconciliation worker.
+    donations_enabled: bool = Field(default=True, validation_alias="DONATIONS_ENABLED")
+    # Donations (Design 1): AEIV hosts the checkout. Reconciliation asks AEIV about donations
+    # that are still pending after this many minutes (the donor may still be paying), and stops
+    # asking about ones older than the max age (an abandoned checkout is not worth a call every run).
+    donation_reconcile_min_age_minutes: int = Field(default=5, ge=1, validation_alias="DONATION_RECONCILE_MIN_AGE_MINUTES")
+    donation_reconcile_max_age_days: int = Field(default=30, ge=1, validation_alias="DONATION_RECONCILE_MAX_AGE_DAYS")
+    donation_reconcile_batch: int = Field(default=200, ge=1, le=500, validation_alias="DONATION_RECONCILE_BATCH")
+    # How far behind the feed's head the replay starts: AEIV can commit an event with a LOWER id after a
+    # higher one was already served, so every run re-reads this much already-read feed (deduplicated).
+    aeiv_feed_lookback_minutes: int = Field(default=120, ge=5, le=10080, validation_alias="AEIV_FEED_LOOKBACK_MINUTES")
     # Policy (configuration, not code).
     billing_trial_days: int = 7
     billing_trial_member_limit: int = 9

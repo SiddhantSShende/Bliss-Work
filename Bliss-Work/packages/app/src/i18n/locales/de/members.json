@@ -72,11 +72,7 @@
       "suspended": "{{name}} ist deaktiviert",
       "removed": "{{name}} wurde aus dem Arbeitsbereich entfernt"
     },
-    "selfGuard": "Administratoren können ihre eigenen organisatorischen Berechtigungen weder ändern noch verringern. Wenden Sie sich an den Inhaber der Organisation, wenn eine Rollenänderung erforderlich ist.",
-    "adminGovernance": {
-      "targetIsAdmin": "Nur der Eigentümer der Organisation kann einen Administrator herabstufen oder reaktivieren.",
-      "grantAdmin": "Nur der Eigentümer der Organisation kann die Administratorrolle vergeben."
-    },
+    "selfGuard": "Administratoren können ihre eigenen organisatorischen Berechtigungen weder ändern noch verringern. Wenden Sie sich an einen anderen Administrator oder den Inhaber der Organisation, wenn eine Rollenänderung erforderlich ist.",
     "ownership": {
       "ownerBadge": "Inhaber",
       "ownerProtected": "{{name}} ist Inhaber dieser Organisation. Rolle und Zugriff können sich nur ändern, wenn die Inhaberschaft übertragen wird.",

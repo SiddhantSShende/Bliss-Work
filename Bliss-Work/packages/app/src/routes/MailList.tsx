@@ -24,6 +24,9 @@ import {
 } from "../lib/mailView";
 import { Tabs } from "../features/Tabs";
 import { MailRow } from "../features/MailRow";
+import { UnifiedMailList } from "./UnifiedMailList";
+import { useExtMail } from "../lib/extMail";
+import { listModeFor, useMailSource } from "../lib/extMailPrefs";
 import { MailDraftList } from "../features/MailDraftList";
 import { toggleMailFavorite, useMailPrefs } from "../lib/mailPrefs";
 
@@ -68,7 +71,7 @@ const MIN_VISIBLE = 12;
  * optimistic patches. Drafts are not in the feed at all and have their own
  * listing, rendered by MailDraftList.
  */
-export function MailList() {
+function InternalMailList() {
   const { t } = useTranslation("mail");
   const [params] = useSearchParams();
   const peerId = peerOf(params);
@@ -431,4 +434,21 @@ function FeedSkeleton() {
       ))}
     </div>
   );
+}
+
+/**
+ * The message column.
+ *
+ * With external mail OFF for the deployment, or with the Internal filter chosen,
+ * this is the feed list below, untouched. Otherwise (All Mail or External Mail)
+ * it is the unified list, which merges that same internal mail with connected
+ * mailboxes' mail. The two are separate components on purpose: each owns its own
+ * hooks, caches and pagination, so choosing between them is a plain branch here
+ * and neither can disturb the other's state.
+ */
+export function MailList() {
+  const ext = useExtMail();
+  const { source } = useMailSource(ext.accounts.length > 0);
+  if (listModeFor(ext.enabled, source) === "unified") return <UnifiedMailList />;
+  return <InternalMailList />;
 }

@@ -4,6 +4,7 @@ Tests inject a fake transport via `set_transport` (the in-repo AEIV simulator)."
 from __future__ import annotations
 
 import time
+import uuid
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -68,7 +69,13 @@ async def _call(method: str, route: str, query: dict | None = None, body: bytes 
         except Exception:  # noqa: BLE001
             pass
         raise AeivError(r.status_code, code)
-    return r.json()
+    try:
+        body = r.json()
+    except ValueError as exc:  # a 2xx that is not JSON is not an answer
+        raise AeivError(502, "bad_response") from exc
+    if not isinstance(body, dict):
+        raise AeivError(502, "bad_response")
+    return body
 
 
 async def get_subscription(org_ref: str) -> dict | None:
@@ -82,15 +89,42 @@ async def get_subscription(org_ref: str) -> dict | None:
 
 
 async def get_events(after: str | None = None, org_ref: str | None = None, limit: int = 100) -> dict:
+    """One page of the events feed, oldest first. Raises AeivError(502, "bad_response") unless the answer
+    is `{"events": [...]}`: a malformed page is an error, never "no events"."""
     q: dict = {}
     if after:
         q["after"] = after
     if org_ref:
         q["organization_ref"] = org_ref
     q["limit"] = max(1, min(200, limit))
-    return await _call("GET", "/events", q)
+    page = await _call("GET", "/events", q)
+    if not isinstance(page.get("events"), list):
+        raise AeivError(502, "bad_response")
+    return page
 
 
 async def notify_deleted(org_ref: str) -> dict:
     """After permanently deleting an org. Idempotent on AEIV's side."""
     return await _call("POST", f"/organizations/{org_ref}/deleted", body=b"{}")
+
+
+async def get_donation(donation_id: str) -> dict | None:
+    """AEIV's whole current state of a donation (the same shape as a `donation.*` event's `data`),
+    or None if AEIV has never seen it. `status` is `pending` (version 0) while no money is in.
+
+    Raises AeivError for 400/401/429/5xx/unreachable and for an answer that is not a donation
+    snapshot: an unavailable or malformed API is NEVER read as "paid" (or as "not paid")."""
+    try:
+        canonical = str(uuid.UUID(str(donation_id)))
+    except ValueError as exc:
+        raise AeivError(400, "invalid_donation_id") from exc
+    try:
+        body = await _call("GET", f"/donations/{canonical}")
+    except AeivError as e:
+        if e.status == 404:
+            return None
+        raise
+    donation = body.get("donation")
+    if body.get("object") != "donation" or not isinstance(donation, dict):
+        raise AeivError(502, "bad_response")
+    return donation

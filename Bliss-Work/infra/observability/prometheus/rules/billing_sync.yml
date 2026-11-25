@@ -1,0 +1,83 @@
+# AEIV billing reconciliation and the public AEIV webhook (subscriptions AND donations share both).
+# `blisswork_billing_sync_*` are pushed by auth-svc's billing-sync job (app/jobs/billing_sync.py, `_metric_lines`) to the
+# Pushgateway after every 15-minute run; `aeiv_webhook_rejected_total` is an auth-svc counter (app/routes/aeiv_webhook.py).
+# Runbook: docs/operations/DONATIONS_AEIV_DEPLOYMENT.md section 7. Donation-only alerts are in donations.yml.
+#
+# A first sync or a long outage legitimately takes several 15-minute runs to catch up, so "incomplete" and "degraded"
+# wait an hour (four runs) before they page; a cursor AEIV refused, a late event or a rejected delivery do not wait.
+groups:
+  - name: billing-sync-feed
+    rules:
+      # A run spent its page budget (20 forward / 10 replay) while AEIV still had pages. Progress is saved; this says the
+      # feed is NOT caught up. Persisting for an hour means more events arrive than a run can read, or the feed is stuck.
+      - alert: BillingFeedIncomplete
+        expr: blisswork_billing_sync_feed_incomplete == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "billing-sync has not caught up with AEIV's events feed for an hour"
+          description: "Every billing-sync run for the last hour ended with pages still unread (stats.feed.forward_complete / replay_complete in billing_sync_runs). Missed subscription and donation events are being recovered more slowly than they arrive. Check blisswork_billing_sync_feed_forward_pages and _replay_pages, AEIV latency, and whether the timer runs."
+
+      # AEIV answered 400 invalid_cursor / unknown_cursor for a checkpoint BlissWork holds. The read restarted from the
+      # beginning (nothing lost, deduplicated), but a cursor we recorded from AEIV's own feed should never be refused.
+      - alert: BillingFeedCursorRefused
+        expr: max_over_time(blisswork_billing_sync_feed_cursor_resets[30m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "AEIV refused an events-feed cursor BlissWork had recorded"
+          description: "billing-sync restarted the events read from the feed's beginning (log aeiv_feed_cursor_refused). Tell AEIV: either they lost events or changed the cursor contract. Until fixed, every refusal re-reads the feed."
+
+      # The replay found an event the forward read had not: AEIV served it out of commit order. Unexpected on the
+      # commit-ordered feed (AEIV migration 0007).
+      - alert: BillingFeedLateEvents
+        expr: max_over_time(blisswork_billing_sync_feed_late[30m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "AEIV served an event behind the events-feed checkpoint"
+          description: "The late-replay pass stored events the forward read never saw (log aeiv_feed_late_events lists the ids). On the commit-ordered feed this should not happen: report the ids to AEIV."
+
+      # The run ended degraded or failed (AEIV unreachable, a donation or tick error, an unread feed) four times running.
+      # The BillingSyncStalled alert covers the job not finishing at all; this covers it finishing badly, again and again.
+      - alert: BillingSyncDegraded
+        expr: blisswork_billing_sync_last_run_ok == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "billing-sync has not had a clean run for an hour"
+          description: "The last runs were degraded or failed. Read the newest rows of billing_sync_runs (status, error, stats) or run: python -m app.jobs.billing_sync --check inside auth-svc."
+
+      # Subscription OR donation events a person must look at: conflict (AEIV may have charged twice), orphaned
+      # (unknown organisation), failed and still retrying. Last 7 days only, so an old orphan does not alert for ever.
+      - alert: BillingEventsNeedAttention
+        expr: blisswork_billing_sync_events_attention > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AEIV billing events are stored but not applied"
+          description: "billing_events has conflict, orphaned or failed rows from the last 7 days. Inspect: select event_id, event_type, processing_status, error from billing_events where processing_status in ('conflict','orphaned','failed') order by received_at desc."
+
+  - name: aeiv-webhook
+    rules:
+      # AEIV answers a 401 by parking the delivery as dead, so every rejected signature from the real AEIV is a lost event
+      # until billing-sync's feed read recovers it. A few from the open internet are noise; more than three in 15 minutes is not.
+      - alert: AeivWebhookSignatureRejections
+        expr: sum(increase(aeiv_webhook_rejected_total{reason="signature"}[15m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "BlissWork is rejecting signed AEIV webhook deliveries"
+          description: "More than 3 deliveries in 15 minutes failed signature verification (log aeiv_webhook_signature_rejected shows the key id). Likely AEIV_EVENT_SECRETS differs from AEIV's AEIV_TO_BLISSWORK_SECRETS, or a clock skew over 300 s. Events are recovered by the feed pull but arrive late."
+
+      # We answered 503 (secrets missing/malformed, or the event could not be stored). AEIV retries, then parks it as dead.
+      - alert: AeivWebhookUnavailable
+        expr: sum(increase(aeiv_webhook_rejected_total{reason="unavailable"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "BlissWork could not accept an AEIV webhook delivery"
+          description: "auth-svc answered 503 to AEIV (logs aeiv_event_secrets_missing, aeiv_event_secrets_misconfigured or aeiv_webhook_store_failed). Payment and refund events are not being recorded by webhook; the feed pull is the only path until this is fixed."

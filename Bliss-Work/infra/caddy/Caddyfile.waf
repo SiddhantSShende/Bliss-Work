@@ -417,3 +417,12 @@ blissworknetwork.com {
 		-Server
 	}
 }
+
+# ── Birds&Prey game (separate project: /home/ubuntu/io_game) ──────────────────────
+# Plain reverse proxy to the game server on the host: Colyseus matchmaking + WebSocket rooms.
+# Deliberately NO WAF (binary game traffic, not a web app) and NO HSTS includeSubDomains
+# (mayorbanx.com has other subdomains). Caddy proxies WebSocket upgrades automatically.
+birdsandprey.mayorbanx.com {
+	encode zstd gzip
+	reverse_proxy host.docker.internal:8787
+}

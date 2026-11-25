@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from .. import service
 from crypto import cryptor
+from ..authz_publish import SUSPENDED_STATES
 from ..db import engine
 from ..events.outbox import SECRET_EVENT_TYPES, TOPIC_AUTH, build_event, enqueue_event
 from ..schemas import UserDTO
@@ -148,6 +149,46 @@ async def internal_org_admins(
         await service.set_org_guc(conn, org_id)
         admin_ids = await members_service._active_admin_ids(conn, org_id)
     return {"adminUserIds": sorted(admin_ids)}
+
+
+@router.get("/v1/orgs/{org_id}/entitlement")
+async def internal_org_entitlement(
+    org_id: str,
+    x_internal_token: str = Header(default="", alias="X-Internal-Token"),
+) -> dict:
+    """The org's CURRENT plan and whether its subscription has lapsed into suspension.
+
+    Built for messaging-svc's external-mail worker, which has no JWT: a background
+    sync must decide on its own whether the org is still entitled to the mailbox
+    types the member connected. The plan claim in a JWT is minted at login and
+    cannot answer that for an org nobody is logged into, so the worker asks here.
+
+    Ids and two enums only — no names, no PII. `suspended` is read from the same
+    subscription state the Redis suspension flag is derived from (authz_publish.
+    SUSPENDED_STATES), so the two cannot disagree about what "suspended" means; this
+    one just does not depend on Redis being reachable. 404 for an unknown org so the
+    caller can tell "gone" from "free".
+    """
+    if not internal_token_matches(x_internal_token, _INTERNAL_TOKEN):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "bad internal token")
+    async with engine.connect() as conn:
+        await service.set_org_guc(conn, org_id)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT o.plan, s.subscription_status FROM orgs o "
+                    "LEFT JOIN organization_subscriptions s ON s.org_id = o.id WHERE o.id = :o"
+                ),
+                {"o": org_id},
+            )
+        ).first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown org")
+    return {
+        "orgId": org_id,
+        "plan": row.plan or "free",
+        "suspended": (row.subscription_status or "") in SUSPENDED_STATES,
+    }
 
 
 @router.get("/outbox-events/{outbox_id}")

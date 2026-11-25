@@ -148,6 +148,25 @@ Six recording rules (`ws:fanout_discarded:ratio`, `ws:fanout_discarded:ratio_by_
 | `OutboxNotDraining` | the outbox has published nothing for 15m while messaging-svc is still serving `POST`s (broker unreachable, or topic missing). Phase 8: the traffic half used `messaging_http_requests_total`, which no service exports, so the rule could never fire; it now uses `http_requests_total{job="messaging-svc",method="POST"}` | critical |
 | `AuthRateLimitingSaturated` | over half of auth-svc requests are being 429'd for 10m (real attack, or `TRUSTED_PROXY_HOPS` misconfigured back into one shared global bucket) | warning |
 
+### `donations.yml` and `billing_sync.yml` — AEIV billing: donations, the events feed, the webhook
+
+Sources: billing-svc counters, the `blisswork_billing_sync_*` series billing-sync pushes to the Pushgateway after each 15-minute run, and auth-svc's `aeiv_webhook_rejected_total`. Unit tests: `tests/rules/donations_rules.test.yml`, `tests/rules/billing_sync_rules.test.yml`. Runbook: `docs/operations/DONATIONS_AEIV_DEPLOYMENT.md` section 7. **Neither file is live until Prometheus is reloaded.**
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `DonationSnapshotMismatch` | billing-svc refused an AEIV donation update (amount/org/order differs, or a refund total would decrease) in 15m | critical |
+| `DonationEventsNeedAttention` | `donation.*` events stored as conflict/orphaned/failed, for 30m | warning |
+| `DonationReconcileErrors` / `DonationReconcileUnapplied` | the last billing-sync runs could not ask AEIV/billing-svc, or billing-svc refused a pulled snapshot | warning |
+| `BillingSyncStalled` | no completed billing-sync tick for 45m (3 runs), for 5m | warning |
+| `DonationCreationRateLimited` | more than 5 donation creations refused in 1h | warning |
+| `BillingFeedIncomplete` | every run for an hour ended with events-feed pages unread (page budget spent) — not caught up | warning |
+| `BillingFeedCursorRefused` | AEIV answered `invalid_cursor`/`unknown_cursor` for a recorded checkpoint in the last 30m (read restarted, nothing lost) | warning |
+| `BillingFeedLateEvents` | the replay stored an event the forward read never saw in the last 30m — unexpected on the commit-ordered feed | warning |
+| `BillingSyncDegraded` | the last runs were degraded or failed, for 1h (the stalled alert covers a job that does not finish; this one a job that finishes badly) | warning |
+| `BillingEventsNeedAttention` | any subscription or donation event from the last 7 days is conflict/orphaned/failed, for 30m | warning |
+| `AeivWebhookSignatureRejections` | more than 3 deliveries failed signature verification in 15m, summed over replicas (AEIV parks a 401 as dead) | warning |
+| `AeivWebhookUnavailable` | any delivery answered 503 in 15m (secrets missing/malformed, or could not store) | critical |
+
 ## Metric-label reality (why the rules look the way they do)
 
 **Both service families now emit exact numeric status codes.** This section

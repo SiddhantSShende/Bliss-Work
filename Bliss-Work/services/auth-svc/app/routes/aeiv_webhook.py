@@ -22,6 +22,7 @@ import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from prometheus_client import Counter
 
 from .. import service
 from ..billing import events, signing
@@ -31,6 +32,11 @@ from ..logging_config import log
 
 router = APIRouter(tags=["aeiv"])
 _PROCESS_BUDGET_SECONDS = 6.0  # AEIV waits 10 s; leave headroom
+# Deliveries we did NOT accept. `signature`: AEIV (or anyone) sent something we could not verify -> a 401 AEIV parks as
+# dead; `unavailable`: our fault (secrets missing/malformed, could not store) -> a 503 AEIV retries, then parks.
+REJECTED = Counter("aeiv_webhook_rejected_total", "AEIV webhook deliveries answered 401/503", ["reason"])
+for _r in ("signature", "unavailable"):
+    REJECTED.labels(_r).inc(0)  # exist from the start, so increase() sees the first rejection
 
 
 def _unauthorized() -> JSONResponse:
@@ -46,14 +52,17 @@ async def aeiv_webhook(request: Request) -> JSONResponse:
         secrets = dict(signing.parse_secrets(settings.aeiv_event_secrets))
     except ValueError:
         log.error("aeiv_event_secrets_misconfigured")
+        REJECTED.labels("unavailable").inc()
         return JSONResponse({"error": "unavailable"}, status_code=503)  # our fault: let AEIV retry
     if not secrets:
         log.error("aeiv_event_secrets_missing")
+        REJECTED.labels("unavailable").inc()
         return JSONResponse({"error": "unavailable"}, status_code=503)
 
     secret = secrets.get(kid)
     if not signing.verify_event_signature(sig_header, raw, secret, int(time.time())):
         log.warning("aeiv_webhook_signature_rejected", kid=kid[:32], attempt=request.headers.get("x-aeiv-delivery-attempt"))
+        REJECTED.labels("signature").inc()
         return _unauthorized()  # nothing stored, nothing echoed
 
     header_id = request.headers.get("x-aeiv-event-id", "")
@@ -77,6 +86,7 @@ async def aeiv_webhook(request: Request) -> JSONResponse:
             stored = await events.store_event(conn, envelope)
     except Exception as exc:  # noqa: BLE001 — could not durably store: AEIV must retry
         log.error("aeiv_webhook_store_failed", error=type(exc).__name__)
+        REJECTED.labels("unavailable").inc()
         return JSONResponse({"error": "unavailable"}, status_code=503)
 
     if stored:

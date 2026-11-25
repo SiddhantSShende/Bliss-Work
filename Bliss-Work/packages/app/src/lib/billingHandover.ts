@@ -23,7 +23,24 @@ export class HandoverRefused extends Error {}
  * tampered response can't turn this into an open redirect.
  */
 export async function startHandover(deps: HandoverDeps, purpose: HandoverPurpose): Promise<void> {
-  const { url, origin } = await deps.api.subscriptionHandover(purpose);
+  followHandover(deps, await deps.api.subscriptionHandover(purpose));
+}
+
+/** The donation variant: a signed hand-over to AEIV's hosted DONATION page for a pending donation. The browser
+ *  names the donation; the amount is whatever the server recorded and signs. Same origin guard as above. */
+export async function startDonationHandover(
+  deps: Pick<HandoverDeps, "config" | "navigate"> & {
+    api: { donationHandover(donationId: string): Promise<{ url: string; origin: string }> };
+  },
+  donationId: string,
+): Promise<void> {
+  followHandover(deps, await deps.api.donationHandover(donationId));
+}
+
+function followHandover(
+  deps: Pick<HandoverDeps, "config" | "navigate">,
+  { url, origin }: { url: string; origin: string },
+): void {
   let target: URL;
   let expected: URL;
   try {

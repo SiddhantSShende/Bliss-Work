@@ -3,8 +3,7 @@
 Deliberately a SEPARATE module from invites.py rather than folding this into
 it: the per-item logic below (`_invite_one`) is a bounded-concurrency fan-out
 over the exact same primitives invites.py's `create_invite` route already
-uses (`require_live_admin`, `_lock_org_admins`, `assert_admin_governance`,
-`create_invite_tx`) — nothing here duplicates that logic, it just calls it
+uses (`require_live_admin`, `create_invite_tx`) — nothing here duplicates that logic, it just calls it
 once per email instead of once per request.
 
 Design notes:
@@ -20,13 +19,10 @@ Design notes:
     already failing safe: create_invite_tx's own supersede-on-mint behavior
     and the partial unique index (migration 0016) mean even a true race just
     produces a resend, never two simultaneously-pending invites.
-  * The admin-role governance check (Owner-only, F-11) runs INSIDE each
-    email's own transaction rather than once for the whole batch — holding
-    `_lock_org_admins` across up to MAX_BATCH_EMAILS sequential creates would
-    serialize unrelated admin-governance operations for the whole batch
-    duration. Running it per-item means concurrent admin-role items simply
-    contend on the same Postgres lock (correct, just less parallel for that
-    one role) while member-role items are unaffected.
+  * `require_live_admin` runs INSIDE each email's own transaction rather than
+    once for the whole batch, so an admin demoted, suspended or signed out
+    part-way through a large batch stops inviting from that item on. Any live
+    admin may invite with any role, `org_admin` included.
 """
 from __future__ import annotations
 
@@ -54,8 +50,7 @@ from ..schemas_invites import (
 from ..security.auth_dep import Principal, require_org_admin
 from ..security.origin import enforce_origin
 from .invites_service import create_invite_tx
-from .members_service import _lock_org_admins, get_owner_id, require_live_admin
-from .rbac_policy import assert_admin_governance
+from .members_service import require_live_admin
 
 router = APIRouter(prefix="/auth/invites", tags=["invites"])
 
@@ -165,14 +160,6 @@ async def _invite_one(
         async with engine.begin() as conn:
             await service.set_org_guc(conn, principal.org_id)
             await require_live_admin(conn, principal)
-            if role == "org_admin":
-                await _lock_org_admins(conn, principal.org_id)
-                assert_admin_governance(
-                    actor_id=principal.user_id,
-                    owner_id=await get_owner_id(conn, principal.org_id),
-                    target_is_admin=False,
-                    grants_admin=True,
-                )
             email_bidx = cryptor().blind_index(email)
             existing_member = (
                 await conn.execute(

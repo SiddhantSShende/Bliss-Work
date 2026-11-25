@@ -34,7 +34,7 @@ const SECOND_SOURCE_MANIFEST_URL =
  * Wire auto-update for the packaged NSIS / AppImage / dmg builds.
  *
  * The feed is our OWN download host, not GitHub Releases: the publish config in
- * package.json (`provider: generic`, https://app.blissworknetwork.com/downloads)
+ * package.json (`provider: generic`, https://communication.rnrtechs.com/downloads)
  * is baked into app-update.yml at build time, so electron-updater knows where to
  * look with no runtime config. On launch it fetches `latest.yml` from there; if a
  * newer version is listed it downloads in the background and offers a restart.

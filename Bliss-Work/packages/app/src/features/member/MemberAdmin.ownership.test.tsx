@@ -1,8 +1,9 @@
 /**
  * Role-governance UI: nobody edits their own role from the member page, the
  * Owner's only way out is a confirmed ownership transfer, and nobody is offered
- * controls over the Owner. (The server enforces all of it; these pin that the
- * UI never invites a request the server must refuse.)
+ * controls over the Owner. Everyone else — admins included — is fully manageable
+ * by any admin, Owner or not. (The server enforces all of it; these pin that the
+ * UI never invites a request the server must refuse, and never hides one it allows.)
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -16,6 +17,9 @@ const h = vi.hoisted(() => ({
     transferOwnership: vi.fn(),
     listMemberSessions: vi.fn(),
     changeMemberRole: vi.fn(),
+    deactivateMember: vi.fn(),
+    reactivateMember: vi.fn(),
+    removeMember: vi.fn(),
   },
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
@@ -45,11 +49,11 @@ const MEMBER = person("member");
 const SUSPENDED = person("suspended", { status: "suspended" });
 const NO_MFA = person("nomfa", { mfaEnrolled: false });
 
-function mount(member: MemberDTO, isSelf: boolean, viewerIsOwner = false) {
+function mount(member: MemberDTO, isSelf: boolean) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemberAdmin member={member} isSelf={isSelf} viewerIsOwner={viewerIsOwner} onChanged={vi.fn()} />
+      <MemberAdmin member={member} isSelf={isSelf} onChanged={vi.fn()} />
     </QueryClientProvider>,
   );
   return { user: userEvent.setup() };
@@ -66,7 +70,8 @@ describe("self", () => {
   it("an admin on their own page gets the explanation and no role control", () => {
     mount(ADMIN, true);
     expect(screen.getByText(/cannot modify or reduce their own organizational privileges/i)).toBeInTheDocument();
-    expect(screen.getByText(/contact the organization owner/i)).toBeInTheDocument();
+    // Points at ANY other admin (or the Owner), not at the Owner alone.
+    expect(screen.getByText(/ask another administrator or the organization owner/i)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -81,63 +86,94 @@ describe("another admin looking at the owner", () => {
   it("offers no role, suspend or remove control", async () => {
     mount(OWNER, false);
     expect(screen.getByText(/can only change when they transfer ownership/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /demote|make admin|suspend|remove/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /demote|make admin|suspend|remove|reactivate/i })).toBeNull();
   });
 });
 
-describe("ordinary members are unchanged", () => {
-  it("the owner can promote a member", () => {
-    mount(MEMBER, false, true);
-    expect(screen.getByRole("button", { name: /make admin/i })).toBeEnabled();
-  });
+/** Every non-Owner member is managed identically by any admin. */
+const OWNER_ONLY_NOTICE = /only the organization owner can (demote|reactivate|grant)/i;
 
-  it("an admin can still suspend and remove a member, but not grant admin", () => {
-    mount(MEMBER, false, false);
+describe("ordinary members", () => {
+  it("an admin can promote, suspend and remove a member, with no owner-only notice", () => {
+    mount(MEMBER, false);
+    expect(screen.getByRole("button", { name: /make admin/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /make admin/i })).toBeDisabled();
-    expect(screen.getByText(/only the organization owner can grant the administrator role/i)).toBeInTheDocument();
+    expect(screen.queryByText(OWNER_ONLY_NOTICE)).toBeNull();
+  });
+
+  it("promoting sends the org_admin role", async () => {
+    h.api.changeMemberRole.mockResolvedValue({ ...MEMBER, roles: ["org_admin"] });
+    const { user } = mount(MEMBER, false);
+    await user.click(screen.getByRole("button", { name: /make admin/i }));
+    await waitFor(() => expect(h.api.changeMemberRole).toHaveBeenCalledWith("member", "org_admin"));
   });
 });
 
 describe("admin versus admin", () => {
-  it("a non-owner admin can suspend and remove another admin, but not demote them", () => {
-    mount(ADMIN, false, false);
+  it("any admin can demote, suspend and remove another admin, with no owner-only notice", () => {
+    mount(ADMIN, false);
+    expect(screen.getByRole("button", { name: /demote/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
+    expect(screen.queryByText(OWNER_ONLY_NOTICE)).toBeNull();
+  });
+
+  it("demoting an admin sends the member role", async () => {
+    h.api.changeMemberRole.mockResolvedValue({ ...ADMIN, roles: ["member"] });
+    const { user } = mount(ADMIN, false);
+    await user.click(screen.getByRole("button", { name: /demote/i }));
+    await waitFor(() => expect(h.api.changeMemberRole).toHaveBeenCalledWith("admin", "member"));
+  });
+
+  it("can reactivate a suspended admin and also remove them", async () => {
+    const sa = person("sa", { roles: ["org_admin"], status: "suspended" });
+    h.api.reactivateMember.mockResolvedValue({ ...sa, status: "active" });
+    const { user } = mount(sa, false);
+    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /reactivate/i }));
+    await waitFor(() => expect(h.api.reactivateMember).toHaveBeenCalledWith("sa"));
+    expect(screen.queryByText(OWNER_ONLY_NOTICE)).toBeNull();
+  });
+
+  it("a suspended admin cannot be role-changed until reactivated", () => {
+    mount(person("sa", { roles: ["org_admin"], status: "suspended" }), false);
     expect(screen.getByRole("button", { name: /demote/i })).toBeDisabled();
-    expect(screen.getByText(/only the organization owner can demote or reactivate an administrator/i)).toBeInTheDocument();
+    expect(screen.getByText(/reactivate this member before changing their role/i)).toBeInTheDocument();
   });
 
   it("warns that the person is an administrator before suspending or removing them", async () => {
-    const { user } = mount(ADMIN, false, false);
+    const { user } = mount(ADMIN, false);
     await user.click(screen.getByRole("button", { name: /suspend/i }));
     expect(await screen.findByText(/this person is an administrator/i)).toBeInTheDocument();
   });
 
   it("does not show the administrator warning for an ordinary member", async () => {
-    const { user } = mount(MEMBER, false, false);
+    const { user } = mount(MEMBER, false);
     await user.click(screen.getByRole("button", { name: /suspend/i }));
     await screen.findByText(/signed out everywhere/i);
     expect(screen.queryByText(/this person is an administrator/i)).toBeNull();
   });
 
-  it("a non-owner admin cannot reactivate a suspended admin, but can still remove them", () => {
-    mount(person("sa", { roles: ["org_admin"], status: "suspended" }), false, false);
-    expect(screen.queryByRole("button", { name: /reactivate/i })).toBeNull();
-    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
-  });
+  it("suspending and removing an admin each wait for confirmation before calling the server", async () => {
+    h.api.deactivateMember.mockResolvedValue({ ...ADMIN, status: "suspended" });
+    h.api.removeMember.mockResolvedValue({ ...ADMIN, status: "removed" });
+    const { user } = mount(ADMIN, false);
 
-  it("the owner keeps every control over another admin", () => {
-    mount(ADMIN, false, true);
-    expect(screen.getByRole("button", { name: /demote/i })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /suspend/i })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /remove/i })).toBeEnabled();
-  });
+    await user.click(screen.getByRole("button", { name: /suspend/i }));
+    await screen.findByText(/this person is an administrator/i);
+    expect(h.api.deactivateMember).not.toHaveBeenCalled(); // opening the dialog sends nothing
+    const suspendButtons = screen.getAllByRole("button", { name: /^suspend$/i });
+    await user.click(suspendButtons[suspendButtons.length - 1]!); // the dialog's confirm
+    await waitFor(() => expect(h.api.deactivateMember).toHaveBeenCalledWith("admin"));
+    await waitFor(() => expect(screen.queryByText(/this person is an administrator/i)).toBeNull());
 
-  it("the owner can reactivate a suspended admin", () => {
-    mount(person("sa", { roles: ["org_admin"], status: "suspended" }), false, true);
-    expect(screen.getByRole("button", { name: /reactivate/i })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /remove/i }));
+    await screen.findByText(/this person is an administrator/i);
+    expect(h.api.removeMember).not.toHaveBeenCalled();
+    const removeButtons = screen.getAllByRole("button", { name: /^remove$/i });
+    await user.click(removeButtons[removeButtons.length - 1]!);
+    await waitFor(() => expect(h.api.removeMember).toHaveBeenCalledWith("admin"));
   });
 });
 

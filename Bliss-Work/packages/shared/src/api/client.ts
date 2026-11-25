@@ -120,6 +120,16 @@ import {
 import {
   ErrorCode,
 } from "../types/errors";
+import {
+  ExtAccountsDTO,
+  ExtMessageDTO,
+  ExtOutgoingStatus,
+  StagedAttachmentDTO,
+  UnifiedMailPage,
+  type ConnectImapRequest,
+  type ExtSendRequest,
+  type UnifiedMailQuery,
+} from "../types/extMail";
 import type { GraphqlOperationName } from "../graphql/operations";
 import type { ClientPlatform } from "../policy/clientPlatform";
 
@@ -1356,6 +1366,132 @@ export class ApiClient {
   // `mailDrafts()` is the one exception, and only because a draft is in
   // nobody's feed at all: there is no inbox row for it to be a page of.
 
+  // ── external mailboxes ───────────────────────────────────────────────────
+  //
+  // Gmail / Outlook / generic IMAP connected into the SAME mail UI. Everything
+  // under /mail/ext is the external side; /mail/unified merges it with internal
+  // mail and labels each row with its `source`. When the deployment has not
+  // enabled external mail these routes do not exist and `extMailAccounts()`
+  // rejects — see useExtMail, which turns that into "feature off".
+
+  extMailAccounts() {
+    return this.req(this.cfg.messagingBase, "/api/v1/mail/ext/accounts", {}, ExtAccountsDTO);
+  }
+  connectExtImap(body: ConnectImapRequest) {
+    return this.req(
+      this.cfg.messagingBase,
+      "/api/v1/mail/ext/accounts",
+      { method: "POST", body: JSON.stringify(body) },
+      z.object({ id: z.string().uuid() }).passthrough(),
+    );
+  }
+  updateExtAccount(id: string, patch: { retentionDays?: number; syncEnabled?: boolean }) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+  disconnectExtAccount(id: string) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/accounts/${id}`, { method: "DELETE" });
+  }
+  /** Password accounts: prove and store a new password. */
+  reconnectExtPassword(id: string, password: string) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/accounts/${id}/credentials`, {
+      method: "PUT",
+      body: JSON.stringify({ password }),
+    });
+  }
+  /** Returns the provider's consent URL; the caller navigates the browser there. */
+  startExtOAuth(provider: "gmail" | "microsoft", opts: { accountId?: string; redirectAfter?: string } = {}) {
+    return this.req(
+      this.cfg.messagingBase,
+      `/api/v1/mail/ext/oauth/${provider}/start`,
+      { method: "POST", body: JSON.stringify(opts), credentials: "include" },
+      z.object({ url: z.string().url() }),
+    );
+  }
+  unifiedMail(q: UnifiedMailQuery = {}) {
+    const p = new URLSearchParams();
+    if (q.source) p.set("source", q.source);
+    if (q.folder) p.set("folder", q.folder);
+    if (q.accountId) p.set("accountId", q.accountId);
+    if (q.q) p.set("q", q.q);
+    if (q.unread) p.set("unread", "1");
+    if (q.cursor) p.set("cursor", q.cursor);
+    if (q.limit) p.set("limit", String(q.limit));
+    return this.req(this.cfg.messagingBase, `/api/v1/mail/unified?${p.toString()}`, {}, UnifiedMailPage);
+  }
+  extMessage(id: string) {
+    return this.req(this.cfg.messagingBase, `/api/v1/mail/ext/messages/${id}`, {}, ExtMessageDTO);
+  }
+  /** Provider-side change, then the local mirror. `value` is the new state. */
+  setExtMessageFlag(id: string, flag: "read" | "star", value: boolean) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/messages/${id}/${flag}`, {
+      method: "POST",
+      body: JSON.stringify({ value }),
+    });
+  }
+  moveExtMessage(id: string, action: "archive" | "trash") {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/messages/${id}/${action}`, { method: "POST" });
+  }
+  sendExtMail(body: ExtSendRequest) {
+    return this.req(
+      this.cfg.messagingBase,
+      "/api/v1/mail/ext/send",
+      { method: "POST", headers: { "idempotency-key": body.idempotencyKey }, body: JSON.stringify(body) },
+      z.object({ outgoingId: z.string(), status: z.string() }),
+    );
+  }
+  /**
+   * Uploads one file to attach to an external message. The server type-checks it and
+   * scans it for malware BEFORE accepting it; a refusal rejects with an ApiError whose
+   * `domainCode` is attachment_<verdict>. `accountId` is sent first on purpose — the
+   * server streams the body and needs it before the file.
+   */
+  async uploadExtAttachment(accountId: string, file: File): Promise<StagedAttachmentDTO> {
+    const token = await this.cfg.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers["authorization"] = `Bearer ${token}`;
+    const form = new FormData();
+    form.append("accountId", accountId);
+    form.append("file", file, file.name);
+    const res = await fetch(`${this.cfg.messagingBase}/api/v1/mail/ext/attachments`, {
+      method: "POST",
+      headers,
+      body: form,
+      credentials: "include",
+    });
+    if (!res.ok) throw await ApiError.fromResponse(res);
+    return StagedAttachmentDTO.parse(await res.json());
+  }
+  deleteExtAttachment(id: string) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/attachments/${id}`, { method: "DELETE" });
+  }
+  /** A member's decision on a send whose outcome is unknown. */
+  resolveExtSend(id: string, action: "resend" | "discard") {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/mail/ext/outgoing/${id}/${action}`, { method: "POST" });
+  }
+  extOutgoing(id: string) {
+    return this.req(this.cfg.messagingBase, `/api/v1/mail/ext/outgoing/${id}`, {}, ExtOutgoingStatus);
+  }
+  /**
+   * Fetches one attachment through the server's malware gate. A refusal (infected,
+   * blocked type, scanner down) rejects with the server's ApiError, whose `code`
+   * is `attachment_<verdict>`; nothing is ever returned for a refused file.
+   */
+  async downloadExtAttachment(messageId: string, attachmentId: string, inline = false): Promise<Blob> {
+    const token = await this.cfg.getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers["authorization"] = `Bearer ${token}`;
+    const qs = inline ? "?inline=1" : "";
+    const res = await fetch(
+      `${this.cfg.messagingBase}/api/v1/mail/ext/messages/${messageId}/attachments/${attachmentId}${qs}`,
+      { headers, credentials: "include" },
+    );
+    if (!res.ok) throw await ApiError.fromResponse(res);
+    return res.blob();
+  }
+
   /** The Drafts folder — the caller's unsent mail, newest edit first. */
   mailDrafts() {
     return this.req(this.cfg.messagingBase, "/api/v1/mail/drafts", {}, z.array(MailDraftDTO));
@@ -2424,6 +2560,14 @@ export class ApiClient {
   subscriptionRefresh() {
     return this.subscription.subscriptionRefresh();
   }
+  /** Signed hand-over to AEIV's hosted DONATION page for a pending donation of the caller's. The amount
+   *  is never sent: the server signs the one billing-svc recorded. */
+  donationHandover(donationId: string) {
+    return this.subscription.donationHandover(donationId);
+  }
+  donationAvailability() {
+    return this.subscription.donationAvailability();
+  }
 
   // ── billing (org credit balance/ledger/catalog; operator-only pricing & ──
   // package management). Implementation lives in BillingClient (ARCH-01
@@ -2508,19 +2652,19 @@ export class ApiClient {
     return this.billing.billingConfirmPurchase(purchaseId, body);
   }
 
-  /** Starts a one-time USD donation through the existing Razorpay billing
-   *  gateway. Any authenticated user may donate; no org credits are granted. */
+  /** Records a pending one-time USD donation (any authenticated user may donate; no org credits are
+   *  granted). The donor then pays on AEIV's hosted checkout via `donationHandover`. */
   billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
     return this.billing.billingInitiateDonation(amountUsd, idempotencyKey);
   }
+  billingDonationLimits() {
+    return this.billing.billingDonationLimits();
+  }
+  billingListDonations(limit?: number) {
+    return this.billing.billingListDonations(limit);
+  }
   billingGetDonation(donationId: string) {
     return this.billing.billingGetDonation(donationId);
-  }
-  billingConfirmDonation(
-    donationId: string,
-    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
-  ) {
-    return this.billing.billingConfirmDonation(donationId, body);
   }
 
   /** Single task assigned to me at ANY status — used by the inbox detail view so

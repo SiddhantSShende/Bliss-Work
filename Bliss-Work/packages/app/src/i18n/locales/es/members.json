@@ -72,11 +72,7 @@
       "suspended": "{{name}} está suspendido",
       "removed": "{{name}} fue eliminado del espacio de trabajo"
     },
-    "selfGuard": "Los administradores no pueden modificar ni reducir sus propios privilegios en la organización. Contacta con el propietario de la organización si necesitas un cambio de rol.",
-    "adminGovernance": {
-      "targetIsAdmin": "Solo el propietario de la organización puede degradar o reactivar a un administrador.",
-      "grantAdmin": "Solo el propietario de la organización puede conceder el rol de administrador."
-    },
+    "selfGuard": "Los administradores no pueden modificar ni reducir sus propios privilegios en la organización. Si necesitas un cambio de rol, pídeselo a otro administrador o al propietario de la organización.",
     "ownership": {
       "ownerBadge": "Propietario",
       "ownerProtected": "{{name}} es el propietario de esta organización. Su rol y acceso solo pueden cambiar cuando transfiera la propiedad.",

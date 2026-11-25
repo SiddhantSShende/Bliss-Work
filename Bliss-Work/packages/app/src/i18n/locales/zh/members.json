@@ -72,11 +72,7 @@
       "suspended": "{{name}} 已被停用",
       "removed": "{{name}} 已被移出工作区"
     },
-    "selfGuard": "管理员不能修改或降低自己在组织中的权限。如需更改角色，请联系组织所有者。",
-    "adminGovernance": {
-      "targetIsAdmin": "只有组织所有者才能降级或重新启用管理员。",
-      "grantAdmin": "只有组织所有者才能授予管理员角色。"
-    },
+    "selfGuard": "管理员不能修改或降低自己在组织中的权限。如需更改角色，请联系其他管理员或组织所有者。",
     "ownership": {
       "ownerBadge": "所有者",
       "ownerProtected": "{{name}} 是此组织的所有者。只有转让所有权后，其角色和访问权限才能更改。",

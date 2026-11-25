@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import {
+  Archive as ArchiveIcon,
   FileEdit,
   Inbox as InboxIcon,
   Send,
@@ -10,6 +11,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { useInboxPeers } from "../lib/useInboxPeers";
 import { ListHeader, NavIconTile, rowClass } from "../features/ListPane";
+import { useExtMail } from "../lib/extMail";
+import { ExtMailNav } from "../features/extmail/ExtMailNav";
 import { MAIL_FOLDERS, type MailFolder, mailSearch, folderOf, peerOf, folderLabel } from "../lib/mailView";
 
 /**
@@ -28,6 +31,7 @@ const FOLDER_ICONS: Record<MailFolder, LucideIcon> = {
   inbox: InboxIcon,
   sent: Send,
   drafts: FileEdit,
+  archive: ArchiveIcon,
   deleted: Trash2,
   favorites: Star,
 };
@@ -60,6 +64,11 @@ export function MailFolders() {
   const folder = folderOf(params);
   const peerId = peerOf(params);
 
+  // Archive is a connected-mailbox folder: BlissWork's own mail has none, so the
+  // row appears only when external mail is switched on for this deployment.
+  const ext = useExtMail();
+  const folders = MAIL_FOLDERS.filter((f) => f.key !== "archive" || ext.enabled);
+
   const { data: peers = [] } = useInboxPeers();
   const unread = peers.reduce((sum, p) => sum + (p.unreadCount || 0), 0);
 
@@ -68,7 +77,7 @@ export function MailFolders() {
       <ListHeader title={t("folders.title")} />
 
       <nav className="shrink-0 space-y-0.5 px-2 pb-2 pt-2">
-        {MAIL_FOLDERS.map((box) => {
+        {folders.map((box) => {
           const Icon = FOLDER_ICONS[box.key];
           const active = box.key === folder;
           // Unread mail is by definition mail that arrived, so the rollup
@@ -110,6 +119,7 @@ export function MailFolders() {
         })}
       </nav>
 
+      <ExtMailNav />
     </>
   );
 }

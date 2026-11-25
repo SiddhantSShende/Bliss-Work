@@ -36,8 +36,7 @@ from .invites_service import (
     accept_invite_tx,
     create_invite_tx,
 )
-from .members_service import _lock_org_admins, get_owner_id, require_live_admin
-from .rbac_policy import assert_admin_governance
+from .members_service import require_live_admin
 
 router = APIRouter(prefix="/auth/invites", tags=["invites"])
 
@@ -64,16 +63,10 @@ async def create_invite(
         # case that guard exists for — without it, a just-demoted/removed
         # admin could invite themself straight back in as org_admin.
         await require_live_admin(conn, principal)
-        if body.role == "org_admin":
-            # An admin invite creates an administrator: Owner only (F-11). The
-            # org-admins lock orders this against a concurrent ownership transfer.
-            await _lock_org_admins(conn, principal.org_id)
-            assert_admin_governance(
-                actor_id=principal.user_id,
-                owner_id=await get_owner_id(conn, principal.org_id),
-                target_is_admin=False,
-                grants_admin=True,
-            )
+        # Any live admin may invite with any role, `org_admin` included. An admin
+        # invite is only honoured at acceptance while its issuer is still an
+        # active admin (invites_service.accept_invite_tx), so a demotion that
+        # lands after this point still kills the invite.
         ip, user_agent, request_id = request_context(request)
         invite_id = await create_invite_tx(
             conn, body, principal, ip=ip, user_agent=user_agent, request_id=request_id

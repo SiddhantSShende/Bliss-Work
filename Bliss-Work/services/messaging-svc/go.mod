@@ -3,11 +3,16 @@ module github.com/task-board/messaging-svc
 go 1.26
 
 require (
+	github.com/emersion/go-imap/v2 v2.0.0-beta.7
+	github.com/emersion/go-message v0.18.1
+	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
+	github.com/emersion/go-smtp v0.24.0
 	github.com/go-chi/chi/v5 v5.3.0
 	github.com/go-chi/cors v1.2.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/lestrrat-go/jwx/v2 v2.1.3
+	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/minio/minio-go/v7 v7.0.80
 	github.com/prometheus/client_golang v1.23.2
 	github.com/prometheus/client_model v0.6.2
@@ -80,6 +85,10 @@ replace github.com/task-board/shared-internalauth => ../shared/internalauth
 
 replace github.com/task-board/shared-jwtauth => ../shared/jwtauth
 
-require github.com/task-board/shared-authzver v0.0.0-00010101000000-000000000000 // indirect
+require (
+	github.com/aymerick/douceur v0.2.0 // indirect
+	github.com/gorilla/css v1.0.1 // indirect
+	github.com/task-board/shared-authzver v0.0.0-00010101000000-000000000000 // indirect
+)
 
 replace github.com/task-board/shared-authzver => ../shared/authzver

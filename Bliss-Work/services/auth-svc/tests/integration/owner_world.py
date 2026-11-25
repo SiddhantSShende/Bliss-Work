@@ -93,6 +93,21 @@ class World:
             username=name, sid=self.families[name],  # the session the token was "minted" for
         )
 
+    async def new_session(self, name: str, claim: str) -> Principal:
+        """A principal for a FRESH sign-in by `name` (new refresh-token family),
+        carrying `claim` — what the client holds after a forced re-login."""
+        family = str(uuid.uuid4())
+        async with self.engine.begin() as conn:
+            await service.set_bypass_rls(conn)
+            await conn.execute(
+                text(
+                    "INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at) "
+                    "VALUES (:id, :u, :h, :f, now() + interval '1 day')"
+                ),
+                {"id": str(uuid.uuid4()), "u": self.ids[name], "h": uuid.uuid4().bytes, "f": family},
+            )
+        return Principal(user_id=self.ids[name], org_id=self.org_id, roles=[claim], username=name, sid=family)
+
     def _token_role(self, name: str) -> str:
         return "org_admin" if name in ("O", "A", "B") else "member"
 

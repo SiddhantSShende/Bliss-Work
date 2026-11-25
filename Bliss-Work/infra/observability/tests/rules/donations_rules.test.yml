@@ -1,0 +1,120 @@
+rule_files:
+- ../../prometheus/rules/donations.yml
+evaluation_interval: 15s
+tests:
+- name: a refused AEIV snapshot pages immediately
+  interval: 15s
+  input_series:
+  - series: billing_donation_snapshot_mismatch_total{instance="billing-svc:8010"}
+    values: 0 0 0 1 1 1 1 1
+  alert_rule_test:
+  - alertname: DonationSnapshotMismatch
+    eval_time: 2m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        instance: billing-svc:8010
+      exp_annotations:
+        summary: "AEIV reported donation state that disagrees with billing-svc's record"
+        description: "billing-svc refused 1 AEIV donation update(s) in 15 minutes because amount/tenant/order did not match or a refund total would have decreased. Nothing was applied. Find the donation: grep aeiv_donation_snapshot_mismatch in billing-svc logs, compare with AEIV's orders row and Razorpay, refund or correct by hand."
+- name: donation events needing attention alert only after 30 minutes and clear when resolved
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_donation_events_attention{job="blisswork_billing_sync"}
+    values: 0 2x44 0x10
+  alert_rule_test:
+  - alertname: DonationEventsNeedAttention
+    eval_time: 20m
+    exp_alerts: []
+  - alertname: DonationEventsNeedAttention
+    eval_time: 40m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: "AEIV donation events are stored but not applied"
+        description: "2 donation event(s) in auth-svc billing_events are 'conflict', 'orphaned' or 'failed'. Donors may see the wrong status until fixed. Inspect: select event_id, event_type, processing_status, error from billing_events where event_type like 'donation.%' and processing_status in ('conflict','orphaned','failed')."
+  - alertname: DonationEventsNeedAttention
+    eval_time: 50m
+    exp_alerts: []
+- name: reconciliation errors alert only when they persist across runs
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_donations_errors{job="blisswork_billing_sync"}
+    values: 0 1x20 0x30
+  alert_rule_test:
+  - alertname: DonationReconcileErrors
+    eval_time: 15m
+    exp_alerts: []
+  - alertname: DonationReconcileErrors
+    eval_time: 40m
+    exp_alerts: []
+- name: persistent reconciliation errors fire
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_donations_errors{job="blisswork_billing_sync"}
+    values: 1x60
+  alert_rule_test:
+  - alertname: DonationReconcileErrors
+    eval_time: 45m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: "billing-sync could not reconcile pending donations"
+        description: "The last billing-sync runs reported 1 donation reconciliation error(s) (AEIV unreachable or refusing, or billing-svc unavailable). A donation whose event was missed stays pending until this clears. See billing_sync_donation_* log lines in auth-svc."
+- name: unapplied pulled snapshots warn after 15 minutes
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_donations_unapplied{job="blisswork_billing_sync"}
+    values: 1x30
+  alert_rule_test:
+  - alertname: DonationReconcileUnapplied
+    eval_time: 10m
+    exp_alerts: []
+  - alertname: DonationReconcileUnapplied
+    eval_time: 20m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: "AEIV returned donation state that billing-svc did not apply"
+        description: "1 pulled donation snapshot(s) were refused by billing-svc in the last billing-sync run. See billing_sync_donation_unapplied (auth-svc) and aeiv_donation_snapshot_* (billing-svc) log lines."
+- name: a stalled billing-sync fires, a healthy one does not
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_last_tick_timestamp_seconds{job="blisswork_billing_sync"}
+    values: 100x120
+  - series: blisswork_billing_sync_last_tick_timestamp_seconds{job="healthy"}
+    values: 100+60x120
+  alert_rule_test:
+  - alertname: BillingSyncStalled
+    eval_time: 40m
+    exp_alerts: []
+  - alertname: BillingSyncStalled
+    eval_time: 60m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: "billing-sync has not completed a run recently"
+        description: "No completed billing-sync tick for 58m 20s (it runs every 15 minutes). Missed AEIV subscription and donation events are not being recovered. Check `systemctl status blisswork-billing-sync` and `python -m app.jobs.billing_sync --check`."
+- name: repeated donation creation refusals warn
+  interval: 1m
+  input_series:
+  - series: billing_donation_rate_limited_total{instance="billing-svc:8010"}
+    values: 0+1x70
+  alert_rule_test:
+  - alertname: DonationCreationRateLimited
+    eval_time: 65m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: billing-svc:8010
+      exp_annotations:
+        summary: "Donation creation is being rate limited repeatedly"
+        description: "60 donation creations were refused in the last hour (DONATION_MAX_PER_HOUR). Check for a script or a stuck client retrying with new Idempotency-Keys."

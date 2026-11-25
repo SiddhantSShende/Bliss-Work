@@ -15,23 +15,44 @@
         "custom": "Custom",
         "customAmountLabel": "Custom amount in USD",
         "customAmountAriaLabel": "Custom donation amount in USD",
-        "amountHelp": "Minimum $1.00; maximum $1,000,000.00.",
+        "amountHelp": "Minimum $1.00; maximum ${{max}}.",
         "unavailable": "Online donations are temporarily unavailable.",
-        "invalidAmount": "Enter a valid USD amount from $1.00 to $1,000,000.00, using up to two decimal places.",
-        "checkoutUnavailable": "Donation checkout is unavailable right now. Please try again later.",
-        "paymentConfirmationPending": "Payment confirmation is pending. {{error}}",
-        "checkoutOpenFailed": "Could not open payment checkout. Please try again.",
+        "invalidAmount": "Enter a valid USD amount from $1.00 to ${{max}}, using up to two decimal places.",
+        "amountAboveLimit": "The largest donation we can accept online is ${{max}}. Please enter a smaller amount.",
         "startFailed": "Could not start your donation. {{error}}",
+        "handoverFailed": "We couldn't open the payment page. Please try again.",
+        "notPayable": "This donation can no longer be paid. See your donation history below.",
         "refreshFailed": "Unable to refresh donation status.",
         "checkAgain": "Check again",
         "thankYou": "Thank you. Your {{amount}} donation is confirmed.",
         "paymentFailed": "The payment was not completed. You can try again.",
-        "checkoutClosed": "Checkout closed. Payment status is being verified.",
-        "waitingConfirmation": "Waiting for payment confirmation…",
-        "resumePayment": "Resume payment",
-        "startingCheckout": "Starting checkout…",
+        "waitingConfirmation": "Waiting for payment confirmation. Returning from the payment page does not confirm a donation by itself.",
+        "continuePayment": "Continue to payment",
+        "startingCheckout": "Opening payment page…",
         "donateButton": "Donate {{amount}}",
-        "checkoutNote": "Checkout will show the converted INR payment amount."
+        "checkoutNote": "Donations are in US dollars (USD), paid by card (or PayPal where available). UPI and net banking are not offered. Payment is processed by AEIV International on its own secure page.",
+        "rateLimited": "You've started several donations recently. Please try again in a while.",
+        "resumedExisting": "You already have a donation in progress. Continue to payment, or wait a little before starting another."
+      },
+      "status": {
+        "pending": "Pending",
+        "completed": "Completed",
+        "failed": "Failed",
+        "refunded": "Refunded",
+        "partially_refunded": "Partially refunded",
+        "disputed": "Disputed"
+      },
+      "receipt": {
+        "amount": "Amount",
+        "status": "Status",
+        "refunded": "Amount refunded",
+        "reference": "Reference",
+        "date": "Date"
+      },
+      "history": {
+        "title": "Your donations",
+        "empty": "You haven't made any donations yet.",
+        "loadFailed": "Could not load your donation history."
       }
     },
     "onPrem": {

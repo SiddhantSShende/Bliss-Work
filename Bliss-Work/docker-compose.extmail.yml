@@ -1,0 +1,93 @@
+# External mailboxes (Gmail / Outlook / IMAP) — an OPT-IN OVERLAY, deliberately not
+# part of the running stack.
+#
+#   docker compose --env-file .env --env-file .env.prod \
+#     -f docker-compose.prod.yml -f docker-compose.extmail.yml up -d clamav messaging-svc
+#
+# Nothing here starts unless that second -f is given, and even then the feature
+# stays OFF until EXTMAIL_ENABLED=true is set in .env.prod. See
+# docs/external-mail/DEPLOYMENT.md for the full procedure, the secrets this needs,
+# the order to do it in, and the rollback.
+#
+# ── What it adds ─────────────────────────────────────────────────────────────
+#  * `clamav` — the malware scanner. External attachments are NEVER served without
+#    a clean verdict from it (fail closed), so the feature is useless without it.
+#    It sits on its OWN network shared only with messaging-svc: clamd's protocol
+#    has no authentication, so nothing else may be able to reach port 3310. The
+#    network is NOT `internal` because freshclam must reach the signature mirrors.
+#  * environment for messaging-svc (all defaulted OFF/empty).
+#
+# ── Sizing ───────────────────────────────────────────────────────────────────
+# clamd holds the signature database in memory (~1.2–1.5 GB resident). The limit
+# below leaves headroom for reloads. StreamMaxLength inside the image defaults to
+# 25 MB; EXTMAIL_ATTACHMENT_MAX_BYTES must not exceed it.
+#
+# Rollback: drop the -f, set EXTMAIL_ENABLED=false, recreate messaging-svc. The
+# ext_mail_* tables stay in place, inert (nothing reads them).
+
+services:
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    networks: [extmail-scan]
+    # No published port: only messaging-svc (same network) can reach 3310.
+    volumes:
+      - clamav_db:/var/lib/clamav
+      # AlertEncrypted / AlertExceedsMax: see the comments in the file. Without them
+      # clamd calls archives it could not open "clean".
+      - ./infra/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot downloads the signature database before clamd answers.
+      start_period: 300s
+    deploy:
+      resources:
+        limits: { cpus: "2.00", memory: 2560M }
+
+  messaging-svc:
+    networks: [extmail-scan]
+    environment:
+      EXTMAIL_ENABLED: ${EXTMAIL_ENABLED:-false}
+      EXTMAIL_WORKERS: ${EXTMAIL_WORKERS:-true}
+      EXTMAIL_SYNC_INTERVAL_SECONDS: ${EXTMAIL_SYNC_INTERVAL_SECONDS:-300}
+      EXTMAIL_SYNC_CONCURRENCY: ${EXTMAIL_SYNC_CONCURRENCY:-4}
+      EXTMAIL_PER_HOST_CONNECTIONS: ${EXTMAIL_PER_HOST_CONNECTIONS:-2}
+      EXTMAIL_FREE_PROVIDERS: ${EXTMAIL_FREE_PROVIDERS:-microsoft}
+      EXTMAIL_DEFAULT_RETENTION_DAYS: ${EXTMAIL_DEFAULT_RETENTION_DAYS:-90}
+      EXTMAIL_ATTACHMENT_MAX_BYTES: ${EXTMAIL_ATTACHMENT_MAX_BYTES:-26214400}
+      EXTMAIL_CLAMAV_ADDR: ${EXTMAIL_CLAMAV_ADDR:-clamav:3310}
+      EXTMAIL_OAUTH_REDIRECT_BASE: ${EXTMAIL_OAUTH_REDIRECT_BASE:-}
+      EXTMAIL_WEB_BASE: ${EXTMAIL_WEB_BASE:-}
+      EXTMAIL_MICROSOFT_TENANT: ${EXTMAIL_MICROSOFT_TENANT:-common}
+      # Plan / suspension enforcement. auth-svc is the AUTHORITY for an org's plan and
+      # suspension; messaging-svc polls its internal endpoint and fails closed on a
+      # stale record. In production EXTMAIL_AUTH_URL and the token are REQUIRED
+      # (startup refuses to enable the feature without them). The token is the same
+      # shared secret auth-svc already checks on /internal/*; it is a credential.
+      EXTMAIL_AUTH_URL: ${EXTMAIL_AUTH_URL:-http://auth-svc:8001}
+      EXTMAIL_AUTH_INTERNAL_TOKEN: ${AUTH_INTERNAL_TOKEN:-}
+      EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS: ${EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS:-300}
+      EXTMAIL_ENTITLEMENT_WATCH_SECONDS: ${EXTMAIL_ENTITLEMENT_WATCH_SECONDS:-30}
+      EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS: ${EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS:-86400}
+      # Org-level quotas (bytes of mirrored mail; 0 would mean "refuse everything").
+      EXTMAIL_ORG_MAX_BYTES: ${EXTMAIL_ORG_MAX_BYTES:-21474836480}
+      EXTMAIL_ACCOUNT_MAX_BYTES: ${EXTMAIL_ACCOUNT_MAX_BYTES:-5368709120}
+      EXTMAIL_MAX_RETENTION_DAYS: ${EXTMAIL_MAX_RETENTION_DAYS:-365}
+      EXTMAIL_ORG_STAGED_MAX_BYTES: ${EXTMAIL_ORG_STAGED_MAX_BYTES:-536870912}
+      EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES: ${EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES:-18874368}
+      EXTMAIL_SEND_PER_DAY: ${EXTMAIL_SEND_PER_DAY:-500}
+      # The OAuth client IDs/secrets are CREDENTIALS: they come from .env.prod (or
+      # the secret store that feeds it) and are deliberately not defaulted here.
+      EXTMAIL_GOOGLE_CLIENT_ID: ${EXTMAIL_GOOGLE_CLIENT_ID:-}
+      EXTMAIL_GOOGLE_CLIENT_SECRET: ${EXTMAIL_GOOGLE_CLIENT_SECRET:-}
+      EXTMAIL_MICROSOFT_CLIENT_ID: ${EXTMAIL_MICROSOFT_CLIENT_ID:-}
+      EXTMAIL_MICROSOFT_CLIENT_SECRET: ${EXTMAIL_MICROSOFT_CLIENT_SECRET:-}
+
+networks:
+  extmail-scan: {}
+
+volumes:
+  clamav_db: {}

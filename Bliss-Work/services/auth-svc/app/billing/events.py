@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from ..db import engine
 from ..logging_config import log
 from .. import service
-from . import entitlement, lifecycle, notify
+from . import billing_svc_client, donation, entitlement, lifecycle, notify
 from .state_machine import ENDED_AEIV, Status
 
 RECEIVED, PROCESSED, STALE, CONFLICT, ORPHANED, FAILED = (
@@ -94,6 +94,8 @@ async def process_event(event_id: str, now: datetime | None = None) -> Outcome:
     """Apply one stored event. Never raises: failures are recorded and retried."""
     n = now or datetime.now(timezone.utc)
     try:
+        if await _is_donation_event(event_id):
+            return await _apply_donation(event_id)
         async with engine.begin() as conn:
             await service.set_bypass_rls(conn)
             out = await _apply(conn, event_id, n)
@@ -111,6 +113,59 @@ async def process_event(event_id: str, now: datetime | None = None) -> Outcome:
         except Exception:  # noqa: BLE001
             log.error("billing_event_failure_unrecorded", event_id=event_id)
         return Outcome(FAILED, detail=type(exc).__name__)
+
+
+async def _is_donation_event(event_id: str) -> bool:
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        t = (await conn.execute(text("SELECT event_type FROM billing_events WHERE event_id=:i"),
+                                {"i": event_id})).scalar()
+    return isinstance(t, str) and t.startswith("donation.")
+
+
+# billing-svc's word for what it did with a snapshot -> the inbox status. A snapshot it cannot
+# apply for a reason that retrying will not change is parked as `conflict` for a person to read;
+# only "billing-svc could not be reached or erred" stays retryable (it raises instead).
+_DONATION_OUTCOME = {"applied": PROCESSED, "unchanged": PROCESSED, "stale": STALE, "orphaned": ORPHANED,
+                     "mismatch": CONFLICT, "invalid": CONFLICT}
+
+
+async def _apply_donation(event_id: str) -> Outcome:
+    """A `donation.*` event: donations are a separate business process from subscriptions, so the
+    event never touches the subscription state machine. The stored envelope is handed to billing-svc,
+    which owns the donation rows and applies the snapshot by version. The event is marked done only
+    AFTER billing-svc answers, so a billing-svc outage leaves it `received`/`failed` and the worker
+    retries it (process_event records the failure)."""
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        row = (await conn.execute(
+            text("SELECT payload, processing_status FROM billing_events WHERE event_id=:i"),
+            {"i": event_id})).mappings().first()
+    if row is None:
+        return Outcome(FAILED, detail="missing")
+    if row["processing_status"] in _TERMINAL:
+        return Outcome(row["processing_status"], detail="already_done")
+    payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
+    etype = str(payload.get("type", ""))
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else None
+    if etype not in donation.EVENT_TYPES or data is None:
+        # AEIV does not emit donation.failed (a failed attempt is not final) and we implement exactly
+        # the four contract types; anything else is recorded and left alone, never guessed at.
+        async with engine.begin() as conn:
+            await service.set_bypass_rls(conn)
+            await _mark(conn, event_id, CONFLICT, f"unsupported donation event: {etype[:60]}")
+        log.error("billing_donation_event_unsupported", event_id=event_id, type=etype[:60])
+        return Outcome(CONFLICT, etype, detail="unsupported")
+    outcome = await billing_svc_client.apply_snapshot(trigger="event", data=data, event_id=event_id, event_type=etype)
+    status = _DONATION_OUTCOME.get(outcome)
+    if status is None:  # a word we do not know is a billing-svc/auth-svc version skew: retry, do not guess
+        raise RuntimeError(f"unknown billing-svc outcome {outcome[:40]!r}")
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        await _mark(conn, event_id, status, None if status == PROCESSED else f"billing-svc: {outcome}")
+    if status in (CONFLICT, ORPHANED):
+        log.error("billing_donation_event_unapplied", event_id=event_id, outcome=outcome)
+    return Outcome(status, etype, detail=outcome)
 
 
 async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome:
