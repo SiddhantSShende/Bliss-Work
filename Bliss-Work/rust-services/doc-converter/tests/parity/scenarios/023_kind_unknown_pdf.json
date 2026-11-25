@@ -1,0 +1,19 @@
+{
+  "name": "023_kind_unknown_pdf",
+  "description": "pdf is an OUTPUT, not an input kind -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=pdf",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "PK\u0003\u0004abcd"
+    }
+  }
+}

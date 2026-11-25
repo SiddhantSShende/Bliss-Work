@@ -1,0 +1,54 @@
+{
+  "scenario": "060_truncated_doc",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=doc",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      },
+      {
+        "name": "content-length",
+        "value": "600"
+      }
+    ],
+    "body": {
+      "len": 600,
+      "sha256": "03a84ad6caa435ba16ac3764aed403d8a1d26da2a2ae00fd55492206fde73b34",
+      "b64": "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAOwADAP7/CQAGAAAAAAAAAAAAAAABAAAADwAAAAAAAAAAEAAAAgAAAAEAAAD+////AAAAAAAAAAD////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////9//////////7///8EAAAABQAAAAYAAAAHAAAACAAAAAkAAAAKAAAACwAAAAwAAAANAAAADgAAAP7///8QAAAA/v//////////////////////////////"
+    }
+  },
+  "response": {
+    "status": 422,
+    "reason": "Unprocessable Content",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:23 GMT"
+      },
+      {
+        "name": "content-type",
+        "value": "application/json"
+      },
+      {
+        "name": "content-length",
+        "value": "25"
+      },
+      {
+        "name": "x-content-type-options",
+        "value": "nosniff"
+      }
+    ],
+    "body": {
+      "len": 25,
+      "sha256": "86772167ed0a946a0c7fb2b2d75e01b985b583bff39b3e305448229a8ff0412d",
+      "b64": "eyJjb2RlIjogInVuY29udmVydGlibGUifQ=="
+    }
+  }
+}

@@ -1,0 +1,105 @@
+[workspace]
+resolver = "3"
+members = [
+    # Parity / migration tooling (HTTP first; Kafka and Redis checkers are added
+    # when the first migrated service that needs them lands).
+    "tools/response-diff",
+    "tools/golden-capture",
+    "tools/parity-runner",
+    "tools/loadgen",
+    # Shared infrastructure crates (added when a real consumer and tests exist).
+    "crates/bliss-crypto",
+    "crates/bliss-db",
+    "crates/bliss-error",
+    "crates/bliss-config",
+    "crates/bliss-observability",
+    "crates/bliss-http-metrics",
+    "crates/bliss-kafka",
+    "crates/bliss-internal-auth",
+    "crates/bliss-redis",
+    "crates/bliss-authz",
+    "crates/bliss-auth",
+    "crates/bliss-outbox",
+    "crates/bliss-outbox-worker",
+    "doc-converter",
+    "sticky-relay",
+    "sticky-svc",
+    "task-svc",
+    "integrations-svc",
+    "ws-gateway",
+    "telemetry-svc",
+    # Services. Each is an independent binary with its own Dockerfile; none depends
+    # on another service. Phase order: doc-converter, sticky-relay, email-worker,
+    # sticky-svc, ... (see docs/migration/rust/MIGRATION_STATUS.md).
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+publish = false
+version = "0.1.0"
+
+[workspace.dependencies]
+# Versions are ranges; Cargo.lock (committed) is what pins the exact build.
+aes-gcm = "0.10"
+anyhow = "1"
+axum-core = "0.5"
+argon2 = "0.5"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"
+hmac = "0.12"
+http = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "server-graceful", "http1"] }
+metrics = "0.24"
+nix = { version = "0.30", default-features = false, features = ["signal", "process"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid"] }
+rdkafka = { version = "0.38", features = ["cmake-build", "ssl-vendored", "sasl"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+ryu = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+uuid = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "process", "time", "signal", "sync"] }
+zeroize = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Internal crates (path dependencies; no cycles - see docs/migration/rust/).
+response-diff = { path = "tools/response-diff" }
+bliss-crypto = { path = "crates/bliss-crypto" }
+bliss-db = { path = "crates/bliss-db" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# "No fake implementation": a stub that compiles but does nothing must not merge.
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# Library code returns errors; it does not abort the caller's process.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+# Password hashing at 64 MiB x 3 passes is unusably slow in an unoptimized build; the
+# crypto crates are optimized even in dev/test profiles so the interop vectors run in
+# milliseconds. (Only optimization level - no behaviour change.)
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+debug = false

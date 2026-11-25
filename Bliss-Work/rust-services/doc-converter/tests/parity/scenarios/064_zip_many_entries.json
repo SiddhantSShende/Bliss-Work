@@ -1,0 +1,19 @@
+{
+  "name": "064_zip_many_entries",
+  "description": "20,001 zip entries: refused by entry count -> 422 limit",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/zip_many_entries.zip"
+    }
+  }
+}

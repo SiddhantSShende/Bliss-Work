@@ -118,6 +118,16 @@ describe("Completed tasks / Completed projects toggle", () => {
     expect(screen.queryByText("Gamma")).not.toBeInTheDocument();
   });
 
+  it("re-asks the server for projects when Completed Projects opens, so a project another member just completed appears", async () => {
+    const user = userEvent.setup();
+    mocks.api.projects.mockReset().mockResolvedValueOnce([ACTIVE_PROJECT]).mockResolvedValue([ACTIVE_PROJECT, COMPLETED_PROJECT]);
+    mount();
+    await screen.findByText("Finish report");
+    await user.click(screen.getByRole("button", { name: "Completed Projects" }));
+    expect(await screen.findByText("Gamma")).toBeInTheDocument();
+    expect(mocks.api.projects).toHaveBeenCalledTimes(2);
+  });
+
   it("hides New Task (and Export) on the completed-projects card grid, but keeps them for completed tasks", async () => {
     const user = userEvent.setup();
     mount();

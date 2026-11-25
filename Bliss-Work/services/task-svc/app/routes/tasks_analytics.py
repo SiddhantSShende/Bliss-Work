@@ -39,7 +39,6 @@ _DEFAULT_TASKS_LIMIT = 20
 _MAX_TASKS_LIMIT = 100
 _DEFAULT_OVERVIEW_DAYS = 30
 _MAX_OVERVIEW_RANGE_DAYS = 400
-_OVERVIEW_PROJECTS_LIMIT = 10
 _OVERVIEW_WORKLOAD_LIMIT = 20
 
 # Rows never left/ignored their assignment — the ones that can still make a
@@ -557,6 +556,7 @@ async def workspace_overview(
     from_: str | None = Query(default=None, alias="from"),
     to: str | None = Query(default=None),
     projectId: str | None = Query(default=None),
+    allTime: bool = Query(default=False),
 ) -> WorkspaceOverviewDTO:
     """Workspace-wide rollup: KPI totals (each with a vs-previous-period delta
     and a day-bucketed sparkline), a per-project completion ranking, per-person
@@ -587,16 +587,24 @@ async def workspace_overview(
     `tasks.project_id` is a plain nullable FK (a task belongs to at most one
     project), unlike the many-channels join table — so, unlike the retired
     channel filter, scoping by project needs no extra JOIN, just a WHERE.
+
+    Project Performance is NOT limited to projects that had tasks created in the
+    window, and it is never truncated: it lists every project that either (a)
+    has tasks created in the window, or (b) is still incomplete (status
+    ACTIVE — this includes a "not started" project with no tasks yet), or (c)
+    was completed inside the window — all subject to the same visibility rule as
+    the rest of the response. Every other section (KPIs, workload, activity,
+    flow) stays strictly bound to the selected window. A project included only
+    by (b)/(c) has no tasks created in the window, so its completed/total are
+    taken over the project's whole history instead of showing a misleading 0/0,
+    and its trend is null (there is no like-for-like previous window).
+
+    `allTime=true` ignores `from` and starts at the earliest task visible to the
+    caller; the previous-period baseline is then empty (nothing precedes the
+    beginning), so deltas/trends are null rather than invented.
     """
     org_id, me = principal.org_id, principal.user_id
     is_admin = "org_admin" in principal.roles
-    start_day, end_day = _overview_range(from_, to)
-    start = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
-    end = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
-    # The immediately preceding, equal-length window — the baseline every KPI
-    # and project trend is compared against. Never shown as its own range.
-    prev_end = start
-    prev_start = start - (end - start)
 
     project_where = "AND t.project_id = :project_id" if projectId else ""
     member_where = (
@@ -612,11 +620,38 @@ async def workspace_overview(
     # Person Workload only: see the docstring above — a non-admin's workload
     # rows are further restricted to their own assignee_id, never a colleague's.
     workload_where = "" if is_admin else "AND ta.assignee_id = :me"
-    params: dict[str, object] = {"org": org_id, "start": start, "end": end, "me": me}
-    prev_params: dict[str, object] = {"org": org_id, "start": prev_start, "end": prev_end, "me": me}
+    base_params: dict[str, object] = {"org": org_id, "me": me}
     if projectId:
-        params["project_id"] = projectId
-        prev_params["project_id"] = projectId
+        base_params["project_id"] = projectId
+
+    if allTime:
+        # Earliest task the caller may see, under the same project/member scope
+        # as every query below — never a global MIN that would leak that older
+        # data exists, and never a hardcoded historical date.
+        async with session() as db:
+            await set_org_context(db, org_id)
+            first = (
+                await db.execute(
+                    text(
+                        "SELECT MIN(t.created_at) AS first_at FROM tasks t "
+                        f"WHERE t.org_id = :org {project_where} {member_where}"
+                    ),
+                    base_params,
+                )
+            ).scalar()
+        end_day = _parse_overview_day(to) or datetime.now(timezone.utc).date()
+        start_day = min(first.astimezone(timezone.utc).date(), end_day) if first else end_day
+    else:
+        start_day, end_day = _overview_range(from_, to)
+    start = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
+    end = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    # The immediately preceding, equal-length window — the baseline every KPI
+    # and project trend is compared against. Never shown as its own range.
+    # All-time has nothing before it: an empty window, so every delta is null.
+    prev_end = start
+    prev_start = start if allTime else start - (end - start)
+    params: dict[str, object] = {**base_params, "start": start, "end": end}
+    prev_params: dict[str, object] = {**base_params, "start": prev_start, "end": prev_end}
 
     # Same per-task "remaining / remaining_incomplete / missed_count" rule as
     # project_analytics above, scoped org-wide (or to one project) instead of
@@ -795,18 +830,64 @@ async def workspace_overview(
             )
         ).all()
 
-        # Names for the top-ranked projects only (decided below, before
-        # decrypting) — never fetched for every project ever touched in range.
+        # Every project that belongs in the list: tasks created in the window
+        # (per_project_rows) UNION still-incomplete projects UNION projects
+        # completed inside the window. A dict keyed by project id, so a project
+        # matching more than one reason can only appear once.
         totals_by_project: dict[str, dict[str, int]] = {}
         for r in per_project_rows:
             bucket = totals_by_project.setdefault(str(r.project_id), {"total": 0, "completed": 0})
             bucket["total"] += 1
             if r.remaining > 0 and r.remaining_incomplete == 0:
                 bucket["completed"] += 1
-        ranked_ids = sorted(
-            totals_by_project, key=lambda pid: totals_by_project[pid]["total"], reverse=True
-        )[:_OVERVIEW_PROJECTS_LIMIT]
 
+        # Same visibility the Projects list enforces (_AUTHORIZED_PROJECT) for a
+        # non-admin; org_admin keeps the org-wide view this endpoint already
+        # gives them for in-range tasks.
+        extra_where = "AND p.id = :project_id " if projectId else ""
+        if not is_admin:
+            extra_where += "AND " + _AUTHORIZED_PROJECT
+        incomplete_rows = (
+            await db.execute(
+                text(
+                    "SELECT p.id FROM projects p WHERE p.org_id = :org "
+                    "AND (p.status = 'ACTIVE' OR "
+                    "     (p.status = 'COMPLETED' AND p.completed_at >= :start AND p.completed_at < :end)) "
+                    f"{extra_where}"
+                ),
+                params,
+            )
+        ).all()
+        # No task of its own in the window: report the project's whole history
+        # (same per-task completion rule, same member scoping, no date bound).
+        lifetime_ids = [str(r.id) for r in incomplete_rows if str(r.id) not in totals_by_project]
+        if lifetime_ids:
+            lifetime_rows = (
+                await db.execute(
+                    text(
+                        "SELECT t.project_id, t.id AS task_id, "
+                        "       COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
+                        "       COUNT(*) FILTER ("
+                        "           WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
+                        "       ) AS remaining_incomplete "
+                        "FROM tasks t "
+                        "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
+                        "WHERE t.org_id = :org AND t.project_id = ANY(:pids) "
+                        f"{member_where} "
+                        "GROUP BY t.project_id, t.id"
+                    ),
+                    {"org": org_id, "me": me, "pids": lifetime_ids},
+                )
+            ).all()
+            for pid in lifetime_ids:
+                totals_by_project[pid] = {"total": 0, "completed": 0}
+            for r in lifetime_rows:
+                bucket = totals_by_project[str(r.project_id)]
+                bucket["total"] += 1
+                if r.remaining > 0 and r.remaining_incomplete == 0:
+                    bucket["completed"] += 1
+
+        ranked_ids = list(totals_by_project)
         name_rows = []
         if ranked_ids:
             name_rows = (
@@ -825,6 +906,13 @@ async def workspace_overview(
             cryptor().decrypt_batch_cached, org_id, [r.name_enc for r in name_rows]
         )
         project_names = {str(r.id): (name or "") for r, name in zip(name_rows, decrypted, strict=True)}
+    # Most tasks first (the existing ranking); ties — which now include every
+    # zero-task project — break by name then id so the order never shuffles
+    # between requests.
+    ranked_ids.sort(
+        key=lambda pid: (-totals_by_project[pid]["total"], project_names.get(pid, "").casefold(), pid)
+    )
+    lifetime_only = set(lifetime_ids)
 
     prev_totals_by_project: dict[str, dict[str, int]] = {}
     for r in prev_project_rows:
@@ -870,7 +958,7 @@ async def workspace_overview(
             trendPct=(
                 _rate(totals_by_project[pid]["completed"], totals_by_project[pid]["total"])
                 - _rate(prev_totals_by_project[pid]["completed"], prev_totals_by_project[pid]["total"])
-                if prev_totals_by_project.get(pid, {}).get("total")
+                if pid not in lifetime_only and prev_totals_by_project.get(pid, {}).get("total")
                 else None
             ),
         )

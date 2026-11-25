@@ -88,7 +88,8 @@
   "activityRange": {
     "last7": "最近 7 天",
     "last30": "最近 30 天",
-    "last90": "最近 90 天"
+    "last90": "最近 90 天",
+    "all": "全部时间"
   },
   "connection": {
     "unreachable": "无法连接到服务器，正在重试…",

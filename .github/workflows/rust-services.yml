@@ -1,0 +1,191 @@
+name: Rust services
+
+# Same layout rule as ci.yml: GitHub only reads workflows at the true repo root, and
+# the project lives in Bliss-Work/, so paths below carry the explicit prefix.
+#
+# Scope: the Rust migration workspace (Bliss-Work/rust-services). It does not touch
+# or replace any existing Go/Python/Node job.
+#
+# STATUS: written alongside the code and NOT yet executed on GitHub runners. Every
+# step is a command that was run locally (inside the same pinned toolchain image).
+
+on:
+  push:
+    branches: [Prod-Sid]
+    paths:
+      - "Bliss-Work/rust-services/**"
+      - "Bliss-Work/services/doc-converter/**"
+      - "Bliss-Work/services/shared/crypto/**"
+      - "Bliss-Work/services/*/migrations/**"
+      - "Bliss-Work/services/sticky-relay/**"
+      - "Bliss-Work/services/sticky-svc/**"
+      - "Bliss-Work/services/shared/**"
+      - ".github/workflows/rust-services.yml"
+  pull_request:
+    paths:
+      - "Bliss-Work/rust-services/**"
+      - "Bliss-Work/services/doc-converter/**"
+      - "Bliss-Work/services/shared/crypto/**"
+      - "Bliss-Work/services/*/migrations/**"
+      - "Bliss-Work/services/sticky-relay/**"
+      - "Bliss-Work/services/sticky-svc/**"
+      - "Bliss-Work/services/shared/**"
+      - ".github/workflows/rust-services.yml"
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: Bliss-Work
+
+env:
+  TOOLCHAIN_IMAGE: bliss-rust-toolchain:1.100.0
+
+jobs:
+  # fmt, clippy (-D warnings), tests, dependency policy and advisories - all inside
+  # the pinned toolchain image so CI and a developer's machine run the same compiler.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the pinned toolchain image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: Bliss-Work/rust-services/docker
+          file: Bliss-Work/rust-services/docker/toolchain.Dockerfile
+          tags: ${{ env.TOOLCHAIN_IMAGE }}
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+          cache-to: type=gha,scope=rust-toolchain,mode=max
+      - name: rustfmt
+        run: rust-services/tools/dev/cargo.sh fmt --all --check
+      - name: clippy (warnings are errors)
+        run: rust-services/tools/dev/cargo.sh clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: tests
+        run: rust-services/tools/dev/cargo.sh test --workspace --locked
+      # The axum glue of bliss-error is behind a feature, so the default run does not cover it.
+      - name: tests (bliss-error, axum feature)
+        run: rust-services/tools/dev/cargo.sh test -p bliss-error --features axum --locked
+      - name: cargo-deny (licenses, bans, sources, advisories)
+        run: BLISS_RUN='cargo deny check' rust-services/tools/dev/cargo.sh
+      - name: cargo-audit (RustSec; lock-file-only exceptions are re-verified against the build graph)
+        run: BLISS_RUN='tools/dev/audit.sh' rust-services/tools/dev/cargo.sh
+
+  # The Rust doc-converter image, its container-level sandbox checks, and old-vs-new
+  # parity against the Python service built from this same commit.
+  doc-converter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the pinned toolchain image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: Bliss-Work/rust-services/docker
+          file: Bliss-Work/rust-services/docker/toolchain.Dockerfile
+          tags: ${{ env.TOOLCHAIN_IMAGE }}
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+      - name: Build the legacy (Python) image from this commit
+        run: docker build -q -f services/doc-converter/Dockerfile -t task-board/doc-converter:ci .
+      - name: Build the production Rust image
+        run: docker build -q -f rust-services/doc-converter/Dockerfile -t bliss/doc-converter-rust:dev .
+      - name: Container sandbox checks (uid, read-only fs, caps, network isolation, OOM)
+        run: rust-services/doc-converter/tests/security_check.sh
+      - name: Generate the hostile-input corpus
+        run: python3 -I rust-services/doc-converter/tests/parity/gen_parity_assets.py
+      - name: Old/new parity - Rust on the exact legacy LibreOffice, live
+        env:
+          LEGACY_IMAGE: task-board/doc-converter:ci
+        run: rust-services/doc-converter/tests/parity/run-parity.sh --image parity-legacy-lo --mode live
+      - name: Original Python suite against the Rust service
+        env:
+          LEGACY_IMAGE: task-board/doc-converter:ci
+        run: rust-services/doc-converter/tests/parity/run-python-suite.sh dev
+      - name: Upload parity reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: doc-converter-parity
+          path: Bliss-Work/rust-services/.parity-out
+          if-no-files-found: ignore
+
+  # bliss-db and bliss-crypto against a REAL Postgres (a throwaway container on an internal
+  # network, created by the script), and bliss-crypto against the REAL Python crypto.py
+  # in both directions. Both scripts are the ones used locally.
+  shared-crates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the pinned toolchain image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: Bliss-Work/rust-services/docker
+          file: Bliss-Work/rust-services/docker/toolchain.Dockerfile
+          tags: ${{ env.TOOLCHAIN_IMAGE }}
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+      - name: bliss-db and bliss-crypto against a throwaway Postgres (RLS, migrations, org_keys)
+        run: rust-services/crates/bliss-db/tests/run-db-tests.sh
+      - name: Build the legacy auth-svc image (it ships the deployed crypto.py) from this commit
+        run: docker build -q -f services/auth-svc/Dockerfile -t task-board/auth-svc:ci .
+      - name: bliss-crypto <-> the real Python Cryptor, both directions
+        env:
+          LEGACY_IMAGE: task-board/auth-svc:ci
+        run: rust-services/crates/bliss-crypto/tests/interop/run-interop.sh
+      # Real brokers/servers in throwaway containers on an internal network (the scripts create and
+      # remove them). Kafka: placement/order on the kafka-go partition, SASL PLAIN/SCRAM, failures.
+      - name: bliss-kafka against a real Kafka 3.9 broker
+        run: rust-services/crates/bliss-kafka/tests/run-broker-tests.sh
+      - name: bliss-redis against a real Redis (incl. a frozen server)
+        run: rust-services/crates/bliss-redis/tests/run-redis-tests.sh
+      - name: bliss-authz replaying cases generated from the real Python guard
+        run: rust-services/crates/bliss-authz/tests/run-live-tests.sh
+      - name: bliss-auth replaying cases generated from the real Python verify_bearer
+        run: rust-services/crates/bliss-auth/tests/run-live-tests.sh
+
+  # The Rust sticky-relay image against the legacy Go image built from this same commit, both run
+  # against the SAME scripted sticky-svc and a real throwaway Kafka: records, partitions, requests,
+  # log lines, /metrics and /healthz compared (plain run), and again with Kafka stopped mid-run
+  # (outage run: claimed nudges are kept and delivered exactly once).
+  sticky-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the legacy (Go) image from this commit
+        run: docker build -q -f services/sticky-relay/Dockerfile -t task-board/sticky-relay:ci .
+      - name: Build the Rust image
+        run: docker build -q -f rust-services/sticky-relay/Dockerfile -t bliss/sticky-relay-rust:ci .
+      - name: Old/new system parity (plain)
+        env:
+          LEGACY_IMAGE: task-board/sticky-relay:ci
+          RUST_IMAGE: bliss/sticky-relay-rust:ci
+        run: rust-services/sticky-relay/tests/parity/run-system-parity.sh
+      - name: Old/new system parity (Kafka outage)
+        env:
+          LEGACY_IMAGE: task-board/sticky-relay:ci
+          RUST_IMAGE: bliss/sticky-relay-rust:ci
+          SCENARIO: outage
+        run: rust-services/sticky-relay/tests/parity/run-system-parity.sh
+      - name: Upload parity artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sticky-relay-parity
+          path: Bliss-Work/rust-services/.parity-out/sticky-relay*
+          if-no-files-found: ignore

@@ -1,0 +1,19 @@
+# Allow-list for the sticky-relay image build (context = project root).
+# Takes precedence over the root .dockerignore for this Dockerfile only.
+*
+
+!rust-services
+
+# ...but never: build output, parity output, test data and fixtures, or anything that could
+# carry secrets. (cargo build does not compile tests, so none of it is needed.)
+rust-services/target
+rust-services/.parity-out
+rust-services/.cargo-cache
+**/.parity-out
+**/tests/data
+**/tests/parity
+**/tests/fixtures
+**/*.env
+**/.env*
+**/*.pem
+**/*.key

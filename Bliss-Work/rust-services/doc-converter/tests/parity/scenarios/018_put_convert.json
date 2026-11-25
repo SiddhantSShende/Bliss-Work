@@ -1,0 +1,19 @@
+{
+  "name": "018_put_convert",
+  "description": "PUT is not implemented by the legacy server",
+  "profile": "default",
+  "rules": "../rules/plain.json",
+  "request": {
+    "method": "PUT",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "x"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/sticky-svc
+!services/sticky-svc/migrations
+!services/sticky-svc/migrations/**
+rust-services/target
+**/tests
+**/tests/data
+**/*.env
+**/.env*
+**/*.pem
+**/*.key

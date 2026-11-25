@@ -1,0 +1,19 @@
+# Allow-list for the doc-converter image build (context = project root).
+# Takes precedence over the root .dockerignore for this Dockerfile only.
+*
+
+!rust-services
+!services/doc-converter/profile-template
+
+# ...but never: build output, parity output, generated or captured test data, or
+# anything that could carry secrets.
+rust-services/target
+rust-services/.parity-out
+rust-services/.cargo-cache
+**/fixtures-generated
+**/tests/parity/golden
+**/tests/fixtures
+**/*.env
+**/.env*
+**/*.pem
+**/*.key

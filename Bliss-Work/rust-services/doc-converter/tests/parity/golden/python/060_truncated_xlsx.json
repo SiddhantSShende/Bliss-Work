@@ -1,0 +1,54 @@
+{
+  "scenario": "060_truncated_xlsx",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      },
+      {
+        "name": "content-length",
+        "value": "200"
+      }
+    ],
+    "body": {
+      "len": 200,
+      "sha256": "7da1efb2cf393855c44943f59cc056d5539c3951ad1b8c8c200f7597c5257239",
+      "b64": "UEsDBBQACAgIAIQucV0AAAAAAAAAAAAAAAAaAAAAeGwvX3JlbHMvd29ya2Jvb2sueG1sLnJlbHO9k0FuwjAQRfecwpp94yS0qKrisKmQ2AI9gOVM4ojEtuyhhdvXlKoECUVdRKys+fb8/2TNFMtj37FP9KG1RkCWpMDQKFu1phHwsVs9vcKynBUb7CTFJ0G3LrDYY4IATeTeOA9KYy9DYh2aeFNb30uKpW+4k2ovG+R5mi64H3pAeePJ1pUAv64yYLuTw/9427o="
+    }
+  },
+  "response": {
+    "status": 422,
+    "reason": "Unprocessable Content",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:26 GMT"
+      },
+      {
+        "name": "content-type",
+        "value": "application/json"
+      },
+      {
+        "name": "content-length",
+        "value": "25"
+      },
+      {
+        "name": "x-content-type-options",
+        "value": "nosniff"
+      }
+    ],
+    "body": {
+      "len": 25,
+      "sha256": "86772167ed0a946a0c7fb2b2d75e01b985b583bff39b3e305448229a8ff0412d",
+      "b64": "eyJjb2RlIjogInVuY29udmVydGlibGUifQ=="
+    }
+  }
+}

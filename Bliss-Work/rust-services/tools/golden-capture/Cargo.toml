@@ -1,0 +1,29 @@
+[package]
+name = "golden-capture"
+description = "Capture real behaviour of a running service as golden exchange files, via a raw HTTP/1.1 client that sends exactly what a scenario specifies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "golden_capture"
+path = "src/lib.rs"
+
+[[bin]]
+name = "golden-capture"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = "0.22"
+clap = { workspace = true }
+httparse = "1"
+response-diff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

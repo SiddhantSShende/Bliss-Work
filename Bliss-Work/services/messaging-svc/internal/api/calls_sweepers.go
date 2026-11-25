@@ -107,6 +107,11 @@ func (s *Server) sweepOverdueCalls(ctx context.Context) {
 			"call_id", c.ID, "kind", c.Kind, "ends_at", c.EndsAt)
 	}
 
+	// "10 minutes left". After the overdue sweep so a call that has just ended is
+	// never warned, and before the hostless/abandoned rules, which are about
+	// calls that are already being closed for other reasons.
+	s.warnEndingSoon(ctx)
+
 	hostless, err := s.store.ExpireHostlessCalls(ctx, store.HostGracePeriod, store.OverdueSweepLimit)
 	if err != nil {
 		s.log.Warn("call sweep failed", "rule", "hostless", "err", err)
@@ -222,5 +227,27 @@ func (s *Server) resolveExpiredRing(ctx context.Context, r store.ExpiredRing) {
 			"call_id", r.CallID, "invitee", r.InviteeID)
 	} else {
 		s.log.Info("call ring expired unanswered", "call_id", r.CallID, "invitee", r.InviteeID)
+	}
+}
+
+// warnEndingSoon tells everyone currently in a call that it has ten minutes
+// left. The claim in ClaimEndingSoonCalls makes it once per end time across
+// replicas; an emit that fails is un-claimed so the next tick retries it rather
+// than losing the notice.
+func (s *Server) warnEndingSoon(ctx context.Context) {
+	calls, err := s.store.ClaimEndingSoonCalls(ctx, store.EndingWarnWindow, store.OverdueSweepLimit)
+	if err != nil {
+		s.log.Warn("call sweep failed", "rule", "ending_soon", "err", err)
+		return
+	}
+	for _, c := range calls {
+		if err := s.store.EmitCallLifecycle(ctx, c, store.CallNotice{Type: events.TypeCallEndingSoon}); err != nil {
+			s.log.Warn("call ending notice failed; will retry", "call_id", c.ID, "err", err)
+			if rerr := s.store.ReleaseEndingWarning(ctx, c.ID); rerr != nil {
+				s.log.Warn("call ending notice could not be released", "call_id", c.ID, "err", rerr)
+			}
+			continue
+		}
+		s.log.Info("call ending soon notice sent", "call_id", c.ID, "ends_at", c.EndsAt)
 	}
 }

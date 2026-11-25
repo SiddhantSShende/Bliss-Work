@@ -9,7 +9,7 @@
  */
 import i18n from "../i18n";
 
-export type RangeKey = "7d" | "30d" | "90d" | "custom";
+export type RangeKey = "7d" | "30d" | "90d" | "all" | "custom";
 
 /** The 3 fixed windows every activity view offers, before any `custom` option
  *  a particular screen adds on top. Shared so "Last 30 days" reads the same
@@ -21,6 +21,13 @@ export function activityRanges(): ReadonlyArray<{ key: RangeKey; label: string }
     { key: "30d", label: i18n.t("common:activityRange.last30") },
     { key: "90d", label: i18n.t("common:activityRange.last90") },
   ];
+}
+
+/** The fixed windows plus "All time" — only Workspace Analytics offers it (the
+ *  server derives the start from the workspace's own history, so there is no
+ *  date to hardcode here). The other activity views keep `activityRanges()`. */
+export function activityRangesWithAllTime(): ReadonlyArray<{ key: RangeKey; label: string }> {
+  return [...activityRanges(), { key: "all", label: i18n.t("common:activityRange.all") }];
 }
 
 /** `YYYY-MM-DD` in the LOCAL timezone (not toISOString, which is UTC and would
@@ -94,6 +101,9 @@ export function computeRange(
       to: custom?.to || localDay(today),
     };
   }
+  // "all": the server owns the start (earliest task); `from` is a placeholder
+  // callers must not send — only `to` (the viewer's today) is meaningful.
+  if (range === "all") return { from: "", to: localDay(today) };
   const days = range === "7d" ? 6 : range === "30d" ? 29 : 89;
   return { from: localDay(subtractDays(today, days)), to: localDay(today) };
 }

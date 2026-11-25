@@ -1,0 +1,10 @@
+{
+  "name": "017_head_healthz",
+  "description": "HEAD is not implemented by the legacy server",
+  "profile": "default",
+  "rules": "../rules/plain.json",
+  "request": {
+    "method": "HEAD",
+    "target": "/healthz"
+  }
+}

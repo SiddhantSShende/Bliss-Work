@@ -1,0 +1,9 @@
+{
+  "name": "030_cl_missing",
+  "description": "No Content-Length -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "raw_head": "POST /convert?kind=docx HTTP/1.1\r\nHost: converter\r\n\r\n"
+  }
+}

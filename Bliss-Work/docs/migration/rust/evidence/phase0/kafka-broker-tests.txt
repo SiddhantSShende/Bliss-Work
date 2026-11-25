@@ -1,0 +1,12 @@
+# crates/bliss-kafka/tests/run-broker-tests.sh  (2026-11-18T06:13Z; real Kafka 3.9.0 KRaft, PLAINTEXT + SASL_PLAINTEXT)
+== broker ready: topic bk-test (6 partitions), SASL users alice (PLAIN), bob (SCRAM-256), carol (SCRAM-512)
+test a_wrong_password_is_rejected_and_nothing_is_written ... ok
+test an_unknown_topic_is_an_error ... ok
+test an_unreachable_broker_fails_promptly_and_construction_never_connects ... ok
+test empty_batch_is_a_no_op_and_never_connects ... ok
+test plaintext_client_against_the_sasl_listener_is_refused ... ok
+test plaintext_publish_lands_on_the_kafka_go_partition_in_order ... ok
+test sasl_plain_publishes ... ok
+test sasl_scram_sha_256_publishes ... ok
+test sasl_scram_sha_512_publishes ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 48.72s

@@ -299,6 +299,7 @@
       "m30": "30 Min.",
       "h1": "1 Std.",
       "h2": "2 Std.",
+      "h3": "3 Std.",
       "noEnd": "Kein Ende"
     },
     "cancel": "Abbrechen",
@@ -419,5 +420,12 @@
     "namesAnd": "{{list}} und {{last}}",
     "namesAndOthers_one": "{{list}} und {{count}} weitere Person",
     "namesAndOthers_other": "{{list}} und {{count}} weitere Personen"
+  },
+  "limits": {
+    "free": "Dein aktueller Tarif unterstützt Meetings bis zu {{max}} Minuten.",
+    "paid": "Meetings können bis zu {{max}} Minuten lang geplant werden."
+  },
+  "endingSoon": {
+    "message": "Dein Meeting endet in 10 Minuten."
   }
 }

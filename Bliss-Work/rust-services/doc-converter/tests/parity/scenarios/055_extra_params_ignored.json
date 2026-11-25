@@ -1,0 +1,19 @@
+{
+  "name": "055_extra_params_ignored",
+  "description": "Unrelated parameters are ignored",
+  "profile": "default",
+  "rules": "../rules/sheets.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?a=1&kind=xlsx&b=2",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.xlsx"
+    }
+  }
+}

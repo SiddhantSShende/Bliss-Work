@@ -1,0 +1,7 @@
+# Pinned toolchain. The same version is baked into docker/toolchain.Dockerfile
+# (CI and local builds both run inside that image), so a bump is a deliberate,
+# reviewed change to BOTH files.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

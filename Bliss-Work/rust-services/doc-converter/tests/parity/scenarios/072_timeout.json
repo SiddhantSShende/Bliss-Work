@@ -1,0 +1,19 @@
+{
+  "name": "072_timeout",
+  "description": "CONVERT_TIMEOUT_SECONDS=1: slow job is killed -> 422 timeout",
+  "profile": "short-timeout",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  }
+}

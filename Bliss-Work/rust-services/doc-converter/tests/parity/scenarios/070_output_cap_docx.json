@@ -1,0 +1,19 @@
+{
+  "name": "070_output_cap_docx",
+  "description": "CONVERT_MAX_OUTPUT_BYTES=200: oversized PDF -> 422 limit, nothing partial",
+  "profile": "tiny-output",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "scenario": "018_put_convert",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "PUT",
+    "target": "/convert?kind=docx",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      },
+      {
+        "name": "content-length",
+        "value": "1"
+      }
+    ],
+    "body": {
+      "len": 1,
+      "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+      "b64": "eA=="
+    }
+  },
+  "response": {
+    "status": 501,
+    "reason": "Unsupported method ('PUT')",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:03 GMT"
+      },
+      {
+        "name": "connection",
+        "value": "close"
+      },
+      {
+        "name": "content-type",
+        "value": "text/html;charset=utf-8"
+      },
+      {
+        "name": "content-length",
+        "value": "356"
+      }
+    ],
+    "body": {
+      "len": 356,
+      "sha256": "cc3a398cfc3cbe43b7bf575476f02e954c63a810505b72f9b1181d681e6bdfe6",
+      "b64": "PCFET0NUWVBFIEhUTUw+CjxodG1sIGxhbmc9ImVuIj4KICAgIDxoZWFkPgogICAgICAgIDxtZXRhIGNoYXJzZXQ9InV0Zi04Ij4KICAgICAgICA8dGl0bGU+RXJyb3IgcmVzcG9uc2U8L3RpdGxlPgogICAgPC9oZWFkPgogICAgPGJvZHk+CiAgICAgICAgPGgxPkVycm9yIHJlc3BvbnNlPC9oMT4KICAgICAgICA8cD5FcnJvciBjb2RlOiA1MDE8L3A+CiAgICAgICAgPHA+TWVzc2FnZTogVW5zdXBwb3J0ZWQgbWV0aG9kICgnUFVUJykuPC9wPgogICAgICAgIDxwPkVycm9yIGNvZGUgZXhwbGFuYXRpb246IDUwMSAtIFNlcnZlciBkb2VzIG5vdCBzdXBwb3J0IHRoaXMgb3BlcmF0aW9uLjwvcD4KICAgIDwvYm9keT4KPC9odG1sPgo="
+    }
+  }
+}

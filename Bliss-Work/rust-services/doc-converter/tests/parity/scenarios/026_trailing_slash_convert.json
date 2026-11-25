@@ -1,0 +1,19 @@
+{
+  "name": "026_trailing_slash_convert",
+  "description": "POST /convert/ is not /convert",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert/?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "PK\u0003\u0004abcd"
+    }
+  }
+}

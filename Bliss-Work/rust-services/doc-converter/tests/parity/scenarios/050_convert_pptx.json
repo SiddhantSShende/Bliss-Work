@@ -1,0 +1,19 @@
+{
+  "name": "050_convert_pptx",
+  "description": "pptx -> PDF",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=pptx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.pptx"
+    }
+  }
+}

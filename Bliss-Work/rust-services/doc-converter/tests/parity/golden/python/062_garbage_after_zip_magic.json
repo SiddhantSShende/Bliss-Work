@@ -1,0 +1,54 @@
+{
+  "scenario": "062_garbage_after_zip_magic",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      },
+      {
+        "name": "content-length",
+        "value": "4100"
+      }
+    ],
+    "body": {
+      "len": 4100,
+      "sha256": "e55c636604c484fd13f3e15e45a9b2f43715243c5ae39fcea562801a6e22b494",
+      "b64": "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"
+    }
+  },
+  "response": {
+    "status": 422,
+    "reason": "Unprocessable Content",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:28 GMT"
+      },
+      {
+        "name": "content-type",
+        "value": "application/json"
+      },
+      {
+        "name": "content-length",
+        "value": "25"
+      },
+      {
+        "name": "x-content-type-options",
+        "value": "nosniff"
+      }
+    ],
+    "body": {
+      "len": 25,
+      "sha256": "86772167ed0a946a0c7fb2b2d75e01b985b583bff39b3e305448229a8ff0412d",
+      "b64": "eyJjb2RlIjogInVuY29udmVydGlibGUifQ=="
+    }
+  }
+}

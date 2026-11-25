@@ -88,7 +88,8 @@
   "activityRange": {
     "last7": "최근 7일",
     "last30": "최근 30일",
-    "last90": "최근 90일"
+    "last90": "최근 90일",
+    "all": "전체 기간"
   },
   "connection": {
     "unreachable": "서버에 연결할 수 없습니다. 다시 시도하는 중…",

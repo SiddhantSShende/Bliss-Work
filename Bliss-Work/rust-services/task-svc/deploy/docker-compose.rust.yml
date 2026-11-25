@@ -1,0 +1,7 @@
+# Non-production overlay for an isolated task-svc Rust candidate.
+services:
+  task-svc:
+    build:
+      context: .
+      dockerfile: rust-services/task-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/task-svc-rust:${IMAGE_TAG:-dev}

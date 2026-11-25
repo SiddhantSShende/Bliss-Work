@@ -1,0 +1,19 @@
+{
+  "name": "066_macro_odt_as_docx",
+  "description": "An ODT carrying a document-open macro, sent as docx: the pinned MS Word filter must not open it (fails closed)",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/macro_odt.bin"
+    }
+  }
+}

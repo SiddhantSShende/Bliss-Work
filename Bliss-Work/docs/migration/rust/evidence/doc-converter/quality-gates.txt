@@ -1,0 +1,31 @@
+## cargo fmt / clippy / test / deny / audit  (final tree, 2026-11-17T07:11:21Z)
+$ cargo fmt --all --check
+(clean)
+
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.97s
+
+$ cargo test --workspace --locked
+     Running unittests src/lib.rs (target/debug/build/doc-converter/65c8fa06e3f8055f/out/doc_converter-65c8fa06e3f8055f)
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+     Running unittests src/main.rs (target/debug/build/doc-converter/7fcd3cde39cdbb67/out/doc_converter-7fcd3cde39cdbb67)
+     Running tests/http_integration.rs (target/debug/build/doc-converter/90fb90726f6a9016/out/http_integration-90fb90726f6a9016)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+     Running unittests src/lib.rs (target/debug/build/golden-capture/f10b53992cbb0320/out/golden_capture-f10b53992cbb0320)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/golden-capture/0c01e7674c565068/out/golden_capture-0c01e7674c565068)
+     Running unittests src/main.rs (target/debug/build/loadgen/290436baa623d8d3/out/loadgen-290436baa623d8d3)
+     Running unittests src/lib.rs (target/debug/build/parity-runner/a12609a57a7e9461/out/parity_runner-a12609a57a7e9461)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/main.rs (target/debug/build/parity-runner/0c810b78e2b934b4/out/parity_runner-0c810b78e2b934b4)
+     Running unittests src/lib.rs (target/debug/build/response-diff/dd9cc48b2ea24cdf/out/response_diff-dd9cc48b2ea24cdf)
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/response-diff/ebab02ced5964675/out/response_diff-ebab02ced5964675)
+
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+
+$ cargo audit
+    Updating crates.io index
+    Scanning Cargo.lock for vulnerabilities (107 crate dependencies)
+audit exit=0

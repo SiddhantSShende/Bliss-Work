@@ -299,6 +299,7 @@
       "m30": "30m",
       "h1": "1h",
       "h2": "2h",
+      "h3": "3h",
       "noEnd": "No end time"
     },
     "cancel": "Cancel",
@@ -419,5 +420,12 @@
     "namesAnd": "{{list}} & {{last}}",
     "namesAndOthers_one": "{{list}} & {{count}} other",
     "namesAndOthers_other": "{{list}} & {{count}} others"
+  },
+  "limits": {
+    "free": "Your current plan supports meetings up to {{max}} minutes.",
+    "paid": "Meetings can be scheduled for up to {{max}} minutes."
+  },
+  "endingSoon": {
+    "message": "Your meeting is about to end in 10 minutes."
   }
 }

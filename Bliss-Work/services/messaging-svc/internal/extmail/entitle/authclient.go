@@ -30,6 +30,11 @@ func (c *AuthClient) Configured() bool { return c != nil && c.BaseURL != "" && c
 type OrgEntitlement struct {
 	Plan      string `json:"plan"`
 	Suspended bool   `json:"suspended"`
+	// SubscriptionType is auth-svc's billing entitlement (TRIAL | PAID |
+	// COMPLIMENTARY) and Access whether the org may use the product right now.
+	// Empty/false from an auth-svc that predates these fields.
+	SubscriptionType string `json:"subscriptionType"`
+	Access           bool   `json:"access"`
 }
 
 // Get fetches the entitlement of one org.

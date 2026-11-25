@@ -231,6 +231,9 @@ func (s *Server) scheduleChannelCall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, badScheduleMsg)
 		return
 	}
+	if sc, ok = s.applyMeetingLimit(w, r, req, sc); !ok {
+		return
+	}
 	c, err := s.store.ScheduleChannelCall(r.Context(), claims.OrgID, claims.UserID,
 		channelID, sc.Title, sc.Media, sc.At, sc.EndsAt)
 	if err != nil {
@@ -291,6 +294,9 @@ func (s *Server) scheduleMeeting(w http.ResponseWriter, r *http.Request) {
 	sc, ok := parseSchedule(req.scheduleCallReq)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, badScheduleMsg)
+		return
+	}
+	if sc, ok = s.applyMeetingLimit(w, r, req.scheduleCallReq, sc); !ok {
 		return
 	}
 	invitees, msg := parseIDList(req.InviteeIDs, maxMeetingInvitees, "invitee")
@@ -360,15 +366,23 @@ func (s *Server) startDirectCall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid peerId")
 		return
 	}
-	sc, ok := parseSchedule(scheduleCallReq{
+	direct := scheduleCallReq{
 		Title:           req.Title,
 		Media:           req.Media,
 		ScheduledAt:     req.ScheduledAt,
 		DurationMinutes: req.DurationMinutes,
-	})
+	}
+	sc, ok := parseSchedule(direct)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, badScheduleMsg)
 		return
+	}
+	// A plain ring (no schedule, no duration) is a one-to-one chat call, not a
+	// meeting, and is left uncapped; a scheduled or explicitly timed one is.
+	if sc.At != nil || req.DurationMinutes != nil {
+		if sc, ok = s.applyMeetingLimit(w, r, direct, sc); !ok {
+			return
+		}
 	}
 	c, err := s.store.CreateDirectCall(r.Context(), claims.OrgID, claims.UserID,
 		req.PeerID, sc.Title, sc.Media, sc.At, sc.EndsAt)

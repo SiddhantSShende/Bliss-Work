@@ -1,0 +1,19 @@
+{
+  "name": "020_kind_missing",
+  "description": "No kind parameter -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "PK\u0003\u0004abcd"
+    }
+  }
+}

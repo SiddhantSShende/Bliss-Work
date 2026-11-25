@@ -37,7 +37,7 @@ export const qk = {
   /** Workspace-wide overview dashboard. `projectId` defaults to "all" so the
    *  unfiltered view has a stable, cacheable key of its own. */
   workspaceAnalyticsOverview: (from: string, to: string, projectId?: string) =>
-    ["tasks", "workspaceOverview", from, to, projectId ?? "all"] as const,
+    ["tasks", "workspaceOverview", from || "allTime", to, projectId ?? "all"] as const,
   /** Paginated (see useInfiniteQuery in ProjectAnalyticsPanel) — one key per
    *  project, not per page; TanStack keeps every fetched page under it. */
   projectAnalytics: (projectId: string) => ["tasks", "projectAnalytics", projectId] as const,

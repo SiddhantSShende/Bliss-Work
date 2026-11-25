@@ -494,6 +494,9 @@ func main() {
 		log.Info("external mail enabled", "workers", cfg.ExtMail.Workers)
 	}
 
+	// Caps meeting length by the org's subscription (auth-svc is the source of truth).
+	apiSrv.WithMeetingLimits(cfg.MeetingLimits)
+
 	// Ends calls that have run past the time they were scheduled to finish.
 	// Runs in EVERY replica on purpose — the sweep claims rows with FOR UPDATE
 	// SKIP LOCKED, so duplicating the timer buys availability without

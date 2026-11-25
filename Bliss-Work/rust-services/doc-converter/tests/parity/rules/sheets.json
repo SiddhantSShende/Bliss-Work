@@ -1,0 +1,25 @@
+{
+  "headers": {
+    "ignore": [
+      {
+        "name": "server",
+        "reason": "Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract."
+      },
+      {
+        "name": "date",
+        "reason": "Wall-clock time of the response."
+      },
+      {
+        "name": "connection",
+        "reason": "Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly."
+      }
+    ],
+    "dynamic": [
+      {
+        "name": "x-preview-duration-ms",
+        "pattern": "^[0-9]+$",
+        "reason": "Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run."
+      }
+    ]
+  }
+}

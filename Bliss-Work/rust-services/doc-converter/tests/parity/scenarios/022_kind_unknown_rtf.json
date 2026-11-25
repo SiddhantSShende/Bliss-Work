@@ -1,0 +1,19 @@
+{
+  "name": "022_kind_unknown_rtf",
+  "description": "Unknown kind -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=rtf",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "PK\u0003\u0004abcd"
+    }
+  }
+}

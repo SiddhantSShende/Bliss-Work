@@ -1,7 +1,7 @@
 import type { ProjectPerformanceDTO } from "@taskboard/shared";
 import { TrendDelta } from "./WorkspaceOverviewShared";
 
-/** Ranked list of projects by task volume — name, completed/total, completion
+/** Ranked list of EVERY qualifying project (the server no longer caps it) by task volume — name, completed/total, completion
  *  rate (progress bar) and a trend indicator (this project's completion rate
  *  vs the preceding period). Replaces the retired channel-wise ranking: the
  *  server now ranks real projects (tasks.projectId), never channels. */
@@ -14,7 +14,10 @@ export function ProjectPerformanceList({
 }) {
   if (projects.length === 0) return <p className="py-3 text-sm text-muted">{emptyHint}</p>;
   return (
-    <ul className="m-0 list-none space-y-3 p-0">
+    // Every qualifying project is listed; a long list scrolls inside the card
+    // (overscroll-contain keeps the wheel from chaining into the page once the
+    // list hits its end) instead of stretching the dashboard.
+    <ul className="m-0 max-h-80 list-none space-y-3 overflow-y-auto overscroll-contain p-0 pr-1">
       {projects.map((p, i) => (
         <li key={p.projectId} className="flex items-center gap-3">
           <span className="w-4 shrink-0 text-xs tabular-nums text-muted">{i + 1}</span>

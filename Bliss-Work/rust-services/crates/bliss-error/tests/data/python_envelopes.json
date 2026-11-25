@@ -1,0 +1,603 @@
+{
+ "cases": [
+  {
+   "name": "http_400_str",
+   "request_id_header": null,
+   "status": 400,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_401_str",
+   "request_id_header": null,
+   "status": 401,
+   "body": {
+    "error": {
+     "code": "unauthorized",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"unauthorized\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_403_str",
+   "request_id_header": null,
+   "status": 403,
+   "body": {
+    "error": {
+     "code": "forbidden",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_404_str",
+   "request_id_header": null,
+   "status": 404,
+   "body": {
+    "error": {
+     "code": "not_found",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"not_found\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_405_str",
+   "request_id_header": null,
+   "status": 405,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_409_str",
+   "request_id_header": null,
+   "status": 409,
+   "body": {
+    "error": {
+     "code": "conflict",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"conflict\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_410_str",
+   "request_id_header": null,
+   "status": 410,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_413_str",
+   "request_id_header": null,
+   "status": 413,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_415_str",
+   "request_id_header": null,
+   "status": 415,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_418_str",
+   "request_id_header": null,
+   "status": 418,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_422_str",
+   "request_id_header": null,
+   "status": 422,
+   "body": {
+    "error": {
+     "code": "validation_error",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"validation_error\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_429_str",
+   "request_id_header": null,
+   "status": 429,
+   "body": {
+    "error": {
+     "code": "rate_limited",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"rate_limited\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_500_str",
+   "request_id_header": null,
+   "status": 500,
+   "body": {
+    "error": {
+     "code": "internal_error",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"internal_error\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_501_str",
+   "request_id_header": null,
+   "status": 501,
+   "body": {
+    "error": {
+     "code": "internal_error",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"internal_error\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_502_str",
+   "request_id_header": null,
+   "status": 502,
+   "body": {
+    "error": {
+     "code": "service_unavailable",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"service_unavailable\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_503_str",
+   "request_id_header": null,
+   "status": 503,
+   "body": {
+    "error": {
+     "code": "service_unavailable",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"service_unavailable\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_504_str",
+   "request_id_header": null,
+   "status": 504,
+   "body": {
+    "error": {
+     "code": "gateway_timeout",
+     "message": "something specific",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"gateway_timeout\",\"message\":\"something specific\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_404_dict",
+   "request_id_header": null,
+   "status": 404,
+   "body": {
+    "error": {
+     "code": "not_found",
+     "message": "request failed",
+     "requestId": "",
+     "details": {
+      "detail": {
+       "reason": "locked",
+       "retryAfter": 30
+      }
+     }
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"not_found\",\"message\":\"request failed\",\"requestId\":\"\",\"details\":{\"detail\":{\"reason\":\"locked\",\"retryAfter\":30}}}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_403_list",
+   "request_id_header": null,
+   "status": 403,
+   "body": {
+    "error": {
+     "code": "forbidden",
+     "message": "request failed",
+     "requestId": "",
+     "details": {
+      "detail": [
+       "a",
+       "b"
+      ]
+     }
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"request failed\",\"requestId\":\"\",\"details\":{\"detail\":[\"a\",\"b\"]}}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_429_headers",
+   "request_id_header": null,
+   "status": 429,
+   "body": {
+    "error": {
+     "code": "rate_limited",
+     "message": "slow down",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"rate_limited\",\"message\":\"slow down\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": "7",
+   "x_extra": "1"
+  },
+  {
+   "name": "http_400_none_detail",
+   "request_id_header": null,
+   "status": 400,
+   "body": {
+    "error": {
+     "code": "bad_request",
+     "message": "Bad Request",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"bad_request\",\"message\":\"Bad Request\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "http_401_with_request_id",
+   "request_id_header": "req-abc-123",
+   "status": 401,
+   "body": {
+    "error": {
+     "code": "unauthorized",
+     "message": "something specific",
+     "requestId": "req-abc-123"
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"unauthorized\",\"message\":\"something specific\",\"requestId\":\"req-abc-123\"}}",
+   "content_type": "application/json",
+   "x_request_id": "req-abc-123",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "validation_missing_and_wrong_type",
+   "request_id_header": null,
+   "status": 422,
+   "body": {
+    "error": {
+     "code": "validation_error",
+     "message": "request validation failed",
+     "requestId": "",
+     "details": {
+      "fields": [
+       {
+        "type": "string_too_short",
+        "loc": [
+         "body",
+         "title"
+        ],
+        "msg": "String should have at least 1 character",
+        "input": "",
+        "ctx": {
+         "min_length": 1
+        }
+       },
+       {
+        "type": "int_parsing",
+        "loc": [
+         "body",
+         "count"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "x"
+       }
+      ]
+     }
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"validation_error\",\"message\":\"request validation failed\",\"requestId\":\"\",\"details\":{\"fields\":[{\"type\":\"string_too_short\",\"loc\":[\"body\",\"title\"],\"msg\":\"String should have at least 1 character\",\"input\":\"\",\"ctx\":{\"min_length\":1}},{\"type\":\"int_parsing\",\"loc\":[\"body\",\"count\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"x\"}]}}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "validation_query_range",
+   "request_id_header": null,
+   "status": 422,
+   "body": {
+    "error": {
+     "code": "validation_error",
+     "message": "request validation failed",
+     "requestId": "",
+     "details": {
+      "fields": [
+       {
+        "type": "less_than_equal",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be less than or equal to 500",
+        "input": "9999",
+        "ctx": {
+         "le": 500
+        }
+       }
+      ]
+     }
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"validation_error\",\"message\":\"request validation failed\",\"requestId\":\"\",\"details\":{\"fields\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be less than or equal to 500\",\"input\":\"9999\",\"ctx\":{\"le\":500}}]}}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "validation_bad_json",
+   "request_id_header": null,
+   "status": 422,
+   "body": {
+    "error": {
+     "code": "validation_error",
+     "message": "request validation failed",
+     "requestId": "",
+     "details": {
+      "fields": [
+       {
+        "type": "json_invalid",
+        "loc": [
+         "body",
+         1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+         "error": "Expecting property name enclosed in double quotes"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"validation_error\",\"message\":\"request validation failed\",\"requestId\":\"\",\"details\":{\"fields\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "validation_empty_body",
+   "request_id_header": null,
+   "status": 422,
+   "body": {
+    "error": {
+     "code": "validation_error",
+     "message": "request validation failed",
+     "requestId": "",
+     "details": {
+      "fields": [
+       {
+        "type": "missing",
+        "loc": [
+         "body"
+        ],
+        "msg": "Field required",
+        "input": null
+       }
+      ]
+     }
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"validation_error\",\"message\":\"request validation failed\",\"requestId\":\"\",\"details\":{\"fields\":[{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}]}}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "unhandled_500",
+   "request_id_header": null,
+   "status": 500,
+   "body": {
+    "error": {
+     "code": "internal_error",
+     "message": "internal server error",
+     "requestId": ""
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"internal_error\",\"message\":\"internal server error\",\"requestId\":\"\"}}",
+   "content_type": "application/json",
+   "x_request_id": "",
+   "retry_after": null,
+   "x_extra": null
+  },
+  {
+   "name": "unhandled_500_with_request_id",
+   "request_id_header": "rid-9",
+   "status": 500,
+   "body": {
+    "error": {
+     "code": "internal_error",
+     "message": "internal server error",
+     "requestId": "rid-9"
+    }
+   },
+   "raw_body": "{\"error\":{\"code\":\"internal_error\",\"message\":\"internal server error\",\"requestId\":\"rid-9\"}}",
+   "content_type": "application/json",
+   "x_request_id": "rid-9",
+   "retry_after": null,
+   "x_extra": null
+  }
+ ],
+ "phrases": {
+  "400": "Bad Request",
+  "401": "Unauthorized",
+  "402": "Payment Required",
+  "403": "Forbidden",
+  "404": "Not Found",
+  "405": "Method Not Allowed",
+  "406": "Not Acceptable",
+  "407": "Proxy Authentication Required",
+  "408": "Request Timeout",
+  "409": "Conflict",
+  "410": "Gone",
+  "411": "Length Required",
+  "412": "Precondition Failed",
+  "413": "Content Too Large",
+  "414": "URI Too Long",
+  "415": "Unsupported Media Type",
+  "416": "Range Not Satisfiable",
+  "417": "Expectation Failed",
+  "418": "I'm a Teapot",
+  "421": "Misdirected Request",
+  "422": "Unprocessable Content",
+  "423": "Locked",
+  "424": "Failed Dependency",
+  "425": "Too Early",
+  "426": "Upgrade Required",
+  "428": "Precondition Required",
+  "429": "Too Many Requests",
+  "431": "Request Header Fields Too Large",
+  "451": "Unavailable For Legal Reasons",
+  "500": "Internal Server Error",
+  "501": "Not Implemented",
+  "502": "Bad Gateway",
+  "503": "Service Unavailable",
+  "504": "Gateway Timeout",
+  "505": "HTTP Version Not Supported",
+  "506": "Variant Also Negotiates",
+  "507": "Insufficient Storage",
+  "508": "Loop Detected",
+  "510": "Not Extended",
+  "511": "Network Authentication Required"
+ }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "071_output_cap_xlsx",
+  "description": "CONVERT_MAX_OUTPUT_BYTES=200: oversized sheets artifact -> 422 limit",
+  "profile": "tiny-output",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.xlsx"
+    }
+  }
+}

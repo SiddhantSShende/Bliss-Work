@@ -1,0 +1,7 @@
+# Non-production overlay for an isolated telemetry-svc Rust candidate.
+services:
+  telemetry-svc:
+    build:
+      context: .
+      dockerfile: rust-services/telemetry-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/telemetry-svc-rust:${IMAGE_TAG:-dev}

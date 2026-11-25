@@ -1,0 +1,8 @@
+# crates/bliss-redis/tests/run-redis-tests.sh  (2026-11-18T06:13Z; real Redis 7 + a docker-pause'd twin)
+test a_frozen_server_is_cut_off_at_the_response_limit ... ok
+test a_malformed_url_is_rejected_at_open_without_echoing_it ... ok
+test mget_returns_values_in_key_order_with_none_for_missing ... ok
+test opening_never_connects_and_a_refused_connection_fails_fast ... ok
+test scan_match_finds_exactly_the_matching_keys_across_many_cursor_pages ... ok
+test the_connection_is_re_established_after_the_server_drops_it ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s

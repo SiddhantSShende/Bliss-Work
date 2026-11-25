@@ -1,0 +1,218 @@
+{
+ "totals": {
+  "scenarios": 16,
+  "steps": 215,
+  "identical_steps": 210,
+  "accepted": 26,
+  "unexpected": 0,
+  "db_sections_compared": 28
+ },
+ "differences": [
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".body.error.code",
+   "legacy": "internal_error",
+   "rust": "not_found",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".body.error.message",
+   "legacy": "internal server error",
+   "rust": "connection not found",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.content-security-policy",
+   "legacy": "<absent>",
+   "rust": "default-src 'none'; frame-ancestors 'none'",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.permissions-policy",
+   "legacy": "<absent>",
+   "rust": "camera=(), microphone=(), geolocation=()",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.referrer-policy",
+   "legacy": "<absent>",
+   "rust": "strict-origin-when-cross-origin",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.strict-transport-security",
+   "legacy": "<absent>",
+   "rust": "max-age=31536000; includeSubDomains",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.vary",
+   "legacy": "<absent>",
+   "rust": "Origin",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.x-content-type-options",
+   "legacy": "<absent>",
+   "rust": "nosniff",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".headers.x-frame-options",
+   "legacy": "<absent>",
+   "rust": "DENY",
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "disconnect",
+   "step": "garbage_id",
+   "path": ".status",
+   "legacy": 500,
+   "rust": 404,
+   "accepted": "D-I1: a non-UUID connection id reaches Postgres as a bad bind parameter in the legacy and surfaces as an unhandled 500 (which also bypasses the security-header middleware). Rust answers the intended 404 'connection not found'. A 500 for garbage input is a legacy defect; no caller depends on it."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "healthz",
+   "path": ".headers.retry-after",
+   "legacy": "60",
+   "rust": "<absent>",
+   "accepted": "D-I2: slowapi (headers_enabled) stamps Retry-After on SUCCESS responses; no client reads it on 2xx. Rust emits X-RateLimit-* and sends Retry-After only on 429 (bucket compatibility is D-06)."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "readyz",
+   "path": ".headers.retry-after",
+   "legacy": "9",
+   "rust": "<absent>",
+   "accepted": "D-I2: slowapi (headers_enabled) stamps Retry-After on SUCCESS responses; no client reads it on 2xx. Rust emits X-RateLimit-* and sends Retry-After only on 429 (bucket compatibility is D-06)."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".body.error.code",
+   "legacy": "internal_error",
+   "rust": "not_found",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".body.error.message",
+   "legacy": "internal server error",
+   "rust": "connection not found",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.content-security-policy",
+   "legacy": "<absent>",
+   "rust": "default-src 'none'; frame-ancestors 'none'",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.permissions-policy",
+   "legacy": "<absent>",
+   "rust": "camera=(), microphone=(), geolocation=()",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.referrer-policy",
+   "legacy": "<absent>",
+   "rust": "strict-origin-when-cross-origin",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.strict-transport-security",
+   "legacy": "<absent>",
+   "rust": "max-age=31536000; includeSubDomains",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.vary",
+   "legacy": "<absent>",
+   "rust": "Origin",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.x-content-type-options",
+   "legacy": "<absent>",
+   "rust": "nosniff",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".headers.x-frame-options",
+   "legacy": "<absent>",
+   "rust": "DENY",
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "delete_app_credentials_collection",
+   "path": ".status",
+   "legacy": 500,
+   "rust": 404,
+   "accepted": "D-I1: DELETE on the bare app-credentials path is a disconnect with id 'app-credentials' in the legacy (unhandled 500). Rust gives the same route semantics with the 404 of D-I1."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "bad_content_length",
+   "path": ".body",
+   "legacy": "Invalid HTTP request received.",
+   "rust": "",
+   "accepted": "D-I5: a syntactically invalid Content-Length is rejected by the HTTP server layer (uvicorn answers a text/plain 'Invalid HTTP request received.' body, hyper an empty body); both answer 400. No application contract."
+  },
+  {
+   "scenario": "http_edges",
+   "step": "bad_content_length",
+   "path": ".headers.content-type",
+   "legacy": "text/plain; charset=utf-8",
+   "rust": "<absent>",
+   "accepted": "D-I5: a syntactically invalid Content-Length is rejected by the HTTP server layer (uvicorn answers a text/plain 'Invalid HTTP request received.' body, hyper an empty body); both answer 400. No application contract."
+  },
+  {
+   "scenario": "infra_failures",
+   "path": "infra.redis_outage.healthz",
+   "legacy": 500,
+   "rust": 200,
+   "accepted": "D-I4: with Redis down the legacy's slowapi storage error is not swallowed for undecorated routes, so /healthz and /readyz answer 500 (liveness/readiness probes fail for a dependency the service does not need to serve). Rust fails open like its peers and keeps answering 200. Improvement, intentional."
+  },
+  {
+   "scenario": "infra_failures",
+   "path": "infra.redis_outage.readyz",
+   "legacy": 500,
+   "rust": 200,
+   "accepted": "D-I4: with Redis down the legacy's slowapi storage error is not swallowed for undecorated routes, so /healthz and /readyz answer 500 (liveness/readiness probes fail for a dependency the service does not need to serve). Rust fails open like its peers and keeps answering 200. Improvement, intentional."
+  }
+ ]
+}

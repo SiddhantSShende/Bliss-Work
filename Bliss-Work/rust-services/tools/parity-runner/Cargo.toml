@@ -1,0 +1,31 @@
+[package]
+name = "parity-runner"
+description = "Run the same controlled scenarios against the legacy (Go/Python) service and its Rust replacement and diff the results."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "parity_runner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "parity-runner"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+golden-capture = { path = "../golden-capture" }
+response-diff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

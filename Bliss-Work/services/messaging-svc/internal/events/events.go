@@ -59,6 +59,10 @@ const (
 	// roster read would otherwise miss the one recipient this event exists
 	// for: the leaver's OTHER open sessions/devices.
 	TypeCallParticipantLeft = "call.participant_left"
+	// TypeCallEndingSoon is the "10 minutes left" notice: sent once per end time to
+	// everyone currently in a LIVE call that has a scheduled end, by the call
+	// sweeper. Transient (a toast), never persisted as a bell notification.
+	TypeCallEndingSoon = "call.ending_soon"
 	// TypeCallStarted is the end of the waiting room. Addressed to the whole
 	// roster, because it means two different things at once depending on where
 	// the recipient is: everyone parked in the lobby is now admitted and should
@@ -564,6 +568,11 @@ type CallLifecycle struct {
 	Status     string `json:"status,omitempty"`
 	// ScheduledAt is absent for "meet now".
 	ScheduledAt string `json:"scheduledAt,omitempty"`
+	// EndsAt is when the call is scheduled to be over (RFC3339), absent when it
+	// has no scheduled end. The source of truth the call.ending_soon countdown is
+	// measured against on the client; sent on every call event so a client can
+	// also reconcile its own view of a call whose end time moved.
+	EndsAt string `json:"endsAt,omitempty"`
 	// Change is "updated" on a call.scheduled that re-announces a meeting whose
 	// title or schedule was edited, to everyone on it. Absent on the first
 	// announcement of a meeting, and on the one that tells newly added people

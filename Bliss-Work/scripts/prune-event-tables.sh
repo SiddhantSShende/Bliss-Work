@@ -66,7 +66,7 @@ declare -a JOBS=(
   "task-svc:python -m app.jobs.prune_event_tables"
   "auth-svc:python -m app.jobs.prune_event_tables"
   "integrations-svc:python -m app.jobs.prune_event_tables"
-  "sticky-svc:python -m app.jobs.prune_event_tables"
+  "sticky-svc:${PRUNE_STICKY_SVC_COMMAND:-python -m app.jobs.prune_event_tables}"
 )
 
 failures=0

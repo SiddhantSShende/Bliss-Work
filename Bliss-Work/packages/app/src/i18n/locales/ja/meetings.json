@@ -288,6 +288,7 @@
       "m30": "30分",
       "h1": "1時間",
       "h2": "2時間",
+      "h3": "3時間",
       "noEnd": "終了時刻なし"
     },
     "cancel": "キャンセル",
@@ -403,5 +404,12 @@
     "listSeparator": "、",
     "namesAnd": "{{list}}、{{last}}",
     "namesAndOthers_other": "{{list}}ほか{{count}}人"
+  },
+  "limits": {
+    "free": "現在のプランでは最大{{max}}分までのミーティングが可能です。",
+    "paid": "ミーティングは最大{{max}}分まで設定できます。"
+  },
+  "endingSoon": {
+    "message": "ミーティングはあと10分で終了します。"
   }
 }

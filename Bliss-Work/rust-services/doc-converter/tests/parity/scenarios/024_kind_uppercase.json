@@ -1,0 +1,19 @@
+{
+  "name": "024_kind_uppercase",
+  "description": "Kinds are case-sensitive -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=DOCX",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "PK\u0003\u0004abcd"
+    }
+  }
+}

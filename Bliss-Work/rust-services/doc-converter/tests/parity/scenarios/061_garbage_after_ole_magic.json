@@ -1,0 +1,19 @@
+{
+  "name": "061_garbage_after_ole_magic",
+  "description": "OLE magic then random bytes -> 422",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=doc",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/garbage_ole.bin"
+    }
+  }
+}

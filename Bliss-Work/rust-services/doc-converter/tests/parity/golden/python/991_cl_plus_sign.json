@@ -1,0 +1,54 @@
+{
+  "scenario": "991_cl_plus_sign",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      {
+        "name": "host",
+        "value": "converter"
+      },
+      {
+        "name": "content-length",
+        "value": "+12"
+      }
+    ],
+    "body": {
+      "len": 12,
+      "sha256": "ab9f3b1ddd8bffdbb3cd47abcdf3afb163de7d9c24530267e0e020bbbd718c2c",
+      "b64": "UEsDBGFiY2RlZmdo"
+    }
+  },
+  "response": {
+    "status": 422,
+    "reason": "Unprocessable Content",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:33 GMT"
+      },
+      {
+        "name": "content-type",
+        "value": "application/json"
+      },
+      {
+        "name": "content-length",
+        "value": "25"
+      },
+      {
+        "name": "x-content-type-options",
+        "value": "nosniff"
+      }
+    ],
+    "body": {
+      "len": 25,
+      "sha256": "86772167ed0a946a0c7fb2b2d75e01b985b583bff39b3e305448229a8ff0412d",
+      "b64": "eyJjb2RlIjogInVuY29udmVydGlibGUifQ=="
+    }
+  }
+}

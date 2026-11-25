@@ -1,0 +1,19 @@
+{
+  "name": "050_convert_doc",
+  "description": "doc -> PDF",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=doc",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.doc"
+    }
+  }
+}

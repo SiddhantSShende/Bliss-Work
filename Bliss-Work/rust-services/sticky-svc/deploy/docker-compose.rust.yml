@@ -1,0 +1,9 @@
+# Non-production overlay for an isolated Rust candidate. This replaces only
+# sticky-svc's image/build for local or staging differential validation.
+# Never apply this overlay to docker-compose.prod.yml before an approved cutover.
+services:
+  sticky-svc:
+    build:
+      context: .
+      dockerfile: rust-services/sticky-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/sticky-svc-rust:${IMAGE_TAG:-dev}

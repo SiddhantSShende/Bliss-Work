@@ -1,0 +1,28 @@
+PASS  kafka: both runs produced records
+PASS  kafka: same number of records
+PASS  kafka: same (partition, key, value) multiset
+PASS  kafka: same per-partition order
+PASS  kafka: all 6 partitions used by the corpus
+PASS  kafka: every key is on one partition only
+PASS  kafka: field order of the value is type,eventId,orgId,occurredAt,assigneeId,pinCount
+PASS  sticky-svc: every request carried the right token (both)
+PASS  sticky-svc: identical query string on the first calls
+PASS  sticky-svc: both made at least 8 calls (script exhausted)
+PASS  logs: identical event sequence (level, msg, fields, values)
+PASS  logs: startup line is first and identical
+PASS  logs: key order inside every line is time,level,msg,... (raw bytes)
+PASS  http: healthz status/body/content-type identical
+PASS  http: healthz_post status/body/content-type identical
+PASS  http: not_found status/body/content-type identical
+PASS  http: metrics_head status/body/content-type identical
+PASS  http: /metrics content-type identical
+PASS  metrics: identical # HELP / # TYPE lines
+PASS  metrics: identical series names
+PASS  metrics: sticky_relay_fetch_failures_total equal
+PASS  metrics: sticky_relay_publish_failures_total equal
+PASS  metrics: sticky_relay_nudges_published_total equal
+PASS  metrics: sticky_relay_pins_claimed_total equal
+PASS  metrics: last-success timestamp is set in both
+PASS  metrics: uptime has 3 decimals in both
+
+26/26 checks passed

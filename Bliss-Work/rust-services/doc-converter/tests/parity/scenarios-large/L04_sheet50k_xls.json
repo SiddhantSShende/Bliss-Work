@@ -1,0 +1,19 @@
+{
+  "name": "L04_sheet50k_xls",
+  "description": "Large fixture sheet50k.xls -> same artifact as the legacy sandbox",
+  "profile": "default",
+  "rules": "../rules/sheets.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xls",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/large/sheet50k.xls"
+    }
+  }
+}

@@ -338,6 +338,70 @@ func (s *Store) ExpireOverdueCalls(ctx context.Context, limit int) ([]*CallDTO, 
 	return ended, nil
 }
 
+// EndingWarnWindow is how long before a call's scheduled end its participants
+// are told about it.
+const EndingWarnWindow = 10 * time.Minute
+
+// ClaimEndingSoonCalls returns the LIVE calls whose scheduled end is now inside
+// EndingWarnWindow and that have not yet been warned for that end time, marking
+// each as warned (ending_warned_for = ends_at) in the same transaction.
+//
+// SAFE ON EVERY REPLICA: FOR UPDATE SKIP LOCKED means two sweepers never claim
+// the same row, and a claimed row no longer matches `ending_warned_for IS
+// DISTINCT FROM ends_at`, so it is returned exactly once per end time. A call
+// whose end moves later (series edit) has a new ends_at, differs again, and is
+// warned again only if it is inside the window for the NEW end. A call that is
+// not LIVE (cancelled, ended, not yet started) or already past its end is never
+// returned.
+//
+// A call that goes LIVE with less than ten minutes left is warned on the next
+// sweep after it starts — once.
+func (s *Store) ClaimEndingSoonCalls(ctx context.Context, window time.Duration, limit int) ([]*CallDTO, error) {
+	if limit <= 0 {
+		limit = OverdueSweepLimit
+	}
+	var claimed []*CallDTO
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		ids, err := callIDsTx(ctx, tx, `
+			SELECT id FROM calls
+			WHERE status = 'LIVE'
+			  AND ends_at IS NOT NULL
+			  AND ends_at > now()
+			  AND ends_at <= now() + make_interval(secs => $1)
+			  AND ending_warned_for IS DISTINCT FROM ends_at
+			ORDER BY ends_at
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED`, window.Seconds(), limit)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := tx.Exec(ctx, `UPDATE calls SET ending_warned_for = ends_at WHERE id = $1`, id); err != nil {
+				return err
+			}
+			c, err := getCallTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			claimed = append(claimed, c)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// ReleaseEndingWarning un-claims a call whose notice could not be emitted, so
+// the next sweep tries again. Only if it is still the end time that was claimed.
+func (s *Store) ReleaseEndingWarning(ctx context.Context, callID string) error {
+	return s.withBypass(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE calls SET ending_warned_for = NULL WHERE id = $1 AND ending_warned_for = ends_at`, callID)
+		return err
+	})
+}
+
 // HostGracePeriod is how long a call outlives its organiser's connection before
 // the sweeper closes it.
 //

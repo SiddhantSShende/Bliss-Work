@@ -1,0 +1,33 @@
+# Rust sticky-relay as a drop-in replacement for the Go service.
+#
+# This is an OVERLAY: it changes only the `sticky-relay` service of docker-compose.prod.yml, and
+# nothing else. The service name, environment (env_file), dependencies, replicas: 1 and resource
+# limits are inherited unchanged.
+#
+#   docker compose -f docker-compose.prod.yml \
+#                  -f rust-services/sticky-relay/deploy/docker-compose.rust.yml \
+#                  up -d --build sticky-relay
+#
+# ROLLBACK is the same command without the overlay (the Go image stays built and tagged):
+#
+#   docker compose -f docker-compose.prod.yml up -d sticky-relay
+#
+# Exactly ONE sweeper must run at a time. Two would not corrupt anything (sticky-svc claims the
+# rows it hands out) but would halve the effective backoff. Compose enforces this: both
+# implementations are the one service name, so replacing is stopping the other.
+#
+# FIRST DEPLOY: set DRY_RUN=true for one cycle. The relay then logs `sweep_published ...
+# dry_run=true` (what it WOULD have nudged) and publishes nothing, exactly like the Go service.
+services:
+  sticky-relay:
+    build:
+      context: .
+      dockerfile: rust-services/sticky-relay/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/sticky-relay-rust:${IMAGE_TAG:-latest}
+    # The Go image's healthcheck uses `wget`, which this image does not contain. `healthcheck`
+    # replaces (does not merge with) the base service's test.
+    healthcheck:
+      test: ["CMD", "/app/sticky-relay", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5

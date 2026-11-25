@@ -156,7 +156,7 @@ func (e *Event) RecipientsOf() []string {
 		return dedupe([]string{e.RecipientID})
 	case "call.scheduled", "call.ring", "call.participant_added", "call.ended",
 		"call.started", "call.waiting", "call.participant_left",
-		"call.screenshare_started", "call.screenshare_stopped":
+		"call.screenshare_started", "call.screenshare_stopped", "call.ending_soon":
 		// Whoever messaging-svc addressed it to, computed server-side.
 		//
 		// Usually the roster, but not always: call.waiting goes only to the

@@ -1,0 +1,9 @@
+{
+  "name": "032_cl_negative",
+  "description": "Negative Content-Length (legacy: 415; hyper rejects framing itself)",
+  "profile": "default",
+  "rules": "../rules/error-json-framing-415.json",
+  "request": {
+    "raw_head": "POST /convert?kind=docx HTTP/1.1\r\nHost: converter\r\nContent-Length: -5\r\n\r\n"
+  }
+}

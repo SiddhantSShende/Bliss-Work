@@ -1,0 +1,19 @@
+{
+  "name": "065_zip_encrypted_entry",
+  "description": "Encrypted-entry flag in the central directory -> 422 unconvertible",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/zip_encrypted_flag.zip"
+    }
+  }
+}

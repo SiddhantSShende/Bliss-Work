@@ -1,0 +1,19 @@
+{
+  "name": "054_kind_blank_then_value",
+  "description": "A blank kind is dropped, the next one is used",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=&kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  }
+}

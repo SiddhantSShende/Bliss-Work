@@ -64,6 +64,8 @@ type Config struct {
 	// EXTMAIL_ENABLED unset the routes are not registered and no worker starts,
 	// so this service behaves exactly as it did before the feature existed.
 	ExtMail ExtMailConfig
+	// MeetingLimits: how messaging-svc learns an org's subscription to cap meeting length.
+	MeetingLimits MeetingLimitsConfig
 }
 
 // LiveKitConfig points at the SFU and holds the secret its room tokens are
@@ -243,6 +245,7 @@ func Load() (*Config, error) {
 	c.OutboxPollInterval = time.Duration(max(10, getenvInt("OUTBOX_POLL_INTERVAL_MS", 500))) * time.Millisecond
 	c.OutboxListen = getenvBool("OUTBOX_LISTEN", true)
 	c.ExtMail = loadExtMail()
+	c.MeetingLimits = loadMeetingLimits()
 
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("MESSAGING_DATABASE_URL is required")
@@ -516,4 +519,36 @@ func (c *Config) validateExtMail(production bool) error {
 		return fmt.Errorf("an EXTMAIL OAuth client id and secret must be set together")
 	}
 	return nil
+}
+
+// MeetingLimitsConfig locates auth-svc's internal entitlement API, the single
+// source of truth for whether an org is on a paid subscription. Nothing the
+// client sends (including the JWT `plan` claim, minted at login and retired as
+// an entitlement) is trusted for the meeting-length cap.
+type MeetingLimitsConfig struct {
+	AuthURL   string // MEETING_AUTH_URL, else EXTMAIL_AUTH_URL, else http://auth-svc:8001
+	AuthToken string // MEETING_AUTH_INTERNAL_TOKEN, else EXTMAIL_AUTH_INTERNAL_TOKEN, else AUTH_INTERNAL_TOKEN (already in .env.prod)
+	// CacheTTL bounds how stale a plan can be before auth-svc is asked again.
+	CacheTTL time.Duration // MEETING_PLAN_CACHE_SECONDS (default 60)
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func loadMeetingLimits() MeetingLimitsConfig {
+	url := firstEnv("MEETING_AUTH_URL", "EXTMAIL_AUTH_URL")
+	if url == "" {
+		url = "http://auth-svc:8001"
+	}
+	return MeetingLimitsConfig{
+		AuthURL:   strings.TrimRight(url, "/"),
+		AuthToken: firstEnv("MEETING_AUTH_INTERNAL_TOKEN", "EXTMAIL_AUTH_INTERNAL_TOKEN", "AUTH_INTERNAL_TOKEN"),
+		CacheTTL:  time.Duration(max(5, getenvInt("MEETING_PLAN_CACHE_SECONDS", 60))) * time.Second,
+	}
 }

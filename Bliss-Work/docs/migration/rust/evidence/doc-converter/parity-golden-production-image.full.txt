@@ -1,0 +1,275 @@
+[PASS] 010_healthz
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+[PASS] 011_healthz_with_query
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+[PASS] 012_healthz_trailing_slash
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 013_unknown_get
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 014_root_get
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 015_unknown_post
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 016_get_convert
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 017_head_healthz
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 018_put_convert
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 019_delete_root
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 020_kind_missing
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 021_kind_blank
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 022_kind_unknown_rtf
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 023_kind_unknown_pdf
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 024_kind_uppercase
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 025_kind_other_param
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 026_trailing_slash_convert
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 030_cl_missing
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 031_cl_zero
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS (accepted differences)] 032_cl_negative
+  ~ accepted_status_difference on 415 -> 400: The legacy handler parsed Content-Length with Python int() inside the route; axum/hyper (the approved HTTP stack, ADR-03) validates framing headers in the protocol layer and answers 400 before routing, for every client. Both are a refusal that closes the connection; a well-formed caller (auth-svc/httpx, messaging-svc/net/http) never sends a malformed length.
+[PASS] 033_cl_too_large
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 034_chunked_no_length
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS (accepted differences)] 035_cl_garbage
+  ~ accepted_status_difference on 415 -> 400: The legacy handler parsed Content-Length with Python int() inside the route; axum/hyper (the approved HTTP stack, ADR-03) validates framing headers in the protocol layer and answers 400 before routing, for every client. Both are a refusal that closes the connection; a well-formed caller (auth-svc/httpx, messaging-svc/net/http) never sends a malformed length.
+[PASS] 040_exe_as_doc
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 040_exe_as_docx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 040_exe_as_ppt
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 040_exe_as_pptx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 040_exe_as_xls
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 040_exe_as_xlsx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 041_ole_as_docx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 042_zip_as_doc
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 043_body_shorter_than_magic
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 050_convert_doc
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 050_convert_docx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 050_convert_ppt
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 050_convert_pptx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 051_convert_xls
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+[PASS] 051_convert_xlsx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+[PASS] 052_kind_percent_encoded
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 053_kind_first_wins
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 054_kind_blank_then_value
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 055_extra_params_ignored
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+[PASS] 060_truncated_doc
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 060_truncated_docx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 060_truncated_ppt
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 060_truncated_pptx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 060_truncated_xls
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 060_truncated_xlsx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 061_garbage_after_ole_magic
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 062_garbage_after_zip_magic
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 063_zip_bomb_ratio
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 064_zip_many_entries
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 065_zip_encrypted_entry
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 066_macro_odt_as_docx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 067_docx_with_links
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 068_xlsx_formulas
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+[PASS] 070_output_cap_docx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 071_output_cap_xlsx
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 072_timeout
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 073_busy [status 200]
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ dynamic_header on x-preview-duration-ms: Conversion wall-clock time in ms; must exist and be an integer on both sides, value differs per run.
+  ~ normalize_body on //CreationDate\(D:[0-9]{14}Z'\)/: LibreOffice stamps the PDF with the export time (to the second).
+  ~ normalize_body on //ID \[ <[0-9A-F]+>\n<[0-9A-F]+> \]/: The trailer /ID is a hash of the content AND the creation time, so it changes on every export.
+  ~ normalize_body on //DocChecksum /[0-9A-F]+/: LibreOffice's /DocChecksum is derived from the (time-dependent) /ID.
+[PASS] 073_busy [status 503]
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on connection: Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly.
+[PASS] 990_metrics
+  ~ ignore_header on server: Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract.
+  ~ ignore_header on date: Wall-clock time of the response.
+  ~ ignore_header on content-length: The page length varies with the digit count of the timing values normalized in the body. Body integrity is still enforced: the capture client fails on any response shorter than its declared length.
+  ~ normalize_body on /(?m)^(doc_converter_request_duration_seconds_(?:bucket|sum)\{[^}]*\}) \S+$/: Histogram bucket counts and sums depend on how long each conversion took; the metric names, labels, and the _count lines are still compared exactly.
+  ~ normalize_body on /(?m)^(doc_converter_uptime_seconds) \S+$/: Process uptime.
+[PASS (accepted differences)] 991_cl_plus_sign
+  ~ accepted_status_difference on 422 -> 400: The legacy handler parsed Content-Length with Python int() inside the route; axum/hyper (the approved HTTP stack, ADR-03) validates framing headers in the protocol layer and answers 400 before routing, for every client. Both are a refusal that closes the connection; a well-formed caller (auth-svc/httpx, messaging-svc/net/http) never sends a malformed length. Here Python accepted '+12' (a valid int()), read 12 bytes and rejected them as an invalid zip.
+
+62 scenarios: 62 passed (3 with accepted differences), 0 failed

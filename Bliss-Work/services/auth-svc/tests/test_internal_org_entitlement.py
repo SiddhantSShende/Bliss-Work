@@ -53,12 +53,18 @@ def _patch(monkeypatch):
 
     monkeypatch.setattr(internal_routes.service, "set_org_guc", _noop)
 
+    async def _ent(conn, org_id):  # billing resolution is covered by the entitlement/billing suites
+        return SimpleNamespace(subscription_type="TRIAL", access=True)
+
+    monkeypatch.setattr(internal_routes, "get_entitlement", _ent)
+
 
 async def test_reports_plan_and_not_suspended(monkeypatch):
     seen: list = []
     monkeypatch.setattr(internal_routes, "engine", _engine(SimpleNamespace(plan="enterprise", subscription_status="PAID_ACTIVE"), seen))
     out = await internal_routes.internal_org_entitlement("org-1", x_internal_token=TOKEN)
-    assert out == {"orgId": "org-1", "plan": "enterprise", "suspended": False}
+    assert out == {"orgId": "org-1", "plan": "enterprise", "suspended": False,
+                   "subscriptionType": "TRIAL", "access": True}
     assert seen == [{"o": "org-1"}]
 
 
@@ -72,7 +78,8 @@ async def test_every_suspension_state_reads_as_suspended(monkeypatch, state):
 async def test_missing_plan_and_missing_subscription_default_safely(monkeypatch):
     monkeypatch.setattr(internal_routes, "engine", _engine(SimpleNamespace(plan=None, subscription_status=None), []))
     out = await internal_routes.internal_org_entitlement("org-1", x_internal_token=TOKEN)
-    assert out == {"orgId": "org-1", "plan": "free", "suspended": False}
+    assert out == {"orgId": "org-1", "plan": "free", "suspended": False,
+                   "subscriptionType": "TRIAL", "access": True}
 
 
 async def test_unknown_org_is_404_not_free(monkeypatch):
@@ -88,3 +95,18 @@ async def test_requires_the_internal_token(monkeypatch, tok):
     with pytest.raises(HTTPException) as e:
         await internal_routes.internal_org_entitlement("org-1", x_internal_token=tok)
     assert e.value.status_code == 401
+
+
+@pytest.mark.parametrize("sub_type,access", [("PAID", True), ("COMPLIMENTARY", True), ("TRIAL", True), ("PAID", False)])
+async def test_reports_the_billing_entitlement_not_the_retired_plan_label(monkeypatch, sub_type, access):
+    """messaging-svc caps meeting length from these two keys; `plan` stays 'free'
+    here (orgs.plan is retired) and must not influence them."""
+    async def _ent(conn, org_id):
+        return SimpleNamespace(subscription_type=sub_type, access=access)
+
+    monkeypatch.setattr(internal_routes, "get_entitlement", _ent)
+    monkeypatch.setattr(internal_routes, "engine", _engine(SimpleNamespace(plan="free", subscription_status="ACTIVE"), []))
+    out = await internal_routes.internal_org_entitlement("org-1", x_internal_token=TOKEN)
+    assert out["plan"] == "free"
+    assert out["subscriptionType"] == sub_type
+    assert out["access"] is access

@@ -1,0 +1,10 @@
+{
+  "name": "013_unknown_get",
+  "description": "Unknown GET path: 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "GET",
+    "target": "/nope"
+  }
+}

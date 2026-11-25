@@ -1,0 +1,18 @@
+[package]
+name = "bliss-outbox"
+description = "Reusable transactional-outbox claim, publish-state, retry and quarantine primitives."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

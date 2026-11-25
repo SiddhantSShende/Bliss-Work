@@ -1,0 +1,34 @@
+# Rust doc-converter as a drop-in replacement for the Python service.
+#
+# This is an OVERLAY: it changes only the `doc-converter` service of the existing
+# docker-compose.prod.yml / docker-compose.yml, and nothing else. The service name
+# (`doc-converter`), the `converter` network, port 9000 and every sandbox flag are
+# unchanged, so messaging-svc and auth-svc reach it exactly as before.
+#
+#   docker compose -f docker-compose.prod.yml \
+#                  -f rust-services/doc-converter/deploy/docker-compose.rust.yml \
+#                  up -d doc-converter
+#
+# ROLLBACK is the same command without the overlay (the Python image stays built and
+# tagged; this overlay never deletes it):
+#
+#   docker compose -f docker-compose.prod.yml up -d doc-converter
+#
+# Only one of the two implementations runs at a time: both claim the one
+# `doc-converter` service name on the `converter` network, so there is no
+# split-traffic or duplicate-consumer state to reason about. The service has no
+# database, no Kafka, no Redis and no scheduled jobs, so cutover moves no state.
+services:
+  doc-converter:
+    build:
+      context: .
+      dockerfile: rust-services/doc-converter/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/doc-converter-rust:${IMAGE_TAG:-latest}
+    # The Python image's healthcheck calls `python`, which this image does not contain.
+    # `healthcheck` replaces (does not merge with) the base service's test.
+    healthcheck:
+      test: ["CMD", "/app/doc-converter", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s

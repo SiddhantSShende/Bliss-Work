@@ -1,0 +1,12 @@
+{
+  "name": "991_cl_plus_sign",
+  "description": "'+12' is a valid int() in Python but not a valid HTTP length",
+  "profile": "default",
+  "rules": "../rules/error-json-framing-422.json",
+  "request": {
+    "raw_head": "POST /convert?kind=docx HTTP/1.1\r\nHost: converter\r\nContent-Length: +12\r\n\r\n",
+    "body": {
+      "text": "PK\u0003\u0004abcdefgh"
+    }
+  }
+}

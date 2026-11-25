@@ -1,0 +1,7 @@
+{"time":"2026-11-18T06:22:51.866363634Z","level":"INFO","msg":"sticky_relay_started","sweep_interval":"2s","stale_after":"1s","batch_limit":50,"dry_run":false}
+{"time":"2026-11-18T06:22:53.95965261Z","level":"INFO","msg":"sweep_published","refreshes":43,"pins_claimed":46,"dry_run":false}
+{"time":"2026-11-18T06:22:57.928782835Z","level":"INFO","msg":"sweep_no_nudges_due","claimed":2}
+{"time":"2026-11-18T06:22:59.935389131Z","level":"INFO","msg":"sweep_published","refreshes":1,"pins_claimed":2,"dry_run":false}
+{"time":"2026-11-18T06:23:01.929210287Z","level":"WARN","msg":"sweep_fetch_failed","error":"sticky-svc returned 500: boom"}
+{"time":"2026-11-18T06:23:03.928458873Z","level":"WARN","msg":"sweep_fetch_failed","error":"decode undelivered pins: unexpected EOF"}
+{"time":"2026-11-18T06:23:05.938204414Z","level":"INFO","msg":"sweep_published","refreshes":2,"pins_claimed":2,"dry_run":false}

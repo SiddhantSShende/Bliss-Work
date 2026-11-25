@@ -96,6 +96,7 @@ import { MiniMeeting } from "./MiniMeeting";
 import { BracketFrame } from "./BracketFrame";
 import { CallSidebar } from "./CallSidebar";
 import { CallAudioSinks } from "./CallAudioSinks";
+import { useMeetingEndingNotice } from "./useMeetingEndingNotice";
 import { UnpinButton } from "./CallTile";
 import { CallTileHostProvider, CallTileSlot } from "./CallTileHost";
 import { CallMembers } from "./CallMembers";
@@ -237,6 +238,8 @@ export function CallRoom({
    * so the room simply always shows itself.
    */
   const session = useMeetingSessionOptional();
+  // "10 minutes left" for someone who joined late or whose socket missed the push.
+  useMeetingEndingNotice(call, status === "connected" || status === "reconnecting");
   const [addOpen, setAddOpen] = useState(false);
   const [endForEveryoneOpen, setEndForEveryoneOpen] = useState(false);
   const [endingForEveryone, setEndingForEveryone] = useState(false);

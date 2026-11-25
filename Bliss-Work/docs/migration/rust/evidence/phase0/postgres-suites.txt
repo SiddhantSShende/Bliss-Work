@@ -1,0 +1,30 @@
+# Postgres-backed suites for BOTH crates (throwaway postgres:17-alpine, internal network), 2026-11-17T10:29:16Z
+     Running unittests src/lib.rs 
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/migrate_pg.rs 
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.04s
+     Running tests/migration_checksums.rs 
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/rls.rs 
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs 
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.51s
+     Running tests/emit_rust_corpus.rs 
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/interop_vectors.rs 
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+     Running tests/pg_dek_store.rs 
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.00s
+     Running tests/python_interop.rs 
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# real service migration sets through the Rust runner (bliss-db tests/migrate_pg.rs)
+task-svc: 22 migrations applied, 11 RLS policies, all forced
+sticky-svc: 5 migrations applied, 1 RLS policies, all forced
+telemetry-svc: 14 migrations applied, 47 RLS policies, all forced
+integrations-svc: 22 migrations applied, 7 RLS policies, all forced
+billing-svc: 10 migrations applied, 0 RLS policies, all forced
+email-worker: 5 migrations applied, 0 RLS policies, all forced
+auth-svc: 33 migrations applied, 16 RLS policies, all forced

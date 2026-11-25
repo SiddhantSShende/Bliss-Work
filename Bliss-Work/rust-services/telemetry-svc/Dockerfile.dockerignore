@@ -1,0 +1,12 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/telemetry-svc
+!services/telemetry-svc/migrations
+!services/telemetry-svc/migrations/**
+rust-services/target
+**/tests
+**/tests/data
+**/*.env
+**/.env*

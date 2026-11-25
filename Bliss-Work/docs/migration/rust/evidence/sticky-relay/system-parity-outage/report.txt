@@ -1,0 +1,11 @@
+PASS  outage: 10 nudges delivered by each (5 before the outage, 5 carried over)
+PASS  outage: identical (partition, key, value) multiset - nothing lost, nothing duplicated
+PASS  outage: every assignee delivered exactly once (no duplicates after the retry)
+PASS  outage: same event sequence (started, published, failed..., published_pending)
+PASS  outage: the failure was logged (WARN) by both
+PASS  outage: pending delivered exactly once by both
+PASS  outage: pins claimed / nudges published equal (10 / 10)
+PASS  outage: publish failures counted by both
+PASS  outage: health endpoint answered 200 in both
+
+9/9 checks passed

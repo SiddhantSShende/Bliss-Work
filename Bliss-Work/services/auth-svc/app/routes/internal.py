@@ -19,6 +19,7 @@ from sqlalchemy import text
 from .. import service
 from crypto import cryptor
 from ..authz_publish import SUSPENDED_STATES
+from ..billing.entitlement import get_entitlement
 from ..db import engine
 from ..events.outbox import SECRET_EVENT_TYPES, TOPIC_AUTH, build_event, enqueue_event
 from ..schemas import UserDTO
@@ -184,10 +185,20 @@ async def internal_org_entitlement(
         ).first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown org")
+    # The billing entitlement (billing/entitlement.py is THE source of truth —
+    # orgs.plan above is retired and only kept for the external-mail workers).
+    # messaging-svc caps meeting length from these two: TRIAL / no access is the
+    # free tier, PAID / COMPLIMENTARY with access is the paid one. Additive keys,
+    # so an older caller simply ignores them.
+    async with engine.connect() as conn:
+        await service.set_org_guc(conn, org_id)
+        ent = await get_entitlement(conn, org_id)
     return {
         "orgId": org_id,
         "plan": row.plan or "free",
         "suspended": (row.subscription_status or "") in SUSPENDED_STATES,
+        "subscriptionType": ent.subscription_type,
+        "access": ent.access,
     }
 
 

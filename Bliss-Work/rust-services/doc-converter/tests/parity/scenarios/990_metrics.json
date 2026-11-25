@@ -1,0 +1,10 @@
+{
+  "name": "990_metrics",
+  "description": "Metrics after the whole default-profile run (timing values normalized)",
+  "profile": "default",
+  "rules": "../rules/metrics.json",
+  "request": {
+    "method": "GET",
+    "target": "/metrics"
+  }
+}

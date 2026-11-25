@@ -248,6 +248,75 @@ describe("WorkspaceOverview", () => {
     expect(secondCall.from).not.toBe(firstCall.from);
   });
 
+  it("offers an All time tab that asks the server for the whole history", async () => {
+    h.projects.mockResolvedValue([]);
+    h.workspaceAnalyticsOverview.mockResolvedValue(OVERVIEW);
+    h.directory.mockResolvedValue([]);
+    mount();
+    await waitFor(() => expect(h.workspaceAnalyticsOverview).toHaveBeenCalledTimes(1));
+    expect(h.workspaceAnalyticsOverview.mock.calls[0]?.[0].allTime).toBe(false);
+
+    await userEvent.click(screen.getByRole("tab", { name: /all time/i }));
+
+    await waitFor(() => expect(h.workspaceAnalyticsOverview).toHaveBeenCalledTimes(2));
+    const call = h.workspaceAnalyticsOverview.mock.calls[1]?.[0];
+    expect(call.allTime).toBe(true);
+    expect(call.from).toBe(""); // never a hardcoded historical date
+  });
+
+  it("keeps the selected project when the range changes to All time", async () => {
+    h.projects.mockResolvedValue([PROJECT]);
+    h.workspaceAnalyticsOverview.mockResolvedValue(OVERVIEW);
+    h.directory.mockResolvedValue([]);
+    mount();
+    await screen.findByRole("option", { name: "Design" });
+    await userEvent.selectOptions(screen.getByRole("combobox"), PROJECT_ID);
+    await userEvent.click(screen.getByRole("tab", { name: /all time/i }));
+
+    await waitFor(() =>
+      expect(h.workspaceAnalyticsOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectId: PROJECT_ID, allTime: true }),
+      ),
+    );
+  });
+
+  it("still lists incomplete projects when the window itself has no tasks", async () => {
+    h.projects.mockResolvedValue([PROJECT]);
+    h.workspaceAnalyticsOverview.mockResolvedValue({
+      ...EMPTY_OVERVIEW,
+      projectPerformance: [
+        { projectId: PROJECT_ID, name: "Old but unfinished", totalUniqueTasks: 2, completedUniqueTasks: 1, completionRate: 50, trendPct: null },
+      ],
+    });
+    h.directory.mockResolvedValue([]);
+    mount();
+
+    expect(await screen.findByText("Old but unfinished")).toBeInTheDocument();
+    expect(screen.queryByText("No activity yet")).not.toBeInTheDocument();
+  });
+
+  it("renders every project it is given (no 10-row cap) inside an internal scroll area", async () => {
+    h.projects.mockResolvedValue([]);
+    h.workspaceAnalyticsOverview.mockResolvedValue({
+      ...OVERVIEW,
+      projectPerformance: Array.from({ length: 37 }, (_, i) => ({
+        projectId: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        name: `Project ${i + 1}`,
+        totalUniqueTasks: 40 - i,
+        completedUniqueTasks: 1,
+        completionRate: 10,
+        trendPct: null,
+      })),
+    });
+    h.directory.mockResolvedValue([]);
+    mount();
+
+    expect(await screen.findByText("Project 37")).toBeInTheDocument();
+    const list = screen.getByText("Project 1").closest("ul");
+    expect(list?.querySelectorAll("li")).toHaveLength(37);
+    expect(list).toHaveClass("overflow-y-auto", "overscroll-contain");
+  });
+
   it("refetches scoped to one project when the project filter changes", async () => {
     h.projects.mockResolvedValue([PROJECT]);
     h.workspaceAnalyticsOverview.mockResolvedValue(OVERVIEW);

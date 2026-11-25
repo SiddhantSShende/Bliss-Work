@@ -1,0 +1,30 @@
+[package]
+name = "bliss-auth"
+description = "Bearer-token verification for the services: PyJWT-compatible EdDSA JWT checks, a hardened single-flight JWKS cache (kid-miss cooldown, retry, circuit breaker), and the verify_bearer flow with the authz-version guard. Port of services/shared/jwks_auth + resilience and the sticky-svc auth module."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+bliss-authz = { path = "../bliss-authz" }
+getrandom = { workspace = true }
+reqwest = { workspace = true }
+ring = "0.17"
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+bliss-redis = { path = "../bliss-redis" }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+http-body-util = "0.1"
+bytes = { workspace = true }
+redis = { version = "1.8", default-features = false, features = ["tokio-comp"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

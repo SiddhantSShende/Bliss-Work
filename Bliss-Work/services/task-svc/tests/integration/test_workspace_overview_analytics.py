@@ -416,3 +416,154 @@ async def test_another_org_is_invisible(db_app):
     r = await _get(SENDER, org=ORG_A)
     assert r.status_code == 200, r.text
     assert r.json()["completion"]["totalUniqueTasks"] == 0
+
+
+# ── Project Performance inclusion, no cap, All Time ──────────────────────────
+# Project Performance = tasks created in the window OR still-incomplete
+# (status ACTIVE) OR completed inside the window — never truncated.
+
+async def _complete_project(org: str, project_id: str, completed_at: datetime) -> None:
+    from app.db import session, set_org_context
+
+    async with session() as db:
+        await set_org_context(db, org)
+        await db.execute(
+            text("UPDATE projects SET status = 'COMPLETED', completed_at = :c WHERE id = :p"),
+            {"c": completed_at, "p": project_id},
+        )
+        await db.commit()
+
+
+def _week() -> dict[str, str]:
+    today = _today()
+    return {"from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
+
+
+async def test_every_project_is_returned_not_just_ten(db_app):
+    assignee = _id()
+    ids = []
+    for i in range(25):
+        pid = await _project(ORG_A, SENDER, f"Bulk {i:02d}")
+        t = await _task(ORG_A, SENDER, project_id=pid)
+        await _assignee_row(ORG_A, t, assignee, "SENT")
+        ids.append(pid)
+
+    r = await _get(SENDER)
+    listed = [p["projectId"] for p in r.json()["projectPerformance"]]
+    assert sorted(listed) == sorted(ids)
+    assert len(listed) == len(set(listed))
+
+
+async def test_old_incomplete_project_stays_visible_in_a_short_window(db_app):
+    assignee = _id()
+    old = await _project(ORG_A, SENDER, "Old but unfinished")
+    for status in ("COMPLETED", "SENT"):
+        t = await _task(
+            ORG_A, SENDER, project_id=old, created_at=datetime.now(timezone.utc) - timedelta(days=30)
+        )
+        await _assignee_row(ORG_A, t, assignee, status)
+
+    r = await _get(SENDER, **_week())
+    body = r.json()
+    row = next(p for p in body["projectPerformance"] if p["projectId"] == old)
+    # Whole-history numbers, not a misleading 0/0; no like-for-like trend.
+    assert (row["completedUniqueTasks"], row["totalUniqueTasks"]) == (1, 2)
+    assert row["completionRate"] == 50.0
+    assert row["trendPct"] is None
+    # …while every date-bound metric still excludes the 30-day-old tasks.
+    assert body["completion"]["totalUniqueTasks"] == 0
+    assert body["kpis"]["totalTasks"]["value"] == 0
+
+
+async def test_not_started_project_with_no_tasks_is_listed(db_app):
+    fresh = await _project(ORG_A, SENDER, "Not started")
+    r = await _get(SENDER, **_week())
+    row = next(p for p in r.json()["projectPerformance"] if p["projectId"] == fresh)
+    assert (row["completedUniqueTasks"], row["totalUniqueTasks"], row["completionRate"]) == (0, 0, 0.0)
+
+
+async def test_old_completed_project_is_not_listed_but_recently_completed_is(db_app):
+    assignee = _id()
+    now = datetime.now(timezone.utc)
+    done_long_ago = await _project(ORG_A, SENDER, "Done long ago")
+    t = await _task(ORG_A, SENDER, project_id=done_long_ago, created_at=now - timedelta(days=100))
+    await _assignee_row(ORG_A, t, assignee, "COMPLETED")
+    await _complete_project(ORG_A, done_long_ago, now - timedelta(days=95))
+
+    done_recently = await _project(ORG_A, SENDER, "Done recently")
+    t = await _task(ORG_A, SENDER, project_id=done_recently, created_at=now - timedelta(days=40))
+    await _assignee_row(ORG_A, t, assignee, "COMPLETED")
+    await _complete_project(ORG_A, done_recently, now - timedelta(days=2))
+
+    r = await _get(SENDER, **_week())
+    listed = {p["projectId"]: p for p in r.json()["projectPerformance"]}
+    assert done_long_ago not in listed
+    assert listed[done_recently]["completionRate"] == 100.0
+
+
+async def test_project_matching_two_rules_is_listed_once(db_app):
+    assignee = _id()
+    pid = await _project(ORG_A, SENDER, "Recent and incomplete")
+    t = await _task(ORG_A, SENDER, project_id=pid)
+    await _assignee_row(ORG_A, t, assignee, "SENT")
+    r = await _get(SENDER, **_week())
+    assert [p["projectId"] for p in r.json()["projectPerformance"]].count(pid) == 1
+
+
+async def test_all_time_covers_the_whole_history_and_has_no_baseline(db_app):
+    assignee = _id()
+    pid = await _project(ORG_A, SENDER, "Ancient")
+    now = datetime.now(timezone.utc)
+    for days in (400, 200, 5):
+        t = await _task(ORG_A, SENDER, project_id=pid, created_at=now - timedelta(days=days))
+        await _assignee_row(ORG_A, t, assignee, "COMPLETED")
+
+    r = await _get(SENDER, allTime="true", to=_today().isoformat())
+    body = r.json()
+    assert body["completion"]["totalUniqueTasks"] == 3
+    assert body["kpis"]["totalTasks"]["previousValue"] == 0
+    assert body["kpis"]["totalTasks"]["deltaPct"] is None
+    assert body["projectPerformance"][0]["totalUniqueTasks"] == 3
+    assert body["projectPerformance"][0]["trendPct"] is None
+    # The series spans from the first task's day to today, inclusive.
+    assert len(body["dailyActivity"]) >= 400
+
+
+async def test_all_time_on_an_empty_workspace_is_a_single_empty_day(db_app):
+    r = await _get(SENDER, allTime="true")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["completion"]["totalUniqueTasks"] == 0
+    assert body["projectPerformance"] == []
+
+
+async def test_all_time_with_a_project_filter_stays_scoped(db_app):
+    assignee = _id()
+    mine = await _project(ORG_A, SENDER, "Mine")
+    other = await _project(ORG_A, SENDER, "Other")
+    for pid in (mine, other):
+        t = await _task(ORG_A, SENDER, project_id=pid, created_at=datetime.now(timezone.utc) - timedelta(days=300))
+        await _assignee_row(ORG_A, t, assignee, "SENT")
+    r = await _get(SENDER, allTime="true", projectId=mine)
+    body = r.json()
+    assert body["completion"]["totalUniqueTasks"] == 1
+    assert [p["projectId"] for p in body["projectPerformance"]] == [mine]
+
+
+async def test_non_admin_never_sees_someone_elses_incomplete_project(db_app):
+    member = _id()
+    theirs = await _project(ORG_A, SENDER, "Not yours")  # created by SENDER, no task involving member
+    t = await _task(ORG_A, SENDER, project_id=theirs)
+    await _assignee_row(ORG_A, t, _id(), "SENT")
+    mine = await _project(ORG_A, member, "Yours")  # standalone, created by member
+
+    r = await _get(member, roles=["member"], **_week())
+    listed = {p["projectId"] for p in r.json()["projectPerformance"]}
+    assert mine in listed
+    assert theirs not in listed
+
+
+async def test_another_orgs_incomplete_project_is_invisible(db_app):
+    await _project(ORG_B, SENDER, "Other org project")
+    r = await _get(SENDER, org=ORG_A, **_week())
+    assert r.json()["projectPerformance"] == []

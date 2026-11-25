@@ -1,0 +1,13 @@
+# bliss-crypto <-> REAL Python crypto.py (legacy auth-svc image), 2026-11-17T10:27:59Z
+== 1. image crypto.py == repo crypto.py
+identical (cb130a06baf0b851ed918a26720d134b7f9e32fa703e832fac512c88ee64d3be)
+== 2/3. Python generates
+python corpus: 3 KEKs, 3 orgs each, 198 ciphertexts, 474 blind-index inputs each
+unicode 15.1.0: 1433 lowercase mappings, 29 whitespace, 707 unassigned ranges
+== 4. Rust consumes Python's output
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+== 5. Rust generates
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+== 6. Python verifies Rust's output with the production Cryptor
+python verified 1746 Rust-produced items, 0 mismatches

@@ -310,6 +310,7 @@
       "m30": "30 min",
       "h1": "1 h",
       "h2": "2 h",
+      "h3": "3 h",
       "noEnd": "Sin hora de fin"
     },
     "cancel": "Cancelar",
@@ -435,5 +436,12 @@
     "namesAndOthers_one": "{{list}} y {{count}} más",
     "namesAndOthers_many": "{{list}} y {{count}} de otros",
     "namesAndOthers_other": "{{list}} y {{count}} más"
+  },
+  "limits": {
+    "free": "Tu plan actual admite reuniones de hasta {{max}} minutos.",
+    "paid": "Las reuniones se pueden programar hasta {{max}} minutos."
+  },
+  "endingSoon": {
+    "message": "Tu reunión terminará en 10 minutos."
   }
 }

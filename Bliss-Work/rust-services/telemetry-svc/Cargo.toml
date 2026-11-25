@@ -1,0 +1,35 @@
+[package]
+name = "telemetry-svc"
+description = "Rust implementation of telemetry-svc."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+bliss-auth = { path = "../crates/bliss-auth" }
+bliss-authz = { path = "../crates/bliss-authz" }
+bliss-config = { path = "../crates/bliss-config" }
+bliss-crypto = { path = "../crates/bliss-crypto", features = ["postgres"] }
+bliss-db = { path = "../crates/bliss-db", features = ["system-scope"] }
+bliss-error = { path = "../crates/bliss-error", features = ["axum"] }
+bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
+bliss-kafka = { path = "../crates/bliss-kafka" }
+bliss-redis = { path = "../crates/bliss-redis" }
+chrono = { version = "0.4", features = ["serde"] }
+metrics = { workspace = true }
+metrics-exporter-prometheus = "0.16"
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v4", "v5", "v7"] }
+
+[lints]
+workspace = true

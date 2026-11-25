@@ -1,0 +1,19 @@
+{
+  "name": "060_truncated_docx",
+  "description": "Truncated docx fails safely with a closed error code",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/truncated_docx.bin"
+    }
+  }
+}

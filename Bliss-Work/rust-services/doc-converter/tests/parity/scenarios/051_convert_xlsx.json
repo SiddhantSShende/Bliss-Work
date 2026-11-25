@@ -1,0 +1,19 @@
+{
+  "name": "051_convert_xlsx",
+  "description": "xlsx -> sheets JSON, in workbook order",
+  "profile": "default",
+  "rules": "../rules/sheets.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.xlsx"
+    }
+  }
+}

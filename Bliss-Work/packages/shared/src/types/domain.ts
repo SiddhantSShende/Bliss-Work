@@ -1866,6 +1866,16 @@ export const MeetingSeriesDTO = SeriesSummaryDTO.extend({
 });
 export type MeetingSeriesDTO = z.infer<typeof MeetingSeriesDTO>;
 
+/** GET /api/v1/meetings/limits — the longest meeting the caller's organization may
+ *  schedule, resolved server-side from its billing entitlement. Informational:
+ *  the scheduling endpoints enforce the same number. */
+export const MeetingLimitsDTO = z.object({
+  maxMinutes: z.number().int().positive(),
+  paid: z.boolean(),
+  message: z.string().optional(),
+});
+export type MeetingLimitsDTO = z.infer<typeof MeetingLimitsDTO>;
+
 export const CallDTO = z.object({
   id: z.string().uuid(),
   orgId: z.string().uuid(),

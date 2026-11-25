@@ -1,0 +1,12 @@
+# crates/bliss-authz/tests/run-live-tests.sh  (2026-11-18T06:32Z; real Redis 7; replays 5,336 cases generated from the REAL Python guard)
+test tests::methods ... ok
+test tests::python_int_grammar ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test a_disabled_guard_allows_everyone_but_still_requires_nothing ... ok
+test every_generated_case_matches_the_real_python_guard ... ok
+test org_helpers_fail_open_and_list_flagged_orgs ... ok
+test production_without_a_redis_url_refuses_to_start_and_development_runs_disabled ... ok
+test python_fail_fast_sequences_are_reproduced_exactly_by_the_rearm_policy ... ok
+test the_default_policy_follows_the_go_twin_and_recovers_one_window_after_the_failure ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

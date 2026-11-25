@@ -253,3 +253,74 @@ async def test_project_reads_expose_status_and_can_complete(db_app):
     async with await _client(OWNER) as c:
         after = await c.get(f"/api/v1/projects/{project_id}")
     assert after.json()["status"] == "COMPLETED"
+
+
+async def _list_ids(as_user: str, org: str = ORG_A, roles: list[str] | None = None) -> set[str]:
+    async with await _client(as_user, org, roles) as c:
+        r = await c.get("/api/v1/projects")
+    assert r.status_code == 200, r.text
+    return {p["id"] for p in r.json() if p["status"] == "COMPLETED"}
+
+
+async def test_completed_project_is_visible_to_every_assigned_member_but_nobody_else(db_app):
+    """Tasks → Completed → Completed Projects: visibility follows assignment to
+    the project, not who created it."""
+    project_id = await _project(ORG_A, OWNER)
+    member_done, member_left, member_ignored, outsider = _id(), _id(), _id(), _id()
+    for user, status in ((member_done, "COMPLETED"), (member_left, "LEFT"), (member_ignored, "IGNORED")):
+        t = await _task(ORG_A, OWNER, project_id)
+        await _assignee_row(ORG_A, t, user, status)
+    t = await _task(ORG_A, OWNER, project_id)
+    await _assignee_row(ORG_A, t, _id(), "COMPLETED")
+    # An assignee on a task of ANOTHER project is not a member of this one.
+    other = await _project(ORG_A, OWNER, "Other project")
+    t = await _task(ORG_A, OWNER, other)
+    await _assignee_row(ORG_A, t, outsider, "COMPLETED")
+    # Make every task completable: drop the LEFT/IGNORED-only tasks' abandonment.
+    t = await _task(ORG_A, OWNER, project_id)
+    await _assignee_row(ORG_A, t, member_done, "COMPLETED")
+
+    # LEFT/IGNORED-only tasks count as abandoned and block completion, so
+    # reopen them as completed work for the purpose of this visibility test.
+    from app.db import session, set_org_context
+    async with session() as db:
+        await set_org_context(db, ORG_A)
+        await db.execute(
+            text("UPDATE task_assignees SET status = 'COMPLETED' WHERE task_id IN "
+                 "(SELECT id FROM tasks WHERE project_id = :p) AND status IN ('LEFT','IGNORED')"),
+            {"p": project_id},
+        )
+        await db.commit()
+    assert (await _complete(project_id, OWNER)).status_code == 200
+
+    # Restore the departed members' own statuses; visibility must not depend on them.
+    async with session() as db:
+        await set_org_context(db, ORG_A)
+        await db.execute(
+            text("UPDATE task_assignees SET status = 'LEFT' WHERE assignee_id = :u"), {"u": member_left}
+        )
+        await db.execute(
+            text("UPDATE task_assignees SET status = 'IGNORED' WHERE assignee_id = :u"), {"u": member_ignored}
+        )
+        await db.commit()
+
+    assert project_id in await _list_ids(OWNER)
+    assert project_id in await _list_ids(member_done)
+    assert project_id in await _list_ids(member_left)
+    assert project_id in await _list_ids(member_ignored)
+    assert project_id not in await _list_ids(outsider)
+    assert project_id not in await _list_ids(_id())
+    # Another org never sees it, even with the same user id and an admin role.
+    assert project_id not in await _list_ids(member_done, org=ORG_B, roles=["org_admin"])
+    # Detail endpoint agrees with the list.
+    async with await _client(member_done) as c:
+        assert (await c.get(f"/api/v1/projects/{project_id}")).status_code == 200
+    async with await _client(outsider) as c:
+        assert (await c.get(f"/api/v1/projects/{project_id}")).status_code == 404
+
+    # Removing a member's assignment removes their access.
+    async with session() as db:
+        await set_org_context(db, ORG_A)
+        await db.execute(text("DELETE FROM task_assignees WHERE assignee_id = :u"), {"u": member_done})
+        await db.commit()
+    assert project_id not in await _list_ids(member_done)

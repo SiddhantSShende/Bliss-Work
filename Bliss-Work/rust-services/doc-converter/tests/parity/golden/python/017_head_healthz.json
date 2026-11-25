@@ -1,0 +1,50 @@
+{
+  "scenario": "017_head_healthz",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "HEAD",
+    "target": "/healthz",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      }
+    ],
+    "body": {
+      "len": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "b64": ""
+    }
+  },
+  "response": {
+    "status": 501,
+    "reason": "Unsupported method ('HEAD')",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:03 GMT"
+      },
+      {
+        "name": "connection",
+        "value": "close"
+      },
+      {
+        "name": "content-type",
+        "value": "text/html;charset=utf-8"
+      },
+      {
+        "name": "content-length",
+        "value": "357"
+      }
+    ],
+    "body": {
+      "len": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "b64": ""
+    }
+  }
+}

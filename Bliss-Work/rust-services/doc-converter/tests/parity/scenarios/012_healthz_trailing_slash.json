@@ -1,0 +1,10 @@
+{
+  "name": "012_healthz_trailing_slash",
+  "description": "No trailing-slash redirect: 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "GET",
+    "target": "/healthz/"
+  }
+}

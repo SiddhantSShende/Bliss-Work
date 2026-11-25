@@ -1,0 +1,19 @@
+{
+  "name": "067_docx_with_links",
+  "description": "Remote linked image and INCLUDETEXT of a local file are not resolved: same PDF as the legacy sandbox",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/docx_with_links.docx"
+    }
+  }
+}

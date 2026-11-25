@@ -41,6 +41,7 @@ import {
   BulkForwardResultDTO,
   CaptchaChallengeDTO,
   CallDTO,
+  MeetingLimitsDTO,
   MeetingRecurrenceInput,
   MeetingSeriesDTO,
   CallChatMessageDTO,
@@ -2713,9 +2714,14 @@ export class ApiClient {
    *  they are already a party to — org_admin sees the unrestricted, org-wide
    *  rollup. `from`/`to` are absolute dates computed by the client in the
    *  viewer's timezone, same rule as `rangeQuery()`. */
-  workspaceAnalyticsOverview(opts: { from?: string; to?: string; projectId?: string } = {}) {
+  workspaceAnalyticsOverview(
+    opts: { from?: string; to?: string; projectId?: string; allTime?: boolean } = {},
+  ) {
     const query = new URLSearchParams();
-    if (opts.from) query.set("from", opts.from);
+    // allTime: the server starts at the workspace's earliest visible task, so
+    // `from` is never sent with it.
+    if (opts.allTime) query.set("allTime", "true");
+    else if (opts.from) query.set("from", opts.from);
     if (opts.to) query.set("to", opts.to);
     if (opts.projectId) query.set("projectId", opts.projectId);
     const qs = query.toString();
@@ -3296,6 +3302,10 @@ export class ApiClient {
 
   /** Schedule a call in a channel, or start one now by omitting scheduledAt.
    *  Everyone in the channel is implicitly invited; there is no link. */
+  /** The longest meeting this org's plan allows (60 min free, 180 min paid). */
+  meetingLimits() {
+    return this.req(this.cfg.messagingBase, "/api/v1/meetings/limits", {}, MeetingLimitsDTO);
+  }
   scheduleChannelCall(
     channelId: string,
     body: {

@@ -1,0 +1,10 @@
+{
+  "name": "019_delete_root",
+  "description": "DELETE is not implemented by the legacy server",
+  "profile": "default",
+  "rules": "../rules/plain.json",
+  "request": {
+    "method": "DELETE",
+    "target": "/"
+  }
+}

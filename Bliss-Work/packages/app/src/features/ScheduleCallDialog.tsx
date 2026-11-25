@@ -7,6 +7,8 @@ import { Button } from "@taskboard/ui";
 import type { CallDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
+import { meetingLimitErrorMessage, meetingLimitMessage } from "../lib/meetingLimits";
+import { useMeetingLimits } from "./useMeetingLimits";
 
 /** Where the dialog is being opened from, which decides what it can offer.
  *
@@ -47,6 +49,7 @@ const DURATION_KEYS: { key: string; minutes: number }[] = [
   { key: "m30", minutes: 30 },
   { key: "h1", minutes: 60 },
   { key: "h2", minutes: 120 },
+  { key: "h3", minutes: 180 },
   { key: "noEnd", minutes: 0 },
 ];
 
@@ -81,9 +84,18 @@ export function ScheduleCallDialog({
   const [when, setWhen] = useState("");
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [created, setCreated] = useState<CallDTO | null>(null);
+  // The plan's cap, resolved by the server. Until it is known the picker shows
+  // what it always showed (minus 3h) and the server still has the last word.
+  const limits = useMeetingLimits();
+  const maxMinutes = limits?.maxMinutes;
   const DURATIONS = useMemo(
-    () => DURATION_KEYS.map((d) => ({ label: t(`schedule.durations.${d.key}`), minutes: d.minutes })),
-    [t],
+    () =>
+      DURATION_KEYS.filter((d) =>
+        // "No end time" is a length like any other now: the server turns it into the plan's
+        // maximum, so it is not offered once the maximum is known. 3h only exists on a plan that has it.
+        maxMinutes === undefined ? d.minutes !== 180 : d.minutes > 0 && d.minutes <= maxMinutes,
+      ).map((d) => ({ label: t(`schedule.durations.${d.key}`), minutes: d.minutes })),
+    [t, maxMinutes],
   );
 
   const create = useMutation({
@@ -104,7 +116,7 @@ export function ScheduleCallDialog({
       // "Meet now" should not make you click twice.
       if (!when && onStarted) onStarted(call);
     },
-    onError: () => toast.error(t("schedule.error")),
+    onError: (err) => toast.error(meetingLimitErrorMessage(t, err) ?? t("schedule.error")),
   });
 
   return (
@@ -178,6 +190,9 @@ export function ScheduleCallDialog({
                 {t("schedule.lengthLabel")}{" "}
                 <span className="font-normal">{t("schedule.lengthHint")}</span>
               </span>
+              {maxMinutes !== undefined && (
+                <span className="text-xs text-muted">{meetingLimitMessage(t, maxMinutes)}</span>
+              )}
               <div className="flex flex-wrap gap-2">
                 {DURATIONS.map((d) => (
                   <Button

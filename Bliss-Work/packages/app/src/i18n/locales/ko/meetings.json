@@ -288,6 +288,7 @@
       "m30": "30분",
       "h1": "1시간",
       "h2": "2시간",
+      "h3": "3시간",
       "noEnd": "종료 시간 없음"
     },
     "cancel": "취소",
@@ -403,5 +404,12 @@
     "listSeparator": ", ",
     "namesAnd": "{{list}} 및 {{last}}",
     "namesAndOthers_other": "{{list}} 외 {{count}}명"
+  },
+  "limits": {
+    "free": "현재 요금제에서는 최대 {{max}}분까지 회의를 진행할 수 있습니다.",
+    "paid": "회의는 최대 {{max}}분까지 예약할 수 있습니다."
+  },
+  "endingSoon": {
+    "message": "회의가 10분 후에 종료됩니다."
   }
 }

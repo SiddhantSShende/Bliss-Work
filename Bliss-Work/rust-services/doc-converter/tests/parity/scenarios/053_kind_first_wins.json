@@ -1,0 +1,19 @@
+{
+  "name": "053_kind_first_wins",
+  "description": "Repeated kind: the first value is used",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx&kind=xls",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  }
+}

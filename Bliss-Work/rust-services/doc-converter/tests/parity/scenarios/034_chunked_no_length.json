@@ -1,0 +1,12 @@
+{
+  "name": "034_chunked_no_length",
+  "description": "Chunked request without Content-Length -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "raw_head": "POST /convert?kind=docx HTTP/1.1\r\nHost: converter\r\nTransfer-Encoding: chunked\r\n\r\n",
+    "body": {
+      "text": "5\r\nhello\r\n0\r\n\r\n"
+    }
+  }
+}

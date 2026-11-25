@@ -1,0 +1,19 @@
+{
+  "name": "052_kind_percent_encoded",
+  "description": "kind=d%6Fcx decodes to docx",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=d%6Fcx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  }
+}

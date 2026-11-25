@@ -2169,6 +2169,9 @@ func (s *Store) EmitCallLifecycle(ctx context.Context, c *CallDTO, n CallNotice)
 	if c.ScheduledAt != nil {
 		evt.ScheduledAt = *c.ScheduledAt
 	}
+	if c.EndsAt != nil {
+		evt.EndsAt = *c.EndsAt
+	}
 	return s.withBypass(ctx, func(tx pgx.Tx) error {
 		// A ring is read aloud ("X added you to ..."), and so are the three
 		// ring-resolution events below ("X declined" / "X did not answer" /

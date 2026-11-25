@@ -1,0 +1,21 @@
+-- 0048_call_ending_warning.sql — remembers which end time a call's "10 minutes
+-- left" notice was sent for.
+--
+-- IDEMPOTENT (Store.Migrate re-Execs every file on every boot).
+--
+-- The sweeper (api/calls_sweepers.go) claims a LIVE call whose `ends_at` is inside
+-- the warning window and has not yet been warned FOR THAT end time, in the same
+-- statement that records it. Storing the end time itself (not a boolean) is what
+-- makes both required properties fall out of one comparison:
+--   * once per meeting: after the claim, ending_warned_for = ends_at, so no replica
+--     and no later tick matches it again;
+--   * a changed end time re-arms it: a new ends_at differs from the stored one, so
+--     the notice is computed from the NEW end and never from the old.
+-- Nullable, no default: every existing call is "not warned", which is correct —
+-- only calls still LIVE inside the window are ever considered, and one that is
+-- already inside it at deploy time is warned once.
+--
+-- No new index: the open-calls partial index from 0027 (ends_at WHERE status IN
+-- ('SCHEDULED','LIVE')) already bounds the sweeper's scan.
+
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS ending_warned_for timestamptz;

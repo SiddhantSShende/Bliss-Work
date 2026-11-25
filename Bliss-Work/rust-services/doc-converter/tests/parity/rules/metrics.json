@@ -1,0 +1,36 @@
+{
+  "headers": {
+    "ignore": [
+      {
+        "name": "server",
+        "reason": "Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract."
+      },
+      {
+        "name": "date",
+        "reason": "Wall-clock time of the response."
+      },
+      {
+        "name": "connection",
+        "reason": "Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly."
+      },
+      {
+        "name": "content-length",
+        "reason": "The page length varies with the digit count of the timing values normalized in the body. Body integrity is still enforced: the capture client fails on any response shorter than its declared length."
+      }
+    ]
+  },
+  "body": {
+    "normalize": [
+      {
+        "pattern": "(?m)^(doc_converter_request_duration_seconds_(?:bucket|sum)\\{[^}]*\\}) \\S+$",
+        "replace": "$1 <timing>",
+        "reason": "Histogram bucket counts and sums depend on how long each conversion took; the metric names, labels, and the _count lines are still compared exactly."
+      },
+      {
+        "pattern": "(?m)^(doc_converter_uptime_seconds) \\S+$",
+        "replace": "$1 <uptime>",
+        "reason": "Process uptime."
+      }
+    ]
+  }
+}

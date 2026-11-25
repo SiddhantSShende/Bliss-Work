@@ -1,0 +1,19 @@
+{
+  "name": "068_xlsx_formulas",
+  "description": "Formulas with no cached value (incl. WEBSERVICE/HYPERLINK) render exactly as in the legacy sandbox",
+  "profile": "default",
+  "rules": "../rules/sheets.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/xlsx_formulas.xlsx"
+    }
+  }
+}

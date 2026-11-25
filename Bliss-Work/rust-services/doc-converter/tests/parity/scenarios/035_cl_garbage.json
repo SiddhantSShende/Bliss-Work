@@ -1,0 +1,9 @@
+{
+  "name": "035_cl_garbage",
+  "description": "Non-numeric Content-Length (legacy: 415; hyper rejects framing itself)",
+  "profile": "default",
+  "rules": "../rules/error-json-framing-415.json",
+  "request": {
+    "raw_head": "POST /convert?kind=docx HTTP/1.1\r\nHost: converter\r\nContent-Length: abc\r\n\r\n"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "042_zip_as_doc",
+  "description": "ZIP bytes under an OLE kind -> 415",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=doc",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  }
+}

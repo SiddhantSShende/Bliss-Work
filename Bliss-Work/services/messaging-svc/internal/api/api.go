@@ -93,6 +93,9 @@ type Server struct {
 	// case none of the /mail/ext routes or the OAuth callback are registered.
 	ext    *service.Service
 	extCfg config.ExtMailConfig
+	// meetingLimits caps meeting length by the org's subscription (see
+	// meeting_limits.go). nil (tests) applies no cap; main always sets it.
+	meetingLimits *meetingLimiter
 	// planSeen throttles recording a member's plan claim (org → last write).
 	planSeen sync.Map
 }
@@ -431,6 +434,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 
 			// Meetings: an explicit roster, so a link means something.
 			r.Post("/meetings", s.scheduleMeeting)
+			r.Get("/meetings/limits", s.getMeetingLimits)
 			// The series behind a repeating meeting. Organiser only, decided in
 			// the store. See meeting_series.go for why the series, not one
 			// occurrence, is what these change.

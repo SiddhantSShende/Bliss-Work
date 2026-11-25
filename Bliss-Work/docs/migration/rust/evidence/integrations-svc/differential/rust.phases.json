@@ -1,0 +1,71 @@
+{
+ "after_kafka_recovery": {
+  "distinct_event_ids": 3,
+  "events_for_connection": 3,
+  "outbox_published": 3
+ },
+ "after_redis_recovery": {
+  "authenticated_get": 200
+ },
+ "prep": {
+  "connect_status": 200
+ },
+ "redis_outage": {
+  "authenticated_get": [
+   200,
+   [
+    {
+     "createdAt": "<ts>",
+     "displayLabel": "Acme",
+     "id": "<uuid>",
+     "lastError": null,
+     "provider": "slack",
+     "scopeKind": "org",
+     "scopes": [
+      "chat:write",
+      "channels:read",
+      "users:read",
+      "im:history"
+     ],
+     "status": "connected",
+     "updatedAt": "<ts>",
+     "webhookUrl": null
+    }
+   ]
+  ],
+  "healthz": 200,
+  "public_route": 404,
+  "readyz": 200
+ },
+ "send_during_kafka_outage": {
+  "health_statuses": [
+   200,
+   200
+  ],
+  "outbox": {
+   "dead": 0,
+   "n": 3,
+   "pub": 0
+  },
+  "send_statuses": [
+   200,
+   200,
+   200
+  ]
+ },
+ "shutdown": {
+  "exit_code": 0,
+  "stopped_within_10s": true
+ },
+ "slow_send": {
+  "activity_rows": 4,
+  "body": {
+   "externalId": "1700000000.000004",
+   "provider": "slack",
+   "status": "sent"
+  },
+  "claim_status": "sent",
+  "elapsed_ge_3s": true,
+  "status": 200
+ }
+}

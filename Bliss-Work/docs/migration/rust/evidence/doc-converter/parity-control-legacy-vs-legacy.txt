@@ -1,0 +1,5 @@
+== build tools
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.30s
+== control: legacy vs a second legacy instance
+== parity (live, parity-legacy-lo) -> .parity-out/control
+62 scenarios: 62 passed (0 with accepted differences), 0 failed

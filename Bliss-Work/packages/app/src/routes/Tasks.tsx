@@ -40,6 +40,14 @@ export function Tasks() {
     if (view !== "completed") setCompletedView("tasks");
   }, [view]);
   const showCompletedProjects = view === "completed" && completedView === "projects";
+  // Completing a project invalidates the cache of the person who completed it
+  // only; every other member's cached list (60 s staleTime) still has it as
+  // ACTIVE. Opening Completed Projects asks the server again, so a member sees
+  // a project the moment it is completed rather than up to a minute later.
+  const refetchProjects = projects.refetch;
+  useEffect(() => {
+    if (showCompletedProjects) void refetchProjects();
+  }, [showCompletedProjects, refetchProjects]);
 
   // CreateTaskDialog seeds its assignee set from `preselect` in an effect keyed
   // on `open` alone, so the preselect must be committed in the SAME render pass

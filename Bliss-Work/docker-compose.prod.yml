@@ -270,9 +270,10 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "80:80"     # ACME HTTP-01 challenge + HTTP→HTTPS redirect
-      - "443:443"   # HTTPS
+      - "80:80"     # ACME HTTP-01 challenge + HTTP→HTTPS redirect (communication.rnrtechs.com, blissworknetwork.com)
+      - "443:443"   # HTTPS (communication.rnrtechs.com, blissworknetwork.com)
       - "443:443/udp" # HTTP/3 (QUIC)
+      - "192.168.30.200:8088:8088" # app.blissworknetwork.com, private-only, behind the shared nginx-proxy at 192.168.30.2
     environment:
       # `:?` — REQUIRED, not optional. caddy is the one service that does NOT
       # inherit `env_file: .env.prod` (it declares its own ports and volumes), so
@@ -292,7 +293,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./infra/caddy/Caddyfile.waf:/etc/caddy/Caddyfile:ro  # WAF variant (Coraza, DetectionOnly)
+      - ./infra/caddy/Caddyfile.internal:/etc/caddy/Caddyfile:ro  # adds app.blissworknetwork.com on :8088 behind the shared proxy; communication.rnrtechs.com/blissworknetwork.com unchanged. Caddyfile.waf kept on disk as the rollback artifact.
       - ./infra/caddy/coraza:/etc/caddy/coraza:ro            # WAF engine config + CRS tuning
       - /home/ubuntu/BlissWork/Bliss-Website/dist:/srv/blisswork:ro  # BlissWork marketing site (static SPA)
       - caddy_data:/data     # persisted certs + ACME account (DO NOT lose this)

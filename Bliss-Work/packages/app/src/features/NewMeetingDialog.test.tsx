@@ -20,7 +20,13 @@ import { addPerson, channelsPageOf, directoryPageOf } from "../test/meetingPagin
 import { useSession } from "../store/session";
 
 const h = vi.hoisted(() => ({
-  api: { scheduleMeeting: vi.fn(), createCallInvite: vi.fn(), directoryPage: vi.fn(), channelsPage: vi.fn() },
+  api: {
+    scheduleMeeting: vi.fn(),
+    createCallInvite: vi.fn(),
+    directoryPage: vi.fn(),
+    channelsPage: vi.fn(),
+    meetingLimits: vi.fn(),
+  },
 }));
 vi.mock("../lib/runtime", () => ({
   useRuntime: () => ({ api: h.api, config: { webBaseUrl: "https://app.test" } }),
@@ -57,6 +63,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(OPENED_AT);
   h.api.scheduleMeeting.mockReset().mockResolvedValue({ id: "call-1" });
+  // Unknown until a test says otherwise: the form must not block on it.
+  h.api.meetingLimits.mockReset().mockRejectedValue(new Error("unavailable"));
   h.api.createCallInvite
     .mockReset()
     .mockResolvedValue({ id: "invite-1", callId: "call-1", token: "tok_abc", expiresAt: "2026-09-16T10:00:00.000Z" });
@@ -145,6 +153,50 @@ describe("NewMeetingDialog", () => {
     await user.type(screen.getByPlaceholderText("Enter meeting title"), "Design review");
     expect(screen.getByText("Design review")).toBeInTheDocument();
     expect(screen.queryByText("Untitled meeting")).not.toBeInTheDocument();
+  });
+});
+
+describe("meeting length limits (plan)", () => {
+  async function fillAndPickTimes(user: ReturnType<typeof userEvent.setup>, endHour: number, endMinute: number) {
+    await user.type(screen.getByPlaceholderText("Enter meeting title"), "Long one");
+    await addPerson(user, /Ada Lovelace/);
+    await setClockTime(user, "Start Time", 14, 0);
+    await setClockTime(user, "End Time", endHour, endMinute);
+  }
+
+  it("free plan: refuses more than 60 minutes with the plan message and sends nothing", async () => {
+    h.api.meetingLimits.mockResolvedValue({ maxMinutes: 60, paid: false });
+    const user = openDialog();
+    await screen.findByRole("button", { name: "Start Meeting" });
+    await waitFor(() => expect(h.api.meetingLimits).toHaveBeenCalled());
+    await fillAndPickTimes(user, 15, 30);
+    await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
+
+    expect(await screen.findByText("Your current plan supports meetings up to 60 minutes.")).toBeInTheDocument();
+    expect(h.api.scheduleMeeting).not.toHaveBeenCalled();
+  });
+
+  it("free plan: exactly 60 minutes is accepted", async () => {
+    h.api.meetingLimits.mockResolvedValue({ maxMinutes: 60, paid: false });
+    const user = openDialog();
+    await waitFor(() => expect(h.api.meetingLimits).toHaveBeenCalled());
+    await fillAndPickTimes(user, 15, 0);
+    await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
+    await waitFor(() => expect(h.api.scheduleMeeting).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 60 })));
+  });
+
+  it("paid plan: 180 minutes is accepted and 181+ is refused with the paid message", async () => {
+    h.api.meetingLimits.mockResolvedValue({ maxMinutes: 180, paid: true });
+    const user = openDialog();
+    await waitFor(() => expect(h.api.meetingLimits).toHaveBeenCalled());
+    await fillAndPickTimes(user, 17, 30);
+    await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
+    expect(await screen.findByText("Meetings can be scheduled for up to 180 minutes.")).toBeInTheDocument();
+    expect(h.api.scheduleMeeting).not.toHaveBeenCalled();
+
+    await setClockTime(user, "End Time", 17, 0);
+    await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
+    await waitFor(() => expect(h.api.scheduleMeeting).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 180 })));
   });
 });
 

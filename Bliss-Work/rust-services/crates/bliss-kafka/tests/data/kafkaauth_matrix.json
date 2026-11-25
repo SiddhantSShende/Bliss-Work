@@ -1,0 +1,1596 @@
+[
+ {
+  "env": {},
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": " "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "plaintext"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": " plaintext "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "\tPlaintext\t"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "ssl"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "Sasl_Ssl"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_plaintext"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"SASL\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "tls"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"TLS\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "plain text"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"PLAIN TEXT\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "\u00dcn\u00ef"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"\u00dcN\u00cf\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "\u00df"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"\u00df\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "a\"b"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"A\\\"B\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "a\\b"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"A\\\\B\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL=\"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\"; want one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "\u00a0ssl"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "ssl\u2003"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": ""
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "PLAIN"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "plain"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 "
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "foo"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "\u00dfx"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": ""
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "PLAIN"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "plain"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 "
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "foo"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "\u00dfx"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": ""
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "PLAIN"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "plain"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 "
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "foo"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "\u00dfx"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "PLAIN"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "plain"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM-SHA-1\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "foo"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"FOO\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM_SHA_256\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "\u00dfx"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"\u00dfX\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "PLAIN"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "plain"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM-SHA-1\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "foo"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"FOO\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM_SHA_256\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "\u00dfx"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"\u00dfX\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "PLAIN",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "plain",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 ",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "foo",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_MECHANISM": "\u00dfx",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "PLAIN",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "plain",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 ",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "foo",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_MECHANISM": "\u00dfx",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "PLAIN",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "plain",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 ",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "foo",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "\u00dfx",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "PLAIN",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "plain",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 ",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM-SHA-1\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "foo",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"FOO\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM_SHA_256\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "\u00dfx",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"\u00dfX\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "PLAIN",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "plain",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": " scram-sha-256 ",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "scram-sha-512",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "SCRAM-SHA-1",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM-SHA-1\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "foo",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"FOO\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "SCRAM_SHA_256",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"SCRAM_SHA_256\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "sasl_ssl",
+   "KAFKA_SASL_USERNAME": " ",
+   "KAFKA_SASL_PASSWORD": " ",
+   "KAFKA_SASL_MECHANISM": "\u00dfx",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SASL_MECHANISM=\"\u00dfX\"; want one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": ""
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open /ca/missing.pem: no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open /ca/missing.pem: no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/empty.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SSL_CA_LOCATION /ca/empty.pem: no certificates parsed"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/empty.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SSL_CA_LOCATION /ca/empty.pem: no certificates parsed"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/empty.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/empty.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SSL_CA_LOCATION /ca/garbage.pem: no certificates parsed"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SSL_CA_LOCATION /ca/garbage.pem: no certificates parsed"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage_then_valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage_then_valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage_then_valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/garbage_then_valid.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: read /ca: is a directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: read /ca: is a directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "relative.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open relative.pem: no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "relative.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open relative.pem: no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "relative.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "relative.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem "
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open /ca/valid.pem : no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem "
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open /ca/valid.pem : no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem "
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open /ca/missing.pem: no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem",
+   "KAFKA_SASL_USERNAME": "u",
+   "KAFKA_SASL_PASSWORD": "p",
+   "KAFKA_SASL_MECHANISM": "bad"
+  },
+  "started": false,
+  "error": "kafkaauth: read KAFKA_SSL_CA_LOCATION: open /ca/missing.pem: no such file or directory"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+   "KAFKA_SSL_CA_LOCATION": "/ca/valid.pem",
+   "KAFKA_SASL_MECHANISM": "bad"
+  },
+  "started": false,
+  "error": "kafkaauth: KAFKA_SECURITY_PROTOCOL requests SASL but KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD are not both set"
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "PLAINTEXT",
+   "KAFKA_SASL_MECHANISM": "bad",
+   "KAFKA_SSL_CA_LOCATION": "/ca/missing.pem"
+  },
+  "started": true
+ },
+ {
+  "env": {
+   "KAFKA_SECURITY_PROTOCOL": "SSL",
+   "KAFKA_SASL_MECHANISM": "bad"
+  },
+  "started": true
+ }
+]

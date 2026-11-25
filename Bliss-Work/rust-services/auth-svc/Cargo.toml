@@ -1,0 +1,32 @@
+[package]
+name = "auth-svc"
+description = "Rust port of auth-svc: the pieces that do not depend on the open JWT-aud / D-04 / D-07 / BW2-03 decisions. Source only; no HTTP server, database or Kafka wiring yet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# STATUS: written without a compiler; never compiled or executed. Not yet a workspace member:
+# the lead adds "auth-svc" to rust-services/Cargo.toml `members` and the matching
+# [[package]] entry to Cargo.lock (see docs/migration/rust/auth-svc-migration.md, section
+# "Needed by the lead").
+
+[dependencies]
+argon2 = { workspace = true }
+base64 = "0.22"
+bliss-authz = { path = "../crates/bliss-authz" }
+bliss-config = { path = "../crates/bliss-config" }
+bliss-observability = { path = "../crates/bliss-observability" }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+regex = { workspace = true }
+ring = "0.17"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = "0.10"
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[lints]
+workspace = true

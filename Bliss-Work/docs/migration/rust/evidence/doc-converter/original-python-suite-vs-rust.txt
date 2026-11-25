@@ -1,0 +1,20 @@
+test_second_concurrent_job_is_answered_busy (tests.test_server.Concurrency.test_second_concurrent_job_is_answered_busy) ... ok
+test_response_never_echoes_input (tests.test_server.HappyPath.test_response_never_echoes_input) ... ok
+test_spreadsheets_become_sheets_json_in_workbook_order (tests.test_server.HappyPath.test_spreadsheets_become_sheets_json_in_workbook_order) ... ok
+test_word_and_powerpoint_become_pdf (tests.test_server.HappyPath.test_word_and_powerpoint_become_pdf) ... ok
+test_missing_or_zero_length_is_refused (tests.test_server.HostileInput.test_missing_or_zero_length_is_refused) ... ok
+test_ole_and_zip_swapped_is_refused (tests.test_server.HostileInput.test_ole_and_zip_swapped_is_refused) ... ok
+test_oversized_input_is_refused_without_reading_the_body (tests.test_server.HostileInput.test_oversized_input_is_refused_without_reading_the_body) ... ok
+test_renamed_executable_is_refused_before_libreoffice (tests.test_server.HostileInput.test_renamed_executable_is_refused_before_libreoffice) ... ok
+test_server_stays_healthy_after_all_of_the_above (tests.test_server.HostileInput.test_server_stays_healthy_after_all_of_the_above) ... ok
+test_truncated_and_corrupt_files_fail_safely (tests.test_server.HostileInput.test_truncated_and_corrupt_files_fail_safely) ... ok
+test_unknown_kind_is_refused (tests.test_server.HostileInput.test_unknown_kind_is_refused) ... ok
+test_zip_bomb_by_entry_count_is_rejected (tests.test_server.HostileInput.test_zip_bomb_by_entry_count_is_rejected) ... ok
+test_zip_bomb_by_ratio_is_rejected_before_libreoffice (tests.test_server.HostileInput.test_zip_bomb_by_ratio_is_rejected_before_libreoffice) ... ok
+test_oversized_output_is_rejected_and_nothing_partial_is_returned (tests.test_server.OutputCap.test_oversized_output_is_rejected_and_nothing_partial_is_returned) ... ok
+test_slow_job_is_killed (tests.test_server.Timeout.test_slow_job_is_killed) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 32.919s
+
+OK

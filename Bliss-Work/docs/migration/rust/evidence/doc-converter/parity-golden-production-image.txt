@@ -1,0 +1,10 @@
+== build tools
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.34s
+== build image bliss/doc-converter-rust:dev
+sha256:f0ce9da880710d554c1abfce3852b49593a83b9c328f7ff219f40591390c6bc8
+== fresh instances
+== parity (golden, dev) -> .parity-out/golden-dev-scenarios
+[PASS (accepted differences)] 032_cl_negative
+[PASS (accepted differences)] 035_cl_garbage
+[PASS (accepted differences)] 991_cl_plus_sign
+62 scenarios: 62 passed (3 with accepted differences), 0 failed

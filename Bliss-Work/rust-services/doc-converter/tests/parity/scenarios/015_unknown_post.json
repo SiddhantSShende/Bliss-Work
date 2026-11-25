@@ -1,0 +1,19 @@
+{
+  "name": "015_unknown_post",
+  "description": "POST to an unknown path: 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/nope",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "text": "hello"
+    }
+  }
+}

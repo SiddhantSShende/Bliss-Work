@@ -1,0 +1,19 @@
+{
+  "name": "063_zip_bomb_ratio",
+  "description": "8 MiB of zeros in a ~8 KiB zip: refused by ratio before LibreOffice -> 422 limit",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/zip_bomb_ratio.zip"
+    }
+  }
+}

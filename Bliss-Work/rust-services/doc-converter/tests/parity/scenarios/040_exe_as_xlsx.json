@@ -1,0 +1,19 @@
+{
+  "name": "040_exe_as_xlsx",
+  "description": "A renamed executable as xlsx is refused before LibreOffice -> 415",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/exe.bin"
+    }
+  }
+}

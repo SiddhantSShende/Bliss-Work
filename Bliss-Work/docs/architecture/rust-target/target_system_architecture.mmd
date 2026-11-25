@@ -1,0 +1,120 @@
+%% BlissWork — Target System Architecture (Rust migration end-state)
+%% Solid arrows = synchronous (HTTP/gRPC-style); dashed arrows = asynchronous (Kafka/Redis pub-sub)
+%% Every node keeps its CURRENT database/queue ownership — this diagram changes implementation language, not topology.
+flowchart TB
+    subgraph Frontends["Frontend apps (unchanged — out of scope for this migration)"]
+        WEB["apps/web (React SPA)"]
+        DESK["apps/desktop (Electron: renderer + utility process)"]
+        MOB["apps/mobile (React Native)"]
+    end
+
+    SHARED["packages/shared\n(ApiClient / WsClient / GraphQL ops — the ONE compatibility boundary)"]
+    WEB --> SHARED
+    DESK --> SHARED
+    MOB --> SHARED
+
+    EDGE["Caddy (WAF, TLS) → nginx (static) / backend routing"]
+    SHARED -->|HTTPS| EDGE
+    SHARED -.->|WSS| EDGE
+
+    subgraph RustCore["Rust services (migrated)"]
+        AUTH["auth-svc (Rust)\nauthdb"]
+        TASK["task-svc (Rust)\ntaskdb"]
+        MSG["messaging-svc (Rust)\nmessagingdb\n(chat/calls/mail/maps modules)"]
+        NOTIF["notification-svc (Rust)\nnotificationdb"]
+        INTEG["integrations-svc (Rust)\nintegrationsdb"]
+        BILL["billing-svc (Rust)\nbillingdb"]
+        TELE["telemetry-svc (Rust)\ntelemetrydb"]
+        STICKY["sticky-svc (Rust)\nstickydb"]
+        RELAY["sticky-relay (Rust)"]
+        EMAIL["email-worker (Rust)\nemaildb"]
+        DOC["doc-converter (Rust)\n(sandboxed LibreOffice wrapper)"]
+        WSGW["ws-gateway (Rust)\n+ delivery-svc (routed mode, dormant)"]
+    end
+
+    subgraph NodeCore["Node/TS (retained by default)"]
+        GRAPH["graph-gw\n(read-only GraphQL BFF)"]
+    end
+
+    subgraph GoDecision["Owner decision pending"]
+        REGION["region-bridge\n(migrate-or-retire; NOT deployed today)"]
+    end
+
+    EDGE --> AUTH
+    EDGE --> TASK
+    EDGE --> MSG
+    EDGE --> NOTIF
+    EDGE --> INTEG
+    EDGE --> BILL
+    EDGE --> TELE
+    EDGE --> STICKY
+    EDGE --> GRAPH
+    EDGE -.->|WSS| WSGW
+
+    GRAPH -->|read-only composition| AUTH
+    GRAPH --> TASK
+    GRAPH --> MSG
+    GRAPH --> TELE
+    GRAPH --> NOTIF
+
+    subgraph SharedCrates["Shared Rust crates (bliss-*)"]
+        BAUTH["bliss-auth / bliss-authz\n(replaces jwks_auth+jwtauth, authz_version+authzver)"]
+        BDB["bliss-db\n(SQLx, per-request SET LOCAL app.org_id)"]
+        BCRYPTO["bliss-crypto\n(AES-256-GCM envelope, KEK providers)"]
+        BAUDIT["bliss-audit\n(hash-chain write/verify)"]
+        BOUTBOX["bliss-outbox / bliss-kafka"]
+    end
+
+    AUTH -.-> BAUTH
+    TASK -.-> BAUTH
+    MSG -.-> BAUTH
+    AUTH --> BDB
+    TASK --> BDB
+    MSG --> BDB
+    AUTH --> BAUDIT
+    AUTH --> BCRYPTO
+    MSG --> BCRYPTO
+    INTEG --> BCRYPTO
+    TASK --> BCRYPTO
+    TELE --> BCRYPTO
+
+    subgraph Infra["Shared infrastructure (unchanged)"]
+        PG[("Postgres\n9 physically separate databases\nRLS: authdb/integrationsdb/messagingdb/stickydb/taskdb/telemetrydb\nNO RLS: billingdb/notificationdb/emaildb — D-01/D-02")]
+        REDIS[("Redis\nauthz:v:* / authz:ready / orgsusp:*\npresence:*, outbox:user:* (ws-gateway)")]
+        KAFKA[("Kafka\n11 topics incl. DLQs\nauth.events, task.events.v1, messaging.events.v1,\nnotification.events.v1, routing.events.v1,\nintegration.events.v1, billing.events.v1 (lazy)")]
+        VAULT[("HashiCorp Vault Transit\n(prod KEK backend — config unconfirmed, D-03)"]
+        LIVEKIT[("LiveKit SFU + coturn\n(call media/signaling)")]
+    end
+
+    AUTH --> PG
+    TASK --> PG
+    MSG --> PG
+    NOTIF --> PG
+    INTEG --> PG
+    BILL --> PG
+    TELE --> PG
+    STICKY --> PG
+    EMAIL --> PG
+
+    AUTH -.-> REDIS
+    TASK -.-> REDIS
+    MSG -.-> REDIS
+    WSGW -.-> REDIS
+    NOTIF -.-> REDIS
+
+    AUTH -.-> KAFKA
+    TASK -.-> KAFKA
+    MSG -.-> KAFKA
+    NOTIF -.-> KAFKA
+    INTEG -.-> KAFKA
+    BILL -.-> KAFKA
+    WSGW -.->|consume, broadcast or routed mode| KAFKA
+    REGION -.->|Kafka<->NATS bridge, dormant| KAFKA
+
+    BCRYPTO -.-> VAULT
+    MSG --> LIVEKIT
+    WSGW --> LIVEKIT
+
+    RELAY --> STICKY
+    WSGW -->|internal push, routed mode only| WSGW
+    WSGW -->|delivery-ack| MSG

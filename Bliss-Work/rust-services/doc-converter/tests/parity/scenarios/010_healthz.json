@@ -1,0 +1,10 @@
+{
+  "name": "010_healthz",
+  "description": "GET /healthz is 200 'ok' text/plain",
+  "profile": "default",
+  "rules": "../rules/plain.json",
+  "request": {
+    "method": "GET",
+    "target": "/healthz"
+  }
+}

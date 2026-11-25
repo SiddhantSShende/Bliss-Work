@@ -288,6 +288,7 @@
       "m30": "30 分钟",
       "h1": "1 小时",
       "h2": "2 小时",
+      "h3": "3 小时",
       "noEnd": "无结束时间"
     },
     "cancel": "取消",
@@ -403,5 +404,12 @@
     "listSeparator": "、",
     "namesAnd": "{{list}}和{{last}}",
     "namesAndOthers_other": "{{list}}等另外 {{count}} 人"
+  },
+  "limits": {
+    "free": "您当前的套餐支持最长 {{max}} 分钟的会议。",
+    "paid": "会议最长可安排 {{max}} 分钟。"
+  },
+  "endingSoon": {
+    "message": "您的会议将在 10 分钟后结束。"
   }
 }

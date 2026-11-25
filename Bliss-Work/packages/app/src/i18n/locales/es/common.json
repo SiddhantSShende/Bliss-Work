@@ -94,7 +94,8 @@
   "activityRange": {
     "last7": "Últimos 7 días",
     "last30": "Últimos 30 días",
-    "last90": "Últimos 90 días"
+    "last90": "Últimos 90 días",
+    "all": "Todo el tiempo"
   },
   "connection": {
     "unreachable": "No se puede conectar con el servidor. Reintentando…",

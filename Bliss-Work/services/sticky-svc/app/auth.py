@@ -126,6 +126,8 @@ async def verify_bearer(authorization: str | None, method: str = "POST") -> Prin
     org_id = claims.get("org_id")
     if not sub or not org_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing claims")
+    if not isinstance(sub, str) or not isinstance(org_id, str):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing claims")
 
     try:
         await _authz_guard.check(claims, method)

@@ -1,0 +1,67 @@
+# Isolated stack for doc-converter parity testing. It shares NOTHING with the
+# running production stack: its own compose project, its own internal-only network
+# (no route to the internet, the host, or any other container), no published ports,
+# no env_file, no secrets, no volumes except the sandbox's own tmpfs.
+#
+#   LEGACY_IMAGE=task-board/doc-converter:63ecf26b \
+#   RUST_IMAGE=bliss/doc-converter-rust:dev \
+#     docker compose -f doc-converter/tests/parity/docker-compose.parity.yml up -d
+#
+# The sandbox flags mirror the production service in docker-compose.prod.yml
+# (read-only rootfs, tmpfs /tmp, all capabilities dropped, init, cpu/mem/pids caps).
+name: bliss-rust-parity-doc-converter
+
+x-sandbox: &sandbox
+  read_only: true
+  tmpfs: ["/tmp:size=512m"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  pids_limit: 256
+  mem_limit: 1280m
+  cpus: 2.0
+  networks: [parity]
+  labels: { bliss.rust.parity: "1" }
+
+x-legacy: &legacy
+  <<: *sandbox
+  image: ${LEGACY_IMAGE:-task-board/doc-converter:63ecf26b}
+
+x-rust: &rust
+  <<: *sandbox
+  image: ${RUST_IMAGE:-bliss/doc-converter-rust:dev}
+
+services:
+  # ---- reference implementation (Python) ------------------------------------
+  legacy-default: *legacy
+  legacy-tiny-output:
+    <<: *legacy
+    environment: { CONVERT_MAX_OUTPUT_BYTES: "200" }
+  legacy-short-timeout:
+    <<: *legacy
+    environment: { CONVERT_TIMEOUT_SECONDS: "1" }
+  legacy-one-slot:
+    <<: *legacy
+    environment: { CONVERT_CONCURRENCY: "1" }
+  # A second, identically-configured legacy instance. Diffing legacy against
+  # legacy measures the noise floor of the harness itself (see README).
+  legacy-control:
+    <<: *legacy
+    profiles: [control]
+
+  # ---- Rust implementation --------------------------------------------------
+  rust-default: *rust
+  rust-tiny-output:
+    <<: *rust
+    environment: { CONVERT_MAX_OUTPUT_BYTES: "200" }
+  rust-short-timeout:
+    <<: *rust
+    environment: { CONVERT_TIMEOUT_SECONDS: "1" }
+  rust-one-slot:
+    <<: *rust
+    environment: { CONVERT_CONCURRENCY: "1" }
+
+networks:
+  parity:
+    internal: true
+    labels: { bliss.rust.parity: "1" }

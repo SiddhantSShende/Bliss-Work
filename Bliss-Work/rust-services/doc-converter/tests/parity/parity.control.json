@@ -1,0 +1,11 @@
+{
+  "legacy_label": "python-doc-converter (task-board/doc-converter:63ecf26b) instance A",
+  "rust_label": "python-doc-converter (task-board/doc-converter:63ecf26b) instance B  [CONTROL RUN]",
+  "profiles": {
+    "default":       {"legacy": "http://legacy-default:9000",       "rust": "http://legacy-control:9000"},
+    "tiny-output":   {"legacy": "http://legacy-tiny-output:9000",   "rust": "http://legacy-tiny-output:9000"},
+    "short-timeout": {"legacy": "http://legacy-short-timeout:9000", "rust": "http://legacy-short-timeout:9000"},
+    "one-slot":      {"legacy": "http://legacy-one-slot:9000",      "rust": "http://legacy-one-slot:9000"}
+  },
+  "timeout_secs": 240
+}

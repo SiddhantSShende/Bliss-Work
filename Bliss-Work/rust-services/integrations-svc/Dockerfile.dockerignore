@@ -1,0 +1,11 @@
+*
+!rust-services
+!rust-services/**
+!services
+!services/integrations-svc
+!services/integrations-svc/migrations
+!services/integrations-svc/migrations/**
+rust-services/target
+**/tests
+**/*.env
+**/.env*

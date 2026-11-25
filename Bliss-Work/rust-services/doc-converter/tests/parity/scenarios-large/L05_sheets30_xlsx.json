@@ -1,0 +1,19 @@
+{
+  "name": "L05_sheets30_xlsx",
+  "description": "Large fixture sheets30.xlsx -> same artifact as the legacy sandbox",
+  "profile": "default",
+  "rules": "../rules/sheets.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/large/sheets30.xlsx"
+    }
+  }
+}

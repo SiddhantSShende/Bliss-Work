@@ -1,0 +1,453 @@
+# cargo test --workspace --locked   (2026-11-18T06:34Z, toolchain 1.100.0, pinned image; default features: the Postgres/Redis/Kafka-dependent tests are #[ignore] or in the run-*-tests.sh scripts)
+     Running unittests src/lib.rs (target/debug/build/bliss-auth/bff0f0290a5f69ec/out/bliss_auth-bff0f0290a5f69ec)
+test resilience::tests::a_cancelled_probe_reopens_the_breaker ... ok
+test resilience::tests::breaker_opens_after_fail_max_probes_once_after_reset_and_reopens_on_probe_failure ... ok
+test resilience::tests::jitter_is_a_fraction ... ok
+test resilience::tests::a_non_transient_error_is_not_retried_and_counts_as_breaker_success ... ok
+test resilience::tests::an_open_breaker_short_circuits_without_calling ... ok
+test resilience::tests::retries_transient_errors_with_full_jitter_and_stops_at_the_attempt_limit ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/http_fetcher.rs (target/debug/build/bliss-auth/59f0c448b0ce46c2/out/http_fetcher-59f0c448b0ce46c2)
+test a_refused_connection_is_transient ... ok
+test a_body_that_is_not_json_is_not_transient ... ok
+test a_200_json_document_is_returned_and_the_request_id_is_forwarded ... ok
+test redirects_are_not_followed_and_are_not_transient ... ok
+test status_classes ... ok
+test a_server_that_never_answers_times_out_and_is_transient ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+     Running tests/jwks_parity.rs (target/debug/build/bliss-auth/8dc56c23b1e39bbb/out/jwks_parity-8dc56c23b1e39bbb)
+test every_scenario_matches_the_real_python_cache ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/python_parity.rs (target/debug/build/bliss-auth/122a13c924cbeeaf/out/python_parity-122a13c924cbeeaf)
+test every_generated_case_matches_the_real_python_verify_bearer ... ignored, needs the throwaway redis
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/bliss-authz/a84ed90e62af5d74/out/bliss_authz-a84ed90e62af5d74)
+test tests::python_int_grammar ... ok
+test tests::methods ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/python_parity.rs (target/debug/build/bliss-authz/34c48a564423b5d0/out/python_parity-34c48a564423b5d0)
+test every_generated_case_matches_the_real_python_guard ... ignored, needs the throwaway redis
+test org_helpers_fail_open_and_list_flagged_orgs ... ignored, needs the throwaway redis
+test production_without_a_redis_url_refuses_to_start_and_development_runs_disabled ... ok
+test a_disabled_guard_allows_everyone_but_still_requires_nothing ... ok
+test the_default_policy_follows_the_go_twin_and_recovers_one_window_after_the_failure ... ok
+test python_fail_fast_sequences_are_reproduced_exactly_by_the_rearm_policy ... ok
+test result: ok. 4 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running unittests src/lib.rs (target/debug/build/bliss-config/8046579a38fcac48/out/bliss_config-8046579a38fcac48)
+test go::tests::atoi_accepts_exactly_what_go_accepts ... ok
+test go::tests::durations_print_like_go ... ok
+test go::tests::seconds_above_go_overflow_fall_back_to_default ... ok
+test go::tests::to_upper_is_simple_case_mapping ... ok
+test go::tests::slog_levels_follow_the_text_grammar ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/matrices.rs (target/debug/build/bliss-config/a4ec4c319f0a22ae/out/matrices-a4ec4c319f0a22ae)
+test a_set_but_unparseable_value_fails_startup_naming_the_variable_not_the_value ... ok
+test go_log_level_visibility_matches_the_real_binary ... ok
+test go_sticky_relay_config_matrix ... ok
+test float_explicit_cases_match_pydantic ... ok
+test bool_matches_pydantic ... ok
+test int_explicit_cases_match_pydantic ... ok
+test matrix_was_produced_by_the_expected_library_versions ... ok
+test production_refusal_matches_the_real_sticky_svc_validator ... ok
+test unset_variables_use_defaults_and_names_match_case_insensitively ... ok
+test str_is_taken_verbatim_including_empty_and_whitespace ... ok
+test float_exhaustive_enumeration_matches_pydantic_exactly ... ok
+test int_exhaustive_enumeration_matches_pydantic_except_the_pinned_quirk ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running unittests src/lib.rs (target/debug/build/bliss-crypto/c6cc21aaa4268fad/out/bliss_crypto-c6cc21aaa4268fad)
+test blind::tests::code_points_added_after_unicode_15_1_are_left_alone_like_the_legacy_interpreter_does ... ok
+test blind::tests::a_different_key_gives_a_different_index ... ok
+test blind::tests::strip_matches_cpython_including_the_separator_controls ... ok
+test blind::tests::deterministic_and_normalised ... ok
+test blind::tests::the_final_sigma_rule_is_context_sensitive_and_unaffected_by_shielded_characters ... ok
+test blind::tests::the_pin_was_generated_from_the_legacy_interpreters_unicode ... ok
+test blind::tests::isspace_agrees_with_cpython_for_every_code_point ... ok
+test cryptor::tests::a_cold_cache_stampede_unwraps_once ... ok
+test cryptor::tests::a_provisional_key_is_invisible_to_other_transactions ... ok
+test cryptor::tests::a_rolled_back_key_is_dropped_everywhere_and_its_ciphertext_is_unreadable ... ok
+test cryptor::tests::a_kek_that_cannot_unwrap_fails_closed_and_caches_nothing ... ok
+test cryptor::tests::a_rolled_back_rotation_leaves_the_current_key_exactly_as_it_was ... ok
+test cryptor::tests::a_transaction_whose_end_cannot_be_observed_caches_no_new_key ... ok
+test cryptor::tests::after_commit_other_transactions_never_touch_the_store_or_the_kek ... ok
+test cryptor::tests::batch_decrypt_needs_warm_keys_and_resolves_each_blob_by_its_own_version ... ok
+test cryptor::tests::blind_index_is_available_without_a_connection ... ok
+test cryptor::tests::cache_entries_expire_after_the_ttl ... ok
+test cryptor::tests::concurrent_rotations_serialise_to_distinct_versions ... ok
+test cryptor::tests::dek_cache_metrics_match_the_python_and_go_services ... ok
+test cryptor::tests::deleting_an_orgs_rows_shreds_it_once_the_process_cache_is_purged ... ok
+test cryptor::tests::no_error_or_debug_output_ever_contains_plaintext_key_material_or_ciphertext ... ok
+test cryptor::tests::rotating_an_org_that_never_had_a_key_returns_old_version_zero ... ok
+test cryptor::tests::null_in_null_out_and_header_errors_come_before_any_store_read ... ok
+test cryptor::tests::rotation_is_lazy_old_ciphertext_keeps_decrypting ... ok
+test blind::tests::lower_agrees_with_cpython_for_every_single_code_point ... ok
+test cryptor::tests::round_trip_through_a_committed_key_with_unicode ... ok
+test cryptor::tests::store_failures_surface_and_are_not_cached ... ok
+test envelope::tests::an_org_id_is_bound_as_utf8_bytes ... ok
+test envelope::tests::authenticated_but_non_utf8_plaintext_is_refused ... ok
+test envelope::tests::every_encryption_uses_a_fresh_nonce ... ok
+test envelope::tests::header_validation_order_matches_decrypt ... ok
+test cryptor::tests::the_first_key_serves_its_own_transaction_but_is_cached_only_on_commit ... ok
+test envelope::tests::tamper_wrong_org_wrong_key_and_truncation_all_fail_identically ... ok
+test envelope::tests::version_range_is_enforced_before_any_work ... ok
+test error::tests::kms_errors_carry_the_status_but_never_an_address_or_token ... ok
+test error::tests::messages_are_the_legacy_texts ... ok
+test envelope::tests::seal_then_open_round_trips_including_empty_and_unicode ... ok
+test cryptor::tests::the_version_guard_runs_through_the_cryptor_before_any_crypto ... ok
+test kek::tests::construction_fails_closed_on_missing_secrets ... ok
+test cryptor::tests::two_replicas_racing_to_create_the_first_key_converge_on_one_dek ... ok
+test kek::tests::debug_output_never_reveals_the_kek ... ok
+test kek::tests::malformed_wrapped_deks_are_rejected_safely ... ok
+test key::tests::blind_index_key_length_rule_and_derivation ... ok
+test key::tests::dek_debug_never_prints_bytes ... ok
+test key::tests::dek_must_be_exactly_32_bytes ... ok
+test key::tests::generated_keys_are_distinct ... ok
+test kek::tests::the_org_id_is_the_aad_so_a_copied_row_does_not_unwrap ... ok
+test kek::tests::wrap_unwrap_round_trips_and_reports_the_kek_version ... ok
+test vault::tests::an_unreachable_vault_is_unavailable_and_the_error_leaks_nothing ... ok
+test vault::tests::construction_validates_in_the_legacy_order_with_the_legacy_messages ... ok
+test kek::tests::a_different_passphrase_or_salt_cannot_unwrap ... ok
+test vault::tests::redirects_are_never_followed ... ok
+test vault::tests::a_hung_vault_is_cut_off_at_the_timeout ... ok
+test vault::tests::unwrap_returns_the_dek_and_passes_the_ciphertext_verbatim ... ok
+test vault::tests::wrap_sends_the_documented_request_and_returns_vaults_ciphertext ... ok
+test vault::tests::status_codes_split_into_retry_later_and_never ... ok
+test vault::tests::malformed_replies_fail_closed ... ok
+test vault::tests::the_bulkhead_caps_concurrent_calls_to_vault ... ok
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.92s
+     Running tests/emit_rust_corpus.rs (target/debug/build/bliss-crypto/a7d0f7443964e324/out/emit_rust_corpus-a7d0f7443964e324)
+test emit_rust_corpus ... ignored, emits tests/data/rust_generated.json; run via tests/interop/run-interop.sh
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/interop_vectors.rs (target/debug/build/bliss-crypto/2458eb1e4634ab43/out/interop_vectors-2458eb1e4634ab43)
+test rust_reproduces_the_fixed_blob_byte_for_byte ... ok
+test key_version_boundaries_0_and_65535_round_trip ... ok
+test the_fixed_blob_decrypts_to_the_fixed_plaintext ... ok
+test the_tampered_variant_and_the_wrong_org_are_rejected ... ok
+test argon2id_derives_the_shared_kek_and_unwraps_the_shared_dek ... ok
+test the_async_provider_path_agrees_with_the_sync_one ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests/pg_dek_store.rs (target/debug/build/bliss-crypto/f75183c4c8c93354/out/pg_dek_store-f75183c4c8c93354)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/python_interop.rs (target/debug/build/bliss-crypto/798e16d66587843c/out/python_interop-798e16d66587843c)
+test python_ciphertexts_are_rejected_when_tampered_or_read_under_another_org ... ok
+test rust_picks_the_live_version_python_left_in_the_table ... ok
+test rust_uses_the_same_advisory_lock_key_as_python ... ok
+test every_python_ciphertext_decrypts_through_the_rust_cryptor ... ok
+test python_blind_indexes_match_for_every_input_including_awkward_unicode ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+     Running unittests src/lib.rs (target/debug/build/bliss-db/70c4efeea6f1a165/out/bliss_db-70c4efeea6f1a165)
+test config::tests::defaults_are_the_python_services_settings ... ok
+test config::tests::the_url_and_its_password_never_appear_in_debug_output_or_errors ... ok
+test error::tests::messages_are_fixed_and_value_free ... ok
+test error::tests::pool_and_io_errors_map_to_retryable_kinds ... ok
+test migrate::tests::checksum_is_sha256_hex_of_the_text ... ok
+test migrate::tests::read_text_applies_universal_newlines_like_python ... ok
+test tenant::tests::ids_parse_canonicalise_and_reject_garbage ... ok
+test tenant::tests::tenant_builder ... ok
+test config::tests::tls_settings_come_from_the_url_like_the_python_services ... ok
+test config::tests::statement_timeout_is_sent_as_a_startup_option_in_milliseconds ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/migrate_pg.rs (target/debug/build/bliss-db/1c22a052d6042294/out/migrate_pg-1c22a052d6042294)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/migration_checksums.rs (target/debug/build/bliss-db/b20a648e7ac14692/out/migration_checksums-b20a648e7ac14692)
+test the_reference_covers_every_migration_file_currently_in_the_tree ... ok
+test rust_ledger_checksums_equal_pythons_for_every_real_migration_file ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+     Running tests/rls.rs (target/debug/build/bliss-db/03746cc0b425f546/out/rls-03746cc0b425f546)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/bliss-error/c6185eceafe42f0e/out/bliss_error-c6185eceafe42f0e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/python_envelopes.rs (target/debug/build/bliss-error/60b698b5a0a2a3ca/out/python_envelopes-60b698b5a0a2a3ca)
+test an_internal_error_never_carries_its_cause ... ok
+test non_ascii_messages_stay_utf8_like_starlette_jsonresponse ... ok
+test status_to_code_matches_the_legacy_mapping_for_every_status_in_the_golden ... ok
+test every_golden_envelope_is_reproduced_byte_for_byte ... ok
+test the_status_phrase_table_equals_pythons_http_status_for_every_status ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/request_id_and_axum.rs (target/debug/build/bliss-error/2c640e0edebc5aa0/out/request_id_and_axum-2c640e0edebc5aa0)
+test inbound_ids_are_accepted_when_non_empty_and_at_most_128_chars ... ok
+test the_id_is_visible_inside_the_scope_and_gone_outside_it ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/bliss-internal-auth/337df3ce5f232843/out/bliss_internal_auth-337df3ce5f232843)
+test tests::equality_only ... ok
+test tests::fails_closed_on_every_empty_combination ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/legacy_parity.rs (target/debug/build/bliss-internal-auth/f781dee2013de530/out/legacy_parity-f781dee2013de530)
+test agrees_with_the_real_python_and_go_implementations_on_every_pair ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/build/bliss-kafka/010af9b5a684b5c5/out/bliss_kafka-010af9b5a684b5c5)
+test partitioner::tests::fnv1a_published_vectors ... ok
+test partitioner::tests::negative_hashes_are_negated_not_wrapped ... ok
+test partitioner::tests::single_partition_is_always_zero ... ok
+test security::tests::debug_never_prints_the_password ... ok
+test security::tests::go_quote_matches_go_for_ascii_and_latin1 ... ok
+test security::tests::plaintext_ignores_credentials ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/broker.rs (target/debug/build/bliss-kafka/ad6d2dd2d27238ce/out/broker-ad6d2dd2d27238ce)
+test a_wrong_password_is_rejected_and_nothing_is_written ... ignored, needs the throwaway broker with the SASL listener
+test an_unknown_topic_is_an_error ... ignored, needs the throwaway broker
+test an_unreachable_broker_fails_promptly_and_construction_never_connects ... ignored, needs the throwaway broker
+test empty_batch_is_a_no_op_and_never_connects ... ignored, needs the throwaway broker
+test plaintext_client_against_the_sasl_listener_is_refused ... ignored, needs the throwaway broker with the SASL listener
+test plaintext_publish_lands_on_the_kafka_go_partition_in_order ... ignored, needs the throwaway broker: tests/run-broker-tests.sh
+test sasl_plain_publishes ... ignored, needs the throwaway broker with the SASL listener
+test sasl_scram_sha_256_publishes ... ignored, needs the throwaway broker with the SASL listener
+test sasl_scram_sha_512_publishes ... ignored, needs the throwaway broker with the SASL listener
+test result: ok. 0 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/kafkaauth_matrix.rs (target/debug/build/bliss-kafka/2022a307fd19f966/out/kafkaauth_matrix-2022a307fd19f966)
+test the_fixture_ca_loads_and_builds_a_tls_config ... ok
+test security_config_agrees_with_the_legacy_binary_on_all_cases ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+     Running unittests src/lib.rs (target/debug/build/bliss-observability/ddba2d55b1cca470/out/bliss_observability-ddba2d55b1cca470)
+test log::tests::python_level_names ... ok
+test log::tests::one_whole_line_per_event_ending_in_newline ... ok
+test log::tests::structlog_picks_up_the_request_id_of_the_current_task ... ok
+test log::tests::threshold_filters_on_each_dialects_scale ... ok
+test metrics::tests::counters_are_thread_safe ... ok
+test metrics::tests::exposition_has_the_layout_of_the_go_renderer ... ok
+test metrics::tests::go_printf_fixed_rounds_like_rust ... ok
+test metrics::tests::help_text_is_escaped ... ok
+test pyjson::tests::float_repr_matches_python ... ok
+test log::tests::concurrent_writers_never_interleave_inside_a_line ... ok
+test log::tests::python_level_names_match_the_real_logging_module ... ok
+test time::tests::known_instants ... ok
+test time::tests::millisecond_layout_truncates ... ok
+test time::tests::now_is_after_2026 ... ok
+test gojson::tests::float_format_matches_go_json_marshal_over_the_bulk_corpus ... ok
+test pyjson::tests::float_repr_matches_python_over_the_bulk_corpus ... ok
+test time::tests::every_day_for_four_centuries_has_the_right_calendar_date ... ok
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/golden.rs (target/debug/build/bliss-observability/9f99849163ceee59/out/golden-9f99849163ceee59)
+test the_cases_exercise_what_they_claim_to ... ok
+test goldens_come_from_the_expected_versions ... ok
+test structlog_dialect_is_byte_identical_to_the_real_pipeline ... ok
+test slog_dialect_is_byte_identical_to_the_real_handler ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/bliss-redis/edb5037b96abf0ca/out/bliss_redis-edb5037b96abf0ca)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/live.rs (target/debug/build/bliss-redis/c6a57f1640601ea3/out/live-c6a57f1640601ea3)
+test a_frozen_server_is_cut_off_at_the_response_limit ... ignored, needs the throwaway redis and its frozen twin
+test a_malformed_url_is_rejected_at_open_without_echoing_it ... ignored, needs the throwaway redis
+test mget_returns_values_in_key_order_with_none_for_missing ... ignored, needs the throwaway redis
+test opening_never_connects_and_a_refused_connection_fails_fast ... ignored, needs the throwaway redis
+test scan_match_finds_exactly_the_matching_keys_across_many_cursor_pages ... ignored, needs the throwaway redis
+test the_connection_is_re_established_after_the_server_drops_it ... ignored, needs the throwaway redis
+test result: ok. 0 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/doc-converter/c0aab852c59fb1f9/out/doc_converter-c0aab852c59fb1f9)
+test config::tests::defaults_are_the_python_defaults ... ok
+test config::tests::overrides_apply_and_empty_means_default ... ok
+test config::tests::invalid_values_fail_at_startup_naming_the_variable ... ok
+test convert::tests::command_line_is_the_legacy_argv ... ok
+test convert::tests::optional_rlimits_are_only_passed_when_enabled ... ok
+test convert::tests::job_dir_is_private_removed_on_demand_and_on_drop ... ok
+test convert::tests::profile_copy_is_byte_identical_private_and_ignores_symlinks ... ok
+test convert::tests::sheets_come_back_in_write_order_with_the_prefix_stripped ... ok
+test convert::tests::sweep_removes_leftovers_and_creates_the_root ... ok
+test errors::tests::codes_and_statuses_are_the_published_contract ... ok
+test metrics::tests::counters_buckets_sum_and_count_for_known_observations ... ok
+test metrics::tests::empty_registry_renders_only_headers_gauge_and_uptime ... ok
+test metrics::tests::series_are_sorted_by_kind_then_result ... ok
+test metrics::tests::the_legacy_golden_has_the_same_shape_line_for_line ... ok
+test pycsv::tests::a_lone_cr_is_a_line_terminator_but_crlf_is_one ... ok
+test pycsv::tests::blank_lines_are_empty_records_and_count ... ok
+test pycsv::tests::field_limit_is_a_csv_error_only_beyond_the_limit ... ok
+test pycsv::tests::invalid_utf8_becomes_replacement_characters ... ok
+test convert::tests::exit_codes_and_signals_map_to_closed_codes ... ok
+test pycsv::tests::plain_and_quoted_records ... ok
+test pycsv::tests::unterminated_quote_at_eof_keeps_what_was_read ... ok
+test pycsv::tests::writer_quotes_minimally_and_marks_a_single_empty_field ... ok
+test pycsv::tests::lines_split_across_buffer_boundaries_are_reassembled ... ok
+test pyquirks::tests::float_repr_matches_cpython_for_every_vector ... ok
+test pyquirks::tests::int_parse_matches_cpython_for_ascii_inputs ... ok
+test pyquirks::tests::json_strings_match_json_dumps ... ok
+test convert::tests::the_child_environment_is_scrubbed ... ok
+test server::tests::error_page_matches_http_server_byte_for_byte ... ok
+test server::tests::log_line_is_compact_json_in_the_legacy_field_order ... ok
+test pyquirks::tests::query_matches_parse_qs ... ok
+test pyquirks::tests::url_path_matches_cpython ... ok
+test sheets::tests::matches_cpython_when_rows_cols_and_field_limits_bite ... ok
+test spec::tests::magic_and_artifact_per_kind ... ok
+test spec::tests::the_six_kinds_and_only_those ... ok
+test sheets::tests::whole_artifact_matches_cpython_byte_for_byte ... ok
+test sheets::tests::matches_cpython_on_every_default_case ... ok
+test validate::tests::an_ordinary_zip_passes ... ok
+test validate::tests::garbage_that_starts_like_a_zip_is_unconvertible ... ok
+test validate::tests::magic_must_match_the_kind_exactly ... ok
+test validate::tests::the_encrypted_flag_in_the_central_directory_is_refused ... ok
+test validate::tests::small_highly_compressible_entries_are_allowed ... ok
+test validate::tests::total_uncompressed_size_is_capped ... ok
+test validate::tests::too_many_entries_is_a_limit_error ... ok
+test validate::tests::a_zip_bomb_by_ratio_is_a_limit_error_without_inflating ... ok
+test convert::tests::a_hung_child_is_killed_with_its_whole_group_and_reported_as_timeout ... ok
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+     Running unittests src/main.rs (target/debug/build/doc-converter/5258de5ba9aaea06/out/doc_converter-5258de5ba9aaea06)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/http_integration.rs (target/debug/build/doc-converter/b549da089226bf14/out/http_integration-b549da089226bf14)
+test content_length_rules ... ok
+test healthz_and_unknown_paths ... ok
+test an_upload_cut_short_is_unconvertible_and_leaves_nothing_behind ... ok
+test spreadsheet_becomes_sheets_json_in_write_order ... ok
+test unimplemented_methods_get_the_http_server_error_page ... ok
+test validation_failures_use_the_closed_codes ... ok
+test word_document_becomes_a_pdf_and_the_workspace_is_wiped ... ok
+test a_full_converter_answers_busy_immediately_while_one_job_still_succeeds ... ok
+test shutdown_lets_an_inflight_conversion_finish ... ok
+test output_cap_and_timeout_are_enforced ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+     Running unittests src/lib.rs (target/debug/build/golden-capture/a9e081462be1862b/out/golden_capture-a9e081462be1862b)
+test tests::authority_accepts_http_only ... ok
+test scenario::tests::invalid_scenarios_are_rejected ... ok
+test scenario::tests::defaults_and_body_variants ... ok
+test tests::content_length_auto_and_host_are_filled_in ... ok
+test tests::explicit_framing_is_never_second_guessed ... ok
+test tests::raw_head_is_sent_verbatim_and_parsed_for_the_record ... ok
+test tests::captures_a_full_exchange_from_a_live_socket ... ok
+test wire::tests::connection_closed_without_a_response_is_reported ... ok
+test wire::tests::custom_reason_phrases_are_preserved ... ok
+test wire::tests::reads_a_chunked_body ... ok
+test wire::tests::reads_to_eof_when_unframed ... ok
+test wire::tests::reads_a_content_length_body_without_waiting_for_close ... ok
+test wire::tests::refused_connection_is_a_connect_error ... ok
+test wire::tests::truncated_body_is_an_error_not_a_short_success ... ok
+test wire::tests::answers_before_the_body_is_consumed_are_still_returned ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/golden-capture/c380eef9ab90636b/out/golden_capture-c380eef9ab90636b)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/loadgen/37d11a08c6cc0246/out/loadgen-37d11a08c6cc0246)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/parity-runner/0bf25161e7a2151d/out/parity_runner-0bf25161e7a2151d)
+test tests::an_unreachable_implementation_is_an_error_not_a_pass ... ok
+test tests::identical_behaviour_passes ... ok
+test tests::a_body_difference_fails_with_a_useful_report ... ok
+test tests::unknown_profile_is_rejected ... ok
+test tests::concurrent_scenarios_require_each_status_on_both_sides ... ok
+test tests::pinned_difference_is_reported_as_pass_with_accepted_differences ... ok
+test tests::offline_mode_judges_rust_against_the_stored_golden ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/main.rs (target/debug/build/parity-runner/d71fd0dba68a3b82/out/parity_runner-d71fd0dba68a3b82)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/response-diff/b7f1c32ddbacb44b/out/response_diff-b7f1c32ddbacb44b)
+test compare::tests::a_truncated_body_is_a_difference_at_the_end_of_the_shorter_one ... ok
+test compare::tests::exact_body_reports_first_differing_offset ... ok
+test compare::tests::header_missing_extra_and_changed_are_reported ... ok
+test compare::tests::identical_exchanges_pass_under_the_strictest_rules ... ok
+test compare::tests::ignored_header_is_recorded_not_hidden ... ok
+test compare::tests::invalid_json_is_reported_for_the_right_side ... ok
+test compare::tests::dynamic_header_must_exist_and_match_on_both_sides ... ok
+test compare::tests::json_array_length_and_nested_path_are_reported ... ok
+test compare::tests::json_integer_and_float_are_different_serializations ... ok
+test compare::tests::json_ignore_path_hides_only_that_path ... ok
+test compare::tests::json_null_and_missing_are_different ... ok
+test compare::tests::json_dynamic_path_needs_both_sides_to_satisfy_the_pattern ... ok
+test compare::tests::json_key_order_is_irrelevant_by_default_but_enforced_on_request ... ok
+test compare::tests::oversized_bodies_fall_back_to_digest_comparison ... ok
+test compare::tests::pinned_status_difference_passes_visibly_and_stops_comparing ... ok
+test compare::tests::repeated_header_order_is_significant ... ok
+test compare::tests::status_difference_fails ... ok
+test model::tests::body_round_trips_and_digest_is_stable ... ok
+test compare::tests::report_renders_and_serializes ... ok
+test model::tests::header_names_are_lowercased ... ok
+test model::tests::oversized_body_keeps_only_digest ... ok
+test redact::tests::bodies_without_secrets_keep_their_exact_bytes ... ok
+test redact::tests::nested_json_secrets_are_redacted_and_other_fields_survive ... ok
+test redact::tests::non_json_bodies_are_left_alone ... ok
+test rules::tests::a_relaxation_without_a_reason_is_rejected ... ok
+test redact::tests::redaction_is_idempotent ... ok
+test redact::tests::secret_headers_are_redacted_and_noted ... ok
+test rules::tests::empty_rules_are_the_strictest ... ok
+test rules::tests::json_path_parsing_and_matching ... ok
+test rules::tests::bad_regex_and_bad_path_are_rejected ... ok
+test rules::tests::unknown_fields_are_rejected_so_typos_cannot_loosen_nothing_silently ... ok
+test compare::tests::normalization_makes_dynamic_bytes_comparable_and_is_reported ... ok
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/response-diff/53ab5faf81bb0bcf/out/response_diff-53ab5faf81bb0bcf)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/sticky-relay/fbbe653c3ec18176/out/sticky_relay-fbbe653c3ec18176)
+test config::tests::batch_limit_is_capped_and_unusable_values_are_reported_not_fatal ... ok
+test config::tests::defaults ... ok
+test config::tests::brokers_are_split_trimmed_and_blanks_dropped ... ok
+test config::tests::token_is_required_and_checked_before_brokers ... ok
+test config::tests::log_level_falls_back_to_info ... ok
+test gotime::tests::typical_values ... ok
+test metrics::tests::fresh_exposition_has_every_series_in_order_with_zeros ... ok
+test metrics::tests::recording_moves_the_right_series ... ok
+test pins::tests::keys_fold_like_go ... ok
+test pins::tests::mid_character_snippet_becomes_one_replacement_per_invalid_byte ... ok
+test sweep::tests::drops_pins_past_the_cap ... ok
+test health::tests::bind_errors_read_like_gos ... ok
+test health::tests::routes ... ok
+test sweep::tests::groups_per_person_and_scopes_by_org ... ok
+test sweep::tests::one_due_pin_nudges_and_the_count_includes_the_rest ... ok
+test sweep::tests::pins_with_an_empty_org_or_person_are_skipped ... ok
+test sweep::tests::sends_the_last_allowed_nudge ... ok
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/sticky-relay/d72a290246c4e4bc/out/sticky_relay-d72a290246c4e4bc)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/legacy_parity.rs (target/debug/build/sticky-relay/68b50c09cbe74e62/out/legacy_parity-68b50c09cbe74e62)
+test event_ids_are_unique ... ok
+test golden_comes_from_the_expected_legacy_code ... ok
+test event_json_is_byte_identical_to_the_real_go_marshaller ... ok
+test partitions_match_the_real_kafka_go_hash_balancer ... ok
+test rfc3339_acceptance_matches_go_time_parse_on_1560_strings ... ok
+test plan_matches_the_real_go_planner_on_313_pages ... ok
+test pins_client_matches_the_real_go_client_on_42_scripted_responses ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+     Running tests/sweep_loop.rs (target/debug/build/sticky-relay/84c3bb9a4b28cb9e/out/sweep_loop-84c3bb9a4b28cb9e)
+test a_sweep_that_starts_after_shutdown_fails_its_fetch_like_a_cancelled_context ... ok
+test a_fetch_failure_is_logged_counted_and_not_a_success ... ok
+test a_successful_publish ... ok
+test a_hung_dependency_is_cut_off_at_thirty_seconds ... ok
+test claimed_nudges_survive_a_kafka_outage_and_go_out_before_anything_new_is_claimed ... ok
+test nothing_to_do_is_a_silent_success ... ok
+test dry_run_is_reported_and_counted_like_a_publish ... ok
+test pins_that_are_all_past_the_cap_are_claimed_but_not_nudged ... ok
+test shutdown_during_a_publish_cancels_it_and_keeps_the_claimed_nudges ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_auth
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_authz
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_config
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_crypto
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_db
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_error
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_internal_auth
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_kafka
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_observability
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests bliss_redis
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests doc_converter
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests golden_capture
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests parity_runner
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests response_diff
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests sticky_relay
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# cargo test -p bliss-error --features axum --locked   (the axum glue is behind a feature, so the default run does not cover it)
+     Running unittests src/lib.rs (target/debug/build/bliss-error/6c7335c0475b97f0/out/bliss_error-6c7335c0475b97f0)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/python_envelopes.rs (target/debug/build/bliss-error/689cd20082a1d734/out/python_envelopes-689cd20082a1d734)
+test an_internal_error_never_carries_its_cause ... ok
+test non_ascii_messages_stay_utf8_like_starlette_jsonresponse ... ok
+test status_to_code_matches_the_legacy_mapping_for_every_status_in_the_golden ... ok
+test the_status_phrase_table_equals_pythons_http_status_for_every_status ... ok
+test every_golden_envelope_is_reproduced_byte_for_byte ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/request_id_and_axum.rs (target/debug/build/bliss-error/51520498be4161d5/out/request_id_and_axum-51520498be4161d5)
+test inbound_ids_are_accepted_when_non_empty_and_at_most_128_chars ... ok
+test axum_rendering::status_body_content_type_and_request_id_header ... ok
+test axum_rendering::a_panic_response_is_the_generic_500 ... ok
+test axum_rendering::the_request_id_header_is_present_even_when_empty_and_extra_headers_can_override_it ... ok
+test the_id_is_visible_inside_the_scope_and_gone_outside_it ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,19 @@
+{
+  "name": "L02_doc200p_doc",
+  "description": "Large fixture doc200p.doc -> same artifact as the legacy sandbox",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=doc",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/large/doc200p.doc"
+    }
+  }
+}

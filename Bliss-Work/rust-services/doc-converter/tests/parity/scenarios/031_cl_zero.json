@@ -1,0 +1,16 @@
+{
+  "name": "031_cl_zero",
+  "description": "Content-Length: 0 -> 415 unsupported",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "0"
+      ]
+    ]
+  }
+}

@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Calendar, Video } from "lucide-react";
+import { meetingLimitErrorMessage, meetingLimitMessage } from "../lib/meetingLimits";
+import { useMeetingLimits } from "./useMeetingLimits";
 import { useTheme } from "@taskboard/ui";
 import { ApiError, type CallDTO } from "@taskboard/shared";
 import { useRuntime } from "../lib/runtime";
@@ -94,6 +96,8 @@ function validate(
   startsNow: boolean,
   /** How many people plus channels have been added. */
   audienceSize: number,
+  /** The plan's longest meeting in minutes, once the server has said. */
+  maxMinutes?: number,
 ): FormErrors {
   const errors: FormErrors = {};
   if (!title.trim()) errors.title = t("newMeeting.errors.titleRequired");
@@ -110,6 +114,13 @@ function validate(
   if (!endAt) errors.end = t("newMeeting.errors.endRequired");
   else if (startAt && endAt.getTime() <= (startsNow ? Date.now() : startAt.getTime())) {
     errors.end = t("newMeeting.errors.endBeforeStart");
+  } else if (
+    startAt &&
+    maxMinutes !== undefined &&
+    // Measured the way the request is: from the picked start, or from now for "start now".
+    Math.round((endAt.getTime() - (startsNow ? Date.now() : startAt.getTime())) / 60_000) > maxMinutes
+  ) {
+    errors.end = meetingLimitMessage(t, maxMinutes);
   }
 
   return errors;
@@ -264,7 +275,8 @@ export function NewMeetingDialog({
   const startAt = useMemo(() => combine(startDate, startTime), [startDate, startTime]);
   const endAt = useMemo(() => combine(endDate, endTime), [endDate, endTime]);
   const audienceSize = invitees.selected.size + channels.selected.size;
-  const errors = validate(t, title, startAt, endAt, !startEdited && !repeating, audienceSize);
+  const maxMinutes = useMeetingLimits()?.maxMinutes;
+  const errors = validate(t, title, startAt, endAt, !startEdited && !repeating, audienceSize, maxMinutes);
   const recurrenceErrors = validateRecurrence(t, recurrence, startDate);
   const hasErrors = Object.keys(errors).length > 0 || Object.keys(recurrenceErrors).length > 0;
 
@@ -317,9 +329,10 @@ export function NewMeetingDialog({
     // gone or that the organiser is not in, and a block: say what to do about it.
     onError: (err) =>
       toast.error(
-        err instanceof ApiError && err.status === 403
-          ? t("newMeeting.errors.peopleUnavailable")
-          : t("newMeeting.scheduleError"),
+        meetingLimitErrorMessage(t, err) ??
+          (err instanceof ApiError && err.status === 403
+            ? t("newMeeting.errors.peopleUnavailable")
+            : t("newMeeting.scheduleError")),
       ),
   });
 
@@ -330,7 +343,7 @@ export function NewMeetingDialog({
     // Decided NOW, not read from the last render: whether a start is "in the
     // past" depends on the clock, and a popup left open with nothing touched has
     // not re-rendered since the time it was validated at.
-    const stale = Object.keys(validate(t, title, startAt, endAt, !startEdited && !repeating, audienceSize)).length > 0;
+    const stale = Object.keys(validate(t, title, startAt, endAt, !startEdited && !repeating, audienceSize, maxMinutes)).length > 0;
     if (stale || hasErrors || !startAt || !endAt) {
       setAttempted(true);
       return;

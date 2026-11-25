@@ -1,0 +1,7 @@
+# Non-production overlay for an isolated integrations-svc Rust candidate.
+services:
+  integrations-svc:
+    build:
+      context: .
+      dockerfile: rust-services/integrations-svc/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/integrations-svc-rust:${IMAGE_TAG:-dev}

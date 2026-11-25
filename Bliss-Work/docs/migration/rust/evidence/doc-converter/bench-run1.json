@@ -1,0 +1,12 @@
+{
+"legacy": {"start_to_healthy_s": 6.0, "mem_idle_mib": 19.3, "mem_peak_mib": 357.4, "mem_after_mib": 133.8,
+  "healthz_32conn": {"url":"http://legacy-default:9000","target":"/healthz","method":"GET","connections":32,"duration_s":8.87,"requests":13840,"errors":0,"rps":1561.2,"latency_ms":{"p50":3.892,"p95":5.667,"p99":210.67,"max":5359.762},"statuses":{"200":13840}},
+  "overload_32conn": {"url":"http://legacy-default:9000","target":"/convert?kind=docx","method":"POST","connections":32,"duration_s":8.91,"requests":10011,"errors":15,"rps":1123.3,"latency_ms":{"p50":4.923,"p95":14.07,"p99":1024.302,"max":7393.768},"statuses":{"415":2094,"503":7917}},
+  "convert_docx_2conn": {"url":"http://legacy-default:9000","target":"/convert?kind=docx","method":"POST","connections":2,"duration_s":15.65,"requests":16,"errors":0,"rps":1.0,"latency_ms":{"p50":2025.638,"p95":2190.161,"p99":2190.498,"max":2190.498},"statuses":{"200":16}},
+  "convert_xlsx_2conn": {"url":"http://legacy-default:9000","target":"/convert?kind=xlsx","method":"POST","connections":2,"duration_s":15.13,"requests":16,"errors":0,"rps":1.1,"latency_ms":{"p50":1879.281,"p95":2127.26,"p99":2176.898,"max":2176.898},"statuses":{"200":16}}},
+"rust": {"start_to_healthy_s": 5.7, "mem_idle_mib": 1.9, "mem_peak_mib": 303.5, "mem_after_mib": 4.8,
+  "healthz_32conn": {"url":"http://rust-default:9000","target":"/healthz","method":"GET","connections":32,"duration_s":8.0,"requests":149811,"errors":0,"rps":18716.5,"latency_ms":{"p50":1.021,"p95":2.112,"p99":34.581,"max":43.265},"statuses":{"200":149811}},
+  "overload_32conn": {"url":"http://rust-default:9000","target":"/convert?kind=docx","method":"POST","connections":32,"duration_s":8.0,"requests":99309,"errors":0,"rps":12410.3,"latency_ms":{"p50":1.089,"p95":2.199,"p99":57.047,"max":63.724},"statuses":{"415":15941,"503":83368}},
+  "convert_docx_2conn": {"url":"http://rust-default:9000","target":"/convert?kind=docx","method":"POST","connections":2,"duration_s":15.7,"requests":16,"errors":0,"rps":1.0,"latency_ms":{"p50":1968.732,"p95":2349.83,"p99":2352.331,"max":2352.331},"statuses":{"200":16}},
+  "convert_xlsx_2conn": {"url":"http://rust-default:9000","target":"/convert?kind=xlsx","method":"POST","connections":2,"duration_s":15.93,"requests":16,"errors":0,"rps":1.0,"latency_ms":{"p50":1913.13,"p95":2848.404,"p99":2853.607,"max":2853.607},"statuses":{"200":16}}}
+}

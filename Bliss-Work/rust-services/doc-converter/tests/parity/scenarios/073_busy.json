@@ -1,0 +1,26 @@
+{
+  "name": "073_busy",
+  "description": "CONVERT_CONCURRENCY=1: a concurrent second job is answered 503 busy while one still succeeds",
+  "profile": "one-slot",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.docx"
+    }
+  },
+  "concurrent": {
+    "copies": 4,
+    "require_statuses": [
+      200,
+      503
+    ]
+  }
+}

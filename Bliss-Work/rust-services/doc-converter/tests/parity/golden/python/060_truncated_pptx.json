@@ -1,0 +1,54 @@
+{
+  "scenario": "060_truncated_pptx",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=pptx",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      },
+      {
+        "name": "content-length",
+        "value": "500"
+      }
+    ],
+    "body": {
+      "len": 500,
+      "sha256": "aab537224e4d96c2739c2c030a72e95cdec7854aa1bc3c1082fddcb3443b54fd",
+      "b64": "UEsDBBQACAgIAIQucV0AAAAAAAAAAAAAAAALAAAAX3JlbHMvLnJlbHOtkkFrwzAMhe/9FUb3RmkHY5Q4vYxBb2N0P8DYSmJW28LWRvfvZ8pgC5TQwY56enrvO6jbn8NJfVAuPkUNm6YFRdEm5+Oo4fX4tH6Afb/qXuhkpFrK5LmoehOLhkmEd4jFThRMaRJTrJsh5WCkjnlENvbNjITbtr3H/DsD+lmmOjgN+eA2oI6fTLdkp2Hwllyy74GiXKnAQGKcEYM2ZVpzriFZPJXaYfJIoqFeP1e5XBxNLQC8zrX9K9fjAhedhaIjt4xkmJeI7v6TaO74gWEW5Eylihf3N9Cqw9lD9F9QSwcIZm9Ust4AAABHAgAAUEsDBBQACAgIAIQucV0AAAAAAAAAAAAAAAARAAAAZG9jUHJvcHMvY29yZS54bWxtkc1OwzAQhO88ReR74gQkhKIklThwohJSqcTV2NvUxX+yt0379jgJNUXktjP7eWzvNquzVtkJfJDWtKQqSpKB4VZI07dk+/6SP5EsIDOCKWugJRcIZNXdNdzV3Hp489aBRwkhi0Em1Ny1ZI/oakoD34NmoYiEic2d9ZphlL6njvEv1gO9L8tHqgGZYMjoGJi7lEh+IgVPke7o1RQgOAUFGgwGWhUV/WURvA6LB6Y="
+    }
+  },
+  "response": {
+    "status": 422,
+    "reason": "Unprocessable Content",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:24 GMT"
+      },
+      {
+        "name": "content-type",
+        "value": "application/json"
+      },
+      {
+        "name": "content-length",
+        "value": "25"
+      },
+      {
+        "name": "x-content-type-options",
+        "value": "nosniff"
+      }
+    ],
+    "body": {
+      "len": 25,
+      "sha256": "86772167ed0a946a0c7fb2b2d75e01b985b583bff39b3e305448229a8ff0412d",
+      "b64": "eyJjb2RlIjogInVuY29udmVydGlibGUifQ=="
+    }
+  }
+}

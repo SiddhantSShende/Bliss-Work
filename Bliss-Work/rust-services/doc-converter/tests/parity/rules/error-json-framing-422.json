@@ -1,0 +1,27 @@
+{
+  "headers": {
+    "ignore": [
+      {
+        "name": "server",
+        "reason": "Python's BaseHTTP banner (includes the interpreter version); the Rust server identifies itself differently. Not part of any caller's contract."
+      },
+      {
+        "name": "date",
+        "reason": "Wall-clock time of the response."
+      },
+      {
+        "name": "connection",
+        "reason": "Python's _fail() closed the socket silently after an error because the request body may be unread; the Rust server announces the same close with `Connection: close`. Same behaviour on the wire, stated explicitly."
+      }
+    ]
+  },
+  "status": {
+    "accepted_differences": [
+      {
+        "legacy": 422,
+        "rust": 400,
+        "reason": "The legacy handler parsed Content-Length with Python int() inside the route; axum/hyper (the approved HTTP stack, ADR-03) validates framing headers in the protocol layer and answers 400 before routing, for every client. Both are a refusal that closes the connection; a well-formed caller (auth-svc/httpx, messaging-svc/net/http) never sends a malformed length. Here Python accepted '+12' (a valid int()), read 12 bytes and rejected them as an invalid zip."
+      }
+    ]
+  }
+}

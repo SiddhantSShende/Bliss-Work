@@ -1,0 +1,12 @@
+== build tools
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+== build image bliss/doc-converter-rust:parity-legacy-lo
+sha256:4a7f469dbe6faa34e805b3de5c2b7d03d8f284a8dee0351b7b4aa71fea17ccb5
+== capture goldens from fresh legacy instances
+skipped  073_busy                                 (concurrent scenarios depend on a race; judged live by parity-runner)
+== fresh instances
+== parity (live, parity-legacy-lo) -> .parity-out/live-parity-legacy-lo-scenarios
+[PASS (accepted differences)] 032_cl_negative
+[PASS (accepted differences)] 035_cl_garbage
+[PASS (accepted differences)] 991_cl_plus_sign
+62 scenarios: 62 passed (3 with accepted differences), 0 failed

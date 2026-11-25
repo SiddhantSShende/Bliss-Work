@@ -1,0 +1,26 @@
+identity and filesystem
+  PASS  runs as uid 10001
+  PASS  root filesystem is read-only
+  PASS  cannot write /opt/profile-template
+sh: 1: cannot create /app/doc-converter: Permission denied
+  PASS  binary is not writable by the app user
+  PASS  /tmp is writable (tmpfs)
+  PASS  no capabilities (CapEff is zero)
+  PASS  no secrets in the environment
+network: none (internal network only)
+  PASS  probe works (control: loopback :9000 connects)
+  PASS  internet IP unreachable (1.1.1.1:443)
+  PASS  internet IP unreachable (8.8.8.8:53)
+  PASS  DNS to the outside fails
+  PASS  other-network service unreachable (172.23.0.2:5432)
+  PASS  bridge gateway/host unreachable (none:22)
+limits
+  PASS  pids limit applied
+  PASS  memory limit applied
+  PASS  own healthcheck passes
+memory exhaustion fails safely and the converter survives
+  (96 MiB job result: 422 {"code": "unconvertible"})
+  PASS  job under a 96 MiB cap ended with a bounded answer (200, or 422/limit) or a closed connection
+  PASS  converter still answers /healthz afterwards
+
+passed=18 failed=0

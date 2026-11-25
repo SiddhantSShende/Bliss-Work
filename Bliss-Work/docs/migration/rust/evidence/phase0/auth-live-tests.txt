@@ -1,0 +1,28 @@
+# crates/bliss-auth/tests/run-live-tests.sh  (2026-11-18T06:32Z; real Redis 7; replays 1,238 cases from the REAL sticky-svc verify_bearer + 12 JwksCache scenarios)
+test resilience::tests::a_cancelled_probe_reopens_the_breaker ... ok
+test resilience::tests::a_non_transient_error_is_not_retried_and_counts_as_breaker_success ... ok
+test resilience::tests::an_open_breaker_short_circuits_without_calling ... ok
+test resilience::tests::breaker_opens_after_fail_max_probes_once_after_reset_and_reopens_on_probe_failure ... ok
+test resilience::tests::jitter_is_a_fraction ... ok
+test resilience::tests::retries_transient_errors_with_full_jitter_and_stops_at_the_attempt_limit ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test a_200_json_document_is_returned_and_the_request_id_is_forwarded ... ok
+test a_body_that_is_not_json_is_not_transient ... ok
+test a_refused_connection_is_transient ... ok
+test a_server_that_never_answers_times_out_and_is_transient ... ok
+test redirects_are_not_followed_and_are_not_transient ... ok
+test status_classes ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+test every_scenario_matches_the_real_python_cache ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test every_generated_case_matches_the_real_python_verify_bearer ... {
+    "pinned (non-canonical encoding / JSON constants): same status, different detail": 4,
+    "pinned: Python accepts JSON constants / big ints / non-ASCII digits, Rust refuses (stricter)": 5,
+    "pinned: big integer rendered as a float": 2,
+    "pinned: python 500 (unhandled exception), rust refuses (401/503)": 28,
+    "python ok on a non-canonical encoding, rust refuses (stricter, pinned)": 2,
+    "python ok, rust ok, identical principal": 234,
+    "python refuses, rust refuses with the same status and detail": 963,
+}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

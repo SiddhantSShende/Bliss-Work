@@ -1,0 +1,10 @@
+{
+  "name": "016_get_convert",
+  "description": "GET /convert is not a convert request",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "GET",
+    "target": "/convert?kind=docx"
+  }
+}

@@ -1,0 +1,40 @@
+[package]
+name = "ws-gateway"
+description = "Rust implementations for ws-gateway, delivery-svc and outbox-redrive."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "tokio", "ws"] }
+futures-util = "0.3"
+uuid = { workspace = true, features = ["v4"] }
+bliss-auth = { path = "../crates/bliss-auth" }
+bliss-authz = { path = "../crates/bliss-authz" }
+bliss-kafka = { path = "../crates/bliss-kafka" }
+bliss-internal-auth = { path = "../crates/bliss-internal-auth" }
+base64 = "0.22"
+ring = "0.17"
+bliss-config = { path = "../crates/bliss-config" }
+bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
+bliss-redis = { path = "../crates/bliss-redis" }
+clap = { workspace = true }
+rdkafka = { workspace = true }
+reqwest = { workspace = true }
+http = { workspace = true }
+metrics = { workspace = true }
+metrics-exporter-prometheus = "0.16"
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+thiserror = { workspace = true }
+url = "2"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+
+[lints]
+workspace = true

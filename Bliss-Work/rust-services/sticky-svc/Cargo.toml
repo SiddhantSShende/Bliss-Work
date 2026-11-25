@@ -1,0 +1,34 @@
+[package]
+name = "sticky-svc"
+description = "Rust implementation of sticky-svc; legacy Python remains the rollback path."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+bliss-auth = { path = "../crates/bliss-auth" }
+bliss-authz = { path = "../crates/bliss-authz" }
+bliss-config = { path = "../crates/bliss-config" }
+bliss-db = { path = "../crates/bliss-db", features = ["system-scope"] }
+bliss-error = { path = "../crates/bliss-error", features = ["axum"] }
+bliss-http-metrics = { path = "../crates/bliss-http-metrics" }
+bliss-internal-auth = { path = "../crates/bliss-internal-auth" }
+bliss-kafka = { path = "../crates/bliss-kafka" }
+bliss-outbox = { path = "../crates/bliss-outbox" }
+bliss-redis = { path = "../crates/bliss-redis" }
+form_urlencoded = "1"
+metrics = { workspace = true }
+metrics-exporter-prometheus = "0.16"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+thiserror = { workspace = true }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[lints]
+workspace = true

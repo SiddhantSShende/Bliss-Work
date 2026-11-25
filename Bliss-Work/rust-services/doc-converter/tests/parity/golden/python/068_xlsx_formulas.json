@@ -1,0 +1,62 @@
+{
+  "scenario": "068_xlsx_formulas",
+  "implementation": "python-doc-converter@task-board/doc-converter:63ecf26b (eee8f3154717)",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=xlsx",
+    "headers": [
+      {
+        "name": "host",
+        "value": "legacy-default:9000"
+      },
+      {
+        "name": "content-length",
+        "value": "1673"
+      }
+    ],
+    "body": {
+      "len": 1673,
+      "sha256": "4230491e1f1ac110b34513e4525df152c76d17e7a478c0f5124cae740834cf90",
+      "b64": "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"
+    }
+  },
+  "response": {
+    "status": 200,
+    "reason": "OK",
+    "headers": [
+      {
+        "name": "server",
+        "value": "BaseHTTP/0.6 Python/3.13.14"
+      },
+      {
+        "name": "date",
+        "value": "Tue, 17 Nov 2026 07:12:33 GMT"
+      },
+      {
+        "name": "content-type",
+        "value": "application/json"
+      },
+      {
+        "name": "content-length",
+        "value": "158"
+      },
+      {
+        "name": "x-content-type-options",
+        "value": "nosniff"
+      },
+      {
+        "name": "x-preview-kind",
+        "value": "sheets"
+      },
+      {
+        "name": "x-preview-duration-ms",
+        "value": "1672"
+      }
+    ],
+    "body": {
+      "len": 158,
+      "sha256": "5a58e12e00ae847ce214486334444616e6a5243ab41011430c6238b8ad8decca",
+      "b64": "eyJzaGVldHMiOiBbeyJuYW1lIjogIlNoZWV0MSIsICJjc3YiOiAiWExTWC1GT1JNVUxBLU1BUktFUixcbmYwLDJcbmYxLHhcbmYyLCNOQU1FP1xuZjMsYWJcbmY0LDdcbiIsICJ0b3RhbFJvd3MiOiA2LCAidHJ1bmNhdGVkIjogZmFsc2V9XSwgIm1vcmVTaGVldHMiOiBmYWxzZX0="
+    }
+  }
+}

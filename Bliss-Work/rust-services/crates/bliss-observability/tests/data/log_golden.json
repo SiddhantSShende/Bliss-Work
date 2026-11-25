@@ -1,0 +1,660 @@
+{
+ "go": "go version go1.26.11 linux/amd64",
+ "structlog": "24.4.0",
+ "cases": [
+  {
+   "name": "plain",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "each_level_debug",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "debug",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "each_level_info",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "each_level_warn",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "warn",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "each_level_error",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "error",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "critical",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "critical",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "nanos_zero",
+   "secs": 1794909600,
+   "nanos": 0,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "nanos_millis_only",
+   "secs": 1794909600,
+   "nanos": 120000000,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "nanos_micros",
+   "secs": 1794909600,
+   "nanos": 123456000,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "nanos_one",
+   "secs": 1794909600,
+   "nanos": 1,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "nanos_999",
+   "secs": 1794909600,
+   "nanos": 999999999,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "nanos_500000",
+   "secs": 1794909600,
+   "nanos": 500000,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "epoch",
+   "secs": 0,
+   "nanos": 0,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "leap_day",
+   "secs": 1709208000,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "year_2100",
+   "secs": 4102444800,
+   "nanos": 5,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "end_of_year",
+   "secs": 1798761599,
+   "nanos": 999999999,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "before_1970",
+   "secs": -1,
+   "nanos": 500000000,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "string_field",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "k",
+     "v"
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "many_fields",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "a",
+     1
+    ],
+    [
+     "b",
+     "two"
+    ],
+    [
+     "c",
+     3.5
+    ],
+    [
+     "d",
+     true
+    ],
+    [
+     "e",
+     false
+    ],
+    [
+     "f",
+     null
+    ],
+    [
+     "g",
+     -7
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "empty_msg",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "unicode_msg",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "h\u00e9llo \u65e5\u672c\u8a9e \ud83d\ude00",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "escapes_in_msg",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "quote\" back\\slash tab\t nl\n cr\r bell\u0007 bs\b ff\f nul\u0000 unit\u001f del\u007f lt< gt> amp& ls\u2028 ps\u2029 snow\u2603 e\u00e9 cjk\u65e5\u672c emoji\ud83d\ude00 bmp-edge\uffff",
+   "fields": [],
+   "context": {}
+  },
+  {
+   "name": "escapes_in_value",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "v",
+     "quote\" back\\slash tab\t nl\n cr\r bell\u0007 bs\b ff\f nul\u0000 unit\u001f del\u007f lt< gt> amp& ls\u2028 ps\u2029 snow\u2603 e\u00e9 cjk\u65e5\u672c emoji\ud83d\ude00 bmp-edge\uffff"
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "escapes_in_key",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "quote\" back\\slash tab\t nl\n cr\r bell\u0007 bs\b ff\f nul\u0000 unit\u001f del\u007f lt< gt> amp& ls\u2028 ps\u2029 snow\u2603 e\u00e9 cjk\u65e5\u672c emoji\ud83d\ude00 bmp-edge\uffff",
+     "x"
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "key_looks_like_builtin",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "msg",
+     "m2"
+    ],
+    [
+     "level",
+     "l2"
+    ],
+    [
+     "time",
+     "t2"
+    ],
+    [
+     "event",
+     "e2"
+    ],
+    [
+     "timestamp",
+     "ts2"
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "kwargs_named_level_timestamp_msg",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "level",
+     "l2"
+    ],
+    [
+     "timestamp",
+     "ts2"
+    ],
+    [
+     "msg",
+     "m2"
+    ],
+    [
+     "z",
+     1
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "nested_html_and_escapes",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "o",
+     {
+      "<k>&": "<v>&\u2028\u2029\u007f\b\f\u0001",
+      "b": [
+       "\n",
+       1e+21,
+       1e-07,
+       0.5,
+       -0.0
+      ]
+     }
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "ints",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "zero",
+     0
+    ],
+    [
+     "neg",
+     -1
+    ],
+    [
+     "max_i64",
+     9223372036854775807
+    ],
+    [
+     "min_i64",
+     -9223372036854775808
+    ],
+    [
+     "big_u64",
+     18446744073709551615
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "floats_plain",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "a",
+     1.5
+    ],
+    [
+     "b",
+     0.1
+    ],
+    [
+     "c",
+     100.0
+    ],
+    [
+     "d",
+     -0.5
+    ],
+    [
+     "e",
+     123456789.123
+    ],
+    [
+     "f",
+     1.0
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "floats_edge",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "a",
+     1e+20
+    ],
+    [
+     "b",
+     1e+21
+    ],
+    [
+     "c",
+     1e+22
+    ],
+    [
+     "d",
+     1.5e+300
+    ],
+    [
+     "e",
+     1e-06
+    ],
+    [
+     "f",
+     1e-07
+    ],
+    [
+     "g",
+     1.5e-09
+    ],
+    [
+     "h",
+     5e-324
+    ],
+    [
+     "i",
+     1000000000000000.0
+    ],
+    [
+     "j",
+     1e+16
+    ],
+    [
+     "k",
+     1e+17
+    ],
+    [
+     "l",
+     1.2345678901234568e+17
+    ],
+    [
+     "m",
+     0.0001
+    ],
+    [
+     "n",
+     1e-05
+    ],
+    [
+     "o",
+     -0.0
+    ],
+    [
+     "p",
+     0.3
+    ],
+    [
+     "q",
+     2.5e-05
+    ],
+    [
+     "r",
+     1.7976931348623157e+308
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "long_string",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "v",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "request_id_context",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [],
+   "context": {
+    "request_id": "abc123"
+   }
+  },
+  {
+   "name": "request_id_kwarg_wins",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "request_id",
+     "from-kwarg"
+    ]
+   ],
+   "context": {
+    "request_id": "from-ctx"
+   }
+  },
+  {
+   "name": "nested",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "obj",
+     {
+      "b": 1,
+      "a": [
+       1,
+       2.5,
+       "x",
+       null,
+       true
+      ],
+      "c": {
+       "z": 0,
+       "y": "\u00e9"
+      }
+     }
+    ],
+    [
+     "list",
+     []
+    ]
+   ],
+   "context": {}
+  },
+  {
+   "name": "nested_empty",
+   "secs": 1794909600,
+   "nanos": 123456789,
+   "level": "info",
+   "msg": "hello",
+   "fields": [
+    [
+     "obj",
+     {}
+    ],
+    [
+     "list",
+     [
+      [],
+      [
+       []
+      ]
+     ]
+    ]
+   ],
+   "context": {}
+  }
+ ],
+ "slog": {
+  "plain": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "each_level_debug": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"DEBUG\",\"msg\":\"hello\"}",
+  "each_level_info": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "each_level_warn": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"WARN\",\"msg\":\"hello\"}",
+  "each_level_error": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"ERROR\",\"msg\":\"hello\"}",
+  "critical": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"ERROR+4\",\"msg\":\"hello\"}",
+  "nanos_zero": "{\"time\":\"2026-11-17T10:00:00Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "nanos_millis_only": "{\"time\":\"2026-11-17T10:00:00.12Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "nanos_micros": "{\"time\":\"2026-11-17T10:00:00.123456Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "nanos_one": "{\"time\":\"2026-11-17T10:00:00.000000001Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "nanos_999": "{\"time\":\"2026-11-17T10:00:00.999999999Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "nanos_500000": "{\"time\":\"2026-11-17T10:00:00.0005Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "epoch": "{\"time\":\"1970-01-01T00:00:00Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "leap_day": "{\"time\":\"2024-02-29T12:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "year_2100": "{\"time\":\"2100-01-01T00:00:00.000000005Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "end_of_year": "{\"time\":\"2026-12-31T23:59:59.999999999Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "before_1970": "{\"time\":\"1969-12-31T23:59:59.5Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "string_field": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"k\":\"v\"}",
+  "many_fields": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"a\":1,\"b\":\"two\",\"c\":3.5,\"d\":true,\"e\":false,\"f\":null,\"g\":-7}",
+  "empty_msg": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"\"}",
+  "unicode_msg": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"h\u00e9llo \u65e5\u672c\u8a9e \ud83d\ude00\"}",
+  "escapes_in_msg": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"quote\\\" back\\\\slash tab\\t nl\\n cr\\r bell\\u0007 bs\\u0008 ff\\u000c nul\\u0000 unit\\u001f del\u007f lt< gt> amp& ls\\u2028 ps\\u2029 snow\u2603 e\u00e9 cjk\u65e5\u672c emoji\ud83d\ude00 bmp-edge\uffff\"}",
+  "escapes_in_value": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"v\":\"quote\\\" back\\\\slash tab\\t nl\\n cr\\r bell\\u0007 bs\\u0008 ff\\u000c nul\\u0000 unit\\u001f del\u007f lt< gt> amp& ls\\u2028 ps\\u2029 snow\u2603 e\u00e9 cjk\u65e5\u672c emoji\ud83d\ude00 bmp-edge\uffff\"}",
+  "escapes_in_key": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"quote\\\" back\\\\slash tab\\t nl\\n cr\\r bell\\u0007 bs\\u0008 ff\\u000c nul\\u0000 unit\\u001f del\u007f lt< gt> amp& ls\\u2028 ps\\u2029 snow\u2603 e\u00e9 cjk\u65e5\u672c emoji\ud83d\ude00 bmp-edge\uffff\":\"x\"}",
+  "key_looks_like_builtin": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"msg\":\"m2\",\"level\":\"l2\",\"time\":\"t2\",\"event\":\"e2\",\"timestamp\":\"ts2\"}",
+  "kwargs_named_level_timestamp_msg": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"level\":\"l2\",\"timestamp\":\"ts2\",\"msg\":\"m2\",\"z\":1}",
+  "nested_html_and_escapes": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"o\":{\"<k>&\":\"<v>&\\u2028\\u2029\u007f\\b\\f\\u0001\",\"b\":[\"\\n\",1e+21,1e-7,0.5,-0]}}",
+  "ints": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"zero\":0,\"neg\":-1,\"max_i64\":9223372036854775807,\"min_i64\":-9223372036854775808,\"big_u64\":18446744073709551615}",
+  "floats_plain": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"a\":1.5,\"b\":0.1,\"c\":100,\"d\":-0.5,\"e\":123456789.123,\"f\":1}",
+  "floats_edge": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"a\":100000000000000000000,\"b\":1e+21,\"c\":1e+22,\"d\":1.5e+300,\"e\":0.000001,\"f\":1e-7,\"g\":1.5e-9,\"h\":5e-324,\"i\":1000000000000000,\"j\":10000000000000000,\"k\":100000000000000000,\"l\":123456789012345680,\"m\":0.0001,\"n\":0.00001,\"o\":-0,\"p\":0.3,\"q\":0.000025,\"r\":1.7976931348623157e+308}",
+  "long_string": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"v\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+  "request_id_context": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\"}",
+  "request_id_kwarg_wins": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"request_id\":\"from-kwarg\"}",
+  "nested": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"obj\":{\"a\":[1,2.5,\"x\",null,true],\"b\":1,\"c\":{\"y\":\"\u00e9\",\"z\":0}},\"list\":[]}",
+  "nested_empty": "{\"time\":\"2026-11-17T10:00:00.123456789Z\",\"level\":\"INFO\",\"msg\":\"hello\",\"obj\":{},\"list\":[[],[[]]]}"
+ },
+ "structlog_lines": {
+  "plain": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "each_level_debug": "{\"event\": \"hello\", \"level\": \"debug\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "each_level_info": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "each_level_warn": "{\"event\": \"hello\", \"level\": \"warning\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "each_level_error": "{\"event\": \"hello\", \"level\": \"error\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "critical": "{\"event\": \"hello\", \"level\": \"critical\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "nanos_zero": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00Z\"}",
+  "nanos_millis_only": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.120000Z\"}",
+  "nanos_micros": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "nanos_one": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00Z\"}",
+  "nanos_999": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.999999Z\"}",
+  "nanos_500000": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.000500Z\"}",
+  "epoch": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"1970-01-01T00:00:00Z\"}",
+  "leap_day": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2024-02-29T12:00:00.123456Z\"}",
+  "year_2100": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2100-01-01T00:00:00Z\"}",
+  "end_of_year": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-12-31T23:59:59.999999Z\"}",
+  "before_1970": "{\"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"1969-12-31T23:59:59.500000Z\"}",
+  "string_field": "{\"k\": \"v\", \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "many_fields": "{\"a\": 1, \"b\": \"two\", \"c\": 3.5, \"d\": true, \"e\": false, \"f\": null, \"g\": -7, \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "empty_msg": "{\"event\": \"\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "unicode_msg": "{\"event\": \"h\\u00e9llo \\u65e5\\u672c\\u8a9e \\ud83d\\ude00\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "escapes_in_msg": "{\"event\": \"quote\\\" back\\\\slash tab\\t nl\\n cr\\r bell\\u0007 bs\\b ff\\f nul\\u0000 unit\\u001f del\\u007f lt< gt> amp& ls\\u2028 ps\\u2029 snow\\u2603 e\\u00e9 cjk\\u65e5\\u672c emoji\\ud83d\\ude00 bmp-edge\\uffff\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "escapes_in_value": "{\"v\": \"quote\\\" back\\\\slash tab\\t nl\\n cr\\r bell\\u0007 bs\\b ff\\f nul\\u0000 unit\\u001f del\\u007f lt< gt> amp& ls\\u2028 ps\\u2029 snow\\u2603 e\\u00e9 cjk\\u65e5\\u672c emoji\\ud83d\\ude00 bmp-edge\\uffff\", \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "escapes_in_key": "{\"quote\\\" back\\\\slash tab\\t nl\\n cr\\r bell\\u0007 bs\\b ff\\f nul\\u0000 unit\\u001f del\\u007f lt< gt> amp& ls\\u2028 ps\\u2029 snow\\u2603 e\\u00e9 cjk\\u65e5\\u672c emoji\\ud83d\\ude00 bmp-edge\\uffff\": \"x\", \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "key_looks_like_builtin": null,
+  "kwargs_named_level_timestamp_msg": "{\"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\", \"msg\": \"m2\", \"z\": 1, \"event\": \"hello\"}",
+  "nested_html_and_escapes": "{\"o\": {\"<k>&\": \"<v>&\\u2028\\u2029\\u007f\\b\\f\\u0001\", \"b\": [\"\\n\", 1e+21, 1e-07, 0.5, -0.0]}, \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "ints": "{\"zero\": 0, \"neg\": -1, \"max_i64\": 9223372036854775807, \"min_i64\": -9223372036854775808, \"big_u64\": 18446744073709551615, \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "floats_plain": "{\"a\": 1.5, \"b\": 0.1, \"c\": 100.0, \"d\": -0.5, \"e\": 123456789.123, \"f\": 1.0, \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "floats_edge": "{\"a\": 1e+20, \"b\": 1e+21, \"c\": 1e+22, \"d\": 1.5e+300, \"e\": 1e-06, \"f\": 1e-07, \"g\": 1.5e-09, \"h\": 5e-324, \"i\": 1000000000000000.0, \"j\": 1e+16, \"k\": 1e+17, \"l\": 1.2345678901234568e+17, \"m\": 0.0001, \"n\": 1e-05, \"o\": -0.0, \"p\": 0.3, \"q\": 2.5e-05, \"r\": 1.7976931348623157e+308, \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "long_string": "{\"v\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "request_id_context": "{\"event\": \"hello\", \"request_id\": \"abc123\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "request_id_kwarg_wins": "{\"request_id\": \"from-kwarg\", \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "nested": "{\"obj\": {\"b\": 1, \"a\": [1, 2.5, \"x\", null, true], \"c\": {\"z\": 0, \"y\": \"\\u00e9\"}}, \"list\": [], \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}",
+  "nested_empty": "{\"obj\": {}, \"list\": [[], [[]]], \"event\": \"hello\", \"level\": \"info\", \"timestamp\": \"2026-11-17T10:00:00.123456Z\"}"
+ }
+}

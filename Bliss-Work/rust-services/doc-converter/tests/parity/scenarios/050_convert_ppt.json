@@ -1,0 +1,19 @@
+{
+  "name": "050_convert_ppt",
+  "description": "ppt -> PDF",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=ppt",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../../fixtures/fixture.ppt"
+    }
+  }
+}

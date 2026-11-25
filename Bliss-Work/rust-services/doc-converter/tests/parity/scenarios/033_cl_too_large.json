@@ -1,0 +1,17 @@
+{
+  "name": "033_cl_too_large",
+  "description": "Declared length over the 100 MiB cap is refused WITHOUT reading the body -> 413",
+  "profile": "default",
+  "rules": "../rules/error-json.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=docx",
+    "headers": [
+      [
+        "Content-Length",
+        "104857601"
+      ]
+    ],
+    "send_body": false
+  }
+}

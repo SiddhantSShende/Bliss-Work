@@ -1,0 +1,24 @@
+caller,receiver,protocol,sync_or_async,purpose,evidence
+auth-svc,(all services),HTTP (JWKS fetch),async (cached),Every service verifies tokens against auth-svc's /.well-known/jwks.json,AUDIT-VERIFIED Phase 1 §5
+auth-svc,(all services),Redis (authz:v:*/authz:ready/orgsusp:* publish),async,Authorization-version and org-suspension propagation,AUDIT-VERIFIED Phase 1 §7/Phase 4 §7
+auth-svc,doc-converter,HTTP (doc_converter_client.py),sync,Office file to PDF/JSON conversion request,AUDIT-VERIFIED Phase 1 §6/§10
+sticky-relay,sticky-svc,HTTP (STICKY_INTERNAL_BASE),sync,Sweep/redrive delivery actions against sticky-svc's CRUD API,AUDIT-VERIFIED Phase 1 §3
+delivery-svc (ws-gateway binary; routed mode only; not deployed),ws-gateway nodes (/internal/push),HTTP,sync,Cross-node targeted WebSocket push in routed fanout mode,AUDIT-VERIFIED Phase 1 §7
+ws-gateway (delivery-ack dispatcher),messaging-svc (/internal/messages/delivered),HTTP,sync (batched),Delivery-ack propagation for chat messages,AUDIT-VERIFIED Phase 1 §7
+task-svc,messaging-svc,not confirmed (HTTP or Kafka),not confirmed,task_discussions bridging between tasks and chat threads,AUDIT-VERIFIED Phase 1 §10 (named only; protocol not independently confirmed)
+(all Python services except billing-svc),Redis (slowapi/limits storage),async,Third-party rate-limiter backing store,AUDIT-VERIFIED Phase 4 §7
+(every Go service),auth-svc (authz read side),Redis (authzver.Guard.Check),async,Authorization-version/org-suspension read-side check,AUDIT-VERIFIED Phase 1 §7/Phase 2 §6
+(every Python service except billing-svc),auth-svc (authz read side),Redis (authz_version.guard),async,Authorization-version/org-suspension read-side check,AUDIT-VERIFIED Phase 1 §7/Phase 2 §6
+auth-svc,task-svc/telemetry-svc/notification-svc/messaging-svc/integrations-svc/sticky-svc/email-worker,Kafka (auth.events),async,User/org lifecycle event fan-out (zero traffic observed in sandbox),AUDIT-VERIFIED Phase 1-2
+task-svc,ws-gateway,Kafka (task.events.v1),async,Task update event fan-out for realtime delivery,AUDIT-VERIFIED Phase 1-2
+messaging-svc,ws-gateway,Kafka (messaging.events.v1),async,Chat/call event fan-out for realtime delivery,AUDIT-VERIFIED Phase 1-2
+notification-svc,ws-gateway,Kafka (notification.events.v1),async,Notification event fan-out for realtime delivery,AUDIT-VERIFIED Phase 1-2
+(all services with org_keys),own org_keys table only,Postgres (same DB, no cross-service access),sync,Per-org DEK storage for envelope encryption - each service owns its own copy; NOT shared across services,AUDIT-VERIFIED Phase 1 §8/§9a
+billing-svc,Razorpay,HTTPS (external),sync,Payment gateway purchase/webhook/reconciliation,AUDIT-VERIFIED Phase 1 §6/§13
+integrations-svc,N third-party OAuth providers,HTTPS (external),sync,OAuth connect/callback/outbound messaging,AUDIT-VERIFIED Phase 1 §6
+ws-gateway,coturn + LiveKit,WebRTC signaling relay / SFU,sync (relay only - not persisted),Call signaling and media relay,AUDIT-VERIFIED Phase 1 §10 (OBSERVED running in production)
+messaging-svc,LiveKit,HTTP/gRPC (SFU control),sync,Call recording/egress control,AUDIT-VERIFIED Phase 1 §6
+region-bridge (not deployed),Kafka + NATS,bridge (bidirectional),async,Cross-region replication - dormant, zero live role,AUDIT-VERIFIED Phase 1 §3/§10
+graph-gw,auth-svc/task-svc/messaging-svc/telemetry-svc/notification-svc (REST upstreams),HTTP,sync (read-composition only; no mutation resolvers found),Frontend BFF composition layer,AUDIT-VERIFIED Phase 1 §4/§10
+apps/web|desktop|mobile,auth-svc/task-svc/messaging-svc/telemetry-svc/notification-svc/ws-gateway/graph-gw,HTTP/WebSocket/GraphQL (via packages/shared),sync+async,All frontend-to-backend traffic goes through one shared client library,AUDIT-VERIFIED Phase 1 §11
+messaging-svc internal_*.go handlers,(callers not individually traced - likely notification-svc/ws-gateway/task-svc),HTTP (X-Internal-Token header pattern),sync,Internal API surface for cross-service messaging operations,AUDIT-VERIFIED Phase 1 §3 (COMPONENT-ONLY - callers not traced)

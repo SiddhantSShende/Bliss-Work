@@ -14,7 +14,7 @@ import {
 } from "./WorkspaceOverviewParts";
 import { Tabs } from "./Tabs";
 import { useProjects } from "./useProjects";
-import { activityRanges, computeRange, type RangeKey } from "../lib/dateRange";
+import { activityRangesWithAllTime, computeRange, type RangeKey } from "../lib/dateRange";
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { useUserLabels } from "../lib/userLabel";
@@ -39,7 +39,13 @@ export function WorkspaceOverview() {
   const { data: projects = [] } = useProjects();
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: qk.workspaceAnalyticsOverview(from, to, projectId || undefined),
-    queryFn: () => api.workspaceAnalyticsOverview({ from, to, projectId: projectId || undefined }),
+    queryFn: () =>
+      api.workspaceAnalyticsOverview({
+        from,
+        to,
+        projectId: projectId || undefined,
+        allTime: range === "all",
+      }),
   });
 
   // `assigneeUsername` is an auth-svc-derived handle (the email local-part),
@@ -55,7 +61,7 @@ export function WorkspaceOverview() {
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs tabs={activityRanges()} active={range} onChange={setRange} />
+        <Tabs tabs={activityRangesWithAllTime()} active={range} onChange={setRange} />
         <select
           value={projectId}
           onChange={(e) => setProjectId(e.target.value)}
@@ -88,7 +94,7 @@ export function WorkspaceOverview() {
             </Button>
           </div>
         </div>
-      ) : !data || data.completion.totalUniqueTasks === 0 ? (
+      ) : !data || (data.completion.totalUniqueTasks === 0 && data.projectPerformance.length === 0) ? (
         <EmptyState
           icon={<BarChart3 size={22} />}
           title={t("tasks:analyticsHub.overview.empty.title")}

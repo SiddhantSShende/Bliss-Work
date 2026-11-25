@@ -1,0 +1,19 @@
+{
+  "name": "L06_deck_img_s_pptx",
+  "description": "Large fixture deck_img_s.pptx -> same artifact as the legacy sandbox",
+  "profile": "default",
+  "rules": "../rules/pdf.json",
+  "request": {
+    "method": "POST",
+    "target": "/convert?kind=pptx",
+    "headers": [
+      [
+        "Content-Length",
+        "auto"
+      ]
+    ],
+    "body": {
+      "file": "../fixtures-generated/large/deck_img_s.pptx"
+    }
+  }
+}

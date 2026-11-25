@@ -22,6 +22,7 @@ import { useRuntime } from "./runtime";
 import { useActiveThread } from "./activeThread";
 import { announceCallResolution, announceIncomingMeeting, dismissIncomingMeeting } from "./MeetingSession";
 import { announceScheduledMeeting } from "./scheduledMeetingNotice";
+import { showMeetingEndingNotice } from "./meetingEndingNotice";
 import i18n from "../i18n";
 import {
   createCoalescedInvalidator,
@@ -146,6 +147,7 @@ export function WsEventBridge() {
         case EventType.CallParticipantAdded:
         case EventType.CallParticipantLeft:
         case EventType.CallEnded:
+        case EventType.CallEndingSoon:
         case EventType.CallStarted:
         case EventType.CallWaiting:
         case EventType.CallRing:
@@ -363,6 +365,17 @@ function handleCallEvent(e: CallLifecycle, ctx: EventHandlerContext) {
     // Meetings list went on showing a live meeting under "Upcoming", and
     // its Join button went on asking the server to START a call that was
     // already running, which comes back 403 for everyone but the organiser.
+    // Ten minutes left. The server sends it once per scheduled end to everyone
+    // currently in the call; the call row is refreshed so the room (and the
+    // reconcile in useMeetingEndingNotice) sees the end time the event was about.
+    // Never from the reconnect replay: a warning for a meeting that ended hours ago.
+    case EventType.CallEndingSoon: {
+      invalidate(qk.call(e.callId));
+      if (live && e.endsAt) {
+        showMeetingEndingNotice({ callId: e.callId, endsAt: e.endsAt, title: e.title });
+      }
+      break;
+    }
     case EventType.CallStarted: {
       invalidate(qk.onCall);
       invalidate(qk.calls);

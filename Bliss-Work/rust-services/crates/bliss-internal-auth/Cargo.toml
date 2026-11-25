@@ -1,0 +1,16 @@
+[package]
+name = "bliss-internal-auth"
+description = "Constant-time, fail-closed comparison of the X-Internal-Token service-to-service secret (same contract as services/shared/internal_auth in Python and shared/internalauth in Go)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+subtle = "2"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,42 @@
+# Non-production overlay for independently running the three Rust binaries.
+# It does not replace the legacy production services.
+services:
+  ws-gateway-rust:
+    build:
+      context: .
+      dockerfile: rust-services/ws-gateway/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/ws-gateway-rust:${IMAGE_TAG:-dev}
+    entrypoint: ["/app/ws-gateway"]
+    environment:
+      PORT: "8080"
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      AUTHZ_REDIS_URL: ${AUTHZ_REDIS_URL:-${REDIS_URL:-redis://redis:6379/0}}
+      JWKS_URL: ${JWKS_URL:-http://auth-svc:8001/.well-known/jwks.json}
+      JWT_ISSUER: ${JWT_ISSUER:-task-board}
+      TB_ENV: ${TB_ENV:-development}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
+      WS_GATEWAY_INTERNAL_TOKEN: ${WS_GATEWAY_INTERNAL_TOKEN:?set WS_GATEWAY_INTERNAL_TOKEN}
+      WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH: "true"
+      WS_NODE_ID: ${WS_NODE_ID:-ws-gateway-rust}
+      WS_NODE_ADDRESS: ${WS_NODE_ADDRESS:-http://ws-gateway-rust:8080}
+    expose:
+      - "8080"
+    ports:
+      - "127.0.0.1:8088:8080"
+  delivery-svc:
+    build:
+      context: .
+      dockerfile: rust-services/ws-gateway/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/delivery-svc-rust:${IMAGE_TAG:-dev}
+    entrypoint: ["/app/delivery-svc"]
+    environment:
+      DELIVERY_PORT: "8090"
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
+      WS_GATEWAY_INTERNAL_TOKEN: ${WS_GATEWAY_INTERNAL_TOKEN:?set WS_GATEWAY_INTERNAL_TOKEN}
+  ws-outbox-redrive:
+    build:
+      context: .
+      dockerfile: rust-services/ws-gateway/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/ws-outbox-redrive-rust:${IMAGE_TAG:-dev}
+    entrypoint: ["/app/outbox-redrive"]

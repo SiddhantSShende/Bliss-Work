@@ -1,0 +1,10 @@
+{
+  "name": "011_healthz_with_query",
+  "description": "A query string does not change routing",
+  "profile": "default",
+  "rules": "../rules/plain.json",
+  "request": {
+    "method": "GET",
+    "target": "/healthz?x=1&y=2"
+  }
+}

@@ -98,6 +98,9 @@ export const EventType = {
    *  notifyParticipantLeft, since by the time this fires the leaver's own
    *  roster row is already closed and a plain roster read would miss them. */
   CallParticipantLeft: "call.participant_left",
+  /** "10 minutes left": sent once per scheduled end time to everyone currently in a
+   *  LIVE call that has one. `endsAt` is the source of truth the notice is for. */
+  CallEndingSoon: "call.ending_soon",
   CallEnded: "call.ended",
   /** The waiting room is over. Sent to the WHOLE roster, because it means two
    *  things at once: everyone parked in the lobby is now admitted and should
@@ -976,6 +979,8 @@ const callFields = {
   media: z.enum(["audio", "video"]).optional(),
   status: z.enum(["SCHEDULED", "LIVE", "ENDED", "CANCELLED"]).optional(),
   scheduledAt: z.string().optional(),
+  /** When the call is scheduled to be over (RFC3339); absent when it has no end. */
+  endsAt: z.string().optional(),
   /** Whoever caused it: the organiser, the person who added someone, the host
    *  who ended or started it, the person who arrived in the lobby, or the one
    *  who started sharing their screen. */
@@ -1005,6 +1010,7 @@ export const CallParticipantLeft = z.object({
   type: z.literal(EventType.CallParticipantLeft),
   ...callFields,
 });
+export const CallEndingSoon = z.object({ type: z.literal(EventType.CallEndingSoon), ...callFields });
 export const CallEnded = z.object({ type: z.literal(EventType.CallEnded), ...callFields });
 export const CallStarted = z.object({ type: z.literal(EventType.CallStarted), ...callFields });
 export const CallWaiting = z.object({ type: z.literal(EventType.CallWaiting), ...callFields });
@@ -1024,6 +1030,7 @@ export type CallScheduled = z.infer<typeof CallScheduled>;
 export type CallRing = z.infer<typeof CallRing>;
 export type CallParticipantAdded = z.infer<typeof CallParticipantAdded>;
 export type CallParticipantLeft = z.infer<typeof CallParticipantLeft>;
+export type CallEndingSoon = z.infer<typeof CallEndingSoon>;
 export type CallEnded = z.infer<typeof CallEnded>;
 export type CallStarted = z.infer<typeof CallStarted>;
 export type CallWaiting = z.infer<typeof CallWaiting>;
@@ -1038,6 +1045,7 @@ export type CallLifecycle =
   | CallRing
   | CallParticipantAdded
   | CallParticipantLeft
+  | CallEndingSoon
   | CallEnded
   | CallStarted
   | CallWaiting
@@ -1052,6 +1060,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   CallRing,
   CallParticipantAdded,
   CallParticipantLeft,
+  CallEndingSoon,
   CallEnded,
   CallStarted,
   CallWaiting,
