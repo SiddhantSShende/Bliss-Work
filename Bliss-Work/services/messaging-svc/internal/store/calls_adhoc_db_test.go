@@ -51,7 +51,7 @@ func join(t *testing.T, s *Store, orgID, callID string, users ...string) {
 }
 
 // backdateDeparture pushes every CURRENT departure (left_at IS NOT NULL) on
-// callID far enough into the past that ExpireEmptyConferences' grace period
+// callID far enough into the past that ExpireEmptyCalls' grace period
 // has elapsed — the same time-travel trick TestAdhocConferenceIsNotHostlessWhileOthersAreIn
 // already uses for ExpireHostlessCalls, applied to every participant row at
 // once rather than one.
@@ -279,14 +279,22 @@ func TestAdhocConferenceContinuesWhenTheHostLeaves(t *testing.T) {
 	if got, _ := s.GetCall(ctx, org, host, call.ID); got.Status != CallLive {
 		t.Fatalf("status immediately after the last departure = %s, want still LIVE", got.Status)
 	}
-	// ...until ExpireEmptyConferences, given enough time, closes it for real.
-	backdateDeparture(t, s, call.ID, ConferenceEmptyGracePeriod+time.Second)
-	endedCalls, err := s.ExpireEmptyConferences(ctx, ConferenceEmptyGracePeriod, 100)
+	// ...until ExpireEmptyCalls, given enough time, closes it for real.
+	backdateDeparture(t, s, call.ID, MeetingReconnectGrace+time.Second)
+	endedCalls, err := s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(endedCalls) != 1 || endedCalls[0].ID != call.ID || endedCalls[0].Status != CallEnded {
-		t.Fatalf("ExpireEmptyConferences = %+v, want exactly this call ended", endedCalls)
+	// Not "exactly this call": the sweep covers every non-1:1 call, and the
+	// scratch database is shared with every other test in the package.
+	var found bool
+	for _, e := range endedCalls {
+		if e.ID == call.ID {
+			found = e.Status == CallEnded
+		}
+	}
+	if !found {
+		t.Fatalf("ExpireEmptyCalls = %+v, want this call ended", endedCalls)
 	}
 }
 
@@ -324,8 +332,8 @@ func TestAdhocConferenceSurvivesALateJoinerRacingTheHostsDeparture(t *testing.T)
 
 	// Even once the grace period is well past, the sweeper must not touch a
 	// conference that has someone in it.
-	backdateDeparture(t, s, call.ID, ConferenceEmptyGracePeriod+time.Second)
-	endedCalls, err := s.ExpireEmptyConferences(ctx, ConferenceEmptyGracePeriod, 100)
+	backdateDeparture(t, s, call.ID, MeetingReconnectGrace+time.Second)
+	endedCalls, err := s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +491,7 @@ func TestAdhocConferenceDecliningDoesNotEndIt(t *testing.T) {
 	// The host backing out of the pre-join screen does not end it either —
 	// NOTHING ends a conference synchronously from a leave any more (see
 	// adhocEndsOnLeave). Nobody here has ever actually joined, so this is not
-	// ExpireEmptyConferences' case either (it requires a real join to anchor
+	// ExpireEmptyCalls' case either (it requires a real join to anchor
 	// its grace period to) — it is left entirely to the much longer
 	// ExpireAbandonedCalls fallback, exactly like any other call nobody answers.
 	_, _, ended, err := s.LeaveCall(ctx, org, host, call.ID)
@@ -493,14 +501,14 @@ func TestAdhocConferenceDecliningDoesNotEndIt(t *testing.T) {
 	if ended != nil {
 		t.Fatal("the host leaving a never-joined conference ended it synchronously")
 	}
-	backdateDeparture(t, s, call.ID, ConferenceEmptyGracePeriod+time.Second)
-	endedCalls, err := s.ExpireEmptyConferences(ctx, ConferenceEmptyGracePeriod, 100)
+	backdateDeparture(t, s, call.ID, MeetingReconnectGrace+time.Second)
+	endedCalls, err := s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range endedCalls {
 		if e.ID == call.ID {
-			t.Fatal("ExpireEmptyConferences ended a conference nobody ever joined — that is ExpireAbandonedCalls' job")
+			t.Fatal("ExpireEmptyCalls ended a conference nobody ever joined — that is ExpireAbandonedCalls' job")
 		}
 	}
 }
@@ -537,18 +545,24 @@ func TestAdhocConferenceIsNotHostlessWhileOthersAreIn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	endedCalls, err := s.ExpireHostlessCalls(ctx, time.Second, 100)
+	// A conference is not a 1:1: neither the hostless rule nor the empty rule
+	// may end the one somebody is still in; the empty rule — and only it —
+	// ends the one nobody is in once the grace has passed.
+	hostless, err := s.ExpireHostlessCalls(ctx, time.Second, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := map[string]bool{}
-	for _, e := range endedCalls {
-		ids[e.ID] = true
+	if endedContains(hostless, withOthers.ID) || endedContains(hostless, empty.ID) {
+		t.Fatal("the hostless rule applied to a conference; it is 1:1-only")
 	}
-	if ids[withOthers.ID] {
+	endedCalls, err := s.ExpireEmptyCalls(ctx, time.Second, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endedContains(endedCalls, withOthers.ID) {
 		t.Fatal("the sweeper ended a conference that still has someone in it")
 	}
-	if !ids[empty.ID] {
+	if !endedContains(endedCalls, empty.ID) {
 		t.Fatal("the sweeper should still end a conference with nobody left in it")
 	}
 }
@@ -646,7 +660,7 @@ func TestAdhocShouldEnd(t *testing.T) {
 		{"1:1, not on the roster", callerSeat{}, 2, false},
 		// A conference NEVER ends synchronously from a leave, whoever it is and
 		// however many (or few) seats are left — see adhocEndsOnLeave's own doc
-		// comment for why: that question is ExpireEmptyConferences', not this
+		// comment for why: that question is ExpireEmptyCalls', not this
 		// function's, so there is no "present"/"leaverWasIn" input left to vary.
 		{"conference, host leaves, others presumably in", host, 3, false},
 		{"conference, host leaves, presumably last", host, 3, false},
@@ -701,7 +715,7 @@ func TestReAddingAParticipantWhoLeftDoesNotStayCountedPresent(t *testing.T) {
 	}
 
 	// Concretely: with host and c both gone, a stale-present b would stop
-	// ExpireEmptyConferences from EVER closing the conference, even though
+	// ExpireEmptyCalls from EVER closing the conference, even though
 	// nobody has actually been in the room since b was re-invited.
 	if _, _, ended, err := s.LeaveCall(ctx, org, host, call.ID); err != nil || ended != nil {
 		t.Fatalf("host leaves: ended=%v err=%v", ended, err)
@@ -709,13 +723,13 @@ func TestReAddingAParticipantWhoLeftDoesNotStayCountedPresent(t *testing.T) {
 	if _, _, ended, err := s.LeaveCall(ctx, org, c, call.ID); err != nil || ended != nil {
 		t.Fatalf("c leaves: ended=%v err=%v", ended, err)
 	}
-	backdateDeparture(t, s, call.ID, ConferenceEmptyGracePeriod+time.Second)
-	endedCalls, err := s.ExpireEmptyConferences(ctx, ConferenceEmptyGracePeriod, 100)
+	backdateDeparture(t, s, call.ID, MeetingReconnectGrace+time.Second)
+	endedCalls, err := s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(endedCalls) != 1 || endedCalls[0].ID != call.ID {
-		t.Fatalf("ExpireEmptyConferences = %+v, want this call ended — a stale joined_at must not block it", endedCalls)
+		t.Fatalf("ExpireEmptyCalls = %+v, want this call ended — a stale joined_at must not block it", endedCalls)
 	}
 
 	// Re-adding someone who is STILL actively in the call (never left) must

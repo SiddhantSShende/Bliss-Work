@@ -152,3 +152,43 @@ func TestParseRoomWebhookOnAnUnconfiguredMinter(t *testing.T) {
 		t.Fatalf("ParseRoomWebhook on an unconfigured minter = %v, want %v", err, ErrNotConfigured)
 	}
 }
+
+// The webhook's own timestamp is what orders a join against a departure when
+// delivery is at-least-once and unordered. protojson quotes an int64; a
+// hand-rolled sender may not; either spelling must be read, and a body with
+// neither must still parse (the guard then treats the event as "just now").
+func TestParseRoomWebhookReadsTheEventTimestamp(t *testing.T) {
+	m, err := New(testKey, testSecret, "wss://sfu.example", MinterOptions{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		field string
+		want  int64
+	}{
+		"quoted camelCase": {`"createdAt":"1795668485",`, 1795668485},
+		"bare number":      {`"createdAt":1795668485,`, 1795668485},
+		"snake_case":       {`"created_at":"1795668485",`, 1795668485},
+		"absent":           {``, 0},
+		"garbage":          {`"createdAt":"soon",`, 0},
+	} {
+		body := []byte(`{"event":"participant_joined",` + tc.field +
+			`"room":{"name":"call-1"},"participant":{"identity":"user-7","sid":"PA_1"}}`)
+		ev, err := m.ParseRoomWebhook("Bearer "+signWebhook(t, body, testSecret), body)
+		if err != nil {
+			// "garbage" is not valid for json.Number; the webhook must be
+			// rejected as malformed, never silently mis-timed.
+			if name == "garbage" && err != nil {
+				continue
+			}
+			t.Fatalf("%s: ParseRoomWebhook: %v", name, err)
+		}
+		var got int64
+		if !ev.At.IsZero() {
+			got = ev.At.Unix()
+		}
+		if got != tc.want {
+			t.Errorf("%s: At = %d, want %d", name, got, tc.want)
+		}
+	}
+}

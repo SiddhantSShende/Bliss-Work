@@ -103,7 +103,7 @@ func requireAdhocRoom(ctx context.Context, tx pgx.Tx, callID, inviteeID string) 
 //     nobody to talk to and the row must not stay LIVE (see adhocShouldEnd).
 //   - three or more: a conference. A departure here NEVER ends it synchronously
 //     — not even the host's, and not even when this leave is the one that
-//     brings "present" to zero. See ExpireEmptyConferences for why: the only
+//     brings "present" to zero. See ExpireEmptyCalls for why: the only
 //     thing a single LeaveCall transaction can see is an instant snapshot, and
 //     a DIFFERENT participant's own join can be committing concurrently —
 //     AddParticipant/CreateConferenceCall seat everyone on the roster before
@@ -146,80 +146,6 @@ func adhocShouldEnd(orgID string, seat callerSeat, c *callRow, roster int) bool 
 	}
 	return seat.role == RoleParticipant && seat.joined && c.orgID == orgID &&
 		(c.lapsed || c.status == CallLive)
-}
-
-// ConferenceEmptyGracePeriod is how long an ad-hoc conference may sit with
-// nobody present before ExpireEmptyConferences closes it.
-//
-// The conference's own version of HostGracePeriod, for a different reason:
-// that one tells a reload apart from a real departure; this one gives a
-// participant whose join is already on the wire — AddParticipant rings them
-// before their client has necessarily reached the token endpoint — time to
-// land before "nobody is here" is believed. A callToken round trip is
-// ordinarily well under a second; ten seconds is generous without leaving an
-// empty conference open for long.
-const ConferenceEmptyGracePeriod = 10 * time.Second
-
-// ExpireEmptyConferences ends LIVE ad-hoc conferences (more than two seats —
-// see adhocConferenceSQL) that have had somebody actually join at some point
-// and have had nobody present for longer than the grace period.
-//
-// This, not LeaveCall, is what actually closes a conference once everyone has
-// left it — see adhocEndsOnLeave's own doc comment for why a leave never
-// decides this itself. "Had somebody join at some point" is what tells this
-// apart from an invite nobody ever answered: that case has no departure to
-// anchor a grace period to and is left to ExpireAbandonedCalls' much longer
-// idle window — closing it here, within seconds of the call being made, would
-// hang up on people who are simply slow to click Join.
-//
-// Concurrency-safe on the same terms as the other sweeps: SKIP LOCKED to
-// claim each row, and endCallTx's own status guard so exactly one sweeper
-// reports having ended any given call.
-func (s *Store) ExpireEmptyConferences(
-	ctx context.Context, grace time.Duration, limit int,
-) ([]*CallDTO, error) {
-	if limit <= 0 {
-		limit = OverdueSweepLimit
-	}
-	if grace <= 0 {
-		grace = ConferenceEmptyGracePeriod
-	}
-	var ended []*CallDTO
-	err := s.withBypass(ctx, func(tx pgx.Tx) error {
-		ids, err := callIDsTx(ctx, tx, `
-			SELECT c.id FROM calls c
-			WHERE c.status = 'LIVE'
-			  AND `+adhocConferenceSQL("c")+`
-			  AND EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.joined_at IS NOT NULL)
-			  AND NOT EXISTS (
-			      SELECT 1 FROM call_participants p
-			      WHERE p.call_id = c.id AND p.joined_at IS NOT NULL AND p.left_at IS NULL)
-			  AND (SELECT max(p.left_at) FROM call_participants p
-			       WHERE p.call_id = c.id AND p.joined_at IS NOT NULL)
-			      < now() - $1::interval
-			ORDER BY c.id
-			LIMIT $2
-			FOR UPDATE SKIP LOCKED`, grace, limit)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			c, err := endCallTx(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			if c != nil {
-				ended = append(ended, c)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return ended, nil
 }
 
 // CreateConferenceCall opens ONE ad-hoc DIRECT call seating the caller as HOST

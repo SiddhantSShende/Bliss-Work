@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -72,6 +73,16 @@ type Server struct {
 	signer   *media.Signer
 	mediaCfg config.MediaConfig
 	mapsCfg  config.MapsConfig
+
+	// How long a group call may sit with nobody connected before it is ended as
+	// empty. Zero means store.MeetingReconnectGrace. See WithCallReconnectGrace.
+	reconnectGrace time.Duration
+
+	// Lost-webhook reconciliation (see store/calls_reconcile.go). On by default;
+	// CALL_PRESENCE_RECONCILE=false is the kill switch. sfuLister overrides the
+	// real SFU in tests.
+	presenceReconcileOff bool
+	sfuLister            participantLister
 
 	// Mints the short-lived room tokens that authorize group call media. Never
 	// nil — an unconfigured Minter reports itself and every call token request
@@ -135,6 +146,29 @@ func NewServer(
 		// path checks for. WithRecorder replaces it where it does.
 		recorder: &livekit.Recorder{},
 	}
+}
+
+// WithCallReconnectGrace sets the empty-call grace period (CALL_RECONNECT_GRACE_SECONDS).
+// Non-positive keeps the default.
+func (s *Server) WithCallReconnectGrace(d time.Duration) *Server {
+	if d > 0 {
+		s.reconnectGrace = d
+	}
+	return s
+}
+
+// WithPresenceReconcile turns lost-webhook reconciliation on or off (CALL_PRESENCE_RECONCILE).
+func (s *Server) WithPresenceReconcile(on bool) *Server {
+	s.presenceReconcileOff = !on
+	return s
+}
+
+// callReconnectGrace is the effective empty-call grace.
+func (s *Server) callReconnectGrace() time.Duration {
+	if s.reconnectGrace > 0 {
+		return s.reconnectGrace
+	}
+	return store.MeetingReconnectGrace
 }
 
 // WithRecorder turns call recording on.

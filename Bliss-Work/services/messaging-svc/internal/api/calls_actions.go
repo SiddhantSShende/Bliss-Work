@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -12,7 +13,11 @@ import (
 	"github.com/task-board/messaging-svc/internal/auth"
 	"github.com/task-board/messaging-svc/internal/events"
 	"github.com/task-board/messaging-svc/internal/livekit"
+	"github.com/task-board/messaging-svc/internal/metrics"
 )
+
+// leaveReasonConnectionLost is the one reason a leave request may carry.
+const leaveReasonConnectionLost = "connection_lost"
 
 // startCall serves POST /api/v1/calls/{id}/start — the act the waiting room is
 // waiting for.
@@ -140,7 +145,26 @@ func (s *Server) leaveCall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid call id")
 		return
 	}
-	recorded, wasSharing, ended, err := s.store.LeaveCall(r.Context(), claims.OrgID, claims.UserID, callID)
+	// An OPTIONAL body: {"reason":"connection_lost"} says the client did not
+	// choose to go — its SFU connection died and the reconnect policy gave up.
+	// That is recorded as a departure and nothing more; it never ends the call
+	// (see store.LeaveCallConnectionLost). No body, or any other reason, is the
+	// ordinary deliberate leave, exactly as before — so an older client keeps its
+	// existing behaviour. A body that is present but unreadable is ignored the
+	// same way rather than failing a leave: a leave must always be accepted.
+	var leaveReq struct {
+		Reason string `json:"reason"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&leaveReq)
+	}
+	leave := s.store.LeaveCall
+	if leaveReq.Reason == leaveReasonConnectionLost {
+		leave = s.store.LeaveCallConnectionLost
+		s.log.Info("participant reported a lost connection",
+			"impl", lifecycleImpl, "call_id", callID, "participant_id", claims.UserID)
+	}
+	recorded, wasSharing, ended, err := leave(r.Context(), claims.OrgID, claims.UserID, callID)
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return
@@ -156,7 +180,7 @@ func (s *Server) leaveCall(w http.ResponseWriter, r *http.Request) {
 	// fact every client is trusted to act on — a host who closes their laptop
 	// rather than pressing End must not leave the room open behind them either.
 	if ended != nil {
-		s.endedCallSideEffects(r.Context(), ended, claims.UserID)
+		s.endedCallSideEffects(r.Context(), ended, claims.UserID, metrics.EndReasonHostLeft)
 		s.log.Info("call ended by host leaving", "call", callID, "by", claims.UserID)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -211,7 +235,7 @@ func (s *Server) declineCall(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if ended != nil {
-		s.endedCallSideEffects(r.Context(), ended, claims.UserID)
+		s.endedCallSideEffects(r.Context(), ended, claims.UserID, metrics.EndReasonDeclined)
 		s.log.Info("call ended by a decline", "call", callID, "by", claims.UserID)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -244,7 +268,7 @@ func (s *Server) endCall(w http.ResponseWriter, r *http.Request) {
 		// is what makes ending authoritative rather than a database fact every
 		// client is trusted to act on. Shared with the two ways a call now ends
 		// without anybody pressing this button.
-		s.endedCallSideEffects(r.Context(), c, claims.UserID)
+		s.endedCallSideEffects(r.Context(), c, claims.UserID, metrics.EndReasonHostEnded)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -160,6 +160,36 @@ func TestLoad_DevelopmentStillAllowsDevKEKProvider(t *testing.T) {
 	}
 }
 
+func TestPresenceReconciliationDefaultMatchesRustAndKillSwitchDisables(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("CALL_PRESENCE_RECONCILE", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CallPresenceReconcile {
+		t.Fatal("presence reconciliation default must match the Rust service")
+	}
+
+	t.Setenv("CALL_PRESENCE_RECONCILE", "false")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CallPresenceReconcile {
+		t.Fatal("CALL_PRESENCE_RECONCILE=false did not disable reconciliation")
+	}
+
+	t.Setenv("CALL_PRESENCE_RECONCILE", "true")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CallPresenceReconcile {
+		t.Fatal("CALL_PRESENCE_RECONCILE=true did not enable reconciliation")
+	}
+}
+
 func TestExtMailIsOffByDefaultAndGuardedInProduction(t *testing.T) {
 	c := loadExtMail()
 	if c.Enabled || c.AllowPrivateHosts || !c.Workers {

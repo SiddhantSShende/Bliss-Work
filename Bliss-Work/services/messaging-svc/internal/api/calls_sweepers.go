@@ -2,13 +2,16 @@ package api
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/task-board/messaging-svc/internal/events"
+	"github.com/task-board/messaging-svc/internal/livekit"
+	"github.com/task-board/messaging-svc/internal/metrics"
 	"github.com/task-board/messaging-svc/internal/store"
 )
 
-// callSweepInterval is how often each replica looks for calls that should be
+// CallSweepInterval is how often each replica looks for calls that should be
 // over.
 //
 // Thirty seconds is the resolution of "ends at its scheduled time", and it is
@@ -16,10 +19,11 @@ import (
 // indistinguishable from one closing on time. Both queries behind it read
 // partial indexes covering the OPEN calls alone, so the cost is set by how many
 // calls are in progress rather than by how many there have ever been.
-const callSweepInterval = 30 * time.Second
+const CallSweepInterval = 30 * time.Second
 
 // RunCallSweeper ends calls that should be over — those past their scheduled
-// end, and those whose organiser has gone — until ctx is cancelled.
+// end, those left with nobody connected for longer than the reconnect grace,
+// and 1:1s whose other side has gone — until ctx is cancelled.
 //
 // ── Why a plain ticker, in every replica ─────────────────────────────────────
 // There is no leader election here and none is needed. Both sweeps take
@@ -33,7 +37,7 @@ const callSweepInterval = 30 * time.Second
 // again in thirty seconds, so a transient database error costs a late ending,
 // never a missed one.
 func (s *Server) RunCallSweeper(ctx context.Context) {
-	t := time.NewTicker(callSweepInterval)
+	t := time.NewTicker(CallSweepInterval)
 	defer t.Stop()
 	for {
 		select {
@@ -95,14 +99,12 @@ func (s *Server) sweepOverdueCalls(ctx context.Context) {
 	}
 
 	overdue, err := s.store.ExpireOverdueCalls(ctx, store.OverdueSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "overdue", "err", err)
-	}
+	s.sweepDecision("overdue", len(overdue), err)
 	for _, c := range overdue {
 		// No actor: nobody did this, the clock did. The empty actorId is what
 		// lets a client tell "the organiser ended it" from "it ran out of
 		// time" without a second event type.
-		s.endedCallSideEffects(ctx, c, "")
+		s.endedCallSideEffects(ctx, c, "", metrics.EndReasonScheduledEnd)
 		s.log.Info("call ended: it reached its scheduled end",
 			"call_id", c.ID, "kind", c.Kind, "ends_at", c.EndsAt)
 	}
@@ -112,50 +114,73 @@ func (s *Server) sweepOverdueCalls(ctx context.Context) {
 	// calls that are already being closed for other reasons.
 	s.warnEndingSoon(ctx)
 
+	// Lost-webhook reconciliation, BEFORE the empty-call rule below so a phantom
+	// closed here is already counted as a departure when that rule looks. It
+	// only ever closes roster rows; whether the call is then empty is still the
+	// next rule's decision, a full grace later.
+	s.reconcilePresence(ctx)
+
+	// A failure in one of the rules below is logged and counted, and the rules
+	// after it STILL RUN — an earlier version returned here, so one failing
+	// query (the hostless rule, say) silently switched off the empty-call and
+	// abandoned rules behind it for as long as it kept failing.
 	hostless, err := s.store.ExpireHostlessCalls(ctx, store.HostGracePeriod, store.OverdueSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "hostless", "err", err)
-		return
-	}
+	s.sweepDecision("hostless", len(hostless), err)
 	for _, c := range hostless {
-		s.endedCallSideEffects(ctx, c, "")
-		s.log.Info("call ended: its host has been gone longer than the grace period",
+		s.endedCallSideEffects(ctx, c, "", metrics.EndReasonOneToOneGone)
+		s.log.Info("call ended: the other side of a 1:1 has been gone longer than the grace period",
 			"call_id", c.ID, "kind", c.Kind, "grace", store.HostGracePeriod)
 	}
 
 	abandoned, err := s.store.ExpireAbandonedCalls(ctx, store.AbandonedCallAfter, store.OverdueSweepLimit)
-	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "abandoned", "err", err)
-		return
-	}
+	s.sweepDecision("abandoned", len(abandoned), err)
 	for _, c := range abandoned {
-		s.endedCallSideEffects(ctx, c, "")
+		s.endedCallSideEffects(ctx, c, "", metrics.EndReasonAbandoned)
 		s.log.Info("call ended: nobody has been in it, and it has no scheduled end",
 			"call_id", c.ID, "kind", c.Kind, "idle", store.AbandonedCallAfter)
 	}
 
-	emptied, err := s.store.ExpireEmptyConferences(ctx, store.ConferenceEmptyGracePeriod, store.OverdueSweepLimit)
+	grace := s.callReconnectGrace()
+	emptied, err := s.store.ExpireEmptyCalls(ctx, grace, store.OverdueSweepLimit)
+	s.sweepDecision("empty", len(emptied), err)
+	for _, c := range emptied {
+		s.endedCallSideEffects(ctx, c, "", metrics.EndReasonEmpty)
+		s.log.Info("call ended: nobody has been connected to it longer than the reconnect grace period",
+			"call_id", c.ID, "kind", c.Kind, "grace", grace)
+	}
+
+	if n, err := s.store.CountLiveCalls(ctx); err != nil {
+		s.log.Warn("call sweep failed", "rule", "active_gauge", "err", err)
+	} else {
+		metrics.ActiveMeetings.Set(float64(n))
+	}
+}
+
+// sweepDecision counts one cleanup rule's outcome for the pass and logs a
+// failure. A rule that found nothing to do is not counted: a metric that ticks
+// every thirty seconds per rule per replica says nothing.
+func (s *Server) sweepDecision(rule string, ended int, err error) {
 	if err != nil {
-		s.log.Warn("call sweep failed", "rule", "empty_conference", "err", err)
+		metrics.MeetingCleanupOperationsTotal.WithLabelValues(rule, metrics.CleanupError).Inc()
+		metrics.MeetingLifecycleTransitionFailuresTotal.WithLabelValues(rule).Inc()
+		s.log.Warn("call sweep failed", "rule", rule, "err", err)
 		return
 	}
-	for _, c := range emptied {
-		s.endedCallSideEffects(ctx, c, "")
-		s.log.Info("call ended: an ad-hoc conference has had nobody in it longer than the grace period",
-			"call_id", c.ID, "kind", c.Kind, "grace", store.ConferenceEmptyGracePeriod)
+	if ended > 0 {
+		metrics.MeetingCleanupOperationsTotal.WithLabelValues(rule, metrics.CleanupEnded).Add(float64(ended))
 	}
 }
 
 // ringSweepInterval is how often each replica looks for a ring that has gone
 // unanswered — its own, much tighter ticker rather than a share of
-// callSweepInterval's thirty seconds.
+// CallSweepInterval's thirty seconds.
 //
 // A 30-second (DirectRingTimeout) or 20-second (AdditionalInviteRingTimeout)
 // ring timeout is a UX promise made in seconds, not in "within the minute" —
-// riding on callSweepInterval would let the real worst case run to ring
+// riding on CallSweepInterval would let the real worst case run to ring
 // timeout PLUS thirty more seconds before anyone is told, which is the
 // resolution that is fine for "a meeting closing up to half a minute late"
-// (see callSweepInterval's own doc comment) and is not fine for a caller
+// (see CallSweepInterval's own doc comment) and is not fine for a caller
 // watching a ring. Two seconds keeps that worst case at ring timeout plus
 // two, for a check that is as cheap as the others: both the claim and the
 // resolution read the one partial index on open rings (see migration
@@ -222,7 +247,7 @@ func (s *Server) resolveExpiredRing(ctx context.Context, r store.ExpiredRing) {
 	}
 	s.ringUsers(ctx, c, []string{r.InviteeID}, events.TypeCallMissed, r.InviterID)
 	if r.Ended != nil {
-		s.endedCallSideEffects(ctx, r.Ended, "")
+		s.endedCallSideEffects(ctx, r.Ended, "", metrics.EndReasonRingUnanswered)
 		s.log.Info("call ended: the only ring on it went unanswered",
 			"call_id", r.CallID, "invitee", r.InviteeID)
 	} else {
@@ -249,5 +274,97 @@ func (s *Server) warnEndingSoon(ctx context.Context) {
 			continue
 		}
 		s.log.Info("call ending soon notice sent", "call_id", c.ID, "ends_at", c.EndsAt)
+	}
+}
+
+// participantLister is the part of the SFU the reconciler needs.
+type participantLister interface {
+	ListParticipants(ctx context.Context, room string) ([]livekit.RoomParticipant, error)
+}
+
+// sfuTimeout bounds one ListParticipants call; a slow SFU must not stall the sweep.
+const sfuTimeout = 5 * time.Second
+
+// reconcilePresence closes roster rows the SFU has stopped listing — see
+// store/calls_reconcile.go for the rules, which this only drives.
+//
+// The one thing it adds is the discipline about the SFU: a listing that fails,
+// for any reason, means NOTHING happens to that call this pass. Not
+// "nobody is here" — unknown.
+func (s *Server) reconcilePresence(ctx context.Context) {
+	if s.presenceReconcileOff {
+		return
+	}
+	var lister participantLister = s.sfuLister
+	if lister == nil {
+		if !s.livekit.Configured() {
+			return // calls on the SFU are not in use on this deployment
+		}
+		lister = s.livekit
+	}
+	ids, err := s.store.ReconcileCandidates(ctx, store.ReconcileCandidateLimit)
+	if err != nil {
+		metrics.MeetingCleanupOperationsTotal.WithLabelValues("reconcile", metrics.CleanupError).Inc()
+		metrics.MeetingLifecycleTransitionFailuresTotal.WithLabelValues("reconcile").Inc()
+		s.log.Warn("call sweep failed", "rule", "reconcile", "err", err)
+		return
+	}
+	grace := s.callReconnectGrace()
+	for _, id := range ids {
+		lctx, cancel := context.WithTimeout(ctx, sfuTimeout)
+		listed, err := lister.ListParticipants(lctx, id)
+		cancel()
+		if err != nil {
+			metrics.MeetingCleanupOperationsTotal.WithLabelValues("reconcile", metrics.CleanupSFUError).Inc()
+			s.log.Warn("presence reconcile skipped: the SFU could not be asked",
+				"impl", lifecycleImpl, "call_id", id, "err", err)
+			continue
+		}
+		connected := make(map[string]struct{}, len(listed))
+		validListing := true
+		for _, p := range listed {
+			if !p.KnownState() {
+				validListing = false
+				break
+			}
+			if p.Connected() {
+				connected[strings.ToLower(p.Identity)] = struct{}{}
+			}
+		}
+		if !validListing {
+			metrics.MeetingCleanupOperationsTotal.WithLabelValues("reconcile", metrics.CleanupSFUError).Inc()
+			s.log.Warn("presence reconcile skipped: the SFU returned an unknown participant state",
+				"impl", lifecycleImpl, "call_id", id)
+			continue
+		}
+		res, err := s.store.ReconcilePresence(ctx, id, connected, grace)
+		if err != nil {
+			metrics.MeetingCleanupOperationsTotal.WithLabelValues("reconcile", metrics.CleanupError).Inc()
+			metrics.MeetingLifecycleTransitionFailuresTotal.WithLabelValues("reconcile").Inc()
+			s.log.Warn("call sweep failed", "rule", "reconcile", "call_id", id, "err", err)
+			continue
+		}
+		if res.Skipped {
+			continue
+		}
+		if res.Marked > 0 {
+			metrics.MeetingCleanupOperationsTotal.WithLabelValues("reconcile", metrics.CleanupMarked).Add(float64(res.Marked))
+		}
+		if res.Confirmed > 0 {
+			metrics.MeetingCleanupOperationsTotal.WithLabelValues("reconcile", metrics.CleanupConfirmed).Add(float64(res.Confirmed))
+		}
+		if res.Marked > 0 || res.Confirmed > 0 {
+			s.log.Info("presence reconcile observed",
+				"impl", lifecycleImpl, "call_id", id, "marked_absent", res.Marked, "confirmed_present", res.Confirmed,
+				"sfu_connected", len(connected))
+		}
+		for _, c := range res.Closed {
+			s.log.Info("presence reconcile closed a phantom participant: the SFU has not listed them for the whole reconnect grace",
+				"impl", lifecycleImpl, "call_id", id, "participant_id", c.UserID, "grace", grace)
+			if c.WasSharing {
+				s.notifyShare(ctx, id, events.TypeCallShareStopped, c.UserID, "")
+			}
+			s.notifyParticipantLeft(ctx, id, c.UserID)
+		}
 	}
 }

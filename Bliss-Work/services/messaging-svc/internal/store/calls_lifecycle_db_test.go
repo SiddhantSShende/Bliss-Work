@@ -24,26 +24,20 @@ package store
 // ── Running it ───────────────────────────────────────────────────────────────
 // Opt-in, so `go test ./...` on a machine with no database still passes:
 //
-//	docker run -d --name lifecycle-pg -e POSTGRES_PASSWORD=pw -p 5599:5432 postgres:16
-//	psql … -c "CREATE ROLE messaging_user LOGIN PASSWORD 'pw';
-//	           GRANT ALL ON SCHEMA public TO messaging_user;
-//	           ALTER SCHEMA public OWNER TO messaging_user;"
+// Use only an approved disposable PostgreSQL instance. Never start a test
+// container through a production-connected Docker daemon or use production
+// credentials.
+//
 //	MESSAGING_TEST_DATABASE_URL='postgres://messaging_user:pw@127.0.0.1:5599/postgres' \
 //	  go test ./internal/store/ -run TestCallLifecycle -v
 //
-// ── Why the schema is not built with Store.Migrate ───────────────────────────
-// It cannot be, on an EMPTY database. Migrate runs every file in one
-// transaction, and 0012_channel_roles.sql ends its backfill with a hard
-// `set_config('app.bypass_rls', 'off')` — the same mistake this file's subject
-// was — which leaves the bypass off for 0020_hide_chat_inbox_items.sql later in
-// that same transaction, and 0020 refuses to run without it.
-//
-// Deployed databases never meet this: 0012 has long been in the ledger and does
-// not re-run, so the bypass Migrate sets survives to 0020. A FIRST boot against
-// an empty database does meet it, which is a real defect in its own right and
-// out of this change's scope. So the schema here is applied file by file, each
-// in its own transaction with the bypass freshly on — the same statements, in
-// the same order, without the shared-transaction coupling.
+// ── Fresh-database migration status ──────────────────────────────────────────
+// This harness still applies migration files separately, so it does not test
+// Store.Migrate on an empty database. The historical failure was caused by
+// 0012 hard-resetting app.bypass_rls to off. Current Store.Migrate sets it on
+// before the loop and current 0012 restores the previous value, so 0020 should
+// see it on. That conclusion is static only; a fresh-database test against a
+// disposable PostgreSQL instance remains a release gate.
 
 import (
 	"context"
@@ -373,59 +367,95 @@ func TestCallLifecycleLeavesAGenuinelyActiveCallAlone(t *testing.T) {
 	}
 }
 
-// CASE B — the organiser's browser disappears.
+// CASE B — the organiser's browser disappears while others are still in the
+// meeting.
 //
-// The SFU reports the departure, the participant row closes, and the call is
-// still LIVE until the grace period has passed. Both halves are load-bearing:
-// ending it on the webhook would take a meeting away from everyone in it
-// because its organiser pressed F5.
-func TestCallLifecycleUnannouncedHostDepartureEndsTheCallAfterTheGrace(t *testing.T) {
+// The SFU reports the departure and the participant row closes. The meeting is
+// NOT hostless: it outlives its host exactly as a conference always has, and it
+// ends only when nobody is left in it (see CASE B2). This used to end the call
+// ten seconds later with the guest still connected — the abrupt termination the
+// lifecycle contract exists to rule out. Ending on the webhook itself would be
+// worse still: it would take the meeting away because its organiser pressed F5.
+func TestCallLifecycleUnannouncedHostDepartureDoesNotEndAMeetingOthersAreIn(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
-	c := seedLiveCall(t, s, nil) // no scheduled end: the sweeper's clock rule cannot save this one
+	c := seedLiveCall(t, s, nil) // no scheduled end: no clock rule can save it either
 
 	if _, _, err := s.MarkLeftFromSFU(ctx, c.id, c.host, ""); err != nil {
 		t.Fatalf("MarkLeftFromSFU: %v", err)
 	}
+	backdateDeparture(t, s, c.id, 24*time.Hour) // the host has been gone for a day
+
+	for name, sweep := range map[string]func() ([]*CallDTO, error){
+		"hostless": func() ([]*CallDTO, error) { return s.ExpireHostlessCalls(ctx, time.Nanosecond, OverdueSweepLimit) },
+		"empty":    func() ([]*CallDTO, error) { return s.ExpireEmptyCalls(ctx, time.Nanosecond, OverdueSweepLimit) },
+	} {
+		ended, err := sweep()
+		if err != nil {
+			t.Fatalf("%s sweep: %v", name, err)
+		}
+		if endedContains(ended, c.id) {
+			t.Fatalf("the %s sweep ended a meeting whose participant is still connected", name)
+		}
+	}
 	if got := callStatus(t, s, c.id); got != CallLive {
-		t.Fatalf("the call ended the instant the host's connection dropped: status = %q", got)
+		t.Fatalf("status = %q, want LIVE", got)
 	}
-
-	// Inside the grace period, nothing happens — a host who is reconnecting
-	// still counts as present.
-	ended, err := s.ExpireHostlessCalls(ctx, time.Hour, OverdueSweepLimit)
-	if err != nil {
-		t.Fatalf("hostless sweep inside the grace: %v", err)
-	}
-	if endedContains(ended, c.id) {
-		t.Fatal("a host who dropped a moment ago was treated as gone")
-	}
-
-	// Past it, the call closes and everyone in it is freed.
-	ended, err = s.ExpireHostlessCalls(ctx, time.Nanosecond, OverdueSweepLimit)
-	if err != nil {
-		t.Fatalf("hostless sweep past the grace: %v", err)
-	}
-	if !endedContains(ended, c.id) {
-		t.Fatalf("a call with no host for longer than the grace was not ended")
-	}
-	if got := callStatus(t, s, c.id); got != CallEnded {
-		t.Errorf("status = %q, want %q", got, CallEnded)
-	}
-	if n := openParticipants(t, s, c.id); n != 0 {
-		t.Errorf("%d participant rows left open on an ended call", n)
-	}
-	busy, err := s.OnCallUserIDs(ctx, c.orgID)
-	if err != nil {
-		t.Fatalf("OnCallUserIDs: %v", err)
-	}
-	if len(busy) != 0 {
-		t.Errorf("%v are still busy after the call ended", busy)
+	if n := openParticipants(t, s, c.id); n != 1 {
+		t.Errorf("%d open rows, want the guest's one", n)
 	}
 }
 
-// The SFU says the same thing twice — a retry, or a leave request that raced
-// its own webhook. The second one must change nothing.
+// CASE B2 — the meeting really is empty.
+//
+// Once the last connected person is gone the call ends, but only after the
+// reconnect grace, measured from the LATEST departure rather than the host's.
+func TestCallLifecycleAnEmptyMeetingEndsOnlyAfterTheReconnectGrace(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	c := seedLiveCall(t, s, nil)
+
+	for _, u := range []string{c.host, c.guest} {
+		if _, _, err := s.MarkLeftFromSFU(ctx, c.id, u, ""); err != nil {
+			t.Fatalf("MarkLeftFromSFU(%s): %v", u, err)
+		}
+	}
+	// The host went long ago; the guest a moment ago. Not empty yet.
+	if err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE call_participants SET left_at = now() - interval '1 hour'
+			WHERE call_id = $1 AND user_id = $2`, c.id, c.host)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, OverdueSweepLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endedContains(ended, c.id) {
+		t.Fatal("a meeting whose last participant left a moment ago was ended inside the grace period")
+	}
+
+	backdateDeparture(t, s, c.id, MeetingReconnectGrace+time.Second)
+	ended, err = s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, OverdueSweepLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !endedContains(ended, c.id) {
+		t.Fatal("a meeting empty for longer than the grace period was not ended")
+	}
+	if got := callStatus(t, s, c.id); got != CallEnded {
+		t.Errorf("status = %q, want ENDED", got)
+	}
+	again, err := s.ExpireEmptyCalls(ctx, MeetingReconnectGrace, OverdueSweepLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endedContains(again, c.id) {
+		t.Error("the call was reported ended twice")
+	}
+}
+
 func TestCallLifecycleADuplicateDepartureIsHarmless(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
@@ -512,17 +542,23 @@ func TestCallLifecycleAHostWhoReconnectsWithinTheGraceKeepsTheCallLive(t *testin
 //
 // The backstop for a call nobody was hosting. Ending one that is already over
 // must report nothing rather than announce a second ending.
-func TestCallLifecycleRoomFinishedEndsTheCallAndIsIdempotent(t *testing.T) {
+func TestCallLifecycleRoomFinishedEndsAnEmptyCallAndIsIdempotent(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
 	c := seedLiveCall(t, s, nil)
+	for _, u := range []string{c.host, c.guest} {
+		if _, _, err := s.MarkLeftFromSFU(ctx, c.id, u, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backdateDeparture(t, s, c.id, time.Hour)
 
-	ended, err := s.EndCallFromSFU(ctx, c.id)
+	ended, outcome, err := s.EndCallFromSFU(ctx, c.id, MeetingReconnectGrace)
 	if err != nil {
 		t.Fatalf("EndCallFromSFU: %v", err)
 	}
-	if ended == nil {
-		t.Fatal("room_finished ended nothing on a LIVE call")
+	if ended == nil || outcome != RoomFinishedEnded {
+		t.Fatalf("room_finished on an empty call past the grace: ended=%v outcome=%q", ended != nil, outcome)
 	}
 	if ended.Status != CallEnded {
 		t.Errorf("the returned DTO says %q, want %q", ended.Status, CallEnded)
@@ -531,12 +567,12 @@ func TestCallLifecycleRoomFinishedEndsTheCallAndIsIdempotent(t *testing.T) {
 		t.Errorf("%d participant rows left open", n)
 	}
 
-	again, err := s.EndCallFromSFU(ctx, c.id)
+	again, outcome, err := s.EndCallFromSFU(ctx, c.id, MeetingReconnectGrace)
 	if err != nil {
 		t.Fatalf("second EndCallFromSFU: %v", err)
 	}
-	if again != nil {
-		t.Error("ending an already-ended call reported an ending; call.ended would go out twice")
+	if again != nil || outcome != RoomFinishedAlreadyOver {
+		t.Errorf("ending an already-ended call: ended=%v outcome=%q; call.ended would go out twice", again != nil, outcome)
 	}
 }
 

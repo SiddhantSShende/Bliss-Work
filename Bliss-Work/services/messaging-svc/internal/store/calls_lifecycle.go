@@ -125,7 +125,7 @@ func (s *Store) MarkLeftFromSFU(ctx context.Context, callID, userID, sid string)
 		// pre-fix behaviour, not a new hole, and is safer than dropping a real
 		// departure because we cannot name the session that made it.
 		ct, err := tx.Exec(ctx, `
-			UPDATE call_participants SET left_at = now(), waiting_since = NULL
+			UPDATE call_participants SET left_at = now(), waiting_since = NULL, sfu_missing_since = NULL
 			WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL
 			  AND (session_id IS NULL OR $3 = '' OR session_id = $3)`, callID, userID, sid)
 		if err != nil {
@@ -146,40 +146,78 @@ func (s *Store) MarkLeftFromSFU(ctx context.Context, callID, userID, sid string)
 	}
 	if recorded {
 		metrics.CallDroppedTotal.WithLabelValues(metrics.CallTypeFor(kind)).Inc()
+		metrics.MeetingHeartbeatTimeoutsTotal.WithLabelValues(metrics.CallTypeFor(kind)).Inc()
 	}
 	return recorded, wasSharing, nil
 }
 
-// MarkJoinedFromSFU records which SFU connection is now current for a
-// participant, so a later stale participant_left for the connection it
-// replaces can be recognised as stale rather than closing the roster row out
-// from under whoever is actually still in the call.
+// MarkJoinedFromSFUAt records which SFU connection is now current for a
+// participant, and — when that connection is a NEW one — restores their
+// presence on the roster.
+//
+// ── Why a new connection must clear left_at ──────────────────────────────────
+// The client deliberately drops and re-forms its SFU connection roughly every
+// twelve minutes to swap in a fresh room token (useCallRoom's scheduleRefresh),
+// and LiveKit's own full-reconnect does the same thing unprompted. Each of
+// those is, to the SFU, a `participant_left` for the OLD session followed by a
+// `participant_joined` for a NEW one. The token request that precedes a refresh
+// clears left_at (MarkJoined) BEFORE the old session is torn down, so the old
+// session's departure then closes the row — and nothing re-opened it. The
+// person was connected, the roster said they had left, and for a host that was
+// all ExpireHostlessCalls needed to end the meeting under everyone about
+// twelve minutes in. Recording the new session is therefore also the proof that
+// they are present again.
+//
+// ── Why the event time guards it ─────────────────────────────────────────────
+// Webhooks are at-least-once and not ordered, so a `participant_joined` can be
+// delivered after the genuine departure of that same connection. Reviving the
+// row on that would invent a participant who is not there. `at` is the time
+// the SFU says the join HAPPENED; a departure recorded more than
+// presenceResurrectSkew after it was recorded after the connection formed and
+// is left alone. A duplicate delivery carries the same sid as the one stored,
+// so it is not "new" and never reaches this branch.
 //
 // Deliberately separate from MarkJoined (calls.go): that one is the CLIENT's
-// own "I connected" request and drives attendance (joined_at, waiting_since);
-// this one is the SFU's report of a NEW connection and drives only
-// session_id — the two can arrive in either order relative to each other,
-// and this one has no opinion about attendance at all. A call or participant
-// this service does not recognise is reported as nothing having happened,
-// matching MarkLeftFromSFU: the SFU also runs rooms this deployment did not
-// create.
-func (s *Store) MarkJoinedFromSFU(ctx context.Context, callID, userID, sid string) error {
-	return s.withBypass(ctx, func(tx pgx.Tx) error {
+// own "I connected" request and drives attendance (joined_at, waiting_since).
+// This one never SETS joined_at — only a participant whose token was minted has
+// one — and only clears left_at on a LIVE call. A call or participant this
+// service does not recognise is reported as nothing having happened, matching
+// MarkLeftFromSFU: the SFU also runs rooms this deployment did not create.
+//
+// Returns whether a roster row that had been closed was re-opened, so the
+// caller can count and log the reconnection.
+func (s *Store) MarkJoinedFromSFUAt(ctx context.Context, callID, userID, sid string, at time.Time) (bool, error) {
+	var (
+		restored bool
+		kindOut  string
+	)
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
 		var (
-			oldSID *string
-			kind   string
+			oldSID   *string
+			kind     string
+			leftAt   *time.Time
+			joinedAt *time.Time
+			status   string
 		)
 		selErr := tx.QueryRow(ctx, `
-			SELECT cp.session_id, c.kind
+			SELECT cp.session_id, c.kind, cp.left_at, cp.joined_at, c.status
 			FROM call_participants cp
 			JOIN calls c ON c.id = cp.call_id
-			WHERE cp.call_id = $1 AND cp.user_id = $2`, callID, userID).
-			Scan(&oldSID, &kind)
+			WHERE cp.call_id = $1 AND cp.user_id = $2
+			FOR UPDATE OF cp`, callID, userID).
+			Scan(&oldSID, &kind, &leftAt, &joinedAt, &status)
 		if errors.Is(selErr, pgx.ErrNoRows) {
 			return nil
 		}
 		if selErr != nil {
 			return selErr
+		}
+		isNewConnection := oldSID == nil || *oldSID != sid
+		if isNewConnection && leftAt != nil &&
+			(at.IsZero() || leftAt.After(at.Add(presenceResurrectSkew))) {
+			// A stale or untimed join cannot replace the current session or
+			// clear reconciliation state for a participant already marked left.
+			return nil
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE call_participants SET session_id = $3
@@ -199,37 +237,150 @@ func (s *Store) MarkJoinedFromSFU(ctx context.Context, callID, userID, sid strin
 		// from NULL — always means a new SFU connection actually formed. See
 		// metrics/calls.go's package doc comment for why this, not callToken
 		// returning 200, is what "connected" means.
-		isNewConnection := oldSID == nil || *oldSID != sid
+		kindOut = kind
 		if isNewConnection {
 			metrics.CallConnectedTotal.WithLabelValues(metrics.CallTypeFor(kind)).Inc()
 		}
+		if isNewConnection && status == CallLive {
+			// A new SFU connection is proof the participant is in the room NOW,
+			// so any absence the reconciler had begun to count is over.
+			if _, err := tx.Exec(ctx, `
+				UPDATE call_participants SET sfu_missing_since = NULL
+				WHERE call_id = $1 AND user_id = $2 AND sfu_missing_since IS NOT NULL`, callID, userID); err != nil {
+				return err
+			}
+		}
+		if !isNewConnection || leftAt == nil || joinedAt == nil || status != CallLive {
+			return nil
+		}
+		ct, err := tx.Exec(ctx, `
+			UPDATE call_participants SET left_at = NULL, sfu_missing_since = NULL
+			WHERE call_id = $1 AND user_id = $2 AND left_at IS NOT NULL`, callID, userID)
+		if err != nil {
+			return err
+		}
+		restored = ct.RowsAffected() > 0
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+	if restored {
+		metrics.MeetingReconnectionsTotal.WithLabelValues(
+			metrics.CallTypeFor(kindOut), metrics.ReconnectReasonPresenceRestored).Inc()
+	}
+	return restored, nil
 }
 
-// EndCallFromSFU closes a call whose room the SFU has finished with.
+// presenceResurrectSkew is how far after an SFU join event a departure may have
+// been recorded and still be read as the old session's own — the delivery
+// latency of two webhooks, not a policy. Both the departure and the join it is
+// compared against are stamped by different clocks (this host's receipt time vs
+// the SFU's event time), so it has to be generous; it only needs to be smaller
+// than the interval at which a connection could genuinely form and die again.
+const presenceResurrectSkew = 15 * time.Second
+
+// MarkJoinedFromSFU is MarkJoinedFromSFUAt for a caller without an event
+// timestamp; such a local call is treated as having happened now.
+func (s *Store) MarkJoinedFromSFU(ctx context.Context, callID, userID, sid string) error {
+	_, err := s.MarkJoinedFromSFUAt(ctx, callID, userID, sid, time.Now())
+	return err
+}
+
+// RoomFinishedOutcome says what EndCallFromSFU did with a `room_finished`.
+type RoomFinishedOutcome string
+
+const (
+	// RoomFinishedEnded: this call moved the row to ENDED. Only this outcome
+	// means the caller should announce anything.
+	RoomFinishedEnded RoomFinishedOutcome = "ended"
+	// RoomFinishedAlreadyOver: the call was not open — the common case, the
+	// room being reported is the one an explicit End just deleted.
+	RoomFinishedAlreadyOver RoomFinishedOutcome = "already_over"
+	// RoomFinishedPresent: the SFU says the room is empty but the roster still
+	// has people connected on it. The roster is not overruled by one webhook.
+	RoomFinishedPresent RoomFinishedOutcome = "deferred_present"
+	// RoomFinishedInGrace: somebody was connected a moment ago, within the
+	// reconnect grace. ExpireEmptyCalls closes it if they do not come back.
+	RoomFinishedInGrace RoomFinishedOutcome = "deferred_grace"
+)
+
+// EndCallFromSFU applies a `room_finished`: the SFU has torn the room down
+// because nobody is left in it.
 //
-// `room_finished` fires when the last participant leaves a room, which is the
-// one moment a call is definitely over regardless of who was hosting it or how
-// they left. It is the backstop for the case MarkLeftFromSFU cannot cover:
-// everyone drifts out of a meeting nobody was hosting — a channel call, or one
-// whose host was never in it — and the row would otherwise stay LIVE with a
-// roster full of people the product would go on reporting as busy.
+// ── Why this no longer ends a group call on its own ──────────────────────────
+// `room_finished` fires a fixed, short time after the LAST connection leaves —
+// it cannot tell "everyone chose to go" from "every connection dropped at once"
+// (an edge or network blip, an SFU restart, a laptop lid). Ending the call here
+// meant the second kind took the meeting with it before anyone could reconnect,
+// and the room is recreated by the first rejoin anyway (auto_create), so the
+// teardown itself costs nothing to ignore.
 //
-// Nil means this call was already over, which is the common case: the host
-// pressed End, we deleted the room, and the SFU is telling us about the room we
-// just deleted. The caller announces nothing.
-func (s *Store) EndCallFromSFU(ctx context.Context, callID string) (*CallDTO, error) {
-	var out *CallDTO
+// A group call (MEETING, CHANNEL, a conference, a scheduled call) therefore
+// ends here only when the roster agrees nobody is connected AND the last
+// departure is older than grace; otherwise it is left for ExpireEmptyCalls,
+// which closes it once the grace has passed. A 1:1 keeps the old behaviour: with
+// two people, an empty room is the end of the call, and its own 10-second rule
+// (ExpireHostlessCalls) already treats it that way.
+//
+// Idempotent: a second delivery finds the call ended and reports
+// RoomFinishedAlreadyOver.
+func (s *Store) EndCallFromSFU(
+	ctx context.Context, callID string, grace time.Duration,
+) (*CallDTO, RoomFinishedOutcome, error) {
+	if grace <= 0 {
+		grace = MeetingReconnectGrace
+	}
+	var (
+		out     *CallDTO
+		outcome = RoomFinishedAlreadyOver
+	)
 	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		var (
+			status     string
+			oneToOne   bool
+			present    bool
+			recentLeft bool
+		)
+		qerr := tx.QueryRow(ctx, `
+			SELECT c.status, `+oneToOneSQL("c")+`,
+			  EXISTS (SELECT 1 FROM call_participants p
+			          WHERE p.call_id = c.id AND p.joined_at IS NOT NULL AND p.left_at IS NULL),
+			  COALESCE((SELECT max(p.left_at) FROM call_participants p
+			            WHERE p.call_id = c.id AND p.joined_at IS NOT NULL)
+			           > now() - $2::interval, false)
+			FROM calls c WHERE c.id = $1 FOR UPDATE`, callID, grace).
+			Scan(&status, &oneToOne, &present, &recentLeft)
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return nil // not a call this deployment owns
+		}
+		if qerr != nil {
+			return qerr
+		}
+		if status != CallLive && status != CallScheduled {
+			return nil
+		}
+		if !oneToOne {
+			switch {
+			case present:
+				outcome = RoomFinishedPresent
+				return nil
+			case recentLeft:
+				outcome = RoomFinishedInGrace
+				return nil
+			}
+		}
 		var err error
 		out, err = endCallTx(ctx, tx, callID)
+		if out != nil {
+			outcome = RoomFinishedEnded
+		}
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return out, nil
+	return out, outcome, nil
 }
 
 // ── What "over" means, in one place ──────────────────────────────────────────
@@ -402,52 +553,80 @@ func (s *Store) ReleaseEndingWarning(ctx context.Context, callID string) error {
 	})
 }
 
-// HostGracePeriod is how long a call outlives its organiser's connection before
+// HostGracePeriod is how long a 1:1 call outlives one side's connection before
 // the sweeper closes it.
 //
-// This number is the difference between "the organiser left" and "the organiser
-// reloaded the page". A disconnect looks identical to both for as long as it
-// takes the person to come back, and every value here trades one mistake for
-// the other: too short ends meetings under people who refreshed, too long
-// leaves a hostless room open and its participants showing as busy.
+// It started at two minutes, matching the SFU's own `empty_timeout`, and was cut
+// to ten seconds deliberately (commit 5dc5dfd) because with two people in a call
+// the one left behind has nobody to talk to, and a call left standing shows both
+// as busy to colleagues who act on that. That reasoning holds for exactly one
+// shape — a 1:1 — and is why this constant now governs only that shape. It is a
+// floor, not the whole delay: the sweeper ticks every callSweepInterval, so the
+// worst case is this plus one interval.
 //
-// Ten seconds. It started at two minutes, matching the SFU's own
-// `empty_timeout`, and was cut deliberately (commit 5dc5dfd, "the
-// host-disconnect grace period drops to 10s so hostless rooms close promptly")
-// because the cost of the two mistakes is not symmetric here: a host who
-// reloads and comes back walks into a call they can restart in one click, while
-// a hostless room left standing shows a meeting as LIVE and everybody who was
-// in it as busy, to colleagues who act on that.
-//
-// It is a floor on the delay, not the whole of it. The sweeper is a
-// callSweepInterval ticker, so the real worst case before an abandoned call
-// closes is this plus one interval — about forty seconds today. Cutting this
-// alone below the interval buys nothing; the interval is the other half.
-//
-// A ceiling rather than the usual case either way: pressing Leave still ends
-// the call at once (LeaveCall), and this only covers departures nobody
-// announced.
+// It does NOT govern meetings. See MeetingReconnectGrace.
 const HostGracePeriod = 10 * time.Second
 
-// ExpireHostlessCalls ends live calls whose HOST has been disconnected for
-// longer than the grace period.
+// MeetingReconnectGrace is how long a group call (a meeting, a channel call, a
+// conference) may have nobody connected to it before the sweeper treats it as
+// empty and ends it.
 //
-// The delayed half of "a meeting ends when its organiser leaves". The immediate
-// half is LeaveCall, which acts on a deliberate departure the moment it is
-// announced; this covers the ones nobody announces — the closed laptop, the
-// killed tab, the network that went away — where the only evidence is a
-// participant row the SFU closed and a host who has not come back.
+// ── Where the number comes from ──────────────────────────────────────────────
+// It has to outlast a connection that is on its way back, and every link in
+// that chain has a known length:
 //
-// A host who reconnects inside the grace period clears the condition simply by
-// existing: rejoining sets `left_at` back to NULL (MarkJoined), so the NOT
-// EXISTS below stops matching and the call is never considered again.
+//	SFU notices a dead client (signal ping timeout)         up to ~20 s
+//	client's own reconnect policy (resume → full rejoin)    up to ~45 s
+//	a fresh token request and SFU join after the above      a few seconds
 //
-// A 1:1 ends the same way when its GUEST is the one who vanished: with two
-// people in it, either leaving leaves the other in a call with nobody in it.
+// which is just under a minute for a client that is going to make it. Ninety
+// seconds covers that with margin; it is also far below the SFU's two-minute
+// `empty_timeout` and the twelve-hour AbandonedCallAfter, so it does not turn
+// "everyone left" into a long-lived ghost. Add the sweep tick (callSweepInterval,
+// 30 s) for the real worst case between the last person going and the call
+// closing: about two minutes — the figure HostGracePeriod started at before it
+// was cut for the 1:1 case above.
 //
-// Requires that a host actually JOINED at some point. A live call whose host
-// has not turned up — one an org admin opened for them — is not hostless, it is
-// waiting, and taking it down would be the opposite of what anyone wants.
+// The relationships that must hold if any of these is retuned:
+//
+//	reconnect grace   >  SFU detection + client reconnect window
+//	sweep interval    <= reconnect grace / 2   (a tick cannot straddle the whole window)
+//	room_finished     must not end a call earlier than this grace does
+//
+// Configurable: CALL_RECONNECT_GRACE_SECONDS.
+const MeetingReconnectGrace = 90 * time.Second
+
+// oneToOneSQL is "an ad-hoc call between exactly two people": the one shape
+// where either side vanishing leaves the other with nobody to talk to. Every
+// other call outlives any single participant, the host included.
+func oneToOneSQL(alias string) string {
+	return `(` + adhocDirectSQL(alias) + ` AND NOT ` + adhocConferenceSQL(alias) + `)`
+}
+
+// ExpireHostlessCalls ends live 1:1 calls whose other side has been
+// disconnected for longer than the grace period.
+//
+// ── What changed, and why it is 1:1 only ─────────────────────────────────────
+// This used to apply to every call kind: any call whose HOST's row had been
+// closed for more than the grace period ended, whoever else was still in it.
+// With a ten-second grace, plus the twelve-minute token refresh that closed the
+// host's row while they were still connected (see MarkJoinedFromSFU), that
+// ended meetings under their participants — production history shows meetings
+// closing 11–39 seconds after the organiser's connection dropped, some with
+// three people still in them.
+//
+// A group call now outlives its host, exactly as an ad-hoc conference always
+// has: it is closed when nobody is left in it (ExpireEmptyCalls), when its host
+// ends it deliberately (EndCall, or LeaveCall), or at its scheduled end
+// (ExpireOverdueCalls). A host who returns keeps their seat — their token
+// request clears left_at.
+//
+// The 1:1 rule is kept as it was. A 1:1 is over when either side is, a side
+// that comes back inside the grace clears the condition simply by existing, and
+// a guest who was only rung and never joined is not a departure.
+//
+// Requires that the host actually JOINED at some point: a call opened for a
+// host who has not turned up is waiting, not hostless.
 //
 // Concurrency-safe on the same terms as ExpireOverdueCalls: SKIP LOCKED to
 // claim, and endCallTx's status guard to make sure exactly one sweeper reports
@@ -466,6 +645,7 @@ func (s *Store) ExpireHostlessCalls(
 		ids, err := callIDsTx(ctx, tx, `
 			SELECT c.id FROM calls c
 			WHERE c.status = 'LIVE'
+			  AND `+oneToOneSQL("c")+`
 			  AND ((
 			      EXISTS (
 			        SELECT 1 FROM call_participants p
@@ -475,18 +655,11 @@ func (s *Store) ExpireHostlessCalls(
 			        SELECT 1 FROM call_participants p
 			        WHERE p.call_id = c.id AND p.role = 'HOST'
 			          AND (p.left_at IS NULL OR p.left_at > now() - $1::interval))
-			      -- A conference outlives its host: it is only hostless while nobody
-			      -- else is in it. (A 1:1 keeps the old rule.)
-			      AND NOT (`+adhocConferenceSQL("c")+` AND EXISTS (
-			        SELECT 1 FROM call_participants p
-			        WHERE p.call_id = c.id AND p.role <> 'HOST'
-			          AND p.joined_at IS NOT NULL AND p.left_at IS NULL))
 			  ) OR (
-			      -- The 1:1's other half: the GUEST dropped without saying so. A 1:1
-			      -- is over when either side is, and a guest who comes back inside
-			      -- the grace period clears this the same way a host does.
-			      `+adhocDirectSQL("c")+` AND NOT `+adhocConferenceSQL("c")+`
-			      AND EXISTS (
+			      -- The guest dropped without saying so. A 1:1 is over when either
+			      -- side is, and a guest who comes back inside the grace period
+			      -- clears this the same way a host does.
+			      EXISTS (
 			        SELECT 1 FROM call_participants p
 			        WHERE p.call_id = c.id AND p.role <> 'HOST'
 			          AND p.joined_at IS NOT NULL
@@ -513,6 +686,80 @@ func (s *Store) ExpireHostlessCalls(
 		return nil, err
 	}
 	return ended, nil
+}
+
+// ExpireEmptyCalls ends LIVE group calls that somebody joined at some point and
+// that have had nobody connected for longer than the grace period — the
+// legitimate "empty meeting" expiry, for every kind of call that is not a 1:1.
+//
+// "Had somebody join at some point" is what tells this apart from an invite
+// nobody answered: that case has no departure to anchor a grace period to and
+// is left to ExpireAbandonedCalls' much longer idle window — closing it here
+// would hang up on people who are simply slow to click Join.
+//
+// The grace runs from the LATEST departure, not from the host's: a call whose
+// host dropped two minutes ago but whose last participant left ten seconds ago
+// is not empty yet. This is also the backstop for `room_finished`, which no
+// longer ends a group call by itself (see EndCallFromSFU).
+//
+// Concurrency-safe on the same terms as the other sweeps: SKIP LOCKED to
+// claim each row, and endCallTx's own status guard so exactly one sweeper
+// reports having ended any given call.
+func (s *Store) ExpireEmptyCalls(
+	ctx context.Context, grace time.Duration, limit int,
+) ([]*CallDTO, error) {
+	if limit <= 0 {
+		limit = OverdueSweepLimit
+	}
+	if grace <= 0 {
+		grace = MeetingReconnectGrace
+	}
+	var ended []*CallDTO
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		ids, err := callIDsTx(ctx, tx, `
+			SELECT c.id FROM calls c
+			WHERE c.status = 'LIVE'
+			  AND NOT `+oneToOneSQL("c")+`
+			  AND EXISTS (
+			      SELECT 1 FROM call_participants p
+			      WHERE p.call_id = c.id AND p.joined_at IS NOT NULL)
+			  AND NOT EXISTS (
+			      SELECT 1 FROM call_participants p
+			      WHERE p.call_id = c.id AND p.joined_at IS NOT NULL AND p.left_at IS NULL)
+			  AND (SELECT max(p.left_at) FROM call_participants p
+			       WHERE p.call_id = c.id AND p.joined_at IS NOT NULL)
+			      < now() - $1::interval
+			ORDER BY c.id
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED`, grace, limit)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			c, err := endCallTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if c != nil {
+				ended = append(ended, c)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ended, nil
+}
+
+// CountLiveCalls is the number of calls currently LIVE, for the active-meetings
+// gauge. Read-only; runs under bypass because no caller is in scope.
+func (s *Store) CountLiveCalls(ctx context.Context) (int, error) {
+	var n int
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM calls WHERE status = 'LIVE'`).Scan(&n)
+	})
+	return n, err
 }
 
 // AbandonedCallAfter is how long a LIVE call with no scheduled end may sit with
@@ -706,7 +953,7 @@ type ExpiredRing struct {
 //   - If some OTHER participant has already joined — this invitation was an
 //     ADDITION to a call already under way (AddParticipant, see store/
 //     calls_adhoc.go's doc comment) — only IT expires. The call is left
-//     exactly as it was, for the same reason ExpireEmptyConferences does not
+//     exactly as it was, for the same reason ExpireEmptyCalls does not
 //     end a conference off one departure: everyone else's presence is
 //     unaffected by one invitation nobody answered.
 //
