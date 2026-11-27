@@ -142,9 +142,9 @@ groups:
           summary: "ws-gateway is refusing websockets because pods are full"
           description: >-
             Sockets are being refused with 1013 at the per-node cap. Raise
-            replicas, or raise WS_MAX_CONNECTIONS **and** the pod memory limit
-            together — a cap the memory limit cannot reach is one the pod is
-            OOM-killed before it can enforce.
+            replicas, or raise WS_MAX_CONNECTIONS (the pod has no memory limit;
+            check free VM RAM first — about 64 KiB per socket — because the VM's
+            OOM killer, not this cap, is what acts if you overshoot).
 
       # The other cap means something entirely different: one client opening
       # sockets in a loop. Capacity is fine and adding pods will not help.

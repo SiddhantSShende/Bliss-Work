@@ -53,6 +53,91 @@ pub struct RoomEvent {
     pub room: String,
     pub identity: String,
     pub sid: String,
+    /// The webhook's `createdAt` (unix seconds) - when the SFU says the event HAPPENED. Delivery is at-least-once and unordered, so
+    /// this, not arrival time, is what tells a stale join from a current one (`Store::mark_joined_from_sfu_at`). `None` when absent.
+    pub at: Option<i64>,
+}
+
+/// One connection the SFU reports in a room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomParticipant {
+    /// The BlissWork user id.
+    pub identity: String,
+    pub sid: String,
+    /// LiveKit's own: JOINING, JOINED, ACTIVE or DISCONNECTED.
+    pub state: String,
+}
+
+impl RoomParticipant {
+    /// Whether the SFU still counts this connection as in the room.
+    pub fn connected(&self) -> bool {
+        !self.identity.is_empty()
+            && (self.state.eq_ignore_ascii_case("JOINING")
+                || self.state.eq_ignore_ascii_case("JOINED")
+                || self.state.eq_ignore_ascii_case("ACTIVE"))
+    }
+
+    pub fn known_state(&self) -> bool {
+        self.state.eq_ignore_ascii_case("JOINING")
+            || self.state.eq_ignore_ascii_case("JOINED")
+            || self.state.eq_ignore_ascii_case("ACTIVE")
+            || self.state.eq_ignore_ascii_case("DISCONNECTED")
+    }
+}
+
+/// The part of the SFU the reconciler needs; implemented by [`LiveKit`] and by fakes in tests.
+#[allow(async_fn_in_trait)]
+pub trait ParticipantLister {
+    async fn list_participants(&self, room: &str) -> Result<Vec<RoomParticipant>, String>;
+}
+
+impl ParticipantLister for LiveKit {
+    async fn list_participants(&self, room: &str) -> Result<Vec<RoomParticipant>, String> {
+        LiveKit::list_participants(self, room).await
+    }
+}
+
+/// `ParticipantInfo.State` arrives as an enum name ("ACTIVE") or, from a numeric sender, an integer (3 = DISCONNECTED).
+fn participant_state(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(name)) => name.to_ascii_uppercase(),
+        Some(Value::Number(n)) => match n.as_i64() {
+            Some(0) => "JOINING",
+            Some(1) => "JOINED",
+            Some(2) => "ACTIVE",
+            Some(3) => "DISCONNECTED",
+            _ => "",
+        }
+        .to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Parses a `ListParticipants` response body. A body that is not a JSON object is an error, never an empty room.
+pub fn parse_participants(body: &str) -> Result<Vec<RoomParticipant>, String> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| format!("livekit: ListParticipants: body: {error}"))?;
+    let Some(object) = value.as_object() else {
+        return Err("livekit: ListParticipants: body: not an object".to_owned());
+    };
+    let list = match object.get("participants") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err("livekit: ListParticipants: body: participants is not a list".to_owned()),
+    };
+    let mut participants = Vec::with_capacity(list.len());
+    for p in list {
+        let participant = RoomParticipant {
+            identity: p.get("identity").and_then(Value::as_str).unwrap_or("").to_owned(),
+            sid: p.get("sid").and_then(Value::as_str).unwrap_or("").to_owned(),
+            state: participant_state(p.get("state")),
+        };
+        if !participant.known_state() {
+            return Err(format!("livekit: ListParticipants: unknown participant state {:?}", participant.state));
+        }
+        participants.push(participant);
+    }
+    Ok(participants)
 }
 
 #[derive(Clone)]
@@ -127,6 +212,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[serde(default)]
 struct WebhookBody {
     event: Option<String>,
+    /// unix SECONDS: protojson emits a quoted int64, a hand-rolled sender may emit a bare number - both are accepted.
+    #[serde(alias = "created_at")]
+    #[serde(rename = "createdAt")]
+    created_at: Option<Value>,
     room: Option<WebhookRoom>,
     participant: Option<WebhookParticipant>,
 }
@@ -261,6 +350,62 @@ impl LiveKit {
         Ok(())
     }
 
+    /// `ListParticipants`: who the SFU says is in a room right now.
+    ///
+    /// A different grant from `DeleteRoom`: livekit-server v1.13.5 answers this only to `roomAdmin` scoped to ONE room (`roomCreate`
+    /// alone -> 401; `roomAdmin` without a room -> 401; verified against the pinned image). It is also the narrower token: it can read
+    /// this one call's roster and nothing else. An unknown room is not an error (the SFU answers 200 with nobody in it). EVERY other
+    /// failure - transport, status, malformed body - is an `Err`, which the caller must read as "unknown", never as "nobody is here".
+    pub async fn list_participants(&self, room: &str) -> Result<Vec<RoomParticipant>, String> {
+        if room.trim().is_empty() {
+            return Err("livekit: ListParticipants: empty room name".to_owned());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let claims = json!({
+            "iss": self.api_key,
+            "sub": self.api_key,
+            "iat": now,
+            "nbf": now,
+            "exp": now + ROOM_API_TIMEOUT.as_secs() as i64 + 60,
+            "video": { "roomAdmin": true, "room": room },
+        });
+        let token = sign_jwt(&self.api_secret, &claims)?;
+        let base = if self.api_url.is_empty() {
+            http_base(&self.url)
+        } else {
+            self.api_url.clone()
+        };
+        if base.is_empty() {
+            return Err("livekit is not configured".to_owned());
+        }
+        let response = self
+            .http
+            .post(format!(
+                "{}/twirp/livekit.RoomService/ListParticipants",
+                base.trim_end_matches('/')
+            ))
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(json!({ "room": room }).to_string())
+            .send()
+            .await
+            .map_err(|error| format!("livekit: ListParticipants: {}", error.without_url()))?;
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|error| format!("livekit: ListParticipants: body: {}", error.without_url()))?;
+        if status.as_u16() != 200 {
+            return Err(format!(
+                "livekit: ListParticipants: {status}: {}",
+                body.trim().chars().take(512).collect::<String>()
+            ));
+        }
+        parse_participants(&body)
+    }
+
     /// `closeRoom`: best effort, errors logged (the call is already over).
     pub async fn close_room(&self, call: Uuid) {
         if let Err(error) = self.delete_room(&call.to_string()).await {
@@ -353,11 +498,17 @@ impl LiveKit {
         if room.is_empty() || (participant_event && identity.is_empty()) {
             return Ok(RoomEvent::default());
         }
+        let at = parsed.created_at.and_then(|value| match value {
+            Value::Number(n) => n.as_i64(),
+            Value::String(text) => text.trim().parse::<i64>().ok(),
+            _ => None,
+        });
         Ok(RoomEvent {
             event,
             room,
             identity,
             sid,
+            at: at.filter(|secs| *secs > 0),
         })
     }
 }
@@ -381,6 +532,83 @@ mod tests {
         let hash = base64url_encode(&Sha256::digest(body));
         let claims = json!({ "iss": lk.api_key, "iat": now, "nbf": now, "exp": now + exp_offset, "sha256": hash });
         format!("Bearer {}", sign_jwt(&lk.api_secret, &claims).unwrap())
+    }
+
+    const REAL_WEBHOOKS: &str = include_str!("../tests/fixtures/real_webhooks.jsonl");
+    const REAL_LIST_TWO: &str = include_str!("../tests/fixtures/real_list_participants_two.json");
+    const REAL_LIST_EMPTY: &str = include_str!("../tests/fixtures/real_list_participants_empty.json");
+
+    /// Payloads captured from a real livekit-server v1.13.5 with real SDK participants (see the Go side's testdata/README.md): the
+    /// formats the lifecycle fix depends on, no longer assumed.
+    #[test]
+    fn real_webhooks_parse_with_the_event_time_and_session() {
+        let lk = client();
+        let mut kinds = Vec::new();
+        let mut events = Vec::new();
+        for line in REAL_WEBHOOKS.lines().filter(|l| !l.trim().is_empty()) {
+            let header = webhook(&lk, line.as_bytes(), 5000, 600);
+            let event = lk.parse_room_webhook(&header, line.as_bytes(), 5000).expect("a real webhook was rejected");
+            kinds.push(if event.event.is_empty() { "(ignored)".to_owned() } else { event.event.clone() });
+            if !event.event.is_empty() {
+                assert_eq!(event.room, "probe-room-1");
+                assert!(event.at.is_some(), "{}: the real createdAt (a quoted int64) was not read", event.event);
+            }
+            if event.event == EVENT_PARTICIPANT_JOINED || event.event == EVENT_PARTICIPANT_LEFT {
+                assert!(!event.identity.is_empty() && !event.sid.is_empty(), "{event:?}");
+            }
+            events.push(event);
+        }
+        assert_eq!(
+            kinds,
+            ["(ignored)", "participant_joined", "participant_joined", "participant_left", "participant_joined", "participant_left", "participant_left", "room_finished"]
+        );
+        // The race the whole fix exists for: on a refresh reconnect the OLD session's departure arrives BEFORE the NEW session's join,
+        // with a different sid, and the join is not older.
+        let (left, joined) = (&events[3], &events[4]);
+        assert_eq!(left.identity, joined.identity);
+        assert_ne!(left.sid, joined.sid, "a reconnect must get a NEW sid");
+        assert!(joined.at >= left.at, "the join is older than the departure");
+    }
+
+    #[test]
+    fn real_list_participants_and_the_empty_room() {
+        let two = parse_participants(REAL_LIST_TWO).unwrap();
+        assert_eq!(two.len(), 2);
+        for p in &two {
+            assert!(p.connected() && p.state == "ACTIVE" && !p.identity.is_empty() && !p.sid.is_empty(), "{p:?}");
+        }
+        assert_eq!(parse_participants(REAL_LIST_EMPTY).unwrap(), Vec::new(), "a finished room is an empty list, not an error");
+    }
+
+    #[test]
+    fn participants_parse_names_numbers_and_missing_state() {
+        let body = r#"{"participants":[
+            {"identity":"u1","sid":"PA_1","state":"ACTIVE"},
+            {"identity":"u2","sid":"PA_2","state":"JOINING"},
+            {"identity":"u3","sid":"PA_3","state":"DISCONNECTED"},
+            {"identity":"u4","sid":"PA_4","state":2},
+            {"identity":"u5","sid":"PA_5","state":3},
+            {"identity":"","sid":"PA_6","state":"ACTIVE"}]}"#;
+        let got = parse_participants(body).unwrap();
+        let connected: Vec<(&str, bool)> = got.iter().map(|p| (p.identity.as_str(), p.connected())).collect();
+        assert_eq!(
+            connected,
+            [("u1", true), ("u2", true), ("u3", false), ("u4", true), ("u5", false), ("", false)]
+        );
+        assert!(parse_participants(r#"{"participants":[{"identity":"u6","state":"FUTURE_STATE"}]}"#).is_err());
+        assert!(parse_participants(r#"{"participants":[{"identity":"u6"}]}"#).is_err());
+    }
+
+    /// An unknown room is the truth (nobody here), but every malformed answer is an ERROR: the caller reads an error as "unknown"
+    /// and does nothing, an empty list as "empty".
+    #[test]
+    fn an_empty_room_is_not_a_failure_and_a_failure_is_not_an_empty_room() {
+        assert_eq!(parse_participants("{}").unwrap(), Vec::new());
+        assert_eq!(parse_participants(r#"{"participants":null}"#).unwrap(), Vec::new());
+        assert!(parse_participants("not json").is_err());
+        assert!(parse_participants("[]").is_err());
+        assert!(parse_participants("<html>bad gateway</html>").is_err());
+        assert!(parse_participants(r#"{"participants":"x"}"#).is_err());
     }
 
     #[test]
@@ -465,9 +693,27 @@ mod tests {
                 event: "participant_left".into(),
                 room: "call".into(),
                 identity: "user".into(),
-                sid: "PA_1".into()
+                sid: "PA_1".into(),
+                at: None
             }
         );
+        // `createdAt` is unix seconds: protojson emits a quoted int64, a hand-rolled sender a bare number; both are read.
+        for (raw, want) in [
+            (r#""createdAt":"1795668485""#, Some(1_795_668_485)),
+            (r#""createdAt":1795668485"#, Some(1_795_668_485)),
+            (r#""created_at":"1795668485""#, Some(1_795_668_485)),
+            (r#""createdAt":"not-a-number""#, None),
+            (r#""createdAt":0"#, None),
+        ] {
+            let timed = format!(
+                r#"{{"event":"participant_joined",{raw},"room":{{"name":"call"}},"participant":{{"identity":"user","sid":"PA_2"}}}}"#
+            );
+            let header = webhook(&lk, timed.as_bytes(), 5000, 600);
+            let event = lk
+                .parse_room_webhook(&header, timed.as_bytes(), 5000)
+                .unwrap();
+            assert_eq!(event.at, want, "{raw}");
+        }
         // tampered body, no header, expired token, wrong key
         assert!(lk.parse_room_webhook(&header, b"{}", 5000).is_err());
         assert!(lk.parse_room_webhook("", body, 5000).is_err());

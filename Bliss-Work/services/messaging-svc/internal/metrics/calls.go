@@ -33,7 +33,7 @@
 //     arrives second and is correctly not double-counted. Only a departure
 //     nobody announced reaches this counter.
 //
-//   - CallReconnectTotal and CallSetupDurationSeconds are the two facts only
+//   - CallReconnectTotal and CallSetupDurationSeconds are the first two facts only
 //     the CLIENT can observe: a short ICE/media reconnect is usually
 //     transparent to the SFU (same participant session throughout, no new
 //     webhook), and the token-issued and SFU-confirmed timestamps can land on
@@ -88,7 +88,74 @@ const (
 	// otherwise never reach this counter at all. See the doc on
 	// CallReconnectTotal below.
 	ReconnectReasonTokenRefresh = "token_refresh"
+	// ReconnectReasonPresenceRestored: the SFU confirmed a NEW connection for a
+	// participant whose roster row had been closed, and the server re-opened it
+	// (store.MarkJoinedFromSFUAt). Server-observed, unlike the two above — this
+	// is the reconnect that used to be invisible AND fatal: a host whose token
+	// refresh closed their own row looked gone to the hostless sweep.
+	ReconnectReasonPresenceRestored = "presence_restored"
+
+	// End reasons — the bounded taxonomy for MeetingTerminatedTotal. Each is one
+	// rule in the lifecycle contract (docs/architecture/meeting-lifecycle.md).
+	EndReasonHostEnded      = "host_ended"      // explicit End
+	EndReasonHostLeft       = "host_left"       // explicit Leave by the host
+	EndReasonDeclined       = "declined"        // the only ring was declined
+	EndReasonScheduledEnd   = "scheduled_end"   // ends_at reached (max duration)
+	EndReasonOneToOneGone   = "one_to_one_gone" // 1:1, the other side did not return
+	EndReasonAbandoned      = "abandoned"       // nobody connected for the abandonment window
+	EndReasonEmpty          = "empty"           // nobody connected for the reconnect grace
+	EndReasonRoomFinished   = "room_finished"   // SFU room closed and roster agrees it is empty
+	EndReasonRingUnanswered = "ring_unanswered" // the only ring timed out
+
+	// Cleanup outcomes — MeetingCleanupOperationsTotal.
+	CleanupEnded    = "ended"
+	CleanupDeferred = "deferred"
+	CleanupError    = "error"
+	// Reconciliation outcomes (rule="reconcile"): see store/calls_reconcile.go.
+	CleanupClosed    = "closed"    // a phantom roster row was closed
+	CleanupMarked    = "marked"    // an absence was recorded for the first time
+	CleanupConfirmed = "confirmed" // a pending absence was cleared: the SFU still has them
+	CleanupSFUError  = "sfu_error" // the SFU could not be asked, so nothing was done
 )
+
+// ── The label sets of the meeting-lifecycle metrics ──────────────────────────
+// Every label value is one of these bounded constants — never an id, a user, a
+// call or an error string — so no series count can grow with traffic. They are
+// exported so the Rust implementation's identical lists can be checked against
+// them (scripts/check-meeting-lifecycle-contract.py) and so every series is
+// registered at zero at start: a rate() over a series that does not exist yet
+// is empty, and an alert on an empty result never fires.
+
+// AllEndReasons is every value of the `reason` label on MeetingTerminatedTotal.
+var AllEndReasons = []string{
+	EndReasonHostEnded, EndReasonHostLeft, EndReasonDeclined, EndReasonScheduledEnd,
+	EndReasonOneToOneGone, EndReasonAbandoned, EndReasonEmpty, EndReasonRoomFinished,
+	EndReasonRingUnanswered,
+}
+
+// UnexpectedEndReasons are the reasons nobody asked for: a rule fired, rather
+// than a host acting or the schedule running out. Only these are counted on
+// MeetingTerminatedUnexpectedlyTotal.
+var UnexpectedEndReasons = []string{
+	EndReasonOneToOneGone, EndReasonAbandoned, EndReasonEmpty, EndReasonRoomFinished,
+}
+
+// CleanupSeries are the (rule, outcome) pairs MeetingCleanupOperationsTotal can carry.
+var CleanupSeries = [][2]string{
+	{"overdue", CleanupEnded}, {"overdue", CleanupError},
+	{"hostless", CleanupEnded}, {"hostless", CleanupError},
+	{"abandoned", CleanupEnded}, {"abandoned", CleanupError},
+	{"empty", CleanupEnded}, {"empty", CleanupError},
+	{"room_finished", CleanupEnded}, {"room_finished", CleanupDeferred}, {"room_finished", CleanupError},
+	{"reconcile", CleanupClosed}, {"reconcile", CleanupMarked}, {"reconcile", CleanupConfirmed},
+	{"reconcile", CleanupSFUError}, {"reconcile", CleanupError},
+}
+
+// FailureRules are the values of the `rule` label on MeetingLifecycleTransitionFailuresTotal.
+var FailureRules = []string{
+	"overdue", "hostless", "abandoned", "empty", "room_finished", "reconcile",
+	"participant_joined", "participant_left",
+}
 
 // CallTypeFor maps a store call kind (store.CallDirect / CallChannel /
 // CallMeeting) to the bounded label used on every call metric. Group covers
@@ -166,12 +233,120 @@ var (
 		Help:    "Client-measured time from requesting a LiveKit token to the LiveKit Room reporting Connected.",
 		Buckets: []float64{0.5, 1, 2, 3, 5, 10, 20, 30},
 	}, []string{"call_type"})
+
+	// The four below are what this client RECEIVED, sampled every ~15 s from
+	// WebRTC stats and reported via POST /calls/{id}/telemetry
+	// ("media_quality"). Self-reported and observational only — like the two
+	// above they time/measure things only the client can see, and none of them
+	// can mark a call connected or dropped. Seconds and ratios, per Prometheus
+	// convention; the client sends ms and percent and callTelemetry converts.
+	//
+	// CallAVSyncOffsetSeconds is |audio playout time - video playout time| taken
+	// from RTCP-mapped RTP timestamps (RTCRtpReceiver estimatedPlayoutTimestamp),
+	// NOT from UI paint times. Target: p95 within 0.04s.
+	CallAVSyncOffsetSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "messaging_call_av_sync_offset_seconds",
+		Help:    "Absolute audio/video playout offset measured by a receiving client from RTCP-mapped media timestamps.",
+		Buckets: []float64{0.01, 0.02, 0.04, 0.08, 0.12, 0.2, 0.4, 1, 5},
+	}, []string{"call_type"})
+
+	// CallJitterBufferSeconds is the receiver's average jitter-buffer delay
+	// (jitterBufferDelay / jitterBufferEmittedCount): latency the receiver adds
+	// on purpose to absorb jitter. media is "audio" or "video".
+	CallJitterBufferSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "messaging_call_jitter_buffer_seconds",
+		Help:    "Receiver-side average jitter-buffer delay, by media kind.",
+		Buckets: []float64{0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 10},
+	}, []string{"call_type", "media"})
+
+	// CallMediaRTTSeconds is the ICE candidate pair's current round-trip time —
+	// the NETWORK share of media latency, kept separate from application delay.
+	CallMediaRTTSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "messaging_call_media_rtt_seconds",
+		Help:    "Client-measured ICE round-trip time to the SFU.",
+		Buckets: []float64{0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 2, 30},
+	}, []string{"call_type"})
+
+	// CallMediaLossRatio is packets lost / expected over one sampling interval.
+	CallMediaLossRatio = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "messaging_call_media_loss_ratio",
+		Help:    "Receiver-observed packet loss over one sampling interval, by media kind.",
+		Buckets: []float64{0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1},
+	}, []string{"call_type", "media"})
+)
+
+// ── Meeting lifecycle ────────────────────────────────────────────────────────
+// What ended a call, how often the system ended one nobody asked it to, and
+// whether the machinery that decides that is itself healthy. These exist
+// because "meetings end by themselves" was only visible through user reports.
+var (
+	// MeetingTerminatedTotal counts every call that moved to ENDED, by the rule
+	// that ended it. Counted by the replica that actually performed the
+	// transition (endCallTx reports exactly one), so it is not double-counted
+	// across replicas.
+	MeetingTerminatedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "messaging_meetings_terminated_total",
+		Help: "Calls moved to ENDED, by call type and the lifecycle rule that ended them.",
+	}, []string{"call_type", "reason"})
+
+	// MeetingTerminatedUnexpectedlyTotal is the subset of terminations that no
+	// person asked for — a rule fired, rather than a host pressing End/Leave or
+	// the schedule running out. Alert on its RATE against active meetings: a
+	// healthy deployment ends these only for calls that really are empty.
+	MeetingTerminatedUnexpectedlyTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "messaging_meetings_terminated_unexpectedly_total",
+		Help: "Calls ended by an automatic rule rather than an explicit host action or their scheduled end.",
+	}, []string{"call_type", "reason"})
+
+	// MeetingReconnectionsTotal counts server-confirmed returns of a participant
+	// the roster had marked as gone. Complements CallReconnectTotal, which is
+	// client-reported.
+	MeetingReconnectionsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "messaging_meeting_reconnections_total",
+		Help: "Participants whose roster presence was restored after the SFU confirmed a new connection.",
+	}, []string{"call_type", "reason"})
+
+	// MeetingHeartbeatTimeoutsTotal counts participants the SFU declared gone
+	// because their client stopped answering — LiveKit's signal ping/pong is
+	// this platform's heartbeat; there is no application-level one. Incremented
+	// with CallDroppedTotal, under the name the lifecycle contract uses.
+	MeetingHeartbeatTimeoutsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "messaging_meeting_heartbeat_timeouts_total",
+		Help: "Unannounced participant departures reported by the SFU after its keepalive expired.",
+	}, []string{"call_type"})
+
+	// ActiveMeetings is the number of calls currently LIVE, sampled each sweep.
+	ActiveMeetings = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "messaging_active_meetings",
+		Help: "Calls currently LIVE, sampled by the sweeper.",
+	})
+
+	// MeetingCleanupOperationsTotal counts what each cleanup rule decided on a
+	// pass: ended a call, deferred one (the SFU said empty but the roster did
+	// not agree, or the grace had not passed), or failed.
+	MeetingCleanupOperationsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "messaging_meeting_cleanup_operations_total",
+		Help: "Decisions made by the call cleanup rules, by rule and outcome.",
+	}, []string{"rule", "outcome"})
+
+	// MeetingLifecycleTransitionFailuresTotal counts lifecycle transitions that
+	// failed with an error (database, not a lost race). Any sustained rate here
+	// means calls are not ending when they should.
+	MeetingLifecycleTransitionFailuresTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "messaging_meeting_lifecycle_transition_failures_total",
+		Help: "Call lifecycle transitions that failed with an error, by rule.",
+	}, []string{"rule"})
 )
 
 func init() {
 	prometheus.MustRegister(
 		CallAttemptTotal, CallConnectedTotal, CallFailedTotal,
 		CallDroppedTotal, CallReconnectTotal, CallSetupDurationSeconds,
+		CallAVSyncOffsetSeconds, CallJitterBufferSeconds, CallMediaRTTSeconds, CallMediaLossRatio,
+		MeetingTerminatedTotal, MeetingTerminatedUnexpectedlyTotal,
+		MeetingReconnectionsTotal, MeetingHeartbeatTimeoutsTotal,
+		ActiveMeetings, MeetingCleanupOperationsTotal,
+		MeetingLifecycleTransitionFailuresTotal,
 	)
 	// Pre-create every known label combination so a panel reads a flat 0
 	// instead of "no data" before first occurrence, and so an alert querying
@@ -183,6 +358,12 @@ func init() {
 		CallConnectedTotal.WithLabelValues(ct)
 		CallDroppedTotal.WithLabelValues(ct)
 		CallSetupDurationSeconds.WithLabelValues(ct)
+		CallAVSyncOffsetSeconds.WithLabelValues(ct)
+		CallMediaRTTSeconds.WithLabelValues(ct)
+		for _, media := range []string{"audio", "video"} {
+			CallJitterBufferSeconds.WithLabelValues(ct, media)
+			CallMediaLossRatio.WithLabelValues(ct, media)
+		}
 		for _, reason := range []string{
 			FailReasonPermissionDenied, FailReasonCallUnavailable,
 			FailReasonLiveKitConnection, FailReasonServerError,
@@ -192,5 +373,22 @@ func init() {
 		for _, reason := range []string{ReconnectReasonMedia, ReconnectReasonTokenRefresh} {
 			CallReconnectTotal.WithLabelValues(ct, reason)
 		}
+
+		// Meeting lifecycle: every bounded label combination, at zero.
+		MeetingHeartbeatTimeoutsTotal.WithLabelValues(ct)
+		MeetingReconnectionsTotal.WithLabelValues(ct, ReconnectReasonPresenceRestored)
+		for _, reason := range AllEndReasons {
+			MeetingTerminatedTotal.WithLabelValues(ct, reason)
+		}
+		for _, reason := range UnexpectedEndReasons {
+			MeetingTerminatedUnexpectedlyTotal.WithLabelValues(ct, reason)
+		}
 	}
+	for _, pair := range CleanupSeries {
+		MeetingCleanupOperationsTotal.WithLabelValues(pair[0], pair[1])
+	}
+	for _, rule := range FailureRules {
+		MeetingLifecycleTransitionFailuresTotal.WithLabelValues(rule)
+	}
+	ActiveMeetings.Set(0)
 }

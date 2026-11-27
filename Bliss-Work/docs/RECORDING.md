@@ -57,8 +57,12 @@ messaging-svc (bridge) ─────┘                    │
    mounted at (`docker-compose.recording.yml` uses `/var/lib/blisswork/media`,
    the same as `MEDIA_ROOT`).
 
-2. **`infra/livekit/livekit.yaml`** — uncomment the `redis:` and `webhook:`
-   blocks and fill them in. The webhook URL is
+2. **Render the recording LiveKit config** — the overlay mounts the generated,
+   git-ignored `infra/livekit/livekit.recording.yaml`, not the tracked
+   `livekit.yaml`; do not paste the Redis password into a tracked file. Run
+   `set -a; . ./.env; . ./.env.prod; set +a; bash scripts/render-livekit-recording-config.sh`
+   (see the header of that script). The webhook block is already unconditional in
+   `infra/livekit/livekit.yaml`. The webhook URL it uses is
    `https://<host>/api/messaging/livekit/webhook` — **not** `/livekit/webhook`,
    which the edge proxies to the SFU itself, so the callback would arrive back
    at LiveKit and the recording would sit in `RECORDING` for ever.
@@ -122,5 +126,5 @@ stop publishing Redis, or livekit-server will fail at startup looking for it.
 
 Room composite runs a headless browser plus an encoder per recording — the most
 CPU-hungry thing in the stack per unit of work, on the same host as the SFU. The
-overlay caps it at 2 CPUs, which is about two concurrent recordings. Beyond
-that, recordings queue; size the host before turning this on somewhere busy.
+overlay sets no CPU ceiling (the VM is the boundary), so concurrency is limited
+by what the host can sustain — recordings slow down or queue beyond that; size the host before turning this on somewhere busy.

@@ -92,6 +92,38 @@ for db in authdb taskdb messagingdb notificationdb emaildb integrationsdb teleme
   echo "  ok (${size} bytes, verified)"
 done
 
+# ── Cluster globals: roles and their password hashes ─────────────────────────
+#
+# NOT in any pg_dump: roles are cluster-wide, so the per-database dumps above only REFERENCE
+# them (`ALTER ... OWNER TO auth_user`, GRANTs). Restoring a dump into a fresh cluster without
+# the roles fails on the first ownership statement ("role auth_user does not exist") — which
+# is what scripts/restore-test.sh hit on its first real run (2026-11-26), and what a real
+# disaster restore would hit. pg_dumpall --globals-only captures the roles; it contains
+# password HASHES, so it goes through the same encryption as everything else.
+globals_out="$OUT_DIR/globals-${TS}.sql.enc"
+globals_part="$globals_out.part"
+echo "backing up cluster globals (roles) -> $globals_out"
+if ! compose exec -T postgres pg_dumpall -U "$PG_USER" --globals-only \
+    | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_ENCRYPTION_KEY \
+    > "$globals_part"; then
+  echo "  FAILED: pg_dumpall --globals-only/openssl pipeline returned non-zero" >&2
+  rm -f "$globals_part"
+  failed=1
+else
+  gsize=$(wc -c < "$globals_part")
+  gheader=$( { openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_ENCRYPTION_KEY \
+                 -in "$globals_part" 2>/dev/null || true; } | head -c 4096 || true )
+  # A globals dump is a few KB (ten roles), so the 2 KB database floor would be too tight.
+  if [ "$gsize" -lt 512 ] || ! printf '%s' "$gheader" | grep -q "PostgreSQL database cluster dump"; then
+    echo "  FAILED: globals dump is ${gsize} bytes or does not decrypt to a pg_dumpall cluster dump" >&2
+    rm -f "$globals_part"
+    failed=1
+  else
+    mv "$globals_part" "$globals_out"
+    echo "  ok (${gsize} bytes, verified)"
+  fi
+fi
+
 # ── Chat attachment blobs ─────────────────────────────────────────────────────
 #
 # NOT in any pg_dump: attachment BYTES live on the `media_blobs` volume, and only

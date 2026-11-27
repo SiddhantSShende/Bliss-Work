@@ -1,5 +1,19 @@
 # macOS Release Decision
 
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/macos/MACOS_RELEASE_SECURITY_HARDENING.md` | [macOS Release Security Hardening — 2026-11-03](#merged-record-macos-release-security-hardening--2026-11-03) | `7e72d7e7e66af5a4` |
+
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/macos/MACOS_ARM64_RELEASE_RUNBOOK.md` | [macOS Apple Silicon release runbook](#merged-record-macos-apple-silicon-release-runbook) | `2ffe300b018dcbbc` |
+
+
 ## Classification: **Technically ready — operationally unverified**
 
 Not "Not ready" because the source/CI pipeline genuinely builds a correctly-configured macOS
@@ -33,7 +47,7 @@ Apple's notarization service, which is a hard precondition for either of those h
 | Installation | UNVERIFIED | Never attempted on real hardware per this audit's scope and per the absence of any test logs/evidence in-repo. |
 | Launch | UNVERIFIED | Same. |
 | Feature parity (menu, deep links, login items, screen share, title bar) | VERIFIED (source-level) / UNVERIFIED (runtime) | All confirmed present and platform-correct in source per Appendix A and this audit's independent spot-checks; none has been exercised on real macOS hardware. |
-| Feature parity — Dock hide in tray mode | IMPLEMENTED (source, unit-tested) / UNVERIFIED (runtime) | Was a genuine gap at audit time; fixed in `main-window-lifecycle.ts` (`hideDockIfDarwin`/`showDockIfDarwin`) — see `MACOS_RELEASE_SECURITY_HARDENING.md` §4. Real-Dock behaviour needs hardware (runbook DESK-01). |
+| Feature parity — Dock hide in tray mode | IMPLEMENTED (source, unit-tested) / UNVERIFIED (runtime) | Was a genuine gap at audit time; fixed in `main-window-lifecycle.ts` (`hideDockIfDarwin`/`showDockIfDarwin`) — see `MACOS_RELEASE_DECISION.md` (section below) §4. Real-Dock behaviour needs hardware (runbook DESK-01). |
 | Feature parity — sticky notes across Spaces | VERIFIED (source-level), UNVERIFIED (runtime) | Corrected finding: code exists (`sticky-window.ts:120`) and is unit-tested; only hardware verification is outstanding — see Appendix B §B.7. |
 | Auto-update (feed correctness) | VERIFIED (config/CI-check level) | `release.yml` asserts `latest-mac.yml` lists both `.zip` arches and matches the published version; `update-artifact.ts` correctly maps darwin→`.zip`. Never verified against a real installed app checking for and applying an update. |
 
@@ -44,9 +58,9 @@ Apple's notarization service, which is a hard precondition for either of those h
    publishing per `release.yml:77`/`124`/`170` and is meant for exactly this kind of check) and
    confirm a signed, notarized `.dmg`/`.zip` is actually produced — not inferred from config, but
    checked with the procedures in Appendix B §B.6.
-3. Run the full `MACOS_HARDWARE_VALIDATION_RUNBOOK.md` Gatekeeper section (GK-01..06) on a machine
+3. Run the full `MACOS_RELEASE_DECISION.md` (section below) (section "Merged record: macOS Real-Hardware Validation Runbook") Gatekeeper section (GK-01..06) on a machine
    that has never trusted this app before.
-4. Verify the Dock hide/show behaviour on hardware (implemented — `MACOS_RELEASE_SECURITY_HARDENING.md` §4; runbook
+4. Verify the Dock hide/show behaviour on hardware (implemented — `MACOS_RELEASE_DECISION.md` (section below) §4; runbook
    DESK-01). It is cosmetic, not blocking, so this can run in parallel rather than gating steps 1-3.
 
 ## What would move this further to "Ready for production"
@@ -54,7 +68,7 @@ Apple's notarization service, which is a hard precondition for either of those h
 5. Complete the full hardware validation runbook (install/lifecycle/deep-links/permissions/
    calling/desktop-behavior/updates), with every row's "Actual" filled in and passing, on both
    `arm64` and `x64` real hardware.
-6. (Implemented since — see `MACOS_RELEASE_SECURITY_HARDENING.md`.) Close Risk #1 (below) properly: add a CI gate that hard-fails a "real"
+6. (Implemented since — see `MACOS_RELEASE_DECISION.md` (section below).) Close Risk #1 (below) properly: add a CI gate that hard-fails a "real"
    release (push to `Prod-Sid` / `v*` tag) if the resulting mac artifact is not actually signed
    and notarized — today a missing credential degrades silently to a green, shippable-looking,
    broken release, which is not an acceptable production posture even after credentials are
@@ -87,7 +101,7 @@ Key: **Done** = implemented and darwin-correct *in source*; **Untested** = a dar
 | Code signing | Authenticode via `sign-win.cjs`/PFX | unsigned (AppImage/deb) | Developer ID + hardened runtime + notarization | Done (pipeline exists), **Unverified in practice** | `package.json build.mac`, `build/notarize.cjs`, `release.yml:148-163,296-323` |
 | Fuses hardening (afterPack) | `.exe` path | ELF path | `.app/Contents/MacOS/<exe>` path | Done | `build/fuses.cjs:27-30` |
 | Tray icon | implemented | implemented | implemented (Tray API is cross-platform) | Untested | `tray-controller.ts` (no platform branch found) |
-| Dock icon hide when tray-only | N/A (no dock) | N/A | `app.dock.hide()` on close-to-tray / hidden start, `show()` on window show | **Done in source, unit-tested** (was a Gap) | `main-window-lifecycle.ts` `hideDockIfDarwin`/`showDockIfDarwin`; `MACOS_RELEASE_SECURITY_HARDENING.md` §4. Real-Dock behaviour unverified (runbook DESK-01) |
+| Dock icon hide when tray-only | N/A (no dock) | N/A | `app.dock.hide()` on close-to-tray / hidden start, `show()` on window show | **Done in source, unit-tested** (was a Gap) | `main-window-lifecycle.ts` `hideDockIfDarwin`/`showDockIfDarwin`; `MACOS_RELEASE_DECISION.md` (section below) §4. Real-Dock behaviour unverified (runbook DESK-01) |
 | Window state persistence (position/size/maximized) | `window-state-guard.ts` | same | same (no platform branch) | Untested | `window-state-guard.ts` |
 | Sticky notes (always-on-top mini windows) | implemented | implemented | `setVisibleOnAllWorkspaces(true, {visibleOnFullScreen:true})` in the non-desktop-layer branch | **Done in source, unit-tested** (the "gap" was a mis-read); Spaces/full-screen behaviour unverified | `sticky-window.ts` (~l.120), `windows.test.ts`; Appendix B §B.7 |
 | Build target / packaging | NSIS, MSIX (Store) | AppImage, deb | dmg, zip (both arches) | Done | `package.json build.{win,appx,linux,mac}` |
@@ -107,21 +121,21 @@ Questions only the team can answer: Apple Developer Program membership and entit
 
 | # | Risk | Impact | Status now |
 |---|---|---|---|
-| 1 | Signing/notarization credentials never configured; a "release" silently degrades to an unsigned build | High — Gatekeeper blocks all users | **Open (credentials).** The silent-degradation half is fixed: a real release now hard-fails without notarization (`MAC_NOTARIZE_REQUIRED`, `notarize.cjs`; `MACOS_RELEASE_SECURITY_HARDENING.md`) |
+| 1 | Signing/notarization credentials never configured; a "release" silently degrades to an unsigned build | High — Gatekeeper blocks all users | **Open (credentials).** The silent-degradation half is fixed: a real release now hard-fails without notarization (`MAC_NOTARIZE_REQUIRED`, `notarize.cjs`; `MACOS_RELEASE_DECISION.md` (section below)) |
 | 2 | `safeStorage`/Keychain behaves differently for unsigned vs signed builds → logout on relaunch | High | Open — needs a signed build on hardware |
 | 3 | Hardened-runtime entitlements insufficient for camera/mic/network | High (core feature) | Open — review `build/entitlements.mac.plist` on hardware |
 | 4 | Dock icon persists after close-to-tray | Low–Medium | **Closed in source** (see parity table) |
 | 5 | Sticky notes do not follow across Spaces/full-screen | Low–Medium | **Closed in source** (mis-read); hardware check only |
 | 6 | Future native dependency missing an `arm64`/`x64` slice | High if it happens | Latent — none today |
 | 7 | Update feed serves `.dmg` where electron-updater needs `.zip` | High if regressed | Mitigated — `release.yml` asserts `latest-mac.yml` lists the zip; `update-artifact.ts` maps darwin→`.zip` |
-| 8 | No real-world verification has ever happened | High | **Open** — runbooks: `MACOS_HARDWARE_VALIDATION_RUNBOOK.md`, `MACOS_ARM64_RELEASE_RUNBOOK.md` |
+| 8 | No real-world verification has ever happened | High | **Open** — runbooks: `MACOS_RELEASE_DECISION.md` (section below) (section "Merged record: macOS Real-Hardware Validation Runbook"), `MACOS_RELEASE_DECISION.md` (section below) |
 | 9 | Foreground-app activity tracking absent on macOS | Low | Accepted, by design (Windows-only) |
 | 10 | No macOS link on the download surfaces | Medium | In progress — the website/web-app download configs reference the unsigned testing zips (`scripts/publish-macos-testing-builds.sh`); a production link needs a real signed artifact |
 
 ## Remaining plan (merged from the retired `MACOS_IMPLEMENTATION_ROADMAP.md`, updated)
 
 1. **Prerequisites (operational, no code).** Apple Developer membership; Developer ID Application certificate (`.p12`); notarization credentials (`APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID` or the API-key trio — both read by `build/notarize.cjs`); add `MAC_CSC_LINK` + key password + notarization secrets to the repository secrets (Appendix C); access to one Apple-silicon and one Intel Mac (`macos-latest` runners are Apple silicon).
-2. **Verify what exists, before writing new code.** Run the macOS leg (`release.yml` mac job via `build_only`, or `release-macos.yml`) and confirm both arch zips/dmgs build, the notarize hook actually submits (not the skip message), and `fuses.cjs` resolves `.app/Contents/MacOS/<name>`. Then launch on real Macs and work through `MACOS_HARDWARE_VALIDATION_RUNBOOK.md`
+2. **Verify what exists, before writing new code.** Run the macOS leg (`release.yml` mac job via `build_only`, or `release-macos.yml`) and confirm both arch zips/dmgs build, the notarize hook actually submits (not the skip message), and `fuses.cjs` resolves `.app/Contents/MacOS/<name>`. Then launch on real Macs and work through `MACOS_RELEASE_DECISION.md` (section below) (section "Merged record: macOS Real-Hardware Validation Runbook")
    (Gatekeeper, Keychain/`safeStorage`, traffic lights and title bar, app menu/Cmd+Q, `taskboard://` deep links cold and warm, camera/mic prompts and "Open System Settings" links, LiveKit call with the system screen-share picker, Notification Center, screenshot protection, login item as hidden, sticky restore, auto-update fetching `latest-mac.yml` and the `.zip`). **File each failure against the existing file that owns the behaviour; fix the existing darwin branch in place, do not add abstractions.**
 3. **Code gaps:** none outstanding apart from the accepted Windows-only activity tracking.
 4. **Distribution.** Confirm the downloads host serves the mac artifacts and `latest-mac.yml` alongside Windows/Linux; add a production macOS link once a real signed artifact exists.
@@ -538,9 +552,9 @@ Run only once a real `.dmg`/`.zip`/`.app` exists from an actual CI or local macO
   `setVisibleOnAllWorkspaces` call found") does not match a direct grep of current `src/main/`.
   This audit treats the sticky-notes gap as **already resolved in source, unverified on real
   hardware** — not an open implementation gap. (At audit time only the Dock-hide gap remained as real
-  implementation work; it has since been implemented — `MACOS_RELEASE_SECURITY_HARDENING.md` §4.)
+  implementation work; it has since been implemented — `MACOS_RELEASE_DECISION.md` (section below) §4.)
 - The Dock-icon-hide gap (`app.dock.hide()`/`show()` absent from `tray-controller.ts` and all of
-  `src/main`) was CONFIRMED accurate by this audit's own grep — this one prior claim held (since fixed: `MACOS_RELEASE_SECURITY_HARDENING.md` §4).
+  `src/main`) was CONFIRMED accurate by this audit's own grep — this one prior claim held (since fixed: `MACOS_RELEASE_DECISION.md` (section below) §4).
 - The claim that CI secret status is "unknown from repo inspection alone" (prior
   Appendix A §A.12) is now VERIFIED, not merely assumed: a live `gh secret list`
   shows none of the mac signing/notarization secrets exist. This sharpens the prior docs' honest
@@ -553,7 +567,7 @@ Run only once a real `.dmg`/`.zip`/`.app` exists from an actual CI or local macO
 
 This is an actionable checklist for whoever holds (or will hold) the Apple
 Developer account for BlissWork. It does not contain any real credential
-values. The point-in-time audit it builds on is merged into the reference section at the end; `MACOS_RELEASE_SECURITY_HARDENING.md` describes the code
+values. The point-in-time audit it builds on is merged into the reference section at the end; `MACOS_RELEASE_DECISION.md` (section below) describes the code
 change that now makes these credentials *mandatory* for a real release (a
 release without them will fail the build instead of shipping unsigned).
 
@@ -653,7 +667,7 @@ secrets plus the workflow wiring are additional work outside this plan.)
       app-specific password / API key's validity; rotate before they lapse.
 - [ ] If the app-specific password or API key is ever rotated or revoked,
       update the corresponding GitHub secret promptly — a real release will
-      now hard-fail (by design, see `MACOS_RELEASE_SECURITY_HARDENING.md`)
+      now hard-fail (by design, see `MACOS_RELEASE_DECISION.md` (section below))
       rather than silently ship unsigned, which is the intended outcome but
       will block releases until fixed.
 
@@ -693,3 +707,427 @@ it can be used in CI):
 **Last live check (2026-11-03, `gh secret list`, names only):** the repository held `VPS_HOST`, `VPS_PATH`, `VPS_SSH_KEY`, `VPS_USER` and **none** of the five macOS secrets above. Account-level facts (Developer Program enrolment, Developer ID certificate and
 its private key, Team ID, an App Store Connect API key) are **UNVERIFIED** — they cannot be seen from a repository. `gh secret list` shows names and update times only; Actions secrets are write-only, so presence is all that can ever be checked.
 Line numbers above were accurate on 2026-11-03 and have drifted; search `release.yml` / `notarize.cjs` for the names.
+
+
+---
+
+## Merged record: macOS Apple Silicon release runbook
+
+> **Former file:** `docs/macos/MACOS_ARM64_RELEASE_RUNBOOK.md` (last modified 2026-11-26, SHA-256 `2ffe300b018dcbbc…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/macos/MACOS_HARDWARE_VALIDATION_RUNBOOK.md` | [macOS Real-Hardware Validation Runbook](#merged-record-macos-real-hardware-validation-runbook) | `a152636645c88448` |
+
+
+One Electron codebase; the arm64 Mac build is a separate workflow and a separate
+electron-builder config. Windows/Linux (`release.yml`, `package.json` `build`) are not
+touched by any of it.
+
+This is the GitHub Actions path. For running the identical sign+notarize+publish sequence
+locally on a real Mac — no Actions, no VPS build step — see `docs/DESKTOP_RELEASE.md` section
+F ("macOS — local Mac release", `make desktop-release-macos-local`). Both paths share
+`apps/desktop/build/notarize.cjs`, `electron-builder.mac-arm64.cjs` and
+`scripts/verify-macos-release.mjs`, so a fix to one applies to both.
+
+| Piece | File |
+|---|---|
+| Workflow (manual dispatch, nothing publishes) | `.github/workflows/release-macos.yml` |
+| arm64-only builder config (= `package.json` `build` + 2 mac overrides) | `apps/desktop/electron-builder.mac-arm64.cjs` |
+| Fuse flip + ad-hoc re-seal on arm64 | `apps/desktop/build/fuses.cjs` |
+| Notarization hook (fail-closed with `MAC_NOTARIZE_REQUIRED`) | `apps/desktop/build/notarize.cjs` |
+| Release gate (arch, plist, ASAR, fuses, manifest, codesign/spctl/stapler) | `scripts/verify-macos-release.mjs` |
+
+### Prerequisites (none can be satisfied from the repo)
+
+1. Apple Developer Program membership and a **Developer ID Application** certificate.
+2. Five repository secrets, set in GitHub (never in files):
+   `MAC_CSC_LINK` (base64 `.p12`), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`,
+   `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. `gh secret list` showed only the four
+   `VPS_*` secrets on 2026-11-04.
+3. Apple Silicon hardware for the checklist below. Linux inspection is not a substitute for
+   Gatekeeper, notarization or runtime testing.
+
+### Running it
+
+1. **Actions → Release macOS (Apple Silicon) → Run workflow, `mode=validate`.** No secrets are
+   read. The build is unsigned but must still pass `codesign --verify --deep --strict`,
+   because the app is re-sealed ad hoc after the fuse flip. Expect a green run before
+   spending a notarization.
+2. `mode=release` with `version=X.Y.Z` (the version the Windows/Linux release uses).
+   Missing credentials fail the run immediately and by name.
+3. Read the job summary. Every line must be PASS. A **BLOCKED** line means that check did not
+   run; it is not a pass.
+4. Download `installers-macos-arm64-release`, then publish by hand:
+   `bash Bliss-Work/scripts/publish-desktop.sh <dir>` (it now also copies `BlissWork-mac-*.zip`,
+   which is what `latest-mac.yml` points at).
+
+### Why the order is what it is
+
+`afterPack` (fuses.cjs) → Developer ID signing of every nested binary → `afterSign`
+(notarize.cjs, which also staples) → zip/dmg. Flipping a fuse rewrites a page of the
+Electron Framework and invalidates its signature; Apple Silicon kills a binary whose
+signature no longer matches. Developer ID signing re-seals it. An unsigned build has no such
+pass, so fuses.cjs re-applies the ad-hoc signature (macOS hosts only — a Linux build of the
+arm64 target prints a warning and **will not launch**).
+
+### Decisions that are yours
+
+- **Intel Macs.** The arm64 workflow publishes an arm64-only `latest-mac.yml`. An Intel Mac
+  asks the feed for a non-arm64 zip, finds none, and stops updating. Dropping Intel is a
+  product decision; until it is made, the existing x64 files on the server stay untouched.
+- **release.yml's unsigned mac leg** still builds both arches. Remove it only after a
+  notarized build here has passed hardware validation.
+- **release.yml latent bug:** its packaging step never exports `MAC_CSC_KEY_PASSWORD`, but
+  `notarize.cjs` requires it when `MAC_NOTARIZE_REQUIRED=true`; once that variable is
+  committed the mac leg would fail even with every secret set. `release-macos.yml` exports it.
+
+### Hardware checklist (not executed — no Mac was available)
+
+Run on a clean macOS 13, 14, 15 and the newest release, Apple Silicon, with the downloaded
+(quarantined) dmg **and** zip.
+
+- Gatekeeper opens it with no override; `spctl -a -vv` says *Notarized Developer ID*.
+- Activity Monitor → Kind = **Apple** (not Intel).
+- First launch: camera/mic prompts; deny, then re-enable from System Settings; the in-app
+  deep link opens the right pane.
+- **Login item (new behaviour):** first launch registers once; reboot → app starts hidden in
+  the tray with no window; remove it in System Settings → relaunch the app → it stays removed.
+- **Notifications (needs the signed build):** message and call notifications appear in the
+  foreground, minimised and tray-only; clicking routes correctly; deny in System Settings and
+  confirm `[notifier] OS notification failed:` in the log.
+- **Auto-update:** install N-1 (signed), publish N, confirm update → relaunch lands on N. Repeat
+  with the **x64** build under Rosetta: it should land on the arm64 build.
+- **Screen share:** macOS 15+ shows the system picker; macOS 13/14 shares the primary display
+  with no choice (Electron's `useSystemPicker` is 15+ only); Screen Recording denial and recovery.
+- **Sticky notes:** above other windows and fullscreen apps, across Spaces and displays, after
+  display changes and reboot. They float above everything; Windows places them on the desktop layer.
+- Calls: 1:1 and group, device switching, echo/noise suppression (never measured on macOS).
+- Files: upload, download, open, save dialog, drag-and-drop.
+- Dock hides on close-to-tray and returns when a window shows; Cmd+Q quits; `taskboard://` cold and warm.
+
+### Known limitations
+
+- `setContentProtection` is not honoured by ScreenCaptureKit-based capture on current macOS
+  (Electron documents this): deterrence only. See `docs/SECURITY.md` §8.
+- Minimum macOS is 12 (Electron 42; Electron 44 raises it to 13).
+- Idle/foreground-app tracking is Windows-only; Mac uses the renderer's own accounting.
+
+
+---
+
+### Merged record: macOS Real-Hardware Validation Runbook
+
+> **Former file:** `docs/macos/MACOS_HARDWARE_VALIDATION_RUNBOOK.md` (last modified 2026-11-12, SHA-256 `a152636645c88448…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+All rows are **TO BE EXECUTED**. Nothing in this document has been run; no claim of pass/fail is
+made anywhere below. This requires a real signed+notarized build (see
+`MACOS_RELEASE_DECISION.md` Appendix C) and real Apple hardware — it cannot be executed from
+this Linux environment.
+
+#### Gatekeeper / notarization procedural checks (run once a real artifact exists)
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| GK-01 | Signed `.app` extracted from a CI-built `.dmg` | `codesign --verify --deep --strict --verbose=2 BlissWork.app` | Exits 0, no "code object is not signed" / "invalid signature" | TBD | TBD | attach terminal output |
+| GK-02 | Same | `codesign -dv --verbose=4 BlissWork.app` | `Authority=Developer ID Application: <org> (<team>)`; `flags=...runtime` present | TBD | TBD | attach terminal output |
+| GK-03 | Notarization creds configured, build produced via CI | `xcrun notarytool submit BlissWork.dmg --apple-id <id> --team-id <team> --password <pwd> --wait` | `status: Accepted` | TBD | TBD | attach submission ID + status |
+| GK-04 | GK-03 ran | If not Accepted: `xcrun notarytool log <submission-id> ...` | Log identifies the specific rejected entitlement/signature issue | TBD | TBD | attach log |
+| GK-05 | GK-03 Accepted | `xcrun stapler validate BlissWork.app` (and/or the `.dmg`) | "The validate action worked!" | TBD | TBD | attach output |
+| GK-06 | Fresh macOS VM/machine, never opened this app, no network required | `spctl --assess --type execute --verbose=4 BlissWork.app` | `accepted`, `source=Notarized Developer ID` | TBD | TBD | attach output |
+
+#### Install & first-run
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| INS-01 | `.dmg` downloaded from `https://communication.rnrtechs.com/downloads` on real hardware | Double-click `.dmg`, drag `.app` to `/Applications` | Standard Finder drag-install UI, no corruption warning | TBD | TBD | screenshot |
+| INS-02 | Installed from INS-01, first launch | Open from `/Applications` (not from the mounted dmg) | App opens without a Gatekeeper "cannot be opened because it is from an unidentified developer" dialog | TBD | TBD | screenshot |
+| INS-03 | Same | Observe whether macOS shows the one-time "first launch of a downloaded app" confirm dialog (expected even for notarized apps per Apple's current policy) vs. the Gatekeeper block | Confirm dialog only, not a block | TBD | TBD | screenshot |
+| INS-04 | Same | Check `~/Library/Application Support/BlissWork` is created and writable | Directory exists with expected subfolders (`userData`) | TBD | TBD | `ls -la` output |
+| INS-05 | Same | Check `safeStorage.isEncryptionAvailable()` behavior (via app log / session persistence across relaunch) | Returns true on a real signed, Keychain-trusted build; session survives relaunch | TBD | TBD | app log excerpt |
+
+#### Lifecycle / window chrome
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| LC-01 | App running | Check title bar: traffic lights positioned per `main-window-factory.ts` `trafficLightPosition` | Traffic lights sit correctly, not overlapping app content | TBD | TBD | screenshot |
+| LC-02 | App running | Toggle app theme (light/dark) | Overlay/traffic-light appearance updates via `ipc-window-theme.ts` | TBD | TBD | screenshot before/after |
+| LC-03 | App running | `Cmd+Q` | App quits (menu.ts `isMac` Cmd+Q binding) | TBD | TBD | — |
+| LC-04 | App running | Click the red close button | Per current close-to-tray/quit design — confirm actual behavior matches intended default | TBD | TBD | — |
+| LC-05 | App quit via Dock "Quit" vs. window close | Compare both | Behavior and tray/dock state consistent with design intent | TBD | TBD | screenshot |
+
+#### Deep links
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| DL-01 | App installed, NOT running | Open a `taskboard://...` link from Safari/Mail while app is cold | App launches and routes to the correct view (`deep-link-cold-start.ts`) | TBD | TBD | screenshot |
+| DL-02 | App already running | Open a `taskboard://...` link | Existing window is focused and routed, no second instance | TBD | TBD | screenshot |
+| DL-03 | — | Verify registration: `Info.plist` inside the packaged `.app` lists `CFBundleURLTypes` for scheme `taskboard`/`BlissWork` | `plutil -p BlissWork.app/Contents/Info.plist \| grep -A5 CFBundleURLTypes` shows the scheme | TBD | TBD | plutil output |
+
+#### Permissions (TCC)
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| PERM-01 | Fresh install, camera never granted | Start/join a call | macOS camera permission prompt appears with the `NSCameraUsageDescription` string from `package.json` | TBD | TBD | screenshot of prompt text |
+| PERM-02 | Same for mic | Start/join a call | Mic prompt appears with `NSMicrophoneUsageDescription` text | TBD | TBD | screenshot |
+| PERM-03 | Share location in chat | Trigger location share | Location prompt appears with `NSLocationWhenInUseUsageDescription` text | TBD | TBD | screenshot |
+| PERM-04 | Camera/mic denied at OS level (System Settings → Privacy) | Attempt a call | App detects denial and deep-links to `x-apple.systempreferences:` per `media-settings.ts`/`location-settings.ts` rather than silently failing | TBD | TBD | screenshot |
+| PERM-05 | Screen share | Trigger screen share during a call | macOS native picker (`useSystemPicker: true` path, `startup.ts`) appears, not a custom in-app picker | TBD | TBD | screenshot |
+
+#### Calling / media (LiveKit)
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| CALL-01 | Two parties, one on real macOS hardware, one on another platform | Place a 1:1 call | Audio/video connects both directions | TBD | TBD | — |
+| CALL-02 | Same | Screen share from the macOS side | Remote party sees the shared screen | TBD | TBD | — |
+| CALL-03 | macOS party | Mic noise suppression toggle | Verify setting is applied (per memory note, real browser/engine testing is needed to measure NS meaningfully — a synthetic check is not sufficient) | TBD | TBD | — |
+
+#### Desktop-specific behavior (Dock / Tray / Spaces / fullscreen)
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| DESK-01 | App running, tray icon present | Close main window | **Known gap**: Dock icon remains visible even in tray-only mode (no `app.dock.hide()` in source) — confirm this is actually what happens on hardware | Matches known gap: Dock icon stays | TBD | TBD | screenshot |
+| DESK-02 | A sticky note open | Switch to a different Space (Mission Control) | Sticky note follows — `setVisibleOnAllWorkspaces(true, {visibleOnFullScreen:true, skipTransformProcessType:true})` is present in source (`sticky-window.ts:120`); this test confirms it actually works on real macOS, since it has never been run on hardware | Sticky note visible on the new Space | TBD | TBD | screenshot on both spaces |
+| DESK-03 | A sticky note open, another app fullscreened | Enter fullscreen on another app | Sticky note still floats above the fullscreen app (`visibleOnFullScreen: true`) | TBD | TBD | screenshot |
+| DESK-04 | App set to "open at login" | Reboot | App launches hidden (`openAsHidden: true`, `bootstrap.ts`), no visible window flash, Dock icon behavior per DESK-01 | TBD | TBD | screenshot/video |
+| DESK-05 | App running | Check `~/Library/LaunchAgents` or System Settings → Login Items for the entry macOS creates for `setLoginItemSettings` | Entry present and matches app identity | TBD | TBD | screenshot |
+
+#### Updates
+
+| Test ID | Preconditions | Procedure | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|---|
+| UPD-01 | Older signed mac build installed, newer version published to the feed | Launch app, wait for update check | App detects update via `latest-mac.yml`, downloads the `.zip` (never the `.dmg` — confirmed by code at `update-artifact.ts:19`) | TBD | TBD | app log |
+| UPD-02 | Update downloaded | Apply update | App relaunches on new version without manual reinstall | TBD | TBD | version string before/after |
+| UPD-03 | — | Confirm `update-integrity.ts`'s second-source hash check passes against the live `SHA256SUMS.txt` | Passes | TBD | TBD | app log |
+
+#### Notes for whoever executes this runbook
+
+- Run the Gatekeeper section (GK-01..06) on a machine that has **never** had this app's identity
+  manually trusted (e.g. a clean VM or a second machine) — testing on the build machine itself can
+  mask a Gatekeeper failure because local dev trust/exceptions may already be in place.
+- Capture `sw_vers` (macOS version) and `uname -m` (arch) for every row — this app ships both
+  `x64` and `arm64`, and some failures may be arch-specific (e.g. Rosetta-related).
+- File results back into this table in place (replace "TBD" per cell) rather than creating a
+  parallel results document, so the procedure and the evidence stay next to each other.
+
+
+---
+
+## Merged record: macOS Release Security Hardening — 2026-11-03
+
+> **Former file:** `docs/macos/MACOS_RELEASE_SECURITY_HARDENING.md` (last modified 2026-11-12, SHA-256 `7e72d7e7e66af5a4…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+This records a focused fix for one confirmed finding from
+`MACOS_RELEASE_DECISION.md` Appendix B: the mac release path could report success
+while shipping an unsigned/unnotarized artifact. It also adds the one
+confirmed functional gap from that audit (no Dock hide/show for tray-only
+mode). No other findings in the prior audits were touched.
+
+### Root cause
+
+`apps/desktop/build/notarize.cjs` is electron-builder's `afterSign` hook. When
+Apple credentials (`APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID`, or
+the API-key trio) were absent, it logged a message and returned successfully
+— unconditionally, with no distinction between a developer's local build and
+a CI production release. electron-builder, and then the GitHub Actions job,
+saw a clean exit and reported the run as green, even though the mac artifact
+it just built was unsigned and unnotarized. `.github/workflows/release.yml`
+already warned about this in its `preflight` job (`::warning::MAC_CSC_LINK
+unset...`), but that is an easy-to-miss annotation on an otherwise-green run,
+not a build failure — nothing actually stopped the release from completing.
+
+### What changed
+
+#### 1. `apps/desktop/build/notarize.cjs`
+
+Added a `MAC_NOTARIZE_REQUIRED` environment variable that distinguishes a CI
+production release build from a local/dev `electron-builder` run:
+
+- **Unset (default, local/dev):** behavior is unchanged — missing credentials
+  log a message and the hook returns, exactly as before. Developers never
+  need Apple credentials to build locally.
+- **`"true"` (CI production release only):** missing credentials now make the
+  hook `throw`, which fails the `afterSign` step, which fails `electron-
+  builder --publish never`, which fails the "Package installers" step and the
+  whole `build` job for the macOS runner.
+
+The actual `notarize()` call and its error propagation were already correct
+(an unguarded `await` — a submission failure, timeout, or stapling failure
+already threw and already failed the build) and were left untouched.
+
+#### 2. `.github/workflows/release.yml`
+
+Added `MAC_NOTARIZE_REQUIRED: ${{ (runner.os == 'macOS' && inputs.build_only
+!= true) && 'true' || '' }}` to the `env:` of the "Package installers (mac
+signed + notarized here)" step in the `build` job. This is the only change to
+that file:
+
+- A **real release** (push to `Prod-Sid`, a `v*` tag, or a manual dispatch
+  without `build_only`) now sets the var to `"true"` on the macOS runner, so
+  missing Apple credentials hard-fail that platform's build at package time
+  — not just a soft warning at preflight.
+- A **`build_only` validation dispatch** leaves the var unset, so it keeps
+  producing an inspectable unsigned artifact without requiring Apple
+  credentials, exactly as documented in the workflow's own header comment.
+- Windows and Linux steps, jobs, and env blocks were not touched.
+
+No secret names were invented; `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`,
+`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` are exactly the
+names already referenced in the file before this change.
+
+#### 3. Before / after CI behavior
+
+| Scenario | Before | After |
+|---|---|---|
+| Real release, mac secrets absent | Build "succeeds", ships unsigned/unnotarized `.dmg`/`.zip`; only a `::warning::` at preflight | `build (macos-latest)` job fails at "Package installers"; nothing is published for mac (the `release` job's existing per-platform coverage logic ships the other platforms and marks mac `❌ build failed`) |
+| Real release, mac secrets present and valid | Signs + notarizes, succeeds | Unchanged — signs + notarizes, succeeds |
+| `build_only` dispatch, mac secrets absent | Unsigned artifact produced for inspection | Unchanged — unsigned artifact produced for inspection |
+
+#### 4. Dock visibility for tray-only mode (`apps/desktop/src/main/main-window-lifecycle.ts`)
+
+The only other confirmed gap in the prior audits: closing the main window to
+the tray left the Dock icon (and Cmd+Tab entry) visible on macOS even though
+no window was showing. Added two darwin-gated calls, both strictly behind
+`process.platform === "darwin"` so win32/linux behavior is byte-for-byte
+unchanged:
+
+- `app.dock.hide()` when the window closes to the tray (the existing
+  `close` handler that calls `win.hide()` instead of actually closing), and
+  when the app launches hidden (auto-start login item / recovered-while-
+  hidden renderer).
+- `app.dock.show()` on the window's `show` event — covers `focusMain()`
+  (tray icon click, dock icon click), `activate` with no windows
+  (`bootstrap.ts`), and the renderer-recovery path.
+
+`apps/desktop/src/main/sticky-window.ts`'s `setVisibleOnAllWorkspaces` was
+confirmed already correct in the prior audit and was not touched.
+
+### Files touched
+
+- `Bliss-Work/apps/desktop/build/notarize.cjs` — hard-fail gate
+- `.github/workflows/release.yml` — sets the gate on the mac package step
+- `Bliss-Work/apps/desktop/src/main/main-window-lifecycle.ts` — Dock hide/show
+- `Bliss-Work/apps/desktop/src/main/main-window-lifecycle.test.ts` — new test
+- `Bliss-Work/apps/desktop/build/notarize.test.mjs` — new test
+
+### What was NOT changed
+
+- The `preflight` job's soft `::warning::` was left in place as an early,
+  human-readable heads-up; the hard enforcement now happens at package time
+  per the task's instruction ("the real failure needs to happen at build/
+  package time, not just a soft warning"), so duplicating a hard fail at
+  preflight was avoided to keep the diff minimal.
+- No dependency or lockfile changes.
+- No Windows/Linux code paths.
+- No real build, release, or publish was run.
+
+### Follow-up review findings (2026-11-04): M-1 and M-2
+
+A subsequent read-only review of the gate above raised two Medium findings,
+both now resolved in `Bliss-Work/apps/desktop/build/notarize.cjs`.
+
+#### M-1 — case-sensitive exact-string match on `MAC_NOTARIZE_REQUIRED`
+
+**Finding:** the gate used `process.env.MAC_NOTARIZE_REQUIRED === "true"`,
+a case-sensitive exact match. Any other casing (`"TRUE"`, `"True"`) would
+silently fail to arm the gate, which is surprising given CI config is often
+copy/edited by hand.
+
+**Resolution:** replaced the check with a dedicated
+`isNotarizeRequired()` helper (`notarize.cjs` lines ~43-47) using
+`/^true$/i.test(process.env.MAC_NOTARIZE_REQUIRED || "")`. This:
+
+- matches `"true"`, `"TRUE"`, `"True"`, etc. (any casing of exactly `true`);
+- does **not** match `"1"`, `"yes"`, or any other truthy-ish string;
+- treats unset/empty the same as before — not armed, preserving the
+  original graceful dev-mode skip;
+- is a pure read (case-insensitive exact match only), so it cannot be
+  inverted into a bypass (e.g. `"false"` can never arm it).
+
+The two call sites that previously compared
+`process.env.MAC_NOTARIZE_REQUIRED === "true"` directly (the up-front
+credential check and the already-existing "no creds at all" throw) both now
+call `isNotarizeRequired()` / use the `notarizeRequired` local instead.
+
+Tests added in `notarize.test.mjs` (`describe("M-1: ...")`): `"true"`,
+`"TRUE"`, `"True"` all arm the gate (throw without creds); `"false"`,
+`""`, and unset all do not arm it (graceful skip); `"1"` and `"yes"` do not
+arm it either, confirming no truthy-ish bypass was introduced.
+
+#### M-2 — no fail-fast, name-the-missing-variable validation
+
+**Finding:** when the gate was armed, the hook only threw at the point it
+would otherwise have skipped notarization (i.e. when neither the
+password-based nor API-key-based Apple credential set was present). It
+never validated the full credential set a CI release actually needs — in
+particular `MAC_CSC_LINK`/`MAC_CSC_KEY_PASSWORD` (signing) were not
+checked by this hook at all — and it never reported which specific
+variable(s) were missing, only a generic message.
+
+Investigation of the authoritative required set:
+
+- `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` are consumed by electron-builder
+  itself (via the plain `CSC_LINK` / `CSC_KEY_PASSWORD` env vars, exported
+  from the job-level `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` secrets by the
+  "Configure macOS signing credentials" step in
+  `.github/workflows/release.yml`) for Developer ID signing, *before* this
+  `afterSign` hook runs. `notarize.cjs` previously did not validate them at
+  all — signing failing first (e.g. electron-builder erroring on a missing
+  cert) was the only existing guard, not this hook.
+- `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` are the
+  password-based notarization credentials, already checked (just not
+  fail-fast/by-name) by the existing `hasPassword` logic.
+- `APPLE_API_KEY` / `APPLE_API_KEY_ID` / `APPLE_API_ISSUER` (the
+  alternate API-key notarization path) are **not** referenced anywhere in
+  `.github/workflows/release.yml` — no secrets are wired to them — so this
+  path is dead for CI releases. Per the review's scoping instruction, it is
+  intentionally **not** added to the required set; it remains supported in
+  the hook only as a local/manual alternative when the gate is unarmed.
+
+**Resolution:** added a `REQUIRED_RELEASE_VARS` list (`MAC_CSC_LINK`,
+`MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`,
+`APPLE_TEAM_ID`) and a fail-fast check at the very top of the hook
+(`notarize.cjs` lines ~56-64), run immediately after the darwin-platform
+check and before any other logic (including the `appPath` computation and
+the `notarize()` call): when `isNotarizeRequired()` is true, every var in
+the list is checked for presence (non-empty), and if any are missing the
+hook throws immediately with an error naming only the missing variable
+*names* (e.g. `MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD`), never any value. The
+original `hasPassword`/`hasApiKey` throw was kept as a defensive,
+now-unreachable fallback (the up-front check already guarantees
+`hasPassword` is true whenever armed and past that point).
+
+Tests added in `notarize.test.mjs` (`describe("M-2: ...")`):
+
+- armed with `APPLE_ID` set but `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`,
+  `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` missing → throws, and
+  the error message contains each missing variable's name but never the
+  value of the one variable that *was* set (`dev@example.com`);
+- armed with all 5 required vars present → resolves and calls
+  `@electron/notarize`'s `notarize()` exactly once, matching the
+  pre-existing success-path stubbing pattern in the file (Node CJS
+  `require.cache` substitution, since Vitest's ESM mocking does not
+  intercept `notarize.cjs`'s own `require("@electron/notarize")`).
+
+#### Files touched (this follow-up)
+
+- `Bliss-Work/apps/desktop/build/notarize.cjs` — M-1 case-insensitive gate
+  helper; M-2 fail-fast, name-only missing-variable validation.
+- `Bliss-Work/apps/desktop/build/notarize.test.mjs` — new tests for both
+  findings; existing env-save/restore list extended with `MAC_CSC_LINK` /
+  `MAC_CSC_KEY_PASSWORD`; the pre-existing "valid creds" success test was
+  updated to also set those two vars (now required for that path to still
+  succeed).
+- `Bliss-Work/docs/macos/MACOS_RELEASE_SECURITY_HARDENING.md` — this
+  section.
+
+`.github/workflows/release.yml` was **not** touched for this follow-up: it
+already sets `MAC_NOTARIZE_REQUIRED` to the literal string `'true'` only
+for real (non `build_only`) macOS release runs, which matches the fixed
+M-1 check, and it already supplies `MAC_CSC_LINK`/`MAC_CSC_KEY_PASSWORD`
+(job-level env, mirrored into `CSC_LINK`/`CSC_KEY_PASSWORD` for
+electron-builder) alongside the three `APPLE_*` vars for real releases —
+so all five vars M-2 validates are genuinely present in that job whenever
+the gate is armed, and no workflow change was necessary.

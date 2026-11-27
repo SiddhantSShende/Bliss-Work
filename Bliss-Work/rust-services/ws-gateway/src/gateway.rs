@@ -92,6 +92,10 @@ pub struct Connection {
     pub authz_version: Arc<std::sync::atomic::AtomicI64>,
 }
 
+/// The close reason for a connection shed because its outbound queue was full. The socket loop maps it to code 1011
+/// (as Go does); every other hub-initiated reason closes with 1008.
+pub const SEND_BUFFER_FULL: &str = "send buffer full";
+
 /// A close request with the reason the socket is closed with. `notify_one` stores a permit, so a request made
 /// before the loop awaits is not lost.
 #[derive(Default)]
@@ -265,8 +269,11 @@ impl Hub {
                         false
                     }
                     Err(mpsc::error::TrySendError::Full(_)) => {
-                        // A slow consumer is shed rather than allowed to hold up everyone else.
+                        // A slow consumer is shed rather than allowed to hold up everyone else. Tell its socket loop
+                        // too (Go closes with 1011 "send buffer full"): dropping it from the map alone left the
+                        // socket open until its receiver happened to drain, with no close frame for the client.
                         crate::ws_metrics::connection_shed();
+                        conn.close.request(SEND_BUFFER_FULL);
                         removed += 1;
                         false
                     }
@@ -311,6 +318,7 @@ impl Hub {
                     Err(error) => {
                         if matches!(error, mpsc::error::TrySendError::Full(_)) {
                             crate::ws_metrics::connection_shed();
+                            conn.close.request(SEND_BUFFER_FULL);
                         }
                         removed += 1;
                         false

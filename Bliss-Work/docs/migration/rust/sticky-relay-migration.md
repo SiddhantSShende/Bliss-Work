@@ -1,5 +1,8 @@
 # sticky-relay: Go → Rust migration report
 
+> **Update 2026-11-26 (verified against the repository).** the Rust `sticky-relay` is configured as a default Rust service and is running in production as `task-board/sticky-relay-rust:3d28c0ce` (`docker ps`, 2026-11-26), contrary to the statement below that the legacy Go service remains the system of record. It is **not** parity validated (`evidence/2026-11-25-remediation/FINAL_REMEDIATION_REPORT.md`), and the line below claiming revalidation after the Kafka-client replacement is not supported by the later audit documents, which say that evidence predates the replacement. See [Current state at a glance](MIGRATION_STATUS.md#current-state-at-a-glance-verified-2026-11-26).
+
+
 Status: **PARITY_VALIDATED (isolated environment)**. Not shadow-validated, not deployed, not cut over. The legacy Go service in `services/sticky-relay/` is unchanged and remains the system of record.
 
 Last updated 2026-11-18. Everything below was run on the build host against throwaway, labelled, `--internal`-network containers; no production container, network, volume or database was touched.

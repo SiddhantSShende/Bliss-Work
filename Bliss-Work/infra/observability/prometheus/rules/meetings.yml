@@ -1,0 +1,64 @@
+# Meeting lifecycle (messaging-svc, Go and Rust alike - one contract, one set of metric names;
+# docs/architecture/meeting-lifecycle.md). Series are registered at zero at start, so every expression
+# below has something to evaluate on a quiet deployment.
+#
+# What these deliberately do NOT alert on: the raw count of terminations by the `empty` rule. That rule is how
+# an ordinary meeting ends when everyone simply leaves, so it fires all day in a healthy system. The signals
+# here are the ones that mean the machinery itself is unhealthy.
+groups:
+  - name: meeting-lifecycle
+    rules:
+      # A lifecycle transition (an ending, a presence update, a reconciliation) failed with an ERROR - a
+      # database problem, not a lost race. While this runs, calls are not ending when they should.
+      - alert: MeetingLifecycleTransitionsFailing
+        expr: sum by (rule) (increase(messaging_meeting_lifecycle_transition_failures_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Meeting lifecycle rule {{ $labels.rule }} has been failing"
+          description: "messaging-svc failed {{ $value | printf \"%.0f\" }} `{{ $labels.rule }}` transition(s) in 10 minutes and has kept failing for 10. Meetings may be staying open (or presence going stale) until it clears. Look for `call sweep failed` / `could not record` in messaging-svc logs (rule={{ $labels.rule }}); check Postgres health first."
+
+      # The reconciler asked the SFU who is in a room and could not get an answer. It then does NOTHING (by design:
+      # an unknown is never read as "nobody is here"), so lost-webhook phantoms are not being cleaned up.
+      - alert: MeetingPresenceReconcilerBlind
+        expr: sum(increase(messaging_meeting_cleanup_operations_total{rule="reconcile",outcome="sfu_error"}[15m])) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "messaging-svc cannot ask the SFU who is in a meeting"
+          description: "More than 5 ListParticipants calls to LiveKit failed in 15 minutes, repeatedly. Meetings are not being checked for phantom participants. Nothing is wrongly ended - the failure mode is to do nothing - but a participant whose departure webhook was lost will stay on the roster. Check LiveKit health and that messaging-svc can reach LIVEKIT_API_URL; a 401 means the room-scoped roomAdmin grant is being refused."
+
+      # The reconciler closed roster rows because the SFU had not listed those people for a whole reconnect grace:
+      # the departure webhooks for them were LOST. One-off is a redeploy; a pattern is a broken webhook path.
+      - alert: MeetingDepartureWebhooksBeingLost
+        expr: sum(increase(messaging_meeting_cleanup_operations_total{rule="reconcile",outcome="closed"}[1h])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "LiveKit participant_left webhooks are not reaching messaging-svc"
+          description: "{{ $value | printf \"%.0f\" }} participant(s) in the last hour had to be closed by reconciliation because no participant_left webhook arrived. Check livekit.yaml's webhook.urls, that Caddy routes /api/messaging/livekit/webhook to messaging-svc, and messaging-svc webhook 4xx/5xx."
+
+      # A call ended because LiveKit closed its room and the roster agreed it was empty. After the grace logic this should
+      # be rare; a stream of them means rooms are closing under people (SFU restarts / edge instability).
+      - alert: MeetingsEndedByRoomClosure
+        expr: sum(increase(messaging_meetings_terminated_unexpectedly_total{reason="room_finished"}[1h])) > 3
+        labels:
+          severity: info
+        annotations:
+          summary: "Meetings are ending because their SFU room closed"
+          description: "{{ $value | printf \"%.0f\" }} call(s) in the last hour were ended after LiveKit finished their room and nobody reconnected within the grace period. Look for LiveKit restarts or network instability at the edge."
+
+      # SFU-reported unannounced departures (ping/pong keepalive expired) as a share of connections: the platform's heartbeat.
+      - alert: MeetingHeartbeatTimeoutsHigh
+        expr: |
+          sum(increase(messaging_meeting_heartbeat_timeouts_total[30m]))
+            / clamp_min(sum(increase(messaging_call_connected_total[30m])), 1) > 0.5
+          and sum(increase(messaging_call_connected_total[30m])) >= 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over half of recent call connections ended without saying goodbye"
+          description: "In the last 30 minutes {{ $value | humanizePercentage }} of SFU connections were declared dead by the keepalive rather than leaving. That is a network or SFU problem, not user behaviour. See the Meeting lifecycle and Calling & LiveKit dashboards."

@@ -3754,6 +3754,27 @@ export class ApiClient {
     });
   }
 
+  /** Reports what THIS client is receiving — audio/video sync offset (signed ms,
+   *  from RTCP-mapped playout timestamps), jitter-buffer depth, loss over the last
+   *  interval, RTT. Every field is optional and bounded server-side; metrics only,
+   *  never stored. Same fire-and-forget contract as callTelemetryReconnected. */
+  callTelemetryMediaQuality(
+    callId: string,
+    sample: {
+      avSyncMs?: number;
+      audioJitterBufferMs?: number;
+      videoJitterBufferMs?: number;
+      rttMs?: number;
+      audioLossPct?: number;
+      videoLossPct?: number;
+    },
+  ) {
+    return this.req<void>(this.cfg.messagingBase, `/api/v1/calls/${callId}/telemetry`, {
+      method: "POST",
+      body: JSON.stringify({ event: "media_quality", ...sample }),
+    });
+  }
+
   /** Reports how long THIS client measured from requesting callId's token to
    *  its LiveKit Room reporting Connected. See callTelemetryReconnected's
    *  comment — same fire-and-forget contract. */
@@ -3764,15 +3785,25 @@ export class ApiClient {
     });
   }
 
-  leaveCall(callId: string) {
+  /**
+   * Record that the caller has left the call.
+   *
+   * `reason: "connection_lost"` says the departure was NOT a choice — the SFU
+   * connection died and LiveKit's reconnect policy gave up. The server then
+   * records the departure and nothing more: a host whose network dropped does
+   * not end the meeting for everyone in it (an explicit Leave still does). Omit
+   * it for a deliberate leave; servers that predate the field ignore it.
+   */
+  leaveCall(callId: string, opts?: { reason?: "connection_lost" }) {
     // keepalive: this fires from a "Leave" click that can be followed almost
     // immediately by a tab close (the standalone /call/:id tab closes itself
     // right after leave() resolves) — without it, a fast enough close can
     // abort this request before the server ever records the departure. The
-    // body is empty, nowhere near the 64KB keepalive cap.
+    // body is empty (or one short field), nowhere near the 64KB keepalive cap.
     return this.req<void>(this.cfg.messagingBase, `/api/v1/calls/${callId}/leave`, {
       method: "POST",
       keepalive: true,
+      ...(opts?.reason ? { body: JSON.stringify({ reason: opts.reason }) } : {}),
     });
   }
 

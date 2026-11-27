@@ -358,7 +358,9 @@ describe("useCallRoom — session handoff", () => {
 
     expect(result.current.status).toBe("failed");
     expect(result.current.failStage).toBe("disconnected");
-    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
+    // Reported as a LOST connection, not a deliberate leave: the server must not
+    // end the meeting under everyone because its host's network dropped.
+    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1", { reason: "connection_lost" });
   });
 
   it("ignores repeated switch clicks while a token request is in flight", async () => {
@@ -814,6 +816,37 @@ describe("useCallRoom — scheduled token refresh (scheduleRefresh)", () => {
     expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
     expect(h.api.leaveCall).toHaveBeenCalledWith("call-1");
   });
+
+  // The safety property of the connection_lost reason. For a HOST, a deliberate Leave ends the
+  // meeting for everyone; "connection_lost" is the one thing that stops it doing so. So the reason
+  // must be sent for a connection LiveKit gave up on and for nothing else — in particular never for
+  // a person pressing Leave, or a host's Leave would silently stop ending the meeting.
+  it("never attaches a connection_lost reason to a deliberate leave", async () => {
+    const { result } = await joinedRoom();
+    h.api.leaveCall.mockClear();
+
+    await act(async () => {
+      await result.current.leave();
+    });
+
+    for (const args of h.api.leaveCall.mock.calls as unknown[][]) {
+      expect(args).toHaveLength(1); // the call id and nothing else
+    }
+  });
+
+  it("sends connection_lost only when LiveKit itself gives up on the connection", async () => {
+    h.api.leaveCall.mockClear();
+    const { fakeRoom } = await joinedRoom();
+
+    act(() => fakeRoom.fire(RoomEvent.Disconnected, DisconnectReason.CLIENT_INITIATED));
+    expect(h.api.leaveCall).not.toHaveBeenCalled(); // our own disconnect: the leave path reports it
+
+    h.api.leaveCall.mockClear();
+    const second = await joinedRoom();
+    act(() => second.fakeRoom.fire(RoomEvent.Disconnected, DisconnectReason.SERVER_SHUTDOWN));
+    expect(h.api.leaveCall).toHaveBeenCalledTimes(1);
+    expect(h.api.leaveCall).toHaveBeenCalledWith("call-1", { reason: "connection_lost" });
+  });
 });
 
 describe("useCallRoom — optional system audio with a screen share", () => {
@@ -829,7 +862,13 @@ describe("useCallRoom — optional system audio with a screen share", () => {
     await act(async () => {
       await result.current.toggleShare();
     });
-    expect(fakeRoom.localParticipant.shareCalls).toEqual([[]]);
+    // One call, capture options only — and none of them ask for audio. (The
+    // capture options now state the content hint and 1080p30; see rtcTuning.ts.)
+    expect(fakeRoom.localParticipant.shareCalls).toHaveLength(1);
+    const [captureOpts] = fakeRoom.localParticipant.shareCalls[0] as [Record<string, unknown>];
+    expect(captureOpts).toMatchObject({ contentHint: "detail" });
+    expect(captureOpts).not.toHaveProperty("audio");
+    expect(captureOpts).not.toHaveProperty("systemAudio");
     expect(audioPub(fakeRoom)).toBeUndefined();
     expect(result.current.systemAudio).toBeNull();
   });

@@ -131,7 +131,7 @@ The full index — deploy/operate, architecture, security, performance, macOS, u
 | [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Security and data protection; threat model |
 | [`docs/architecture/SERVICE_ARCHITECTURE.md`](docs/architecture/SERVICE_ARCHITECTURE.md) §5 | Service communication and request paths; the GraphQL gateway (what it fronts, what it must never front, trusted documents) |
 | [`docs/TELEMETRY.md`](docs/TELEMETRY.md) | What the activity record collects, retention, the nightly jobs |
-| [`docs/DESKTOP_RELEASE.md`](docs/DESKTOP_RELEASE.md) · [`apps/desktop/STORE.md`](apps/desktop/STORE.md) | Desktop release; Microsoft Store submission |
+| [`docs/DESKTOP_RELEASE.md`](docs/DESKTOP_RELEASE.md) · [Microsoft Store submission — BlissWork desktop](docs/DESKTOP_RELEASE.md#merged-record-microsoft-store-submission--blisswork-desktop) | Desktop release; Microsoft Store submission |
 | [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) · [`docs/FEATURE_INVENTORY.md`](docs/FEATURE_INVENTORY.md) | User manual; feature inventory, open questions, screenshot checklist |
 
 ## Layout

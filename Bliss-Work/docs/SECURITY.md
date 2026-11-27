@@ -18,12 +18,17 @@ covers the security architecture, data protection, and compliance mapping.
 | Observability | structured request-id logs, OTEL traces, Prometheus metrics, tamper-evident audit log | all services |
 
 **Session model.** Access tokens are short-lived (`JWT_ACCESS_TTL_SECONDS`,
-default 300s / 5 minutes) and `verify_bearer` is purely stateless — there is
-no cross-service revocation store. **Logout revokes the refresh-token
-family. Access tokens may remain valid until they expire, even after
-logout** — never state that logout revokes the access JWT, because it
-doesn't; the short TTL is what bounds that residual window instead of a
-Redis denylist every JWT-verifying service would otherwise need. MFA
+default 300s / 5 minutes). Services verify the signature locally and then check
+the token's **authorization version** (`av` claim) against Redis
+(`authz:v:<user>`, bumped by database triggers; verified 2026-11-26 in
+`auth_dep.py` and migration `0029_authz_version.sql`, see
+[`operations/OWNER_GOVERNANCE.md`](./operations/OWNER_GOVERNANCE.md)): a role,
+status or ownership change takes effect immediately, and a Redis outage fails
+closed (503) for admin and non-GET requests while plain GETs fall back to the
+token's own lifetime. There is still no per-token denylist. **Logout revokes the
+refresh-token family. Access tokens may remain valid until they expire, even
+after logout** — never state that logout revokes the access JWT, because it
+doesn't; the short TTL is what bounds that residual window. MFA
 (TOTP only; WebAuthn was removed) is opt-in per member, and an org can additionally require it
 for `org_admin` roles: turning that policy on starts a grace period
 (`orgs.mfa_grace_period_ends_at`, `MFA_GRACE_PERIOD_DAYS`, default 14 days)
@@ -48,7 +53,7 @@ route the admin into enrollment.
 - **Keys:** each org has a 32-byte **Data Encryption Key (DEK)**, generated on
   first use and stored **wrapped** in that service's `org_keys` table. The DEK is
   wrapped by a **Key Encryption Key (KEK)**:
-  - *Prod:* a KMS / Vault Transit key (`DATA_KEK_PROVIDER=kms`).
+  - *Prod:* intended to be a KMS / Vault Transit key (`DATA_KEK_PROVIDER=kms`, `vault-transit` backend wired in `crypto.py`). The code default is `dev`, the deploy guard (`Makefile` `deploy_env_guard`) accepts `dev` or `kms`, and `.env.prod.example` only configures the passphrase provider — **which one production runs is set in the live `.env.prod` and is not verified by this document**.
   - *Dev:* a master key derived from a passphrase via **Argon2id**.
 - **Rotation:** `key_version` is embedded in every ciphertext, so DEK rotation is
   lazy — old rows decrypt with their generation, new writes use the current one.

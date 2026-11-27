@@ -12,7 +12,14 @@
 # DIFFERENCES from the dev docker-compose.yml (which this file does NOT replace):
 #   • All secrets come from the ENVIRONMENT / a secrets file (env_file: .env.prod)
 #     — there are NO hardcoded dev passwords or tokens here.
-#   • Per-service resource limits (deploy.resources.limits) cap blast radius.
+#   • NO per-service CPU/memory limits (policy, 2026-11-25): the VM is the resource
+#     boundary and the kernel manages contention. The one deliberate exception is
+#     doc-converter, an untrusted-document sandbox. Watch VM memory with
+#     blisswork-vm-memory.timer (docs/operations/vm-memory-monitoring.md).
+#   • MEMORY RESERVATIONS (deploy.resources.reservations.memory) are measured memory.low floors, not
+#     limits. They only steer reclaim, do not prevent OOM kills, and are INERT under VM-wide pressure
+#     unless system.slice has MemoryLow >= their sum (docs/operations/memory-reservations.md,
+#     scripts/apply-memory-reservations.sh). `reservations.cpus` does nothing in Compose and is not used.
 #   • restart: unless-stopped on every long-running service.
 #   • Internal service ports are NOT published to the host. Only the reverse
 #     proxy (Caddy) exposes 80/443. Browsers reach services through Caddy.
@@ -28,8 +35,9 @@
 #   3. Point your DNS A/AAAA record at this host and set DOMAIN in .env.prod.
 #   4. docker compose -f docker-compose.prod.yml up -d --build
 #
-# `deploy.resources.limits` AND `deploy.replicas` are both honoured by
-# `docker compose up` (Compose v2) without Swarm. The rollout keys
+# `deploy.replicas` is honoured by `docker compose up` (Compose v2) without Swarm
+# (and so would `deploy.resources.limits` be, which is exactly why none are set
+# here except doc-converter's: do not add them back as a reflex). The rollout keys
 # (update_config / rollback_config) are not — a future Kubernetes/Helm
 # deployment would own those; see the note at the top of this file.
 #
@@ -160,7 +168,8 @@ x-svc-defaults: &svc-defaults
   # makes execve fail with EPERM for BOTH the Python venv console-script and the
   # Go static binaries (an overlayfs/no_new_privs interaction). It's redundant
   # here anyway: non-root uid 10001 + cap_drop ALL leaves nothing to escalate to.
-  # PID limits are handled per-service via deploy.resources.limits.
+  # No per-service PID/CPU/memory limits (the VM is the boundary); doc-converter,
+  # the untrusted-input sandbox, keeps its own pids/cpu/memory limits.
   cap_drop:
     - ALL
   read_only: true
@@ -239,10 +248,13 @@ services:
       interval: 10s
       timeout: 3s
       retries: 20
+    networks: [taskboard]
     deploy:
       resources:
-        limits: { cpus: "0.25", memory: 128M }
-    networks: [taskboard]
+        # memory.low floor = measured normal footprint (median 26 MiB, peak 33 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   # ── Reverse proxy / TLS termination ─────────────────────────────────────────
   # Caddy is the ONLY service that publishes host ports. It terminates TLS
@@ -285,6 +297,11 @@ services:
       # user reports.
       DOMAIN: ${DOMAIN:?DOMAIN must be set in .env (the caddy edge reads it via interpolation, not .env.prod)}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set in .env (the caddy edge reads it via interpolation, not .env.prod)}
+      # No GOMEMLIMIT and no container memory/CPU cap: the VM is the boundary
+      # (resource-limit removal, 2026-11-25). The 2026-11-25 outage was Caddy
+      # pinned at a 128M cgroup limit and thrashing in kernel reclaim (each
+      # coraza_waf block loads its own CRS copy); a 400MiB soft GOMEMLIMIT
+      # under a 512M cap was only a patch over that same ceiling, so both went.
     # The ONLY upstream Caddy reaches by something other than a compose service
     # name. livekit runs with host networking (it needs a 200-port contiguous UDP
     # range), so it is not on the `taskboard` bridge and has no DNS name here —
@@ -320,10 +337,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks: [taskboard]
     deploy:
       resources:
-        limits: { cpus: "0.50", memory: 128M }
-    networks: [taskboard]
+        # memory.low floor = measured normal footprint (median 116 MiB, peak 145 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 128M }
 
   # ── WebRTC TURN relay (self-hosted coturn) ──────────────────────────────────
   # Relays call media for peers behind symmetric NAT. Uses HOST networking because
@@ -386,7 +406,10 @@ services:
       start_period: 10s
     deploy:
       resources:
-        limits: { cpus: "0.50", memory: 128M }
+        # memory.low floor = measured normal footprint (median 25 MiB, peak 50 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   # ── LiveKit SFU ─────────────────────────────────────────────────────────────
   #
@@ -480,12 +503,10 @@ services:
       start_period: 10s
     deploy:
       resources:
-        # An SFU is CPU-bound on packet forwarding, not on transcoding — it does
-        # not decode media. 2 cores carries a few hundred concurrent streams;
-        # past that the honest fix is more SFU nodes, not a bigger limit — and
-        # that step also needs a Redis the SFU can actually reach (see above).
-        limits: { cpus: "2.00", memory: 1024M }
-        reservations: { cpus: "0.50", memory: 256M }
+        # memory.low floor = measured normal footprint (median 53 MiB, peak 82 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 64M }
 
   # ── Infrastructure ──────────────────────────────────────────────────────────
   postgres:
@@ -591,16 +612,14 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
+    # Stateful: ranked last for the OOM killer so a build or batch job is picked first (-300). Not a limit.
+    oom_score_adj: -300
     deploy:
       resources:
-        # Raised from 1536M. cgroup v2 charges the page cache against this
-        # limit, so the old ceiling had to cover shared_buffers, ~100 backends
-        # at 5-10MB each, AND the page cache for seven databases — on a 22 GiB
-        # host with 12 GiB sitting idle. The reservation keeps a co-located
-        # image build or a runaway service from squeezing the one process whose
-        # cache-hit ratio decides every other service's latency.
-        limits: { cpus: "2.00", memory: 6144M }
-        reservations: { cpus: "1.00", memory: 2048M }
+        # memory.low floor = measured normal footprint (median 385 MiB, peak 548 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 400M }
     networks: [taskboard]
 
   redis:
@@ -629,9 +648,11 @@ services:
       - --requirepass
       - ${REDIS_PASSWORD}
       # ── Memory ceiling ────────────────────────────────────────────────────
-      # Without maxmemory Redis does not degrade under pressure, it gets
-      # OOM-killed by the cgroup — taking replay, presence and RTC signaling
-      # with it, and dropping every socket in the deployment at once.
+      # Without maxmemory Redis does not degrade under pressure, it grows until
+      # the VM's OOM killer picks a victim — taking replay, presence and RTC
+      # signaling with it, and dropping every socket in the deployment at once.
+      # This is an application safety ceiling (admission control), deliberately
+      # KEPT while the container-level memory/CPU caps were removed.
       #
       # noeviction is deliberate. This instance is the source of truth for the
       # per-user replay outbox, so evicting a key silently loses catch-up data
@@ -660,10 +681,9 @@ services:
       # outage and a replay outage in the same instant.
       #
       # 2gb is ~8k weekly actives at the same assumptions — a 5x lift, and as
-      # far as THIS HOST goes. The compose file already declares ~19 GiB of
-      # memory limits on a 22 GiB box, and Postgres (6144M) and Redis are the
-      # two that genuinely grow into theirs: Postgres because cgroup v2 charges
-      # the page cache against the limit, Redis because the dataset is the
+      # far as THIS HOST goes. With the per-container caps gone the VM's RAM is
+      # shared by every service, and Postgres and Redis are the two that
+      # genuinely grow: Postgres into its cache, Redis because the dataset is the
       # limit. Taking Redis to 4gb+ oversubscribes the host rather than the
       # ceiling, and the failure mode moves from "Redis refuses a write" to
       # "the kernel picks a victim", which is strictly worse.
@@ -701,24 +721,14 @@ services:
       retries: 20
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
+    # Stateful: ranked last for the OOM killer so a build or batch job is picked first (-300). Not a limit.
+    oom_score_adj: -300
     deploy:
       resources:
-        # MOVES WITH --maxmemory ABOVE. The limit has to cover the dataset, the
-        # AOF rewrite buffer, and the copy-on-write fork during a BGREWRITEAOF,
-        # which in the worst case duplicates dirty pages. 3G against a 2gb
-        # dataset is ~50% headroom for that fork; giving Redis exactly its
-        # maxmemory means the cgroup kills it mid-rewrite, which is the failure
-        # the ceiling exists to prevent.
-        #
-        # CPU raised from 0.50 for a separate reason. Redis is single-threaded
-        # for command execution, so this is a share of ONE core, and presence
-        # heartbeats are the largest Redis workload in the platform by design:
-        # at a 45s beat with two ZADDs plus amortized EXPIREs, 1M sockets is
-        # ~55k ops/sec. Half a core does perhaps 40k total. At today's scale
-        # presence is only ~1.4k ops/sec so this is not yet binding — it is
-        # raised now so the tier is not the thing that caps the next 10x.
-        limits: { cpus: "2.00", memory: 3G }
-        reservations: { cpus: "0.50", memory: 1G }
+        # memory.low floor = measured normal footprint (median 20 MiB, peak 86 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
     networks: [taskboard]
 
   # ── Kafka ─────────────────────────────────────────────────────────────────
@@ -746,6 +756,18 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
+      # PERSISTENCE (2026-11-25). The image's default log.dirs is /tmp/kafka-logs,
+      # i.e. the container's writable layer, so the kafkadata volume mounted below
+      # stayed empty and recreating this container destroyed every topic and
+      # offset. Point the broker (and its KRaft metadata log, which lives in
+      # log.dirs) at the volume. NEVER start this against an EMPTY kafkadata:
+      # the image would format a fresh cluster. Migration procedure and rollback:
+      # docs/operations/kafka-persistence-migration-2026-11-25.md
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Pinned explicitly. This is the apache/kafka image's default id, which is
+      # what the existing data was formatted with (meta.properties cluster.id);
+      # a mismatch makes the broker refuse to start instead of reformatting.
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
@@ -779,10 +801,15 @@ services:
       interval: 10s
       timeout: 10s
       retries: 30
+    networks: [taskboard]
+    # Stateful: ranked last for the OOM killer so a build or batch job is picked first (-300). Not a limit.
+    oom_score_adj: -300
     deploy:
       resources:
-        limits: { cpus: "2.00", memory: 1536M }
-    networks: [taskboard]
+        # memory.low floor = measured normal footprint (median 1161 MiB, peak 1380 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 1168M }
 
   kafka-init:
     image: apache/kafka:3.9.0@sha256:fbc7d7c428e3755cf36518d4976596002477e4c052d1f80b5b9eafd06d0fff2f
@@ -844,7 +871,10 @@ services:
       # rather than duplicating it.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 512M }
+        # memory.low floor = measured normal footprint (median 116 MiB, peak 242 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 128M }
 
   email-worker:
     <<: *svc-defaults
@@ -871,7 +901,10 @@ services:
       start_period: 90s
     deploy:
       resources:
-        limits: { cpus: "0.50", memory: 384M }
+        # memory.low floor = measured normal footprint (median 34 MiB, peak 43 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 48M }
 
   task-svc:
     <<: *svc-defaults
@@ -899,7 +932,10 @@ services:
       # Stateless — same reasoning as auth-svc.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 512M }
+        # memory.low floor = measured normal footprint (median 115 MiB, peak 232 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 128M }
 
   notification-svc:
     <<: *svc-defaults
@@ -926,7 +962,10 @@ services:
       # joins a fixed group, so partitions are split across replicas.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 384M }
+        # memory.low floor = measured normal footprint (median 32 MiB, peak 49 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 48M }
 
   messaging-svc:
     <<: *svc-defaults
@@ -975,7 +1014,10 @@ services:
       # at 1 replica for the opposite reason: pods get separate disks there.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 384M }
+        # memory.low floor = measured normal footprint (median 27 MiB, peak 200 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   # ── Office Document Sandbox ────────────────────────────────────────────────
   # The ONLY place an Office file (DOC/DOCX/XLS/XLSX/PPT/PPTX) is opened. It
@@ -1024,6 +1066,11 @@ services:
       start_period: 5s
     deploy:
       resources:
+        # INTENTIONALLY RETAINED (resource-limit removal, 2026-11-25). This is the
+        # one sandbox in the stack: LibreOffice parsing untrusted uploads, so a
+        # document bomb or fork bomb must hit a wall here instead of taking the VM
+        # (and every other service on it) down. These are security controls, not
+        # capacity guesses; CI and tests/security_check.sh assert them.
         limits: { cpus: "2.00", memory: 1280M, pids: 256 }
 
   integrations-svc:
@@ -1052,7 +1099,10 @@ services:
       # Stateless — same reasoning as auth-svc.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 384M }
+        # memory.low floor = measured normal footprint (median 18 MiB, peak 71 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   # Donations (Settings → Support). NOTE: billingdb is NOT created by the
   # postgres init SQL on an existing volume. `make prod-deploy` runs
@@ -1087,7 +1137,10 @@ services:
       # Stateless — same reasoning as auth-svc.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 384M }
+        # memory.low floor = measured normal footprint (median 92 MiB, peak 138 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 96M }
 
   telemetry-svc:
     <<: *svc-defaults
@@ -1113,7 +1166,10 @@ services:
       # Stateless — same reasoning as auth-svc.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 384M }
+        # memory.low floor = measured normal footprint (median 23 MiB, peak 71 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   # Durable record of which task notes belong on which desktop. Consumes
   # task.events.v1 and keeps one row per (org, assignee, task): OPEN from
@@ -1151,7 +1207,10 @@ services:
       # rather than double-consume.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 384M }
+        # memory.low floor = measured normal footprint (median 18 MiB, peak 26 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   # Delivery watchdog for the desktop notes: nudges users whose open pins were
   # never confirmed as received, so an assignment lost to a reconnect still
@@ -1183,7 +1242,10 @@ services:
       # effective backoff for no benefit.
       replicas: 1
       resources:
-        limits: { cpus: "0.25", memory: 128M }
+        # memory.low floor = measured normal footprint (median 17 MiB, peak 32 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 32M }
 
   ws-gateway:
     <<: *svc-defaults
@@ -1215,33 +1277,24 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
+    # No `deploy:` block: no `replicas:` — one gateway. WS_ADVERTISE_ADDR is the
+    # compose service name, which under replicas resolves to all of them and
+    # misroutes cross-node pushes; see the header note and the delivery-svc block.
+    #
+    # No container memory/CPU cap (the VM is the boundary), but WS_MAX_CONNECTIONS
+    # (.env.prod) is KEPT as admission control: it makes the gateway refuse a
+    # socket cleanly (1013) instead of growing until the VM's OOM killer picks a
+    # victim. A websocket costs ~64 KiB MEASURED (4,000 idle sockets = 268.5 MB
+    # RSS vs a 21.1 MB baseline; 3.02 goroutines per connection; reproduce with
+    # loadtest/ws-step.sh), so 12,000 sockets is ~770 MiB. It is no longer paired
+    # with a cgroup limit; re-derive it from free VM RAM if you raise it.
+    #   (An earlier 384M cap against a 50,000 default made the cap unreachable.)
     deploy:
-      # No `replicas:` — one gateway. WS_ADVERTISE_ADDR is the compose service
-      # name, which under replicas resolves to all of them and misroutes
-      # cross-node pushes; see the header note and the delivery-svc block.
       resources:
-        # SIZE THIS WITH WS_MAX_CONNECTIONS, NOT INDEPENDENTLY.
-        #
-        # A websocket costs 64 KiB here. That is MEASURED, not added up from a
-        # parts list: a freshly restarted gateway holding 4,000 idle sockets sat
-        # at 268.5 MB VmRSS against a 21.1 MB baseline — 64,864 bytes marginal
-        # per socket — with go_memstats_sys_bytes tracking RSS almost exactly.
-        # Reproduce with loadtest/ws-step.sh.
-        #
-        # The earlier figure here was ~40 KB, reasoned from the parts a socket
-        # was believed to allocate. The parts list was incomplete: the gateway
-        # runs 3.02 goroutines per connection, not two. Anything derived from
-        # 40 KB was ~1.6x optimistic.
-        #
-        #   1 GiB - 21 MiB baseline = 1003 MiB, less 20% GC headroom = 802 MiB,
-        #   / 64 KiB = ~12,800 sockets -> WS_MAX_CONNECTIONS=12000
-        #
-        # These two numbers are a pair: raising the cap without raising this
-        # makes the cap unreachable, and the container is OOM-killed instead of
-        # cleanly refusing the connection — which is the entire point of having
-        # a cap. It was previously 384M against a 50,000 default (~6,000 real
-        # capacity, a cap 8x out of reach).
-        limits: { cpus: "1.00", memory: 1G }
+        # memory.low floor = measured normal footprint (median 35 MiB, peak 58 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 48M }
 
   # ── delivery-svc (routed fan-out) ───────────────────────────────────────────
   #
@@ -1290,12 +1343,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
-    deploy:
-      resources:
-        # Holds no sockets — it is a Kafka consumer and an HTTP client, so it is
-        # sized for throughput rather than for connection count. Scale it by
-        # replica up to the partition count of the fan-out topics.
-        limits: { cpus: "1.00", memory: 256M }
+    # No `deploy:` block / resource caps. It holds no sockets — it is a Kafka
+    # consumer and an HTTP client, so it scales by replica up to the partition
+    # count of the fan-out topics.
 
   # The web SPA is built in the `web-builder` service and served by nginx.
   # Caddy stays in front for TLS termination and request routing. The Electron
@@ -1355,7 +1405,10 @@ services:
       # cache in half.
       replicas: 2
       resources:
-        limits: { cpus: "1.00", memory: 512M }
+        # memory.low floor = measured normal footprint (median 149 MiB, peak 275 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 160M }
 
   otel-collector:
     logging: *default-logging
@@ -1365,9 +1418,6 @@ services:
     volumes:
       - ./infra/observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.50", memory: 256M }
 
   prometheus:
     logging: *default-logging
@@ -1391,9 +1441,6 @@ services:
     # The livekit/coturn scrape targets below need this to resolve.
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    deploy:
-      resources:
-        limits: { cpus: "0.50", memory: 512M }
 
   # Pushgateway — see docker-compose.yml's identical service (the dev stack)
   # for why this exists: Prometheus only ever PULLS, and the synthetic call
@@ -1416,9 +1463,6 @@ services:
     # matches this.
     ports: ["127.0.0.1:9099:9091"]
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.10", memory: 64M }
 
   # ── Infrastructure exporters ────────────────────────────────────────────────
   #
@@ -1449,9 +1493,6 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.25", memory: 128M }
 
   redis-exporter:
     logging: *default-logging
@@ -1463,9 +1504,6 @@ services:
     depends_on:
       redis: { condition: service_healthy }
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.25", memory: 128M }
 
   kafka-exporter:
     logging: *default-logging
@@ -1475,9 +1513,6 @@ services:
     depends_on:
       kafka: { condition: service_healthy }
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.25", memory: 128M }
 
   cadvisor:
     logging: *default-logging
@@ -1516,9 +1551,6 @@ services:
     devices:
       - /dev/kmsg
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.50", memory: 256M }
 
   alertmanager:
     logging: *default-logging
@@ -1543,9 +1575,6 @@ services:
       - alertmanagerdata:/alertmanager
     ports: ["127.0.0.1:9093:9093"]
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.25", memory: 128M }
 
   tempo:
     logging: *default-logging
@@ -1556,9 +1585,6 @@ services:
       - ./infra/observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempodata:/var/tempo
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.50", memory: 512M }
 
   loki:
     logging: *default-logging
@@ -1568,9 +1594,6 @@ services:
     volumes:
       - lokidata:/loki
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.50", memory: 512M }
 
   grafana:
     logging: *default-logging
@@ -1594,9 +1617,6 @@ services:
       - grafanadata:/var/lib/grafana
     ports: ["127.0.0.1:3000:3000"]
     networks: [taskboard]
-    deploy:
-      resources:
-        limits: { cpus: "0.50", memory: 256M }
 
 volumes:
   pgdata:

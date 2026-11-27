@@ -1,0 +1,51 @@
+# Call media quality — what RECEIVING clients measure, reported through
+# messaging-svc's POST /calls/{id}/telemetry ("media_quality").
+#
+# These series are self-reported by browsers/Electron every ~15s per client and
+# carry no per-call or per-user label (cardinality), so they are population
+# health signals, not per-meeting diagnostics. They also cannot be trusted to
+# grade a single connection — which is why nothing here pages: a sustained
+# breach is a TICKET (the media path or a rollout regressed), and a total absence
+# of data is itself informative (clients not reporting).
+#
+# Targets come from the real-time engineering brief: audio/video sync within
+# ±40 ms, and voice responsiveness preserved while a screen is being shared.
+groups:
+  - name: call-media-quality
+    interval: 30s
+    rules:
+      - record: calls:av_sync_offset_seconds:p95_15m
+        expr: histogram_quantile(0.95, sum(rate(messaging_call_av_sync_offset_seconds_bucket[15m])) by (le))
+      - record: calls:audio_jitter_buffer_seconds:p95_15m
+        expr: histogram_quantile(0.95, sum(rate(messaging_call_jitter_buffer_seconds_bucket{media="audio"}[15m])) by (le))
+      - record: calls:media_rtt_seconds:p95_15m
+        expr: histogram_quantile(0.95, sum(rate(messaging_call_media_rtt_seconds_bucket[15m])) by (le))
+
+      - alert: CallAVSyncDrift
+        # Require real traffic: p95 of three samples is noise.
+        expr: >-
+          calls:av_sync_offset_seconds:p95_15m > 0.08
+          and sum(increase(messaging_call_av_sync_offset_seconds_count[15m])) > 30
+        for: 20m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Audio/video playout offset p95 is above 80 ms (target 40 ms)"
+          description: >-
+            Receiving clients measure audio and video playing out of step. Check
+            whether a rollout changed publish options, whether one browser/OS
+            dominates, and calls:audio_jitter_buffer_seconds:p95_15m — an audio
+            jitter buffer growing to chase video is the usual mechanism.
+
+      - alert: CallAudioJitterBufferHigh
+        expr: >-
+          calls:audio_jitter_buffer_seconds:p95_15m > 0.3
+          and sum(increase(messaging_call_jitter_buffer_seconds_count{media="audio"}[15m])) > 30
+        for: 20m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Receiver audio jitter buffers p95 above 300 ms"
+          description: >-
+            Voice is arriving late by design: receivers are holding audio back to
+            absorb jitter. Compare with messaging_call_media_rtt_seconds and
+            messaging_call_media_loss_ratio — high jitter with low RTT points at
+            the SFU or a congested uplink rather than distance.

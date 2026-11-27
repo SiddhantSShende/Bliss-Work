@@ -10,7 +10,7 @@
 # into "Trusted Root Certification Authorities" + "Trusted Publishers" (e.g. a
 # managed corporate fleet via GPO). For PUBLIC distribution with NO SmartScreen
 # warning you MUST buy a real Authenticode certificate from a CA (DigiCert,
-# Sectigo, GlobalSign, SSL.com …) — see SIGNING.md.
+# Sectigo, GlobalSign, SSL.com …) — see docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop").
 #
 # Output:
 #   build/certs/blisswork-selfsigned.pfx   (private key + cert, for signing)
@@ -67,4 +67,4 @@ echo "Build a self-signed installer:"
 echo "    CSC_LINK=\"$OUT_DIR/blisswork-selfsigned.pfx\" CSC_KEY_PASSWORD=\"$PASS\" npx electron-builder --win"
 echo ""
 echo "⚠  Self-signed = still warns on machines that don't trust this cert. For public"
-echo "   distribution buy a real Authenticode cert (see SIGNING.md)."
+echo "   distribution buy a real Authenticode cert (see docs/DESKTOP_RELEASE.md, section: Merged record: Code-signing & notarization — BlissWork desktop)."

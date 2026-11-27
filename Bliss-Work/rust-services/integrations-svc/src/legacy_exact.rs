@@ -1,5 +1,5 @@
 //! Compile-time switches that reproduce the LEGACY behaviour of the accepted differences awaiting an owner
-//! decision (`docs/migration/rust/decisions/D-I-integrations.md`). Every switch is `false`: the Rust default is
+//! decision (`docs/migration/rust/OWNER_DECISIONS_REGISTER.md (section "Merged record: D-I1 .. D-I10: integrations-svc accepted differences (decision records)")`). Every switch is `false`: the Rust default is
 //! unchanged until the owner decides. They are constants, not configuration: there is no environment variable or
 //! flag, so nothing can flip them in a deployment by accident; deciding means editing one line and rebuilding.
 //!

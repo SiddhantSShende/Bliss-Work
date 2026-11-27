@@ -1,6 +1,6 @@
 # bliss-redis
 
-A small Redis client with the failure behaviour the services rely on, built from the **documented** Redis usage (`docs/migration/rust/analysis/redis-usage.md`), not from a wishlist.
+A small Redis client with the failure behaviour the services rely on, built from the **documented** Redis usage (`docs/migration/rust/analysis/MASTER_MIGRATION_AUDIT.md` (section "Merged record: Redis usage inventory (spec input for the Rust `bliss-redis` crate)")), not from a wishlist.
 
 * **Lazy**: `open` parses the URL and never connects.
 * **Hard limits**: 250 ms to connect, 250 ms per command (`RedisConfig::guard`). The authz guard sits on every authenticated request, so this is a latency SLO.

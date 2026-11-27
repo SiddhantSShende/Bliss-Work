@@ -5,7 +5,7 @@
  * `latest.yml` — a file fetched from the exact same host
  * (app.blissworknetwork.com/downloads) as the installer itself (see
  * updater.ts and docs/DEPLOY.md, "The update feed"). The app is unsigned
- * (apps/desktop/SIGNING.md), so there is no independent publisher-identity
+ * (docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop")), so there is no independent publisher-identity
  * check either. That means a single compromised host — or a compromised
  * release pipeline that writes to it — is sufficient to push a malicious
  * auto-installed update to every client: the "integrity check" would just be

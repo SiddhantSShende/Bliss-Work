@@ -129,9 +129,9 @@ services:
       redis: { condition: service_started }
     deploy:
       resources:
-        # A room composite is a headless Chrome plus an encoder: this is the
-        # most CPU-hungry container in the stack per unit of work, and it is
-        # sharing a host with the SFU. Size it before enabling recording on a
-        # box that is already busy.
-        limits: { cpus: "2.00", memory: 3072M }
-        reservations: { cpus: "0.50", memory: 512M }
+        # No ceiling (the VM is the boundary). A room composite is a headless
+        # Chrome plus an encoder: the most CPU-hungry container in the stack per
+        # unit of work, and it shares a host with the SFU. Check free VM RAM/CPU
+        # before enabling recording on a box that is already busy. The
+        # reservation is a floor, not a cap.
+        reservations: { memory: 512M }   # UNMEASURED (service not running); the cpus reservation was inert and is removed

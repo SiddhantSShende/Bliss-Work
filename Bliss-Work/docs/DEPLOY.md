@@ -281,6 +281,11 @@ actually deploys from. Note that Jenkins and the GitHub Actions pipeline
 above are two independent pipelines, either of which can build and push
 images — reconciling that overlap is a separate, unresolved question.
 
+**The Jenkins pipeline now produces immutable, digest-based releases.** Build
+VM → Registry VM → scan/verify → release manifest → `make prod-deploy
+RELEASE_MANIFEST=…`, with automatic rollback by digest. See
+[`deployment/jenkins-release-pipeline.md`](deployment/jenkins-release-pipeline.md).
+
 **`/healthz` reports the deployed `IMAGE_TAG`.** Every backend service
 returns its running image tag alongside the liveness check, e.g.:
 

@@ -25,4 +25,4 @@ Mutation checks (issuer not checked, audience ignored, `<` for expiry, any `alg`
 4. A JWKS document that is malformed, or an Ed25519 key that is not 32 bytes, fails the refresh (503, old keys kept); Python raises (500).
 5. Non-scalar `roles`/`org_id`/`username` values are formatted with Python's `repr` (`{'a': 1}`); strings with exotic non-printable Unicode are written raw.
 
-Open decision (JWT `aud`): tokens carrying a non-empty `aud` are refused, exactly as Python does today because it passes no audience. See `docs/migration/rust/owner-decisions.md`.
+Open decision (JWT `aud`): tokens carrying a non-empty `aud` are refused, exactly as Python does today because it passes no audience. See `docs/migration/rust/OWNER_DECISIONS_REGISTER.md` (section "Merged record: Owner decisions the migration needs").

@@ -14,7 +14,7 @@
 //!   `taskboard:auth:outbox-drain`, batch 100, 500 ms poll, backoff doubling to 60 s, oversize (> 1 MiB) quarantine, failure counted in a SEPARATE transaction, 600 attempts).
 //!
 //! The shared `bliss-outbox-worker` cannot be used as is because its `Publish` trait does not pass the row id, which
-//! `redact_for_publish` needs for `outboxId` (REQUESTS.md: SHARED-CRATE-REQUESTS).
+//! `redact_for_publish` needs for `outboxId` (docs/migration/rust/auth-svc-migration.md (section "Merged record: auth-svc requests to the lead"): SHARED-CRATE-REQUESTS).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 

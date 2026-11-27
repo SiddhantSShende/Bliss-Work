@@ -8,7 +8,7 @@ publish.workspace = true
 
 # STATUS: written without a compiler; never compiled or executed. NOT a workspace member yet:
 # the lead adds "auth-svc" to rust-services/Cargo.toml `members` and the matching [[package]]
-# entry (with the dependency list below) to Cargo.lock; see REQUESTS.md `## LOCK-EDITS`.
+# entry (with the dependency list below) to Cargo.lock; see docs/migration/rust/auth-svc-migration.md (section "Merged record: auth-svc requests to the lead") `## LOCK-EDITS`.
 
 [lib]
 name = "auth_svc"

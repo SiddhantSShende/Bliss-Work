@@ -45,7 +45,10 @@ services:
       start_period: 300s
     deploy:
       resources:
-        limits: { cpus: "2.00", memory: 2560M }
+        # memory.low floor = measured normal footprint (median 952 MiB, peak 1176 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 960M }
 
   messaging-svc:
     networks: [extmail-scan]

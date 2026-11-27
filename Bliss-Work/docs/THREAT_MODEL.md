@@ -122,7 +122,7 @@ hitting Caddy on 443.
   identity per callee, token single-use/lifecycle invariants, and MFA
   correctness are each covered by their own dedicated tests, not this one
   script. See the coverage table in §7.
-- *Residual:* the role model is coarse (`org_admin` vs member). Follow-up:
+- *Residual:* the role model is coarse (`org_admin` vs member, plus a single committed Owner role per organization — see [`operations/OWNER_GOVERNANCE.md`](./operations/OWNER_GOVERNANCE.md)). Follow-up:
   finer-grained RBAC / per-resource permissions if the product grows.
 
 ---
@@ -267,9 +267,12 @@ delivery client (`services/ws-gateway/internal/delivery/delivery.go`), consumed 
 - *Residual:* metadata (org/user ids, timestamps, status) is intentionally
   unencrypted for queryability; the server is the crypto boundary (not E2E) so a
   compromised app process can decrypt. Crypto-shredding (deleting the `org_keys`
-  row) is the erasure lever ([`SECURITY.md`](./SECURITY.md) §4). The `KMSKEKProvider`
-  is a **stub** — a real backend must be wired before `DATA_KEK_PROVIDER=kms` in
-  prod (`crypto.py`, noted in code).
+  row) is the erasure lever ([`SECURITY.md`](./SECURITY.md) §4). `KMSKEKProvider` has a
+  wired **`vault-transit`** backend (verified 2026-11-26, `crypto.py`); `aws-kms` and
+  `gcp-kms` raise NotImplemented. Which KEK provider production actually runs is set in
+  the live `.env.prod` and is **not verified here**: the code default is `dev`, the
+  deploy guard accepts `dev` or `kms`, and `.env.prod.example` configures only the
+  passphrase provider.
 
 **Repudiation**
 
@@ -368,8 +371,9 @@ server-side rate limits and audit log once IPC actions hit the API.
    short-lived workload identity** — each exposing service now has its own
    token (B3, resolved from a single shared `TB_INTERNAL_TOKEN`), but a leaked
    token is still valid until manually rotated. Move to SPIFFE/mTLS.
-2. **`KMSKEKProvider` is a stub** — wire a real KMS/Vault backend before
-   `DATA_KEK_PROVIDER=kms` in prod (B4).
+2. **KMS provider status** — only the `vault-transit` backend is wired (`aws-kms`/`gcp-kms`
+   are not implemented); confirm that production uses `DATA_KEK_PROVIDER=kms` with Vault, or
+   accept the `dev` passphrase provider as the residual risk (B4).
 3. **Audit chain truncation is detectable but not prevented** — externally anchor
    the latest `entry_hash` (B4).
 4. **MFA is not mandatory platform-wide** — TOTP exists (WebAuthn was removed; opt-in, plus

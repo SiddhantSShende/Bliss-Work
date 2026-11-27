@@ -1,0 +1,92 @@
+rule_files:
+- ../../prometheus/rules/meetings.yml
+evaluation_interval: 15s
+tests:
+- name: failing lifecycle transitions page after ten sustained minutes, per rule
+  interval: 15s
+  input_series:
+  - series: messaging_meeting_lifecycle_transition_failures_total{rule="empty",instance="messaging-svc-1:8004"}
+    values: 0+1x120
+  alert_rule_test:
+  - alertname: MeetingLifecycleTransitionsFailing
+    eval_time: 5m
+    exp_alerts: []
+  - alertname: MeetingLifecycleTransitionsFailing
+    eval_time: 28m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        rule: empty
+      exp_annotations:
+        summary: Meeting lifecycle rule empty has been failing
+        description: "messaging-svc failed 40 `empty` transition(s) in 10 minutes and has kept failing for 10. Meetings may be staying open (or presence going stale) until it clears. Look for `call sweep failed` / `could not record` in messaging-svc logs (rule=empty); check Postgres health first."
+
+- name: a quiet deployment (series at zero) fires nothing
+  interval: 15s
+  input_series:
+  - series: messaging_meeting_lifecycle_transition_failures_total{rule="empty",instance="messaging-svc-1:8004"}
+    values: 0x200
+  - series: messaging_meeting_cleanup_operations_total{rule="reconcile",outcome="sfu_error",instance="messaging-svc-1:8004"}
+    values: 0x200
+  - series: messaging_meeting_cleanup_operations_total{rule="reconcile",outcome="closed",instance="messaging-svc-1:8004"}
+    values: 0x200
+  - series: messaging_meetings_terminated_unexpectedly_total{call_type="group",reason="room_finished",instance="messaging-svc-1:8004"}
+    values: 0x200
+  alert_rule_test:
+  - alertname: MeetingLifecycleTransitionsFailing
+    eval_time: 40m
+    exp_alerts: []
+  - alertname: MeetingPresenceReconcilerBlind
+    eval_time: 40m
+    exp_alerts: []
+  - alertname: MeetingDepartureWebhooksBeingLost
+    eval_time: 40m
+    exp_alerts: []
+  - alertname: MeetingsEndedByRoomClosure
+    eval_time: 40m
+    exp_alerts: []
+
+- name: a reconciler that cannot reach the SFU is reported, and one that merely never needed to act is not
+  interval: 15s
+  input_series:
+  - series: messaging_meeting_cleanup_operations_total{rule="reconcile",outcome="sfu_error",instance="messaging-svc-1:8004"}
+    values: 0+1x200
+  alert_rule_test:
+  - alertname: MeetingPresenceReconcilerBlind
+    eval_time: 40m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: messaging-svc cannot ask the SFU who is in a meeting
+        description: "More than 5 ListParticipants calls to LiveKit failed in 15 minutes, repeatedly. Meetings are not being checked for phantom participants. Nothing is wrongly ended - the failure mode is to do nothing - but a participant whose departure webhook was lost will stay on the roster. Check LiveKit health and that messaging-svc can reach LIVEKIT_API_URL; a 401 means the room-scoped roomAdmin grant is being refused."
+
+- name: heartbeat timeouts alert only on a meaningful volume and a high share
+  interval: 15s
+  input_series:
+  # 100 connections and 80 keepalive deaths over the window: a network or SFU problem
+  - series: messaging_call_connected_total{call_type="group",instance="messaging-svc-1:8004"}
+    values: 0+1x400
+  - series: messaging_meeting_heartbeat_timeouts_total{call_type="group",instance="messaging-svc-1:8004"}
+    values: 0+0.8x400
+  alert_rule_test:
+  - alertname: MeetingHeartbeatTimeoutsHigh
+    eval_time: 60m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: Over half of recent call connections ended without saying goodbye
+        description: "In the last 30 minutes 80% of SFU connections were declared dead by the keepalive rather than leaving. That is a network or SFU problem, not user behaviour. See the Meeting lifecycle and Calling & LiveKit dashboards."
+
+- name: a handful of connections, even all dropped, is not enough volume to alert
+  interval: 15s
+  input_series:
+  - series: messaging_call_connected_total{call_type="group",instance="messaging-svc-1:8004"}
+    values: 0+0.01x400
+  - series: messaging_meeting_heartbeat_timeouts_total{call_type="group",instance="messaging-svc-1:8004"}
+    values: 0+0.01x400
+  alert_rule_test:
+  - alertname: MeetingHeartbeatTimeoutsHigh
+    eval_time: 60m
+    exp_alerts: []

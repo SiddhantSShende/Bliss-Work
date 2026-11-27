@@ -1,6 +1,7 @@
 import type { ClientFrame } from "@taskboard/shared";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
 import { logMicProcessing } from "./callMediaErrors";
+import { restoreCameraSender, tuneScreenSender } from "./rtcTuning";
 import i18n from "../i18n";
 import {
   AUDIO_LOSS_SETTLE_MS,
@@ -573,6 +574,9 @@ export class CallSession {
       this.screen?.getTracks().forEach((t) => t.stop());
       this.screen = stream;
       await this.videoTx.sender.replaceTrack(track);
+      // Cap/hint the encoder for screen content (30 fps, keep resolution) —
+      // without it the browser picks its own ceiling. Best-effort; see rtcTuning.
+      await tuneScreenSender(this.videoTx.sender, track);
       // Chrome's own "Stop sharing" bar is not our button, but it ends the share
       // all the same. Without this the app would keep claiming to share a screen
       // that stopped, and would never put the camera back.
@@ -639,6 +643,7 @@ export class CallSession {
       this.screen = undefined;
       const cam = this.local?.getVideoTracks()[0] ?? null;
       await this.videoTx?.sender.replaceTrack(this.camWanted ? cam : null);
+      if (this.videoTx) await restoreCameraSender(this.videoTx.sender);
       // Nothing of the share may keep flowing once it is over.
       await this.screenAudioTx?.sender.replaceTrack(null);
       this.announce();

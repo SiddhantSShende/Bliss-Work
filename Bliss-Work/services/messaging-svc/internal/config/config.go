@@ -30,6 +30,19 @@ type Config struct {
 	JWTIssuer          string
 	WebOrigin          string
 
+	// CallReconnectGrace is how long a group call may have nobody connected
+	// before the sweeper ends it as empty (CALL_RECONNECT_GRACE_SECONDS, default
+	// 90). It must outlast the SFU's dead-client detection plus the client's own
+	// reconnect window — see store.MeetingReconnectGrace for the derivation and
+	// the timing relationships that must hold if it is changed. Values below the
+	// sweep tick's double (60s) are accepted but warned about at startup.
+	CallReconnectGrace time.Duration
+	// CallPresenceReconcile (CALL_PRESENCE_RECONCILE, default true) turns on
+	// lost-webhook reconciliation: roster rows the SFU no longer lists, for a
+	// full reconnect grace, are closed. The kill switch for the one rule that
+	// closes a participant row on the SFU's say-so.
+	CallPresenceReconcile bool
+
 	// RedisURL is OPTIONAL and, when set, makes rate limiting fleet-wide: every
 	// pod draws a caller's tokens from one bucket instead of keeping its own.
 	// Without it the limiter is per-pod, which means a caller's real allowance
@@ -172,13 +185,15 @@ type DataConfig struct {
 // Load reads configuration from environment variables, applying sane local defaults.
 func Load() (*Config, error) {
 	c := &Config{
-		Port:               getenv("MESSAGING_PORT", "8004"),
-		DatabaseURL:        os.Getenv("MESSAGING_DATABASE_URL"),
-		DatabaseReplicaURL: os.Getenv("MESSAGING_DATABASE_REPLICA_URL"),
-		RedisURL:           os.Getenv("REDIS_URL"),
-		JWKSURL:            os.Getenv("JWKS_URL"),
-		JWTIssuer:          getenv("JWT_ISSUER", "task-board"),
-		WebOrigin:          getenv("WEB_ORIGIN", "http://localhost:5173"),
+		Port:                  getenv("MESSAGING_PORT", "8004"),
+		DatabaseURL:           os.Getenv("MESSAGING_DATABASE_URL"),
+		DatabaseReplicaURL:    os.Getenv("MESSAGING_DATABASE_REPLICA_URL"),
+		RedisURL:              os.Getenv("REDIS_URL"),
+		CallReconnectGrace:    time.Duration(getenvInt("CALL_RECONNECT_GRACE_SECONDS", 90)) * time.Second,
+		CallPresenceReconcile: getenvBool("CALL_PRESENCE_RECONCILE", true),
+		JWKSURL:               os.Getenv("JWKS_URL"),
+		JWTIssuer:             getenv("JWT_ISSUER", "task-board"),
+		WebOrigin:             getenv("WEB_ORIGIN", "http://localhost:5173"),
 		Data: DataConfig{
 			KEKProvider:       getenv("DATA_KEK_PROVIDER", "dev"),
 			MasterPassphrase:  getenv("DATA_MASTER_PASSPHRASE", "dev-master-passphrase-change-me"),

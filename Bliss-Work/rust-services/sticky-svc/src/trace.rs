@@ -9,7 +9,7 @@
 //!
 //! This module reproduces exactly that wire behaviour: [`enabled`] reads the same variable, [`new_traceparent`]
 //! mints a fresh valid header (`00-<32 hex>-<16 hex>-01`, neither id all zero). It cannot export spans: that needs
-//! the OpenTelemetry crates (see `REQUESTS.md` NEW-CRATES-NEEDED), so with tracing on a header refers to a trace that
+//! the OpenTelemetry crates (see `docs/migration/rust/sticky-svc-migration.md (section "Merged record: sticky-svc REQUESTS (for the lead)")` NEW-CRATES-NEEDED), so with tracing on a header refers to a trace that
 //! is never exported. [`parse`] / [`child_of`] implement the validation and propagation rules for the day an HTTP
 //! or consumer hop is wired.
 //!

@@ -34,14 +34,19 @@ export function PasswordField({
           required
           minLength={10}
           aria-invalid={value.length > 0 && !check.ok}
+          // We draw our own show/hide button below; tell the stylesheet to suppress
+          // the browser's native reveal control (Edge) so only one eye is shown.
+          data-custom-reveal=""
         />
         <button
           type="button"
           onClick={() => setReveal((r) => !r)}
           className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted hover:text-fg"
           title={reveal ? t("account:passwordField.hidePassword") : t("account:passwordField.showPassword")}
+          aria-label={reveal ? t("account:passwordField.hidePassword") : t("account:passwordField.showPassword")}
+          aria-pressed={reveal}
         >
-          {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
+          {reveal ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
         </button>
       </div>
 

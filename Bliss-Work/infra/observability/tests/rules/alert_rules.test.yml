@@ -279,8 +279,7 @@ tests:
         job: cadvisor
       exp_annotations:
         summary: media uses over half the host's memory and has no memory limit
-        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
-          a judgement (one container holding half the RAM), not a measured baseline.
+        description: "Per-container memory caps were removed on purpose (the VM is the resource boundary), so growth here is stopped only by the kernel OOM killer choosing a victim anywhere on the host. This alert is the tripwire for that model: find the leak or runaway workload rather than adding an arbitrary compose cap (doc-converter is the one deliberate exception, an untrusted-input sandbox). The 50% threshold is a judgement (one container holding half the RAM), not a measured baseline."
 - name: 'ContainerMemory: cgroup-v1 ''unlimited'' sentinel (9.2e18) counts as no limit'
   interval: 1m
   input_series:
@@ -304,8 +303,7 @@ tests:
         job: cadvisor
       exp_annotations:
         summary: media uses over half the host's memory and has no memory limit
-        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
-          a judgement (one container holding half the RAM), not a measured baseline.
+        description: "Per-container memory caps were removed on purpose (the VM is the resource boundary), so growth here is stopped only by the kernel OOM killer choosing a victim anywhere on the host. This alert is the tripwire for that model: find the leak or runaway workload rather than adding an arbitrary compose cap (doc-converter is the one deliberate exception, an untrusted-input sandbox). The 50% threshold is a judgement (one container holding half the RAM), not a measured baseline."
 - name: 'ContainerMemory: missing limit series is still evaluated as ''no limit'' (not silently dropped)'
   interval: 1m
   input_series:
@@ -327,8 +325,7 @@ tests:
         job: cadvisor
       exp_annotations:
         summary: nolimit uses over half the host's memory and has no memory limit
-        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
-          a judgement (one container holding half the RAM), not a measured baseline.
+        description: "Per-container memory caps were removed on purpose (the VM is the resource boundary), so growth here is stopped only by the kernel OOM killer choosing a victim anywhere on the host. This alert is the tripwire for that model: find the leak or runaway workload rather than adding an arbitrary compose cap (doc-converter is the one deliberate exception, an untrusted-input sandbox). The 50% threshold is a judgement (one container holding half the RAM), not a measured baseline."
 - name: 'ContainerTelemetryMissing: cAdvisor up with only unnamed cgroups fires (the production state)'
   interval: 1m
   input_series:
@@ -437,8 +434,7 @@ tests:
         job: cadvisor
       exp_annotations:
         summary: c-unbounded uses over half the host's memory and has no memory limit
-        description: Nothing bounds this container, so growth is stopped only by the kernel OOM killer choosing a victim anywhere on the host. Set a memory limit in the compose file. The 50% threshold is
-          a judgement (one container holding half the RAM), not a measured baseline.
+        description: "Per-container memory caps were removed on purpose (the VM is the resource boundary), so growth here is stopped only by the kernel OOM killer choosing a victim anywhere on the host. This alert is the tripwire for that model: find the leak or runaway workload rather than adding an arbitrary compose cap (doc-converter is the one deliberate exception, an untrusted-input sandbox). The 50% threshold is a judgement (one container holding half the RAM), not a measured baseline."
 - name: 'ContainerMemory: label changes - a renamed container alerts under its new name; an empty name label never alerts'
   interval: 1m
   input_series:

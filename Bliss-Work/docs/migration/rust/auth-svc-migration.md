@@ -1,5 +1,12 @@
 # auth-svc migration (Python/FastAPI -> Rust)
 
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `rust-services/auth-svc/REQUESTS.md` | [auth-svc requests to the lead](#merged-record-auth-svc-requests-to-the-lead) | `0a7c9e6bfff2e76b` |
+
+
 STATUS: written without a compiler; never compiled or executed. Nothing here claims the code builds, passes a test, or matches
 legacy behaviour; "intended to match" means the port was written against the cited legacy file. Legacy reference:
 `services/auth-svc` (`app/`, migrations 0001-0038; 0034-0038 are applied by the shared migration runner from `services/auth-svc/migrations`, nothing is ported as SQL). Rust: `rust-services/auth-svc/` (library `auth_svc` + binary). This is the
@@ -142,3 +149,60 @@ Tested in Rust (no database): the resolver for every grant state (live, not star
 NOT verifiable without a real PostgreSQL / Kafka / AEIV (the legacy integration suite `test_complimentary`, `test_billing_sync_job`, `test_donation_flow`, `test_aeiv_feed_*` is the oracle and has NOT been run against this code): every SQL statement of `complimentary.rs`, `feed.rs`, `billing_sync.rs`, the grant/takeover/conflict branches of `aeiv::apply`, the advisory-lock behaviour, RLS interaction of the new tables, and the Pushgateway push.
 
 Known differences from legacy: (1) the tick retries any internal (500) failure per org three times (legacy: only dropped-connection errors); (2) a database failure while storing a pulled snapshot is reported to the scheduler as an AEIV failure (500) and holds the suspension back, where legacy would raise; (3) `billing_sync_done` logs the stats as one JSON field; (4) CLI JSON is `serde_json` pretty output (non-ASCII not `\u`-escaped); (5) `str.casefold()` is approximated by lower-casing with `ss` for `ß`; (6) the donation-pass `failed` branch of the job (an unexpected exception inside reconciliation) does not exist because the Rust function cannot raise; (7) the recorded failure text of an inbox event that billing-svc could not be reached for is `ApiErr: billing_svc_<status>_<code>`, legacy `BillingSvcError: ...`; (8) `--check` reads only the database and does not need signing keys or Redis (legacy skips `init_cryptor` for it too).
+
+
+---
+
+## Merged record: auth-svc requests to the lead
+
+> **Former file:** `rust-services/auth-svc/REQUESTS.md` (last modified 2026-11-25, SHA-256 `0a7c9e6bfff2e76b…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+STATUS: nothing here was compiled or tested. The lead applies these; the auth-svc agent edited none of them.
+
+### LOCK-EDITS
+
+New workspace member: add `"auth-svc"` to `rust-services/Cargo.toml` `members`, and a `[[package]] name = "auth-svc"` entry to `Cargo.lock`.
+Every dependency below is ALREADY in `Cargo.lock` (checked by name/version); only the new package node's dependency list changes.
+
+`[dependencies]` of `auth-svc` (the whole manifest is new; versions as in `auth-svc/Cargo.toml`):
+
+* workspace: `argon2`, `getrandom`, `hmac`, `metrics`, `regex`, `reqwest`, `serde`, `serde_json`, `sha2`, `sqlx`, `thiserror`, `tokio`, `tracing`, `uuid` (features `v4`, `v7`, `serde`)
+* external, already locked: `axum 0.8`, `base64 0.22`, `form_urlencoded 1`, `futures-util 0.3`, `metrics-exporter-prometheus 0.16`, `percent-encoding 2`, `redis 1.8` (features `script`, `tokio-comp`, `tokio-rustls-comp`, no defaults), `ring 0.17`, `sha1 0.10`, `tracing-subscriber 0.3`
+* path: `bliss-auth`, `bliss-authz`, `bliss-config`, `bliss-crypto` (feature `postgres`), `bliss-db` (feature `system-scope`), `bliss-error` (feature `axum`), `bliss-http-metrics`, `bliss-internal-auth`, `bliss-kafka`, `bliss-observability`, `bliss-outbox`, `bliss-redis`
+
+`[dev-dependencies]`: `http-body-util 0.1`, `tower 0.5` (feature `util`).
+
+Notes: `futures-util`, `percent-encoding`, `form_urlencoded`, `sha1`, `hmac`, `bliss-internal-auth`, `bliss-observability` are declared for the modules still to be written (internal routes, TOTP, password reset links) or are used lightly; drop any the lead finds unused after the first compile. The `redis` dependency is used directly because `bliss-redis` lacks the commands below (see SHARED-CRATE-REQUESTS).
+
+### SHARED-CRATE-REQUESTS
+
+0. Applied by the lead (thanks): `bliss_kafka::partitioner::Partitioner::Murmur2` and `Producer::partitioner`; `events::KafkaSink` uses `Partitioner::Murmur2` because the legacy producer is Python/aiokafka (per-key order depends on a key keeping its partition).
+
+1. `bliss-redis`: add `publish`, a set-if-newer script (the `authz_publish._SET_IF_NEWER` Lua), non-transactional pipelines of `SET .. EX` / `DEL` / `PUBLISH`, `INCR`, `EXPIRE`, `TTL`, `HSET`/`HGETALL`/`HINCRBY`, `EVAL` returning an integer. auth-svc carries its own `src/redisx.rs` for these until then. It also relies on `bliss-redis` having installed the rustls `ring` crypto provider (it is installed by `AuthzGuard::build` -> `Redis::open` at startup); `redisx` does not install one itself.
+2. `bliss-outbox-worker`: `Publish::publish` must receive the outbox ROW ID (and ideally the parsed payload) so a service can apply a per-row transform before producing. auth-svc strips `resetUrl`/`verifyUrl`/`inviteUrl`/`ownerEmail`/`recipientEmail` from 7 secret event types and adds `outboxId` (legacy `_redact_for_publish`), which needs the row id. Until then auth-svc has its own `events::Poller` (same advisory lock, claim, oversize, attempt rules; 60 s backoff cap as legacy auth-svc, the shared crate caps at 30 s).
+3. `bliss-db`: a typed `Tx::rescope(Tenant)` (bypass -> one org inside the same transaction). The legacy create-org flow probes the slug under bypass, then turns bypass off and binds the new org in the SAME transaction; `dbx::rescope_to_org` issues the two `set_config` statements by hand.
+4. `bliss-authz`: none needed (`allow_admins`, `org_suspended`, `RearmOnReject` already exist). Observation: the guard's metric `authz_check_total{service="auth-svc"}` is emitted by `GuardOptions::new`.
+5. `bliss-auth`: none needed. auth-svc re-composes `jwt::decode` + `JwksCache` + `AuthzGuard` in `security::verify_bearer` because legacy auth-svc answers `missing kid` and `incomplete claims` where `Authenticator` answers `unknown signing key` / `missing claims`. If the lead prefers one flow for all services, `Authenticator` would need a strict-kid option and configurable claim messages.
+
+### NEW-CRATES-NEEDED
+
+* `axum` `multipart` (`multer`) is not in the lock: `routes/invites_batch.rs` parses `multipart/form-data` by hand and CSV by hand. If the lead prefers the crates, they replace `parse_multipart` / `parse_csv`.
+
+* CAPTCHA image rendering (`routes/captcha_image.py`: Pillow + DejaVu Sans Bold, per-character distortion, warp): needs a raster/PNG + font crate (for example `image` + `ab_glyph`, or `png` + `ab_glyph`); none is in `Cargo.lock`. Blocks `GET /auth/captcha` only; validation is ported.
+* `.xlsx`/`.xls` invite import goes through doc-converter over HTTP (`reqwest`, locked); TXT/CSV import needs nothing new. No crate needed.
+* Slug transliteration (`python-slugify` uses `text-unidecode`): a transliteration crate (for example `deunicode`) would make non-ASCII org names slug like legacy. Not locked; ASCII-only behaviour is implemented.
+
+### QUESTIONS
+
+0. The audit archive (`archive.rs`) opens a SECOND PostgreSQL pool with `sqlx::PgPool` directly (`AUDIT_ARCHIVE_DATABASE_URL`, INSERT/SELECT-only role) because `bliss-db` is tenant/system-scoped to one database; confirm that is acceptable or provide a `bliss-db` constructor for an unscoped read/append pool.
+
+1. D-06 (open): the sensitive per-endpoint limiter is bucket-compatible with Python (`authrl:<METHOD>:<path>:<ip>`, same numbers); only the slowapi default limit (120/min) is not. Confirm option A/B/C for it. Until then it is a fixed-window `INCR` (`auth-svc:ratelimit:<key>:<window>`), global per key, fail open, and a mixed rollout can allow up to 2x.
+2. D-07: `av` is only ever minted as an integer, so the float question is moot for minting; verifiers follow Python (reject `2.0`). Confirm no consumer needs a float `av`.
+3. D-04 (open): `audit_append()` is called exactly as legacy; whether `scripts/provision-audit-roles.sql` has been run in production decides whether the application role may still INSERT into `audit_log` directly (this service never does).
+4. BW2-03 (open): no crypto/auth contract was changed. The ported token contract (claims, kid/JWKS, no `aud`) and the envelope encryption (via `bliss-crypto`, dev KEK or Vault Transit) follow legacy exactly.
+5. D-C1 (open): no date-time crate was added; every timestamp is formatted/compared by PostgreSQL.
+6. Org-slug transliteration and the exact text of `EmailStr` rejections (pydantic/email-validator) are approximated; confirm that is acceptable or supply `deunicode` / an email-validator port.
+7. Should the legacy `Instrumentator` metric names be kept (`bliss_http_metrics::instrument` is wired as the outermost layer, as for the other Python ports)?
+
+9. `/admin/v1/*` read models (`src/adminsrc.rs`): telemetrydb and billingdb are separate PostgreSQL databases read read-only by legacy `app/admin/db.py`. `bliss-db` is single-database, so `AdminSources` holds one lazy service-local `sqlx::PgPool` per database (`TELEMETRY_DATABASE_URL` / `BILLING_DATABASE_URL`, each derived from `AUTH_DATABASE_URL` with the database name replaced when unset), configured exactly as legacy: max 4 connections (pool 2 + overflow 2), 1800 s max lifetime, `statement_timeout=30000`, `SET TRANSACTION READ ONLY` for every use, non-`disable` sslmode mapped to certificate verification (`verify-ca`; `verify-full` kept), 30 s cached availability check (`to_regclass` on the required tables). Same shape as question 0: please confirm this is acceptable or provide an unscoped read-only pool constructor in `bliss-db` (it could also carry the audit-archive pool). The telemetry pool sets `app.bypass_rls=on` inside the transaction, as legacy.
+10. `admin_reads::list_users` decrypts email and display name with the service `Cryptor`; legacy appears to call the `cryptor` factory incorrectly there (so the legacy list may degrade). The Rust code implements the intended behaviour. Confirm the intent, or say the legacy output must be reproduced as is.

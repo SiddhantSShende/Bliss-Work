@@ -72,14 +72,12 @@ processors:
     # is computed against the HOST's total memory as the collector process
     # sees it — confirmed live in this dev environment, where 80% of the
     # HOST's ~23 GiB (18.7 GiB) was what the processor actually configured
-    # itself with, nothing like the 256M this container is meant to run in
-    # (docker-compose.prod.yml's `deploy.resources.limits`, which is itself
-    # a Swarm-orchestration construct that plain `docker compose up` does not
-    # enforce — a pre-existing characteristic of every service in that file,
-    # not something specific to this pipeline). An absolute cap is correct
-    # regardless of whether the outer container limit is ever enforced: the
-    # collector refuses more work once ITS OWN configured ceiling is
-    # reached, rather than only when the host coincidentally runs low.
+    # itself with. (docker-compose.prod.yml no longer sets a container memory
+    # limit for this service — the VM is the boundary — so this is now the ONLY
+    # bound on the collector; it is an application backpressure safeguard and is
+    # deliberately kept.) An absolute cap is correct regardless of the outer
+    # container: the collector refuses more work once ITS OWN configured
+    # ceiling is reached, rather than only when the host coincidentally runs low.
     limit_mib: 200
     spike_limit_mib: 50
   # Splits the ONE otlp receiver's log stream in two. See the header comment.

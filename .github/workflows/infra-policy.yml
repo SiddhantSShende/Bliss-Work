@@ -1,0 +1,84 @@
+name: Infra policy
+
+# Guards the production resource policy and the VM-memory tooling, and runs the Prometheus
+# rule tests that no other workflow ran. Everything here runs on GitHub-hosted runners: none
+# of it needs (or should ever run on) the production VM. Building and testing on production
+# is what let a balloon shrink plus another session's cargo build OOM-kill Kafka on 2026-11-26.
+#
+# Policy (2026-11-25): the VM is the resource boundary. No per-service CPU/memory limits in any
+# compose overlay except doc-converter (an untrusted-document sandbox), while the application
+# safeguards (Redis maxmemory, WS_MAX_CONNECTIONS, Postgres max_connections, otel
+# memory_limiter, Kafka persistence) must remain. See Bliss-Work/scripts/check-resource-policy.py.
+#
+# NOT YET EXECUTED by a runner when this was written (2026-11-26): this file was authored where
+# `gh`, a runner and promtool were all unavailable. The first push shows whether the promtool
+# job needs a path or version adjustment.
+
+on:
+  push:
+    branches: [Prod-Sid]
+    paths:
+      - "Bliss-Work/docker-compose*.yml"
+      - "Bliss-Work/docker-compose.rust.d/**"
+      - "Bliss-Work/.env.prod.example"
+      - "Bliss-Work/infra/**"
+      - "Bliss-Work/scripts/**"
+      - "Bliss-Work/Makefile*"
+      - "Bliss-Work/Jenkinsfile"
+      - ".github/workflows/infra-policy.yml"
+  pull_request:
+    paths:
+      - "Bliss-Work/docker-compose*.yml"
+      - "Bliss-Work/docker-compose.rust.d/**"
+      - "Bliss-Work/.env.prod.example"
+      - "Bliss-Work/infra/**"
+      - "Bliss-Work/scripts/**"
+      - "Bliss-Work/Makefile*"
+      - "Bliss-Work/Jenkinsfile"
+      - ".github/workflows/infra-policy.yml"
+
+concurrency:
+  group: infra-policy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: Bliss-Work
+
+jobs:
+  resource-policy:
+    name: Resource policy (compose overlays + deploy tooling)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: No caps outside doc-converter; safeguards and Kafka persistence intact
+        # Needs no secrets: required ${VAR:?} variables get throwaway values.
+        run: python3 scripts/check-resource-policy.py
+
+  vm-memory-monitor:
+    name: VM memory monitor (fixture tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Level, scaling, balloon-rate, capacity and fallback tests (fake /proc; no root, no Docker)
+        run: bash scripts/test-vm-memory-monitor.sh
+
+  prometheus-rules:
+    name: Prometheus rules (promtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Pinned to a version tag; pin to a digest once one is chosen deliberately.
+      - name: promtool check rules
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD/infra/observability:/obs:ro" prom/prometheus:v3.0.1 \
+            -c 'promtool check rules /obs/prometheus/rules/*.yml'
+      - name: promtool test rules
+        # Test files name their rule files relatively (../../prometheus/rules/...), so the
+        # directory layout is preserved under /obs.
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD/infra/observability:/obs:ro" prom/prometheus:v3.0.1 \
+            -c 'promtool test rules /obs/tests/rules/*.test.yml'

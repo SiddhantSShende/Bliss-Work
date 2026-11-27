@@ -133,6 +133,7 @@ export function Login() {
               placeholder="••••••••"
               className="pl-10 pr-10"
               required
+              data-custom-reveal=""
             />
             <button
               type="button"

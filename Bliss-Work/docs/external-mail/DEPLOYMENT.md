@@ -1,7 +1,10 @@
 # External mail — deployment, operations and rollback
 
+> **Update 2026-11-26 (verified against the repository).** external mail is now a paid feature: an organisation has it only while its billing entitlement is `PAID` or `COMPLIMENTARY`, grants access and is not suspended (`entitle/authclient.go`, commit `a77d8a1b`); statements below that derive entitlement from `orgs.plan` predate that change.
+
+
 **Nothing here has been deployed, committed or pushed.** Production deployment needs explicit authorisation, and the
-open items in IMPLEMENTATION_REPORT.md ("Blockers") must be decided first. The feature is OFF by default: with
+open items in ARCHITECTURE.md (section "Merged record: External mail — implementation report (final verification, 2026-11-24)") ("Blockers") must be decided first. The feature is OFF by default: with
 `EXTMAIL_ENABLED` unset, messaging-svc registers no new route and starts no worker.
 
 ## What ships

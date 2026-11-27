@@ -17,7 +17,7 @@ up.
 Every sensitive field (task titles, message bodies, thread subjects, mail
 content, attachment filenames, OAuth tokens, and more) is encrypted with
 per-org envelope encryption: a 32-byte DEK per org, wrapped by a KEK (Argon2id
-passphrase in dev, Vault Transit in prod), AES-256-GCM, AAD bound to `org_id`.
+passphrase in dev, Vault Transit when `DATA_KEK_PROVIDER=kms`), AES-256-GCM, AAD bound to `org_id`.
 Ciphertext is opaque to Postgres — there is nothing for `LIKE`, `ILIKE`,
 `to_tsvector`, or a `pg_trgm` index to operate on. A repo-wide grep for
 `GIN|pg_trgm|to_tsvector` across every `*/migrations/*.sql` file returns zero

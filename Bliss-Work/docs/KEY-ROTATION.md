@@ -72,6 +72,7 @@ validates its own independent secret against its own env var (see
 | `WS_GATEWAY_INTERNAL_TOKEN` | ws-gateway (`internal/server/push.go` / config) |
 | `INTEGRATIONS_INTERNAL_TOKEN` | integrations-svc (`app/routes/internal.py`) |
 | `STICKY_INTERNAL_TOKEN` | sticky-relay (`internal/config/config.go`) |
+| `BILLING_INTERNAL_TOKEN` | billing-svc (`app/config.py`; required in production) |
 
 `/internal/push` additionally needs a signed credential (not a shared secret):
 Ed25519 keypairs `WS_GATEWAY_PUSH_SIGNING_KEY` (private, only on the calling

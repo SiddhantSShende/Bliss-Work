@@ -331,6 +331,12 @@ pub struct Config {
     pub kafka_security: SecurityConfig,
     pub outbox_poll_interval_ms: u64,
     pub outbox_listen: bool,
+    /// `CALL_RECONNECT_GRACE_SECONDS` (default 90): how long a group call may have nobody connected before it is ended as empty.
+    /// See `store::calls_sweep::MEETING_RECONNECT_GRACE_SECONDS` for the derivation; non-positive or invalid falls back to the default.
+    pub call_reconnect_grace_seconds: i32,
+    /// `CALL_PRESENCE_RECONCILE` (default true): lost-webhook reconciliation, the kill switch for the one rule that closes a participant
+    /// row on the SFU's say-so.
+    pub call_presence_reconcile: bool,
     pub jwks_url: String,
     pub jwt_issuer: String,
     pub web_origin: String,
@@ -436,6 +442,11 @@ impl Config {
         let outbox_poll_interval_ms =
             getenv_int(env, "OUTBOX_POLL_INTERVAL_MS", 500).max(10) as u64;
         let outbox_listen = getenv_bool(env, "OUTBOX_LISTEN", true);
+        let call_reconnect_grace_seconds =
+            match getenv_int(env, "CALL_RECONNECT_GRACE_SECONDS", 90) {
+                secs if secs > 0 && secs <= i64::from(i32::MAX) => secs as i32,
+                _ => 90,
+            };
 
         if database_url.is_empty() {
             return err("MESSAGING_DATABASE_URL is required");
@@ -611,6 +622,8 @@ impl Config {
             kafka_security,
             outbox_poll_interval_ms,
             outbox_listen,
+            call_reconnect_grace_seconds,
+            call_presence_reconcile: getenv_bool(env, "CALL_PRESENCE_RECONCILE", true),
             jwks_url,
             jwt_issuer: getenv(env, "JWT_ISSUER", "task-board"),
             web_origin: getenv(env, "WEB_ORIGIN", "http://localhost:5173"),
@@ -661,6 +674,8 @@ mod tests {
         assert_eq!(config.port, 8004);
         assert_eq!(config.jwt_issuer, "task-board");
         assert_eq!(config.outbox_poll_interval_ms, 500);
+        assert_eq!(config.call_reconnect_grace_seconds, 90);
+        assert!(config.call_presence_reconcile);
         assert!(config.outbox_listen);
         assert_eq!(config.trusted_proxy_hops, 1);
         assert_eq!(config.kafka_brokers, vec!["kafka:9092".to_owned()]);

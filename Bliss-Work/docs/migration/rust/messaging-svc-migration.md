@@ -2,7 +2,7 @@
 
 **Status: PARTIAL, SOURCE ONLY.** Everything under `rust-services/messaging-svc/` was written without a compiler and has never been
 compiled, run or tested. Nothing here claims behavioural parity; "intended to match" means intended to match the cited legacy file.
-Legacy reference: `services/messaging-svc` (Go, ~390 files, 50 migrations). Decision packet: `decisions/BW2-03-messaging-auth-and-crypto.md`
+Legacy reference: `services/messaging-svc` (Go, ~390 files, 50 migrations). Decision packet: `OWNER_DECISIONS_REGISTER.md` (section "Merged record: BW2-03 — Messaging 401 investigation and crypto compatibility")
 (OPEN). Per the owner instruction, the legacy authentication and cryptography contract is ported EXACTLY (nothing redesigned, weakened or
 added) and the pieces that depend on it sit behind named modules (`auth`, `crypto_boundary`).
 

@@ -15,7 +15,7 @@
 #
 # NOT YET REFERENCED BY docker-compose.prod.yml. Activating this means
 # recreating the live postgres container (archive_mode is not reloadable —
-# see docs/BACKUPS.md and infra/postgres/PGBACKREST-SETUP.md), which is a
+# see docs/BACKUPS.md and docs/BACKUPS.md (section "Merged record: Activating WAL archiving / PITR (A7) — prepared, not yet applied")), which is a
 # brief outage for every service. Left as a prepared, reviewable artifact
 # rather than applied automatically.
 # ─────────────────────────────────────────────────────────────────────────────

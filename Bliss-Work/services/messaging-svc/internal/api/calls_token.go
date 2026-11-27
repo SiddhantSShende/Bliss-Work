@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -186,11 +187,11 @@ func (s *Server) callToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// callTelemetryReq bounds callTelemetry's accepted body to exactly two
+// callTelemetryReq bounds callTelemetry's accepted body to exactly three
 // events. Anything else is a 400, not a new label some future client could
 // invent unboundedly.
 type callTelemetryReq struct {
-	// Event is "reconnected" or "setup_complete" — see callTelemetry.
+	// Event is "reconnected", "setup_complete" or "media_quality" — see callTelemetry.
 	Event string `json:"event"`
 	// Reason is "reconnected"'s own bounded sub-taxonomy: "media" (LiveKit's
 	// own auto-recovery) or "token_refresh" (the client's scheduled
@@ -203,6 +204,108 @@ type callTelemetryReq struct {
 	// client's own measured milliseconds from requesting this call's token to
 	// its LiveKit Room reporting Connected.
 	SetupMs *int `json:"setupMs,omitempty"`
+
+	// The fields below belong to "media_quality" only, and are each optional:
+	// what a receiver can measure depends on what is flowing (no video tile, no
+	// video numbers; no RTCP sender report yet, no sync offset). AVSyncMs is
+	// SIGNED milliseconds (audio ahead of video is positive); the histogram
+	// records its magnitude. Percentages are 0–100. All are bounded below.
+	AVSyncMs            *float64 `json:"avSyncMs,omitempty"`
+	AudioJitterBufferMs *float64 `json:"audioJitterBufferMs,omitempty"`
+	VideoJitterBufferMs *float64 `json:"videoJitterBufferMs,omitempty"`
+	RTTMs               *float64 `json:"rttMs,omitempty"`
+	AudioLossPct        *float64 `json:"audioLossPct,omitempty"`
+	VideoLossPct        *float64 `json:"videoLossPct,omitempty"`
+}
+
+// Bounds for "media_quality" — mirrored by the client (rtcTuning.ts
+// QUALITY_LIMITS) and by the Rust messaging-svc. A value outside them is a 400
+// for the whole sample rather than a clamped observation: a clamped value would
+// silently skew the very percentiles these exist to report.
+const (
+	maxAVSyncAbsMs    = 5000.0
+	maxJitterBufferMs = 10000.0
+	maxMediaRTTMs     = 30000.0
+	maxLossPct        = 100.0
+)
+
+// inRange reports whether v is unset or finite and within [lo, hi].
+func inRange(v *float64, lo, hi float64) bool {
+	return v == nil || (*v >= lo && *v <= hi) // NaN fails both comparisons
+}
+
+// mediaQualityObs is what one accepted media_quality sample records, already in
+// the units the histograms use: SECONDS for times, a 0–1 RATIO for loss. The
+// wire carries milliseconds and percent (the client's natural units); this is
+// the single place they are converted, so a histogram never sees a mixed unit.
+// A nil field was not in the sample. AVSyncSeconds is a magnitude — the wire
+// sign (audio ahead / behind) is dropped by design.
+type mediaQualityObs struct {
+	AVSyncSeconds            *float64
+	AudioJitterBufferSeconds *float64
+	VideoJitterBufferSeconds *float64
+	RTTSeconds               *float64
+	AudioLossRatio           *float64
+	VideoLossRatio           *float64
+}
+
+// mediaQualityObservations validates a media_quality sample and converts it.
+// ok is false — and NOTHING may be recorded — when the sample carries no field
+// at all or any field is out of range.
+func mediaQualityObservations(req *callTelemetryReq) (obs mediaQualityObs, ok bool) {
+	if req.AVSyncMs == nil && req.AudioJitterBufferMs == nil && req.VideoJitterBufferMs == nil &&
+		req.RTTMs == nil && req.AudioLossPct == nil && req.VideoLossPct == nil {
+		return obs, false
+	}
+	if !inRange(req.AVSyncMs, -maxAVSyncAbsMs, maxAVSyncAbsMs) ||
+		!inRange(req.AudioJitterBufferMs, 0, maxJitterBufferMs) ||
+		!inRange(req.VideoJitterBufferMs, 0, maxJitterBufferMs) ||
+		!inRange(req.RTTMs, 0, maxMediaRTTMs) ||
+		!inRange(req.AudioLossPct, 0, maxLossPct) ||
+		!inRange(req.VideoLossPct, 0, maxLossPct) {
+		return obs, false
+	}
+	conv := func(v *float64, f func(float64) float64) *float64 {
+		if v == nil {
+			return nil
+		}
+		x := f(*v)
+		return &x
+	}
+	ms := func(v float64) float64 { return v / 1000 }
+	pct := func(v float64) float64 { return v / 100 }
+	return mediaQualityObs{
+		AVSyncSeconds:            conv(req.AVSyncMs, func(v float64) float64 { return math.Abs(v) / 1000 }),
+		AudioJitterBufferSeconds: conv(req.AudioJitterBufferMs, ms),
+		VideoJitterBufferSeconds: conv(req.VideoJitterBufferMs, ms),
+		RTTSeconds:               conv(req.RTTMs, ms),
+		AudioLossRatio:           conv(req.AudioLossPct, pct),
+		VideoLossRatio:           conv(req.VideoLossPct, pct),
+	}, true
+}
+
+// record writes the observations. call_type is the only per-call label — media
+// is "audio"/"video" — so the series count is fixed no matter how many calls,
+// users or organisations report (and nothing here carries an org or user id).
+func (o mediaQualityObs) record(callType string) {
+	if v := o.AVSyncSeconds; v != nil {
+		metrics.CallAVSyncOffsetSeconds.WithLabelValues(callType).Observe(*v)
+	}
+	if v := o.AudioJitterBufferSeconds; v != nil {
+		metrics.CallJitterBufferSeconds.WithLabelValues(callType, "audio").Observe(*v)
+	}
+	if v := o.VideoJitterBufferSeconds; v != nil {
+		metrics.CallJitterBufferSeconds.WithLabelValues(callType, "video").Observe(*v)
+	}
+	if v := o.RTTSeconds; v != nil {
+		metrics.CallMediaRTTSeconds.WithLabelValues(callType).Observe(*v)
+	}
+	if v := o.AudioLossRatio; v != nil {
+		metrics.CallMediaLossRatio.WithLabelValues(callType, "audio").Observe(*v)
+	}
+	if v := o.VideoLossRatio; v != nil {
+		metrics.CallMediaLossRatio.WithLabelValues(callType, "video").Observe(*v)
+	}
 }
 
 // maxCallSetupMs bounds what callTelemetry will record into
@@ -259,6 +362,13 @@ func (s *Server) callTelemetry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		metrics.CallSetupDurationSeconds.WithLabelValues(callType).Observe(float64(*req.SetupMs) / 1000)
+	case "media_quality":
+		obs, ok := mediaQualityObservations(&req)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "media_quality sample out of range or empty")
+			return
+		}
+		obs.record(callType)
 	default:
 		writeErr(w, http.StatusBadRequest, "unknown event")
 		return

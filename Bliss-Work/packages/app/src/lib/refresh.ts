@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { SessionDTO } from "@taskboard/shared"; // value import: it's a Zod schema
+import { SessionDTO, logger } from "@taskboard/shared"; // SessionDTO is a value import: it's a Zod schema
 import { useSession } from "../store/session";
 import { broadcastSession, getRecentSession } from "./authChannel";
 import i18n from "../i18n";
@@ -178,6 +178,7 @@ async function performRefresh(
     // to the catch block below exactly like any other network failure.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
+    const startedAt = Date.now();
     let res: Response;
     try {
       res = await fetch(`${authBase}/auth/refresh`, {
@@ -207,12 +208,13 @@ async function performRefresh(
     // request fail and keep the session so the user isn't bounced on a hiccup.
     if (!res.ok) {
       let terminal = false;
+      let code: string | undefined;
       // A 401 that names a terminal reason means the refresh family is gone:
       // no amount of retrying brings it back, and every later request will 401.
       // Clear the session so the router sends the user to /login instead of
       // leaving a signed-in-looking UI on top of a dead session.
       if (res.status === 401) {
-        const code = await res
+        code = await res
           .json()
           .then((b: { code?: string }) => b?.code)
           .catch(() => undefined);
@@ -238,6 +240,13 @@ async function performRefresh(
           }
         }
       }
+      // Which token source was presented, how long it took, and the server's
+      // reason — enough to tell a spent token ('reused') from one the server has
+      // never seen ('unknown'), a missing credential ('missing') and an edge
+      // failure (5xx) apart from the console alone. Never the token itself.
+      logger.warn(
+        `[auth] refresh rejected status=${res.status} code=${code ?? "none"} source=${bodyToken ? "body" : "cookie"} ms=${Date.now() - startedAt} terminal=${terminal}`,
+      );
       // A 5xx may have come from a gateway AFTER the rotation committed.
       return done(null, terminal ? "terminal" : res.status >= 500 ? "ambiguous" : "rejected");
     }

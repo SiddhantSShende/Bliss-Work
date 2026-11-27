@@ -7,7 +7,7 @@
  * is project-wise — see ProjectPerformanceList — not channel-wise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectDTO, type WorkspaceOverviewDTO } from "@taskboard/shared";
@@ -107,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("WorkspaceOverview", () => {
@@ -202,6 +203,44 @@ describe("WorkspaceOverview", () => {
     expect(screen.getByText("High efficiency / High load")).toBeInTheDocument();
     expect(screen.getByText("Low efficiency / Low load")).toBeInTheDocument();
     expect(screen.getByText("Low efficiency / High load")).toBeInTheDocument();
+  });
+
+  it("scales the scatter's viewBox to its plot box's height (uniformly) as the card grows or shrinks", async () => {
+    let fire: ((rect: { width: number; height: number }) => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: (entries: unknown[]) => void) {
+          fire = (contentRect) => cb([{ contentRect }]);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    h.projects.mockResolvedValue([]);
+    h.workspaceAnalyticsOverview.mockResolvedValue({
+      ...OVERVIEW,
+      workload: [
+        { assigneeId: "a", assigneeUsername: "a", assignedCount: 4, completedCount: 3, inProgressCount: 1, completionRate: 80 },
+      ],
+    });
+    h.directory.mockResolvedValue([]);
+    mount();
+    const chart = await screen.findByRole("img", {
+      name: "Each point is one person: assigned workload against their completion rate.",
+    });
+    const view = () => chart.getAttribute("viewBox");
+    expect(view()).toBe("0 0 480 230"); // before any measurement: the original aspect ratio
+
+    act(() => fire?.({ width: 240, height: 200 })); // 240px wide, 200px tall -> 480 x 400 logical
+    expect(view()).toBe("0 0 480 400");
+    act(() => fire?.({ width: 240, height: 50 })); // never flatter than the natural ratio
+    expect(view()).toBe("0 0 480 230");
+    act(() => fire?.({ width: 240, height: 2000 })); // and capped at 1:1
+    expect(view()).toBe("0 0 480 480");
+    // Same data and thresholds regardless of height: still one point, 4 quadrants, 2 dividers.
+    expect(chart.querySelectorAll("circle")).toHaveLength(1);
+    expect(chart.querySelectorAll("line[stroke-dasharray]")).toHaveLength(2);
   });
 
   it("shows project names from the project performance ranking", async () => {

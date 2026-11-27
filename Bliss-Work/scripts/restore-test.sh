@@ -90,8 +90,13 @@ $DOCKER run -d --rm --name "$CONTAINER" \
   "$PG_IMAGE" >/dev/null
 
 echo "waiting for scratch postgres..."
+# Probe over TCP (-h 127.0.0.1), NOT the unix socket. The official postgres image runs a
+# TEMPORARY init server that listens on the socket only, stops it, then starts the real
+# server. A socket pg_isready passes during the temporary phase and the first createdb then
+# dies with "the database system is shutting down" (found 2026-11-26, first real run on this
+# host). The init server has listen_addresses='', so only the real server answers on TCP.
 for i in $(seq 1 60); do
-  if $DOCKER exec "$CONTAINER" pg_isready -U "$PG_USER" >/dev/null 2>&1; then
+  if $DOCKER exec "$CONTAINER" pg_isready -h 127.0.0.1 -U "$PG_USER" >/dev/null 2>&1; then
     break
   fi
   sleep 1
@@ -99,6 +104,33 @@ for i in $(seq 1 60); do
     fail "scratch postgres never became ready"
   fi
 done
+
+# ── Roles first ──────────────────────────────────────────────────────────────
+# The per-database dumps reference cluster-wide roles (OWNER TO auth_user, GRANTs) but do not
+# create them, so a fresh cluster needs them before any restore. Newer backup sets carry them
+# in globals-<ts>.sql.enc (pg_dumpall --globals-only). Older sets do not: fall back to
+# placeholder NOLOGIN roles, which is enough to prove the data loads (not that logins work).
+SERVICE_ROLES="auth_user task_user messaging_user notification_user email_user integrations_user telemetry_user sticky_user billing_user"
+globals_file="$BACKUP_DIR/globals-${ts}.sql.enc"
+if [ -f "$globals_file" ]; then
+  # Not ON_ERROR_STOP: the dump also (re)creates the scratch superuser, which already exists.
+  if ! openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_ENCRYPTION_KEY -in "$globals_file" \
+      | $DOCKER exec -i "$CONTAINER" psql -U "$PG_USER" -d postgres -q >/dev/null 2>&1; then
+    fail "globals-${ts}.sql.enc did not decrypt/apply"
+  fi
+  echo "  ok: cluster globals restored from globals-${ts}.sql.enc"
+else
+  echo "  note: no globals-${ts}.sql.enc in this (older) backup set — using placeholder NOLOGIN roles"
+  for r in $SERVICE_ROLES; do
+    $DOCKER exec "$CONTAINER" psql -U "$PG_USER" -d postgres -q -c "CREATE ROLE ${r} NOLOGIN" >/dev/null
+  done
+fi
+missing_roles=""
+for r in $SERVICE_ROLES; do
+  has=$($DOCKER exec "$CONTAINER" psql -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='${r}'")
+  [ "$has" = "1" ] || missing_roles="$missing_roles $r"
+done
+[ -z "$missing_roles" ] || fail "service roles absent after the roles step:${missing_roles}"
 
 # ── Restore each database and check it isn't an empty shell ────────────────
 total_tables=0

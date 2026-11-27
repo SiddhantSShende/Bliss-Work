@@ -126,3 +126,40 @@ describe("refreshSessionDetailed — what the caller may safely do next", () => 
     expect(b?.accessToken).toBe("fresh");
   });
 });
+
+describe("refreshSessionDetailed — rejection diagnostics", () => {
+  const SECRET = "SpentOrForeignRefreshToken_0123456789abcdefghij";
+
+  it("logs status, server code and token source for a body-token 'unknown', and never the token", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "unknown" }), { status: 401 })));
+    const r = await refreshSessionDetailed(AUTH, undefined, async () => SECRET);
+    expect(r.outcome).toBe("terminal");
+    const line = warn.mock.calls.map((c) => c.join(" ")).find((l) => l.includes("[auth] refresh rejected"));
+    expect(line).toBeDefined();
+    expect(line).toContain("status=401");
+    expect(line).toContain("code=unknown");
+    expect(line).toContain("source=body");
+    expect(line).toContain("terminal=true");
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(SECRET);
+  });
+
+  it("reports source=cookie when no token is handed over (web), and code=none for a non-JSON 5xx", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bad gateway", { status: 502 })));
+    const r = await refreshSessionDetailed(AUTH);
+    expect(r.outcome).toBe("ambiguous"); // unchanged: a 5xx may have rotated the token
+    const line = warn.mock.calls.map((c) => c.join(" ")).find((l) => l.includes("[auth] refresh rejected"));
+    expect(line).toContain("status=502");
+    expect(line).toContain("code=none");
+    expect(line).toContain("source=cookie");
+    expect(line).toContain("terminal=false");
+  });
+
+  it("stays quiet on success", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(SESSION), { status: 200 })));
+    await refreshSessionDetailed(AUTH);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("refresh rejected");
+  });
+});

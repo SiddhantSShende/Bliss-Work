@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * macOS-only: hiding the main window into the tray must hide the Dock icon
  * (tray-only mode), and showing it again must restore the Dock icon. See
- * docs/macos/MACOS_RELEASE_SECURITY_HARDENING.md for the audit finding this
+ * docs/macos/MACOS_RELEASE_DECISION.md (section "Merged record: macOS Release Security Hardening — 2026-11-03") for the audit finding this
  * closes. win32/linux have no `app.dock`, so those platforms must never call
  * it (asserted below via the platform guard, not by running on those OSes).
  */

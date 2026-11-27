@@ -557,11 +557,12 @@ func (s *Store) AddParticipant(
 			ON CONFLICT (call_id, user_id)
 			DO UPDATE SET
 				left_at = NULL,
+				sfu_missing_since = NULL,
 				invited_by = EXCLUDED.invited_by,
 				-- Re-adding someone who had actually left (their OLD row's
 				-- left_at was set) rings them again, it does not reconnect
 				-- them — their stale joined_at from the earlier stint must
-				-- not go on counting them "present" (see ExpireEmptyConferences
+				-- not go on counting them "present" (see ExpireEmptyCalls
 				-- and adhocEndsOnLeave) until MarkJoined sets a fresh one when
 				-- they really rejoin. Re-adding someone who never left (left_at
 				-- was already NULL — a harmless re-invite of someone still in
@@ -607,7 +608,7 @@ func (s *Store) MarkJoined(ctx context.Context, orgID, userID, callID string) er
 		ct, err := tx.Exec(ctx, `
 			UPDATE call_participants cp
 			SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL,
-			    ring_expires_at = NULL
+			    ring_expires_at = NULL, sfu_missing_since = NULL
 			FROM calls c
 			WHERE cp.call_id = $1 AND cp.user_id = $2
 			  AND c.id = cp.call_id AND c.status = 'LIVE'
@@ -632,7 +633,7 @@ func (s *Store) ClaimCallSession(ctx context.Context, orgID, userID, callID stri
 		ct, err := tx.Exec(ctx, `
 			UPDATE call_participants cp
 			SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL,
-			    ring_expires_at = NULL
+			    ring_expires_at = NULL, sfu_missing_since = NULL
 			FROM calls c
 			WHERE cp.call_id = $1 AND cp.user_id = $2
 			  AND c.id = cp.call_id AND c.status = 'LIVE'
@@ -694,6 +695,33 @@ func (s *Store) ClaimCallSession(ctx context.Context, orgID, userID, callID stri
 func (s *Store) LeaveCall(
 	ctx context.Context, orgID, userID, callID string,
 ) (bool, bool, *CallDTO, error) {
+	return s.leaveCall(ctx, orgID, userID, callID, false)
+}
+
+// LeaveCallConnectionLost records the departure of a participant whose client
+// has told us it LOST ITS CONNECTION — LiveKit's reconnect policy ran out — as
+// opposed to one who chose to go.
+//
+// Identical to LeaveCall in everything it records (the row closes, a share
+// stops), and different in the one thing that matters: it never ends the call.
+// Ending a meeting because its host's network went away is not "the organiser
+// pressed Leave" — it is the unannounced departure MarkLeftFromSFU already
+// treats as one, left to the sweeps and their grace period. A host who gets
+// their connection back simply requests a token again and is on the roster as
+// before.
+//
+// Not trusted for anything it could be abused for: the only thing a client can
+// obtain by sending this reason is NOT ending a call, which any host can do by
+// not pressing End.
+func (s *Store) LeaveCallConnectionLost(
+	ctx context.Context, orgID, userID, callID string,
+) (bool, bool, *CallDTO, error) {
+	return s.leaveCall(ctx, orgID, userID, callID, true)
+}
+
+func (s *Store) leaveCall(
+	ctx context.Context, orgID, userID, callID string, connectionLost bool,
+) (bool, bool, *CallDTO, error) {
 	var (
 		recorded   bool
 		wasSharing bool
@@ -709,7 +737,7 @@ func (s *Store) LeaveCall(
 			return err
 		}
 		ct, err := tx.Exec(ctx, `
-			UPDATE call_participants SET left_at = now(), waiting_since = NULL
+			UPDATE call_participants SET left_at = now(), waiting_since = NULL, sfu_missing_since = NULL
 			WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL`, callID, userID)
 		if err != nil {
 			return err
@@ -721,6 +749,9 @@ func (s *Store) LeaveCall(
 		wasSharing, err = stopSharesTx(ctx, tx, callID, &userID)
 		if err != nil {
 			return err
+		}
+		if connectionLost {
+			return nil
 		}
 		closes := endsCallOnLeave(orgID, seat, c)
 		if c.adhoc {
@@ -933,7 +964,7 @@ func endCallTx(ctx context.Context, tx pgx.Tx, callID string) (*CallDTO, error) 
 		return nil, err
 	}
 	_, uerr := tx.Exec(ctx, `
-		UPDATE call_participants SET left_at = now()
+		UPDATE call_participants SET left_at = now(), sfu_missing_since = NULL
 		WHERE call_id = $1 AND joined_at IS NOT NULL AND left_at IS NULL`,
 		callID)
 	// Back to what it WAS, same as clearLobbyTx — this function is also called
@@ -1129,7 +1160,7 @@ func (s *Store) RedeemInvite(
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO call_participants (call_id, user_id, org_id, role, via_invite)
 			VALUES ($1, $2, $3, 'PARTICIPANT', $4)
-			ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL
+			ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL, sfu_missing_since = NULL
 			RETURNING (xmax = 0)`,
 			callID, joinerID, joinerOrgID, inviteID).Scan(&inserted); err != nil {
 			return err
@@ -1921,7 +1952,7 @@ func (s *Store) AuthorizeCallAccess(
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO call_participants (call_id, user_id, org_id, role)
 				VALUES ($1, $2, $3, 'PARTICIPANT')
-				ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL`,
+				ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL, sfu_missing_since = NULL`,
 				callID, userID, orgID); err != nil {
 				return err
 			}

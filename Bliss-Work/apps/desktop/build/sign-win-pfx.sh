@@ -6,11 +6,11 @@
 # Works with either:
 #   • a SELF-SIGNED cert (build/gen-selfsigned-cert.sh) — for clean installs on
 #     devices your org MANAGES (deploy the .crt to Trusted Root + Trusted
-#     Publishers via GPO/Intune — see SIGNING.md "Free path for managed fleets"), OR
+#     Publishers via GPO/Intune — see docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop") "Free path for managed fleets"), OR
 #   • any LEGACY file-based OV cert you were issued as a .pfx.
 #
 # A modern hardware/cloud EV/OV cert can't be exported to a .pfx — for those use
-# SSL.com eSigner (build/sign-win.cjs) instead. See SIGNING.md.
+# SSL.com eSigner (build/sign-win.cjs) instead. See docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop").
 #
 # Usage:
 #   build/sign-win-pfx.sh <cert.pfx> <pfx-password> <input.exe> [output.exe]

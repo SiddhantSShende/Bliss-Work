@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample VM memory every minute (BlissWork)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+# Not Persistent=: a missed sample is worthless, the next one is a minute away.
+
+[Install]
+WantedBy=timers.target

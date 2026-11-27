@@ -1,5 +1,29 @@
 # Final remediation report: BlissWork Rust migration (2026-11-25)
 
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/migration/rust/evidence/2026-11-25-remediation/INTEGRATION_TEST_RUNBOOK.md` | [Integration test runbook (isolated host only)](#merged-record-integration-test-runbook-isolated-host-only) | `2b6cfb64d005355b` |
+
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/migration/rust/evidence/2026-11-25-remediation/OPENTELEMETRY_GAP_ASSESSMENT.md` | [OpenTelemetry gap assessment (2026-11-25)](#merged-record-opentelemetry-gap-assessment-2026-11-25) | `dd36ff5ae3df0dd0` |
+
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/migration/rust/evidence/2026-11-25-remediation/REMEDIATION_TRACKER.md` | [Remediation tracker (2026-11-25, session 2)](#merged-record-remediation-tracker-2026-11-25-session-2) | `da469bcdad1765b1` |
+> | `docs/migration/rust/evidence/2026-11-25-remediation/DEPENDENCY_AUDIT.md` | [Dependency audit: cargo deny + cargo audit (2026-11-25)](#merged-record-dependency-audit-cargo-deny--cargo-audit-2026-11-25) | `3132128ff6afefa8` |
+> | `docs/migration/rust/evidence/2026-11-25-remediation/MICROSERVICE_BUILD_CERTIFICATION.md` | [Microservice build certification (2026-11-25)](#merged-record-microservice-build-certification-2026-11-25) | `8a6d4c028690a928` |
+> | `docs/migration/rust/evidence/2026-11-25-validation/COMPILE_AND_UNIT_GATE.md` | [Compile + unit-test gate, 2026-11-25](#merged-record-compile--unit-test-gate-2026-11-25) | `f11603d562e9a683` |
+
+
 Written for: the migration owner and release reviewers, who need to know what is implemented versus what is genuinely validated.
 Working copy: `/home/blisswork/work/rust-migration-wc/Bliss-Work` (the path `/home/blisswork/work/Bliss-Work` named in the instructions does not exist; this is the tree all earlier sessions used; it is not a git repository, so `git status/diff` were replaced by hash manifests and `diff` against dated backups).
 Host: Blisswork-prod, builds run there **by explicit owner authorisation** (2026-11-25), with host `cargo` only (no Docker), a cgroup cap and a disk watchdog.
@@ -30,7 +54,7 @@ Host: Blisswork-prod, builds run there **by explicit owner authorisation** (2026
 ## 3. Additional defect found: CPython DEL escaping
 
 While adding the CPython differential, `python_json_sorted` (telemetry) left DEL (`0x7f`) literal; CPython's `ensure_ascii` escapes everything outside space..`~`, i.e. `\u007f`. My earlier reasoning had assumed DEL passes through; only running the real interpreter caught it. Fixed (`activity.rs`); the test embeds CPython-generated expected output for: `é`, an emoji (surrogate pair), U+2028/9, DEL, `\x01 \x1f \b \f`, quotes/backslash/slash, `<&>`, U+FFFF/U+D7FF/U+10FFFF, tab/CRLF, a non-ASCII key.
-Not yet covered by a CPython differential: `pyjson` (auth/integrations) and the task-svc request fingerprint (a hash input: byte-exactness matters across a mixed fleet): listed in `PARITY_RUNBOOK.md`.
+Not yet covered by a CPython differential: `pyjson` (auth/integrations) and the task-svc request fingerprint (a hash input: byte-exactness matters across a mixed fleet): listed in `FINAL_REMEDIATION_REPORT.md` (section below) (section "Merged record: Legacy differential parity: matrix and runbook").
 
 ## 4. SMTP transport (Q-LETTRE, approved)
 
@@ -79,7 +103,7 @@ The 132 ignored tests, reconciled exactly: **104** need PostgreSQL, **13** Redis
 
 ## 10. `cargo deny` findings
 
-Full detail in `DEPENDENCY_AUDIT.md`. Before fixes: exit 5 (advisory RUSTSEC-2026-0592 in `url`; licence `0BSD` for `quoted_printable`). After: **exit 0** (advisories ok, bans ok with 22 duplicate-version warnings, licences ok, sources ok). Fixes: `url` 2.5.8 -> 2.5.9 (with `form_urlencoded` 1.2.2 -> 1.2.3); `0BSD` added to the allow-list (reviewable policy change). Stale `chrono`/`rskafka` justification corrected in `deny.toml`, `.cargo/audit.toml` and `tools/dev/audit.sh` (it would have failed).
+Full detail in `FINAL_REMEDIATION_REPORT.md` (section below). Before fixes: exit 5 (advisory RUSTSEC-2026-0592 in `url`; licence `0BSD` for `quoted_printable`). After: **exit 0** (advisories ok, bans ok with 22 duplicate-version warnings, licences ok, sources ok). Fixes: `url` 2.5.8 -> 2.5.9 (with `form_urlencoded` 1.2.2 -> 1.2.3); `0BSD` added to the allow-list (reviewable policy change). Stale `chrono`/`rskafka` justification corrected in `deny.toml`, `.cargo/audit.toml` and `tools/dev/audit.sh` (it would have failed).
 
 ## 11. `cargo audit` findings
 
@@ -87,21 +111,21 @@ Advisory DB commit `10db6998` (2026-11-24 22:47 +0100), 1567 advisories, 411 loc
 
 ## 12. OpenTelemetry
 
-**TRACE CONTEXT PROPAGATION IMPLEMENTED: OPENTELEMETRY EXPORT NOT IMPLEMENTED.** 0 OTel crates in the lock; no spans, SDK, exporter or log correlation anywhere. See `OPENTELEMETRY_GAP_ASSESSMENT.md` and `OPENTELEMETRY_IMPLEMENTATION_PROPOSAL.md` (not built).
-**UPDATE (build certification, same day): RESOLVED.** The authorised check `grep -c '^OTEL_EXPORTER_OTLP_ENDPOINT=.' .env.prod` returned **0**: production does not set the endpoint, which matches D-I8; the compose file sets no `OTEL_*` variable for any service. Nothing that exists would be lost on migration. Details and limits: `MICROSERVICE_BUILD_CERTIFICATION.md` section 8. The paragraph below is the original, now superseded, concern.
+**TRACE CONTEXT PROPAGATION IMPLEMENTED: OPENTELEMETRY EXPORT NOT IMPLEMENTED.** 0 OTel crates in the lock; no spans, SDK, exporter or log correlation anywhere. See `FINAL_REMEDIATION_REPORT.md` (section below) and `FINAL_REMEDIATION_REPORT.md` (section below) (not built).
+**UPDATE (build certification, same day): RESOLVED.** The authorised check `grep -c '^OTEL_EXPORTER_OTLP_ENDPOINT=.' .env.prod` returned **0**: production does not set the endpoint, which matches D-I8; the compose file sets no `OTEL_*` variable for any service. Nothing that exists would be lost on migration. Details and limits: `FINAL_REMEDIATION_REPORT.md` (section below) section 8. The paragraph below is the original, now superseded, concern.
 **(Superseded) Needs the owner:** decision D-I8 says production runs with `OTEL_EXPORTER_OTLP_ENDPOINT` unset, but `docker-compose.prod.yml` runs an ungated `otel-collector`, every service inherits `.env.prod`, and `.env.example` ships `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`. If production uses that default, legacy services are exporting traces today and cutting over would drop them. I did not read `.env.prod`; the owner can settle it with `grep -c '^OTEL_EXPORTER_OTLP_ENDPOINT=.' .env.prod`.
 
 ## 13. Integration test status
 
-**BLOCKED, nothing executed.** All 22 `run-*.sh` scripts use Docker, and the only daemon is the production one. Runbook with isolation checks, versions (Postgres 17, Redis 7, Kafka 3.9), ports (none published), per-script commands/expected counts/cleanup, and a gaps table (no scripts for auth-svc, messaging-svc, email-worker Kafka/SMTP-TLS, Kafka SSL listener, partitioner vs real aiokafka, ws-gateway multi-node): `INTEGRATION_TEST_RUNBOOK.md`.
+**BLOCKED, nothing executed.** All 22 `run-*.sh` scripts use Docker, and the only daemon is the production one. Runbook with isolation checks, versions (Postgres 17, Redis 7, Kafka 3.9), ports (none published), per-script commands/expected counts/cleanup, and a gaps table (no scripts for auth-svc, messaging-svc, email-worker Kafka/SMTP-TLS, Kafka SSL listener, partitioner vs real aiokafka, ws-gateway multi-node): `FINAL_REMEDIATION_REPORT.md` (section below).
 
 ## 14. Docker build status
 
-**BLOCKED, no image built.** Static review of all 12 Dockerfiles, exact build/verification commands, pass criteria: `DOCKER_BUILD_RUNBOOK.md`. Static findings: ws-gateway has no `EXPOSE`/`HEALTHCHECK` (F-D1, open); billing-svc and sticky-relay both expose 8010; the auth-svc font reaches the build context (`.dockerignore` allows it).
+**BLOCKED, no image built.** Static review of all 12 Dockerfiles, exact build/verification commands, pass criteria: `FINAL_REMEDIATION_REPORT.md` (section below) (section "Merged record: Docker image validation runbook (dedicated non-production builder only)"). Static findings: ws-gateway has no `EXPOSE`/`HEALTHCHECK` (F-D1, open); billing-svc and sticky-relay both expose 8010; the auth-svc font reaches the build context (`.dockerignore` allows it).
 
 ## 15. Legacy parity status
 
-**No service is PARITY VALIDATED.** Matrix by surface, per-service status, legacy images needed (all built from commit `63ecf26b`) and the difference-classification rules: `PARITY_RUNBOOK.md`. Intentional security deviations, documented so they are not mistaken for regressions: **SEC-1** DLQ PII minimisation, **SEC-2** STARTTLS forced when credentials are configured. Earlier `PARITY_VALIDATED` labels on doc-converter and sticky-relay are not tied to a revision hash and are downgraded.
+**No service is PARITY VALIDATED.** Matrix by surface, per-service status, legacy images needed (all built from commit `63ecf26b`) and the difference-classification rules: `FINAL_REMEDIATION_REPORT.md` (section below) (section "Merged record: Legacy differential parity: matrix and runbook"). Intentional security deviations, documented so they are not mistaken for regressions: **SEC-1** DLQ PII minimisation, **SEC-2** STARTTLS forced when credentials are configured. Earlier `PARITY_VALIDATED` labels on doc-converter and sticky-relay are not tied to a revision hash and are downgraded.
 
 ## 16. Remaining blockers
 
@@ -112,7 +136,7 @@ Advisory DB commit `10db6998` (2026-11-24 22:47 +0100), 1567 advisories, 411 loc
 5. OpenTelemetry export (owner decision Q-OTEL and the production-endpoint question).
 6. ws-gateway `HEALTHCHECK`/`EXPOSE`; messaging-svc has no database tests; region-bridge not migrated; graph-gw approval unsigned.
 7. Open owner decisions from the register (D-01, D-02a/b, BW2-03, D-06, D-T1, D-C1, D-I1..D-I10, `deunicode` slugs, the other four Q-LEGACY-FLAWS items).
-8. CI has never run on GitHub; `UNVALIDATED_SOURCE_CHANGES.md` and `MIGRATION_STATUS.md` headers still carry pre-remediation wording (only the lines this work falsified were corrected).
+8. CI has never run on GitHub; `MIGRATION_STATUS.md` (section "Merged record: Unvalidated source changes") and `MIGRATION_STATUS.md` headers still carry pre-remediation wording (only the lines this work falsified were corrected).
 
 ## 17. Production safety
 
@@ -149,4 +173,744 @@ Legend: SIU = SOURCE IMPLEMENTED, UNVALIDATED; CV = COMPILE VALIDATED; SA = STAT
 
 ## 19. Artifacts
 
-`REMEDIATION_TRACKER.md` (13 defects), `DEPENDENCY_AUDIT.md`, `INTEGRATION_TEST_RUNBOOK.md`, `DOCKER_BUILD_RUNBOOK.md`, `PARITY_RUNBOOK.md`, `OPENTELEMETRY_GAP_ASSESSMENT.md`, `OPENTELEMETRY_IMPLEMENTATION_PROPOSAL.md`, `logs/` (deny/audit before and after, test summaries, lock hash), `SOURCE_SHA256_final.txt`, `changes-this-remediation-phase.diff` (26 files), earlier phase: `../2026-11-25-validation/`. Final `Cargo.lock` sha256 `c704153260f0aba56a001f898913b7376360cd1bf2ee23003860393564f2cea6`; versus the frozen lock `fde785e2...` the only differences are +5 workspace members, +6 lettre packages, +4 ab_glyph packages and the `url`/`form_urlencoded` patch bump (verified by name+version diff).
+`FINAL_REMEDIATION_REPORT.md` (section below) (13 defects), `FINAL_REMEDIATION_REPORT.md` (section below), `FINAL_REMEDIATION_REPORT.md` (section below), `FINAL_REMEDIATION_REPORT.md` (section below) (section "Merged record: Docker image validation runbook (dedicated non-production builder only)"), `FINAL_REMEDIATION_REPORT.md` (section below) (section "Merged record: Legacy differential parity: matrix and runbook"), `FINAL_REMEDIATION_REPORT.md` (section below), `FINAL_REMEDIATION_REPORT.md` (section below), `logs/` (deny/audit before and after, test summaries, lock hash), `SOURCE_SHA256_final.txt`, `changes-this-remediation-phase.diff` (26 files), earlier phase: `../2026-11-25-validation/`. Final `Cargo.lock` sha256 `c704153260f0aba56a001f898913b7376360cd1bf2ee23003860393564f2cea6`; versus the frozen lock `fde785e2...` the only differences are +5 workspace members, +6 lettre packages, +4 ab_glyph packages and the `url`/`form_urlencoded` patch bump (verified by name+version diff).
+
+
+---
+
+## Merged record: Remediation tracker (2026-11-25, session 2)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/REMEDIATION_TRACKER.md` (last modified 2026-11-25, SHA-256 `da469bcdad1765b1…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Working copy: `/home/blisswork/work/rust-migration-wc/Bliss-Work` (not a git repo; the prompt's `/home/blisswork/work/Bliss-Work` does not exist).
+Concurrent-change check: all `*.rs`/`Cargo.toml` hashes matched `evidence/2026-11-25-validation/SOURCE_SHA256_after_gate.txt` at start (no other-session edits).
+Backup before this phase: `/home/blisswork/backups/rust-migration-wc-pre-remediation-20261125T073630Z.tar.gz`.
+Host: Blisswork-prod (owner-authorised build host; no Docker, no prod containers/Kafka/DB touched).
+
+| ID | Crate | Root cause | Expected | Files | Tests | Result |
+|---|---|---|---|---|---|---|
+| R-01 | workspace | lock integrity | frozen lock + members, all registry pkgs checksummed | Cargo.lock | `cargo metadata --locked` | PASS (372 registry pkgs, 0 without checksum) |
+| R-02 | email-worker | `smtp-lettre = []`, no lettre | lettre 0.11 optional dep, feature-gated | Cargo.toml, Cargo.lock (+6 pkgs: async-trait, email-encoding, email_address, lettre 0.11.24, nom 8.0.0, quoted_printable; nothing else changed) | 8 new loopback/unit tests | PASS (compile+clippy+tests, all features). TLS handshakes NOT exercised |
+| R-03 | email-worker | Opportunistic TLS + credentials = AUTH in cleartext (legacy and lettre behaviour) | credentials force STARTTLS | lettre_transport.rs (`tls_mode`) | `credentials_are_never_sent_to_a_server_that_does_not_offer_starttls`, `tls_mode_...` | PASS. INTENTIONAL SECURITY DEVIATION |
+| R-04 | email-worker | DLQ copied `email` field and raw SMTP reply (addresses) to Kafka | no addresses in new DLQ records; shape + ids kept | dlq.rs, testkit.rs | 3 new dlq tests, enabled privacy test, log-capture test | PASS. INTENTIONAL SECURITY DEVIATION from legacy (Q-LEGACY-FLAWS decided by owner) |
+| R-05 | telemetry-svc | `python_json_sorted` left DEL (0x7f) literal; CPython `ensure_ascii` escapes it (`\u007f`) | CPython parity | activity.rs | CPython-generated differential test | FIXED (found by new differential) |
+| R-06 | messaging-svc/telemetry/ws/task/integrations | the 7 earlier failures | see COMPILE_AND_UNIT_GATE.md | various | re-verified + hardened (Go escape edge cases, retry_delay boundary matrix) | PASS |
+| R-07 | auth-svc | `GET /auth/captcha` + PNG renderer never ported (Q-CAPTCHA); login/registration unusable without a way to obtain a challenge | route + renderer ported from `captcha_image.py` (same constants, 8 styles, per-glyph width/shear/ripple/rotation, connector curves, global ripple); CSPRNG answer separate from cosmetic RNG; `replaces` invalidation; `Cache-Control: no-store`; 422 for `replaces` > 64 | `captcha_image.rs` (new), `captcha.rs` (`generate_challenge`/`issue`), `routes/captcha.rs` (new), `routes/mod.rs`, `Cargo.toml`, `assets/fonts/` (font + licence copied beside the crate) | 21 captcha tests (PNG validity with independent CRC/zlib reader, determinism, all styles, dark-pixel legibility check, case cue, lifecycle: single use, case-sensitive, attempts, expiry, replay, refresh, exempt, disabled) + visual review of 6 samples | PASS (unit). New deps: `ab_glyph` 0.2.32, `ab_glyph_rasterizer` 0.1.10, `owned_ttf_parser` 0.25.1, `ttf-parser` 0.25.1 (flate2/crc32fast already in lock). NOT validated: Redis-backed store, human/OCR legibility review, client rendering |
+| R-08 | bliss-kafka | `ssl.minimum.tls.version` is not a librdkafka 2.12.1 property: any client with a CA configured failed to build | property removed; cert + hostname verification made explicit; TLS 1.2 floor proven against the real client | `security.rs`, `tests/tls_floor.rs`, `tests/data/test-ca.pem` | 5 offline tests against real librdkafka + 2 loopback experiments (TLS 1.0/1.1 refused, 1.2/1.3 accepted, hostname mismatch refused, matching control accepted) | PASS. Floor relies on bundled OpenSSL 3.6.3 defaults (`ssl-vendored`), recorded |
+| R-09 | email-worker | Dockerfile built without `smtp-lettre`: image compiles, binary REFUSES TO START | SMTP in every normal build | `Cargo.toml` (`default = ["smtp-lettre"]`), `Dockerfile` (explicit `--features smtp-lettre`), `mail.rs` (message + doc), `REQUESTS.md` | 3 tests: default build creates a transport; feature-off build refuses; manifest/Dockerfile contract. `cargo check` x3 configs, lock byte-identical | PASS (static + unit). Image build BLOCKED |
+| R-10 | ws-gateway | binary handled only SIGINT; `docker stop` SIGTERM skipped graceful shutdown (audit F-ws-01) | SIGTERM and SIGINT both shut down gracefully | `shutdown.rs` (new), `lib.rs`, `bin/ws-gateway.rs` | one sequential test: pending without a signal, completes on a real SIGTERM sent via `kill` | PASS (unit). Found while writing the Docker runbook |
+| R-11 | workspace deps | RUSTSEC-2026-0592 in `url` 2.5.8 (not reachable: only `url` itself calls `.origin()`) | patched | `Cargo.lock` (url 2.5.9, form_urlencoded 1.2.3) | cargo deny + audit re-run: exit 0 | FIXED |
+| R-12 | policy | `0BSD` (quoted_printable via lettre) not in allow-list; chrono/rskafka justification and `audit.sh` stale after the rdkafka switch | policy matches reality | `deny.toml`, `.cargo/audit.toml`, `tools/dev/audit.sh` | `audit.sh` reachability section passes | FIXED (reviewable policy change) |
+| R-13 | docs | Q-LETTRE, Q-CAPTCHA (partly), Q-LEGACY-FLAWS (DLQ part) answered; stale "never compiled/BLOCKED" lines | records match evidence | `OWNER_DECISIONS_REGISTER.md`, `auth-svc-migration.md`, `email-worker-migration.md`, `REMAINING_IMPLEMENTATION_GAPS.md` | n/a | DONE (targeted lines only; `UNVALIDATED_SOURCE_CHANGES.md`, `MIGRATION_STATUS.md` headers NOT rewritten) |
+
+
+---
+
+## Merged record: Dependency audit: cargo deny + cargo audit (2026-11-25)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/DEPENDENCY_AUDIT.md` (last modified 2026-11-25, SHA-256 `3132128ff6afefa8…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Written for: the release owner and security reviewer. Evidence class: executed tools, real output (`deny.log`, `audit3.log` are quoted below).
+
+### How it was run (isolated)
+
+| Item | Value |
+|---|---|
+| Tools | `cargo-deny 0.22.1`, `cargo-audit 0.23.0`, installed with `cargo install --locked --root <scratch>/tools` using a **separate `CARGO_HOME`** and `CARGO_TARGET_DIR` under the session scratch directory |
+| Not touched | `~/.cargo/bin` (14 entries before and after), global toolchains, the 36 GB `cargo-target`, any production service |
+| Advisory DB | RustSec `advisory-db` HEAD `10db6998b5d74ec438bcf0763125bd425a068a8f`, committed **2026-11-24 22:47 +0100** (one day old), **1567 advisories** loaded, 411 lock entries scanned |
+| `cargo audit` fetch | its own fetch failed twice (`Failed to consume the pack` / `Transport handshake failed`, a transport problem, not an audit result); it was run with `--db <deny-fetched clone> --no-fetch`, which is the same RustSec data `cargo deny` had just fetched |
+| Policy | the repo's own `deny.toml` (all-features graph), `.cargo/audit.toml`, and the reachability conditions of `tools/dev/audit.sh` |
+| Commands | `cargo deny --locked check --show-stats`; `cargo audit --db <db> --no-fetch`; `audit.sh` (reachability part, final `cargo audit` line replaced by the above) |
+
+### Results
+
+| Run | Before fixes | After fixes |
+|---|---|---|
+| `cargo deny check` | **FAILED**: advisories 1 error, licenses 1 error (exit 5) | **ok** (exit 0): advisories ok, bans ok (22 warnings), licenses ok, sources ok |
+| `cargo audit` | **1 vulnerability** + 1 allowed warning (exit 1) | 0 vulnerabilities, 1 allowed warning (exit 0) |
+| `audit.sh` reachability | chrono condition **stale** (expects `rskafka`, which no longer exists) | passes with the corrected expectation |
+
+### Findings
+
+| # | Identifier | Crate | Severity | Reachable? | Exploitable here? | Recommendation | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | **RUSTSEC-2026-0592** (stack overflow in `Url::origin()` on deeply nested `blob:` URLs) | `url` 2.5.8 (via reqwest, redis, sqlx, lettre) | vulnerability (DoS: process abort) | **No.** Searched all 266 registry crates in the normal build graph: only `url` itself calls `.origin()` (`quirks.rs`, `lib.rs`); no first-party code and no other dependency does | **No**: nothing can feed an untrusted `blob:` URL to `origin()` | upgrade to >= 2.5.9 | **FIXED**: `cargo update -p url --precise 2.5.9`; lock delta = `url` 2.5.8 -> 2.5.9 and its own dependency `form_urlencoded` 1.2.2 -> 1.2.3, nothing else |
+| 2 | licence policy: `0BSD` not allowed | `quoted_printable` 0.5.2 (via lettre 0.11 -> email-worker) | policy (not a vulnerability) | n/a (linked into email-worker) | n/a | 0BSD is permissive, OSI-approved, no attribution or copyleft duty: add to the allow-list | **FIXED**: `"0BSD"` added to `deny.toml` with a comment. A reviewable policy change, recorded here for the owner |
+| 3 | **RUSTSEC-2026-0192** (`ttf-parser` unmaintained, informational) | `ttf-parser` 0.25.1 <- `owned_ttf_parser` <- `ab_glyph` 0.2.32 <- **auth-svc** (the new CAPTCHA renderer) | informational, **no vulnerability reported** | yes, linked into auth-svc | **No**: the only font parsed is the bundled, unmodified DejaVu Sans Bold file embedded with `include_bytes!`; no untrusted font data ever reaches the parser. Same dependency would come with `fontdue`/`rusttype` alternatives | accept; re-evaluate if a maintained pure-Rust font parser is approved, or if the renderer ever loads external fonts | **ACCEPTED RISK** (documented here; `cargo audit` reports it as an allowed warning, `cargo deny` does not fail on it). Introduced by this remediation |
+| 4 | RUSTSEC-2026-0543 (`chrono` unmaintained, informational), ignored by policy | `chrono` 0.4.45, direct dep of **telemetry-svc** and **integrations-svc** | informational | yes | no: timestamp handling of validated values, not network parsing | keep the ignore; revisit with owner decision D-C1 | **STALE JUSTIFICATION FIXED**: policy text and `audit.sh` still said "only via rskafka", which left the workspace with the rdkafka switch (D-10). `deny.toml`, `audit.toml` and `audit.sh` now state and enforce the real dependents. Without this, `audit.sh` would have failed |
+| 5 | RUSTSEC-2023-0071 (rsa Marvin), RUSTSEC-2026-0459 (libsqlite3-sys), ignored by policy | `rsa`, `libsqlite3-sys` | vulnerabilities in lock-only crates | **No**: `cargo tree -i` for `rsa`, `libsqlite3-sys`, `sqlx-mysql`, `sqlx-sqlite` all print "nothing to print" | no | keep the ignores | **VERIFIED still valid** (re-proved on the final lock) |
+| 6 | duplicate versions (`bans.multiple-versions = "warn"`) | 22 crates: `base64`, `foldhash`, `hashbrown`, `nix`, `r-efi`, `rand`, `rand_chacha`, `rand_core`, `redox_syscall`, `syn`, `thiserror`, `thiserror-impl`, `getrandom` (3), `windows-sys` (3), `windows-targets`, `windows_*` (8 target triples) | hygiene | n/a | no | tolerated by policy (`warn`); most are Windows target crates never built on Linux, the rest are ecosystem splits (`rand` 0.8/0.9, `thiserror` 1/2) | **ACCEPTED** (policy-level warnings, unchanged) |
+| 7 | `license-not-encountered`: `MPL-2.0` allowance unused | n/a | hygiene | n/a | n/a | leave (harmless, may be needed by future crates) | accepted |
+
+No yanked crates (`yanked = "deny"` passed), no unknown registries or git sources (`sources ok`), no wildcard dependencies.
+
+### Dependency changes made during this remediation (complete list)
+
+| Change | Why |
+|---|---|
+| `+lettre 0.11.24`, `+async-trait 0.1.92`, `+email-encoding 0.4.3`, `+email_address 0.2.10`, `+nom 8.0.0`, `+quoted_printable 0.5.2` | Q-LETTRE (email-worker SMTP), explicit owner authorisation |
+| `+ab_glyph 0.2.32`, `+ab_glyph_rasterizer 0.1.10`, `+owned_ttf_parser 0.25.1`, `+ttf-parser 0.25.1` | CAPTCHA renderer (Q-CAPTCHA; font rasterization). `flate2` and `crc32fast` (PNG writer) were already in the lock with identical feature sets |
+| `url 2.5.8 -> 2.5.9`, `form_urlencoded 1.2.2 -> 1.2.3` | RUSTSEC-2026-0592 fix |
+| nothing else | verified by `name+version` diff of `Cargo.lock` against the frozen lock `fde785e2...` |
+
+### Residual / release notes
+
+* The advisory DB is a point-in-time snapshot (2026-11-24). Re-run both tools in CI at release time; `.github/workflows/rust-services.yml` has never executed on GitHub.
+* `cargo audit` could not fetch its own DB from this host; CI must fetch normally.
+* Duplicate-version warnings and the two informational "unmaintained" crates (`chrono`, `ttf-parser`) are the only open items. There are **no open vulnerabilities**.
+
+
+---
+
+## Merged record: Microservice build certification (2026-11-25)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/MICROSERVICE_BUILD_CERTIFICATION.md` (last modified 2026-11-25, SHA-256 `8a6d4c028690a928…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Written for: the release owner deciding whether the Rust microservices can produce their release executables. Evidence class: every status below was produced by a command executed on 2026-11-25; anything not executed is stated as such.
+
+### Verdict
+
+| | |
+|---|---|
+| Microservices discovered | **12** (12 Cargo packages, 12 Dockerfiles, 18 binaries: 12 primary + 4 messaging-svc helpers + 2 ws-gateway extras) |
+| Independent release builds (`cargo build -p <pkg> --release --locked`) | **12 succeeded, 0 failed** (plus 4 feature-configuration invocations, all exit 0: 16/16) |
+| Binaries verified (static) | **18 / 18** |
+| Docker images built | **0** (blocked: the only Docker daemon on this host is the production one) |
+| Services with missing features or dependencies | **none** in the build; two runtime-image points to confirm on a real builder (section 6) |
+| Production tracing lost by migration | **No**: it is not configured (section 8) and the Rust services cannot export traces anyway |
+
+Scope limits, stated first: the binaries were **built and inspected, never started**; the build ran on the **host toolchain**, not inside the Docker images, so these artifacts prove the code builds and what it links, not that the images build or the services run.
+
+### 1. Method
+
+* Snapshot: working copy `/home/blisswork/work/rust-migration-wc/Bliss-Work/rust-services` (the path `/home/blisswork/work/Bliss-Work` named in the task does not exist), `Cargo.lock` sha256 `c704153260f0aba5…`. The source tree was re-hashed against `SOURCE_SHA256_final.txt` after the builds: **identical, no file changed during the build window**, so this is a stable snapshot and no service needed deferral.
+* Toolchain: `cargo 1.100.0 (3acc79c0c 2026-11-05)`, release profile from the workspace manifest (`lto = "thin"`, `codegen-units = 4`, `strip = "symbols"`).
+* **Isolation from the concurrent session** (which was running the same kind of builds in the shared `cargo-target`): a **fresh, empty target directory** `/home/blisswork/work/cargo-target-cert` (final size 2.2 GB), my own log directory `cert-logs/`, 8 GB / 8-CPU cgroup cap, `nice 10`, and a disk watchdog at 60 GB free (never triggered; 122 GB free at the end). The first build (`auth-svc`) was a cold build of everything it needs; later services reuse dependency artifacts only where cargo's fingerprint (including the feature set) is identical, because each `-p` invocation resolves features for that package alone. Existing `cargo-target` (104 GB) was not touched or deleted.
+* Per service: build, then copy and hash each expected binary immediately (`/home/blisswork/work/cert-artifacts/`, 359 MB), then static inspection with `readelf`/`file`/`strings` (`cert-logs/binary-verification.json`; script: scratchpad `verify.py`). Nothing from the binaries was executed.
+* Expected binaries came from each Dockerfile's `install -D target/release/<bin>` lines, not from assumption.
+
+### 2. Certification table
+
+| Service | Cargo package | Release build | Binary verified | Docker build | Result |
+|---|---|---|---|---|---|
+| auth-svc | `auth-svc` | PASS (exit 0, 186s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| billing-svc | `billing-svc` | PASS (exit 0, 46s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| doc-converter | `doc-converter` | PASS (exit 0, 17s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| email-worker | `email-worker` | PASS (exit 0, 52s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| integrations-svc | `integrations-svc` | PASS (exit 0, 36s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| messaging-svc | `messaging-svc` | PASS (exit 0, 114s) | PASS (5 binaries) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| notification-svc | `notification-svc` | PASS (exit 0, 45s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| sticky-relay | `sticky-relay` | PASS (exit 0, 87s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| sticky-svc | `sticky-svc` | PASS (exit 0, 29s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| task-svc | `task-svc` | PASS (exit 0, 46s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| telemetry-svc | `telemetry-svc` | PASS (exit 0, 47s) | PASS (1 binary) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+| ws-gateway | `ws-gateway` | PASS (exit 0, 66s) | PASS (3 binaries) | NOT RUN (blocked) | **RELEASE BUILD + BINARY VERIFIED; IMAGE UNVERIFIED** |
+
+"Binary verified" means all of: file exists in `target/release`, size > 0, ELF64 x86-64, executable bit, glibc symbol requirement <= 2.41 (Debian trixie), and every `NEEDED` library is either glibc base, `libsasl2.so.2` or `libz.so.1` (section 6). Builds produced **no compiler warnings or errors** (no `warning`/`error` line in any of the 16 logs).
+
+### 3. The 18 binaries
+
+| Service | Binary | Bytes | sha256 (first 16) | max GLIBC needed | Non-base shared libraries |
+|---|---|---|---|---|---|
+| auth-svc | `auth-svc` | 27,882,200 | `b71d02c930c2e72b…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| billing-svc | `billing-svc` | 19,979,576 | `13b6ccbbb87db9ea…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| doc-converter | `doc-converter` | 1,478,440 | `d08632dd1c68bf5d…` | 2.39 | base libc only |
+| email-worker | `email-worker` | 19,238,712 | `1d088096fb6e72e1…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| integrations-svc | `integrations-svc` | 19,161,144 | `ef7d06474097fa42…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| messaging-svc | `messaging-svc` | 23,753,688 | `e5486b3d2395b68c…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| messaging-svc | `prune-event-tables` | 3,975,600 | `6a6013984b6b5b46…` | 2.34 | base libc only |
+| messaging-svc | `gc-attachments` | 4,781,576 | `abbd3bea5002bd82…` | 2.34 | base libc only |
+| messaging-svc | `redrive-dead-letters` | 6,817,216 | `9f8732c197a9762d…` | 2.34 | base libc only |
+| messaging-svc | `backfill-threads` | 6,602,872 | `0def8b954d34a0cd…` | 2.34 | base libc only |
+| notification-svc | `notification-svc` | 19,119,288 | `27cda774d224f48a…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| sticky-relay | `sticky-relay` | 12,184,088 | `1511965994c259b0…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| sticky-svc | `sticky-svc` | 18,331,192 | `27d55bb588a4a4bf…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| task-svc | `task-svc` | 21,480,440 | `cab239d11e6f8d37…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| telemetry-svc | `telemetry-svc` | 20,559,736 | `4c977422620fd02f…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| ws-gateway | `ws-gateway` | 18,352,440 | `0aa4f0b800db7f15…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| ws-gateway | `delivery-svc` | 16,238,488 | `ad7d0c47b902ba94…` | 2.38 | libsasl2.so.2, libz.so.1 |
+| ws-gateway | `outbox-redrive` | 12,189,016 | `c69043f23fed4d10…` | 2.38 | libsasl2.so.2, libz.so.1 |
+
+Full hashes and ELF fields: `cert-logs/binary-verification.json`. These hashes identify the **host-built** artifacts only; images built in `rust:trixie` will differ (different toolchain image, paths, link environment).
+
+### 4. Feature configurations
+
+Only `email-worker` defines features (`default = ["smtp-lettre"]`). No other service has a `[features]` table, so there is nothing further to vary. `ws-gateway` was additionally built with the Dockerfile's exact `--bin ws-gateway --bin delivery-svc --bin outbox-redrive` command (exit 0, same three binaries).
+
+#### email-worker SMTP support (explicit verification)
+
+| Build command | sha256 (first 16) | Bytes | lettre code linked | "refusing to start rather than drop mail" path |
+|---|---|---|---|---|
+| `cargo build -p email-worker --release --locked` | `1d088096fb6e72e1…` | 19,238,712 | yes | absent |
+| `… --all-features` | `1d088096fb6e72e1…` | 19,238,712 | yes | absent |
+| `… --features smtp-lettre` (the Dockerfile command) | `1d088096fb6e72e1…` | 19,238,712 | yes | absent |
+| `… --no-default-features` | `ed23a188a5511206…` | 18,811,128 | no | **present** |
+
+* The **default**, **`--all-features`** and **Dockerfile-command** builds are **byte-identical** (same SHA-256): the production build configuration is the SMTP build.
+* The default binary contains the lettre code (`lettre-0.11` source paths) and **does not contain** the refusal message, because that branch is compiled out when `smtp-lettre` is on. The `--no-default-features` build is different (smaller, no lettre, **contains** the refusal message): the failure mode found earlier is real and is now excluded from the shipped configuration.
+* Behavioural proof that the default build creates a transport and the feature-off build refuses is in the unit tests (`a_build_with_smtp_starts_a_transport`, `a_build_without_smtp_refuses_to_start`, 2026-11-25 remediation). The service was not started here.
+
+### 5. Dockerfile cross-check (static)
+
+For all 12 Dockerfiles: the build command is the certified `cargo build --release --locked -p <pkg>` (email-worker adds `--features smtp-lettre`, ws-gateway adds the three `--bin` flags); every `install -D target/release/<bin>` names a binary that was built; every `COPY --from=build /out/<x>` is produced by an `install`; every binary a package builds and the image is meant to ship is copied. **No mismatch found.** Notes: `notification-svc` copies its main binary a second time as `/app/prune-event-tables`; `src/main.rs` selects prune mode from `argv[0]` (source-level check, not executed). `ws-gateway` has no `EXPOSE`/`HEALTHCHECK` (known, unrelated to buildability).
+
+### 6. Runtime dependencies versus the images
+
+Runtime layer of every service image: `debian:trixie-slim` + `ca-certificates` + `libsasl2-2` (doc-converter: LibreOffice base, its binary needs only glibc).
+
+| Check | Result |
+|---|---|
+| glibc | highest symbol version required is **2.39** (doc-converter) and 2.38 elsewhere; trixie ships 2.41, so **compatible** (the host has 2.43, so this was worth measuring) |
+| `libsasl2.so.2` (librdkafka SASL) | provided by `libsasl2-2`, which every Dockerfile installs: **satisfied** |
+| `libz.so.1` | needed by 11 of 12 primary binaries. Provided by `zlib1g`, which Debian's slim base carries as a dependency of core packages: **expected present, UNVERIFIED** (no image was inspected; confirm with `docker run --rm --entrypoint ldd <image> /app/<bin>` on the builder) |
+| OpenSSL, zstd, curl | **not** dynamically linked (vendored/static), so the runtime layer needs none |
+| messaging-svc helpers, doc-converter | glibc only |
+
+No missing library was found, but the `libz.so.1` line is an inference, not a measurement of the image.
+
+### 7. Docker builds
+
+**Not executed.** The only Docker daemon on this host is the production daemon, which the owner's rules exclude; no Docker command was run. Nothing in this document supports a claim that an image builds. Exact commands and post-build checks are in `DOCKER_BUILD_RUNBOOK.md`. The host-built binaries above remove the main source-level unknowns (the code compiles per service, the Dockerfile references are right, glibc and library needs fit the runtime base), but image builds remain **BLOCKED**.
+
+### 8. Production tracing (OpenTelemetry)
+
+| Evidence | Finding |
+|---|---|
+| `.env.prod`: `grep -c '^OTEL_EXPORTER_OTLP_ENDPOINT=.' .env.prod` (the authorised check; no values read) | **0**: no non-empty endpoint line. File last modified 2026-11-12 |
+| `docker-compose.prod.yml` | no `OTEL_*` variable and no `${OTEL…}` interpolation for any service; services take their environment from `.env.prod` via the shared anchor. The file only *defines* an `otel-collector` service (Tempo/Prometheus/Loki fan-out) |
+| `.env.example` | ships `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` as an example default; `.env.prod` does not carry it |
+| Legacy gating (`services/shared/tracing/tracing.py`) | tracing is a **no-op when the endpoint is unset or empty** |
+| Rust services | `Cargo.lock` has **0** OpenTelemetry packages; no binary links an exporter. `sticky-svc` and `telemetry-svc` contain the `OTEL_EXPORTER_OTLP_ENDPOINT` gate; the sticky-svc binary even carries the log text "*OTEL_EXPORTER_OTLP_ENDPOINT is set but this build has no OpenTelemetry exporter; only Kafka traceparent headers are produced*" |
+
+**Conclusion: production tracing is not configured today, so nothing that exists would be lost when a service moves to Rust.** This **resolves the concern raised in `FINAL_REMEDIATION_REPORT.md` section 12**: decision D-I8's premise (production runs with the endpoint unset) is **consistent** with `.env.prod`. Rust services cannot export traces; they are at parity with production's *current* behaviour, and would diverge from legacy only if someone later sets the endpoint (then legacy exports, Rust warns and does not).
+Limits of this evidence: only `.env.prod` was authorised and checked; the other `env_file` secret files the compose mentions were not read; running containers were not inspected (that would require the production Docker daemon).
+Separate pre-existing gap noticed: the collector's `logs/activity` exporter targets `http://telemetry-svc:8006/telemetry/otlp/logs`, a route that **neither** the legacy telemetry-svc (production checkout `ac10fa2f`) nor the Rust one serves. Not caused by the migration.
+
+### 9. Concurrent sessions
+
+* Another session ran its own per-service builds in the shared `cargo-target` (logs in `build-logs/`, not mine) while I built in a separate target directory; neither touched the other's files, and I did not stop its processes. Its results are not used as evidence here.
+* The production checkout is being edited by another session (HEAD moved to `ac10fa2f` during this work). I wrote nothing there.
+* No source file changed during my build window (verified by re-hashing), so no service certification was deferred.
+
+### 10. What this certification does NOT establish
+
+Image builds (BLOCKED); that any service starts or serves correctly; the 155 infrastructure tests (still blocked); legacy parity; `libz.so.1` in the runtime image (inference); reproducibility of these hashes inside Docker. Status of every service therefore remains **COMPILE VALIDATED + RELEASE-BUILD VERIFIED on the host**, not INTEGRATION VALIDATED, PARITY VALIDATED or RELEASE CANDIDATE.
+
+### 11. Artifacts
+
+`cert-logs/` (16 build logs, `results.tsv`, `binary-verification.json`), binaries in `/home/blisswork/work/cert-artifacts/` (359 MB, kept), fresh target `/home/blisswork/work/cargo-target-cert` (2.2 GB, kept; safe to delete when no longer needed). `cargo-target` (104 GB) untouched.
+
+
+---
+
+## Merged record: Compile + unit-test gate, 2026-11-25
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-validation/COMPILE_AND_UNIT_GATE.md` (last modified 2026-11-25, SHA-256 `f11603d562e9a683…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+**Host:** Blisswork-prod, by explicit owner authorisation on 2026-11-25 ("continue within this vm only; i authorise it").
+This is an exception to the earlier "never build on prod" rule. Guardrails used: host `cargo` (no Docker, no production
+container/network/Kafka touched), `systemd-run` scope capped at 12 GB RAM / 6 CPUs, `nice 10`, a watchdog that kills cargo
+below 80 GB free, target dir `/home/blisswork/work/cargo-target` (36 GB peak; removed after the loop). Free disk stayed >190 GB.
+Toolchain: rustc/cargo 1.100.0 (`rust-toolchain.toml`).
+
+### Status moved
+| Item | Result |
+|---|---|
+| Lockfile recovery | Hand-edited lock (corrupt copy kept: `Cargo.lock.handedited-corrupt`) replaced by the FROZEN lock (sha256 `fde785e2...`, verified against the handoff) + 5 new workspace members. **No external version bumps**: the "25 undocumented bumps" were artefacts of the hand edit. `cargo metadata --locked` passes. The 23 duplicate package *names* are legitimate multi-version crates and also exist in the frozen lock. |
+| `cargo check --workspace --all-targets --locked` | PASS |
+| `cargo clippy --workspace --exclude email-worker --all-targets --all-features --locked -- -D warnings` | PASS |
+| `cargo clippy -p email-worker --all-targets --locked -- -D warnings` (default features) | PASS. `--all-features` is **not** possible: `smtp-lettre = []` has no `lettre` crate (Q-LETTRE, see below) |
+| `cargo fmt --all -- --check` | PASS (rustfmt applied once, tree-wide) |
+| `cargo test --workspace --locked --no-fail-fast` | first run 1225 passed / 7 failed / 129 ignored; after the fixes below, all 6 affected crates re-ran green (705 passed / 0 failed / 96 ignored) |
+
+NOT done by this gate (still `SOURCE_IMPLEMENTED`, not validated): the `#[ignore]` Postgres/Redis/Kafka suites, differential
+parity, Docker builds, cargo deny/audit, observability diff. Nothing here is PARITY_VALIDATED.
+
+### Compile defects fixed (all were never-seen-by-rustc code)
+bliss-redis private `ConnectionInfo.addr` (use `set_addr`); auth-svc 4x `query(&format!(..))` temporaries + a closure lifetime
+(`admin_reads`); `ZoneRules` not `Sync` (telemetry, also broke two axum `Handler` impls); ws-gateway fan-out future not `Send`
+(`router.rs::persist_chunks`: closure inside `stream::iter().buffered()`); telemetry `main.rs` use-after-partial-move;
+messaging missing `IntoResponse` / `sqlx::Row` imports; `ws-gateway/frames.rs` `.expect` removed (finding F-X/ws);
+`bliss-kafka` `chunks_exact` -> `as_chunks::<4>()` (murmur2; vectors still pass).
+`clippy.toml`: `large-error-threshold = 256` (handler error types are 128-216 B; ~500 `result_large_err` hits).
+Design-neutral lints carry `#[allow(.., reason = "..")]` (too_many_arguments, type_complexity, result_unit_err, should_implement_trait).
+`clippy --fix` removed two imports used only by test modules (billing `json`, task-svc `normalize_project_name`); restored in the test modules.
+Dead assignments removed in `auth-svc/aeiv.rs` and `archive.rs` (behaviour unchanged: value was never read).
+`ws-gateway/ack.rs::retry_delay`: real (tiny) defect: `Duration::from_secs_f64` rounds to nearest, so a draw just below 1.0 returned exactly the window
+instead of strictly below it; now floored to ns and held to `window-1`.
+
+### The 7 unit-test failures, classified (record test errors separately from code defects)
+| Test | Verdict | Evidence |
+|---|---|---|
+| telemetry `detail_json_matches_python_sorted_ascii_dumps` | **test wrong** | legacy `ingest.py:234` `json.dumps(.., sort_keys=True)` has default `ensure_ascii=True`; Rust output `é`/`😀` is right |
+| messaging `rewrite_remaps_drops_and_sorts_like_go` | **test wrong** | Go `json.Marshal` HTML-escapes `<`/`>` to `<`/`>`; test's own comment said "HTML escaped" |
+| task-svc `the_read_gate_binds_the_caller_everywhere` | **test wrong** | legacy `_AUTHORIZED_PROJECT` names `:me` 5 times; Rust SQL has 5, test expected 6 |
+| telemetry `cursors_round_trip_...` | **test wrong** | payload of 69 bytes is 3-aligned: no spare base64 bits, so a changed last char is just another valid cursor. Rewritten with a 62-byte payload; decoder correctly rejects non-canonical (legacy re-encode check) |
+| ws-gateway `retry_delay_is_full_jitter...` | **code defect (minor)** | see above |
+| integrations-svc doctest `maintenance (line 3)` | **doc defect** | CLI usage snippet compiled as Rust; fenced as `text` |
+| email-worker `transient_failures_retry_then_dead_letter...` | **test asserted a fix, code = legacy** | `worker_dlq_envelope` is a faithful port of `_to_dlq` (deny-list only); legacy test `test_dlq_never_carries_the_raw_secret_url` asserts the email survives. Test now pins legacy parity; the fixed-behaviour assertion is kept as an `#[ignore]`d test pending **Q-LEGACY-FLAWS** (owner) |
+
+Also checked: ws-gateway bin const `MAX_PUSH_RECIPIENTS` was unused, but the 50 000-recipient cap (Go `MaxBatchRecipients`) is enforced in `push.rs::authorize_batch` (413 `too_large`, unit-tested). Duplicate removed; no parity gap.
+
+### Open
+* **Q-LETTRE:** adding `lettre` was blocked by the permission check pending an explicit instruction; `smtp-lettre` therefore still uncompiled, `lettre_transport.rs` never compiled.
+* **Q-LEGACY-FLAWS** now has a concrete test waiting on the owner's answer.
+* Evidence binds to the source hashes in `SOURCE_SHA256_after_gate.txt`; full change set vs the pre-validation backup in `changes-since-pre-validation-backup.diff`.
+
+
+---
+
+## Merged record: OpenTelemetry gap assessment (2026-11-25)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/OPENTELEMETRY_GAP_ASSESSMENT.md` (last modified 2026-11-26, SHA-256 `dd36ff5ae3df0dd0…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/migration/rust/evidence/2026-11-25-remediation/OPENTELEMETRY_IMPLEMENTATION_PROPOSAL.md` | [OpenTelemetry implementation proposal (NOT approved, NOT built)](#merged-record-opentelemetry-implementation-proposal-not-approved-not-built) | `abcc294dfccc4314` |
+
+
+Written for: the migration owner deciding Q-OTEL, and the engineer who would implement it.
+
+### Status (the only accurate classification)
+
+**TRACE CONTEXT PROPAGATION IMPLEMENTED — OPENTELEMETRY EXPORT NOT IMPLEMENTED**
+
+`Cargo.lock` contains **0** `opentelemetry*` / `tracing-opentelemetry` packages (checked: `grep -c opentelemetry Cargo.lock` = 0). No Rust service
+creates a span, runs an SDK, or exports anything over OTLP. What exists is W3C `traceparent` header logic in three services plus one Kafka-header
+accessor. This must not be described as "OpenTelemetry integration" in any status document.
+
+### What exists
+
+| Capability | Where | Real behaviour | Gate |
+|---|---|---|---|
+| Parse / validate inbound `traceparent` (+ `tracestate`) | `telemetry-svc/src/trace.rs`, `sticky-svc/src/trace.rs`, `integrations-svc/src/trace.rs` | syntactic W3C check (version, 32-hex trace id, 16-hex span id, neither all-zero, flags) | pure functions |
+| HTTP server-side context | `telemetry-svc` (`http_layer.rs`, task-local `TraceContext`) | continues the inbound trace id with a fresh span id, or starts a fresh root when the header is absent/invalid | only after `trace::enable(endpoint)` |
+| HTTP client propagation | `telemetry-svc` outbound calls (task-svc, auth-svc, messaging-svc) | stamps a child `traceparent` (+ `tracestate` if the parent carried a valid one) | same gate |
+| Kafka producer propagation | `sticky-svc`, `integrations-svc` outbox publishers (`workers.rs`) | one NEW trace per outbox row; header `traceparent` only (never `tracestate`, no baggage), valid `00-<32 hex>-<16 hex>-01` (an earlier invalid `u128` span id was replaced) | `OTEL_EXPORTER_OTLP_ENDPOINT` set and non-empty |
+| Kafka consumer extraction | `crates/bliss-kafka/src/consumer.rs` `w3c_traceparent()` accessor; used by telemetry's consumer | returns the raw header bytes | n/a |
+| Unit tests | 6 (telemetry) + 4 (sticky) + 4 (integrations) in the three `trace.rs` files | header grammar and child-context rules | run in the workspace gate |
+
+All of it is gated on `OTEL_EXPORTER_OTLP_ENDPOINT`, exactly as the legacy services gate `setup_tracing`.
+
+### What is missing
+
+| Item | State |
+|---|---|
+| Spans (SERVER per request, CLIENT per outbound call, CONSUMER/PRODUCER per message, DB spans) | **none created anywhere** |
+| Span lifecycle (start/end, status, error recording, attributes) | none |
+| OpenTelemetry SDK, OTLP exporter (gRPC 4317), batch processor, resource attributes (`service.name`, version), sampler | not present (0 crates) |
+| `tracing` -> OpenTelemetry bridge | not present |
+| Trace/log correlation (trace id on JSON log lines) | none: `bliss-observability` emits no trace/span id fields |
+| Exporter shutdown/flush on SIGTERM | n/a (no exporter) |
+| Sensitive-attribute filtering policy for span attributes (emails, tokens) | n/a, but must be designed with the exporter (see DLQ privacy work) |
+| Propagation in the other services | `ws-gateway`, `task-svc`, `notification-svc`, `messaging-svc`, `email-worker`: source comments say "Not ported: OpenTelemetry spans"; `auth-svc`, `billing-svc`: nothing |
+| Metrics | Prometheus-format `/metrics` per service (not OTel); no change needed for parity |
+
+Stale headers: the three `trace.rs` files still say "written without a compiler; never compiled or executed". They are compiled and unit-tested
+as of 2026-11-25 (not validated against a real collector).
+
+### Is real OpenTelemetry required by the migration specification?
+
+* The **legacy contract**: 11 legacy services wire OpenTelemetry (`setup_tracing`, FastAPI/httpx/SQLAlchemy/Kafka instrumentation, OTLP/gRPC export). It is a
+  **no-op unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set**.
+* The migration documents carry it as an **open owner decision, Q-OTEL** ("approve the OpenTelemetry crate set workspace-wide"), and
+  `REMAINING_WORK_BEFORE_SUCCESS` item 17 lists it as required before "OpenTelemetry coverage" may be claimed. Nothing approves the crates yet.
+* **Owner decision D-I8 says production runs with the endpoint UNSET**, so legacy production emits nothing.
+
+#### Finding that needs the owner's eyes (RESOLVED later the same day: `.env.prod` count = 0, endpoint NOT set; see `MICROSERVICE_BUILD_CERTIFICATION.md` section 8. Original text kept below)
+
+The shipped production wiring points the other way:
+
+* `docker-compose.prod.yml` runs an `otel-collector` service (`otel/opentelemetry-collector-contrib:0.115.1`) with **no `profiles:` gate**;
+* every service inherits `env_file: .env.prod` (`<<: *svc-defaults`);
+* `.env.example` line 214 ships `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` as the default.
+
+If `.env.prod` was created from that example, **production legacy services are exporting traces today, and D-I8's premise is wrong**. Cutting a service over
+to its Rust replacement would then silently drop that service from distributed traces. I did not read `.env.prod` (it holds secrets). The owner can settle it
+without exposing any value: `grep -c '^OTEL_EXPORTER_OTLP_ENDPOINT=.' .env.prod` (1 = set, 0 = unset).
+
+#### Conclusion
+
+* If the endpoint is **unset** in production: real OTel is NOT required for production parity; it is required only to honour the legacy behaviour when someone
+  sets the variable, and can be scheduled after cutover with a recorded deferral.
+* If it is **set**: real OTel is a **cutover blocker for every service** that is to be replaced (observability regression otherwise).
+* Either way it must stay `OPENTELEMETRY EXPORT NOT IMPLEMENTED` in every status document until the proposal is built and validated.
+
+An implementation proposal is in `OPENTELEMETRY_IMPLEMENTATION_PROPOSAL.md`. Nothing in it was built, and no observability infrastructure was touched.
+
+
+---
+
+### Merged record: OpenTelemetry implementation proposal (NOT approved, NOT built)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/OPENTELEMETRY_IMPLEMENTATION_PROPOSAL.md` (last modified 2026-11-25, SHA-256 `abcc294dfccc4314…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Written for: the owner (decision Q-OTEL) and the engineer who would implement it. Depends on the finding in `OPENTELEMETRY_GAP_ASSESSMENT.md` about whether
+production sets `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
+#### Decision requested
+
+Approve a single OpenTelemetry crate set for the whole workspace (Q-OTEL). Until then no Rust service may claim OpenTelemetry coverage.
+
+#### Scope (parity with the legacy behaviour, nothing more)
+
+Everything is **inert unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set and non-empty** (legacy gate). When set:
+
+1. A shared crate `bliss-otel` (new) owning: resource (`service.name`, `service.version`), OTLP/gRPC exporter with a batch processor and bounded queue, ParentBased
+   sampler (default always-on to match legacy), W3C TraceContext propagator, `init(service_name) -> Guard`, and **flush-on-drop**.
+2. `tracing` -> OpenTelemetry bridge so existing `tracing` spans become OTel spans; one init call in each `main`.
+3. HTTP: an axum/tower layer creating a SERVER span per request (continuing an inbound `traceparent`) and a reqwest wrapper creating a CLIENT span + injecting `traceparent`
+   (replaces the hand-rolled header code in the three `trace.rs` files, whose unit tests become the migration regression suite).
+4. Kafka: PRODUCER span + header injection in `bliss-kafka` producer; CONSUMER span + extraction in `bliss-kafka` consumer (the `w3c_traceparent()` accessor is the seed).
+5. DB: optional spans around `bliss-db` transactions (legacy had SQLAlchemy/asyncpg spans) with **no SQL text or parameters** as attributes.
+6. Log correlation (new, not in legacy): add `trace_id`/`span_id` to the JSON log line when a span is active.
+
+#### Crates (to be pinned with `--locked` and reviewed at approval time)
+
+`opentelemetry`, `opentelemetry_sdk` (rt-tokio), `opentelemetry-otlp` (grpc-tonic) and `tracing-opentelemetry`, versions mutually compatible and buildable on
+the pinned 1.100.0 toolchain. Expect `tonic`/`prost` (and their dependency trees) to enter the lock: this is the main supply-chain cost, so `cargo deny` and
+`cargo audit` must be re-run in the same change and the licence allow-list reviewed (see `DEPENDENCY_AUDIT.md`).
+
+#### Privacy and security requirements (non-negotiable)
+
+* Span attributes are an allow-list: ids, status codes, route templates, topic/partition/offset. **Never** emails, tokens, request bodies, SQL, SMTP replies,
+  `Authorization`/cookie headers, or secret URLs (same principle as the DLQ privacy fix). A unit test asserts redaction on every span builder.
+* Exporter failure must never fail a request or block shutdown (bounded queue, drop on overflow, 5 s flush timeout).
+* No new listening port; export is outbound-only to the configured endpoint.
+
+#### Phasing
+
+| Phase | Content | Exit evidence |
+|---|---|---|
+| 0 | owner decides Q-OTEL and the production-endpoint question | signed decision |
+| 1 | `bliss-otel` + `bliss-kafka` producer/consumer + one pilot service (telemetry-svc) | unit tests + a local `otel-collector` (logging exporter) integration test on an isolated host |
+| 2 | HTTP layers + remaining Kafka services (sticky-svc, integrations-svc, task-svc, notification-svc, ws-gateway, email-worker) | per-service trace continuity test across HTTP -> Kafka -> consumer |
+| 3 | auth-svc, billing-svc, messaging-svc | same |
+| 4 | differential: legacy vs Rust trace shapes (span names/kinds/attributes) against the same collector | diff report, accepted differences written down |
+
+#### Acceptance criteria
+
+* Zero spans and zero network I/O when the endpoint is unset (test).
+* With the endpoint set: one SERVER span per HTTP request continuing an inbound `traceparent`; PRODUCER/CONSUMER spans linked across Kafka; spans carry `service.name`.
+* No sensitive value in any exported attribute (test with a canary email/token).
+* Graceful shutdown flushes pending spans within 5 s; exporter outage does not change request latency beyond noise (load test).
+* `cargo deny`/`cargo audit` clean or documented; `Cargo.lock` delta limited to the approved crates.
+
+#### Not proposed here
+
+A metrics-over-OTLP pipeline (the Rust services keep Prometheus `/metrics`, matching legacy), logs-over-OTLP, and any change to the production collector or compose file.
+
+
+---
+
+## Merged record: Integration test runbook (isolated host only)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/INTEGRATION_TEST_RUNBOOK.md` (last modified 2026-11-26, SHA-256 `2b6cfb64d005355b…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/migration/rust/evidence/2026-11-25-remediation/DOCKER_BUILD_RUNBOOK.md` | [Docker image validation runbook (dedicated non-production builder only)](#merged-record-docker-image-validation-runbook-dedicated-non-production-builder-only) | `04be388e5b411ec5` |
+> | `docs/migration/rust/evidence/2026-11-25-remediation/PARITY_RUNBOOK.md` | [Legacy differential parity: matrix and runbook](#merged-record-legacy-differential-parity-matrix-and-runbook) | `1a332ebc439192b9` |
+
+
+Written for: the engineer or CI owner who will run the Rust migration's real-infrastructure suites on a **dedicated, disposable,
+non-production** machine. Status of everything below: **NOT EXECUTED** (BLOCKED, see "Why nothing was run").
+
+### Why nothing was run
+
+All 22 `run-*.sh` scripts start containers through `docker`, and the only Docker daemon on the authoring host is the production
+daemon (29 live task-board containers, Kafka data in a container layer, shared root volume). The owner's rule is "never start
+throwaway infrastructure on the production Docker daemon", so every script was inspected statically and none was executed.
+No native PostgreSQL, Redis or Kafka is installed on that host either, so there was no non-Docker alternative.
+Consequently **131 `#[ignore]` tests (inventory 2026-11-25) have not run**; the numbers in the final report list them as BLOCKED, never as passed.
+
+### 1. Host requirements (the "dev host")
+
+| Item | Requirement | Why |
+|---|---|---|
+| Machine | dedicated VM, >= 8 vCPU, >= 24 GB RAM, >= 150 GB own disk | Rust builds peaked at 36 GB `target/`; Kafka + Postgres + builds run together |
+| Docker | its **own** daemon, Docker Engine >= 24 with BuildKit | scripts rely on `--internal` networks, `--tmpfs`, `--cap-drop`, labels |
+| Network | **no route** to the production LAN/VPN/cloud VPC; egress only to the image registry and crates.io (can be cut after the "build online" step: scripts run tests with `CARGO_NET_OFFLINE=true`) | tests must not be able to reach prod brokers or databases |
+| Credentials | none from production: no `.env`, no `~/.docker/config.json` for the prod registry, no SSH agent forwarded, no cloud CLI profile | scripts generate random throwaway passwords themselves |
+| Toolchain | none installed on the host: `tools/dev/cargo.sh` runs cargo inside `bliss-rust-toolchain:1.100.0` | build `docker build -f rust-services/docker/toolchain.Dockerfile -t bliss-rust-toolchain:1.100.0 rust-services/docker` |
+| Source | copy of the **working copy** `rust-migration-wc/Bliss-Work` (not the frozen handoff, not the old partial `rust-services/` in the production checkout) with `rust-services/Cargo.lock` unchanged | evidence binds to `SOURCE_SHA256_after_gate.txt` plus the remediation manifest |
+
+#### Pre-flight isolation checks (all must pass before the first script)
+
+```bash
+# 1. the Docker daemon is local and empty of anything production
+docker context ls                       # only "default" (unix:///var/run/docker.sock); no ssh:// or tcp:// to prod
+docker ps -a                            # empty, or only containers you started
+docker network ls                       # bridge/host/none only
+# 2. no route to production (substitute the real prod addresses)
+ip route                                # default route must not lead into the production network
+for h in <prod-host-ip> <prod-kafka-ip> <prod-postgres-ip>; do ! timeout 3 bash -c "</dev/tcp/$h/22" && echo "unreachable: $h"; done
+# 3. no production secrets on disk
+test ! -e ~/.docker/config.json -o "$(grep -c prod ~/.docker/config.json 2>/dev/null)" = 0
+env | grep -iE 'password|secret|token|kafka|redis_url|database_url' && echo "REMOVE THESE" || echo "env clean"
+# 4. enough disk
+df -h /var/lib/docker /tmp
+```
+
+### 2. Versions and ports (all scripts)
+
+| Component | Image / version | Published host port | Notes |
+|---|---|---|---|
+| PostgreSQL | `postgres:17-alpine` | **none** (reached by container name on an `--internal` network) | tmpfs data, `fsync=off`, random passwords; roles `bliss_app` (NOSUPERUSER NOBYPASSRLS), `bliss_bypass` (BYPASSRLS, proves refusal), admin |
+| Redis | `redis:7-alpine` | none (6379 inside the network) | a second instance is `docker pause`d to prove the 250 ms response limit |
+| Kafka | `apache/kafka:3.9.0` single-node KRaft | none (9092 PLAINTEXT, SASL_PLAINTEXT listener for PLAIN / SCRAM-256 / SCRAM-512) | **no SSL listener exists in any script**, see gaps |
+| Python helper | `python:3.13-slim` | none | scripted fake sticky-svc / TLS fake provider in the differential scripts |
+| Legacy images | `task-board/<service>:63ecf26b` (built from git commit `63ecf26b`) | none | needed by interop/parity/differential scripts only; must be BUILT on the dev host from that commit |
+
+Every script creates `docker network create --internal --label <label>` (no gateway, no outbound), publishes no port, labels all
+containers, and removes them on exit (`trap cleanup EXIT`). `run-interop.sh` uses `--network none`.
+
+### 3. The 22 scripts
+
+Commands are run from `rust-services/` unless noted. "Env" lists variables the script sets itself; **you do not set them by hand**.
+Expected result = `test result: ok`, 0 failed, and the executed count equals the `#[ignore]` inventory for that crate.
+
+| # | Script | Infrastructure | Env set by the script | Command | Expected | Cleanup |
+|---|---|---|---|---|---|---|
+| 1 | `crates/bliss-db/tests/run-db-tests.sh` | Postgres 17 | `BLISS_TEST_PG_HOST`, `BLISS_TEST_ADMIN_PW`, `BLISS_TEST_APP_PW`, `BLISS_TEST_BYPASS_PW` | `crates/bliss-db/tests/run-db-tests.sh` | bliss-db `--features pg-tests` + bliss-crypto pg tests pass (RLS fail-closed, no pool leakage, migrations with legacy lock keys) | automatic (`docker rm -f bliss-pg-test; docker network rm bliss-pg-test-net`) |
+| 2 | `crates/bliss-redis/tests/run-redis-tests.sh` | Redis 7 + frozen twin | `BLISS_TEST_REDIS`, `BLISS_TEST_REDIS_DOWN`, `BLISS_TEST_REDIS_FROZEN`, `REDIS_IMAGE` | `crates/bliss-redis/tests/run-redis-tests.sh` | 6 ignored live tests (timeouts, TTL, Lua, reconnection) | automatic |
+| 3 | `crates/bliss-authz/tests/run-live-tests.sh` | Redis 7 | `BLISS_TEST_REDIS`, `BLISS_TEST_REDIS_DOWN` | same pattern | 2 tests (golden replay vs Python, org helpers) | automatic |
+| 4 | `crates/bliss-auth/tests/run-live-tests.sh` | Redis 7 | `BLISS_TEST_REDIS` | same | 1 test (replay of real Python `verify_bearer`) | automatic |
+| 5 | `crates/bliss-kafka/tests/run-broker-tests.sh` | Kafka 3.9 KRaft, PLAINTEXT + SASL_PLAINTEXT | `BLISS_TEST_KAFKA`, `BLISS_TEST_KAFKA_SASL`, `BLISS_TEST_TOPIC`, `KAFKA_*` broker env | `crates/bliss-kafka/tests/run-broker-tests.sh` | 9 ignored broker tests (produce/consume, groups, offsets, SASL PLAIN/SCRAM, partitioner on a real topic) | automatic |
+| 6 | `crates/bliss-crypto/tests/interop/run-interop.sh` | legacy `task-board/auth-svc:63ecf26b`, `--network none` | none | `crates/bliss-crypto/tests/interop/run-interop.sh` | Rust<->Python crypto interop both directions; corpus test | automatic |
+| 7 | `billing-svc/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_BILLING_URL` | `billing-svc/tests/run-postgres-tests.sh` | 5 ignored tests | automatic |
+| 8 | `email-worker/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_EMAIL_URL` | `email-worker/tests/run-postgres-tests.sh` | 4 ignored tests (dedup, notices) | automatic |
+| 9 | `notification-svc/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_NOTIFICATION_ADMIN_URL`, `_APP_URL` | `notification-svc/tests/run-postgres-tests.sh` | 6 ignored tests | automatic |
+| 10 | `integrations-svc/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_INTEGRATIONS_ADMIN_URL`, `_APP_URL` | `integrations-svc/tests/run-postgres-tests.sh` | 33 ignored tests (`postgres oauth_flow lifecycle delivery`) | automatic |
+| 11 | `task-svc/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_TASK_ADMIN_URL`, `_APP_URL` | `task-svc/tests/run-postgres-tests.sh` | 34 ignored tests (comments, reassign, availability, deadlines, schedules, analytics, ...) | automatic |
+| 12 | `telemetry-svc/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_TELEMETRY_ADMIN_URL`, `_APP_URL` | `telemetry-svc/tests/run-postgres-tests.sh` | 21 ignored tests | automatic |
+| 13 | `telemetry-svc/tests/run-redis-tests.sh` | Redis 7 | `BLISS_TEST_TELEMETRY_REDIS` | `telemetry-svc/tests/run-redis-tests.sh` | 1 ignored test (`--lib`) | automatic |
+| 14 | `sticky-svc/tests/run-postgres-tests.sh` | Postgres 17 | `BLISS_TEST_STICKY_ADMIN_URL`, `_APP_URL` | `sticky-svc/tests/run-postgres-tests.sh` | 1 ignored test (RLS) | automatic |
+| 15 | `sticky-svc/tests/run-redis-tests.sh` | Redis 7 | `BLISS_TEST_STICKY_REDIS` | `sticky-svc/tests/run-redis-tests.sh` | 1 ignored test | automatic |
+| 16 | `sticky-svc/tests/run-kafka-tests.sh` | Kafka 3.9 + Postgres 17 | `BLISS_TEST_STICKY_KAFKA`, `_ADMIN_URL`, `_APP_URL`, `KAFKA_*` | `sticky-svc/tests/run-kafka-tests.sh` | 1 ignored consumer test (Kafka + Postgres) | automatic |
+| 17 | `ws-gateway/tests/run-redis-tests.sh` | Redis 7 | `BLISS_TEST_WS_REDIS` | `ws-gateway/tests/run-redis-tests.sh` | 2 ignored tests | automatic |
+| 18 | `sticky-svc/tests/differential/run-differential.sh` | legacy FastAPI sticky-svc image + Rust image, Postgres 17, Redis 7, `python:3.13-slim` | `REDIS_URL`, `AUTHZ_REDIS_URL`, `AUTHZ_TEST_REDIS_URL`, `KAFKA_BROKERS` | `sticky-svc/tests/differential/run-differential.sh > sticky-matrix.txt` | HTTP contract matrix with zero unexplained differences | automatic |
+| 19 | `integrations-svc/tests/differential/run-differential.sh` | legacy `task-board/integrations-svc:63ecf26b`, Rust candidate, Postgres 17 (FORCE RLS), Redis 7, Kafka 3.9, TLS fake provider | `REDIS_URL`, `AUTHZ_REDIS_URL`, `KAFKA_BROKERS`, `BLISS_RUST_CPUS`, `BLISS_RUST_MEM`, `KAFKA_*` | `integrations-svc/tests/differential/run-differential.sh` | 215-step differential, 0 unexpected differences (previous result: 0 unexpected, mock providers only) | automatic |
+| 20 | `sticky-relay/tests/parity/run-system-parity.sh` | legacy Go `task-board/sticky-relay:63ecf26b`, Rust image, Kafka 3.9, `python:3.13-slim` | `KAFKA_BROKERS`, `KAFKA_IMAGE`, `KAFKA_*` | `sticky-relay/tests/parity/run-system-parity.sh` | records, partitions (FNV), request shapes, `/metrics`, `/healthz` identical (re-earn on the current Kafka client and record source hashes) | automatic |
+| 21 | `doc-converter/tests/parity/run-parity.sh` | legacy `task-board/doc-converter:63ecf26b`, Rust image (`--image dev` or `parity-legacy-lo`), isolated network `bliss-rust-parity-doc-converter_parity` | `BLISS_DOCKER_NET`, `BLISS_RUN` | `doc-converter/tests/parity/run-parity.sh --image dev` | parity corpus (zip acceptance included) all equal | script prints removal; verify with `docker network ls` |
+| 22 | `doc-converter/tests/parity/run-python-suite.sh` | same stack; ORIGINAL Python `test_server.py` mounted read-only | none | `doc-converter/tests/parity/run-python-suite.sh dev` | the unmodified Python HTTP suite passes against the Rust service | as above |
+
+Three more things that are **not** in these scripts but are needed for the remediation work of 2026-11-25:
+
+* `crates/bliss-kafka/tests/tls_floor.rs` (2 tests, need only the `openssl` CLI + loopback): **already executed on the authoring host**, passed
+  (`cargo test -p bliss-kafka --test tls_floor -- --ignored --nocapture --test-threads=1`).
+* `auth-svc` `dump_samples` (dev utility, not a check).
+* Everything under "Gaps" below.
+
+### 4. Execution strategy
+
+1. Provision the VM (section 1), copy the working copy, run the pre-flight checks, snapshot the VM.
+2. Build once online: toolchain image; the legacy images from commit `63ecf26b` (`docker build` per service, tag `task-board/<svc>:63ecf26b`).
+3. Run the scripts **one at a time** (they share fixed container/network names for some crates), in this order, stopping at the first failure:
+   `1, 2, 3, 4, 5` (shared crates) -> `7..17` (services) -> `6, 18..22` (interop, differentials, parity).
+4. Save stdout of each run to `evidence/<date>-integration/<script>.log`; record `docker images --digests` for the legacy and Rust images and the
+   `sha256sum` manifest of the source tree used.
+5. A script only counts as PASS if it exits 0 **and** the log shows the expected number of tests executed (not merely `0 failed`: a run that
+   filters everything out also reports 0 failed).
+6. Revert the VM to the snapshot or destroy it.
+
+#### Cleanup commands (if a run was interrupted)
+
+```bash
+# The scripts use many distinct label KEYS (bliss.rust.pgtest, bliss.rust.task.pgtest, bliss.rust.ws.redis-test, ...). Docker's
+# `--filter label=` matches a key exactly, not a prefix, so match on the label text instead. DEDICATED VM ONLY.
+docker ps -a --format '{{.ID}} {{.Labels}}' | grep 'bliss\.rust' | awk '{print $1}' | xargs -r docker rm -f
+docker network ls -q | while read n; do docker network inspect -f '{{json .Labels}}' "$n" | grep -q 'bliss\.rust' && docker network rm "$n"; done
+docker network ls --format '{{.Name}}' | grep -E 'bliss-(pg|rust)' | xargs -r docker network rm
+docker ps -a; docker network ls                       # confirm nothing is left
+```
+
+### 5. Gaps: no script exists for these (write them before claiming integration validation)
+
+| Area | What is missing | Needed infrastructure |
+|---|---|---|
+| auth-svc | no PostgreSQL/RLS, Redis (CAPTCHA store Lua script, rate limiter), Kafka (authz publish) suites | Postgres 17, Redis 7, Kafka 3.9; the **Redis-backed CAPTCHA store** has never run against a live Redis |
+| messaging-svc | no database/Redis/Kafka tests at all (legacy has 102 DB test files); BW2-03 crypto corpus Go<->Rust<->Python | Postgres 17, Redis, Kafka, legacy Go + Python images |
+| email-worker | no Kafka/real-broker rebalance and reaper suite; no SMTP-over-TLS test; no Mailpit end-to-end | Kafka 3.9, Mailpit (`axllent/mailpit`) with STARTTLS, a TLS-capable SMTP fixture |
+| Kafka TLS | no SSL/SASL_SSL listener in `run-broker-tests.sh`: only PLAINTEXT and SASL_PLAINTEXT are covered. The TLS floor and hostname checks were proven with `openssl s_server` loopback only, not against a broker | Kafka 3.9 with an SSL listener (private CA) |
+| Partitioner | murmur2 vs a real `aiokafka` producer on a >= 12-partition topic (`CROSS_SERVICE_CONTRACT_AUDIT`) | Kafka 3.9, `python:3.13-slim` + aiokafka |
+| auth-svc / email-worker DLQ | DLQ record read-back from a real topic after the privacy change | Kafka 3.9 |
+| ws-gateway | multi-node cross-node push, outbox byte equality vs Go, Redis outage > 5 min eviction | 2x gateway, Redis, legacy Go gateway |
+| CI | `.github/workflows/rust-services.yml` has never run on GitHub; only 6 of the suites are wired | GitHub runner |
+
+### 6. What "done" looks like
+
+* Every script above exits 0 with the expected executed counts, logs and image digests archived.
+* The Gaps table is closed or each row has a signed deferral.
+* Only then may a service move from `UNIT TEST VALIDATED` to `INTEGRATION VALIDATED`, and only for the infrastructure actually exercised.
+
+
+---
+
+### Merged record: Docker image validation runbook (dedicated non-production builder only)
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/DOCKER_BUILD_RUNBOOK.md` (last modified 2026-11-25, SHA-256 `04be388e5b411ec5…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Written for: the engineer or CI owner who will build and smoke-test the 12 Rust service images.
+Status: **IMAGE BUILDS: BLOCKED. No image was built.** The only Docker daemon on the authoring host is the production daemon, and the owner's rule forbids using it.
+What WAS done is a static review of every Dockerfile (section 2) and the source-level checks that protect the image contract (section 3).
+
+#### 1. Builder requirements
+
+Dedicated VM (>= 8 vCPU, >= 16 GB RAM, >= 60 GB disk as a starting point; release-build disk and RAM use was NOT measured here, only the 36 GB debug `target/` of the whole workspace), its **own** Docker Engine >= 24 with BuildKit
+(the Dockerfiles use `RUN --mount=type=cache`), registry/crates.io egress, no route to production, no production credentials (see `INTEGRATION_TEST_RUNBOOK.md`, section 1).
+Build **from the repository root** (the contexts copy `rust-services/` and `services/<svc>/migrations`). Each service has a `Dockerfile.dockerignore` whitelisting only what it needs.
+
+#### 2. Static review of the 12 Dockerfiles (executed 2026-11-25, read-only)
+
+Common to all: build stage `rust:trixie@sha256:0b0ea868...` and runtime `debian:trixie-slim@sha256:a72b4433...` (both pinned by digest); `cargo build --release --locked -p <svc>` (the committed `Cargo.lock` is authoritative);
+`ARG CARGO_BUILD_JOBS` (default 3); non-root `USER`; runtime packages `ca-certificates libsasl2-2` only (OpenSSL is vendored into librdkafka, `ssl-vendored`).
+
+| Service | Build command / features | Port | HEALTHCHECK | Runtime user | Entrypoint | Extra artefacts |
+|---|---|---|---|---|---|---|
+| auth-svc | `-p auth-svc` (no features) | 8001 | `/app/auth-svc healthcheck` | `app` uid 10001 | `/app/auth-svc` | `/migrations`; **font** embedded at compile time (see 3b) |
+| billing-svc | `-p billing-svc` | 8010 | `/app/billing-svc healthcheck` | `app` | `/app/billing-svc` | `/migrations` |
+| doc-converter | `-p doc-converter`; build arg `RUNTIME_BASE` (default `libreoffice`: Writer/Calc/Impress `nogui`) | 9000 | `/app/doc-converter healthcheck` (15 s) | `appuser` | `CMD /app/doc-converter` | `/opt/profile-template` |
+| email-worker | `-p email-worker --features smtp-lettre` (**fixed 2026-11-25**, see 3a) | none (Kafka consumer) | `/app/email-worker healthcheck` (file heartbeats, 90 s start period) | `app` | `/app/email-worker` | `/migrations` |
+| integrations-svc | `-p integrations-svc` | 8005 | `/app/integrations-svc healthcheck` | `app` | `/app/integrations-svc` | `/migrations` |
+| messaging-svc | `-p messaging-svc` + 4 helper bins | 8004 | `/app/messaging-svc healthcheck` | `app` | `/app/messaging-svc` | `prune-event-tables`, `gc-attachments`, `redrive-dead-letters`, `backfill-threads` |
+| notification-svc | `-p notification-svc` | 8003 | `/app/notification-svc healthcheck` | `app` | `/app/notification-svc` | `prune-event-tables` is the same binary under another name |
+| sticky-relay | `-p sticky-relay` | 8010 (see note) | `/app/sticky-relay healthcheck` (10 s start) | `app` | `/app/sticky-relay` | none |
+| sticky-svc | `-p sticky-svc` | 8008 | `/app/sticky-svc healthcheck` | `app` | `/app/sticky-svc` | `/migrations` |
+| task-svc | `-p task-svc` | 8002 | `/app/task-svc healthcheck` | `app` | `/app/task-svc` | `/migrations` |
+| telemetry-svc | `-p telemetry-svc` | 8006 | `/app/telemetry-svc healthcheck` | `app` | `/app/telemetry-svc` | `/migrations` |
+| ws-gateway | `-p ws-gateway --bin ws-gateway --bin delivery-svc --bin outbox-redrive` | **none declared** | **none** | `app` | `/app/ws-gateway` (run `delivery-svc` / `outbox-redrive` by overriding the command) | three binaries in one image |
+
+Static findings (not build results):
+
+* billing-svc and sticky-relay both `EXPOSE 8010`: harmless in isolation, but confirm they are never published on the same host port.
+* **ws-gateway has no `EXPOSE` and no `HEALTHCHECK`** (audit finding F-D1, still open). Orchestrators relying on image health will treat it as always healthy.
+* No Dockerfile sets `STOPSIGNAL`; `docker stop` sends SIGTERM. Every other service crate contains a SIGTERM handler (source grep only, not a per-binary test), whereas `ws-gateway` handled only SIGINT until 2026-11-25 (finding F-ws-01). It now uses `ws_gateway::shutdown::shutdown_signal()`, proven by a unit test that sends a real SIGTERM (section 3c). `delivery-svc` already handled both. `outbox-redrive` is a run-to-completion tool.
+* The build stage tag is `rust:trixie` (digest-pinned) while `rust-toolchain.toml` pins `1.100.0`; if the image's rustc differs, rustup downloads 1.100.0 at build time (needs egress) or the digest must be refreshed. Record `rustc --version` from the build log.
+* No auth-svc compose overlay exists (audit F-X/ops); images alone do not make a deployable stack.
+
+#### 3. Source-level checks that protect the image contract (executed, passing)
+
+a. **email-worker builds with SMTP by default.** Defect found 2026-11-25: the Dockerfile built without `smtp-lettre`; the binary then compiled but **refused to start** (`mail::build_transport`). Fixed three ways:
+   `Cargo.toml` `default = ["smtp-lettre"]`; the Dockerfile passes `--features smtp-lettre` explicitly (so removing it from the default set cannot silently reproduce the bug); and a unit test
+   `smtp_lettre_is_a_default_feature` asserts both strings. `cargo check -p email-worker` passes with default features, `--no-default-features` and `--all-features`; the feature-off build is tested to refuse to start
+   (`a_build_without_smtp_refuses_to_start`) and the default build to create a transport (`a_build_with_smtp_starts_a_transport`). `Cargo.lock` is identical across the three configurations.
+b. **auth-svc font reaches the build.** `captcha_image.rs` embeds `auth-svc/assets/fonts/DejaVuSans-Bold.ttf` with `include_bytes!`. `Dockerfile.dockerignore` whitelists `rust-services/**` and excludes only `tests`, `**/*.pem`, `**/*.key`, `.env*`; a `.ttf` is not excluded, so the file is in the context. (The new `crates/bliss-kafka/tests/data/test-ca.pem` fixture is excluded, correctly: only tests use it.)
+c. **Graceful shutdown (ws-gateway).** Test `shutdown::tests::pending_until_a_real_sigterm_arrives_then_completes`: the future is pending without a signal, completes on a real SIGTERM.
+
+#### 4. Build commands (run from the repository root on the builder)
+
+```bash
+git rev-parse HEAD > BUILD_REV && sha256sum rust-services/Cargo.lock > BUILD_LOCK.sha256     # record what is being built
+export DOCKER_BUILDKIT=1
+for svc in auth-svc billing-svc doc-converter email-worker integrations-svc messaging-svc notification-svc sticky-relay sticky-svc task-svc telemetry-svc ws-gateway; do
+  docker build --progress=plain -f rust-services/$svc/Dockerfile -t $svc-rust:dev . 2>&1 | tee build-$svc.log || { echo "FAILED $svc"; break; }
+done
+# doc-converter variants (see its Dockerfile header): default libreoffice runtime, or a slim runtime for the parity stack
+docker build -f rust-services/doc-converter/Dockerfile --build-arg RUNTIME_BASE=libreoffice -t doc-converter-rust:dev .
+docker images --digests | grep -- '-rust:dev'
+```
+
+Expect each build to end with `Finished release` and a size in the tens of MB (the `libreoffice` variant of doc-converter is much larger). Keep every `build-<svc>.log`.
+
+#### 5. Post-build verification (per image; all must pass)
+
+```bash
+IMG=auth-svc-rust:dev
+docker run --rm --entrypoint id $IMG                                  # uid=10001(app): NOT root
+docker inspect -f '{{.Config.User}} {{.Config.Healthcheck.Test}} {{.Config.ExposedPorts}}' $IMG   # ws-gateway will show no healthcheck/ports (known)
+docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --entrypoint /app/${IMG%%-rust*} $IMG --help 2>&1 | head -3   # starts read-only (config error is fine, a crash on write is not)
+# signal handling: start (with the service's required env on an isolated network), then stop and time it
+docker run -d --name sigtest --network <isolated-net> -e ... $IMG && sleep 5 && time docker stop -t 15 sigtest
+docker inspect -f '{{.State.ExitCode}}' sigtest                       # expect 0 (or 143), and a stop well under 15 s: a 10 s+ stop means SIGTERM was ignored
+```
+
+Service-specific:
+
+* **email-worker**: run it with a minimal env and confirm the log does **not** contain `built without the default \`smtp-lettre\` feature` or `refusing to start` for SMTP reasons (it will still fail for other missing settings; that is fine). With a loopback Mailpit on the isolated network (`SMTP_HOST`, `SMTP_PORT=1025`) it must start the transport.
+* **auth-svc**: `curl http://<ip>:8001/auth/captcha` from a container on the same isolated network must return `200` JSON with `captchaId`, `captchaImage` (`data:image/png;base64,...`), `expiresIn` and `Cache-Control: no-store`; decode the PNG and confirm 300x90.
+* **ws-gateway**: also run `delivery-svc` and `outbox-redrive` from the same image (`docker run --entrypoint /app/delivery-svc ...`); add a healthcheck in the compose overlay until F-D1 is fixed.
+* **doc-converter**: the parity scripts (`doc-converter/tests/parity/run-*.sh`) already drive its image.
+
+#### 6. Pass criteria
+
+All 12 builds succeed with `--locked` (no lock rewrite: re-run `sha256sum -c BUILD_LOCK.sha256` afterwards), every image runs non-root, starts on a read-only root filesystem with a tmpfs `/tmp`, and stops on SIGTERM promptly. Only then may "Docker builds" move from BLOCKED to PASS, and only for the images actually built.
+
+
+---
+
+### Merged record: Legacy differential parity: matrix and runbook
+
+> **Former file:** `docs/migration/rust/evidence/2026-11-25-remediation/PARITY_RUNBOOK.md` (last modified 2026-11-25, SHA-256 `1a332ebc439192b9…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Written for: the owner who must decide cutover, and the engineer running the differentials on an isolated host.
+Status as of 2026-11-25: **no service is PARITY VALIDATED by this remediation.** No legacy image was run (the only Docker daemon is the production one, which is excluded).
+Evidence below is of three kinds only: **UNIT** (a Rust test against a documented or locally-executed legacy rule), **NOT COMPARED** (no evidence), **BLOCKED** (needs infrastructure that was not available).
+
+#### 1. Intentional deviations from legacy (NOT regressions; every differential must expect them)
+
+| ID | Service | Legacy behaviour | Rust behaviour | Why | Evidence | Approval |
+|---|---|---|---|---|---|---|
+| SEC-1 | email-worker (worker DLQ, `source: "invite"`) | `_to_dlq` copied the whole event minus the secret-URL fields to Kafka, including `email`, and the raw SMTP failure text (which usually quotes the recipient) as `reason`. The Kafka topic has no ACLs | drops every field whose name ends in `email` (`email`, `ownerEmail`, `recipientEmail`, any case), redacts e-mail addresses (`<email>`) in `reason` and in every remaining string value at any depth, adds `"schema": 2`. Envelope keys `reason`/`source`/`event` and ids (`eventId`, `type`, org/user ids) unchanged | PII minimisation; correlation and replay need only `eventId`/`type`, the recipient and secrets are re-read from the outbox row / auth-svc | unit tests in `dlq.rs` (3) and `testkit.rs` (privacy + log capture); legacy-vs-new envelope shape test | owner instruction 2026-11-25 ("Fix the email-worker DLQ email-address exposure"), resolves Q-LEGACY-FLAWS for this flaw |
+| SEC-2 | email-worker SMTP | `aiosmtplib.send`: credentials are sent even when the server does not offer STARTTLS (opportunistic mode), i.e. cleartext AUTH | when `SMTP_USERNAME` is set and the port is not 465, STARTTLS is **required**; a server without it is refused and no `AUTH` line or password is sent | cleartext credential exposure | loopback test `credentials_are_never_sent_to_a_server_that_does_not_offer_starttls`; `tls_mode` table test | within the owner's SMTP instruction; operational impact: a deployment that authenticates to a server without STARTTLS must fix the server or use 465 |
+
+Not deviations (mechanism differs, observable outcome equal): Kafka TLS floor (Go: `MinVersion: TLS12`; Rust: bundled OpenSSL 3.6.3 refuses TLS 1.0/1.1, proven with the real client against a pinned-version server) and explicit cert/hostname verification (same as the library defaults).
+Rust-only defects fixed (no legacy counterpart): `ws-gateway` SIGTERM handling, `bliss-kafka` invalid TLS property, DEL-escape in `python_json_sorted` (that one IS a parity fix: CPython escapes `0x7f`).
+
+#### 2. Parity matrix by surface
+
+| Surface | Legacy contract (source) | Rust implementation | Evidence today | Status | To complete |
+|---|---|---|---|---|---|
+| HTTP routes | each legacy service's route table (FastAPI routers / Go mux); `GET /auth/captcha` in `routes/captcha.py` | `routes/mod.rs` registers only implemented routes (unknown path -> 404 envelope); `/auth/captcha` registered 2026-11-25 | none automated | NOT COMPARED | enumerate legacy routes from OpenAPI (`/openapi.json` of each FastAPI image) and Go routers, replay one request per route against both images; diff status + body |
+| Request validation | pydantic v2 422 envelopes; Go field errors | `Fields`/`FieldIssue` (auth-svc), per-service validators | unit tests per service; `replaces` > 64 -> 422 unit-tested | NOT COMPARED (unit only) | fuzz/golden corpus of invalid bodies through both images, diff the 422 `detail` arrays |
+| Response schemas | pydantic DTOs (e.g. `CaptchaChallengeDTO`: `captchaId`, `captchaImage`, `expiresIn`) | `serde_json` `json!` bodies | `body_has_exactly_the_legacy_dto_fields_in_order` (captcha) and similar unit tests; integrations 215-step differential (previous session, mock providers only; must be re-run on the current revision) | UNIT / partial | run the per-service differentials of section 4 |
+| JSON serialization | CPython `json.dumps` (`ensure_ascii=True`, `sort_keys`, separators); Go `json.Marshal` (HTML-escape `<>&`, U+2028/9) | `python_json_sorted` (telemetry), `gojson::marshal` (messaging), `pyjson` (auth/integrations) | **CPython differential executed** (12 hard cases incl. DEL, U+2028/9, astral, controls; found and fixed the DEL bug); Go escaping asserted from documented `encoding/json` rules **(Go not installed here: not executed against Go)** | PASS for CPython cases / UNIT for Go | run a Go-generated corpus (`go run` on the legacy tree) through `gojson`; extend CPython corpus to `pyjson` and the task-svc request fingerprint (hash input: byte-exactness across a mixed fleet) |
+| Error handling | status + envelope per service (`{"error":{"code","message","requestId"}}` for Go; `detail` for FastAPI) | `ApiErr`/`ApiError` | unit tests; captcha failures all return one 400 `invalid or expired captcha` | UNIT | differential on error paths (404, 405, 413, 422, 429, 5xx masking) |
+| Authentication | JWT (Ed25519) verify, JWKS, refresh rotation/reuse, MFA, internal token | `bliss-auth`, `bliss-internal-auth`, auth-svc | `bliss-auth` live test needs real Redis (BLOCKED); interop with Python crypto needs the legacy auth image (BLOCKED) | BLOCKED | run scripts 4 and 6 of the integration runbook, then token forgery/replay matrix against both |
+| Authorization | tenant RLS, `authz` Redis propagation, 503 `AUTHZ_PROPAGATION_PENDING` | `bliss-authz`, RLS via `bliss-db` | `bliss-authz` live tests BLOCKED (Redis) | BLOCKED | scripts 1 and 3; authz publish -> every Rust verifier |
+| Pagination | cursor/limit rules per list endpoint | per-service | unit tests | NOT COMPARED | differential with page-boundary and malformed-cursor cases |
+| Cursor encoding | telemetry `cursor.py`: base64url, strict alphabet, **re-encode canonical check**, `ts|id` with offset, UUID id | `decode_cursor` (strict engine + the same rules) | unit test with a 62-byte payload (non-canonical trailing bits rejected), earlier 69-byte fixture corrected | UNIT | feed identical valid/invalid cursors to both images |
+| Kafka messages | partitioner per producer (murmur2 for Python/aiokafka producers: task, auth, billing, sticky, integrations, email DLQ; FNV for Go: sticky-relay, notification, messaging, delivery park); header/key/value shapes | `bliss-kafka` `Partitioner::{Murmur2, KafkaGoHash}` | murmur2 unit vectors pass; **no real-broker or real-`aiokafka` comparison** | UNIT / BLOCKED | integration script 5 + a topic with >= 12 partitions; same keys through the legacy producer and the Rust producer; compare partition per key |
+| WebSocket behaviour | Go gateway frames, ack/retry, presence windows (120 s / 70 s), cross-node push | `ws-gateway` | unit tests (`retry_delay` boundary matrix, SIGTERM); Redis suites BLOCKED | BLOCKED | multi-node run against the Go gateway image; outbox byte equality; Redis outage > 5 min eviction |
+| Email delivery | `aiosmtplib` + `email.message.EmailMessage`: envelope, headers, multipart, attachments, List-Unsubscribe, 20 s timeout | `lettre_transport.rs` | loopback SMTP tests (envelope, plaintext, 5xx classification, refused connection); **MIME bytes not compared with Python; no Jinja template goldens; no TLS handshake test** | UNIT | Mailpit (STARTTLS) end-to-end with both workers; Jinja goldens for every template; header/MIME diff |
+| DLQ handling | `email-worker-dlq` (invite envelope deny-list; relay envelope allow-list) | `dlq.rs` | relay envelope: unit tests unchanged; invite envelope: **intentional deviation SEC-1** | UNIT + deviation | read back both generations from a real topic; replay by `eventId` |
+| CAPTCHA lifecycle | `captcha_service.py`: CSPRNG value from the 36-char alphabet, SHA-256 stored, TTL, attempt cap, atomic validate-and-consume, `replaces`, exempt platforms, `CAPTCHA_ENABLED` | `captcha.rs`, `captcha_image.rs`, `routes/captcha.rs` | 21 unit tests (single use, case-sensitive, attempts, expiry, replay, refresh, exempt, disabled, alphabet) with the in-process store; 6 samples reviewed visually | UNIT | Redis-backed store + Lua script against real Redis; run the legacy `tests/test_captcha_service.py` and `test_login_registration_captcha_gate.py` scenarios against both images; compare PNG properties (300x90 RGB, size distribution), **not pixels** (every draw is random); human/OCR legibility review |
+
+#### 3. Per-service status
+
+| Service | Legacy | Harness in repo | Evidence | Parity status |
+|---|---|---|---|---|
+| auth-svc | Python (FastAPI) | none | unit; CAPTCHA route new | NOT COMPARED |
+| billing-svc | Python | none | unit; Postgres suite BLOCKED | NOT COMPARED |
+| doc-converter | Python (per its parity scripts) | `tests/parity/run-parity.sh`, `run-python-suite.sh` | earlier labels PARITY_VALIDATED are **stale** (not tied to a revision hash) | BLOCKED (re-earn) |
+| email-worker | Python | none | unit + loopback SMTP | NOT COMPARED; SEC-1/SEC-2 expected |
+| integrations-svc | Python | `tests/differential/run-differential.sh` (215 steps) | previous run 0 unexpected differences, mock providers only; code changed since | BLOCKED (re-run on current revision, then real sandboxes) |
+| messaging-svc | Go 1.26 | none | unit only; **no DB tests exist**; BW2-03 crypto corpus not run | NOT COMPARED |
+| notification-svc | Go 1.26 | none | unit; Postgres suite BLOCKED | NOT COMPARED |
+| sticky-relay | Go 1.26 | `tests/parity/run-system-parity.sh` | earlier label stale | BLOCKED (re-run on current Kafka client) |
+| sticky-svc | Python | `tests/differential/run-differential.sh` | HTTP contract matrix, not re-run | BLOCKED |
+| task-svc | Python | none | unit; Postgres suite BLOCKED | NOT COMPARED |
+| telemetry-svc | Python | none | unit + CPython JSON differential | NOT COMPARED |
+| ws-gateway (+delivery-svc, outbox-redrive) | Go 1.26 | none | unit; Redis suite BLOCKED | NOT COMPARED |
+| region-bridge, graph-gw | Go / unknown | n/a | not migrated (`NOT_IMPLEMENTED` / `RETAINED_NON_RUST`) | out of scope |
+
+#### 4. Legacy images and versions needed
+
+All legacy images are built from git commit **`63ecf26b`** (the tag the existing scripts expect): `task-board/auth-svc`, `task-board/billing-svc`, `task-board/doc-converter`, `task-board/email-worker`,
+`task-board/integrations-svc`, `task-board/messaging-svc`, `task-board/notification-svc`, `task-board/sticky-relay`, `task-board/sticky-svc`, `task-board/task-svc`, `task-board/telemetry-svc`, `task-board/ws-gateway`
+(`:63ecf26b`). Infrastructure images: `postgres:17-alpine`, `redis:7-alpine`, `apache/kafka:3.9.0`, `python:3.13-slim`, plus `axllent/mailpit` (not yet used by any script) and a Python image with `aiokafka`
+for the partitioner comparison. Rust images are built per `DOCKER_BUILD_RUNBOOK.md` from the same working copy.
+Isolation, ports and cleanup: `INTEGRATION_TEST_RUNBOOK.md`.
+
+#### 5. How to classify a difference
+
+1. **Intentional deviation**: listed in section 1; the differential asserts the *new* behaviour explicitly (e.g. no address in the DLQ envelope; no `AUTH` before STARTTLS) rather than ignoring the field.
+2. **Accepted difference**: not security-motivated (e.g. random CAPTCHA pixels, timestamps, ids): written down with the reason and approved by the owner before it is normalised away.
+3. **Unexplained difference**: a failure. Fix the Rust side (or, if the legacy behaviour is a confirmed defect, record it as a new deviation with approval).
+
+A service reaches **PARITY VALIDATED** only when every surface in section 2 that applies to it has an executed comparison with zero unexplained differences, against the images in section 4, on the current revision with source hashes recorded.

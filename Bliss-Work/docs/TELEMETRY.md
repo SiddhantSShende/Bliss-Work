@@ -1,5 +1,12 @@
 # Member activity record
 
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md` | [Cursor-primary activity measurement](#merged-record-cursor-primary-activity-measurement) | `ba83eab429f5e661` |
+
+
 What BlissWork records about how people work, who can see it, how long it is
 kept, and how to operate it.
 
@@ -233,7 +240,7 @@ than 500ing the page.
 
 ## 10. Cursor-primary measurement
 
-*Implemented 2026-11-05; verified against a scratch Postgres and jsdom — not deployed, and never run on a real Windows, macOS or Linux desktop. Full design, evidence, platform matrix, measurements and checklist: [CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md](CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md).*
+*Implemented 2026-11-05; verified against a scratch Postgres and jsdom — not deployed, and never run on a real Windows, macOS or Linux desktop. Full design, evidence, platform matrix, measurements and checklist: [Cursor-primary activity measurement](#merged-record-cursor-primary-activity-measurement).*
 
 Every client runs one shared engine (`packages/shared/src/activity/`) that turns keyboard and pointer activity into non-overlapping **ACTIVE / IDLE / AWAY / MEETING / FOCUS intervals** and sends them to `POST /telemetry/intervals`. It is the **primary** source of activity time; the legacy beacon counters are restated by the server as lower-ranked intervals and are consulted only for instants the cursor engine did not observe. `app/reconcile.py` is the only place that decides precedence, and it never adds durations: two sources or two devices describing the same minute produce one minute.
 
@@ -250,5 +257,711 @@ Every client runs one shared engine (`packages/shared/src/activity/`) that turns
   recompute a day outside the derived retention window, since its original
   inputs may already have expired. `activity_intervals` remains unpartitioned:
   partitioning was evaluated and deferred, and production growth and vacuum
-  behavior remain unmeasured. See [the Phase 8 report](CURSOR_PRIMARY_TELEMETRY_PHASE_8_REPORT.md).
+  behavior remain unmeasured. See [the Phase 8 report](#merged-record-cursor-primary-telemetry--phase-8-implementation-report).
 - **Self-reported.** A modified client can claim ACTIVE for every minute it is connected; the wall-clock bound limits the damage, it does not prove presence. Do not use these figures as the sole basis for a decision about a person.
+
+
+---
+
+## Merged record: Cursor-primary activity measurement
+
+> **Former file:** `docs/CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md` (last modified 2026-11-26, SHA-256 `ba83eab429f5e661…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `docs/CURSOR_PRIMARY_TELEMETRY_PHASE_8_REPORT.md` | [Cursor-primary telemetry — Phase 8 implementation report](#merged-record-cursor-primary-telemetry--phase-8-implementation-report) | `b620978b0b2d0145` |
+> | `docs/CURSOR_PRIMARY_TELEMETRY_VALIDATION_REPORT.md` | [Cursor-primary telemetry — validation report (Phase 7)](#merged-record-cursor-primary-telemetry--validation-report-phase-7) | `1a43d2540b098a6e` |
+
+
+**Purpose.** How BlissWork measures when a person is active, idle, away or in a meeting from keyboard and pointer activity, how that measurement takes precedence over the earlier (legacy) accounting, how several devices are combined without counting any minute twice, and what is and is not verified.
+**Scope.** The shared engine, the telemetry-svc ingest/reconcile/storage path, the web and desktop clients, the org setting, and the dashboard. The record as a whole (what else is collected, who sees it, retention, nightly jobs) stays in [TELEMETRY.md](TELEMETRY.md). Mobile is not covered (§6).
+**Phase 7 validation** ([CURSOR_PRIMARY_TELEMETRY_VALIDATION_REPORT.md](#merged-record-cursor-primary-telemetry--validation-report-phase-7)) found and fixed four accuracy defects in this implementation and recorded the open ones; its verdict is **NO-GO** until real Windows/macOS/Firefox/Safari runs exist. Read it before relying on any claim below.
+**Last verified:** 2026-11-05 against the working tree, on a scratch Postgres 17 and Node/jsdom. **Not deployed. Not run on Windows, macOS or a real Linux desktop session.** Nothing here has touched production.
+
+> Written to the path the task named. The repo's [documentation standards](DOCUMENTATION_STANDARDS.md) would place a long-lived subsystem description under `docs/architecture/`; move it there if that is preferred, and keep the link in `TELEMETRY.md` §10 pointing at it.
+
+---
+
+### 1. Current implementation
+
+Status words follow the documentation standards. "Verified" names the evidence.
+
+| Part | Status | Evidence |
+|---|---|---|
+| Engine (`packages/shared/src/activity/`) | **Implemented / verified** | 47 unit tests incl. a seeded fuzz (no overlap, never backwards, whatever order signals arrive); `tsc` clean |
+| Server reconciler (`app/reconcile.py`) | **Implemented / verified** | 30 pure tests incl. the five precedence examples in the brief, cross-device union, DST, order-independence fuzz |
+| Ingest, storage, settings, rollup, prune, purge | **Implemented / verified** | 21 integration tests on real Postgres (forced RLS, idempotency, refusals, skew, quota, derivation, rollup, summary, export, roster, prune guard); migration applied twice cleanly |
+| Web client (window events) | **Implemented / verified** in jsdom | 15 controller tests + 9 bridge tests; **not run in a real browser** |
+| Desktop Windows/macOS (OS idle counter) | **Implemented / unverified on the OS** | Sampler unit-tested (8); the controller's OS mode is tested against a fake counter. The real `powerMonitor.getSystemIdleTime()` was never read here |
+| Desktop Linux | **Implemented as a different, weaker measurement** | Falls back to window events by design (§6). Unverified on a real Linux session |
+| Dashboard (basis card, source breakdown, org setting, tracking status) | **Implemented / verified** in jsdom | 13 component tests; `check-locales` passes; **not seen in a browser** |
+| Deployed | **No** | Nothing was committed, deployed, or published |
+
+### 2. Architecture
+
+```
+ keyboard / pointer ──► window events (web, Linux desktop) ─┐
+ OS idle counter + lock/suspend (Windows, macOS) ───────────┤
+                                                            ▼
+                                       ActivityEngine  (packages/shared, pure, clock-free)
+                                                            │ intervals
+                                                            ▼
+                         IntervalOutbox (localStorage, per user, ack-based deletion)
+                                                            │ IntervalUploader (batch ≤100, backoff)
+                                                            ▼
+        POST /telemetry/intervals ─► validate + skew-correct ─► activity_intervals (source=cursor_primary)
+ legacy beacon ─► telemetry-svc derives intervals from what it CREDITED ─► activity_intervals (source=legacy_*)
+                                                            │
+                          reconcile.py  (the only place precedence is decided)
+                                                            │
+                activity_daily.rec_* (derived, recomputable)  +  live "today" for one member
+                                                            ▼
+                        summary / export / roster  ──►  dashboard
+```
+
+Extending `telemetry-svc` only; no new service. The legacy beacon, sessions, sweeper, Kafka consumer and legacy rollups are unchanged apart from the two items in §4.5.
+
+#### 2.1 The engine
+
+One state machine, three runtimes (browser tab, Electron renderer, tests). It never reads a clock: every call carries its own time.
+
+- **ACTIVE** while the gap between meaningful inputs stays under the idle threshold. When the threshold passes, ACTIVE is **closed at the last input**, not when idleness was noticed: the minutes spent waiting to be sure are not credited. A lone input is therefore a zero-length span and is dropped.
+- **IDLE** from the last input onward. An input already older than the threshold *when observed* (an OS counter reading "61 minutes ago" after a sleep) is a statement of idleness, not evidence of activity.
+- **AWAY** with a reason (`lock`, `suspend`, `break`, `quit`); a declared break stays distinguishable from idleness. Input does not wake a paused engine.
+- **MEETING** replaces would-be IDLE; an ACTIVE interval during a meeting stays ACTIVE and gains the `meeting` evidence token.
+- **FOCUS** is ACTIVE on a declared task (an id, never a title).
+- **When observation ends** (stop, lock/suspend, the tab hiding, a frozen process) an open ACTIVE interval is closed at the **last input**, and the quiet time since is recorded as IDLE (MEETING in a meeting) — exactly what happens when the engine keeps running. Closing it at the end time instead credited up to a whole idle threshold of silence as active (found in Phase 7).
+- A tick more than 3 minutes after the last (a frozen tab, a suspended VM) is **not claimed as any state**. An honest hole, not invented minutes.
+- Long states are cut at 5 minutes (rest states 15) so a crash loses a bounded amount; ACTIVE is never cut past its last input.
+- Pointer movement goes through `PointerFilter`: it measures the **extent** of relative movement inside a 1 s window, not path length, so a sensor jittering ±1 px at 1000 Hz never passes (measured: 0 of 5,000,000 jitter events accepted).
+
+#### 2.2 Two sources, deliberately different
+
+| | Window events | OS counter |
+|---|---|---|
+| Where | web; desktop Linux | desktop Windows, macOS |
+| Sees | input landing in this window | input anywhere on the machine |
+| When it cannot see | **says nothing** (observing=false while hidden or unfocused) | says nothing if the counter cannot be read twice in a row |
+| IDLE means | "no input in BlissWork" | "no input on this computer" |
+| Listeners | pointer, click, key, wheel, scroll, touch | none; polls every 10 s |
+
+An engine that cannot observe does not report IDLE. Silence leaves a gap that the reconciler fills from other devices or labels UNKNOWN. In OS mode the engine starts unobserved and only begins after the first successful read.
+
+#### 2.3 Source precedence and legacy fallback (`reconcile.py`)
+
+1. **Per device**, the most authoritative source that observed an instant wins that instant: `cursor_primary > legacy_os > legacy_renderer > server_derived`. A lesser source is consulted only for instants the better one did not observe. The choice is made instant by instant, so there is no "mode": legacy is the fallback whenever the cursor engine is silent, and the cursor engine resumes authority the moment it is back.
+2. A better source reporting IDLE beats a lesser one reporting ACTIVE. This is deliberate: the legacy renderer cannot see input that goes to other windows.
+3. **Across devices** states are unioned by strength: `ACTIVE/FOCUS > MEETING > AWAY(break) > IDLE > AWAY(other) > DISCONNECTED > UNKNOWN`. A person interacting on any device is active.
+4. `server_derived` is the server's own inference (a connected session with nothing behind it). It fills only instants **no** device observed, and only as UNKNOWN.
+5. **Durations are never added.** The output is a partition of the window; totals cannot exceed it. (Fuzzed.)
+6. Meeting time is an overlay, not a state.
+
+#### 2.4 Cross-device methodology
+
+Per device first, then across devices, as a sweep line over interval endpoints. For each instant, the winning interval per device is chosen by tier then confidence; the winners across devices are then combined by state strength. Two devices both ACTIVE for the same hour yield one hour. Laptop ACTIVE 09:00–10:00 and phone ACTIVE 09:30–10:30 yield 90 minutes. Devices are identified by a random per-install UUID (`activityDevice.ts`); it is not derived from hardware, account or network. Clients that send no device id are resolved per session so they cannot collapse into each other.
+
+### 3. Wire contract and storage
+
+`POST /telemetry/intervals` (60/min per verified user). Body: `{deviceId, batchId, clientNow, platform, intervals[1..200]}`; each interval `{id, state, source:"cursor_primary", startedAt, endedAt, confidence, evidence[], taskId?, reason?}`. Every model is `extra="forbid"`: there is nowhere to put a coordinate, a title or a key, so a client cannot smuggle one in (tested). Identity comes from the token, never the body.
+
+The reply says what happened to every interval: stored, already stored (idempotent: ids are deterministic per user/device/source/id), or **permanently refused** with a reason (`ends_in_future`, `too_old`, `duration_too_long`, `tracking_disabled`, `clock_unusable`, `daily_quota`). The client deletes all three; only a non-2xx means "send again". Intervals are validated against the server clock after **skew correction**: an offset larger than 2 minutes between `clientNow` and the server is corrected and recorded on the row (`clock_offset_ms`); ordinary latency is left alone.
+
+#### 3.1 Migration `0013_activity_intervals.sql`
+
+Additive and idempotent (applied twice on a scratch database: only "already exists, skipping" notices; not flagged by `check-migration-backcompat`).
+
+- `activity_intervals` — forced RLS via `apply_org_isolation`; `CHECK ended_at > started_at`; `CHECK (state='AWAY') = (reason IS NOT NULL)`; indexes `(org_id,user_id,started_at)`, `(org_id,started_at)`, `(received_at)`.
+- `org_tracking_settings (org_id, enabled, idle_threshold_seconds, updated_at, updated_by)`.
+- `user_sessions.device_id` (nullable).
+- `activity_daily.rec_*` columns (active, idle, away, meeting, task_active, unknown, online, by_source, by_hour, by_task) and `reconciled_at`, all nullable.
+
+**What is stored per interval:** ids, state, source, start/end, a 0–100 confidence, evidence *tokens* (`pointer`, `click`, `scroll`, `key`, `os_idle`, `meeting`, `lock`, `suspend`, `break`, `quit`), an away reason, an optional task id, a platform label. **Never stored:** cursor coordinates or paths, screenshots, recordings, keystroke contents, clipboard contents, window titles, URLs or page content. There is no column that could hold them (`\d activity_intervals`), and a source scan of the new files for coordinate/key/title/URL/clipboard reads found only unrelated identifiers named `key`.
+
+### 4. Legacy migration strategy
+
+1. **Nothing historical is rewritten.** Reconciled figures are written to *new* `rec_*` columns. A day with `reconciled_at IS NULL` keeps reading its legacy columns exactly as recorded and is labelled `legacy_unreconciled` in the source breakdown.
+2. **Legacy keeps flowing and is restated, not trusted blindly.** On each beacon the server writes `legacy_renderer`/`legacy_os` intervals derived from what it **credited** (the server's clamped counters and the events that actually landed), never from the client's raw claim. Retries derive nothing twice.
+3. **Mixed ranges are labelled.** A summary spanning both kinds reports `measurement: "mixed"`; the dashboard says the two parts are not directly comparable. A day summed across members is "reconciled" only if every member's was.
+4. **Backfill is optional and recomputable.** `rec_*` can be rebuilt from stored intervals at any time (`rollup_day`). Intervals are pruned only after their day is reconciled, or after twice the retention window.
+5. **Two changes to legacy behaviour** (both in `sessions.py`, both closing an inflation hole where one request with a fresh session id could book 24 h of active time): a *new* session's first beat is credited at most `FIRST_BEAT_MAX_CREDIT_MS` (default 120 s), and a user opening more than `MAX_NEW_SESSIONS_PER_MINUTE` (10) new sessions a minute gets no first-beat credit. Longer genuinely observed time arrives as validated intervals. This changes legacy totals for exceptional clients only.
+
+### 5. Org setting and dashboard
+
+- `GET /telemetry/settings` (any member — the rules are visible to the people they apply to) and `PUT` (org admin). `enabled` and `idleThresholdSeconds` (60–3600). Off: no intervals are accepted or derived for anyone in the org; already-recorded data is untouched. Clients pick changes up within about 15 minutes.
+- Org Activity (admins): a settings card. My activity: a status line stating whether measurement is on, whether it sees this computer or only this window, and what is never recorded; plus a new disclosure bullet. Member Analytics: a "How this was measured" card (basis, active/idle/away/meetings/not observed, the per-source split, and the task split only when task time exists).
+- Wording is deliberate: input activity "shows when someone was at their keyboard or mouse. It does not measure productivity or the quality of work", and "active, not tied to a task" is never framed as a shortfall.
+- New namespace `activityMeasurement` in all nine locales. The eight non-English catalogs were written without native-speaker review, the same status as the existing catalogs (all non-English locales are `ready:false`).
+- All new DTO fields are optional or defaulted: an older server's responses parse, and hand-built `DayBucket`s stay valid.
+
+### 6. Platform capability
+
+| Platform | Source | Lock | Suspend | Meeting | Verified here |
+|---|---|---|---|---|---|
+| Web | window events (visible **and** focused) | no | gap, not AWAY | in-app room only | jsdom only |
+| Windows desktop | OS idle counter | yes | yes | in-app room **and** meeting window | unit only |
+| macOS desktop | OS idle counter | yes | yes | same | unit only |
+| Linux desktop | window events | **no event exists** | gap, not AWAY | same | unit only |
+| Mobile | **none** | – | – | – | not implemented |
+
+**No parity is claimed.** The OS counter is excluded on Linux because Electron reads it through the X11 screensaver extension, which under Wayland is absent or stuck at 0 — a counter stuck at 0 reads as "always active", the worst failure this feature could have. Web and Linux IDLE therefore mean only "no input in BlissWork".
+
+### 7. Performance (measured 2026-11-05, this host, scratch Postgres 17, single process)
+
+| Measurement | Result |
+|---|---|
+| Engine, an 8 h working day (27,840 calls) | 9.5 ms total, 0.34 µs/call |
+| Engine flood, 2,000,000 `input()` | 55 ns/call (18 M/s) |
+| Pointer filter, jitter | 8 ns/event |
+| Engine memory | ~1.5 KB each |
+| Reconcile one person-day, 240 / 480 / 1,322 / 2,264 intervals | 2.7 / 6.5 / 19.8 / 31.6 ms |
+| Ingest, batch of 1 / 20 / 100 / 200 | 13 / 13 / 25 / 40 ms p50 |
+| Ingest throughput, one in-process client | 1,365 intervals/s |
+| Resend of 100 (all duplicates) | 23 ms |
+| Live reconcile of one member's "today", 1,000-person org (480,000 intervals) | 16 ms p50 |
+| Whole-day rollup, 1,000 people × 480 intervals | ~23 s, in a worker thread |
+| Event-loop stall while that rollup ran | max 119 ms, p99 11 ms |
+
+Three defects were found by these measurements and fixed before the numbers above were taken:
+
+1. **Live reconcile scanned the whole org.** A `jsonb_array_elements` pair join hid the row count from the planner, which walked every interval of the day: 268 ms for *one* member, growing with org size. Now `org_id = … AND user_id = ANY(…)` on `idx_intervals_user_time` (268 → 16 ms).
+2. **The rollup blocked the event loop for 1.46 s** (200 people's reconcile in pure Python on the loop). Now computed in a worker thread in chunks of 25 (max stall 1,459 → 119 ms; the roll takes ~30% longer, 18 → 23 s, a fair price for a background job every 15 minutes).
+3. **Ingest inserted row by row** (one round trip each). Now one set-based `INSERT … ON CONFLICT DO NOTHING` (200-interval batch 182 → 40 ms).
+
+On the client the DOM source accepts at most one input per kind per second, so a 1000 Hz mouse costs one comparison per event and one engine call per second.
+
+### 8. Security and privacy assessment
+
+| Concern | Control | Evidence |
+|---|---|---|
+| Cross-tenant read | Forced RLS on both new tables | integration test with two orgs |
+| Identity spoofing | user/org from the verified token; body carries neither | contract has no such field; `extra="forbid"` |
+| Smuggling content | closed schema, closed evidence vocabulary | tests post coordinates, titles, keys → 422 |
+| Claiming a legacy/server source | `source` is a literal `cursor_primary` for clients | test |
+| Time fabrication | future/age/duration limits, skew correction, union bounded by wall-clock | tests; fuzz |
+| Storage flooding | 60 req/min per user, 200/batch, **10,000 stored intervals per user per 24 h** (`MAX_INTERVALS_PER_USER_DAY`) | quota test |
+| Session-id farming for first-beat credit | clamp + flood rule | tests |
+| Settings tampering | `PUT` requires org admin | test (403 for a member) |
+| One user's backlog sent as another | outbox is owner-scoped and deleted on sign-out | tests |
+| 500 instead of 422 on bad input | `PydanticCustomError` (a `ValueError` in a validator is un-serialisable by the 422 handler) | test; fixed for `deviceId` |
+| Desktop IPC | `activity:os-input` rejects non-main windows; returns a number, a boolean and four signal names | code |
+
+**Residual risks, stated plainly:**
+
+- **Self-reported intervals can still be fabricated within the wall clock.** A modified client can claim ACTIVE for every minute it was connected. The record cannot prove a human was present; `source` labelling and the wall-clock bound limit the damage, not eliminate it. Do not use these figures as the sole basis for a decision about a person.
+- A `taskId` is not verified to belong to the user.
+- Org-setting changes are logged by the service but **not audit-logged to auth-svc**.
+- The desktop-only legacy Windows tracker (`activity-tracker.ts`) still runs unconditionally. It is demoted by precedence, not removed.
+- Notice-only basis for monitoring (no per-machine consent) is a legal/product decision this document cannot make — see `TELEMETRY.md` §7.
+
+### 9. Known limitations
+
+- **Table volume.** `activity_intervals` is not partitioned and holds roughly 500–2,000 rows per person per day (the seeded benchmark used 480). At 1,000 people and 90 days that is ~10⁸ rows; the nightly `DELETE` prune and index upkeep will become the cost. Tune `INTERVAL_RETENTION_DAYS` down, or partition by day like `activity_events`, before a large org. *Estimated, not observed.*
+- `DISCONNECTED` is reserved and never produced.
+- No client surface declares "working on task X", so `taskActiveMs` is 0 until one is wired. The engine, wire, storage and display support it (`CursorActivity.setTask`).
+- Two tabs of one browser share an outbox without a lock; a cross-tab race can lose one interval, or send one twice (the server dedupes).
+- Hidden-window timers are throttled by Chromium to ~1/min; the engine tolerates gaps up to 3 minutes and treats longer as unobserved.
+- `pagehide` delivery is best-effort; what it cannot send stays in the outbox until the next load (up to 7 days / 2,000 intervals).
+- A changed idle threshold restarts the engine, closing the open interval at that moment.
+- No global kill switch beyond the per-org setting.
+- Firefox/Safari: untested.
+- The shared client uses `localStorage`; where it is unavailable the outbox is memory-only.
+
+### 10. Operational instructions
+
+Rollout order matters; **do not deploy individual pieces in isolation.**
+
+1. `telemetry-svc` first. Migration `0013` runs at boot and is additive; old clients are unaffected. **[WRITE]**
+2. Then web, then the desktop release (manual runbook: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)).
+3. A client that reaches a server without the route gets 404; the uploader treats 404/405 as "not yet" and keeps the data (bounded), so a skewed rollout loses nothing.
+
+Rollback: set the org setting off (no new measurement; nothing recorded is touched). Rolling the service image back leaves the new columns and tables in place and harmless.
+
+Settings (environment, no prefix): `FIRST_BEAT_MAX_CREDIT_MS` (120000), `MAX_NEW_SESSIONS_PER_MINUTE` (10), `MAX_INTERVALS_PER_USER_DAY` (10000), `INTERVAL_RETENTION_DAYS` (90). Re-reconcile a day: `ROLLUP_DAY=YYYY-MM-DD bash scripts/telemetry-rollup.sh` **[WRITE]**.
+
+Tests (telemetry-svc needs `PYTHONPATH=../shared/kafka_stuck_metrics:../shared/db_pool_metrics` here; run each integration file in its own process):
+
+```bash
+cd packages/shared && npx vitest run src/activity src/types
+cd packages/app    && npx vitest run src/lib/cursorActivity.test.ts src/lib/CursorActivityBridge.test.tsx src/lib/interval src/features
+cd apps/desktop    && npx vitest run src/main/os-input.test.ts src/shared/os-activity.test.ts
+cd services/telemetry-svc && .venv/bin/python -m pytest tests/test_reconcile.py
+TELEMETRY_DATABASE_URL=… .venv/bin/python -m pytest tests/integration/test_cursor_primary_intervals.py
+```
+
+### 11. Regression status — what fails and why it is not this change
+
+| Suite | Result | Notes |
+|---|---|---|
+| shared | 290 passed | |
+| telemetry unit | 170 passed, 2 skipped | |
+| telemetry integration, new file | 21 passed | |
+| telemetry integration, 10 existing files | all pass | |
+| `test_api_roundtrip` (18 fail / 12 pass), `test_activity_sessions_api`, `test_otlp_bridge`, `test_sessionizer` | fail | The agent-token endpoint they call was removed in `10d1735`. For `test_api_roundtrip` the failing set was run against an extract of HEAD on a fresh database: **identical** |
+| app (whole) | 2,433 passed, 28 failed in 6 files | `CallRoom*`, `CallSpeakerFilmstrip`, `CallTile`, `useWhatsAppMediaForward`, `telemetryQueue` (backoff jitter test, deterministic failure, file unchanged) — none touch this change |
+| desktop | 485 passed; 3 files fail to load | `notifier`, `notification-open`, `notification-read-state`: Electron is not installed in this checkout |
+| `tsc` shared / app | clean | desktop: only `main-window-lifecycle.test.ts` (unchanged) |
+| `check-locales` | OK, 21 namespaces | |
+| `check-migrations` | fails on messaging 0034 and task-svc 014 duplicates | not this change; `0013` is not flagged |
+
+### 12. Production-readiness checklist
+
+- [x] Engine, reconciler, ingest, storage covered by tests that exercised them
+- [x] Privacy: no field exists for forbidden data; closed schemas; scan of new code
+- [x] RLS forced and tested across orgs
+- [x] Idempotent migration, additive, backward-compatible
+- [x] Legacy history untouched; mixed ranges labelled
+- [x] Bounded: batch, rate, per-user daily quota, outbox, age
+- [x] Performance measured; three defects found and fixed
+- [ ] **Run on a real Windows desktop** (OS counter, lock/unlock, suspend, meeting window)
+- [ ] **Run on a real macOS desktop**
+- [ ] **Run in real Chrome, Firefox, Safari** (focus/blur semantics, hidden-tab throttling, pagehide delivery)
+- [ ] Human review of the eight non-English catalogs before any locale is flipped to `ready:true`
+- [ ] Legal/product sign-off on the notice-only monitoring basis
+- [ ] Audit-log org-setting changes to auth-svc
+- [ ] Decide whether to wire a task-focus surface, and whether mobile should report
+- [ ] Load test at the real org size with real Kafka/Redis, beyond the 1,000-user single-process figure above
+- [ ] Deploy in the order in §10, and verify on a live system
+
+### 13. Related documentation
+
+[TELEMETRY.md](TELEMETRY.md) (the record as a whole), [SECURITY.md](SECURITY.md), [THREAT_MODEL.md](THREAT_MODEL.md), [I18N.md](I18N.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md).
+
+**Last verified:** 2026-11-05 against the working tree; not against a live system.
+
+
+---
+
+### Merged record: Cursor-primary telemetry — Phase 8 implementation report
+
+> **Former file:** `docs/CURSOR_PRIMARY_TELEMETRY_PHASE_8_REPORT.md` (last modified 2026-11-12, SHA-256 `b620978b0b2d0145…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+**Date:** 2026-11-05
+
+**Scope:** Objective 6 database scalability and retention optimization, plus configuration, regression validation, and documentation. No production service was changed, migrated, or deployed.
+
+#### Outcome
+
+The retention policy now distinguishes cursor-primary intervals from legacy/server-derived interval inputs. Reconciled derived inputs expire sooner, unreconciled rows are protected until a bounded safety valve, and late rollups stop before their source inputs may have expired. The existing PostgreSQL schema and table layout remain unchanged.
+
+The implementation and available validation are complete, but Phase 8 does not establish production-scale storage savings or prune/query performance. Some regression files still fail for already-known baseline or unavailable-service reasons, and Windows/macOS/other platform validation remains outstanding from Phase 7. **Phase 8 verdict: CONDITIONAL GO for the implementation and documentation deliverable; this is not a production-readiness or deployment approval.**
+
+#### 1. Objective 6 implementation
+
+- `INTERVAL_RETENTION_DAYS` remains the cursor-primary interval retention setting, default **90 days**.
+- `DERIVED_INTERVAL_RETENTION_DAYS` controls `legacy_os`, `legacy_renderer`, and `server_derived` rows, default **30 days**. The effective value is capped at the cursor window.
+- A row older than its source-specific window is deleted only if its `(org_id, user_id, day)` has a reconciled `activity_daily` record. An unreconciled row is retained until twice its effective source-specific retention, then removed by the safety valve.
+- Daily rollups are not deleted by this policy.
+- Partitioning was not added. The existing `activity_intervals` table remains unpartitioned.
+
+#### 2. Partitioning evaluation and deferral
+
+An external synthetic comparison harness exists at `/home/ubuntu/scratch-p7/scale/`; it describes flat-table and partitioned-table workloads. No persisted Phase 8 result output was available. The comparison was not rerun, as instructed, and this report therefore makes no claim that partitioning won or lost a benchmark.
+
+Partitioning was deliberately deferred: the available workload and storage evidence is synthetic, and there is no durable Phase 8 result set or production-shaped growth, vacuum, or retention measurement to justify a schema migration and its added operational complexity. Retention is improved without changing table layout. Revisit partitioning if measured production growth or prune/vacuum cost warrants it.
+
+#### 3. Measured row volumes
+
+The evidence below predates the Phase 8 retention change and is synthetic; it is context for the policy, not production traffic:
+
+| Workload | Measured volume | Evidence and limitation |
+|---|---:|---|
+| Seeded eight-hour device-day | 960–1,920 derived rows vs. 57–105 cursor-primary rows | Synthetic test workload; indicates derived rows can dominate interval storage. |
+| Phase 7 1,000-user, 90-second load | 17,822 interval rows added | Scratch Postgres/Redis and one telemetry worker on a shared host; not a production growth rate. |
+| Phase 8 partition/scale comparison | No result available | Harness source exists, but no output was persisted. Not rerun. |
+
+No live production row count or growth rate was collected.
+
+#### 4. Index-to-table storage ratio
+
+The prior Phase 7 synthetic 1,000-user load measured **7,094,272 bytes** of interval table growth and **3,211,264 bytes** of index growth, an index-to-table ratio of approximately **45.3%**. The same report estimated roughly 400 bytes of table and 180 bytes of index storage per row for that deliberately dense test shape. These are Phase 7 scratch measurements, not Phase 8 or production measurements. No Phase 8 storage-ratio output is available.
+
+#### 5. Query and retention performance
+
+There are no persisted Phase 8 query or prune-duration measurements, and no Phase 8 performance benchmark was rerun.
+
+For comparison only, the Phase 7 synthetic 1,000-user run measured:
+
+- `POST /intervals`: p50/p95/p99 of **230/701/1,150 ms**.
+- Daily rollup of 480 intervals per user: **24.2 seconds** at 1,000 users.
+- Org-wide analytics summary: **1.58 seconds** for 30 days and **4.3 seconds** for 90 days.
+
+These are not retention-job timings and must not be interpreted as production SLO evidence. The shorter derived-retention window should reduce retained derived rows and associated index/vacuum pressure, but the savings and the cost of the `DELETE` operations have not been measured.
+
+#### 6. Retention policy and safety valve
+
+| Interval class | Default normal retention | Unreconciled safety valve |
+|---|---:|---:|
+| `cursor_primary` | 90 days | 180 days |
+| `legacy_os`, `legacy_renderer`, `server_derived` | 30 days | 60 days |
+
+The environment settings must be positive integers, and derived retention must not exceed cursor retention. There is no configured upper bound. Reconciled daily summaries remain available after their interval inputs are deleted. The safety valve prevents a broken or indefinitely delayed reconciler from retaining personal interval data forever.
+
+#### 7. Late-delivery protection
+
+`rollup_late()` does not re-reconcile days whose source interval inputs may have been pruned. Its eligibility cutoff is `min(DERIVED_INTERVAL_RETENTION_DAYS, INTERVAL_RETENTION_DAYS) - 1`; with the defaults this is **29 days**. This prevents a late-arriving interval from causing a recomputation using incomplete input and overwriting a previously complete daily result with a smaller one.
+
+#### 8. Mutation validation
+
+The unreconciled-day test exercises `prune.run()` against an isolated scratch database using a non-superuser test role with forced RLS. It checks that both fixture rows are visible before pruning, verifies that an unreconciled row inside the normal retention window remains, and verifies that a row beyond twice the retention window is deleted. This ensures RLS cannot make the mutation appear to pass merely by hiding both rows.
+
+The mutation removed the reconciled-day `EXISTS` guard from derived-row pruning. The test then failed at the expected retained-row assertion because the unreconciled row was deleted (expected mutant result, exit 1). After restoring the guard, the source SHA-256 matched the original value (`398340b353d1e0e6d70b8d4564cd274ba612483d0541e7d1c0ca148b6ce67372`) and the focused test passed (exit 0). No mutation remains in the working tree.
+
+#### 9. Regression results
+
+Test files were run sequentially, one test file per process. Results recorded in the Phase 8 work summary:
+
+| Area | Result | Exit/result classification |
+|---|---:|---|
+| `tests/integration/test_cursor_primary_intervals.py` | 24 passed | Pass (exit 0) on a clean isolated database. |
+| `tests/test_config_env_names.py` | 9 passed | Pass (exit 0). |
+| Shared/app/desktop activity tests | 13 files, 226 passed | Pass. |
+| Telemetry unit tests | 17 files passed; 1 file failed; 2 skipped | Failure is `test_authz_guard.py`: Redis at `localhost:55445` was unavailable. The two skipped files import app modules not present in the test environment. |
+| Telemetry integration tests | 15 files passed; 4 failed; 2 skipped | The four failures are the existing token/route failures documented in the Phase 7 report (`test_api_roundtrip`, `test_activity_sessions_api`, `test_otlp_bridge`, and `test_sessionizer`). Two tests were skipped without cross-service test configuration. |
+| `tests/integration/test_validation_e2e.py` | 14 passed | Pass after correcting the test-runner path. |
+
+The four token/route failures were already classified as pre-existing in Phase 7; the Redis and missing-module/cross-service results are environment limitations. They are not reported as passing. The Phase 8 implementation introduced no known new regression. This is not a claim that every repository test passed.
+
+A first run of the cursor-primary file against a database reused from other runs had one late-rollup assertion affected by the function's global row count and stale data. It was rerun on a clean isolated database; all 24 tests passed there. The contaminated-database result is not treated as a code failure or as a passing clean-database run.
+
+Pure configuration-test command:
+
+```text
+cd /home/ubuntu/BlissWork/Bliss-Work/services/telemetry-svc
+/home/ubuntu/BlissWork/.venv/bin/python -m pytest tests/test_config_env_names.py -q
+```
+
+Result: **9 passed, exit 0**.
+
+Focused safety-valve pytest invocation after restoring the implementation (run with the isolated scratch database URL and shared-service `PYTHONPATH` configured; secret-bearing environment values are intentionally not recorded):
+
+```text
+cd services/telemetry-svc
+python -m pytest tests/integration/test_cursor_primary_intervals.py -k derived_rows_of_an_unreconciled_day_are_kept_until_the_valve -q
+```
+
+Result: **1 passed, exit 0**. The full cursor-primary file result was **24 passed, exit 0**. The prior per-file regression runner's full shell command and every individual invocation were not retained in the resumed work record; the outcome table reports the recorded results without inventing those command strings.
+
+#### 10. Configuration and Compose
+
+- `Settings` reads the unprefixed names `INTERVAL_RETENTION_DAYS` and `DERIVED_INTERVAL_RETENTION_DAYS`; defaults are 90 and 30.
+- Validation rejects values below one and derived retention greater than cursor retention.
+- `.env.example` and `.env.prod.example` provide both names and defaults. The live `.env.prod` was not changed.
+- Development Compose inherits `.env` through the shared service defaults. Production Compose inherits `.env.prod` through its shared service defaults. `telemetry-svc` therefore receives the settings without a separate service-level mapping.
+- `scripts/telemetry-prune.sh` runs `python -m app.jobs.prune` inside `telemetry-svc` using Compose exec. The scheduled job consequently uses the same service environment; no separate prune worker environment was required.
+- Both Compose configurations were parsed with `docker compose ... config --quiet`; the development check used harmless placeholders for unrelated required interpolation variables. No services were started.
+
+#### 11. Database compatibility
+
+No migration or schema change was introduced. The pruning logic uses existing `activity_intervals` and `activity_daily` columns and indexes and was exercised against the isolated PostgreSQL 17 scratch database. Production migrations were not run.
+
+#### 12. Resource impact
+
+No runtime service, container, or production resource was added or changed. The configuration is read by the existing telemetry service and its existing scheduled prune invocation. The shorter retention should lower the long-term footprint of derived intervals, but reclaimed disk bytes and vacuum/WAL impact are unmeasured. Because the table remains unpartitioned, ordinary `DELETE` behavior and autovacuum continue to apply.
+
+Before cleanup, the shared filesystem had **81 GB available (59% used)**. The `bw-p8-pg` scratch container's sole anonymous volume was approximately **1.071 GB**. After validation, stopping the explicitly identified scratch container left both it and that volume absent; the subsequent remove/inspect attempts confirmed they no longer existed. The volume contained the scratch databases used for testing, which were therefore removed with it; no production database was touched. The two Phase 8-only scale harness scripts and their now-empty directory were removed from `/home/ubuntu/scratch-p7/scale/`, while the shared `/home/ubuntu/scratch-p7/` parent and its other contents were preserved. After cleanup, the filesystem had **82 GB available (58% used)**. Other sessions' containers and volumes, including production resources, were left untouched and verified still present/running.
+
+#### 13. Known limitations and remaining risks
+
+- Phase 8 benchmark result files are unavailable; no new query, prune, storage-growth, or partitioning comparison metrics can be asserted.
+- Production traffic shape, storage growth, WAL, vacuum behavior, pooler behavior, and multi-replica performance were not tested.
+- The interval table remains unpartitioned; large deployments may eventually need partitioning or a further retention adjustment based on measured data.
+- The settings have a positive lower bound and a cross-setting upper relationship, but no absolute maximum day count.
+- Existing regression failures and environment skips listed above remain unresolved; they were not suppressed or rewritten.
+- Phase 7 limitations remain, including required Windows/macOS and Firefox/Safari validation and the open functional findings recorded in that report.
+
+#### 14. Production-readiness assessment
+
+The Phase 8 code, environment templates, documentation, mutation check, and available regression validation are complete. The evidence supports the bounded retention policy, not a production capacity claim. This report does not authorize deployment or migration. The Phase 7 **NO-GO** for overall production readiness remains in effect until its outstanding requirements and the Phase 8 measurement gaps are addressed.
+
+
+---
+
+### Merged record: Cursor-primary telemetry — validation report (Phase 7)
+
+> **Former file:** `docs/CURSOR_PRIMARY_TELEMETRY_VALIDATION_REPORT.md` (last modified 2026-11-12, SHA-256 `1a43d2540b098a6e…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+**Purpose.** Independent validation of the cursor-primary activity measurement described in [CURSOR_PRIMARY_TELEMETRY_IMPLEMENTATION.md](#merged-record-cursor-primary-activity-measurement): what was verified with real evidence, what was not testable here, what defects were found, and whether it is ready for production.
+**Scope.** Engine, reconciler, ingest, rollup, dashboard API, web client, desktop sampler. Nothing was deployed, committed, published or migrated in production.
+**Last verified:** 2026-11-05, working tree, on one shared Linux host (details in §1).
+
+> **Verdict vocabulary.** **PASS** verified with actual evidence · **PARTIAL** some requirements verified · **FAIL** defect or incorrect behaviour confirmed · **NOT TESTED** required environment unavailable. A simulation is never reported as a real-device result.
+
+#### Final decision: **NO-GO**
+
+Not because the software failed its tests — most of what could be tested here now passes — but because **the core claim ("native desktop tracking works") has not been observed on a single Windows or macOS machine, and the browsers that most users use besides Chromium were not run.** Those are required evidence, not nice-to-haves, and no amount of jsdom or Linux testing substitutes for them. One confirmed functional gap also remains (§10, D1: no server authority for meetings). The conditions to move to **CONDITIONAL GO** are listed in §12. Do not deploy until they are met and explicitly authorised.
+
+---
+
+#### 1. Environment matrix
+
+| Environment | Used | Notes |
+|---|---|---|
+| Host | Linux 6.14 (Ubuntu 25.04), 8 cores, 23 GB RAM, **swap exhausted (8190/8191 MB)** | **Shared with production containers** (`task-board-prod-*`) and other sessions. Only isolated scratch services of mine ran (own Postgres 17, Redis 7, server on loopback, ≤1 core). Absolute latencies are therefore pessimistic and noisy; relative comparisons against HEAD on the same host are sound. |
+| Postgres | `postgres:17-alpine`, scratch container, non-superuser owning role, forced RLS | Not prod config (no pooler, default tuning). |
+| Redis | `redis:7-alpine` scratch, `redis==5.2.1` client (production pin) | Used as the rate-limiter store. |
+| Server | real `telemetry-svc` app under uvicorn, **1 worker** | Production runs 2 replicas. Only token verification was replaced in the load harness; middleware order, per-user limiter, dependencies and routes were real. |
+| Real browser | **Chromium 130.0.6723.31**, headful, under Xvfb + xfwm4 | Input via CDP `Input.dispatch*` (trusted browser events). Virtual display. |
+| Real Electron | **Electron 42.5.2 / Chromium 148**, Linux, under Xvfb | Main-process sampler only; the full app was not run (needs an auth backend). Input via `xdotool` (X11 XTest). |
+| Windows | **not available** | NOT TESTED |
+| macOS | **not available** | NOT TESTED |
+| Wayland | **not available** (no compositor) | NOT TESTED |
+| Firefox, Safari | **not installed** | NOT TESTED |
+| Kafka consumer path | no broker | NOT TESTED (the cursor path does not use Kafka) |
+
+The host being shared is disclosed because the brief forbids load-testing production. No production service was addressed; the risk was resource contention, kept to roughly one core.
+
+#### 2. Real-device results (Windows / macOS / Linux)
+
+| Requirement | Windows | macOS | Linux X11 | Linux Wayland |
+|---|---|---|---|---|
+| Mouse / keyboard / scroll → OS idle counter resets | NOT TESTED | NOT TESTED | **PASS** (virtual X, synthetic input — see below) | NOT TESTED |
+| Foreground/background, minimise, tray | NOT TESTED | NOT TESTED | NOT TESTED | NOT TESTED |
+| Lock / unlock | NOT TESTED | NOT TESTED | NOT TESTED (no logind) | NOT TESTED |
+| Sleep / wake | NOT TESTED | NOT TESTED | NOT TESTED | NOT TESTED |
+| App crash and restart | NOT TESTED | NOT TESTED | NOT TESTED | NOT TESTED |
+| Network drop | NOT TESTED | NOT TESTED | see §3 (browser) | NOT TESTED |
+| Multiple desktop sessions | NOT TESTED | NOT TESTED | NOT TESTED | NOT TESTED |
+| Permissions | NOT TESTED | NOT TESTED | n/a | NOT TESTED |
+
+**What was actually observed (Linux X11, real Electron, real `powerMonitor`, my real sampler module, real X input from `xdotool`)** — a virtual display, not a physical device:
+
+| Step | `idleSeconds` | `locked` | signals |
+|---|---|---|---|
+| first sample after `ready` (listeners attach lazily; no throw) | 2 | false | none |
+| immediately after a real X mouse move | **0** | false | none |
+| after 6 s of no input | **6** | false | none |
+| immediately after a real X key press | **0** | false | none |
+| after 11 s of no input | **11** | false | none |
+| after a **1 px** jiggle and back | **0** | false | none |
+
+Findings: the OS idle counter works on X11 and the sampler runs cleanly in real Electron (**PASS** for those items). **The OS counter has no jitter filter** — any motion, including a 1 px jiggle, resets it. In OS mode (Windows/macOS) a mouse jiggler or a vibrating desk therefore counts as ACTIVE; the `PointerFilter` that protects the browser path does not apply (**limitation L1**). Lock/suspend signals could not be generated here.
+
+The claim that Linux's counter is unreliable under **Wayland** is *unverified*: the X11 counter works, Wayland was not available. The design excludes Linux from OS mode on that belief; evidence for it is documented-only.
+
+**Differences between environments (documented, not observed):** Windows/macOS use the OS counter and lock/suspend signals; Linux and web use window events and cannot see lock; web cannot see suspend (a gap, not AWAY).
+
+#### 3. Browser results
+
+**Chromium 130 (real, headful, real timers, real visibility and focus).** Idle threshold set to the 60 s minimum so phases stay short. Run 1: a continuous script. Run 2: single-input-kind bursts separated by 70 s quiet gaps so each kind is attributable (Run 1 phases fell inside the idle threshold of each other, so ACTIVE legitimately continued across them and cannot attribute kinds — see note).
+
+| Check | Result | Verdict |
+|---|---|---|
+| Pointer events (real CDP mouse moves) | 14.1 s ACTIVE of 15 s, evidence `["pointer"]` only | **PASS** |
+| Keyboard | 8.0 s of 10 s, evidence `["key"]` only | **PASS** |
+| Scroll (wheel) | 9.0 s of 10 s, evidence `["scroll"]` only | **PASS** |
+| Click | 9.0 s of 10 s, evidence `["click"]` only | **PASS** |
+| **Pointer jitter ±1 px @ 100 Hz for 20 s** | **0.0 s ACTIVE, no ACTIVE interval at all** | **PASS** |
+| 90 s of inactivity | 90.1 s IDLE, 0 ACTIVE | **PASS** |
+| **Hidden tab** (tab B brought to front; A `visibilityState=hidden`, `focus=false` — observed, not assumed) with 40 s of CDP-delivered key events **and** page-script `dispatchEvent` aimed at A | **0.0 s ACTIVE, 0 intervals** | **PASS** — hidden tabs cannot generate active time |
+| Refresh mid-activity (`pagehide`) | 3 intervals produced → 5 stored after reload (adds the in-progress), **0 lost**; ACTIVE 18.3 s / 18.2 s of two 20 s typing phases (≈3.5 s = reload downtime) | **PASS** |
+| Network interruption (CDP `emulateNetworkConditions` offline — emulated network on a real browser) | 14 intervals held while offline (uploader failed), **all delivered after reconnect**, outbox 0 | **PASS** (emulated) |
+| No overlap within one device | 0 overlapping intervals among 23 stored | **PASS** |
+| Multiple tabs, alternating foreground (60 s window) | ACTIVE 48.8 s + IDLE 12.2 s of 66 s; only the foreground tab emitted; no double time | **PASS** for time accuracy |
+| Multiple tabs — **persisted outbox** | of 14 intervals produced across two tabs, **5 were missing from `localStorage`** (last-writer-wins on the shared key); both tabs still held theirs in memory and delivered at the end | **PARTIAL / FAIL for crash-durability** (D2) |
+| Browser minimisation, laptop sleep, window blur | not exercised (hidden tab and tab switching exercise the same `setObserving(false)` path) | NOT TESTED |
+| Multiple browsers | one browser engine only | NOT TESTED |
+| **Firefox** | not installed | **NOT TESTED** |
+| **Safari** | not available | **NOT TESTED** |
+
+Note on method (a mistake of mine, corrected): the first run's "jitter" phase showed 30 s ACTIVE. That is the designed gap tolerance — the next real input arrived inside the 60 s threshold — not a jitter failure. The isolated run is the valid evidence.
+
+#### 4. Source precedence verification
+
+I read `reconcile.py` and the engine independently, wrote scenario tests from the brief's list (`tests/test_validation_precedence.py`, 14 tests, written without reusing earlier ones), and ran each scenario again through the **real database and HTTP API** (`test_validation_e2e.py`).
+
+| # | Scenario | Result | Verdict |
+|---|---|---|---|
+| 1 | Cursor ACTIVE vs legacy IDLE | cursor wins; active 10 min, idle 0 | **PASS** |
+| 2 | Cursor IDLE vs legacy ACTIVE | cursor wins (legacy cannot see other windows) | **PASS** |
+| 3 | Cursor unavailable, legacy ACTIVE | legacy fills | **PASS** |
+| 4 | Cursor unavailable, legacy IDLE | legacy fills | **PASS** |
+| 5 | Identical intervals, all sources | counted once | **PASS** |
+| 6 | Conflicting timestamps | legacy fills **only the part the cursor did not observe** | **PASS** |
+| 7 | Missing cursor events | gap filled by legacy, nothing else | **PASS** |
+| 8 | Delayed cursor events | a late cursor interval takes authority from legacy that arrived first; nothing added | **PASS** |
+| 9 | Duplicate events | idempotent at ingest and in reconcile (200 shuffles with duplicates) | **PASS** (after fix D3) |
+| 10 | Out-of-order events | result independent of order (200 random shuffles) | **PASS** |
+| 11 | Devices disagree | union by strength: ACTIVE+IDLE = ACTIVE once; partial overlap 15 min not 20; a lock does not outrank another device's idle; a declared break does | **PASS** |
+| – | Through the real DB: cursor IDLE / legacy ACTIVE / no-cursor+legacy ACTIVE / cursor ACTIVE+legacy IDLE / no-cursor+legacy IDLE | dashboard 20 min active, 20 min idle, source split exactly as expected | **PASS** |
+| – | **Server-derived meeting events handled by their own authority** | **There is none.** `server_derived` only ever means "connected, nothing observed" (UNKNOWN). `MEETING` exists solely as a client claim; telemetry-svc maps no call/meeting events | **FAIL** (D1) |
+| – | Historical records not silently rewritten | a day with legacy counters: all eight legacy columns byte-identical after re-rollup; new figures sit in `rec_*` beside them | **PASS** |
+| – | Late arrivals for a past, already-reconciled day | were stored but **never counted** (30 min shown instead of 60) | **FAIL → fixed (D4)**, now **PASS** |
+
+#### 5. Accuracy measurements
+
+**Method.** Scripted input with known 10-minute durations through the real `CursorActivity` controller, engine, outbox and uploader on a fake clock (`cursorActivity.accuracy.test.ts`) → the recorded intervals posted to the real ingest endpoint → real rollup → real dashboard summary API (`test_validation_e2e.py`). **This is a simulation of input**: it measures the software against a script, not a person at a device. Each interval batch was also **posted twice** to measure replay.
+
+| Scenario (10 min unless noted) | Expected A / I / Away / Meet / Task (s) | Dashboard | Error (s) |
+|---|---|---|---|
+| Keyboard (key every 2 s) | 600 / 0 / 0 / 0 / 0 | 598 / 2 / 0 / 0 / 0 | −2 / +2 |
+| Mouse (40 px every 1 s) | 600 / 0 / 0 / 0 / 0 | 599 / 1 / 0 / 0 / 0 | −1 / +1 |
+| Scroll (wheel every 1 s) | 600 / 0 / 0 / 0 / 0 | 599 / 1 / 0 / 0 / 0 | −1 / +1 |
+| Inactivity | 0 / 600 / 0 / 0 / 0 | 0 / 600 / 0 / 0 / 0 | 0 |
+| Meeting, no interaction | 0 / 0 / 0 / 600 / 0 | 0 / 0 / 0 / 600 / 0 | 0 |
+| Explicit task focus | 600 / 0 / 0 / 0 / 600 | 598 / 2 / 0 / 0 / 598 | −2 / +2 / −2 |
+| Device sleep, desktop OS mode (30 s work, 600 s suspend, 10 s after) | 30 / 10 / 600 / 0 / 0 | 29 / 11 / 600 / 0 / 0 | −1 / +1 |
+| Web tab frozen 10 min (60 s typing first) | 60 / 0 / 0 / 0 / 0 | 58 / 2 / 0 / 0 / 0 (frozen 10 min **unclaimed**) | −2 / +2 |
+| Network down 10 min, delivered after reconnect | 600 / 0 / 0 / 0 / 0 | 598 / 2 / 0 / 0 / 0 | −2 / +2 |
+| Two devices active at once | 600 / 0 / 0 / 0 / 0 | **598** / 2 / 0 / 0 / 0 (**not 1196**) | −2 / +2 |
+| Hidden tab, 5 min of events | 0 | nothing recorded | 0 |
+
+- **False active time:** 0 s in every scenario where nothing was happening. **Missing activity:** ≤ 2 s per 600 s (0.33 %) — the tail after the last input is recorded as IDLE by design (the scripts type every 2 s, so up to 2 s is the cadence, not an error).
+- **Duplicate duration:** 0 s — two devices and replayed batches add nothing (replays accepted 0 intervals).
+- **Session recovery:** 14 of 14 intervals held offline were delivered; nothing duplicated.
+- **Interval reconciliation accuracy:** dashboard figures equal the script within the tail rule for all 12 scenarios; the cursor/legacy mixed day matched to the second.
+
+**A bias found and fixed by this measurement (D3a).** When observation *ended* (tab close, sign-out, lock, tab hiding, a frozen process) the engine closed an ACTIVE interval at the end time instead of at the last input. Measured: **a person who typed for 58 s then went quiet for 4 min and closed the page was recorded as 300 s ACTIVE** (the same quiet time is IDLE if the engine keeps running). The bias was up to one idle threshold of false active time per session end. Fixed in `engine.ts`; the earlier numbers looked "perfect" (exactly 600) precisely because of it.
+
+#### 6. Cross-device reconciliation
+
+PASS (see §4 rows 11 and the two-device row in §5). Added finding fixed during validation (D3b): **two concurrent sessions (two open tabs) made `server_derived` UNKNOWN time count twice** — 120 minutes inside a 60-minute window, inflating "Not observed" and `rec_online_ms`. Fixed by taking the union of server inferences first. Known edge: legacy beacons from a client that sends no `deviceId` resolve as a *separate* device, so a stale cached web tab alongside a new one can contribute a second voice (limitation L4).
+
+#### 7. Security assessment (modified client, real HTTP surface, real Postgres)
+
+`test_validation_manipulation.py` — 20 attack tests; tests named `LIMITATION_*` assert behaviour that succeeds by design so it cannot change silently.
+
+| Attack | Outcome | Verdict |
+|---|---|---|
+| Fabricate cursor events | **Succeeds within the wall clock**: a client claimed 24 h ACTIVE for a day and the dashboard showed 24 h | **Accepted limitation (L2)** |
+| Excessive durations (5 devices × 24 h) | capped at 24 h (union), not 120 h; single interval > 1 h refused | **PASS** |
+| Replay a batch 25×; same interval in a new batch | 0 new rows; 1 stored; time unchanged | **PASS** |
+| Same interval under 30 different device ids | 30 rows stored (bounded by daily quota) but **time unchanged** (unioned) | **PASS** |
+| Forge a device id / reuse another user's interval id | separate rows owned by the caller; victim's data and totals untouched | **PASS** |
+| Invalid timestamps (future, 8 days old, zero length, end before start, no offset, `9999-12-31`, non-UUIDs, 201 intervals, bad enums, bad platform) | refused (422 or per-interval reason); never a 500 | **PASS** |
+| Bypass org tracking control | disabled org → `tracking_disabled`; member `PUT /settings` → 403; `orgId` in body → 422; org A's switch does not touch org B | **PASS** |
+| Access another organisation | an **admin** of the wrong org gets 403/404/empty for summary, timeline, sessions, org summary; with the other org's DB context 0 rows (forced RLS) | **PASS** |
+| Member reads a colleague | 403 | **PASS** |
+| Modify or delete history | no PUT/PATCH/DELETE route (404/405) | **PASS** |
+| Add time to a past day | **allowed for up to 7 days** (offline recovery); never reduces; never beyond wall clock; now takes effect automatically (D4) | **Accepted limitation (L3)** |
+| Claim MEETING without a call | accepted at face value, kept out of IDLE | **FAIL** (D1) |
+| Attach another org's task id | accepted (not verified) | **Accepted limitation (L5)** |
+| Rate limit | 60/min per user, 61st → 429 | **PASS** |
+| Storage flooding | 10,000 intervals/user/24 h, rest refused `daily_quota` | **PASS** |
+| Oversized body | refused (413/422) | **PASS** |
+
+**Residual limitation, stated plainly:** client-side interaction cannot independently prove a person was present. A modified client can claim any activity within the wall clock, and cursor jigglers defeat the OS counter. The record shows what software *reported*; the `source` and `confidence` fields and the wall-clock bound limit the damage but cannot eliminate it. It must not be the sole basis for a decision about a person.
+
+#### 8. Performance (real server over TCP, 1 worker, shared host, scratch Postgres/Redis)
+
+Steady-state: every device sends a legacy beacon and a 2-interval batch every 30 s, 1.5 devices/user, 5 % of devices also read the dashboard; **90 s per phase; load generator sharded across 4 processes** (a first run with a single-process generator produced a false "collapse" at 1,000 users — the generator, not the service, was the bottleneck; those numbers were discarded).
+
+| | 100 users (150 dev) | 500 users (759 dev) | 1,000 users (1,509 dev) |
+|---|---|---|---|
+| Requests (90 s) | 923 | 4,648 | 9,150 |
+| `POST /intervals` p50 / p95 / p99 (ms) | 16 / 30 / 41 | 23 / 105 / 252 | 230 / 701 / 1,150 |
+| `POST /beacon` p50 / p95 / p99 (ms) | 23 / 42 / 87 | 31 / 137 / 340 | 273 / 718 / 1,153 |
+| Errors | 0 | 0 | 1 client timeout of 9,150 |
+| Server CPU (1 worker, steady window) | 8.7 % of a core | 41.8 % | **79.9 %** |
+| Server RSS peak (idle 110 MB) | 113 MB | 117 MB | 130 MB |
+| DB commits / tuples inserted | 947 / 2,476 | 4,709 / 12,123 | 9,615 / 23,830 |
+| WAL written | 2.0 MB | 9.5 MB | 21.8 MB |
+| Interval rows added | 1,800 | 9,064 | 17,822 |
+| Interval table / index growth | 754 KB / 352 KB | 3.4 MB / 1.6 MB | 7.1 MB / 3.2 MB |
+| Redis commands / keys / memory | 3,946 / 127 / +22 KB | 19,878 / 736 / +112 KB | 39,308 / 1,569 / +130 KB |
+| Network (client→server / back) | 0.40 / 0.09 MB | 2.03 / 0.47 MB | 3.99 / 0.93 MB |
+
+- **Capacity read:** one worker is near saturation at ~1,000 concurrent users on this host (80 % of a core, p95 ≈ 0.7 s); production runs two replicas but that was not tested. **PARTIAL** — single-process, shared host, no real Kafka.
+- **Measured per-row footprint:** ≈ 400 B table + ≈ 180 B index ≈ 0.6 KB/row. This load is a deliberately dense stress shape (≈ 470 interval rows per device-hour); a real engine emits far fewer. **No real-traffic growth rate was measured**, so projected table size is not stated.
+- **Backlog burst** (outage recovery: 1,000 clients each flush 100 intervals simultaneously): **100,000 rows in 15.9 s, 6,291 intervals/s, 0 errors**, CPU 73 %, RSS peak 339 MB, request p50 10.9 s (serialised by the 10-connection pool).
+- **Daily rollup** (480 intervals/user/day, includes legacy rollups): **2.0 s / 10.8 s / 24.2 s** for 100 / 500 / 1,000 users; event-loop stall during it **max 91 / 157 / 180 ms**. Run in a worker thread; before that fix the stall was 1,459 ms.
+- **Historical analytics (1,000 members):** member summary 30/90 d p50 ≈ 19 / 14 ms; roster 66 ms; **org-wide summary 30 d 1.58 s / 3.8 MB, 90 d 4.3 s / 10 MB** vs HEAD on identical data **1.33 s / 3.2 MB and 3.6 s / 8.6 MB** (+19 % / +20 %). Before this phase's fixes it was 2.59 s / 6.8 MB and 7.8 s / 18.9 MB (+94 % / +118 %) — a regression I introduced, partly fixed (D5).
+- **Event processing lag:** NOT TESTED (no Kafka broker; not on the cursor path). **Redis:** limiter use only, measured above. **Multi-replica, pgbouncer, realistic disk:** NOT TESTED.
+
+#### 9. Regression and compatibility
+
+| Suite | HEAD (pristine extract) | Working tree | Conclusion |
+|---|---|---|---|
+| App, whole (`vitest run src`) | 11 failed files, 46 failed tests, 2,215 passed | **6 failed files, 28 failed, 2,446 passed** | **No file fails only in the tree.** The 6 are `CallRoom`, `CallRoom.tileStability`, `CallSpeakerFilmstrip`, `CallTile`, `useWhatsAppMediaForward`, `telemetryQueue` — identical 28 failures at HEAD. Five HEAD failures are fixed by other sessions' uncommitted work |
+| Shared | – | 295 passed | |
+| Telemetry unit | – | 184 passed, 2 skipped | `test_authz_guard.py` (another session's new file) cannot be collected: venv lacks `redis` — environment |
+| Telemetry integration, my 3 files | – | 21 + 14 + 20 passed | |
+| Telemetry integration, 10 existing files | – | all pass | |
+| `test_api_roundtrip` | 18 failed / 12 passed | identical | pre-existing (removed agent-token endpoint) |
+| `test_activity_sessions_api`, `test_otlp_bridge`, `test_sessionizer` | KeyError `'token'` / 404 | same | pre-existing, same cause |
+| Desktop | – | 485 passed; 3 files unloadable | Electron not installed in the checkout — environment |
+| `tsc` shared / app | – | clean | desktop: only `main-window-lifecycle.test.ts` (unchanged) |
+
+**Classification of every earlier "baseline failure":** *pre-existing in HEAD* — the six app files above, `test_api_roundtrip` and the three agent-token files. *Environment* — desktop notification tests (no Electron binary in the checkout), `test_authz_guard` (no `redis` package). *Introduced by this implementation* — **none found**. *Unresolved* — all of the above remain unresolved; none was skipped or rewritten. Two of my own earlier engine assertions *were* changed in this phase, because they encoded the defect in D3a (they required ACTIVE to extend to the lock instant despite a 30 s silence); the change is documented in the test names.
+
+Authentication, logout (`signOut` ordering), WebSocket presence, meetings, tasks, notifications and activity dashboards were covered by their **existing automated suites only** (no new failures vs HEAD). They were **not exercised against a running full stack** — **PARTIAL**.
+
+#### 10. Defects
+
+| # | Defect | Status |
+|---|---|---|
+| D1 | **No server authority for meetings.** MEETING is client-claimed only; a member can claim meeting time, and a real meeting with the client closed is not seen. The brief requires server-derived meeting events handled by their own authority | **OPEN — FAIL.** Needs messaging-svc call events (join/leave) consumed by telemetry-svc as a ranked source above client MEETING claims |
+| D2 | **Multi-tab outbox is last-writer-wins.** 5 of 14 intervals missing from `localStorage` after alternating two tabs; delivery succeeds while tabs live, but a tab that dies before flushing loses its unsent intervals | **OPEN — PARTIAL.** Fix: merge-on-write by interval id, or a key per tab |
+| D3a | False ACTIVE at observation end (up to 300 s per session end) | **FIXED + regression tests** (`engine.ts`) |
+| D3b | Overlapping `server_derived` inferences double-counted UNKNOWN/online time (120 min in 60) | **FIXED + regression tests** (`reconcile.py`) |
+| D3c | OS counter unreadable: tail claimed as IDLE until the 2nd failure noticed | **FIXED** (`cursorActivity.ts`: observation ends at the last good read) |
+| D4 | Intervals delivered after their day was reconciled were stored but never counted | **FIXED** (`rollup_late` in the roller; test) |
+| D5 | Org-wide summary 2× slower/larger than HEAD from additive per-member fields; `_merge_days` did 300k pydantic setattrs | **PARTLY FIXED** (now +19–20 % vs HEAD): unused fields excluded for members, accumulators on ints, unused jsonb columns not fetched. Residual +20 % open |
+| D6 | The uploader dropped intervals on 404 (client ahead of server) | **FIXED** before this phase (retained and retried) |
+| D7 | `activity_intervals` unpartitioned; real growth rate unmeasured | **OPEN — risk.** Tune `INTERVAL_RETENTION_DAYS` or partition before a large org |
+| D8 | Org-setting changes not audit-logged to auth-svc | **OPEN** |
+| D9 | `taskId` not verified against the user's tasks | **OPEN** (L5) |
+
+#### 11. Platform-specific limitations
+
+- **L1** OS-counter mode (Windows/macOS) has no jitter filtering: a jiggler or vibration counts as activity (measured on X11).
+- **L2** Fabrication within the wall clock is possible for any modified client.
+- **L3** Past days can gain time for up to 7 days (offline recovery); a policy knob, not a bug.
+- **L4** A client sending no `deviceId` is treated as its own device.
+- **L5** Task attribution is unverified; and **no UI surface declares a task** (§12).
+- Web/Linux IDLE means only "no input in BlissWork"; web cannot see lock or suspend (gap, not AWAY); Linux cannot see lock at all; mobile reports nothing.
+- Hidden-window timers are throttled by Chromium; the engine treats gaps > 3 min as unobserved.
+
+##### Task tracking gap — confirmed, and the smallest safe integration (not implemented)
+
+**Confirmed:** `CursorActivity.setTask` and `ActivityEngine.setTask` are defined and tested but have **no non-test caller**; every task-attribution path (wire, storage, `taskActiveMs`, dashboard split) is therefore dormant and shows 0.
+
+**Smallest safe integration:** an explicit, user-started focus session.
+1. A tiny client store `useTaskFocus` holding `{ taskId, startedAt } | null` (sessionStorage so a reload resumes it; cleared on sign-out).
+2. One **Start focus / Stop focus** toggle on the assignee's task row (`routes/TasksAssignedBucket.tsx`) and optionally the always-visible `StickyWidget`; only one task at a time.
+3. `CursorActivityBridge` subscribes to the store and calls `activity.setTask(id | null)` — nothing else in the engine, wire or server changes.
+4. Safety rails: stop automatically on completing/withdrawing the task, on sign-out, after a cap (e.g. 8 h), and never start from a background signal. FOCUS only applies to *active* time (the engine tags ACTIVE intervals), so idle time inside a focus session is not credited.
+5. Server follow-up (separate, small): verify `taskId` belongs to the user's org/assignments before accepting it (closes L5).
+
+#### 12. Production readiness checklist
+
+- [x] Engine, reconciler, ingest, rollup, dashboard API covered by tests that were run (shared 295, telemetry unit 184, integration 55 new)
+- [x] Privacy: closed schemas, no field for forbidden data, hidden-tab and jitter behaviour verified in a real browser
+- [x] RLS and cross-org isolation verified with an admin of the wrong org
+- [x] Replay, duplicates, forged ids, bad timestamps, quota and rate limit verified
+- [x] Accuracy within 2 s per 600 s on controlled scenarios (simulated input)
+- [x] Precedence verified in pure code and through the real database
+- [x] No regression vs HEAD in the app suite or telemetry suites
+- [ ] **Windows desktop** validated on a real machine (OS counter, lock/unlock, sleep/wake, tray, crash/restart)  ← *required*
+- [ ] **macOS desktop** validated on a real machine  ← *required*
+- [ ] **Firefox and Safari** validated  ← *required*
+- [ ] **D1** server authority for meetings, or the requirement formally waived and "In meetings" labelled as self-reported
+- [ ] **D2** multi-tab outbox durability fixed
+- [ ] Wayland behaviour measured (or Linux OS mode kept off and documented as unverified)
+- [ ] Load test on production-shaped infrastructure (2 replicas, real pooler, real Kafka) — the 1,000-user single-worker result is a host-contended lower bound
+- [ ] Legal/product sign-off on the notice-only monitoring basis; human review of the eight non-English catalogs
+- [ ] Decide D7 (retention/partitioning) and D8 (audit log)
+
+**To reach CONDITIONAL GO:** complete the three "required" real-environment items and either fix D1 or formally waive it. Everything else above is non-critical and may follow in a controlled rollout.
+
+#### 13. Changes made during this phase
+
+Source: `packages/shared/src/activity/engine.ts` (D3a); `packages/app/src/lib/cursorActivity.ts` (D3c); `services/telemetry-svc/app/reconcile.py` (D3b), `reconcile_store.py` and `jobs/rollup.py` (D4), `routes/analytics.py`, `analytics_dto.py`, `analytics_sql.py` (D5). Tests (new): `tests/test_validation_precedence.py`, `tests/integration/test_validation_e2e.py`, `tests/integration/test_validation_manipulation.py`, `packages/app/src/lib/cursorActivity.accuracy.test.ts`; (changed): `engine.test.ts`, `cursorActivity.test.ts`. The load and browser harnesses live in `/home/ubuntu/scratch-p7/` (outside the repo, not durable); promote them if the benchmarks should be repeatable.
+
+**Last verified:** 2026-11-05 against the working tree; not against a live system.
+
+#### 14. Phase 8 addendum — D7 retention and scalability
+
+Phase 8 addresses the retention portion of D7 without changing the historical findings above:
+
+- Cursor-primary intervals retain the separate `INTERVAL_RETENTION_DAYS` window (default 90 days).
+- `legacy_os`, `legacy_renderer`, and `server_derived` inputs use `DERIVED_INTERVAL_RETENTION_DAYS` (default 30 days); derived retention cannot exceed cursor retention.
+- A row remains protected while its `(org, user, day)` is unreconciled, up to a 2x safety valve (180 days for cursor-primary and 60 days for derived rows at defaults). Reconciled daily summaries remain after interval deletion.
+- Late rollups skip days outside the derived retention horizon minus one day, preventing incomplete inputs from shrinking a stored daily result.
+- The safety-valve mutation check failed when its reconciled-day guard was removed, then passed after the original SQL was restored. The complete cursor-primary interval file passed 24 tests on an isolated database.
+- Regression execution was sequential and included environment/baseline failures and skips; see [the Phase 8 report](#merged-record-cursor-primary-telemetry--phase-8-implementation-report). They are not reclassified as passes.
+
+`activity_intervals` remains unpartitioned. Partitioning was evaluated and deliberately deferred; the Phase 8 synthetic comparison output was not persisted, and this supplement makes no partitioning performance claim. The available row-density and storage-ratio measurements are Phase 7 synthetic results, not production growth data. No production-shaped retention, vacuum, or disk-reclamation measurement was made.
+
+This mitigates the retention exposure in D7, but does not close its scalability risk: table growth and maintenance behavior remain unmeasured. The overall **NO-GO** decision above is unchanged.

@@ -743,3 +743,13 @@ body {
   background: var(--color-muted);
   background-clip: padding-box;
 }
+
+/* Inputs that render their own show/hide-password button opt out of the browser's
+   built-in one. Edge (Chromium) paints a native reveal icon inside every
+   type="password" input — and a clear "x" in IE/legacy Edge — so without this
+   the field shows two eyes. Opt-in via the attribute so plain password inputs
+   that have no custom toggle keep the native control. */
+input[data-custom-reveal]::-ms-reveal,
+input[data-custom-reveal]::-ms-clear {
+  display: none;
+}

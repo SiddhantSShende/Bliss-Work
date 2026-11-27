@@ -14,9 +14,10 @@
  *
  *   2. WHEN AN IMAGE IS REBUILT. Change detection rebuilds an image only if a
  *      changed file starts with one of its `paths`. Every image that is judged
- *      "unchanged" is re-tagged from the stale `:latest`, so a Dockerfile COPY
- *      source that is missing from `paths` means edits to it ship NOTHING (a fix
- *      to services/shared/resilience never reached auth-svc or task-svc).
+ *      "unchanged" keeps the digest it had in the PREVIOUS RELEASE (it is not
+ *      rebuilt), so a Dockerfile COPY source that is missing from `paths` means
+ *      edits to it ship NOTHING (a fix to services/shared/resilience never
+ *      reached auth-svc or task-svc).
  *
  * Checks, all read-only (no docker, no npm, no network):
  *   A. every `image: ${REGISTRY_PREFIX...}/<name>:` in docker-compose.prod.yml /

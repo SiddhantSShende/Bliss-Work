@@ -8,7 +8,7 @@ specification; line counts are not a metric; previous status reports may be stal
 
 * Working copy root: `/home/blisswork/work/rust-migration-wc` (call it `$WC`). Layout: `$WC/Bliss-Work/rust-services` (Rust workspace),
   `$WC/Bliss-Work/services/<svc>` (LEGACY Python/Go/Node services and `migrations/` = the behavioural reference),
-  `$WC/Bliss-Work/docs/migration/rust` (migration docs: `MIGRATION_STATUS.md`, per-service reports, `owner-decisions.md`,
+  `$WC/Bliss-Work/docs/migration/rust` (migration docs: `MIGRATION_STATUS.md`, per-service reports, `OWNER_DECISIONS_REGISTER.md` (section "Merged record: Owner decisions the migration needs"),
   `decisions/` packets, `analysis/`), `$WC/Bliss-Work/infra/observability` (alert rules), `$WC/Bliss-Work/docs/architecture/rust-target`.
 * **Never write outside your assigned directories inside `$WC`.** Never touch `/home/blisswork/projects`, `/home/blisswork/handoff`
   (immutable snapshot) or anything else on the machine.
@@ -58,7 +58,7 @@ specification; line counts are not a metric; previous status reports may be stal
 
 Open: D-01 billing isolation, D-02 email/notification isolation, BW2-03 messaging auth/crypto, D-06 rate-limit bucket compatibility with slowapi,
 D-T1 timezone library/recurrence, D-C1 chrono policy, D-I1..D-I10 integrations, region-bridge migrate-or-retire. Packets with evidence and
-recommendations are in `docs/migration/rust/decisions/` and `owner-decisions.md`: read the ones that touch you.
+recommendations are in `docs/migration/rust/decisions/` and `OWNER_DECISIONS_REGISTER.md` (section "Merged record: Owner decisions the migration needs"): read the ones that touch you.
 Rule: implement everything that does not depend on a decision, **faithfully reproducing legacy behaviour** (which is the conservative default and is
 not a choice among the options). Isolate decision-dependent parts behind a clearly named boundary (trait/module/config flag), implemented to
 legacy behaviour where legacy behaviour exists, and record the exact blocked functionality and the decision needed. Do not add features the

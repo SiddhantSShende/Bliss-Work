@@ -463,7 +463,14 @@ func main() {
 
 	apiSrv := api.NewServer(st, verifier, log, blobs, signer, cfg.Media, cfg.Maps, lk).
 		WithSharedRateLimits(rateStore).
-		WithRecorder(recorder)
+		WithRecorder(recorder).
+		WithCallReconnectGrace(cfg.CallReconnectGrace).
+		WithPresenceReconcile(cfg.CallPresenceReconcile)
+	if g := cfg.CallReconnectGrace; g > 0 && g < 2*api.CallSweepInterval {
+		log.Warn("CALL_RECONNECT_GRACE_SECONDS is shorter than twice the sweep interval; "+
+			"a reconnecting participant may be judged gone",
+			"grace", g, "sweep_interval", api.CallSweepInterval)
+	}
 
 	// In-app previews of Office documents. Off unless CONVERTER_URL names the
 	// Office Document Sandbox (services/doc-converter); without it the preview

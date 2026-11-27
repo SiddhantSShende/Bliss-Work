@@ -177,7 +177,7 @@ async fn run() -> Result<(), String> {
     // Outermost layer of the application router (inside `wrap_allow`, which only rewrites the `Allow` header of
     // the final response): HTTP RED metrics must also see the 401/429/413 answered by the layers above.
     let app = bliss_http_metrics::instrument(app);
-    // `http_request_size_bytes` / `http_response_size_bytes`: not ported (see REQUESTS.md; nothing reads them).
+    // `http_request_size_bytes` / `http_response_size_bytes`: not ported (see docs/migration/rust/integrations-svc-migration.md (section "Merged record: integrations-svc REQUESTS (for the lead)"); nothing reads them).
     let app = middleware::wrap_allow(app);
     let listener = TcpListener::bind(("0.0.0.0", config.port))
         .await

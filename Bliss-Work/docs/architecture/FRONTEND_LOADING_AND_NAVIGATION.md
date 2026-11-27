@@ -224,7 +224,7 @@ Org 1 — fired within ~10 ms of each other (no waterfall), no duplicates (React
   Linux-cross-built `BlissWork-mac-arm64-unsigned-test.zip` in `downloads/` has a stale Electron Framework signature
   (fuse flip) and will not launch on Apple silicon — which would also explain why the x64 build is the one running
   under Rosetta. A native arm64 build has to come from a macOS runner (`.github/workflows/release-macos.yml`, or a Mac
-  via `electron-builder.mac-arm64.cjs`); see `docs/macos/MACOS_ARM64_RELEASE_RUNBOOK.md`.
+  via `electron-builder.mac-arm64.cjs`); see `MACOS_RELEASE_DECISION.md` (section "Merged record: macOS Apple Silicon release runbook").
 * `koffi` is loaded on win32 only (`foreground-win32.ts`, `desktop-layer.ts`); desktop pin/layer is win32; login item
   and dock handling are one-shot lifecycle code. Nothing macOS-specific runs during a module switch.
 * `file://` chunk loading itself is healthy (§3.1). CSP is `script-src 'self'`; chunks and CSS resolve.
@@ -234,7 +234,7 @@ Org 1 — fired within ~10 ms of each other (no waterfall), no duplicates (React
 **Inconclusive. No Mac was available in any phase.** What is established: chunk loads are 4–115 ms cold over `file://` on this build; the two ~15 s paths above are real, reproduced and fixed. What is **not** established:
 which (if either) the Mac mini was taking. Likely contributors that cannot be assessed here: an **x64 build running under Rosetta** on Apple silicon (macOS 26 almost certainly implies Apple silicon — *to confirm*), and the network path from that Mac to
 `communication.rnrtechs.com`. A native arm64 build must be made on a Mac or CI: a Linux cross-built arm64 zip has a stale Electron Framework signature (fuse flip) and will not launch on Apple silicon (project note, not re-verified here) —
-see `../macos/MACOS_ARM64_RELEASE_RUNBOOK.md`.
+see `MACOS_RELEASE_DECISION.md` (section "Merged record: macOS Apple Silicon release runbook").
 
 Package prepared for the run (not published): `~/scratch-mac-pkg/pkg-x64/BlissWork-mac-x64.zip`, x86_64, v0.1.0, SHA-256 `94ef21bb7609b05f698f0a46455451cca2d324ddafc17d0027c3156fa28f941b`, unsigned (needs
 `xattr -dr com.apple.quarantine`), production backend, built from `8e2fe50a` + uncommitted tree (including other sessions' desktop edits). **It predates the staticMap / 408 / bootstrap-recovery changes** — rebuild before the run.
@@ -390,7 +390,7 @@ that 30 s edge, so it is a safety net for honest replays, not a contract to buil
 ## Related documentation
 
 [`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](AUTHENTICATION_AND_SESSION_MANAGEMENT.md) · [`../API-LAZY-LOADING-AUDIT.md`](../API-LAZY-LOADING-AUDIT.md) (backend-side lazy loading: the unread-counts endpoints, kept because code cites it) ·
-[`../PERFORMANCE_REMEDIATION_STATUS.md`](../PERFORMANCE_REMEDIATION_STATUS.md) · [`../macos/MACOS_ARM64_RELEASE_RUNBOOK.md`](../macos/MACOS_ARM64_RELEASE_RUNBOOK.md). Harness scripts (outside the repo): `~/scratch-nav-perf/`
+[`../PERFORMANCE_REMEDIATION_STATUS.md`](../PERFORMANCE_REMEDIATION_STATUS.md) · [macOS Apple Silicon release runbook](../macos/MACOS_RELEASE_DECISION.md#merged-record-macos-apple-silicon-release-runbook). Harness scripts (outside the repo): `~/scratch-nav-perf/`
 (`e2e-nav.mjs`, `e2e-desktop.mjs`, `chunk-cold.mjs`, `mac-capture.js`). Three earlier reports were merged here; the previous `MODULE_NAVIGATION_PERFORMANCE.md` is the unabridged source (until this cleanup).
 
 ## Appendix A — Mac capture script

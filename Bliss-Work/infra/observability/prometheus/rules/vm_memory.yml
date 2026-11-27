@@ -1,0 +1,163 @@
+# VM memory: the resource boundary now that per-container memory caps are gone.
+#
+# Per-container limits were removed on purpose (the VM is the boundary), so nothing
+# bounds a container except the kernel OOM killer, and the boundary itself is not
+# fixed: the VM's RAM is a virtio balloon the hypervisor inflates and deflates.
+# With no swap, RAM-backed /tmp (tmpfs) is unreclaimable too.
+#
+# SOURCE OF THE METRICS. scripts/vm-memory-monitor.sh (blisswork-vm-memory.timer)
+# writes /var/lib/blisswork-alerts/vm_memory.prom every minute. Feed it to
+# Prometheus with node_exporter's textfile collector pointed at that directory.
+# Neither node_exporter nor Prometheus runs in production today, so until they do
+# the same levels reach journald (`journalctl -t blisswork-vm-memory`).
+#
+# THRESHOLDS ARE NOT HERE. The warning/critical limits (defaults 16 / 8 GiB of
+# MemAvailable) are set once, in /etc/default/blisswork-vm-memory, and exported as
+# blisswork_vm_memory_{warn,critical}_threshold_bytes; the script folds them into
+# blisswork_vm_memory_level (0 ok, 1 warning, 2 critical, 3 emergency). Rules key off
+# the level so the host file stays the single place to tune.
+groups:
+  - name: vm-memory
+    interval: 30s
+    rules:
+      - alert: VMMemoryAvailableLow
+        expr: blisswork_vm_memory_level == 1
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "VM available memory is below the warning threshold"
+          description: >-
+            MemAvailable is under the configured warning threshold (default 16 GiB).
+            Containers have no memory limits, so the kernel OOM killer is the only
+            backstop. Check blisswork_container_memory_bytes, RAM-backed /tmp
+            (blisswork_vm_tmpfs_used_bytes) and whether the balloon shrank the VM
+            (VMMemoryBalloonShrinking). Do not add per-container caps as the fix.
+
+      - alert: VMMemoryAvailableCritical
+        expr: blisswork_vm_memory_level == 2
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "VM available memory is below the critical threshold"
+          description: >-
+            MemAvailable is under the configured critical threshold (default 8 GiB)
+            with no swap. The next large allocation may invoke the OOM killer, which
+            picks the largest victim (Kafka, Postgres, ClamAV) rather than the
+            offender. Free RAM-backed /tmp, stop non-production builds on this host,
+            or ask the infrastructure owner to raise the VM's balloon floor.
+
+      - alert: VMMemoryEmergency
+        expr: blisswork_vm_memory_level >= 3
+        labels: { severity: critical }
+        annotations:
+          summary: "VM memory emergency: OOM kill or sustained severe pressure"
+          description: >-
+            The kernel OOM-killed a process, or memory pressure (PSI) has stayed
+            severe for several consecutive samples. `journalctl -k | grep -i oom`
+            names the victim; verify every service is healthy before anything else.
+
+      - alert: VMOomKill
+        expr: increase(blisswork_vm_oom_kill_total[10m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The kernel OOM killer fired on the VM"
+          description: >-
+            blisswork_vm_oom_kill_total increased. A container or host process was
+            killed. Find the victim with `journalctl -k | grep -i oom` and check that
+            Kafka, Postgres and Redis are still healthy and their data intact.
+
+      - alert: VMMemoryBalloonShrinking
+        expr: blisswork_vm_memory_total_bytes < 0.9 * max_over_time(blisswork_vm_memory_total_bytes[1h])
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The hypervisor balloon took more than 10% of the VM's RAM in the last hour"
+          description: >-
+            MemTotal is more than 10% below its one-hour maximum. The virtio balloon
+            reclaims guest RAM and the VM has no say. Compare
+            blisswork_vm_balloon_held_bytes and blisswork_vm_memory_implied_max_bytes.
+            The fix is on the hypervisor (a minimum memory / balloon floor for this
+            VM), not a compose change.
+
+      - alert: VMBalloonReclaimingFast
+        expr: blisswork_vm_balloon_reclaiming_fast == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "The hypervisor balloon is taking VM memory faster than the configured rate"
+          description: >-
+            The balloon is reclaiming at or above BALLOON_RATE_WARN_GIB_PER_MIN (default
+            0.25 GiB/min). On 2026-11-26 it ran at ~0.6 GiB/min and the VM went from healthy
+            to kernel OOM kills in about 25 minutes. The monitor's journald alert carries an
+            ETA to critical. Stop non-production builds on this host now and ask the
+            infrastructure owner for a balloon floor.
+
+      - alert: VMMemoryBelowExpectedSize
+        expr: blisswork_vm_memory_below_expected == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The VM is smaller than its configured size"
+          description: >-
+            MemTotal is below MEM_EXPECTED_MIN_PCT (default 70%) of MEM_EXPECTED_TOTAL_GIB.
+            Alert thresholds scale down with the VM so a smaller VM is not always "low on
+            memory", which also means this capacity signal is how the shrink stays visible.
+            Fix it at the hypervisor (balloon floor or fixed memory), see
+            docs/operations/proxmox-memory-policy.md.
+
+      - alert: VMReservationsInactive
+        expr: blisswork_vm_reservations_effective == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Container memory reservations are configured but NOT in effect"
+          description: >-
+            Containers carry memory.low (Compose reservations) but system.slice memory.low is
+            lower than their sum. A child's protection is capped by its parent, so under VM-wide
+            memory pressure these reservations protect nothing (measured 2026-11-26). Apply
+            scripts/apply-memory-reservations.sh --system-slice (docs/operations/memory-reservations.md).
+            Reservations never prevent an OOM kill; they only keep reclaim off protected page cache.
+
+      - alert: VMSwapHeavilyUsed
+        expr: blisswork_vm_swap_total_bytes > 0 and blisswork_vm_swap_used_bytes / blisswork_vm_swap_total_bytes > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than half of swap is in use"
+          description: >-
+            Swap is a pressure valve, not capacity. Sustained use means the working set
+            no longer fits; latency-sensitive services (Postgres, Kafka) may be paging.
+
+      - alert: VMTmpfsHoldingMemory
+        # `without (mount)` keeps instance/job so the comparison has matching labels;
+        # a bare sum() would drop them and the rule could never fire.
+        expr: sum without (mount) (blisswork_vm_tmpfs_used_bytes) > 0.15 * blisswork_vm_memory_total_bytes and blisswork_vm_swap_total_bytes == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "RAM-backed filesystems hold more than 15% of the VM's memory"
+          description: >-
+            /tmp (and /dev/shm) are tmpfs here: every byte is RAM that cannot be
+            reclaimed without swap. Typically build or test scratch (node_modules,
+            cargo target). Clear it, or move scratch to disk.
+
+      - alert: VMMemoryMonitorStale
+        expr: time() - blisswork_vm_memory_monitor_last_run_timestamp_seconds > 300
+        labels: { severity: warning }
+        annotations:
+          summary: "The VM memory monitor has not written metrics for over 5 minutes"
+          description: >-
+            blisswork-vm-memory.timer stopped sampling, so every VM memory alert is
+            blind. `systemctl status blisswork-vm-memory.timer` and
+            `journalctl -u blisswork-vm-memory.service`.
+
+      - alert: VMMemoryMonitorAbsent
+        expr: absent(blisswork_vm_memory_level)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "No VM memory metrics are reaching Prometheus"
+          description: >-
+            blisswork_vm_memory_level is missing. Either node_exporter's textfile
+            collector is not reading /var/lib/blisswork-alerts, or the monitor is not
+            installed (see infra/systemd/README.md).

@@ -37,7 +37,7 @@ origin. A request with neither header (native clients) is allowed; `null` (sandb
 1. **Sign-in** (`/auth/login`, invite accept, org create): password check with account lockout (`lockout_minutes = 15`) and CAPTCHA; if the account has MFA
    enrolled the response is an `mfaRequired` pending token, redeemed at `/auth/mfa/challenge/verify`. A successful sign-in mints a **new token family**
    (`family_id`), an access token carrying `sid = family_id`, and a refresh token. **[verified]**
-2. **Use.** Services verify the access token locally against the JWKS — no network call, **no revocation check**. Consequence (stated in `config.py`): logout revokes
+2. **Use.** Services verify the access token locally against the JWKS — no network call to auth-svc — and then check its **authorization version** (`av` claim) against Redis `authz:v:<user>` (verified 2026-11-26; see `operations/OWNER_GOVERNANCE.md` §3), so role/status/ownership changes apply immediately; there is still **no per-token revocation list**. Consequence (stated in `config.py`): logout revokes
    the refresh family but an access token issued just before it stays valid for up to 300 s. **[verified]**
 3. **Refresh** (`POST /auth/refresh`): looks the token up by hash (cross-org, so with RLS bypass — §1.5), rotates it within the same family, and returns a new
    session. **[verified]**
@@ -81,8 +81,7 @@ origin. A request with neither header (native clients) is allowed; `null` (sandb
 ### 1.5 Authorization and tenant isolation
 
 - **Roles [verified, in flux].** The token carries `roles ⊆ {org_admin, member}`. `require_org_admin` gates admin routes from the token; `require_live_admin` **re-checks the database** so a stale token cannot
-  exercise admin power. A concurrent session is currently adding an explicit **Owner** (`orgs.owner_user_id`, migration `0026_org_owner.sql` — untracked — and `routes/rbac_policy.py`). Until that is committed,
-  treat "owner" rules as **not implemented**; do not document them here.
+  exercise admin power. An explicit **Owner** (`orgs.owner_user_id`) is **implemented and committed** (verified 2026-11-26: migrations `0026_org_owner.sql`–`0031`, `routes/rbac_policy.py`, `routes/ownership.py`); its rules are documented in [`../operations/OWNER_GOVERNANCE.md`](../operations/OWNER_GOVERNANCE.md), not here.
 - **Row-level security [verified].** Every org-scoped auth-svc table has RLS enabled **and forced** (migration `0013_org_isolation.sql`); the service connects as a least-privilege role (production startup rejects a superuser).
   The org a request acts in comes from the token's `org_id` alone. The only RLS bypass is `set_bypass_rls`, used for the pre-org-context lookups that must find a token or user across orgs (refresh, logout, login).
 - **Encryption.** Personal fields are encrypted with per-org envelope keys (`org_keys`); in production the KEK provider is `dev`, i.e. **KMS/Vault is not active** (see `../PERFORMANCE_REMEDIATION_STATUS.md`, Appendix A).
@@ -116,7 +115,7 @@ Resolve `org_id` from the token and ownership from the database inside the trans
 
 - Up to 300 s of access after logout/revocation (stateless verification) — by design.
 - A refresh result received after a sign-out/sign-in is dropped (`superseded`); on desktop the rotated token is then not persisted, which is harmless only because a new sign-in follows.
-- RBAC/ownership changes are uncommitted and in flux (§1.5). WebAuthn is gone (§1.6).
+- Owner/RBAC changes are committed (§1.5; rules in `operations/OWNER_GOVERNANCE.md`). WebAuthn is gone (§1.6).
 - Plan phases **0, 1, 4, 5, 6, 9, 10** (CI wiring, task-svc internal delete scoping, email-verify, invite rate limits and uniqueness, audit-log IP/UA/session columns, doc reconciliation) were **not individually
   re-verified** for this document; migrations `0015`/`0016` (invite supersession/uniqueness) and `0004`/`0018` (audit chain/ids) exist. Phases 2, 7 (TOTP), 8 and 11 were verified above.
 - Production still depends on the host's `.env.prod` (secrets, `COOKIE_SECURE`) being correct; startup validation is the only guard.

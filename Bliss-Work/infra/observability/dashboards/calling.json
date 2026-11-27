@@ -783,6 +783,97 @@
       "targets": [
         { "refId": "A", "datasource": "Prometheus", "expr": "synthetic_call_duration_seconds", "legendFormat": "duration" }
       ]
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Audio/Video Sync Offset (p50 / p95 / p99)",
+      "description": "|audio - video| playout offset, measured by RECEIVING clients from RTCP-mapped RTP timestamps (estimatedPlayoutTimestamp), not UI paint times. Target: p95 within 0.04s. Self-reported, sampled every ~15s per client.",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 97 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "pointSize": 5, "showPoints": "never", "spanNulls": true }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "calcs": [] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "refId": "A", "datasource": "Prometheus", "expr": "histogram_quantile(0.50, sum(rate(messaging_call_av_sync_offset_seconds_bucket[5m])) by (le))", "legendFormat": "p50" },
+        { "refId": "B", "datasource": "Prometheus", "expr": "histogram_quantile(0.95, sum(rate(messaging_call_av_sync_offset_seconds_bucket[5m])) by (le))", "legendFormat": "p95" },
+        { "refId": "C", "datasource": "Prometheus", "expr": "histogram_quantile(0.99, sum(rate(messaging_call_av_sync_offset_seconds_bucket[5m])) by (le))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Receiver Jitter-Buffer Delay p95 (audio / video)",
+      "description": "Average jitter-buffer delay reported by receiving clients: latency the receiver adds on purpose to absorb jitter. Audio should stay low so voice stays responsive during a screen share.",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 97 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "pointSize": 5, "showPoints": "never", "spanNulls": true }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "calcs": [] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "refId": "A", "datasource": "Prometheus", "expr": "histogram_quantile(0.95, sum(rate(messaging_call_jitter_buffer_seconds_bucket[5m])) by (le, media))", "legendFormat": "{{media}}" }
+      ]
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "Media RTT (p50 / p95) \u2014 network share of latency",
+      "description": "ICE round-trip time to the SFU as measured by clients. Network latency, reported separately from application delay.",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 105 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "pointSize": 5, "showPoints": "never", "spanNulls": true }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "calcs": [] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "refId": "A", "datasource": "Prometheus", "expr": "histogram_quantile(0.50, sum(rate(messaging_call_media_rtt_seconds_bucket[5m])) by (le))", "legendFormat": "p50" },
+        { "refId": "B", "datasource": "Prometheus", "expr": "histogram_quantile(0.95, sum(rate(messaging_call_media_rtt_seconds_bucket[5m])) by (le))", "legendFormat": "p95" }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "Receiver Packet Loss p95 (audio / video)",
+      "description": "Packet loss over each ~15s sampling interval, as observed by receiving clients.",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 105 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "pointSize": 5, "showPoints": "never", "spanNulls": true }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "calcs": [] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "refId": "A", "datasource": "Prometheus", "expr": "histogram_quantile(0.95, sum(rate(messaging_call_media_loss_ratio_bucket[5m])) by (le, media))", "legendFormat": "{{media}}" }
+      ]
     }
   ]
 }

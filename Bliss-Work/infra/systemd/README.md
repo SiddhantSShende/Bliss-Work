@@ -14,6 +14,10 @@ backup at all** — the previous dumps were from a single manual run on 2026-07-
 There was no cron entry, no timer, and nothing in CI: the backup script existed
 and worked, it was simply never scheduled.
 
+> **Host-specific:** these templates target the original host (`/home/ubuntu` checkout, snap Docker, key at
+> `/home/ubuntu/bliss-backup-key.txt`). On any other host use `infra/systemd/install-backup-timers.sh` (dry run
+> by default) which renders correct paths and checks the key file. See `docs/operations/backup-and-restore-audit-2026-11-26.md`.
+
 ```sh
 sudo cp infra/systemd/blisswork-backup.* /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -87,6 +91,16 @@ more specific to running a container command from a unit:
 |---|---|---|
 | `GC_DRY_RUN` | unset | Any value: report what would be reclaimed, delete nothing. |
 | `GC_BATCH_SIZE` | `500` | Rows per pass; the job loops until a short batch. |
+
+## blisswork-vm-memory.{service,timer}
+
+Every minute, via `scripts/vm-memory-monitor.sh`: MemAvailable, swap, PSI pressure,
+kernel OOM kills, virtio-balloon activity, RAM-backed tmpfs and per-container memory.
+Alerts to journald (`journalctl -t blisswork-vm-memory`) and writes Prometheus textfile
+metrics. Thresholds (warn <16 GiB, critical <8 GiB, emergency = OOM kill / sustained
+pressure) live in `/etc/default/blisswork-vm-memory`. Unlike the units above it does not
+depend on a `/home/ubuntu` checkout: the script is installed to `/usr/local/sbin`.
+Full detail, install and rollback: `docs/operations/vm-memory-monitoring.md`.
 
 ## blisswork-media-disk.{service,timer}
 

@@ -89,6 +89,140 @@ func (m *Minter) DeleteRoom(ctx context.Context, room string) error {
 	return nil
 }
 
+// RoomParticipant is one connection the SFU reports in a room.
+type RoomParticipant struct {
+	// Identity is the BlissWork user id (see Grant.Identity).
+	Identity string
+	// SID is LiveKit's handle for THIS connection.
+	SID string
+	// State is LiveKit's own: JOINING, JOINED, ACTIVE or DISCONNECTED.
+	State string
+}
+
+// Connected reports whether the SFU still counts this connection as in the
+// room. Deliberately generous: only an explicit DISCONNECTED is "gone", because
+// the reconciler's whole job is to avoid mistaking a connection that is still
+// forming (JOINING/JOINED) for an absent one.
+func (p RoomParticipant) Connected() bool {
+	return p.Identity != "" &&
+		(strings.EqualFold(p.State, "JOINING") ||
+			strings.EqualFold(p.State, "JOINED") ||
+			strings.EqualFold(p.State, "ACTIVE"))
+}
+
+func (p RoomParticipant) KnownState() bool {
+	return strings.EqualFold(p.State, "JOINING") ||
+		strings.EqualFold(p.State, "JOINED") ||
+		strings.EqualFold(p.State, "ACTIVE") ||
+		strings.EqualFold(p.State, "DISCONNECTED")
+}
+
+// ListParticipants asks the SFU who is in a room right now.
+//
+// ── A different grant from DeleteRoom ────────────────────────────────────────
+// DeleteRoom is authorised by the service-wide `roomCreate` grant (see
+// roomManagementToken). ListParticipants is not: this server answers it to
+// `roomAdmin` scoped to ONE room, and refuses `roomCreate` alone (verified
+// against livekit-server v1.13.5: roomCreate → 401, roomAdmin+room → 200,
+// roomAdmin without a room → 401). The room-scoped grant is also the narrower
+// one, so the token minted here can read this one call's roster and do nothing
+// else — it cannot list other rooms, create or delete any.
+//
+// An unknown room is NOT an error: the SFU answers 200 with no participants,
+// which is exactly the truth for a call nobody is connected to.
+//
+// Any error — transport, status, malformed body — is returned as an error and
+// must be read by the caller as "unknown", never as "nobody is here".
+func (m *Minter) ListParticipants(ctx context.Context, room string) ([]RoomParticipant, error) {
+	if !m.Configured() {
+		return nil, ErrNotConfigured
+	}
+	if strings.TrimSpace(room) == "" {
+		return nil, fmt.Errorf("livekit: ListParticipants: empty room name")
+	}
+	exp := time.Now().UTC().Add(roomAPITimeout + time.Minute)
+	tok, err := signVideoJWT(m.apiKey, m.apiSecret, m.apiKey, exp, map[string]any{
+		"video": map[string]any{"roomAdmin": true, "room": room},
+	})
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(map[string]string{"room": room})
+	if err != nil {
+		return nil, err
+	}
+	base := m.apiURL
+	if base == "" {
+		base = httpBase(m.url)
+	}
+	if base == "" {
+		return nil, ErrNotConfigured
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		strings.TrimSuffix(base, "/")+"/twirp/livekit.RoomService/ListParticipants",
+		bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("authorization", "Bearer "+tok)
+
+	resp, err := roomAPIClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("livekit: ListParticipants: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("livekit: ListParticipants: %s: %s",
+			resp.Status, strings.TrimSpace(string(raw[:min(len(raw), 512)])))
+	}
+	var body struct {
+		Participants []struct {
+			Identity string `json:"identity"`
+			SID      string `json:"sid"`
+			// protojson emits the enum NAME; a sender configured for numbers
+			// emits an integer — json.Number-free handling: accept either.
+			State json.RawMessage `json:"state"`
+		} `json:"participants"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, fmt.Errorf("livekit: ListParticipants: body: %w", err)
+	}
+	out := make([]RoomParticipant, 0, len(body.Participants))
+	for _, p := range body.Participants {
+		participant := RoomParticipant{Identity: p.Identity, SID: p.SID, State: participantState(p.State)}
+		if !participant.KnownState() {
+			return nil, fmt.Errorf("livekit: ListParticipants: unknown participant state %q", participant.State)
+		}
+		out = append(out, participant)
+	}
+	return out, nil
+}
+
+// participantState normalises LiveKit's ParticipantInfo.State, which arrives as
+// an enum name ("ACTIVE") or, from a numeric sender, an integer (3 = DISCONNECTED).
+func participantState(raw json.RawMessage) string {
+	var name string
+	if err := json.Unmarshal(raw, &name); err == nil {
+		return strings.ToUpper(name)
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		switch n {
+		case 0:
+			return "JOINING"
+		case 1:
+			return "JOINED"
+		case 2:
+			return "ACTIVE"
+		case 3:
+			return "DISCONNECTED"
+		}
+	}
+	return ""
+}
+
 // roomManagementToken mints the credential the Twirp RoomService API requires.
 //
 // ── roomCreate, not roomAdmin — these are not the same grant ────────────────
@@ -156,6 +290,11 @@ type RoomEvent struct {
 	// identity-keyed roster row cannot otherwise tell "this session left" from
 	// "a DIFFERENT, newer session for the same person left".
 	SID string
+	// At is when the SFU says the event happened (the webhook's `createdAt`),
+	// or the zero time when the sender gave none. Webhook delivery is
+	// at-least-once and unordered, so this — not the arrival time — is what
+	// tells a stale join from a current one (store.MarkJoinedFromSFUAt).
+	At time.Time
 }
 
 // roomWebhookBody is the subset of LiveKit's WebhookEvent this reads.
@@ -165,7 +304,11 @@ type RoomEvent struct {
 // emit proto names emits snake_case. Reading only one of them compiles, passes
 // a hand-written test, and then silently ignores every real webhook.
 type roomWebhookBody struct {
-	Event       string           `json:"event"`
+	Event string `json:"event"`
+	// CreatedAt is unix SECONDS, which protojson emits as a quoted int64 and a
+	// hand-rolled sender may emit as a bare number — json.Number takes both.
+	CreatedAt   json.Number      `json:"createdAt"`
+	CreatedAt2  json.Number      `json:"created_at"`
 	Room        *roomInfo        `json:"room"`
 	Participant *participantInfo `json:"participant"`
 }
@@ -209,6 +352,12 @@ func (m *Minter) ParseRoomWebhook(authHeader string, body []byte) (*RoomEvent, e
 		return &RoomEvent{}, nil
 	}
 	ev := &RoomEvent{Event: wb.Event}
+	for _, n := range []json.Number{wb.CreatedAt, wb.CreatedAt2} {
+		if secs, perr := n.Int64(); perr == nil && secs > 0 {
+			ev.At = time.Unix(secs, 0).UTC()
+			break
+		}
+	}
 	if wb.Room != nil {
 		ev.Room = wb.Room.Name
 	}

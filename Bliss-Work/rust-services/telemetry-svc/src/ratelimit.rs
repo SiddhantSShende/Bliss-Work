@@ -27,7 +27,7 @@
 //! `limits` library uses different key text and its own window strategy, so a Rust replica and a still-running Python
 //! replica count the same caller separately: during a mixed rollout the effective ceiling is the sum of both (up to 2x
 //! with one of each; beacon 240/min, intervals 120/min, export 20/min). Options A/B/C are in
-//! `docs/migration/rust/decisions/D-06-task-svc-rate-limits.md`; nothing here chooses between them.
+//! `docs/migration/rust/OWNER_DECISIONS_REGISTER.md (section "Merged record: D-06 — Rate-limit budgets and bucket compatibility (task-svc first)")`; nothing here chooses between them.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 

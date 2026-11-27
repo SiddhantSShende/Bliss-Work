@@ -2,7 +2,7 @@
 //!
 //! auth-svc owns the Super Admin credential, so the admin API lives here, but it does not own activity or billing data. As in legacy, this module opens
 //! ONE lazy read-only pool per source (`telemetrydb`, `billingdb`) and reports a source as unavailable (never as a convincing zero) when the database is
-//! missing, unmigrated or unreachable. `bliss-db` is tenant/system-scoped to a single database, so these are service-local `sqlx::PgPool`s (REQUESTS.md):
+//! missing, unmigrated or unreachable. `bliss-db` is tenant/system-scoped to a single database, so these are service-local `sqlx::PgPool`s (docs/migration/rust/auth-svc-migration.md (section "Merged record: auth-svc requests to the lead")):
 //!
 //! * URL: `TELEMETRY_DATABASE_URL` / `BILLING_DATABASE_URL`, else `AUTH_DATABASE_URL` with the database name replaced (host, credentials and query kept).
 //! * Pool 2 + 2 overflow = 4 connections, recycled every 30 minutes, `statement_timeout=30000`, lazy (no connect at startup).

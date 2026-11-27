@@ -1,5 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { parseRefreshCookie, refreshTokenFromSetCookie } from "./refresh-cookie";
+import { decodeMirror, encodeMirror, looksLikeRefreshToken, parseRefreshCookie, refreshTokenFromSetCookie } from "./refresh-cookie";
+
+const TOKEN = "Kq3x9-_aBcD1eFgH2iJkL3mNoP4qRsT5uVwXyZ67890";
+const APP = "https://app.blissworknetwork.com";
+const OLD = "https://communication.rnrtechs.com";
+
+describe("mirror envelope", () => {
+  it("round-trips a token for the origin it was written for", () => {
+    expect(decodeMirror(encodeMirror(APP, TOKEN), APP)).toBe(TOKEN);
+  });
+
+  it("treats a token minted for another origin as no mirror (the rnrtechs -> blissworknetwork upgrade)", () => {
+    expect(decodeMirror(encodeMirror(OLD, TOKEN), APP)).toBeNull();
+  });
+
+  it("still honours a legacy bare token, which has no origin to compare", () => {
+    expect(decodeMirror(TOKEN, APP)).toBe(TOKEN);
+    expect(decodeMirror(`${TOKEN}\n`, APP)).toBe(TOKEN);
+  });
+
+  it("rejects garbage, truncated JSON, an unknown version and a malformed token", () => {
+    expect(decodeMirror("\u0001\u0002\ufffd\ufffd binary", APP)).toBeNull();
+    expect(decodeMirror('{"v":1,"origin":"' + APP + '","tok', APP)).toBeNull();
+    expect(decodeMirror(JSON.stringify({ v: 2, origin: APP, token: TOKEN }), APP)).toBeNull();
+    expect(decodeMirror(JSON.stringify({ v: 1, origin: APP, token: "short" }), APP)).toBeNull();
+    expect(decodeMirror("", APP)).toBeNull();
+  });
+});
+
+describe("looksLikeRefreshToken", () => {
+  it("accepts an auth-svc token (token_urlsafe(32))", () => {
+    expect(looksLikeRefreshToken("Kq3x9-_aBcD1eFgH2iJkL3mNoP4qRsT5uVwXyZ67890")).toBe(true);
+  });
+
+  it("rejects an encrypted blob read back as UTF-8", () => {
+    const blob = Buffer.from([0x76, 0x31, 0x30, 0x9f, 0x00, 0xff, 0xfe, 0x12, 0x80, 0x81, 0xc3, 0x28, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+    expect(looksLikeRefreshToken(blob.toString("utf8"))).toBe(false);
+  });
+
+  it("rejects empty, whitespace-bearing and absurdly short values", () => {
+    expect(looksLikeRefreshToken("")).toBe(false);
+    expect(looksLikeRefreshToken("short")).toBe(false);
+    expect(looksLikeRefreshToken("has space inside the token value 1234567890")).toBe(false);
+  });
+});
 
 describe("parseRefreshCookie", () => {
   it("extracts the value from a full Set-Cookie line", () => {

@@ -1,0 +1,57 @@
+# /etc/default/blisswork-vm-memory — thresholds for blisswork-vm-memory.service.
+# Every value is optional; the defaults below are what applies when a line is absent.
+# Edit, then nothing to restart: the timer re-reads this file on every run.
+#
+# These are ALERT thresholds. They never limit memory for any container or process.
+
+# Warning / critical when MemAvailable (GiB) drops below. WARN must be >= CRIT.
+MEM_WARN_AVAIL_GIB=16
+MEM_CRIT_AVAIL_GIB=8
+
+# The thresholds above describe a VM of this size (GiB). When the hypervisor balloon makes
+# the VM SMALLER they scale down proportionally, so a healthy 14 GiB VM is not "warning"
+# forever (warn 16 -> 7, crit 8 -> 3.5 at 14 GiB). At or above this size they apply as
+# written. 0 = never scale.
+MEM_THRESHOLD_REFERENCE_GIB=32
+
+# The memory floor the VM is supposed to keep (GiB). If MemTotal falls below MEM_EXPECTED_MIN_PCT percent
+# of it a separate CAPACITY alert fires every ALERT_REPEAT_MINUTES (0 = off). Ballooning stays enabled
+# (policy 2026-11-26); the recommended balloon MINIMUM for the infrastructure owner to review is 24 GiB
+# (docs/operations/proxmox-memory-policy.md), so 24 with 100% means "alert whenever the hypervisor takes
+# the VM below the floor we asked for". The configured maximum is 40 GiB (SMBIOS / boot log).
+MEM_EXPECTED_TOTAL_GIB=24
+MEM_EXPECTED_MIN_PCT=100
+
+# Balloon taking memory faster than this (GiB per minute) is a warning with an ETA to critical.
+BALLOON_RATE_WARN_GIB_PER_MIN=0.25
+# The rate is measured over this many minutes (smoothing) and, once raised, clears only below
+# half the threshold, so a rate bouncing around 0.25 does not flap the alert.
+BALLOON_RATE_WINDOW_MIN=5
+
+# Optional: treat very low MemAvailable as an EMERGENCY as well (0 = disabled).
+# Emergencies otherwise mean: a kernel OOM kill, or sustained severe pressure.
+MEM_EMERG_AVAIL_GIB=0
+
+# Sustained severe memory pressure (PSI, percent of time stalled over 60 s) for this
+# many consecutive one-minute runs.
+PSI_SOME_AVG60_EMERG=40
+PSI_FULL_AVG60_EMERG=10
+PSI_SUSTAINED_RUNS=3
+
+# Re-send a still-degraded alert at most this often (changes and recovery are always sent).
+ALERT_REPEAT_MINUTES=30
+
+# Report a balloon resize when MemTotal moves by at least this many percent between runs.
+BALLOON_CHANGE_PCT=10
+
+# RAM-backed filesystems to report (unreclaimable without swap) and how many containers to list.
+TMPFS_MOUNTS="/tmp /dev/shm"
+TOP_CONTAINERS=5
+
+# Optional hook, run on every alert with LEVEL (0-3), LEVEL_NAME and MESSAGE in the environment.
+# Production has no pager yet; journald is the default sink. Example:
+# ALERT_COMMAND='/usr/local/bin/send-page "$LEVEL_NAME: $MESSAGE"'
+
+# Where state and Prometheus textfile metrics go (node_exporter textfile collector dir).
+# STATE_DIR=/var/lib/blisswork-alerts
+# METRICS_FILE=/var/lib/blisswork-alerts/vm_memory.prom

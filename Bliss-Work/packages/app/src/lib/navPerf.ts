@@ -126,6 +126,16 @@ function maybeSettled(r: NavRun): void {
 /** A non-background query began fetching. `id` is its hash — never recorded. */
 export function queryStarted(id: string): void {
   if (!run || run.module !== activeModule) return;
+  // A query that starts minutes after the click (a refetch on a screen the user
+  // has simply been sitting on) is not what the click cost. Recording it as
+  // `firstRequest` produced "nav:settings:firstRequest SLOW after 469187ms" for a
+  // module that had been idle for eight minutes. Same rule as endNav: a click
+  // older than STALE_NAV_MS is forgotten. The query's own `query:<m>:<key>`
+  // sample is unaffected — it is recorded from the query, not the click.
+  if (now() - run.start > STALE_NAV_MS) {
+    run = null;
+    return;
+  }
   run.inflight.add(id);
   if (!run.firstRequest) {
     run.firstRequest = true;

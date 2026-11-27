@@ -27,7 +27,7 @@
 | How to deploy, release, back up, rotate, recover | `docs/operations/<TOPIC>.md` for the map; focused runbooks stay at `docs/` if code, config or workflows cite their path | `operations/DEPLOYMENT_AND_INFRASTRUCTURE`, `DEPLOY`, `BACKUPS`, `KEY-ROTATION` |
 | Security, threat model, compliance | `docs/` (`SECURITY`, `THREAT_MODEL`, `COMPLIANCE`) | |
 | A platform with its own release chain | `docs/<platform>/` | `docs/macos/` |
-| Documentation for one package/app/service | beside the code (`apps/<app>/`, `services/<svc>/README.md`) | `apps/desktop/SIGNING.md` |
+| Documentation for one package/app/service | beside the code (`apps/<app>/`, `services/<svc>/README.md`) | `DESKTOP_RELEASE.md` (section "Merged record: Code-signing & notarization — BlissWork desktop") |
 | End-user manual and feature inventory | `docs/USER_MANUAL.md`, `docs/FEATURE_INVENTORY.md` (open product questions and the screenshot checklist are sections of the latter) | |
 | Decisions that explain *why* | a section in the architecture doc that the decision shapes; a standalone `*-DECISION.md` only if code or config cites it | `SEARCH-DECISION.md` |
 

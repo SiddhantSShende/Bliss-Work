@@ -318,7 +318,7 @@ pub(super) async fn end_call_in_system(
     .execute(tx.conn())
     .await?;
     clear_lobby(tx, call).await?;
-    sqlx::query("UPDATE call_participants SET left_at = now() WHERE call_id = $1 AND joined_at IS NOT NULL AND left_at IS NULL")
+    sqlx::query("UPDATE call_participants SET left_at = now(), sfu_missing_since = NULL WHERE call_id = $1 AND joined_at IS NOT NULL AND left_at IS NULL")
         .bind(call)
         .execute(tx.conn())
         .await?;
@@ -333,11 +333,6 @@ impl Store {
         let out = end_call_in_system(self, &mut tx, call).await?;
         tx.commit().await?;
         Ok(out)
-    }
-
-    /// `EndCallFromSFU`.
-    pub async fn end_call_from_sfu(&self, call: Uuid) -> Result<Option<CallDto>, StoreError> {
-        self.end_call_system(call).await
     }
 
     /// The `parseSchedule` "not in the past" rule (a one-minute grace window), evaluated by PostgreSQL on the RFC 3339 text.
@@ -496,7 +491,7 @@ impl Store {
             "INSERT INTO call_participants (call_id, user_id, org_id, role, invited_by, ring_expires_at) \
              VALUES ($1, $2, $3, 'PARTICIPANT', $4, now() + make_interval(secs => $5::int)) \
              ON CONFLICT (call_id, user_id) DO UPDATE SET \
-                left_at = NULL, invited_by = EXCLUDED.invited_by, \
+                left_at = NULL, sfu_missing_since = NULL, invited_by = EXCLUDED.invited_by, \
                 joined_at = CASE WHEN call_participants.left_at IS NOT NULL THEN NULL ELSE call_participants.joined_at END, \
                 ring_expires_at = EXCLUDED.ring_expires_at, declined_at = NULL, missed_at = NULL",
         )
@@ -515,7 +510,7 @@ impl Store {
     pub async fn mark_joined(&self, org: Uuid, user: Uuid, call: Uuid) -> Result<(), StoreError> {
         let mut tx = self.begin_caller(org, user).await?;
         let affected = sqlx::query(
-            "UPDATE call_participants cp SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL, ring_expires_at = NULL \
+            "UPDATE call_participants cp SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL, ring_expires_at = NULL, sfu_missing_since = NULL \
                FROM calls c WHERE cp.call_id = $1 AND cp.user_id = $2 AND c.id = cp.call_id AND c.status = 'LIVE' AND cp.missed_at IS NULL",
         )
         .bind(call)
@@ -540,7 +535,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let mut tx = self.begin_caller(org, user).await?;
         let affected = sqlx::query(
-            "UPDATE call_participants cp SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL, ring_expires_at = NULL \
+            "UPDATE call_participants cp SET joined_at = COALESCE(cp.joined_at, now()), left_at = NULL, waiting_since = NULL, ring_expires_at = NULL, sfu_missing_since = NULL \
                FROM calls c WHERE cp.call_id = $1 AND cp.user_id = $2 AND c.id = cp.call_id AND c.status = 'LIVE' AND cp.missed_at IS NULL \
                 AND ($3 OR cp.joined_at IS NULL OR cp.left_at IS NOT NULL)",
         )
@@ -575,9 +570,32 @@ impl Store {
         user: Uuid,
         call: Uuid,
     ) -> Result<(bool, bool, Option<CallDto>), StoreError> {
+        self.leave_call_inner(org, user, call, false).await
+    }
+
+    /// `LeaveCallConnectionLost`: the departure of a participant whose client says it LOST ITS CONNECTION (LiveKit's reconnect policy
+    /// ran out) rather than one who chose to go. Records exactly what `leave_call` records and never ends the call: ending a meeting
+    /// because its host's network went away is not "the organiser pressed Leave". A host who gets their connection back requests a
+    /// token again and is on the roster as before. Nothing is gained by sending this reason except NOT ending a call.
+    pub async fn leave_call_connection_lost(
+        &self,
+        org: Uuid,
+        user: Uuid,
+        call: Uuid,
+    ) -> Result<(bool, bool, Option<CallDto>), StoreError> {
+        self.leave_call_inner(org, user, call, true).await
+    }
+
+    async fn leave_call_inner(
+        &self,
+        org: Uuid,
+        user: Uuid,
+        call: Uuid,
+        connection_lost: bool,
+    ) -> Result<(bool, bool, Option<CallDto>), StoreError> {
         let mut tx = self.begin_caller(org, user).await?;
         let (row, seat) = get_call_and_seat(&mut tx, call, user).await?;
-        let recorded = sqlx::query("UPDATE call_participants SET left_at = now(), waiting_since = NULL WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL")
+        let recorded = sqlx::query("UPDATE call_participants SET left_at = now(), waiting_since = NULL, sfu_missing_since = NULL WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL")
             .bind(call)
             .bind(user)
             .execute(tx.conn())
@@ -585,8 +603,8 @@ impl Store {
             .rows_affected()
             > 0;
         let was_sharing = stop_shares(&mut tx, call, Some(user)).await?;
-        let mut closes = ends_call_on_leave(org, &seat, &row);
-        if row.adhoc {
+        let mut closes = !connection_lost && ends_call_on_leave(org, &seat, &row);
+        if row.adhoc && !connection_lost {
             // `adhocEndsOnLeave`
             closes = if !row.lapsed && row.status != CALL_LIVE {
                 false
@@ -825,7 +843,7 @@ impl Store {
             require_channel_member(&mut tx, org, channel, user).await?;
             sqlx::query(
                 "INSERT INTO call_participants (call_id, user_id, org_id, role) VALUES ($1, $2, $3, 'PARTICIPANT') \
-                 ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL",
+                 ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL, sfu_missing_since = NULL",
             )
             .bind(call)
             .bind(user)

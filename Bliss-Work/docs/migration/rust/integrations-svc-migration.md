@@ -1,5 +1,12 @@
 # integrations-svc Python-to-Rust migration
 
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `rust-services/integrations-svc/REQUESTS.md` | [integrations-svc REQUESTS (for the lead)](#merged-record-integrations-svc-requests-for-the-lead) | `00a94d1a5df23645` |
+
+
 Status: **IMPLEMENTATION_IN_PROGRESS** (kept there deliberately: parity is not fully demonstrated, see "Remaining parity gaps").
 
 Last updated 2026-11-20. Legacy under test: `services/integrations-svc` at commit `63ecf26b` (image `task-board/integrations-svc:63ecf26b`, the image that is running in production).
@@ -109,6 +116,41 @@ Independent re-read of `app/main.py`, `middleware.py`, `rate_limit.py`, `config.
 | Refresh persist: non-numeric string `expires_in` was silently 0 (legacy `int()` raises, persist retried then backoff) | error | `refresh.rs` |
 | D-I1/D-I2/D-I7/D-I9 exact-legacy alternatives | compile-time switches, all `false` (defaults unchanged) | `src/legacy_exact.rs`, `workers.rs::ORG_CONSUMER_LEGACY_OFFSET_RESET` |
 
-Decision records for D-I1..D-I10: [`decisions/D-I-integrations.md`](decisions/D-I-integrations.md). None decided.
+Decision records for D-I1..D-I10: [D-I1 .. D-I10: integrations-svc accepted differences (decision records)](OWNER_DECISIONS_REGISTER.md#merged-record-d-i1--d-i10-integrations-svc-accepted-differences-decision-records). None decided.
 
 Not done / found: `/docs`, `/redoc`, `/openapi.json` outside production (legacy serves them; here 404, REQUESTS.md question 2); the shared Kafka producer's FNV-1a partitioner differs from the legacy aiokafka murmur2 (spec in `sticky-svc/REQUESTS.md` item 3; the differential's two keys coincide at 3 partitions, so it never saw it; affects `integration.events.v1` per-key ordering in a mixed rollout); `http_request_size_bytes`/`http_response_size_bytes` (no alert reads them); uvicorn access log lines and Python tracebacks in logs; `X-Forwarded-Proto` scheme rewriting (only affects the 307 URL). Uncompiled new/edited files: `config.rs`, `main.rs`, `app.rs`, `middleware.rs`, `workers.rs`, `refresh.rs`, `lib.rs`, `Cargo.toml`, `src/{legacy_exact,trace,structlog_layer}.rs`. The "40 unit / 33 postgres / 215-step differential" evidence above predates this pass and was not rerun.
+
+
+---
+
+## Merged record: integrations-svc REQUESTS (for the lead)
+
+> **Former file:** `rust-services/integrations-svc/REQUESTS.md` (last modified 2026-11-25, SHA-256 `00a94d1a5df23645…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Nothing below was compiled. Shared crates, `Cargo.toml` (workspace) and `Cargo.lock` were not edited.
+
+### LOCK-EDITS
+
+Package `integrations-svc` (`rust-services/integrations-svc/Cargo.toml` already edited):
+
+* added normal dependency: `bliss-observability` (path crate)
+* removed: none (`getrandom` and `tracing-subscriber` were already dependencies; `tracing-subscriber`'s `json`/`env-filter` features are now unused by this crate but still enabled)
+
+In `Cargo.lock`, the `integrations-svc` package `dependencies` list gains `bliss-observability`.
+
+### SHARED-CRATE-REQUESTS
+
+1. **`bliss-kafka::producer` partitioner** (cross-service, high importance): the outbox producer here replaces an aiokafka producer (murmur2) with the shared kafka-go-`Hash` (FNV-1a) one; keys map to different partitions in a mixed rollout. Full spec, reference algorithm and vectors are in `rust-services/sticky-svc/REQUESTS.md` item 3. Applies to `integration.events.v1` (key: recipient id).
+2. **`bliss-observability` tracing layer**: same as `sticky-svc/REQUESTS.md` item 2 (service-local copy: `src/structlog_layer.rs`).
+3. **`bliss-crypto` KMS KEK provider** (only if owner decision D-I6/D-03 says production uses `DATA_KEK_PROVIDER=kms`): `KmsKekProvider` = Vault Transit `wrap`/`unwrap` of the per-org DEK with the legacy key-version semantics (`services/shared/crypto/crypto.py` `KMSKEKProvider`, `build_cryptor`), https only, token auth, `DATA_KMS_BACKEND`, `DATA_KMS_KEY_ID`, `VAULT_ADDR`, `VAULT_TOKEN`. Needs Vault-dev-server tests.
+4. **`bliss-http-metrics` size summaries**: not ported here (no alert reads them); when the shared crate provides them (`sticky-svc/REQUESTS.md` item 1) call the same render helper from `/metrics`.
+
+### NEW-CRATES-NEEDED
+
+OpenTelemetry (`opentelemetry`, `opentelemetry_sdk`, `opentelemetry-otlp`, `tracing-opentelemetry`) for real spans/export (D-I8). Not in the lock. An HTTP-client crate for Vault is already available (`reqwest`).
+
+### QUESTIONS
+
+1. D-I1..D-I10: see `docs/migration/rust/decisions/D-I-integrations.md`; the exact-legacy switches are constants in `src/legacy_exact.rs` and `src/workers.rs::ORG_CONSUMER_LEGACY_OFFSET_RESET`, all `false`.
+2. `/docs`, `/redoc`, `/openapi.json` (served by the legacy outside production) are NOT implemented here (404). A faithful OpenAPI document needs the request/response models of `app_creds.py`, `oauth.py`, `internal.py`; sticky-svc has the equivalent (`sticky-svc/src/docs.rs`) as a template. Should it be done for a non-production-only feature?
+3. The legacy uvicorn runs with `--proxy-headers --forwarded-allow-ips <private ranges>`: it rewrites the client address and scheme from `X-Forwarded-*` for peers in those ranges. The Rust service reads `X-Forwarded-For` itself with the legacy hop rule, and uses `http` in redirect `Location`s; it does not rewrite the scheme from `X-Forwarded-Proto`. Only the trailing-slash 307 URL is affected. Confirm this is acceptable.

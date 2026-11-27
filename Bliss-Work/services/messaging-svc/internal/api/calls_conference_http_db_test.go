@@ -257,14 +257,14 @@ func TestConferenceIsClosedBySweeperNotByTheLastLeaveOverHTTP(t *testing.T) {
 		t.Fatal("the last leave ended the conference synchronously over HTTP")
 	}
 	// Too soon: the running sweeper must leave a freshly-emptied conference
-	// alone until ConferenceEmptyGracePeriod has actually elapsed.
+	// alone until MeetingReconnectGrace has actually elapsed.
 	f.srv.sweepOverdueCalls(context.Background())
 	if n := f.count(`SELECT count(*) FROM calls WHERE id = $1 AND status = 'LIVE'`, call.ID); n != 1 {
 		t.Fatal("the sweeper ended a conference before its grace period elapsed")
 	}
 
 	f.exec(`UPDATE call_participants SET left_at = left_at - $2::interval WHERE call_id = $1`,
-		call.ID, store.ConferenceEmptyGracePeriod+time.Second)
+		call.ID, store.MeetingReconnectGrace+time.Second)
 	f.srv.sweepOverdueCalls(context.Background())
 
 	if n := f.count(`SELECT count(*) FROM calls WHERE id = $1 AND status = 'ENDED'`, call.ID); n != 1 {

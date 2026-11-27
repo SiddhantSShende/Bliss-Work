@@ -5,6 +5,7 @@ import hashlib
 
 from pathlib import Path
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -111,8 +112,19 @@ async def run_migrations() -> None:
         raw = await conn.get_raw_connection()
         apg = raw.driver_connection
         # FIRST statement in the transaction, before any DDL is attempted.
-        await apg.execute(
-            "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", MIGRATION_LOCK_KEY
+        #
+        # It MUST go through `conn` (SQLAlchemy), not through `apg`. SQLAlchemy's
+        # asyncpg adapter opens the real transaction lazily, on the first statement
+        # that goes through the adapter; `engine.begin()` alone has not started one.
+        # A lock taken on the raw driver connection therefore runs in asyncpg's
+        # own implicit transaction and is released the moment that statement
+        # ends — so nothing was ever serialised, and two replicas booting together
+        # both ran 0035 at once (pg_type_typname_nsp_index duplicate key, 2026-11-25).
+        # Taken here, the transaction exists and the lock lives until it commits;
+        # every raw `apg` statement below then runs inside that same transaction.
+        await conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k)::bigint)"),
+            {"k": MIGRATION_LOCK_KEY},
         )
         # The ledger itself. Created inside the same lock and transaction as
         # everything else, so two pods racing a first boot cannot both make it.

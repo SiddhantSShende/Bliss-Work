@@ -72,7 +72,7 @@ The new gateway (and delivery-svc) **refuse to start** if parking is enabled and
 does not exist — deliberately, so a missing topic fails the deploy, not an incident days later.
 
 ```bash
-KAFKA_BROKERS=<…> infra/kafka/create-topics.sh        # idempotent (--if-not-exists); creates ws.fanout.parked.v1
+KAFKA_BROKERS=<…> infra/kafka/create-topics.sh        # NOTE (2026-11-26): the script calls /opt/kafka/bin/kafka-topics.sh, which exists inside the Kafka image (the compose `kafka-init` service), not on this host — run it in that container, not directly on the host. Idempotent (--if-not-exists); creates ws.fanout.parked.v1
 docker exec <kafka> /opt/kafka/bin/kafka-topics.sh --bootstrap-server <KAFKA_BROKERS> --describe --topic ws.fanout.parked.v1
 ```
 Expect 3 partitions, the cluster's replication factor, `retention.ms=604800000`. `kafka-init` is a one-shot

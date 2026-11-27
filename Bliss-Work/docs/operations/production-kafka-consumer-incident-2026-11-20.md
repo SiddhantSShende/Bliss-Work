@@ -1,5 +1,8 @@
 # Production incident: Kafka down after disk exhaustion; consumers stuck on name resolution
 
+> **Update 2026-11-26 (verified against the repository).** The open risk below that Kafka data is not on a volume has been addressed: `docker-compose.prod.yml` now sets `KAFKA_LOG_DIRS=/var/lib/kafka/data` and mounts the `kafkadata` volume there. The migration is described in [`kafka-persistence-migration-2026-11-25.md`](./kafka-persistence-migration-2026-11-25.md). The sections below, including the recommendations marked "not implemented", describe the situation on 2026-11-20.
+
+
 Date: 2026-11-20 (UTC). Host: `Blisswork-prod`. Compose project: `task-board-prod`
 (`/home/blisswork/projects/Bliss-Work/Bliss-Work/docker-compose.prod.yml`). Network: `task-board-prod_taskboard`.
 

@@ -1,0 +1,27 @@
+[Unit]
+Description=BlissWork VM memory monitor (MemAvailable, balloon, swap, PSI, OOM kills)
+
+[Service]
+Type=oneshot
+# Thresholds live in /etc/default/blisswork-vm-memory (template:
+# infra/systemd/blisswork-vm-memory.default). The leading '-' makes it optional:
+# without it the script's built-in defaults apply (warn <16 GiB, critical <8 GiB).
+EnvironmentFile=-/etc/default/blisswork-vm-memory
+# Installed by copying scripts/vm-memory-monitor.sh here, so the unit does not depend
+# on where the repository is checked out.
+ExecStart=/usr/local/sbin/blisswork-vm-memory-monitor
+# Creates /var/lib/blisswork-alerts (state + Prometheus textfile metrics). The
+# script is a read-only sampler: it writes nothing else and changes no limits.
+StateDirectory=blisswork-alerts
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+# A sampler must never be the thing that makes a memory-starved machine worse.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=60
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

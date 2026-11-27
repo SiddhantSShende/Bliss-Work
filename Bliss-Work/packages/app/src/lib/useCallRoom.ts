@@ -21,6 +21,8 @@ import { ApiError, EventType, isDevelopmentBuild, logger, type ServerEvent, type
 import { useRuntime } from "./runtime";
 import { decodeRoomMessage, encodeRoomMessage, type RoomMessage } from "./roomMessages";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
+import { startQualitySampler } from "./rtcQuality";
+import { SCREEN_SHARE_PUBLISH_DEFAULTS, screenShareCaptureOptions } from "./rtcTuning";
 import { isGetUserMediaDenied } from "./callMediaErrors";
 import { watchLivekitMic } from "./micDiagnostics";
 import {
@@ -263,6 +265,8 @@ export function useCallRoom(callId: string | null, adhoc = false) {
    */
   const joining = useRef(false);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Stops the receive-quality sampler (rtcQuality.ts) for the current room. */
+  const qualityStop = useRef<(() => void) | null>(null);
   /** True while scheduleRefresh's own disconnect()+connect() cycle is in
    *  flight on the CURRENT room. The Disconnected handler registered in
    *  join() checks this to skip its normal "the call is over" cleanup for
@@ -658,6 +662,9 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           // describe as the audio "breaking up".
           dtx: true,
           red: true,
+          // Screen share: 30 fps and a legible fallback layer. The library
+          // default caps the encoder at 15 fps — see rtcTuning.ts.
+          ...SCREEN_SHARE_PUBLISH_DEFAULTS,
         },
       });
       roomRef.current = room;
@@ -790,6 +797,8 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           roomCallId.current = null;
           if (refreshTimer.current) clearTimeout(refreshTimer.current);
           if (lobbyTimer.current) clearTimeout(lobbyTimer.current);
+          qualityStop.current?.();
+          qualityStop.current = null;
           // CLIENT_INITIATED is what LiveKit reports for every disconnect WE
           // asked for — leave(), the CallEnded handler, a revoked-token
           // refresh, and the stale-room cleanup in join() above all call
@@ -811,7 +820,10 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           setFailStage(displaced ? "displaced" : "disconnected");
           if (!displaced && callId && !leftRef.current) {
             leftRef.current = true;
-            api.leaveCall(callId).catch(() => {});
+            // We did not choose to go: LiveKit gave up reconnecting. Say so, or
+            // a host's dropped network is read as them pressing Leave and ends
+            // the meeting for everyone still in it.
+            api.leaveCall(callId, { reason: "connection_lost" }).catch(() => {});
           }
         });
 
@@ -829,6 +841,17 @@ export function useCallRoom(callId: string | null, adhoc = false) {
       logger.debug("[CALL ROOM] Connected");
       sync(room);
       scheduleRefresh(room, callId, grant.expiresAt);
+      // Measure what this client receives (A/V sync, jitter buffer, loss, RTT)
+      // and report it. One sampler per room: join() can run again for the same
+      // hook (lobby re-poll, switch), so any previous one is stopped first.
+      qualityStop.current?.();
+      qualityStop.current = startQualitySampler(room, (sample) => {
+        try {
+          void api.callTelemetryMediaQuality(callId, sample).catch(() => {});
+        } catch {
+          // telemetry must never affect the call
+        }
+      });
       // Best-effort, same contract as the reconnect report above — a throw
       // here must not turn a call that just connected into one reported as
       // "failed".
@@ -1081,10 +1104,10 @@ export function useCallRoom(callId: string | null, adhoc = false) {
           pub = wantAudio
             ? await room.localParticipant.setScreenShareEnabled(
                 true,
-                systemAudioCaptureOptions(),
+                screenShareCaptureOptions(systemAudioCaptureOptions()),
                 SYSTEM_AUDIO_PUBLISH_OPTIONS,
               )
-            : await room.localParticipant.setScreenShareEnabled(true);
+            : await room.localParticipant.setScreenShareEnabled(true, screenShareCaptureOptions());
         } catch (e) {
           // Dismissing the picker is a normal thing to do, and not an error.
           if (!isGetUserMediaDenied(e)) {
@@ -1210,6 +1233,8 @@ export function useCallRoom(callId: string | null, adhoc = false) {
     return () => {
       unmountedRef.current = true;
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      qualityStop.current?.();
+      qualityStop.current = null;
       // Without these the lobby outlives the component and keeps asking to be
       // let into a call nobody is looking at any more — the timer by polling,
       // and the socket subscription by re-joining the moment a host starts it,

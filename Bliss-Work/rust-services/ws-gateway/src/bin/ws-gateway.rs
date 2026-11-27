@@ -850,7 +850,8 @@ async fn run_ws(
             }
             reason = closer.requested() => {
                 // Session revoked, authorization changed or organization suspended (hub-initiated).
-                close_with(&mut socket, 1008, reason).await;
+                let code = if reason == ws_gateway::gateway::SEND_BUFFER_FULL { 1011 } else { 1008 };
+                close_with(&mut socket, code, reason).await;
                 break 'connection;
             }
             _ = ping.tick() => {

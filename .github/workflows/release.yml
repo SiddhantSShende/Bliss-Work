@@ -60,7 +60,7 @@ name: Release Desktop
 # skips release secrets and publishing so its unsigned outputs can be inspected.
 #
 # ── Repository secrets ───────────────────────────────────────────────────────
-# Windows signing (SSL.com eSigner — cloud, cross-platform; see apps/desktop/SIGNING.md):
+# Windows signing (SSL.com eSigner — cloud, cross-platform; see docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop")):
 #   ES_USERNAME  ES_PASSWORD  ES_CREDENTIAL_ID  ES_TOTP_SECRET
 # macOS signing + notarization (Apple Developer ID):
 #   MAC_CSC_LINK (base64 of the Developer ID Application .p12)   MAC_CSC_KEY_PASSWORD
@@ -300,7 +300,7 @@ jobs:
           CSC_KEY_PASSWORD_VALUE: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: |
           # Heredoc form (not `KEY=value`) because a base64 blob may be
-          # multi-line depending on how it was generated (see SIGNING.md).
+          # multi-line depending on how it was generated (see docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop")).
           {
             echo "CSC_LINK<<CSC_LINK_EOF"
             echo "$CSC_LINK_VALUE"
@@ -477,7 +477,7 @@ jobs:
       # our signing credentials in scope. Replace it with a full commit SHA
       # (`sslcom/esigner-codesign@<40-char-sha>`) when signing is adopted. Inert
       # today only because the step is gated on ES_USERNAME being set.
-      # Tracked in apps/desktop/SIGNING.md.
+      # Tracked in docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop").
       - name: Sign Windows installer (SSL.com eSigner)
         if: env.ES_USERNAME != ''
         uses: sslcom/esigner-codesign@b7f8ff36fc0de8690fbbab8e5b4421d29802f747 # develop

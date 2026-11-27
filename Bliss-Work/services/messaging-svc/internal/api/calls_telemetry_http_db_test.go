@@ -19,7 +19,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/task-board/messaging-svc/internal/metrics"
 )
@@ -100,5 +102,81 @@ func TestCallTelemetryReconnectedRequiresRosterMembership(t *testing.T) {
 
 	if code == 204 {
 		t.Fatalf("status = %d, a non-roster caller from another org must not be able to record telemetry for this call", code)
+	}
+}
+
+// ── media_quality ────────────────────────────────────────────────────────────
+// What a RECEIVING client measures (A/V sync, jitter buffer, RTT, loss). Same
+// authorization bar as every other telemetry event — an organisation's call is
+// invisible to another organisation (RLS via GetCall) — and an invalid sample
+// records nothing at all. The wire/units/metric-shape contract is in
+// calls_media_quality_test.go; this is the part that needs the real router.
+
+func histSamples(t *testing.T, o prometheus.Observer) uint64 {
+	t.Helper()
+	var m dto.Metric
+	if err := o.(prometheus.Metric).Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetHistogram().GetSampleCount()
+}
+
+func TestCallTelemetryMediaQualityRecordsForARosterMember(t *testing.T) {
+	f := newHTTPFixture(t)
+	callID := f.newCall(f.org, f.host, f.ada)
+	syncBefore := histSamples(t, metrics.CallAVSyncOffsetSeconds.WithLabelValues(metrics.CallTypeGroup))
+	lossBefore := histSamples(t, metrics.CallMediaLossRatio.WithLabelValues(metrics.CallTypeGroup, "audio"))
+
+	code, body := f.as(f.ada, f.org)("POST", "/api/v1/calls/"+callID+"/telemetry",
+		map[string]any{"event": "media_quality", "avSyncMs": -35.5, "audioLossPct": 0.4, "timestamp": 12345})
+
+	if code != 204 {
+		t.Fatalf("status = %d, want 204 (body: %s)", code, body)
+	}
+	if got := histSamples(t, metrics.CallAVSyncOffsetSeconds.WithLabelValues(metrics.CallTypeGroup)); got != syncBefore+1 {
+		t.Errorf("av sync samples = %d, want %d", got, syncBefore+1)
+	}
+	if got := histSamples(t, metrics.CallMediaLossRatio.WithLabelValues(metrics.CallTypeGroup, "audio")); got != lossBefore+1 {
+		t.Errorf("audio loss samples = %d, want %d", got, lossBefore+1)
+	}
+}
+
+// Tenant isolation: another organisation's user cannot write telemetry for this
+// call, and nothing is recorded as a side effect of the attempt.
+func TestCallTelemetryMediaQualityIsTenantIsolated(t *testing.T) {
+	f := newHTTPFixture(t)
+	callID := f.newCall(f.org, f.host, f.ada)
+	before := histSamples(t, metrics.CallAVSyncOffsetSeconds.WithLabelValues(metrics.CallTypeGroup))
+
+	code, _ := f.as(f.stranger, f.other)("POST", "/api/v1/calls/"+callID+"/telemetry",
+		map[string]any{"event": "media_quality", "avSyncMs": 10})
+
+	if code == 204 {
+		t.Fatalf("status = %d, a caller from another organisation must not record telemetry for this call", code)
+	}
+	if got := histSamples(t, metrics.CallAVSyncOffsetSeconds.WithLabelValues(metrics.CallTypeGroup)); got != before {
+		t.Errorf("av sync samples changed (%d -> %d) on a refused request", before, got)
+	}
+}
+
+func TestCallTelemetryMediaQualityRejectsInvalidSamplesWithoutRecording(t *testing.T) {
+	f := newHTTPFixture(t)
+	callID := f.newCall(f.org, f.host, f.ada)
+	before := histSamples(t, metrics.CallAVSyncOffsetSeconds.WithLabelValues(metrics.CallTypeGroup))
+
+	for name, sample := range map[string]map[string]any{
+		"empty":          {"event": "media_quality"},
+		"out of range":   {"event": "media_quality", "avSyncMs": 99999},
+		"half valid":     {"event": "media_quality", "avSyncMs": 10, "audioLossPct": 250},
+		"wrong type":     {"event": "media_quality", "avSyncMs": "10"},
+		"percent as 150": {"event": "media_quality", "videoLossPct": 150},
+	} {
+		code, _ := f.as(f.ada, f.org)("POST", "/api/v1/calls/"+callID+"/telemetry", sample)
+		if code != 400 {
+			t.Errorf("%s: status = %d, want 400", name, code)
+		}
+	}
+	if got := histSamples(t, metrics.CallAVSyncOffsetSeconds.WithLabelValues(metrics.CallTypeGroup)); got != before {
+		t.Errorf("a rejected sample recorded something (%d -> %d)", before, got)
 	}
 }

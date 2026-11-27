@@ -225,6 +225,8 @@ async fn run() -> Result<(), String> {
         },
         shutdown_rx.clone(),
     );
+    messaging_svc::store::calls_sweep::set_reconnect_grace_seconds(config.call_reconnect_grace_seconds);
+    messaging_svc::store::calls_sweep::set_presence_reconcile(config.call_presence_reconcile);
     // Both call sweepers run in EVERY replica on purpose: their claims are `FOR UPDATE SKIP LOCKED`.
     let call_sweeper = messaging_svc::calls_sweeper::spawn_call_sweeper(
         store.clone(),

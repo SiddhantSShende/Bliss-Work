@@ -98,7 +98,7 @@ define confirm
 	if [ "$$ans" != "y" ]; then echo "Aborted — nothing was done."; exit 1; fi
 endef
 
-.PHONY: help env keys up wait seed demo logs ps down reset test check-migrations check-i18n check-office-readers check-jenkins-images check-alertmanager-prod check-node-tests \
+.PHONY: help env keys up wait seed demo logs ps down reset test check-migrations check-i18n check-office-readers check-jenkins-images check-ci-scripts check-alertmanager-prod check-node-tests \
 	dev-up dev-down dev-restart dev-logs dev-ps dev-build dev-reset-db \
 	prod-up prod-down prod-restart prod-logs prod-ps prod-build \
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
@@ -154,8 +154,11 @@ help:
 	@echo "                        DEPLOY_ALLOW_DIRTY=1   skip the branch/clean-tree guard"
 	@echo "                        IMAGE_TAG=<tag>        deploy this exact tag, not HEAD"
 	@echo "                        REGISTRY=<host>        pull-mode; also needs NAMESPACE"
+	@echo "                        RELEASE_MANIFEST=<f>   deploy that release by image DIGEST (also needs"
+	@echo "                                               RELEASE_MANIFEST_SHA256); auto-rollback restores the"
+	@echo "                                               previous release's digests — see docs/deployment/jenkins-release-pipeline.md"
 	@echo "                        HEALTH_TIMEOUT=<secs>  default 60, capped at 60"
-	@echo "                        KEEP_IMAGE_TAGS=<n>    default 3, per-service retention"
+	@echo "                        KEEP_IMAGE_TAGS=<n>    default 2 (current + 1 previous), per service"
 	@echo "  make prod-guard   - just the branch + clean-tree check (no changes made)"
 	@echo "  make prod-fetch   - just fetch + fast-forward-only merge to origin/Prod-Sid"
 	@echo "  make prod-health  - just poll HEALTH_TIMEOUT for every core service healthy"
@@ -163,7 +166,7 @@ help:
 	@echo "  make prod-rollback- redeploy .deploy/last-good's image tag right now (does"
 	@echo "                      NOT touch git state — only prod-deploy's automatic,"
 	@echo "                      failure-triggered rollback resets the checkout too)"
-	@echo "  make prod-prune   - delete old SHA-tagged images beyond KEEP_IMAGE_TAGS"
+	@echo "  make prod-prune   - delete SHA-tagged images beyond current + 1 previous"
 	@echo "                      prod-deploy PRELOADED=1 uses images already on this host"
 	@echo "                      (loaded by release-import/-push) instead of building"
 	@echo ""
@@ -377,7 +380,24 @@ DEPLOY_LAST_GOOD     := $(DEPLOY_STATE_DIR)/last-good
 # going to happen shows up well inside this; a restart loop is caught earlier.
 HEALTH_TIMEOUT_MAX   := 60
 HEALTH_TIMEOUT       ?= 60
-KEEP_IMAGE_TAGS      ?= 3
+# Image retention policy — ONE source for both prune paths below:
+#   1 current image + at most 1 previous image (the rollback target) per service.
+# KEEP_IMAGE_TAGS (SHA tags) and KEEP_RELEASES (digest releases) default to the
+# total; override either on the command line only deliberately.
+MAX_CURRENT_IMAGES        := 1
+MAX_PREVIOUS_IMAGES       := 1
+MAX_TOTAL_IMAGE_VERSIONS  := $(shell echo $$(($(MAX_CURRENT_IMAGES) + $(MAX_PREVIOUS_IMAGES))))
+KEEP_IMAGE_TAGS      ?= $(MAX_TOTAL_IMAGE_VERSIONS)
+# ── Digest ("release manifest") deploys ──────────────────────────────────────
+# `make prod-deploy REGISTRY=… NAMESPACE=… IMAGE_TAG=<sha> RELEASE_MANIFEST=<file>
+# RELEASE_MANIFEST_SHA256=<hex>` deploys the COMPLETE image set named in a
+# manifest produced by the Jenkins pipeline (scripts/ci/release-manifest.mjs):
+# every service runs image@sha256:<digest>, never a tag. The previous release's
+# manifest is what an automatic rollback restores — by digest, with no build and
+# no tag lookup. Without RELEASE_MANIFEST nothing here changes.
+RELEASE_MANIFEST        ?=
+RELEASE_MANIFEST_SHA256 ?=
+KEEP_RELEASES           ?= $(MAX_TOTAL_IMAGE_VERSIONS)
 # Matches /home/ubuntu/BlissWork/downloads-backup's existing retention.
 # Override with BACKUP_RETENTION=n on the command line.
 BACKUP_RETENTION     ?= 3
@@ -438,6 +458,17 @@ PRELOADED=$(if $(PRELOADED),1,0)
 HEALTH_TIMEOUT="$(HEALTH_TIMEOUT)"
 HEALTH_TIMEOUT_MAX="$(HEALTH_TIMEOUT_MAX)"
 KEEP_IMAGE_TAGS="$(KEEP_IMAGE_TAGS)"
+RELEASE_MANIFEST="$(RELEASE_MANIFEST)"
+RELEASE_MANIFEST_SHA256="$(RELEASE_MANIFEST_SHA256)"
+KEEP_RELEASES="$(KEEP_RELEASES)"
+# The helper is copied OUT of the git tree (rel_init_tool), because an automatic
+# rollback resets the checkout to an older commit that may not contain it.
+RELEASE_TOOL="$$DEPLOY_STATE_DIR/tools/release-manifest.mjs"
+[ -f "$$RELEASE_TOOL" ] || RELEASE_TOOL="scripts/ci/release-manifest.mjs"
+RELEASE_COMPOSE_FILE=""        # generated image@digest override; empty = tag-based (legacy) deploy
+RELEASE_ACTIVE_MANIFEST=""     # the manifest whose digests compose currently points at
+RELEASE_PREV_MANIFEST=""       # what an automatic rollback restores (empty = tag rollback)
+RELEASE_ID=""
 COMPOSE_ARGS=($(DEPLOY_COMPOSE_ARGS))
 BUILT_SERVICES=($(DEPLOY_BUILT_SERVICES))
 SHA_TAGGED_IMAGES=($(DEPLOY_SHA_IMAGES))
@@ -474,6 +505,11 @@ rust_apply_args() {
 		[ -f "docker-compose.rust.d/$$s.yml" ] || die "RUST_SERVICES names '$$s' but docker-compose.rust.d/$$s.yml does not exist."
 		COMPOSE_ARGS+=(-f "docker-compose.rust.d/$$s.yml")
 	done
+	# Release (digest) pinning goes LAST so its `image:` lines win over every
+	# tag-based one above.
+	if [ -n "$$RELEASE_COMPOSE_FILE" ]; then
+		COMPOSE_ARGS+=(-f "$$RELEASE_COMPOSE_FILE")
+	fi
 }
 
 # Stop treating $1 as a Rust service for the rest of this run.
@@ -516,6 +552,148 @@ rust_init
 compose() {
 	$(SUDO) env IMAGE_TAG="$${IMAGE_TAG:-latest}" REGISTRY_PREFIX="$$REGISTRY_PREFIX" \
 		docker compose "$${COMPOSE_ARGS[@]}" "$$@"
+}
+
+# ── Release (digest) deploys — see RELEASE_MANIFEST above ────────────────────
+rel_mode() { [ -n "$$RELEASE_MANIFEST" ]; }
+rel_init_tool() {
+	[ -f scripts/ci/release-manifest.mjs ] || die "scripts/ci/release-manifest.mjs is missing from this checkout; cannot deploy a release manifest."
+	mkdir -p "$$DEPLOY_STATE_DIR/tools"
+	cp -f scripts/ci/release-manifest.mjs "$$DEPLOY_STATE_DIR/tools/release-manifest.mjs.tmp.$$$$"
+	mv -f "$$DEPLOY_STATE_DIR/tools/release-manifest.mjs.tmp.$$$$" "$$DEPLOY_STATE_DIR/tools/release-manifest.mjs"
+	RELEASE_TOOL="$$DEPLOY_STATE_DIR/tools/release-manifest.mjs"
+}
+rel_field() { node "$$RELEASE_TOOL" field --manifest "$$1" --key "$$2"; }
+
+# The image production runs for IMAGE name $1: the manifest's DIGEST while a
+# release is active, otherwise the <prefix>/<name>:<tag> reference as before.
+deploy_image_ref() {
+	local d
+	if [ -n "$$RELEASE_ACTIVE_MANIFEST" ]; then
+		d="$$(rel_field "$$RELEASE_ACTIVE_MANIFEST" "images.$$1.digest")" || die "release manifest has no digest for image '$$1'."
+		printf '%s/%s@%s' "$$REGISTRY_PREFIX" "$$1" "$$d"
+	else
+		printf '%s/%s:%s' "$$REGISTRY_PREFIX" "$$1" "$$IMAGE_TAG"
+	fi
+}
+
+# Write the compose override that pins every service to its manifest digest and
+# put it on COMPOSE_ARGS. $1 = manifest, $2 = file to write. The override only
+# names services the CURRENT compose files define (checked with the override
+# cleared first), so a rollback to an older commit can never invent a service.
+rel_gen_override() {
+	local defined
+	RELEASE_COMPOSE_FILE=""; rust_apply_args
+	defined="$$(compose --profile '*' config --services | tr '\n' ' ')"
+	[ -n "$$defined" ] || die "release: compose reports no services; refusing to build a digest override."
+	node "$$RELEASE_TOOL" compose-override --manifest "$$1" --defined "$$defined" --out "$$2"
+	RELEASE_COMPOSE_FILE="$$2"; rust_apply_args
+}
+
+# Candidate release: verify it, keep a copy under .deploy/releases/<id>/, and
+# switch compose to its digests.
+rel_prepare() {
+	local dir reg="$$REGISTRY_PREFIX"
+	[ "$$PULL_MODE" = "1" ] && [ "$$PRELOADED" != "1" ] || die "RELEASE_MANIFEST needs REGISTRY=<host> (pull mode) and cannot be combined with PRELOADED=1."
+	[ -f "$$RELEASE_MANIFEST" ] || die "release manifest '$$RELEASE_MANIFEST' does not exist."
+	[ -n "$$RELEASE_MANIFEST_SHA256" ] || die "RELEASE_MANIFEST_SHA256 is required: the manifest must be integrity-checked after transfer."
+	[ "$$(sha256sum "$$RELEASE_MANIFEST" | cut -d' ' -f1)" = "$$RELEASE_MANIFEST_SHA256" ] || die "release manifest checksum mismatch — the file was altered or truncated in transit. Nothing was deployed."
+	node "$$RELEASE_TOOL" validate --manifest "$$RELEASE_MANIFEST" --commit "$$(git rev-parse HEAD)" \
+		--registry "$${reg%%/*}" --namespace "$${reg#*/}" --require-eligible \
+		--images "$${SHA_TAGGED_IMAGES[*]} web" || die "release manifest rejected; no production service was changed."
+	RELEASE_ID="$$(rel_field "$$RELEASE_MANIFEST" release_id)"
+	dir="$$DEPLOY_STATE_DIR/releases/$$RELEASE_ID"
+	mkdir -p "$$dir"
+	cp -f "$$RELEASE_MANIFEST" "$$dir/manifest.json.tmp.$$$$"
+	mv -f "$$dir/manifest.json.tmp.$$$$" "$$dir/manifest.json"
+	RELEASE_ACTIVE_MANIFEST="$$dir/manifest.json"
+	rel_gen_override "$$RELEASE_ACTIVE_MANIFEST" "$$dir/docker-compose.release.yml"
+	log "Release $$RELEASE_ID: every service pinned to an image digest ($$dir/docker-compose.release.yml)"
+}
+
+# The manifest an automatic rollback should restore: the release recorded by the
+# last good deploy — but only while it is still THE last good one (its recorded
+# image tag equals $1), so a later non-release deploy can never make us
+# "roll back" to something older.
+rel_resolve_prev() {
+	local tag="$$1" rec id="" rtag="" f
+	RELEASE_PREV_MANIFEST=""
+	[ "$$PULL_MODE" = "1" ] && [ "$$PRELOADED" != "1" ] && [ -n "$$tag" ] || return 0
+	rec="$$(cat "$$DEPLOY_STATE_DIR/last-good-release" 2>/dev/null || true)"
+	read -r id rtag <<<"$$rec" || true
+	f="$$DEPLOY_STATE_DIR/releases/$${id:-none}/manifest.json"
+	if [ -n "$$id" ] && [ "$$rtag" = "$$tag" ] && [ -f "$$f" ] \
+			&& [ "$$(rel_field "$$f" registry)/$$(rel_field "$$f" namespace)" = "$$REGISTRY_PREFIX" ]; then
+		RELEASE_PREV_MANIFEST="$$f"
+	fi
+}
+
+# First digest release on this host: adopt the digests of the images that are
+# running NOW (recorded locally by the pull that put them here) as the rollback
+# target, so even the first release can be undone by digest.
+rel_baseline() {
+	local tag="$$1" commit="$$2" out
+	out="$$DEPLOY_STATE_DIR/releases/baseline-$$tag/manifest.json"
+	mkdir -p "$$(dirname "$$out")"
+	if DOCKER_CMD="$(SUDO) docker" node "$$RELEASE_TOOL" baseline --registry-prefix "$$REGISTRY_PREFIX" --tag "$$tag" \
+			--release-id "baseline-$$tag" --commit "$$commit" --images "$${SHA_TAGGED_IMAGES[*]} web" --out "$$out"; then
+		RELEASE_PREV_MANIFEST="$$out"
+		log "No previous release manifest — adopted the digests of the running images ($$tag) as the rollback target."
+	else
+		warn "No previous release manifest and no recorded digests for the running images; if this deploy fails, rollback falls back to the tag '$$tag' (images already on this host)."
+	fi
+}
+
+# The public APIs, through the edge, answer — beyond "the container is healthy".
+rel_api_health() {
+	[ -n "$$RELEASE_ACTIVE_MANIFEST" ] || return 0
+	local domain svc bad=0
+	domain="$$(get_deploy_env_var DOMAIN | tr -d '"')"
+	[ -n "$$domain" ] || { warn "DOMAIN not set — skipping the public API health probe."; return 0; }
+	log "Health: critical service APIs through https://$$domain"
+	for svc in "$${RELEASE_BACKENDS[@]}"; do
+		if curl $$RELEASE_IP_FLAG $$RELEASE_CURL_EXTRA -fsS --max-time 15 -o /dev/null "https://$$domain/api/$$svc/healthz"; then
+			echo "  ok   /api/$$svc/healthz"
+		else
+			warn "  FAIL /api/$$svc/healthz"; bad=1
+		fi
+	done
+	[ "$$bad" = "0" ]
+}
+
+# Prove the RUNNING containers are exactly the manifest's digests: each
+# container's image ID must equal the ID of the image pulled by that digest.
+rel_verify_running() {
+	[ -n "$$RELEASE_ACTIVE_MANIFEST" ] || return 0
+	local name svc digest cid want got bad=0 checked=0
+	local -a cids
+	while read -r name svc digest; do
+		[ -n "$$svc" ] || continue
+		mapfile -t cids < <(compose ps -q "$$svc" 2>/dev/null)
+		if [ "$${#cids[@]}" -eq 0 ]; then warn "digest check: no running container for $$svc"; bad=1; continue; fi
+		want="$$($(SUDO) docker image inspect --format '{{.Id}}' "$$REGISTRY_PREFIX/$$name@$$digest" 2>/dev/null || true)"
+		if [ -z "$$want" ]; then warn "digest check: $$name@$$digest is not on this host"; bad=1; continue; fi
+		for cid in "$${cids[@]}"; do
+			got="$$($(SUDO) docker inspect --format '{{.Image}}' "$$cid" 2>/dev/null || true)"
+			checked=$$((checked + 1))
+			if [ "$$got" != "$$want" ]; then
+				warn "digest check: $$svc container $${cid:0:12} runs image $$got, but release digest $$digest is $$want"; bad=1
+			fi
+		done
+	done < <(node "$$RELEASE_TOOL" services --manifest "$$RELEASE_ACTIVE_MANIFEST" --defined "$${CORE_SERVICES[*]} nginx caddy")
+	[ "$$checked" -gt 0 ] || { warn "digest check: found no running containers to compare"; return 1; }
+	[ "$$bad" = "0" ] || return 1
+	log "Digest check: $$checked running container(s) match release $$(rel_field "$$RELEASE_ACTIVE_MANIFEST" release_id) exactly"
+}
+
+# Drop the images of releases older than KEEP_RELEASES (never the active or the
+# rollback release, never an image a kept release still uses).
+rel_prune() {
+	[ -n "$$RELEASE_ACTIVE_MANIFEST" ] || return 0
+	local ref
+	node "$$RELEASE_TOOL" prune-list --dir "$$DEPLOY_STATE_DIR/releases" --keep "$$KEEP_RELEASES" \
+		--keep-ids "$$RELEASE_ID $$(basename "$$(dirname "$${RELEASE_PREV_MANIFEST:-/none/x}")")" \
+		| while read -r ref; do $(SUDO) docker rmi "$$ref" >/dev/null 2>&1 || true; done
 }
 
 deploy_guard() {
@@ -650,13 +828,15 @@ deploy_edge_guard() {
 deploy_caddy_validate() {
 	local out domain
 	domain="$$(get_deploy_env_var DOMAIN | tr -d '"')"
-	log "Validating the Caddy config for DOMAIN '$$domain' with $$REGISTRY_PREFIX/caddy-waf:$$IMAGE_TAG"
+	local caddy_image
+	caddy_image="$$(deploy_image_ref caddy-waf)"
+	log "Validating the Caddy config for DOMAIN '$$domain' with $$caddy_image"
 	if ! out="$$($(SUDO) docker run --rm --network none \
 			-e DOMAIN="$$domain" -e ACME_EMAIL="$$(get_deploy_env_var ACME_EMAIL | tr -d '"')" \
 			--add-host host.docker.internal:host-gateway \
 			-v "$$PWD/infra/caddy/Caddyfile.waf:/etc/caddy/Caddyfile:ro" \
 			-v "$$PWD/infra/caddy/coraza:/etc/caddy/coraza:ro" \
-			"$$REGISTRY_PREFIX/caddy-waf:$$IMAGE_TAG" \
+			"$$caddy_image" \
 			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
 		printf '%s\n' "$$out" | tail -15 >&2
 		die "Refusing to deploy: Caddy rejects infra/caddy/Caddyfile.waf for DOMAIN '$$domain' (above). No production service was changed."
@@ -1053,7 +1233,13 @@ deploy_failure() {
 	warn "Deployment failed with exit status $$failure_status. Production Compose services, images, and statuses before recovery:"
 	compose ps -a >&2 || warn "Could not obtain the production Compose status; inspect the project manually before recovery."
 	if [ -n "$$prev_tag" ]; then
+		# Machine-readable outcome for the Jenkins pipeline. set -e aborts the
+		# function on the first failing rollback step, and the EXIT trap then
+		# reports FAILED; reaching the next line means the rollback verified.
+		trap 'echo "BLISSWORK_ROLLBACK_RESULT=FAILED" >&2' EXIT
 		deploy_rollback "$$prev_tag_sha" "$$prev_tag" "$$started_dirty"
+		trap - EXIT
+		echo "BLISSWORK_ROLLBACK_RESULT=SUCCESS" >&2
 	else
 		warn "Deployment failed with no known-good release; automatic rollback is unavailable. Production may be partially updated. Follow the documented first-release recovery procedure."
 	fi
@@ -1104,6 +1290,11 @@ deploy_rollback() {
 	# service the rollback target's compose files don't define yet). Reseat
 	# every service list against what the now-checked-out compose config
 	# actually defines, or `compose up` dies with "no such service: X".
+	# Release deploys: the candidate's digest override must not be consulted
+	# while we measure what the rolled-back checkout defines.
+	local rollback_by_digest=0
+	if [ -z "$$RELEASE_PREV_MANIFEST" ]; then rel_resolve_prev "$$prev_tag"; fi
+	RELEASE_COMPOSE_FILE=""; rust_apply_args
 	local defined_services
 	defined_services="$$(compose config --services 2>/dev/null)"
 	if [ -n "$$defined_services" ]; then
@@ -1126,6 +1317,17 @@ deploy_rollback() {
 		done
 	fi
 	rust_apply_args
+	# Restore by DIGEST when the previous release is known: no tag lookup, no
+	# build — the exact image set that was verified healthy last time.
+	if [ -n "$$RELEASE_PREV_MANIFEST" ] && [ -f "$$RELEASE_PREV_MANIFEST" ]; then
+		RELEASE_ACTIVE_MANIFEST="$$RELEASE_PREV_MANIFEST"
+		rel_gen_override "$$RELEASE_PREV_MANIFEST" "$$(dirname "$$RELEASE_PREV_MANIFEST")/docker-compose.release.yml"
+		rollback_by_digest=1
+		warn "Rolling back by digest to release $$(rel_field "$$RELEASE_PREV_MANIFEST" release_id) (no rebuild, no tags)."
+	else
+		RELEASE_ACTIVE_MANIFEST=""
+		if rel_mode; then warn "No previous release manifest: rollback falls back to the tag '$$prev_tag' (images already on this host)."; fi
+	fi
 	for img in "$${SHA_TAGGED_IMAGES[@]}"; do
 		repo="$$img"
 		rust_in_active "$$img" && repo="$$img-rust"
@@ -1136,7 +1338,11 @@ deploy_rollback() {
 			missing+=("$$svc")
 		fi
 	done
-	if [ "$$images_available" = "1" ]; then
+	if [ "$$rollback_by_digest" = "1" ]; then
+		export IMAGE_TAG="$$prev_tag"
+		compose pull "$${BUILT_SERVICES[@]}" nginx
+		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
+	elif [ "$$images_available" = "1" ]; then
 		# Restore the complete known-good image set from the local store.
 		export IMAGE_TAG="$$prev_tag"
 		compose up -d --remove-orphans "$${CORE_SERVICES[@]}"
@@ -1161,6 +1367,10 @@ deploy_rollback() {
 	deploy_caddy
 	deploy_wait_healthy
 	deploy_smoke_test
+	if [ "$$rollback_by_digest" = "1" ]; then
+		rel_api_health
+		rel_verify_running
+	fi
 	export IMAGE_TAG="$$prev_tag"
 	deploy_tag_latest
 	if [ "$$rollback_incomplete" = "1" ]; then
@@ -1171,25 +1381,35 @@ deploy_rollback() {
 	warn "Rollback complete: production is back on $$prev_tag (Rust services: $${RUST_ACTIVE[*]:-none})."
 }
 
-# Keep the N most recent SHA tags per service so per-deploy tags can't fill
-# the disk. `latest` is never a candidate (always points at the live set),
-# and the currently-exported IMAGE_TAG is never pruned even if it would
-# otherwise fall outside the retention window.
+# Image retention: per service keep the CURRENT image and at most ONE previous
+# image (KEEP_IMAGE_TAGS = 2 in total), so per-deploy tags can't fill the disk.
+# `latest` is never a candidate (always points at the live set). Protected tags
+# are always kept and are counted against the window FIRST: the tag being
+# deployed ($$IMAGE_TAG), the live last-good tag, and the previous last-good tag
+# ($$PREV_GOOD_TAG, the rollback target). Only the remaining slots go to the
+# newest other tags, so a failed deploy's leftover tag can never push the real
+# rollback image out of the window, and the window is never exceeded.
 deploy_prune_old_images() {
-	local img tag s
-	local -a repos=("$${SHA_TAGGED_IMAGES[@]}")
+	local img tag s lastgood protect kept keep_n="$$KEEP_IMAGE_TAGS"
+	local -a repos=("$${SHA_TAGGED_IMAGES[@]}") tags
+	lastgood="$$(cat "$$DEPLOY_LAST_GOOD" 2>/dev/null || true)"
+	protect=" $${IMAGE_TAG:-} $$lastgood $${PREV_GOOD_TAG:-} "
 	for s in "$${RUST_ACTIVE[@]}"; do repos+=("$$s-rust"); done
 	for img in "$${repos[@]}"; do
-		$(SUDO) docker images "$$REGISTRY_PREFIX/$$img" --format '{{.Tag}}|{{.CreatedAt}}' 2>/dev/null \
-			| grep -v '^latest|' \
-			| grep -v '^<none>|' \
-			| sort -t'|' -k2 -r \
-			| tail -n "+$$((KEEP_IMAGE_TAGS + 1))" \
-			| cut -d'|' -f1 \
-			| while read -r tag; do
-				[ -n "$$tag" ] && [ "$$tag" != "$$IMAGE_TAG" ] || continue
-				$(SUDO) docker rmi "$$REGISTRY_PREFIX/$$img:$$tag" >/dev/null 2>&1 || true
-			  done
+		tags=()
+		while IFS= read -r tag; do tags+=("$$tag"); done < <($(SUDO) docker images "$$REGISTRY_PREFIX/$$img" --format '{{.Tag}}|{{.CreatedAt}}' 2>/dev/null \
+			| grep -v '^latest|' | grep -v '^<none>|' | sort -t'|' -k2 -r | cut -d'|' -f1 || true)
+		kept=0
+		for tag in "$${tags[@]}"; do
+			[ -n "$$tag" ] || continue
+			case "$$protect" in *" $$tag "*) kept=$$((kept + 1));; esac
+		done
+		for tag in "$${tags[@]}"; do
+			[ -n "$$tag" ] || continue
+			case "$$protect" in *" $$tag "*) continue;; esac
+			if [ "$$kept" -lt "$$keep_n" ]; then kept=$$((kept + 1)); continue; fi
+			$(SUDO) docker rmi "$$REGISTRY_PREFIX/$$img:$$tag" >/dev/null 2>&1 || true
+		done
 	done
 }
 
@@ -1238,6 +1458,17 @@ deploy_run() {
 
 	deploy_env_guard
 	deploy_preflight
+	if rel_mode; then
+		# Decide the rollback target (previous manifest, or the digests of what
+		# runs now) and switch compose to the candidate's digests BEFORE anything
+		# is pulled or touched.
+		rel_init_tool
+		rel_resolve_prev "$$prev_tag"
+		if [ -z "$$RELEASE_PREV_MANIFEST" ] && [ -n "$$prev_tag" ]; then
+			rel_baseline "$$prev_tag" "$$prev_tag_sha"
+		fi
+		rel_prepare
+	fi
 	deploy_build_or_pull_images
 	deploy_caddy_validate
 	deploy_web_build
@@ -1259,17 +1490,28 @@ deploy_run() {
 	deploy_wait_healthy
 
 	deploy_smoke_test
+	# Healthy containers are not enough: the public APIs must answer, and the
+	# running containers must be EXACTLY the manifest's digests. Failing either
+	# triggers the automatic rollback to the previous release.
+	rel_api_health
+	rel_verify_running
 	deploy_tag_latest
 
 	# State BEFORE the last-good marker (the marker is the commit point): which
 	# services this deploy actually left on Rust, after any per-service fallback.
 	rust_write_list "$$RUST_STATE_FILE" "$${RUST_ACTIVE[*]}"
+	if [ -n "$$RELEASE_ACTIVE_MANIFEST" ]; then
+		# Written BEFORE last-good: it only counts while its tag equals last-good's.
+		printf '%s %s\n' "$$RELEASE_ID" "$$IMAGE_TAG" > "$$DEPLOY_STATE_DIR/last-good-release.tmp.$$$$"
+		mv -f "$$DEPLOY_STATE_DIR/last-good-release.tmp.$$$$" "$$DEPLOY_STATE_DIR/last-good-release"
+	fi
 	local marker_tmp="$${DEPLOY_LAST_GOOD}.tmp.$$"
 	printf '%s\n' "$$IMAGE_TAG" > "$$marker_tmp"
 	mv -f "$$marker_tmp" "$$DEPLOY_LAST_GOOD"
 	trap - ERR
-	log "Pruning old image tags (keeping $$KEEP_IMAGE_TAGS per service)"
-	deploy_prune_old_images
+	log "Pruning old image tags (keeping $$KEEP_IMAGE_TAGS per service: current + previous)"
+	PREV_GOOD_TAG="$$prev_tag" deploy_prune_old_images
+	rel_prune || true
 
 	log "Deployed $$new_sha successfully."
 }
@@ -1776,6 +2018,7 @@ test:
 	node scripts/check-locales.mjs
 	node scripts/check-no-office-readers.mjs
 	node scripts/check-jenkins-images.mjs
+	node --test scripts/ci/*.test.mjs
 	node scripts/check-alertmanager-prod.mjs
 
 # vitest's glob (**/*.{test,spec}.?(c|m)[jt]s?(x)) never matches *.node.mjs, so
@@ -1798,6 +2041,11 @@ check-office-readers:
 # Jenkinsfile IMAGES must include every deployed image and cover every Dockerfile COPY source.
 check-jenkins-images:
 	node scripts/check-jenkins-images.mjs
+
+# The Jenkins release tooling (manifest, digest verification, security gate, disk
+# guard, digest deploy/rollback logic) tested against stub docker/ssh/registry.
+check-ci-scripts:
+	node --test scripts/ci/*.test.mjs
 
 # Prod Alertmanager must use the prod config and a fail-closed secret receiver, never the dev sink.
 check-alertmanager-prod:

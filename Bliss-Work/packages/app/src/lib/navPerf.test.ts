@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { beginNav, endNav, startTiming, summarize } from "./navPerf";
+import { beginNav, endNav, queryFinished, queryStarted, setActiveModule, startTiming, summarize } from "./navPerf";
 
 describe("navPerf", () => {
   beforeEach(() => {
@@ -38,6 +38,32 @@ describe("navPerf", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("does not attribute a query that starts long after the click to the navigation", () => {
+    vi.useFakeTimers();
+    try {
+      setActiveModule("idle");
+      beginNav("idle");
+      endNav("idle");
+      vi.spyOn(performance, "now").mockReturnValue(performance.now() + 469_000);
+      queryStarted("q1");
+      queryFinished("q1", "tasks", performance.now() - 30_000, false, 0);
+      const names = summarize().map((s) => s.name);
+      expect(names).not.toContain("nav:idle:firstRequest");
+      expect(names).not.toContain("nav:idle:firstData");
+      // The query itself is still reported, with its own duration.
+      expect(summarize().find((s) => s.name === "query:idle:tasks")).toMatchObject({ count: 1, failed: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still records firstRequest for a query that starts right after the click", () => {
+    setActiveModule("prompt");
+    beginNav("prompt");
+    queryStarted("q2");
+    expect(summarize().some((s) => s.name === "nav:prompt:firstRequest")).toBe(true);
   });
 
   it("exposes the console accessor the packaged app is diagnosed with", () => {

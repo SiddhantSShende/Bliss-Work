@@ -157,7 +157,7 @@ impl Store {
         }
         let inserted: bool = sqlx::query_scalar(
             "INSERT INTO call_participants (call_id, user_id, org_id, role, via_invite) VALUES ($1, $2, $3, 'PARTICIPANT', $4) \
-             ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL RETURNING (xmax = 0)",
+             ON CONFLICT (call_id, user_id) DO UPDATE SET left_at = NULL, sfu_missing_since = NULL RETURNING (xmax = 0)",
         )
         .bind(call)
         .bind(joiner)

@@ -186,6 +186,7 @@ export function AdminLogin() {
                     required
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? "admin-login-error" : undefined}
+                    data-custom-reveal=""
                     className="h-12 border-border bg-surface-2 pl-11 pr-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
                   />
                   <button

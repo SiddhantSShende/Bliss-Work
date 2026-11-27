@@ -9,7 +9,7 @@
 # `.github/workflows/build-msix.yml` GitHub Actions workflow (runs on
 # windows-latest).
 #
-# Unlike the direct-download installers (see SIGNING.md), Store packages do
+# Unlike the direct-download installers (see docs/DESKTOP_RELEASE.md (section "Merged record: Code-signing & notarization — BlissWork desktop")), Store packages do
 # NOT need to be code-signed by you — Microsoft signs the package during
 # Store certification. No CSC_LINK/eSigner cert needed here.
 #
@@ -23,13 +23,13 @@
 #   export STORE_PUBLISHER_ID="CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"  # ditto
 #   bash build/build-appx.sh
 #
-# See STORE.md for the full walkthrough.
+# See docs/DESKTOP_RELEASE.md (section "Merged record: Microsoft Store submission — BlissWork desktop") for the full walkthrough.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."   # apps/desktop
 
-: "${STORE_IDENTITY_NAME:?Set STORE_IDENTITY_NAME to the value from Partner Center → App identity (see STORE.md)}"
-: "${STORE_PUBLISHER_ID:?Set STORE_PUBLISHER_ID to the Publisher ID (CN=...) from Partner Center → App identity (see STORE.md)}"
+: "${STORE_IDENTITY_NAME:?Set STORE_IDENTITY_NAME to the value from Partner Center → App identity (see docs/DESKTOP_RELEASE.md, section: Merged record: Microsoft Store submission — BlissWork desktop)}"
+: "${STORE_PUBLISHER_ID:?Set STORE_PUBLISHER_ID to the Publisher ID (CN=...) from Partner Center → App identity (see docs/DESKTOP_RELEASE.md, section: Merged record: Microsoft Store submission — BlissWork desktop)}"
 
 PLATFORM="$(node -e 'process.stdout.write(process.platform)')"
 if [[ "$PLATFORM" != "win32" && "$PLATFORM" != "darwin" ]]; then

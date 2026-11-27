@@ -288,10 +288,14 @@ groups:
         annotations:
           summary: "{{ $labels.name }} uses over half the host's memory and has no memory limit"
           description: >-
-            Nothing bounds this container, so growth is stopped only by the
-            kernel OOM killer choosing a victim anywhere on the host. Set a
-            memory limit in the compose file. The 50% threshold is a judgement
-            (one container holding half the RAM), not a measured baseline.
+            Per-container memory caps were removed on purpose (the VM is the
+            resource boundary), so growth here is stopped only by the kernel OOM
+            killer choosing a victim anywhere on the host. This alert is the
+            tripwire for that model: find the leak or runaway workload rather
+            than adding an arbitrary compose cap (doc-converter is the one
+            deliberate exception, an untrusted-input sandbox). The 50% threshold
+            is a judgement (one container holding half the RAM), not a measured
+            baseline.
 
       - alert: ContainerTelemetryMissing
         # Fires while cAdvisor is up but exports no named container series, which

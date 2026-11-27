@@ -76,8 +76,7 @@ x-nats-node-defaults: &nats-node-defaults
   command: ["-c", "/etc/nats/region-a.rendered.conf"]
   deploy:
     resources:
-      limits: { cpus: "1.00", memory: 1024M }
-      reservations: { cpus: "0.25", memory: 256M }
+      reservations: { memory: 256M }   # UNMEASURED (service not running); the cpus reservation was inert and is removed
   healthcheck:
     # js-enabled-only=true additionally requires JetStream to report ready,
     # which is the part a lone or mis-clustered node never reaches — see the
@@ -196,8 +195,7 @@ services:
     tmpfs: [/tmp]
     deploy:
       resources:
-        limits: { cpus: "0.50", memory: 256M }
-        reservations: { cpus: "0.10", memory: 64M }
+        reservations: { memory: 64M }   # UNMEASURED (service not running); the cpus reservation was inert and is removed
     depends_on:
       nats-a-1: { condition: service_healthy }
       nats-a-2: { condition: service_healthy }

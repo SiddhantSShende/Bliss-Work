@@ -38,14 +38,15 @@ claim.
 |---|---|---|
 | Column encryption at rest | AES-256-GCM, random 96-bit nonce, **AAD = `org_id`**, self-describing blob with embedded `key_version` | `services/shared/crypto/crypto.py` (shared by auth-svc, task-svc, integrations-svc, telemetry-svc), messaging-svc crypto (Go, independent implementation of the same format) |
 | Envelope keys, per-org DEK | 32-byte DEK per org, wrapped by a KEK, stored in `org_keys` | `services/shared/crypto/crypto.py::Cryptor`; each service keeps its OWN `org_keys` table in `*/migrations/*column_encryption*.sql` |
-| KEK provider (prod vs dev) | `KMSKEKProvider` (KMS/Vault interface) vs `DevKEKProvider` (Argon2id-derived) | `services/shared/crypto/crypto.py`; `DATA_KEK_PROVIDER` in `.env.prod.example` |
+| KEK provider (prod vs dev) | `KMSKEKProvider` (KMS/Vault interface) vs `DevKEKProvider` (Argon2id-derived) | `services/shared/crypto/crypto.py`; `DATA_KEK_PROVIDER` (not present in `.env.prod.example`, which configures only the passphrase provider) |
 | Lazy key rotation | `key_version` embedded per ciphertext; old rows decrypt with their generation | `services/shared/crypto/crypto.py::decrypt` / `_dek_for_version` |
 | Blind index for encrypted lookup | `HMAC-SHA256(static_key, normalized(value))` for login-by-email | `services/shared/crypto/crypto.py::Cryptor.blind_index`; [`SECURITY.md`](./SECURITY.md) §2 |
 | TLS in transit | Caddy terminates TLS (ACME); Postgres `sslmode=require`, Redis auth in prod | `infra/caddy/Caddyfile`; [`OPERATIONS.md`](./OPERATIONS.md) §2–§3 |
 | OWASP transport headers | HSTS, `X-Frame-Options: DENY`, nosniff, CSP, Referrer/Permissions-Policy on every response | `services/auth-svc/app/middleware.py::SECURITY_HEADERS` (mirrored in Go) |
 
-> Note: `KMSKEKProvider` is an interface/stub — a real KMS backend must be wired
-> before enabling `DATA_KEK_PROVIDER=kms` in production (tracked in
+> Note (verified 2026-11-26): `KMSKEKProvider` has a wired `vault-transit` backend; `aws-kms` and
+> `gcp-kms` are not implemented. The provider production actually runs is set in the live `.env.prod`
+> and is not verified here; the deploy guard accepts `dev` or `kms` (tracked in
 > [`THREAT_MODEL.md`](./THREAT_MODEL.md) §8).
 
 ## 3. Audit logging & monitoring (SOC 2 CC7.2–CC7.3 / ISO A.8.15, A.8.16)
@@ -158,8 +159,9 @@ claim.
    one before the audit rather than pointing at an empty run history.
 4. **Secrets:** confirm `keys/` and `.env*` are gitignored and the latest
    gitleaks job is clean.
-5. **Crypto config:** confirm prod sets `DATA_KEK_PROVIDER=kms` with a wired
-   backend and `COOKIE_SECURE=true` (`.env.prod.example`,
+5. **Crypto config:** record which KEK provider prod actually uses (`dev` passphrase, or
+   `kms` with the `vault-transit` backend and its Vault variables set) — any statement of
+   "KMS-managed keys" is true only for the latter — and confirm `COOKIE_SECURE=true` (`.env.prod.example`,
    [`OPERATIONS.md`](./OPERATIONS.md) §1).
 6. **Open items:** review the residual-risk list in
    [`THREAT_MODEL.md`](./THREAT_MODEL.md) §8 for remediation status.

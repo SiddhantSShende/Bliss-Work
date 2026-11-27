@@ -11,7 +11,7 @@
 //! Not reproduced: uvicorn's access lines (plain text on stdout in the legacy), Python exception tracebacks
 //! (`exception` key), and library log lines (aiokafka/sqlalchemy) that have no Rust counterpart.
 //!
-//! SERVICE-LOCAL COPY (also in sticky-svc). Intended home: `bliss-observability` (request in `REQUESTS.md`).
+//! SERVICE-LOCAL COPY (also in sticky-svc). Intended home: `bliss-observability` (request in `docs/migration/rust/integrations-svc-migration.md (section "Merged record: integrations-svc REQUESTS (for the lead)")`).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 

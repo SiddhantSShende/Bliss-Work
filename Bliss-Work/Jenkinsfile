@@ -1,22 +1,52 @@
 // =============================================================================
-// BlissWork - build and deploy pipeline
+// BlissWork - build, verify, release and deploy pipeline
 //
-// The flow:
-//   1. Someone pushes to `Prod-Sid` on GitHub
-//   2. Jenkins (BUILD VM) builds only the images that actually changed
-//   3. Jenkins pushes them to the REGISTRY VM
-//   4. Production pulls those images and restarts    <- optional, off by default
+//   Git push (Prod-Sid)
+//     -> Jenkins controller orchestrates; EVERYTHING below runs on the `build-vm`
+//        agent, never on "whatever agent is free" and never on production
+//     -> VALIDATE -> QUALITY GATE -> CHANGE DETECTION
+//     -> BUILD (BuildKit, controlled parallelism, registry-backed cache)
+//     -> PUSH CANDIDATES to the REGISTRY VM (straight from BuildKit, no --load)
+//     -> SECURITY SCAN of the exact pushed digest -> SECURITY GATE (blocking)
+//     -> REGISTRY VERIFICATION (every digest exists and its bytes match)
+//     -> RELEASE MANIFEST (the COMPLETE image set, as digests)
+//     -> DEPLOY (off by default): production pulls image@sha256:<digest> with a
+//        READ-ONLY credential, then health -> readiness -> smoke -> digest check
+//     -> SUCCESS, or automatic ROLLBACK to the previous release's digests
 //
-// Nothing gets compiled on the production server any more.
+// Nothing is compiled on the production server.
 //
-// Before this can run:
-//   - `Prod-Sid` must exist on GitHub (it does; `main` never did, which is
-//     why this pipeline could not build anything until RELEASE_BRANCH below
-//     was pointed at the real branch)
-//   - Add a Jenkins credential `docker-registry` (username + password)
-//   - Add `prod-ssh` (SSH key) if you turn DEPLOY_TO_PROD on
-//   - The build agent needs docker + buildx. That's it, everything else runs
-//     inside containers.
+// What is authoritative:
+//   * the image DIGEST, recorded in the release manifest. Tags (:<sha>, :b<N>,
+//     :latest) are convenience labels only; production never deploys by tag
+//     and never reconstructs a release from :latest.
+//   * unchanged images keep the digests of the PREVIOUS RELEASE, not whatever
+//     :latest points to today.
+//
+// The heavy lifting lives in scripts/ci/ so it can be tested without Jenkins:
+//   build-image.sh        BuildKit build + push + cache handling, one image
+//   scan-image.sh         Trivy against registry/ns/image@digest
+//   release-manifest.mjs  manifest, digest verification, security gate, ...
+//   release-state.sh      the last good release (baseline for unchanged images)
+//   disk-guard.sh         cleanup + low-disk stop
+//   deploy-release.sh     SSH orchestration of the production deploy
+//
+// BuildKit flags (kept from the previous pipeline, now in build-image.sh):
+//   --cache-from type=registry,ref=<registry>/<ns>/<image>:buildcache
+//   --cache-to   type=registry,ref=<registry>/<ns>/<image>:buildcache,mode=max,
+//                image-manifest=true,oci-mediatypes=true,ignore-error=true
+//
+// Jenkins setup:
+//   - An agent labelled `build-vm` with docker + buildx + node + trivy. That is
+//     the ONLY place images are built. (Quality-gate tools - go, python venvs,
+//     npm - are expected there too, as before.)
+//   - Credential `docker-registry` (username + password): registry PUSH. Used
+//     only here, on the Build VM. Never copy it to production.
+//   - Credential `docker-registry-pull` (username + password): the READ-ONLY
+//     identity the production host uses. Jenkins only uses it to PROVE it can
+//     pull and cannot push (VERIFY_DEPLOYER_READONLY).
+//   - Credential `prod-ssh` (SSH key): only if you turn DEPLOY_TO_PROD on.
+//   - `Prod-Sid` must exist on GitHub; RELEASE_BRANCH below names it.
 // =============================================================================
 
 
@@ -164,13 +194,44 @@ def IMAGES = [
 // an unrelated service's build isn't triggered by a change it can't see.
 def GLOBAL_PATHS = ['Jenkinsfile']
 
+
 // Filled in later by the pipeline.
 def changedImages = []
 def unchangedImages = []
 
+// Per-image build / scan / push / promote work all run through this one helper:
+// `width` jobs at a time (BUILD_PARALLELISM), never an unbounded fan-out. A
+// failing job fails its `parallel` step once its batch finishes, which ends the
+// stage - so one failed image fails the whole release and nothing deploys.
+def runInBatches(String label, List items, int width, Closure body) {
+    def batches = items.collate(width)
+    batches.eachWithIndex { batch, i ->
+        echo "----- ${label}: batch ${i + 1} of ${batches.size()}: ${batch} -----"
+        def jobs = [:]
+        batch.each { item ->
+            jobs[item] = { body(item) }
+        }
+        parallel jobs
+    }
+}
+
+// How many images at a time. Conservative default (4); capped at 16.
+int resolveWidth() {
+    def raw = (params.BUILD_PARALLELISM ?: '4').toString().trim()
+    if (!(raw ==~ /\d+/)) {
+        error("BUILD_PARALLELISM must be a positive integer, got '${raw}'")
+    }
+    int w = raw as Integer
+    return Math.max(1, Math.min(w, 16))
+}
+
+// What the final report prints. Updated as the stages pass.
+def releaseStatus = [security: 'NOT RUN', registry: 'NOT RUN', release: 'NOT RUN', deployment: 'NOT RUN']
+
 
 pipeline {
-    agent any
+    // Every stage runs on the dedicated Build VM. The controller only orchestrates.
+    agent { label 'build-vm' }
 
     parameters {
         booleanParam(
@@ -181,17 +242,42 @@ pipeline {
         string(
             name: 'BUILD_PARALLELISM',
             defaultValue: '4',
-            description: 'How many images to build at the same time. Set this to roughly the number of CPU cores on the build VM.'
+            description: 'How many images to build at the same time. Set this to roughly the number of CPU cores on the build VM (max 16).'
         )
         booleanParam(
             name: 'SCAN_IMAGES',
             defaultValue: true,
-            description: 'Run a Trivy security scan before pushing. Problems mark the build yellow but do not stop it.'
+            description: 'Run the Trivy security scan on every pushed candidate (by digest). A missing Trivy FAILS the build. Turning this off makes the release NOT eligible for production deployment.'
+        )
+        choice(
+            name: 'SECURITY_GATE',
+            choices: ['enforce', 'report-only'],
+            description: 'enforce: blocking findings FAIL the build. report-only: findings are recorded and the release is marked NOT eligible for production (it cannot be deployed).'
+        )
+        string(
+            name: 'SECURITY_SEVERITY',
+            defaultValue: 'HIGH,CRITICAL',
+            description: 'Severities that block a release.'
+        )
+        booleanParam(
+            name: 'SECURITY_IGNORE_UNFIXED',
+            defaultValue: true,
+            description: 'Ignore vulnerabilities that have no fix available yet (the previous pipeline behaviour).'
         )
         booleanParam(
             name: 'DEPLOY_TO_PROD',
             defaultValue: false,
-            description: 'Deploy to production after pushing. Leave off until you are confident in the pipeline.'
+            description: 'Deploy the verified release to production after it is built. Needs SCAN_IMAGES on, SECURITY_GATE=enforce, and the commit to be the tip of the release branch.'
+        )
+        booleanParam(
+            name: 'REQUIRE_DEPLOY_APPROVAL',
+            defaultValue: false,
+            description: 'Wait for a person to approve before deploying (30 minute window).'
+        )
+        booleanParam(
+            name: 'VERIFY_DEPLOYER_READONLY',
+            defaultValue: true,
+            description: 'Before deploying, prove the production registry credential (docker-registry-pull) can pull and CANNOT push.'
         )
     }
 
@@ -204,7 +290,7 @@ pipeline {
         // ---- Only this branch is allowed to build and deploy ----
         RELEASE_BRANCH  = 'Prod-Sid'
 
-        // ---- Production VM (only used if DEPLOY_TO_PROD is on) ----
+        // ---- Production (Deployment) VM (only used if DEPLOY_TO_PROD is on) ----
         PROD_HOST       = 'communication.rnrtechs.com'
         PROD_REPO_DIR   = '/home/ubuntu/BlissWork/Bliss-Work'
 
@@ -212,7 +298,14 @@ pipeline {
         BUILDX_BUILDER  = 'blisswork'
         DOCKER_BUILDKIT = '1'
         // Stops buildx adding extra manifest entries that older registries reject.
+        // (It also keeps every pushed image a single manifest, so one digest is
+        // the whole artifact.)
         BUILDX_NO_DEFAULT_ATTESTATIONS = '1'
+
+        // ---- Build VM disk guard (GB free) ----
+        MIN_FREE_GB            = '15'   // below this the pipeline stops before building
+        WARN_FREE_GB           = '40'   // below this the BuildKit cache is trimmed harder
+        BUILDKIT_CACHE_KEEP_GB = '20'   // normal cap for the registry-backed local cache
     }
 
     options {
@@ -225,30 +318,6 @@ pipeline {
 
     stages {
 
-        // ---------------------------------------------------------------------
-        // Free up disk space, but KEEP the build cache.
-        // ---------------------------------------------------------------------
-        stage('Cleanup Docker') {
-            steps {
-                sh '''
-                    echo "===== Docker cleanup ====="
-
-                    docker container prune -f || true
-                    docker image prune -f || true
-
-                    # Do NOT use "prune -af" here.
-                    # That wipes the build cache and every build starts from zero.
-                    # Instead just cap it at 20GB.
-                    docker buildx prune --builder "${BUILDX_BUILDER}" -f --keep-storage=20GB || \
-                    docker builder prune -f --keep-storage=20GB || true
-
-                    echo ""
-                    df -h
-                    docker system df || true
-                '''
-            }
-        }
-
         stage('Checkout') {
             steps {
                 checkout scm
@@ -256,13 +325,28 @@ pipeline {
         }
 
         // ---------------------------------------------------------------------
-        // Only Prod-Sid is allowed to publish images.
+        // VALIDATE. Only Prod-Sid is allowed to publish images or deploy.
+        //   * pull-request builds never publish or deploy
+        //   * a multibranch build of any other branch/tag never publishes
+        //   * the commit must be on origin/Prod-Sid
+        //   * DEPLOYING additionally needs: the commit to be the TIP of
+        //     Prod-Sid (never an old commit), the security scan on, and the
+        //     blocking gate enforced.
         // ---------------------------------------------------------------------
         stage('Validate Branch') {
             steps {
                 script {
+                    if (env.CHANGE_ID) {
+                        currentBuild.result = 'NOT_BUILT'
+                        error("Pull-request builds never publish images or deploy (PR ${env.CHANGE_ID}).")
+                    }
+                    if (env.BRANCH_NAME && env.BRANCH_NAME != env.RELEASE_BRANCH) {
+                        currentBuild.result = 'NOT_BUILT'
+                        error("Branch/tag '${env.BRANCH_NAME}' is not ${env.RELEASE_BRANCH}; only ${env.RELEASE_BRANCH} may publish.")
+                    }
+
                     def onReleaseBranch = sh(
-                        script: 'git branch -r --contains HEAD | grep -q "origin/$RELEASE_BRANCH"',
+                        script: 'git branch -r --contains HEAD | sed "s/^ *//" | grep -qx "origin/$RELEASE_BRANCH"',
                         returnStatus: true
                     ) == 0
 
@@ -276,6 +360,27 @@ pipeline {
                     }
 
                     echo "OK - commit is on origin/${RELEASE_BRANCH}"
+
+                    def sev = (params.SECURITY_SEVERITY ?: '').trim()
+                    if (!(sev ==~ /[A-Z]+(,[A-Z]+)*/)) {
+                        error("SECURITY_SEVERITY must look like HIGH,CRITICAL (got '${sev}')")
+                    }
+
+                    if (params.DEPLOY_TO_PROD) {
+                        def isTip = sh(
+                            script: 'test "$(git rev-parse HEAD)" = "$(git rev-parse --verify -q origin/$RELEASE_BRANCH)"',
+                            returnStatus: true
+                        ) == 0
+                        if (!isTip) {
+                            error("DEPLOY_TO_PROD needs this commit to be the TIP of origin/${RELEASE_BRANCH}. Older commits may publish images but must never be deployed.")
+                        }
+                        if (!params.SCAN_IMAGES) {
+                            error('DEPLOY_TO_PROD needs SCAN_IMAGES=true. A release built without a security scan is not eligible for production.')
+                        }
+                        if (params.SECURITY_GATE != 'enforce') {
+                            error('DEPLOY_TO_PROD needs SECURITY_GATE=enforce.')
+                        }
+                    }
                 }
             }
         }
@@ -293,6 +398,9 @@ pipeline {
                     test -d apps/web
                     test -f .dockerignore
                     test -f apps/web/Dockerfile
+                    test -f scripts/ci/release-manifest.mjs
+                    command -v node >/dev/null || { echo "node is required on the build agent" >&2; exit 1; }
+                    docker buildx version >/dev/null || { echo "docker buildx is required on the build agent" >&2; exit 1; }
                     test "${REGISTRY_SCHEME}" = "https" || {
                         echo "Registry credentials must not be sent over plaintext HTTP; configure TLS for ${REGISTRY}." >&2
                         exit 1
@@ -308,24 +416,105 @@ pipeline {
         }
 
         // ---------------------------------------------------------------------
-        // Work out the tag for this build.
+        // The identifiers for this build.
         //
-        // We use the short git SHA (like "43da7d0") because:
-        //   - docker-compose.prod.yml expects ${IMAGE_TAG}
-        //   - `make prod-deploy` sets it the same way
-        //   - .deploy/last-good stores it for rollback
-        // Using BUILD_NUMBER instead would break all three.
+        //   IMAGE_TAG   the short git SHA (like "43da7d0"). Kept because
+        //               docker-compose.prod.yml, `make prod-deploy` and
+        //               .deploy/last-good all speak it. It is a LABEL.
+        //   RELEASE_ID  r<build>-<sha>. Names this release's manifest.
+        //   The digests in the manifest are the actual identity.
         // ---------------------------------------------------------------------
-        stage('Resolve Tag') {
+        stage('Resolve Release') {
             steps {
                 script {
                     env.IMAGE_TAG = sh(
                         script: 'git rev-parse --short HEAD',
                         returnStdout: true
                     ).trim()
+                    env.GIT_COMMIT_FULL = sh(
+                        script: 'git rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+                    env.RELEASE_ID = "r${env.BUILD_NUMBER}-${env.IMAGE_TAG}"
 
                     currentBuild.displayName = "#${BUILD_NUMBER} - ${env.IMAGE_TAG}"
-                    echo "Tag for this build: ${env.IMAGE_TAG}"
+                    echo "Tag for this build: ${env.IMAGE_TAG}   Release: ${env.RELEASE_ID}   Commit: ${env.GIT_COMMIT_FULL}"
+
+                    // Per-build scratch space (digests, scan reports, manifests).
+                    sh 'rm -rf .release-ci release-artifacts && mkdir -p .release-ci/build .release-ci/scan'
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Free up disk space, but KEEP the build cache - and stop early, with a
+        // clear message, if the Build VM is dangerously low. Tagged images are
+        // never pruned. (Images are pushed straight from BuildKit, so builds no
+        // longer park a second copy of every image in the Docker store.)
+        // ---------------------------------------------------------------------
+        stage('Disk Guard') {
+            steps {
+                sh 'bash scripts/ci/disk-guard.sh pre-build'
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Quality gate: lint, typecheck and the test suites for every
+        // language in the repo, run in parallel (they do not share state). Any
+        // failure fails the stage, which fails the pipeline before any image is
+        // built - so a broken build/test never reaches "Build", let alone
+        // production.
+        //
+        // apps/mobile is intentionally excluded (not part of this release
+        // pipeline). graph-gw is Node/TypeScript despite the name, not Go -
+        // it is covered by the npm workspace commands below, not the Go loop.
+        // ---------------------------------------------------------------------
+        stage('Quality Gate') {
+            failFast true
+            parallel {
+                stage('Lint + JS tests') {
+                    steps {
+                        sh '''
+                            set -e
+                            echo "---- lint (apps/mobile excluded) ----"
+                            npx eslint . --ignore-pattern 'apps/mobile/**'
+
+                            JS_WORKSPACES="@taskboard/app @taskboard/shared @taskboard/ui @taskboard/desktop @taskboard/web @taskboard/graph-gw"
+                            for w in $JS_WORKSPACES; do
+                                echo "---- npm typecheck ($w) ----"
+                                npm run typecheck --workspace="$w" --if-present
+                                echo "---- npm test ($w) ----"
+                                npm run test --workspace="$w" --if-present
+                            done
+                        '''
+                    }
+                }
+                stage('Go vet + tests') {
+                    steps {
+                        sh '''
+                            set -e
+                            for svc in messaging-svc ws-gateway sticky-relay region-bridge notification-svc; do
+                                echo "---- go vet/test ($svc) ----"
+                                (cd "services/$svc" && go vet ./... && go test ./...)
+                            done
+                        '''
+                    }
+                }
+                stage('Python tests') {
+                    steps {
+                        sh '''
+                            set -e
+                            for svc in auth-svc task-svc sticky-svc email-worker telemetry-svc integrations-svc; do
+                                echo "---- pytest ($svc) ----"
+                                (cd "services/$svc" && . .venv/bin/activate && pytest -m "not integration")
+                            done
+                        '''
+                    }
+                }
+                stage('CI release tooling') {
+                    steps {
+                        sh 'node --test scripts/ci/*.test.mjs'
+                    }
                 }
             }
         }
@@ -333,6 +522,7 @@ pipeline {
         // ---------------------------------------------------------------------
         // Log in FIRST, before building.
         // The build downloads its cache from the registry, so it needs access.
+        // This is the PUSH credential and it lives on the Build VM only.
         // ---------------------------------------------------------------------
         stage('Docker Login Registry') {
             steps {
@@ -405,39 +595,81 @@ pipeline {
         }
 
         // ---------------------------------------------------------------------
-        // Figure out which images need rebuilding.
-        // Compare against the last successful build, not the last commit.
+        // CHANGE DETECTION: which images need rebuilding.
+        //
+        // An unchanged image is NOT rebuilt - it keeps the digest it had in the
+        // previous release, so a release is always a complete, consistent set.
+        // That only works if "unchanged" is measured from the commit the
+        // previous release was built at, so the changed files are the UNION of
+        //   - the diff from the last successful build (as before), and
+        //   - the diff from the previous release's own commit.
+        // With no usable previous release (first run, state lost, other
+        // registry, rewritten history) there is nothing to carry from, so every
+        // image is built. A carried digest that has vanished from the registry
+        // is rebuilt rather than shipped.
         // ---------------------------------------------------------------------
         stage('Detect Changed Images') {
             steps {
                 script {
                     def allImages = []
                     IMAGES.each { name, spec -> allImages << name }
+                    env.ALL_IMAGES = allImages.join(',')
+
+                    int baselineRc = sh(script: 'bash scripts/ci/release-state.sh load-previous', returnStatus: true)
+                    boolean haveBaseline = (baselineRc == 0)
+                    env.HAVE_BASELINE = haveBaseline ? 'true' : 'false'
+
+                    String prevCommit = ''
+                    def prevNames = []
+                    if (haveBaseline) {
+                        prevCommit = sh(
+                            script: 'node scripts/ci/release-manifest.mjs field --manifest .release-ci/previous.json --key git_commit',
+                            returnStdout: true
+                        ).trim()
+                        prevNames = sh(
+                            script: 'node scripts/ci/release-manifest.mjs image-names --manifest .release-ci/previous.json',
+                            returnStdout: true
+                        ).trim().split(/\s+/) as List
+                    }
 
                     if (params.BUILD_ALL) {
                         echo "BUILD_ALL is on - building everything."
                         changedImages = allImages
+                    } else if (!haveBaseline) {
+                        echo "No previous release to carry unchanged images from - building everything."
+                        changedImages = allImages
                     } else {
-                        def output = sh(
-                            script: '''
-                                if [ -n "$GIT_PREVIOUS_SUCCESSFUL_COMMIT" ]; then
-                                    git diff --name-only $GIT_PREVIOUS_SUCCESSFUL_COMMIT HEAD
-                                else
-                                    git diff-tree --no-commit-id --name-only -r HEAD
-                                fi
-                            ''',
-                            returnStdout: true
-                        ).trim()
+                        def bases = []
+                        if (env.GIT_PREVIOUS_SUCCESSFUL_COMMIT) { bases << env.GIT_PREVIOUS_SUCCESSFUL_COMMIT }
+                        if (!bases.contains(prevCommit)) { bases << prevCommit }
 
-                        def changedFiles = output ? output.split("\n") : []
-                        echo "${changedFiles.size()} file(s) changed"
+                        def changedFiles = []
+                        boolean unusableBase = false
+                        bases.each { b ->
+                            boolean ok = (b ==~ /[0-9a-f]{40}/) && sh(
+                                script: "git cat-file -e ${b}^{commit} && git merge-base --is-ancestor ${b} HEAD",
+                                returnStatus: true
+                            ) == 0
+                            if (!ok) {
+                                unusableBase = true
+                                return
+                            }
+                            def output = sh(script: "git diff --name-only ${b} HEAD", returnStdout: true).trim()
+                            (output ? output.split("\n") : []).each { f ->
+                                if (!changedFiles.contains(f)) { changedFiles << f }
+                            }
+                        }
+                        echo "${changedFiles.size()} file(s) changed since ${bases}"
 
                         // Did anything global change?
                         boolean rebuildAll = changedFiles.any { file ->
                             GLOBAL_PATHS.any { g -> file == g || file.startsWith(g) }
                         }
 
-                        if (rebuildAll) {
+                        if (unusableBase) {
+                            echo "A comparison commit is not an ancestor of HEAD (history rewritten?) - building everything."
+                            changedImages = allImages
+                        } else if (rebuildAll) {
                             echo "A global file changed - building everything."
                             changedImages = allImages
                         } else {
@@ -453,13 +685,56 @@ pipeline {
                                     }
                                 }
                             }
+                            // An image the previous release never contained has nothing to carry.
+                            allImages.each { n ->
+                                if (!prevNames.contains(n) && !changedImages.contains(n)) {
+                                    echo "${n} is not in the previous release - it must be built."
+                                    changedImages << n
+                                }
+                            }
+                        }
+                    }
+
+                    // A carried digest must still exist in the registry (registry GC,
+                    // manual deletes). If not, build that image instead of shipping a hole.
+                    def carriedNow = allImages - changedImages
+                    if (haveBaseline && !changedImages.isEmpty() && !carriedNow.isEmpty()) {
+                        withCredentials([
+                            usernamePassword(
+                                credentialsId: 'docker-registry',
+                                usernameVariable: 'REGISTRY_USER',
+                                passwordVariable: 'REGISTRY_PASS'
+                            )
+                        ]) {
+                            sh(
+                                script: "node scripts/ci/release-manifest.mjs registry-verify --manifest .release-ci/previous.json --only '${carriedNow.join(',')}' --scheme \"\$REGISTRY_SCHEME\" --failed-out .release-ci/carried-missing.txt",
+                                returnStatus: true
+                            )
+                        }
+                        if (!fileExists('.release-ci/carried-missing.txt')) {
+                            error('Could not check the carried-over image digests against the registry.')
+                        }
+                        def missing = readFile('.release-ci/carried-missing.txt').trim()
+                        if (missing) {
+                            missing.split(/\s+/).each { n ->
+                                echo "Carried digest for ${n} is not in the registry - rebuilding it."
+                                if (!changedImages.contains(n)) { changedImages << n }
+                            }
                         }
                     }
 
                     unchangedImages = allImages - changedImages
 
+                    allImages.each { n ->
+                        if (changedImages.contains(n)) {
+                            echo "  [changed]   ${n}  -> will be built"
+                        } else {
+                            echo "  [unchanged] ${n}  -> carried from the previous release"
+                        }
+                    }
+
                     if (changedImages.isEmpty()) {
-                        echo "Nothing to build. The rest of the pipeline will skip."
+                        echo "Nothing to build - no new release. The rest of the pipeline will skip."
                     }
                     echo "Will build (${changedImages.size()}): ${changedImages}"
                 }
@@ -467,223 +742,122 @@ pipeline {
         }
 
         // ---------------------------------------------------------------------
-        // Quality gate: lint, typecheck and the test suites for every
-        // language in the repo. A failure here fails the stage, which fails
-        // the pipeline before any image is built — so a broken build/test
-        // never reaches "Build Images", let alone production.
-        //
-        // apps/mobile is intentionally excluded (not part of this release
-        // pipeline). graph-gw is Node/TypeScript despite the name, not Go -
-        // it is covered by the npm workspace commands below, not the Go loop.
-        // ---------------------------------------------------------------------
-        stage('Quality Gate') {
-            steps {
-                sh '''
-                    set -e
-                    echo "---- lint (apps/mobile excluded) ----"
-                    npx eslint . --ignore-pattern 'apps/mobile/**'
-
-                    JS_WORKSPACES="@taskboard/app @taskboard/shared @taskboard/ui @taskboard/desktop @taskboard/web @taskboard/graph-gw"
-                    for w in $JS_WORKSPACES; do
-                        echo "---- npm typecheck ($w) ----"
-                        npm run typecheck --workspace="$w" --if-present
-                        echo "---- npm test ($w) ----"
-                        npm run test --workspace="$w" --if-present
-                    done
-
-                    for svc in messaging-svc ws-gateway sticky-relay region-bridge notification-svc; do
-                        echo "---- go vet/test ($svc) ----"
-                        (cd "services/$svc" && go vet ./... && go test ./...)
-                    done
-
-                    for svc in auth-svc task-svc sticky-svc email-worker telemetry-svc integrations-svc; do
-                        echo "---- pytest ($svc) ----"
-                        (cd "services/$svc" && . .venv/bin/activate && pytest -m "not integration")
-                    done
-                '''
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // Build the images, a few at a time in parallel.
+        // BUILD + PUSH CANDIDATES, a few at a time in parallel.
         //
         // Each image saves its cache to the registry and loads it back next
         // time, so slow steps (pip install, go mod download, npm ci) only run
-        // when dependencies actually change.
+        // when dependencies actually change. Images are pushed straight from
+        // BuildKit as candidates (:cand-b<N>) and their digests recorded; there
+        // is no --load, so nothing is duplicated in the local Docker store.
+        // See scripts/ci/build-image.sh.
         // ---------------------------------------------------------------------
-        stage('Build Images') {
+        stage('Build and Push Candidates') {
             when { expression { return !changedImages.isEmpty() } }
             steps {
                 script {
-                    int width = (params.BUILD_PARALLELISM ?: '4') as Integer
-                    if (width < 1) { width = 1 }
+                    int width = resolveWidth()
+                    echo "BUILD_PARALLELISM = ${width}"
 
-                    def batches = changedImages.collate(width)
+                    runInBatches('Build', changedImages, width) { image ->
+                        def spec = IMAGES[image]
 
-                    batches.eachWithIndex { batch, i ->
-                        echo "----- Batch ${i + 1} of ${batches.size()}: ${batch} -----"
+                        // The website needs the commit SHA / release id baked in
+                        // (its API URLs are origin-relative, so ONE image serves
+                        // every domain). Nothing else needs extra args.
+                        def extraArgs = (image == 'web')
+                            ? "--build-arg VITE_BUILD_SHA=${env.IMAGE_TAG} --build-arg RELEASE_VERSION=${env.IMAGE_TAG}"
+                            : ""
 
-                        def jobs = [:]
-
-                        batch.each { image ->
-                            jobs[image] = {
-                                def spec  = IMAGES[image]
-                                def cache = "${env.REGISTRY}/${env.NAMESPACE}/${image}:buildcache"
-
-                                // The website needs the commit SHA / release id baked in
-                                // (its API URLs are origin-relative, so ONE image serves
-                                // every domain). Nothing else needs extra args.
-                                def extraArgs = (image == 'web')
-                                    ? "--build-arg VITE_BUILD_SHA=${env.IMAGE_TAG} --build-arg RELEASE_VERSION=${env.IMAGE_TAG}"
-                                    : ""
-
-                                sh """
-                                    set -e
-                                    echo "Building ${image}  (context: ${spec.context})"
-
-                                    docker buildx build \
-                                        --builder "${env.BUILDX_BUILDER}" \
-                                        --file "${spec.dockerfile}" \
-                                        --tag "${image}:${env.IMAGE_TAG}" \
-                                        --cache-from type=registry,ref=${cache} \
-                                        --cache-to type=registry,ref=${cache},mode=max,image-manifest=true,oci-mediatypes=true \
-                                        --load \
-                                        ${extraArgs} \
-                                        "${spec.context}"
-
-                                    echo "Done: ${image}"
-                                """
-                            }
-                        }
-
-                        parallel jobs
+                        sh """
+                            set -e
+                            bash scripts/ci/build-image.sh "${image}" "${spec.context}" "${spec.dockerfile}" ${extraArgs}
+                        """
                     }
+                    sh 'bash scripts/ci/disk-guard.sh post-build'
                 }
             }
         }
 
         // ---------------------------------------------------------------------
-        // Security scan, before we push.
-        // Scanning here matters - it checks the image production will actually
-        // run. (The old GitHub workflow scanned an image it then threw away.)
+        // SECURITY SCAN of the exact pushed artifact: registry/ns/image@digest.
+        // Trivy being missing is a FAILURE here, never a silent skip.
         // ---------------------------------------------------------------------
-        stage('Scan Images') {
+        stage('Scan Candidates') {
             when { expression { return params.SCAN_IMAGES && !changedImages.isEmpty() } }
             steps {
                 script {
                     def hasTrivy = sh(script: 'command -v trivy >/dev/null 2>&1',
                                       returnStatus: true) == 0
                     if (!hasTrivy) {
-                        echo "trivy is not installed on this agent - skipping the scan."
-                        return
+                        error("SCAN_IMAGES is on but trivy is not installed on this build agent, so the release cannot be verified. " +
+                              "Install trivy on build-vm, or re-run with SCAN_IMAGES=false (the release will then NOT be eligible for production).")
                     }
 
-                    def problems = []
+                    // One DB download up front, so parallel scans do not fight over it.
+                    def scanEnv = ["SECURITY_SEVERITY=${params.SECURITY_SEVERITY}",
+                                   "SECURITY_IGNORE_UNFIXED=${params.SECURITY_IGNORE_UNFIXED}"]
+                    int dbRc = sh(script: 'trivy image --download-db-only --no-progress', returnStatus: true)
+                    if (dbRc == 0) {
+                        scanEnv << 'TRIVY_SKIP_DB_UPDATE=true'
+                    } else {
+                        echo "WARNING: could not pre-download the Trivy DB (rc=${dbRc}); each scan will try itself and fail if it has no DB."
+                    }
 
-                    changedImages.each { image ->
+                    withEnv(scanEnv) {
+                        runInBatches('Scan', changedImages, resolveWidth()) { image ->
+                            def digest = sh(
+                                script: "node scripts/ci/release-manifest.mjs field --manifest .release-ci/build/${image}.json --key digest",
+                                returnStdout: true
+                            ).trim()
+                            sh "bash scripts/ci/scan-image.sh '${image}' '${digest}'"
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // SECURITY GATE. One place decides, from the reports, whether the
+        // release may go on: HIGH/CRITICAL (configurable) findings FAIL the
+        // build - not "unstable". A report that is missing, unparseable or about
+        // a different digest than the one being released is a failure too.
+        // ---------------------------------------------------------------------
+        stage('Security Gate') {
+            when { expression { return !changedImages.isEmpty() } }
+            steps {
+                script {
+                    if (!params.SCAN_IMAGES) {
+                        sh 'node scripts/ci/release-manifest.mjs security-gate --skipped --out .release-ci/security.json'
+                        releaseStatus.security = 'SKIPPED (not eligible for production)'
+                        echo 'WARNING: SCAN_IMAGES=false - this release is NOT eligible for production deployment.'
+                    } else {
                         int rc = sh(
-                            script: """
-                                trivy image \
-                                    --scanners vuln \
-                                    --severity HIGH,CRITICAL \
-                                    --ignore-unfixed \
-                                    --exit-code 1 \
-                                    --no-progress \
-                                    "${image}:${env.IMAGE_TAG}"
-                            """,
+                            script: "node scripts/ci/release-manifest.mjs security-gate --dir .release-ci/scan --build-dir .release-ci/build --images '${changedImages.join(',')}' --severity '${params.SECURITY_SEVERITY}' --mode '${params.SECURITY_GATE}' --ignore-unfixed ${params.SECURITY_IGNORE_UNFIXED} --out .release-ci/security.json",
                             returnStatus: true
                         )
-                        if (rc != 0) { problems << image }
-                    }
-
-                    if (problems.isEmpty()) {
-                        echo "Clean - nothing HIGH or CRITICAL with a fix available."
-                    } else {
-                        unstable("Vulnerabilities found in: ${problems.join(', ')}")
-                    }
-                }
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // Give each image its registry name, with 3 tags:
-        //   :<git-sha>   what production deploys
-        //   :b<number>   so you can find it from the Jenkins build
-        //   :latest      convenience
-        // ---------------------------------------------------------------------
-        stage('Tag Images') {
-            when { expression { return !changedImages.isEmpty() } }
-            steps {
-                script {
-                    changedImages.each { image ->
-                        sh """
-                            set -e
-                            docker tag ${image}:${env.IMAGE_TAG} ${env.REGISTRY}/${env.NAMESPACE}/${image}:${env.IMAGE_TAG}
-                            docker tag ${image}:${env.IMAGE_TAG} ${env.REGISTRY}/${env.NAMESPACE}/${image}:b${BUILD_NUMBER}
-                            docker tag ${image}:${env.IMAGE_TAG} ${env.REGISTRY}/${env.NAMESPACE}/${image}:latest
-                        """
-                    }
-                    echo "Tagged ${changedImages.size()} image(s)"
-
-                    // Unchanged images were not rebuilt, so there is no fresh local
-                    // image to tag. Re-tag the most recent existing :latest under
-                    // this build's tags instead, so prod-deploy's unconditional
-                    // "compose pull" of every service can still find every tag.
-                    unchangedImages.each { image ->
-                        sh """
-                            set -e
-                            docker pull ${env.REGISTRY}/${env.NAMESPACE}/${image}:latest
-                            docker tag ${env.REGISTRY}/${env.NAMESPACE}/${image}:latest ${env.REGISTRY}/${env.NAMESPACE}/${image}:${env.IMAGE_TAG}
-                            docker tag ${env.REGISTRY}/${env.NAMESPACE}/${image}:latest ${env.REGISTRY}/${env.NAMESPACE}/${image}:b${BUILD_NUMBER}
-                        """
-                    }
-                    if (!unchangedImages.isEmpty()) {
-                        echo "Re-tagged ${unchangedImages.size()} unchanged image(s) from :latest"
-                    }
-                }
-            }
-        }
-
-        stage('Push Images') {
-            when { expression { return !changedImages.isEmpty() } }
-            steps {
-                script {
-                    def jobs = [:]
-
-                    changedImages.each { image ->
-                        jobs[image] = {
-                            sh """
-                                set -e
-                                docker push ${env.REGISTRY}/${env.NAMESPACE}/${image}:${env.IMAGE_TAG}
-                                docker push ${env.REGISTRY}/${env.NAMESPACE}/${image}:b${BUILD_NUMBER}
-                                docker push ${env.REGISTRY}/${env.NAMESPACE}/${image}:latest
-                            """
+                        if (rc != 0) {
+                            releaseStatus.security = 'FAIL'
+                            error("SECURITY GATE FAILED: blocking ${params.SECURITY_SEVERITY} findings (or an unverifiable scan). " +
+                                  "No release was created and nothing was deployed. See the per-image lines above.")
+                        }
+                        def st = sh(script: 'node scripts/ci/release-manifest.mjs field --manifest .release-ci/security.json --key status', returnStdout: true).trim()
+                        releaseStatus.security = st
+                        if (st != 'PASS') {
+                            unstable("Security findings recorded (SECURITY_GATE=report-only). The release is NOT eligible for production.")
                         }
                     }
-
-                    // Unchanged images only got re-tagged from the existing :latest,
-                    // which is already in the registry - push the new :<sha> and
-                    // :b<number> tags only, not :latest (it didn't change).
-                    unchangedImages.each { image ->
-                        jobs[image] = {
-                            sh """
-                                set -e
-                                docker push ${env.REGISTRY}/${env.NAMESPACE}/${image}:${env.IMAGE_TAG}
-                                docker push ${env.REGISTRY}/${env.NAMESPACE}/${image}:b${BUILD_NUMBER}
-                            """
-                        }
-                    }
-
-                    parallel jobs
                 }
             }
         }
 
         // ---------------------------------------------------------------------
-        // Ask the registry whether the tag really arrived.
-        // A push can "succeed" and still not be there.
+        // REGISTRY VERIFICATION. Compose the COMPLETE release (built images +
+        // the previous release's digests for the rest) as a draft, then prove
+        // against the registry that every digest exists and its manifest bytes
+        // hash to that digest, and that the candidate tag points at it. If any
+        // of that fails there is no release.
         // ---------------------------------------------------------------------
-        stage('Verify Registry') {
+        stage('Registry Verification') {
             when { expression { return !changedImages.isEmpty() } }
             steps {
                 withCredentials([
@@ -694,102 +868,239 @@ pipeline {
                     )
                 ]) {
                     script {
-                        changedImages.each { image ->
-                            sh """
-                                set -e
-                                curl -fsSL -u "\${REGISTRY_USER}:\${REGISTRY_PASS}" \
-                                    ${env.REGISTRY_SCHEME}://${env.REGISTRY}/v2/${env.NAMESPACE}/${image}/tags/list \
-                                | grep -q '"${env.IMAGE_TAG}"'
-
-                                echo "Found in registry: ${image}:${env.IMAGE_TAG}"
-                            """
+                        def previousArg = (env.HAVE_BASELINE == 'true') ? '--previous .release-ci/previous.json' : ''
+                        sh """
+                            set -e
+                            node scripts/ci/release-manifest.mjs create \
+                                --out .release-ci/release.draft.json \
+                                --release-id "${env.RELEASE_ID}" \
+                                --commit "${env.GIT_COMMIT_FULL}" \
+                                --build "${env.BUILD_NUMBER}" \
+                                --environment production \
+                                --registry "${env.REGISTRY}" \
+                                --namespace "${env.NAMESPACE}" \
+                                --images "${env.ALL_IMAGES}" \
+                                --build-dir .release-ci/build \
+                                --security .release-ci/security.json \
+                                ${previousArg}
+                        """
+                        int rc = sh(
+                            script: """node scripts/ci/release-manifest.mjs registry-verify --manifest .release-ci/release.draft.json --scheme "\$REGISTRY_SCHEME" --built-tag "cand-b${env.BUILD_NUMBER}" --report .release-ci/registry-verify.json""",
+                            returnStatus: true
+                        )
+                        if (rc != 0) {
+                            releaseStatus.registry = 'FAIL'
+                            error('REGISTRY VERIFICATION FAILED: a digest is missing, corrupt, or does not match. No release was created and nothing was deployed.')
                         }
-
-                        // Unchanged images were pushed too (Push Images, above) — just
-                        // the :<sha>/:b<number> tags, not :latest. A silent push
-                        // failure for one of them is otherwise only discovered at
-                        // deploy, when prod-deploy's "compose pull" can't find it.
-                        unchangedImages.each { image ->
-                            sh """
-                                set -e
-                                curl -fsSL -u "\${REGISTRY_USER}:\${REGISTRY_PASS}" \
-                                    ${env.REGISTRY_SCHEME}://${env.REGISTRY}/v2/${env.NAMESPACE}/${image}/tags/list \
-                                | grep -q '"${env.IMAGE_TAG}"'
-
-                                echo "Found in registry: ${image}:${env.IMAGE_TAG}"
-                            """
-                        }
+                        releaseStatus.registry = 'PASS'
                     }
                 }
             }
         }
 
         // ---------------------------------------------------------------------
-        // Deploy. Off by default.
-        //
-        // Passing REGISTRY tells `make prod-deploy` to PULL images instead of
-        // building them. It then rolls the services, waits for all the
-        // healthchecks, opens the site in a real browser to check it works, and
-        // rolls back automatically if anything fails.
-        //
-        // IMAGE_TAG/REGISTRY/NAMESPACE are passed as explicit `make VAR=value`
-        // arguments, not just shell-exported: the Makefile's top-level
-        // `IMAGE_TAG := $(shell cat .deploy/last-good ...)` would otherwise
-        // silently win over a merely-exported IMAGE_TAG (plain `:=` overrides
-        // an inherited environment variable — only a command-line assignment
-        // reliably beats it), deploying the last release again instead of
-        // this one.
-        //
-        // The production host must already have run `docker login` for REGISTRY.
+        // RELEASE MANIFEST. The verified draft becomes THE release: complete,
+        // immutable, archived with the build. It holds no credentials.
+        // ---------------------------------------------------------------------
+        stage('Release Manifest') {
+            when { expression { return !changedImages.isEmpty() } }
+            steps {
+                script {
+                    sh '''
+                        set -e
+                        mv .release-ci/release.draft.json .release-ci/release-manifest.json
+                        node scripts/ci/release-manifest.mjs validate \
+                            --manifest .release-ci/release-manifest.json \
+                            --images "${ALL_IMAGES}" \
+                            --commit "${GIT_COMMIT_FULL}" \
+                            --registry "${REGISTRY}" --namespace "${NAMESPACE}"
+                        mkdir -p release-artifacts
+                        cp .release-ci/release-manifest.json .release-ci/security.json .release-ci/registry-verify.json release-artifacts/
+                    '''
+                    archiveArtifacts artifacts: 'release-artifacts/*', fingerprint: true
+                    releaseStatus.release = 'PASS'
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Convenience tags, applied REGISTRY-SIDE to the verified digests (no
+        // pull, no rebuild, nothing local):
+        //   :<git-sha>   what a human or the legacy tag-based deploy looks for
+        //   :b<number>   so you can find it from the Jenkins build
+        //   :latest      convenience only - production never reads it
+        // Every image of the release gets them (unchanged ones too, so each tag
+        // names a complete release), then the tags are checked to resolve to the
+        // manifest digests.
+        // ---------------------------------------------------------------------
+        stage('Promote Convenience Tags') {
+            when { expression { return !changedImages.isEmpty() } }
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'docker-registry',
+                        usernameVariable: 'REGISTRY_USER',
+                        passwordVariable: 'REGISTRY_PASS'
+                    )
+                ]) {
+                    script {
+                        def all = env.ALL_IMAGES.split(',') as List
+                        runInBatches('Tag', all, resolveWidth()) { image ->
+                            sh """
+                                set -e
+                                digest=\$(node scripts/ci/release-manifest.mjs field --manifest .release-ci/release-manifest.json --key images.${image}.digest)
+                                repo="${env.REGISTRY}/${env.NAMESPACE}/${image}"
+                                docker buildx imagetools create --builder "${env.BUILDX_BUILDER}" \
+                                    --tag "\$repo:${env.IMAGE_TAG}" \
+                                    --tag "\$repo:b${env.BUILD_NUMBER}" \
+                                    --tag "\$repo:latest" \
+                                    "\$repo@\$digest"
+                            """
+                        }
+                        sh """
+                            node scripts/ci/release-manifest.mjs registry-verify --manifest .release-ci/release-manifest.json \
+                                --scheme "\$REGISTRY_SCHEME" --tags-all "${env.IMAGE_TAG},b${env.BUILD_NUMBER},latest"
+                        """
+                        echo "Tagged ${all.size()} image(s) (${changedImages.size()} new, ${unchangedImages.size()} carried) - tags verified against the manifest digests."
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Optional human approval. Off by default.
+        // ---------------------------------------------------------------------
+        stage('Deploy Approval') {
+            when { expression { return params.DEPLOY_TO_PROD && params.REQUIRE_DEPLOY_APPROVAL && !changedImages.isEmpty() } }
+            steps {
+                script {
+                    timeout(time: 30, unit: 'MINUTES') {
+                        input message: "Deploy release ${env.RELEASE_ID} (${env.IMAGE_TAG}) to ${env.PROD_HOST}?", ok: 'Deploy'
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // DEPLOY. Off by default. Production (the Deployment VM) never builds
+        // and never pushes: it pulls image@sha256:<digest> for the WHOLE release
+        // with its own read-only credential, then runs the existing
+        // `make prod-deploy` - guard, lock, container health, readiness, smoke
+        // test in a real browser - plus a public-API probe and a check that the
+        // running containers are exactly the manifest's digests. Any failure
+        // rolls back, by digest, to the previous release. See
+        // scripts/ci/deploy-release.sh and the Makefile's RELEASE_MANIFEST.
         // ---------------------------------------------------------------------
         stage('Deploy to Production') {
             when { expression { return params.DEPLOY_TO_PROD && !changedImages.isEmpty() } }
             steps {
-                withCredentials([
-                    sshUserPrivateKey(
-                        credentialsId: 'prod-ssh',
-                        keyFileVariable: 'SSH_KEY',
-                        usernameVariable: 'SSH_USER'
-                    )
-                ]) {
+                script {
+                    // Only a release that passed the security gate may ever be deployed.
                     sh '''
-                        set -e
-                        echo "Deploying ${IMAGE_TAG} to ${PROD_HOST}"
-
-                        ssh -T -i "${SSH_KEY}" -o StrictHostKeyChecking=yes \
-                            "${SSH_USER}@${PROD_HOST}" \
-                            "make -C '${PROD_REPO_DIR}' prod-deploy \
-                             IMAGE_TAG='${IMAGE_TAG}' \
-                             REGISTRY='${REGISTRY}' \
-                             NAMESPACE='${NAMESPACE}'"
+                        node scripts/ci/release-manifest.mjs validate \
+                            --manifest .release-ci/release-manifest.json \
+                            --images "${ALL_IMAGES}" --commit "${GIT_COMMIT_FULL}" --require-eligible
                     '''
+
+                    if (params.VERIFY_DEPLOYER_READONLY) {
+                        withCredentials([
+                            usernamePassword(
+                                credentialsId: 'docker-registry-pull',
+                                usernameVariable: 'REGISTRY_USER',
+                                passwordVariable: 'REGISTRY_PASS'
+                            )
+                        ]) {
+                            sh 'node scripts/ci/release-manifest.mjs probe-readonly --manifest .release-ci/release-manifest.json --scheme "$REGISTRY_SCHEME"'
+                        }
+                    }
+
+                    int rc = 0
+                    withCredentials([
+                        sshUserPrivateKey(
+                            credentialsId: 'prod-ssh',
+                            keyFileVariable: 'SSH_KEY',
+                            usernameVariable: 'SSH_USER'
+                        )
+                    ]) {
+                        rc = sh(
+                            script: 'bash scripts/ci/deploy-release.sh .release-ci/release-manifest.json',
+                            returnStatus: true
+                        )
+                    }
+
+                    switch (rc) {
+                        case 0:
+                            releaseStatus.deployment = 'PASS'
+                            break
+                        case 10:
+                            releaseStatus.deployment = 'FAIL - rolled back to the previous release (verified)'
+                            error("Deployment of ${env.RELEASE_ID} FAILED its production gates and was ROLLED BACK to the previous release.")
+                            break
+                        case 11:
+                            releaseStatus.deployment = 'FAIL - ROLLBACK ALSO FAILED'
+                            error("Deployment of ${env.RELEASE_ID} FAILED and the ROLLBACK DID NOT VERIFY. Production needs a human NOW.")
+                            break
+                        case 13:
+                            releaseStatus.deployment = 'NOT DEPLOYED (refused before any change)'
+                            error("Deployment of ${env.RELEASE_ID} was refused before production was changed (see the log above).")
+                            break
+                        default:
+                            releaseStatus.deployment = "FAIL (exit ${rc}, no rollback result reported)"
+                            error("Deployment of ${env.RELEASE_ID} failed (exit ${rc}) and no rollback result was reported. Check production.")
+                    }
                 }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Only a release that got this far becomes the baseline unchanged images
+        // are carried from next time.
+        // ---------------------------------------------------------------------
+        stage('Record Release') {
+            when { expression { return !changedImages.isEmpty() } }
+            steps {
+                sh 'bash scripts/ci/release-state.sh commit .release-ci/release-manifest.json'
             }
         }
     }
 
     post {
         success {
-            echo "========================================"
-            echo " BUILD OK"
-            echo " Tag    : ${env.IMAGE_TAG}"
-            echo " Images : ${changedImages}"
-            echo "========================================"
+            script {
+                if (changedImages.isEmpty()) {
+                    echo "========================================"
+                    echo " BUILD OK - nothing changed, no new release"
+                    echo " Commit : ${env.GIT_COMMIT_FULL}"
+                    echo "========================================"
+                } else {
+                    sh """
+                        node scripts/ci/release-manifest.mjs summary --manifest .release-ci/release-manifest.json \
+                            --security '${releaseStatus.security}' --registry '${releaseStatus.registry}' \
+                            --release '${releaseStatus.release}' --deployment '${params.DEPLOY_TO_PROD ? releaseStatus.deployment : 'NOT REQUESTED'}'
+                    """
+                }
+            }
         }
 
         unstable {
             echo "========================================"
-            echo " BUILD YELLOW - images pushed, but the scan found something"
+            echo " BUILD YELLOW - candidates were pushed, but the release is NOT eligible for production"
+            echo " (security findings were only reported, or the scan was skipped)"
             echo "========================================"
         }
 
         failure {
             echo "========================================"
             echo " BUILD FAILED"
+            echo " Security  : ${releaseStatus.security}"
+            echo " Registry  : ${releaseStatus.registry}"
+            echo " Release   : ${releaseStatus.release}"
+            echo " Deployment: ${releaseStatus.deployment}"
             echo "========================================"
         }
 
         always {
+            archiveArtifacts artifacts: '.release-ci/security.json,.release-ci/registry-verify.json,.release-ci/deploy.log,.release-ci/build/*.json', allowEmptyArchive: true
             sh '''
                 docker logout "${REGISTRY}" || true
 

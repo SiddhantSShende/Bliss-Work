@@ -14,7 +14,7 @@
 | A follower fails | The gate stays on the new release; overall `partial`; the failed follower is reported by name. **The domains are now on different releases** until you resolve it. |
 | A `manual` follower has not been deployed yet | `pending-manual`, overall `partial`. |
 
-The previous known-good images stay available: `prod-deploy` keeps the last 3 tags per service (`KEEP_IMAGE_TAGS`), and `last-good` is only advanced after health and smoke checks pass.
+The previous known-good images stay available: `prod-deploy` keeps the current image plus exactly one previous image (the rollback target) per service (`KEEP_IMAGE_TAGS`, default 2 = `MAX_TOTAL_IMAGE_VERSIONS` in the `Makefile`), and `last-good` is only advanced after health and smoke checks pass.
 
 ## Manual rollback of one domain
 

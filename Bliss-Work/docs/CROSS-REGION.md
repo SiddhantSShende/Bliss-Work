@@ -1,5 +1,8 @@
 # Cross-region event replication
 
+> **Update 2026-11-26 (verified against the repository).** `docker-compose.crossregion.yml` refers to a separate `docker-compose.crossregion-gateway.yml` (and a `-b` copy) for publishing the gateway port 7222; neither file exists in the repository, so publishing 7222 currently has to be done by hand after the allowlist step. Treat the gateway-publish steps below as a procedure whose compose file still has to be created.
+
+
 Events cross region boundaries over **NATS JetStream**. Kafka remains the
 in-region bus and no service knows the bridge exists: it is one more consumer of
 the local log and one more producer into it.

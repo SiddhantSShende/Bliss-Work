@@ -266,6 +266,8 @@ services:
       retries: 20
     deploy:
       resources:
+        # INTENTIONALLY RETAINED: untrusted-document sandbox (see the same service
+        # in docker-compose.prod.yml). A security control, not a capacity guess.
         limits: { cpus: "2.00", memory: 1280M, pids: 256 }
 
   integrations-svc:

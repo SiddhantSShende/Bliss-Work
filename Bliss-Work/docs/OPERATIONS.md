@@ -36,7 +36,7 @@ never in an image layer, git, or a world-readable file.
 | ------------------------------------------ | -------------------- | ---------------------------------------------------------------- |
 | `COOKIE_SECURE`                            | `false`              | **`true`** — refresh cookie is TLS-only (auth-svc warns if false).|
 | `COOKIE_SAMESITE`                          | `lax`                | `lax` if web + auth share a registrable domain; `none` cross-site.|
-| `TB_INTERNAL_TOKEN`                        | `dev-internal-token` | **Real high-entropy secret** (≥32 random bytes). Service-to-service auth.|
+| `AUTH_`/`TASK_`/`MESSAGING_`/`WS_GATEWAY_`/`INTEGRATIONS_`/`STICKY_`/`BILLING_INTERNAL_TOKEN` | `CHANGE_ME_*` placeholders | **Real high-entropy secrets** (≥32 random bytes each, all different). One per exposing service; the single shared `TB_INTERNAL_TOKEN` no longer exists (see `KEY-ROTATION.md`, `.env.prod.example`).|
 | `POSTGRES_PASSWORD`                        | `taskboard_dev_pw`   | Real superuser password (init/admin only).                       |
 | `AUTH_DB_PASSWORD` … `EMAIL_DB_PASSWORD`   | —                    | One real password per per-service role (see §3).                 |
 | `*_DATABASE_URL`                           | shared `taskboard`   | Per-service least-priv users + `sslmode=require` (see §3).        |
@@ -282,7 +282,7 @@ the wait and accept that already-issued tokens are invalidated immediately.
   run Kafka externally for production durability.
 - `TOPIC_PARTITIONS` — baseline parallelism (default 12).
 - `NOTIFICATION_PARTITIONS` — the high-fan-out `notification.events.v1` hot path;
-  set **200+** in prod for consumer parallelism. Partitions can be increased
+  set **200+** in prod for consumer parallelism. (Verified 2026-11-26: the prod `kafka-init` service passes only `TOPIC_PARTITIONS`/`REPLICATION_FACTOR`, so a `NOTIFICATION_PARTITIONS` value in `.env.prod` is **not applied** and the topic is created with the baseline count; this is a configuration gap, not a documentation choice.) Partitions can be increased
   online but never decreased — size up front.
 
 ### In-transit encryption + auth (SASL_SSL)
@@ -384,7 +384,7 @@ sudo ufw enable
 sudo ufw status verbose
 ```
 
-That leaves **22, 80, 443 (+ 3478 and 49160-49200 for coturn, and 50000-50200/udp
+That leaves **22, 80, 443 (+ 3478 and 30000-49999/udp for coturn — the `--min-port`/`--max-port` range in `docker-compose.prod.yml`, mirrored by `infra/host/harden-host.sh` — and 50000-50200/udp
 plus 7881/tcp for the LiveKit SFU)** reachable — plus **5432**, which is
 host-published for DB admin access and gated separately; see below.
 
@@ -535,7 +535,7 @@ github.com/corazawaf/coraza-caddy/v2`. That module also **embeds the OWASP CRS**
 
 ### Go-live procedure
 
-1. Deploy with `SecRuleEngine DetectionOnly` (the default). Drive real traffic.
+1. Deploy with `SecRuleEngine DetectionOnly`. (Verified 2026-11-26: the shipped `infra/caddy/coraza/coraza.conf` now sets `SecRuleEngine On`, so this is not the default — switch it to `DetectionOnly` deliberately for this step. The prod compose file currently mounts `infra/caddy/Caddyfile.internal`, not `Caddyfile.waf`.) Drive real traffic.
 2. Watch `docker compose -f docker-compose.prod.yml logs caddy` for CRS hits
    (audit log → stderr). Add exceptions to `rules/99-tuning.conf` for any false
    positives (prefer per-path/per-param `ctl:ruleRemoveTargetById` over a blanket
@@ -585,7 +585,7 @@ broker's default message cap is 1 MB and a mail to five external addresses would
 carry five copies of every file — so the event names them and email-worker
 fetches each one from `GET /internal/mail/{mailId}/attachments/{id}` on
 messaging-svc, which is the service the `media_blobs` volume is mounted into.
-That endpoint takes the shared `TB_INTERNAL_TOKEN` and, like every other
+That endpoint takes messaging-svc's own `MESSAGING_INTERNAL_TOKEN` and, like every other
 `/internal/` path, is 404'd at the edge — it must stay unreachable from outside.
 
 `MAIL_ATTACHMENT_BUDGET_BYTES` (default 10 MiB) caps the RAW bytes carried on one
@@ -686,7 +686,7 @@ be the real mailbox for an address rather than a copy of one.
 
 ```
 POST http://messaging-svc:8004/internal/mail/inbound
-X-Internal-Token: $TB_INTERNAL_TOKEN
+X-Internal-Token: $MESSAGING_INTERNAL_TOKEN
 Content-Type: application/json
 
 { "orgId": "<uuid>", "externalMessageId": "<RFC 5322 Message-ID>",
@@ -701,8 +701,8 @@ Notes for whoever wires this up:
   component that already has to do it (your provider's webhook, an LMTP shim, a
   fetch job), and keeping it out of messaging-svc means the service never parses
   a byte stream from the internet.
-- **Auth is the shared `TB_INTERNAL_TOKEN`**, the same secret ws-gateway and
-  task-svc use for their internal calls. The route sits outside `/api/v1`, so it
+- **Auth is messaging-svc's own `MESSAGING_INTERNAL_TOKEN`** (per-service secrets
+  replaced the single shared token; see `KEY-ROTATION.md`). The route sits outside `/api/v1`, so it
   has no JWT middleware and no CORS, and it must NOT be published through Caddy.
   It is reachable only from inside the deployment network.
 - **`externalMessageId` is the dedup key** and is required. Webhooks retry, and

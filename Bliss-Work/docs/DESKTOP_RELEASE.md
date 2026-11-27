@@ -1,5 +1,13 @@
 # Desktop release — manual, Makefile-driven
 
+> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
+>
+> | Former file | Section | SHA-256 (first 16) |
+> |---|---|---|
+> | `apps/desktop/SIGNING.md` | [Code-signing & notarization — BlissWork desktop](#merged-record-code-signing--notarization--blisswork-desktop) | `4594f1e78dbd1d8e` |
+> | `apps/desktop/STORE.md` | [Microsoft Store submission — BlissWork desktop](#merged-record-microsoft-store-submission--blisswork-desktop) | `cf855731547e442f` |
+
+
 How to build, validate, publish, verify and (if necessary) recover a BlissWork
 desktop release **from the VPS, by hand**. The Makefile is the entry point for
 every step except rollback (no target exists; see [Recovery](#e-recovery)).
@@ -232,7 +240,7 @@ desktop-release-local`), but macOS cannot be cross-built: Apple requires a signe
 `.dmg`/`.zip` to be produced ON macOS. So this step runs on a real Apple Silicon Mac, never on
 this VPS and never via GitHub Actions. (`.github/workflows/release-macos.yml` is a separate,
 still-usable path for when you'd rather let a GitHub-hosted macOS runner do it — see
-`docs/macos/MACOS_ARM64_RELEASE_RUNBOOK.md` — but it is not required.)
+`MACOS_RELEASE_DECISION.md` (section "Merged record: macOS Apple Silicon release runbook") — but it is not required.)
 
 Everything else is identical in spirit: `scripts/desktop-release-macos-local.sh` resolves the
 next version the same way (`scripts/next-desktop-version.mjs`), stamps it the same way
@@ -310,7 +318,7 @@ DEST=~/blisswork-downloads BACKUP=~/blisswork-downloads-backup \
 - Publishes `BlissWork-mac-arm64.dmg`, `BlissWork-mac-arm64.zip` and `latest-mac.yml` only.
   Windows/Linux feeds are untouched, exactly as `desktop-release-local` leaves macOS untouched.
 - Intel Macs: out of scope here, same as the GitHub Actions path — `latest-mac.yml` is arm64-only
-  until dropping Intel is decided (see `MACOS_ARM64_RELEASE_RUNBOOK.md` "Decisions that are yours").
+  until dropping Intel is decided (see `MACOS_RELEASE_DECISION.md` (section "Merged record: macOS Apple Silicon release runbook") "Decisions that are yours").
 - **Interrupted mid-run (Ctrl-C, or a crash):** the version stamp in `apps/desktop/package.json`
   and `package-lock.json` is restored from a sidecar snapshot (`<file>.release-local.bak`) on any
   clean exit, INT or TERM — tested by sending SIGINT mid-build and confirming both files were
@@ -329,7 +337,7 @@ VPS's own OpenSSH `sftp-server`, the same server software the real `<VPS_HOST>` 
 generated test Apple-style certificates — not assumed. Still open: an actual signed+notarized
 build, a real publish+update cycle, and macFUSE's exact behavior on real macOS (this was all
 exercised through Linux's FUSE/sshfs instead) — those need the real Mac and Apple credentials,
-the same gap already recorded in `MACOS_ARM64_RELEASE_RUNBOOK.md`'s "Hardware checklist".
+the same gap already recorded in `MACOS_RELEASE_DECISION.md` (section "Merged record: macOS Apple Silicon release runbook")'s "Hardware checklist".
 
 - **Dead mount → caught, not silently "succeeded."** Killing the sshfs connection mid-test made
   the mountpoint revert to a local directory, exactly as described above; the script's mount
@@ -380,7 +388,7 @@ the same gap already recorded in `MACOS_ARM64_RELEASE_RUNBOOK.md`'s "Hardware ch
 
 Merged on 2026-11-05 from the former `apps/desktop/INSTALL.md` (`git show 8e2fe50a:Bliss-Work/apps/desktop/INSTALL.md`).
 
-Until the app is code-signed (see `apps/desktop/SIGNING.md`), your operating system will warn
+Until the app is code-signed (see `DESKTOP_RELEASE.md` (section below)), your operating system will warn
 that the publisher is "unknown." The app is safe — verify the download with the
 published **SHA-256 checksum**, then follow the steps for your OS.
 
@@ -402,7 +410,7 @@ If the hash matches the one in `SHA256SUMS.txt`, the file is authentic.
    **Run anyway**.
 3. If **Smart App Control** blocks it outright (newer/clean Windows 11): right-click
    the `.exe` → **Properties** → tick **Unblock** → **OK**, then run it again.
-   (Smart App Control fully clears only once the app is signed — see `apps/desktop/SIGNING.md`.)
+   (Smart App Control fully clears only once the app is signed — see `DESKTOP_RELEASE.md` (section below).)
 
 #### macOS 11+
 > The `.dmg` is built on a macOS CI runner by `release.yml` — real, but unsigned
@@ -414,7 +422,7 @@ If the hash matches the one in `SHA256SUMS.txt`, the file is authentic.
    ```bash
    xattr -dr com.apple.quarantine /Applications/BlissWork.app
    ```
-   (A signed + notarized build removes this step entirely — see `apps/desktop/SIGNING.md`.)
+   (A signed + notarized build removes this step entirely — see `DESKTOP_RELEASE.md` (section below).)
 
 #### Linux
 **AppImage (any distro):**
@@ -649,4 +657,460 @@ Merged on 2026-11-05 from the former `apps/desktop/src/main/refactor-log.md`.
 - `rtc:send` sender check — deferred pending approval.
 - `bootstrapApp` single-responsibility split — deferred.
 - `window-paths.ts` consolidation — deferred.
-- **Unsigned app + no-op second-source update-integrity check (HIGH, architectural/ops).** The update path's independent integrity check is a no-op unless configured; see `DEPLOY.md` ("The second-source integrity check") and `SIGNING.md`.
+- **Unsigned app + no-op second-source update-integrity check (HIGH, architectural/ops).** The update path's independent integrity check is a no-op unless configured; see `DEPLOY.md` ("The second-source integrity check") and `DESKTOP_RELEASE.md` (section below).
+
+
+---
+
+## Merged record: Code-signing & notarization — BlissWork desktop
+
+> **Former file:** `apps/desktop/SIGNING.md` (last modified 2026-11-26, SHA-256 `4594f1e78dbd1d8e…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+Your installers download fine; they're **blocked by the OS because they're
+unsigned**. Windows SmartScreen / Smart App Control refuses executables without
+a *verified publisher*, and macOS Gatekeeper refuses apps that aren't signed +
+notarized. The ONLY way to make them install **without warnings** is a real,
+paid code-signing certificate tied to your organization's identity.
+
+electron-builder is already wired for this (see `apps/desktop/package.json` +
+`build/notarize.cjs` + `build/entitlements.mac.plist`). **You don't change any
+code** — you provide certificates via environment variables and rebuild.
+
+---
+
+### Windows — Authenticode certificate
+
+#### ⚠️ First: the "download a .pfx" era ended in June 2023
+The CA/Browser Forum now requires the private key of every **publicly-trusted**
+code-signing certificate (OV **and** EV) to live on certified hardware — a
+FIPS 140-2 USB token or a cloud HSM. CAs no longer hand you a freely-exportable
+`.pfx` for a new public cert, so you sign via one of three routes:
+
+| Route | Cost | Key lives on | SmartScreen | Best for |
+|-------|------|--------------|-------------|----------|
+| **Azure Trusted Signing** ⭐ | ~$10 / month | Microsoft cloud HSM | Good; clears fast | Most teams — no hardware, cheapest, CI-friendly |
+| **EV / OV on USB token** (DigiCert, Sectigo, SSL.com) | ~$200–600 / yr | Shipped USB token | EV = instant · OV = builds reputation | Teams OK plugging a token into a Windows box |
+| **Cloud signing** (SSL.com eSigner, DigiCert KeyLocker) | ~$200–600 / yr | Vendor cloud HSM | same as their OV/EV | Token-free but not Azure |
+
+> **Eligibility:** Azure Trusted Signing needs your org verified; organizations
+> **younger than 3 years** must supply extra documentation. If AEIV Global can't
+> verify yet, use SSL.com or Sectigo (token or cloud eSigner).
+
+The repo's `CSC_LINK` + `.pfx` flow still works for a **self-signed test cert**
+(see the bottom of this file) or any **legacy exportable `.pfx`** you already own:
+```bash
+export CSC_LINK="/absolute/path/to/blisswork-codesign.pfx"   # or base64 of the file
+export CSC_KEY_PASSWORD="the-pfx-password"
+cd apps/desktop && npm run build && npx electron-builder --win
+```
+
+#### Route A — Azure Trusted Signing (recommended)
+1. Azure Portal → create a **Trusted Signing account**, then a **Certificate
+   profile** (this runs Microsoft's identity validation of AEIV Global).
+2. Create an **App registration** (service principal); grant it the
+   *Trusted Signing Certificate Profile Signer* role on the account.
+3. Add the Azure signing block to `package.json` → `build.win` (keys stay in env,
+   never here):
+   ```jsonc
+   "win": {
+     "target": [{ "target": "nsis", "arch": ["x64"] }],
+     "azureSignOptions": {
+       "publisherName": "AEIV Global Private Limited",
+       "endpoint": "https://eus.codesigning.azure.net",
+       "codeSigningAccountName": "<your-trusted-signing-account>",
+       "certificateProfileName": "<your-certificate-profile>"
+     }
+   }
+   ```
+4. Build **on Windows** with the service-principal creds in the environment:
+   ```powershell
+   $env:AZURE_TENANT_ID="…"; $env:AZURE_CLIENT_ID="…"; $env:AZURE_CLIENT_SECRET="…"
+   cd apps\desktop; npm run build; npx electron-builder --win
+   ```
+   electron-builder pulls the cert from Azure and signs — no key ever hits disk.
+
+#### Route B — USB token (EV/OV) or cloud eSigner
+The key can't be exported, so you sign on a **Windows** machine with the token
+plugged in (or the vendor's cloud agent running):
+1. Buy from DigiCert / Sectigo / SSL.com; pass org validation; receive the token
+   (or eSigner cloud credentials).
+2. Install the vendor's signing client + `signtool` (Windows SDK).
+3. Add a custom `win.sign` hook to `build.win` that shells out to the vendor's
+   `signtool` (they give the exact command), e.g. for a token thumbprint:
+   ```powershell
+   signtool sign /sha1 <THUMBPRINT> /tr http://timestamp.digicert.com /td sha256 /fd sha256 "$file"
+   ```
+4. `cd apps\desktop; npm run build; npx electron-builder --win` on that machine.
+
+#### Route C — SSL.com eSigner (⭐ recommended for AEIV: org < 3 yrs, no Azure)
+Cloud HSM signing with **no USB token** and — because SSL.com's `CodeSignTool` is
+cross-platform Java — you can sign the `.exe` **on the Linux VPS or in CI**, not
+just Windows. Buy **EV** for instant SmartScreen trust (or OV to save money;
+OV warns until reputation builds).
+1. Buy an **EV Code Signing** cert at ssl.com and choose the **eSigner (cloud)**
+   option. Complete org validation (company registration docs + a verification
+   call; EV takes ~3–10 business days). No 3-year age rule.
+2. In the SSL.com dashboard, enable eSigner and note: **username, password,
+   credential ID, TOTP secret**.
+3. Install CodeSignTool on the build host (`sudo apt install default-jre unzip`,
+   then download+unzip CodeSignTool), OR use SSL.com's Docker image / the
+   `sslcom/esigner-codesign` GitHub Action.
+4. Turn on the ready-made hook — in `package.json` → `build.win` add:
+   ```jsonc
+   "sign": "build/sign-win.cjs"
+   ```
+   (and stop setting `CSC_LINK` — a custom `sign` replaces default signing).
+5. Build with the eSigner creds in the env:
+   ```bash
+   export ES_USERNAME=…  ES_PASSWORD=…  ES_CREDENTIAL_ID=…  ES_TOTP_SECRET=…
+   export CODE_SIGN_TOOL_PATH=/opt/CodeSignTool/CodeSignTool.sh
+   cd apps/desktop && npm run build && npx electron-builder --win
+   ```
+   `build/sign-win.cjs` calls CodeSignTool per artifact; the cert never leaves
+   SSL.com's HSM. (Verify the CodeSignTool flags against SSL.com's current docs —
+   linked in that file.)
+
+> ### ⚠️ Keep the action pinned
+> `.github/workflows/release.yml` pins `sslcom/esigner-codesign` to a full
+> 40-character commit SHA (verified 2026-11-26; the `# develop` comment records which
+> branch it was taken from). Keep it pinned: a mutable ref such as `@develop` would let
+> whoever can push to that branch change code that runs in a job where our eSigner
+> credentials are in scope. Re-pin to a reviewed SHA when updating the action. The step is
+> harmless today only because it is gated on `ES_USERNAME` being set, so setting
+> that secret is exactly what makes the risk live.
+>
+> Also note `release.yml` re-signs the `.exe` *after* packaging and then reruns
+> `scripts/regen-update-manifest.mjs` — signing rewrites the binary, so the sha512
+> in `latest.yml` must be recomputed or electron-updater rejects every update.
+
+#### Verify (any route)
+```powershell
+signtool verify /pa /v .\BlissWork-windows-x64.exe    # → "Successfully verified"
+```
+Then **regenerate `SHA256SUMS.txt`** (signed binaries have new hashes) and
+re-upload the `.exe` + checksums to the VPS `downloads/` folder.
+
+---
+
+### macOS — Developer ID + notarization
+
+#### 1. Enroll + create certs
+- Join the **Apple Developer Program** ($99/yr).
+- Create a **Developer ID Application** certificate, export it as a `.p12`.
+- Create an **app-specific password** at appleid.apple.com (for notarization),
+  and note your **Team ID** (10 chars).
+
+#### 2. Sign + notarize (no code change — env only)
+The mac block already sets `hardenedRuntime`, entitlements, and an `afterSign`
+notarize hook that runs automatically when Apple creds are present:
+
+```bash
+export CSC_LINK="/absolute/path/to/DeveloperID-Application.p12"
+export CSC_KEY_PASSWORD="the-p12-password"
+export APPLE_ID="you@company.com"
+export APPLE_APP_SPECIFIC_PASSWORD="abcd-efgh-ijkl-mnop"
+export APPLE_TEAM_ID="XXXXXXXXXX"
+cd apps/desktop
+npm run build && npx electron-builder --mac        # MUST run on a real Mac
+```
+
+(Or use an App Store Connect API key: `APPLE_API_KEY`, `APPLE_API_KEY_ID`,
+`APPLE_API_ISSUER`.)
+
+> macOS installers can ONLY be built on macOS. The `.dmg` files currently in the
+> download folder are placeholders — build them on a Mac with the above.
+
+Verify:
+```bash
+codesign --verify --deep --strict --verbose=2 "BlissWork.app"
+xcrun stapler validate "BlissWork-mac-arm64.dmg"
+spctl -a -vvv -t install "BlissWork-mac-arm64.dmg"   # should say "accepted / Notarized Developer ID"
+```
+
+---
+
+### Linux
+No signing is needed to install. `.AppImage` just needs the execute bit
+(`chmod +x`) + FUSE; `.deb` installs via `apt`/`dpkg`. (Optional: GPG-sign the
+`.deb` for an apt repo, or add a detached signature to the AppImage.)
+
+---
+
+### 💸 Free path for MANAGED fleets (no CA purchase)
+If BlissWork's Windows users are on machines **your organization manages** (AD/Intune),
+you can get **clean, no-warning installs for free** with a self-signed cert:
+
+1. Generate a cert you control (keep the `.pfx` private):
+   ```bash
+   cd apps/desktop && bash build/gen-selfsigned-cert.sh "AStrongPassword"
+   ```
+2. Sign the installer **on the VPS/Linux** (no Windows box needed):
+   ```bash
+   build/sign-win-pfx.sh build/certs/blisswork-selfsigned.pfx "AStrongPassword" \
+     /home/ubuntu/BlissWork/downloads/BlissWork-windows-x64.exe
+   # Signing rewrites the .exe, so afterwards regenerate BOTH digests or every
+   # install breaks its integrity check:
+   #   cd /home/ubuntu/BlissWork/downloads && sha256sum BlissWork-* > SHA256SUMS.txt
+   #   node scripts/regen-update-manifest.mjs . latest.yml BlissWork-windows-x64.exe
+   ```
+   There is only one installer directory on the VPS — the old `public/downloads`
+   and `dist/downloads` mirrors are gone. Note this whole path is a manual
+   override: the next release run overwrites the file with an unsigned build.
+3. **Trust the cert on your fleet** — push `build/certs/blisswork-selfsigned.crt` to both
+   **Trusted Root Certification Authorities** and **Trusted Publishers** via Group Policy
+   (Computer Config → Windows Settings → Security Settings → Public Key Policies) or Intune.
+   On those machines Windows then shows "AEIV Global Private Limited" and installs with **no
+   warning**.
+
+> This ONLY clears the warning on machines that trust your cert. For the **general
+> public** (unmanaged PCs), a self-signed cert does not help — you need a real CA
+> certificate (Routes A/B/C above).
+
+### Testing the pipeline without buying a cert (Windows)
+Prove signing works end-to-end with a **self-signed** cert (still warns on other
+machines — not for public release):
+
+```bash
+cd apps/desktop
+bash build/gen-selfsigned-cert.sh "YourTestPassword"
+CSC_LINK="$PWD/build/certs/blisswork-selfsigned.pfx" \
+CSC_KEY_PASSWORD="YourTestPassword" \
+npx electron-builder --win
+```
+Import `build/certs/blisswork-selfsigned.crt` into **Trusted Root** + **Trusted
+Publishers** on a test PC (or push via GPO on a managed fleet) and it installs
+without a warning **on those machines only**.
+
+---
+
+### CI (recommended)
+Store the cert + passwords as encrypted secrets (never commit them — `build/certs/`
+is git-ignored). In GitHub Actions set `CSC_LINK` (base64 of the `.pfx`),
+`CSC_KEY_PASSWORD`, and the `APPLE_*` secrets, then run the package step. Windows
+signing needs a Windows (or self-hosted token) runner; mac needs a macOS runner.
+
+
+---
+
+## Merged record: Microsoft Store submission — BlissWork desktop
+
+> **Former file:** `apps/desktop/STORE.md` (last modified 2026-11-12, SHA-256 `cf855731547e442f…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
+
+How to get BlissWork into the Microsoft Store, using the pieces already wired
+up in this repo:
+
+- `package.json` → `build.appx` — static Store packaging config (brand color,
+  publisher display name, tiles).
+- `build/icon.svg` + `build/gen-appx-assets.sh` — renders the brand mark into
+  every required package tile size (`build/appx/*.png`).
+- `build/build-appx.sh` — local/CI build wrapper.
+- `.github/workflows/build-msix.yml` — manually triggered CI job that builds
+  the Windows Store package on a Windows runner, verifies its manifest, and
+  uploads the `.appx` as an artifact.
+- the *Store listing assets* section at the end of this file — the Store *listing* assets (screenshots,
+  description copy) you upload by hand in Partner Center.
+
+electron-builder packages Windows Store apps using its **`appx` target**;
+there is no separate `msix` target in the installed electron-builder version.
+The workflow verifies the generated AppX manifest and uploads the real
+`.appx` output. Partner Center accepts `.appx` packages as well as `.msix`
+packages ([Microsoft documentation](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/upload-app-packages)).
+
+Unlike the direct-download installers in `SIGNING.md`, **you don't need to
+buy a code-signing certificate for the Store** — Microsoft signs the package
+itself during certification. This path is simpler than the direct-download
+one for that reason.
+
+---
+
+### 1. Enroll + reserve the app name
+
+1. Go to [partner.microsoft.com](https://partner.microsoft.com) and enroll
+   in the developer program (one-time fee; can be waived/reduced for some
+   account types — Partner Center shows current pricing).
+2. **Apps and games → + Create a new app** → reserve the name "BlissWork"
+   (or a close variant if taken).
+3. Open the new app → **App identity**. Partner Center shows two values you
+   need for everything below:
+   - **Package/Identity/Name** → `STORE_IDENTITY_NAME`
+   - **Package/Identity/Publisher** → `STORE_PUBLISHER_ID`
+     (of the form `CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`)
+
+**This step is already done for the current account.** The reserved values are
+committed in `package.json` → `build.appx`:
+
+```json
+"identityName":         "SiddhantSShende.BlissWork",
+"publisher":            "CN=8577DCDE-7A86-447A-B011-0283EB9A3FAC",
+"publisherDisplayName": "SiddhantSShende"
+```
+
+so `npm run package:store` works with no environment setup. These are **public
+identifiers, not secrets** — they appear in the shipped package manifest — so
+committing them is fine and having them in the repo is what makes a local Store
+build reproducible.
+
+The `STORE_IDENTITY_NAME` / `STORE_PUBLISHER_ID` env vars used by
+`build/build-appx.sh` are an **override** for building locally under a
+different Partner Center account. The GitHub Actions workflow reads the
+committed identity directly; no repository secrets are needed.
+
+> If you re-reserve the app under a different publisher, change **both** places:
+> the `build.appx` block in `package.json` *and* whichever env vars/CI secrets
+> you use. A package whose identity does not exactly match the Partner Center
+> reservation is rejected at submission, not at build time.
+
+### 2. Build the .appx
+
+#### Locally (Windows or macOS only — see note below)
+
+Using the committed identity — nothing to configure:
+```bash
+cd apps/desktop
+npm run package:store
+```
+
+Or, to build under a **different** Partner Center account:
+```bash
+cd apps/desktop
+export STORE_IDENTITY_NAME="OtherPublisher.BlissWork"                # from step 1
+export STORE_PUBLISHER_ID="CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"  # from step 1
+bash build/build-appx.sh
+```
+Output: `apps/desktop/release/BlissWork-*.appx`.
+
+> electron-builder's `appx` target shells out to Windows Kits
+> (`makeappx.exe`/`makepri.exe`), and only runs where Node reports
+> `process.platform` as `win32` or `darwin` — **not Linux, not WSL**. If
+> you're not on Windows/macOS, use CI instead (below).
+
+#### Via CI (recommended)
+1. In the repository, open **Actions → Build BlissWork Microsoft Store package
+   → Run workflow**.
+   It builds the revision selected in GitHub Actions; it does not publish or
+   submit anything to Partner Center.
+2. Download `BlissWork-Store-Package` from that run's **Artifacts** section.
+   It contains the `.appx` generated by electron-builder. The workflow keeps its
+   real extension; it does not relabel an AppX file as `.msix`.
+
+The workflow uses the public identity and publisher already configured in
+`apps/desktop/package.json`; no signing or Store API secrets are required to
+build the artifact. Microsoft signs Store-distributed packages as part of its
+certification and distribution process. The workflow artifact is not a
+standalone signed, trusted installer.
+
+### 3. Re-render brand assets (only if the logo changes)
+```bash
+cd apps/desktop
+bash build/gen-appx-assets.sh   # requires rsvg-convert: sudo apt install librsvg2-bin
+```
+This regenerates `build/icon.png` and all of `build/appx/*.png` from
+`build/icon.svg` (the same mark used on the website favicon). The PNGs are
+committed so CI doesn't need `rsvg-convert` installed.
+
+### 4. Prepare the Store listing
+Follow the *Store listing assets* section below to capture screenshots (Microsoft
+requires at least one, 1366×768 or 1920×1080 — real UI, not mockups) and
+pull together the description copy.
+
+In Partner Center, fill in:
+- **Properties**: category **Productivity**, support contact info.
+- **Age ratings**: complete the ratings questionnaire (BlissWork should
+  qualify for the lowest/no-rating tier).
+- **Pricing and availability**: Free, pick your markets.
+- **Store listings**: screenshots, short/full description
+  (the *Store listing assets* section has starter copy).
+- **Packages**: upload the `.appx` from step 2.
+
+### 5. Submit for certification
+**Submit for certification** in Partner Center. Microsoft's automated +
+manual review usually takes 24–72 hours. Common rejection reasons to check
+before submitting:
+- App crashes on first launch on a clean Windows VM.
+- Missing/broken privacy policy URL (BlissWork has one at
+  `https://blissworknetwork.com/privacy`; verify it remains available and
+  that the Store listing links to this exact page).
+- Windows desktop activity disclosure: while signed in, the app records the
+  foreground executable name and active/OS-idle spans. The privacy policy now
+  describes this behavior; review the listing and applicable consent
+  requirements before submission.
+- Placeholder-looking branding — already fixed here (the icon used to be
+  electron-vite's default sample icon; `build/icon.svg` is now the real
+  BlissWork mark).
+- **Deep links must be declared in the package manifest.** A Store app cannot
+  register a URI scheme at runtime the way a desktop installer can, so
+  `app.setAsDefaultProtocolClient("taskboard")` alone is not enough — Windows
+  only routes `taskboard://` to a Store app if the package declares it. The
+  `protocols` key in `package.json` generates that declaration
+  (`<uap:Extension Category="windows.protocol">`) for AppX, and the equivalent
+  for macOS (`CFBundleURLTypes`) and Linux (`MimeType=x-scheme-handler/…`).
+  Verify it survived packaging before submitting:
+  ```bash
+  # unzip the .appx and grep the manifest
+  unzip -p release/BlissWork-*.appx AppxManifest.xml | grep -A3 windows.protocol
+  ```
+  Without it, emailed invite links and the OAuth return silently do nothing for
+  every Store user.
+
+### 6. After approval
+- The Store handles updates: bump `version` in `package.json`, rebuild
+  (steps 1–2 don't need repeating unless identity changes), and submit a new
+  package as an update in Partner Center.
+- Consider wiring `electronUpdaterAware: true` under `build.appx` later if
+  you want in-app update checks to recognize Store-installed copies
+  differently from direct-download ones — not set up here since this repo's
+  direct-download builds already use their own updater path (see
+  `SIGNING.md`).
+
+---
+
+### Submission and updates
+
+The workflow only builds and uploads an artifact. Upload the `.appx` to Partner
+Center manually, complete certification, and submit it there. Store-installed
+builds are updated by the Store; the existing `electron-updater` feed is for
+direct download installers and does not install Store packages.
+
+### Store listing assets
+
+Merged on 2026-11-05 from the former `apps/desktop/build/store-assets/README.md` (`git show 8e2fe50a:Bliss-Work/apps/desktop/build/store-assets/README.md`).
+
+These are the **Store listing** images you upload directly in Partner Center
+(Store listings page) — different from the *package* tile assets in
+`build/appx/`, which electron-builder embeds inside the .appx itself and
+don't need manual uploading.
+
+Nothing in this folder is generated automatically: screenshots have to show
+the real running app, so capture them yourself once BlissWork is built and
+running on Windows.
+
+##### Required
+
+| Asset | Size | Notes |
+|---|---|---|
+| Screenshots | 1366×768 or 1920×1080 (16:9) | 1 minimum, **4–8 recommended**. PNG or JPG, no transparency. Show real UI — the sticky notes board, a task in progress, etc. |
+
+##### Optional but recommended
+
+| Asset | Size | Notes |
+|---|---|---|
+| Store logo (square) | 300×300 | Falls back to your package's `Square150x150Logo` if omitted — already generated in `build/appx/`. |
+| Hero art | 1920×1080 | Shown on featured/promo placements. |
+| Poster art | 720×1080 | Used in some collection/category tiles. |
+
+##### How to capture screenshots
+
+1. Build + run BlissWork on Windows: `npm run build -w @taskboard/desktop && npm run start -w @taskboard/desktop` (or install the packaged app).
+2. Resize the window so the client area is exactly 1920×1080 (or 1366×768) — Windows' own Snipping Tool / `Win+Shift+S` works, or use a tool that captures an exact window size.
+3. Capture 4–8 shots covering: the main board, creating/editing a task, an always-on-top sticky note, and any standout feature (team/collaboration view, etc.).
+4. Save as PNG into this folder (e.g. `screenshot-1.png` … `screenshot-8.png`) — they're just working files; the real upload happens in Partner Center → Store listings → Screenshots.
+
+##### Description copy (paste into Partner Center → Store listings)
+
+**Short description** (max 100 chars):
+> Always-on-top sticky task notes for teams
+
+**Full description** — adapt from `apps/desktop/package.json` → `description`
+and the website copy at https://blissworknetwork.com; keep it free of
+unverifiable claims Microsoft's certification might flag (e.g. avoid
+superlatives like "the best").

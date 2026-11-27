@@ -2,7 +2,7 @@ import { app, safeStorage, session } from "electron";
 import { readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { resolveEndpoints } from "../shared/endpoints";
-import { refreshTokenFromSetCookie } from "../shared/refresh-cookie";
+import { decodeMirror, encodeMirror, refreshTokenFromSetCookie } from "../shared/refresh-cookie";
 
 /**
  * The desktop refresh token, kept where the renderer can actually reach it.
@@ -118,16 +118,22 @@ function readMirror(): string | null {
   if (!file || !existsSync(file)) return null;
   try {
     const raw = readFileSync(file);
+    const origin = cookieUrl();
     // Written encrypted whenever the OS offers a backend; plaintext only where
-    // it doesn't (some bare Linux boxes with no libsecret). Try both.
+    // it doesn't (some bare Linux boxes with no libsecret). Try both — but only
+    // accept what decodes to a token FOR THIS ORIGIN. A file that is really
+    // ciphertext we failed to decrypt, or a token minted by another deployment
+    // (the API origin has changed between builds), would otherwise be sent to
+    // /auth/refresh, answered `unknown` (terminal), and end the session; "no
+    // mirror" lets getRefreshToken fall through to the origin-scoped cookie jar.
     if (safeStorage.isEncryptionAvailable()) {
       try {
-        return safeStorage.decryptString(raw);
+        return decodeMirror(safeStorage.decryptString(raw), origin);
       } catch {
-        return raw.toString("utf8");
+        /* not decryptable: maybe a plaintext file written without a backend */
       }
     }
-    return raw.toString("utf8");
+    return decodeMirror(raw.toString("utf8"), origin);
   } catch {
     return null;
   }
@@ -140,10 +146,11 @@ function writeMirror(token: string | null): void {
       if (existsSync(file)) unlinkSync(file);
       return;
     }
+    const body = encodeMirror(cookieUrl(), token);
     if (safeStorage.isEncryptionAvailable()) {
-      writeFileSync(file, safeStorage.encryptString(token), { mode: 0o600 });
+      writeFileSync(file, safeStorage.encryptString(body), { mode: 0o600 });
     } else {
-      writeFileSync(file, token, { mode: 0o600 });
+      writeFileSync(file, body, { mode: 0o600 });
     }
   } catch {
     /* best-effort: a missing mirror only costs one extra login */

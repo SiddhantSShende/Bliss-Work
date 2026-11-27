@@ -55,16 +55,28 @@ detect_docker_sudo() {
 # Set COMPOSE_SUDO_ENV_VARS (space-separated names) before calling compose()
 # to forward additional environment variables through `sudo env` the same
 # way — gc-attachments.sh needs this for GC_DRY_RUN/GC_BATCH_SIZE.
+#
+# ENV FILES. The prod compose file interpolates required variables (TURN_SECRET,
+# GRAFANA_ADMIN_PASSWORD, ...) that live in .env/.env.prod. `make prod-*` passes them as
+# `--env-file .env --env-file .env.prod` (later file wins, so .env.prod beats .env);
+# without them EVERY compose call here fails with "required variable ... is missing"
+# — found 2026-11-26: backup-db.sh could never have run on this host. So pass the same
+# two files when they exist, from the repository this library lives in. Compose still
+# reads them itself: no secret value is copied, exported or printed by this wrapper.
+_CJ_REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 compose() {
+  local -a files=()
+  [[ -f "$_CJ_REPO_DIR/.env" ]] && files+=(--env-file "$_CJ_REPO_DIR/.env")
+  [[ -f "$_CJ_REPO_DIR/.env.prod" ]] && files+=(--env-file "$_CJ_REPO_DIR/.env.prod")
   if (( USE_SUDO )); then
     local -a env_args=(COMPOSE_FILE="$COMPOSE_FILE")
     local var
     for var in ${COMPOSE_SUDO_ENV_VARS:-}; do
       env_args+=("$var=${!var:-}")
     done
-    sudo env "${env_args[@]}" docker compose "$@"
+    sudo env "${env_args[@]}" docker compose "${files[@]}" "$@"
   else
-    docker compose "$@"
+    docker compose "${files[@]}" "$@"
   fi
 }
 

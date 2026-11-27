@@ -10,7 +10,7 @@ local Kafka ──(export)──► EVENTS_OUT_<region> ──JetStream──►
 local Kafka ◄──(import)── EVENTS_IN_<region>  ◄──sources──── peer regions
 ```
 
-Read `docs/CROSS-REGION.md` at the repository root for the topology, the
+Read `Bliss-Work/docs/CROSS-REGION.md` (the `docs/` folder of the application tree) for the topology, the
 loop-freedom argument, the runbook and the rollback procedure. This file is the
 short version for someone changing the code.
 
