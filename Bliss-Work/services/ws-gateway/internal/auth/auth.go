@@ -61,6 +61,8 @@ type Verifier struct {
 	url    string
 	issuer string
 	guard  *authzver.Guard
+	// keys forces a refresh when the cache has no usable key set (see jwks.go).
+	keys jwksRecoverer
 }
 
 // NewVerifier builds a Verifier that fetches the JWKS at jwksURL and refreshes
@@ -110,7 +112,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 		return nil, errors.New("empty token")
 	}
 
-	set, err := v.cache.Get(ctx, v.url)
+	set, err := v.keySet(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("fetch jwks: %w", err)
 	}

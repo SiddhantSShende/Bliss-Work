@@ -775,9 +775,22 @@ class RefreshError(ValueError):
     anyone out. Terminal codes are mirrored in packages/app/src/lib/refresh.ts.
     """
 
-    def __init__(self, code: str, message: str, *, user_id: str | None = None, family_id: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        user_id: str | None = None,
+        family_id: str | None = None,
+        reason: str | None = None,
+    ):
         super().__init__(message)
         self.code = code
+        # Why, finer than `code`. The wire `code` stays 'reused' for a revoked
+        # family so clients already in the field keep treating it as terminal,
+        # but forensics must tell a REPLAYED token (possible theft) from a token
+        # whose family an admin / sign-out / role change revoked (routine).
+        self.reason = reason or code
         self.user_id = user_id
         self.family_id = family_id
 
@@ -854,6 +867,10 @@ async def rotate_refresh_token(
                 "refresh token reuse detected",
                 user_id=str(row.user_id),
                 family_id=str(row.family_id),
+                # No successor ever issued from this row = it was revoked, not
+                # rotated (logout, role change, admin end-session, an earlier
+                # family revocation). A rotated token coming back is the replay.
+                reason="replayed" if row.rotated_to is not None else "revoked",
             )
 
     if row.expires_at <= now:

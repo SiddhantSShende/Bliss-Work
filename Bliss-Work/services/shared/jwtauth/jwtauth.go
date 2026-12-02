@@ -49,6 +49,8 @@ type Verifier struct {
 	// (see shared/authzver). Built from AUTHZ_REDIS_URL/REDIS_URL/TB_ENV; in
 	// production a missing Redis URL makes NewVerifier fail.
 	guard *authzver.Guard
+	// keys forces a refresh when the cache has no usable key set (see jwks.go).
+	keys jwksRecoverer
 }
 
 // NewVerifier builds a Verifier that fetches and caches the JWKS (~5 min refresh).
@@ -79,7 +81,7 @@ func (v *Verifier) AllowAdminsWhenOrgSuspended() *Verifier {
 func (v *Verifier) Guard() *authzver.Guard { return v.guard }
 
 func (v *Verifier) parse(ctx context.Context, raw string) (*Claims, error) {
-	set, err := v.cache.Get(ctx, v.jwksURL)
+	set, err := v.keySet(ctx)
 	if err != nil {
 		return nil, err
 	}

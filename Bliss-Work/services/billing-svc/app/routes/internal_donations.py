@@ -16,16 +16,18 @@ event queued and retries when it sees one -- and retrying a mismatch would never
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, status
 from internal_auth import internal_token_matches
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from ..config import settings
 from ..db import session
+from .. import donation_events
 from ..donation_metrics import SNAPSHOTS
+from ..donation_service import ProviderUnavailable
 from ..donation_sync import EVENT_TYPES, InvalidSnapshot, apply_snapshot, parse_snapshot
 from ..logging_setup import log
 
@@ -35,6 +37,32 @@ router = APIRouter(prefix="/internal/v1/billing/donations")
 def _require_internal(token: str | None) -> None:
     if not internal_token_matches(token, settings.internal_token):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid internal token")
+
+
+def _require_hosted_sync() -> None:
+    """The AEIV-hosted checkout is retired: its pull/apply endpoints answer 410 unless explicitly re-enabled."""
+    if not settings.donations_aeiv_hosted_sync_enabled:
+        raise HTTPException(status.HTTP_410_GONE, "AEIV-hosted donation sync is retired")
+
+
+class EventRequest(BaseModel):
+    """A signature-verified AEIV event forwarded by auth-svc. `eventId` is the envelope id exactly as delivered."""
+
+    eventId: str = Field(min_length=1, max_length=200)
+    eventType: str = Field(default="", max_length=200)
+    data: Any = None
+
+
+@router.post("/events")
+async def provider_event(body: EventRequest, x_internal_token: str | None = Header(default=None)) -> dict:
+    """Apply a forwarded event. 200 + outcome (processed | ignored | duplicate | failed) means "done, do not
+    resend"; 503 means Razorpay could not be asked, so auth-svc keeps the event queued and retries. The event is
+    stored before anything else and never settles a donation by itself (app/donation_events.py)."""
+    _require_internal(x_internal_token)
+    try:
+        return await donation_events.process_event(body.eventId, body.eventType, body.data)
+    except ProviderUnavailable:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "payment provider unavailable; retry") from None
 
 
 @router.get("/pending")
@@ -47,6 +75,7 @@ async def list_pending(
     """AEIV-owned donations still `pending`, older than `min_age_minutes` (the donor may still be paying
     before that) and younger than `max_age_days` (an abandoned checkout is not worth asking about forever)."""
     _require_internal(x_internal_token)
+    _require_hosted_sync()
     async with session() as db:
         rows = (
             await db.execute(
@@ -90,6 +119,7 @@ class ApplyRequest(BaseModel):
 @router.post("/apply")
 async def apply(body: ApplyRequest, x_internal_token: str | None = Header(default=None)) -> dict:
     _require_internal(x_internal_token)
+    _require_hosted_sync()
     try:
         if body.trigger == "event" and body.eventType not in EVENT_TYPES:
             raise InvalidSnapshot("unsupported event type")

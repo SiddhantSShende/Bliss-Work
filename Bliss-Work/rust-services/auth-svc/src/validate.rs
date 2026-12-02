@@ -149,6 +149,40 @@ impl Fields {
         }
     }
 
+    /// A display name: `Annotated[str, StringConstraints(strip_whitespace=True), AfterValidator(no_control_chars),
+    /// Field(min_length=min, max_length=max)]` (schemas_core.py `_NameStr`). Whitespace is trimmed BEFORE the length check
+    /// (pydantic-core trims with Rust's `str::trim`, as here), so `"   "` is `string_too_short`, not a one-character name; the
+    /// trimmed value is what is returned and stored. A Unicode `Cc` character (NUL, newline, tab...) anywhere inside is a
+    /// `value_error`, reported only when the length rules passed (the after-validator runs last).
+    pub fn str_req_name(&mut self, name: &str, min: usize, max: usize) -> Option<String> {
+        match self.object.get(name).cloned() {
+            None => {
+                let e = self.issue("missing", name, "Field required");
+                self.errors.push(e);
+                None
+            }
+            Some(v) => {
+                let Some(raw) = v.as_str() else {
+                    let e = self.issue("string_type", name, "Input should be a valid string");
+                    self.errors.push(e);
+                    return None;
+                };
+                let trimmed = Value::String(raw.trim().to_owned());
+                let checked = self.string_checked(name, &trimmed, min, max)?;
+                if checked.chars().any(char::is_control) {
+                    let e = self.issue(
+                        "value_error",
+                        name,
+                        "Value error, must not contain control characters",
+                    );
+                    self.errors.push(e);
+                    return None;
+                }
+                Some(checked)
+            }
+        }
+    }
+
     /// `str | None = Field(default=None, ...)`: absent or null is `None`.
     pub fn str_opt(&mut self, name: &str, min: usize, max: usize) -> Option<String> {
         match self.object.get(name).cloned() {
@@ -171,7 +205,7 @@ impl Fields {
             ));
             return None;
         };
-        match email(s) {
+        match email(pydantic_email_input(s)) {
             Ok(normalised) => Some(normalised),
             Err(reason) => {
                 self.errors.push(FieldIssue::new(
@@ -202,6 +236,29 @@ impl Fields {
     }
 }
 
+/// `email_validator.SPECIAL_USE_DOMAIN_NAMES` (2.2.0): refused as the domain of an address, as a name or a parent of one.
+const SPECIAL_USE_DOMAINS: [&str; 6] = ["arpa", "invalid", "local", "localhost", "onion", "test"];
+
+/// What pydantic's `EmailStr` hands to email-validator: a `Name <addr>` form (`([\w ]*?) *<(.*)> *`, full match, no newline in
+/// the address) is reduced to `addr`, then surrounding whitespace is stripped. So `" ada@acme.io\n"` and
+/// `"Ada <ada@acme.io>"` are accepted as `ada@acme.io`.
+fn pydantic_email_input(raw: &str) -> &str {
+    let inner = (|| {
+        let t = raw.trim_end_matches(' ');
+        let body = t.strip_suffix('>')?;
+        let lt = body.find('<')?;
+        let (name, addr) = (&body[..lt], &body[lt + 1..]);
+        let name_ok = name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == ' ');
+        (name_ok && !addr.contains('\n')).then_some(addr)
+    })();
+    // Python's str.strip() also strips U+001C..U+001F, which Rust's White_Space does not.
+    inner
+        .unwrap_or(raw)
+        .trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+}
+
 /// `email-validator` approximation. Returns the normalised address (domain lower-cased).
 pub fn email(input: &str) -> Result<String, &'static str> {
     let Some((local, domain)) = input.rsplit_once('@') else {
@@ -226,6 +283,24 @@ pub fn email(input: &str) -> Result<String, &'static str> {
     if !domain.contains('.') {
         return Err("The part after the @-sign is not valid. It should have a period.");
     }
+    // email-validator's SPECIAL_USE_DOMAIN_NAMES: the name itself or any subdomain of it.
+    if SPECIAL_USE_DOMAINS
+        .iter()
+        .any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
+    {
+        return Err(
+            "The part after the @-sign is a special-use or reserved name that cannot be used with email.",
+        );
+    }
+    if domain
+        .rsplit('.')
+        .next()
+        .is_some_and(|tld| !tld.is_empty() && tld.chars().all(|c| c.is_ascii_digit()))
+    {
+        return Err(
+            "The part after the @-sign is not valid. It is not within a valid top-level domain.",
+        );
+    }
     for label in domain.split('.') {
         let valid = !label.is_empty()
             && label.len() <= 63
@@ -234,6 +309,18 @@ pub fn email(input: &str) -> Result<String, &'static str> {
             && label.chars().all(|c| c.is_alphanumeric() || c == '-');
         if !valid {
             return Err("The part after the @-sign contains invalid characters.");
+        }
+        // "two letters followed by two dashes", except Punycode (`xn--`).
+        let b = label.as_bytes();
+        if b.len() >= 4
+            && b[0].is_ascii_alphabetic()
+            && b[1].is_ascii_alphabetic()
+            && &b[2..4] == b"--"
+            && !label.starts_with("xn--")
+        {
+            return Err(
+                "An email address cannot have two letters followed by two dashes immediately after the @-sign or after a period, except Punycode.",
+            );
         }
     }
     if domain.len() > 253 {

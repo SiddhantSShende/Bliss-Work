@@ -273,7 +273,9 @@ async fn channel_join_assigns_active_tasks_once_with_an_outbox_event() {
         for (id, deadline, status) in [
             (active, "now() + interval '1 day'", "SENT"),
             (missed, "now() - interval '1 hour'", "SENT"),
-            (no_live, "now() + interval '1 day'", "DONE"),
+            // Not "active": every assignee has finished. (`assignee_status` is SENT/IGNORED/ACKNOWLEDGED/COMPLETED/LEFT/MISSED;
+            // "DONE" is not a value.)
+            (no_live, "now() + interval '1 day'", "COMPLETED"),
         ] {
             sqlx::query(&format!(
                 "INSERT INTO tasks (id, org_id, sender_id, title_enc, description_enc, channel_id, deadline_at) \

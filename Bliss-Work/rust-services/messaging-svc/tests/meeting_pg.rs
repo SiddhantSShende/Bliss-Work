@@ -449,15 +449,34 @@ async fn webhook_timestamp_orders_a_join_against_a_departure() {
         "a stale SID departure closed the reconnected participant"
     );
 
-    // A join stamped a couple of seconds before it (delivery latency) is the genuine reconnect.
+    // A join stamped a couple of seconds before it (delivery latency) is the genuine reconnect. The token request above
+    // already re-opened the row, so there is nothing to "restore": like Go's `MarkJoinedFromSFUAt` (which returns true only
+    // when a CLOSED row is re-opened), the call reports false, but the new session id is recorded and the row stays open.
     let fresh = fx
         .store
         .mark_joined_from_sfu_at(c.id, c.guest, "PA_new", Some(now_unix() - 2))
         .await
         .unwrap();
     assert!(
-        fresh && fx.left_at_is_null(&c, c.guest).await,
-        "a reconnect delivered after its predecessor's departure was lost"
+        !fresh,
+        "an already-open row was reported as re-opened (nothing was closed)"
+    );
+    assert!(
+        fx.left_at_is_null(&c, c.guest).await,
+        "a reconnect delivered after its predecessor's departure closed the participant"
+    );
+    let session: Option<String> = sqlx::query_scalar(
+        "SELECT session_id FROM call_participants WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(c.id)
+    .bind(c.guest)
+    .fetch_one(&fx.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        session.as_deref(),
+        Some("PA_new"),
+        "the genuine reconnect's session id was not recorded"
     );
 }
 
@@ -671,6 +690,50 @@ async fn simultaneous_disconnects_are_counted_exactly() {
         "LIVE",
         "ended straight after both dropped (grace not elapsed)"
     );
+}
+
+#[tokio::test]
+async fn a_token_refresh_departure_and_join_racing_in_any_order_leave_the_host_present_on_the_new_session()
+ {
+    // The client swaps its SFU connection for a fresh room token: the token request re-opens the row, then the SFU emits a
+    // departure for the OLD session and a join for the NEW one, which can arrive in either order or at the same moment.
+    //   departure first: it closes the row (its session is still current), then the join re-opens it and records the new session;
+    //   join first:      the new session replaces the old, and the old session's later departure is ignored as stale.
+    // Either way the host must end present, on the new session, and the meeting must still be LIVE. Repeated so both orders occur.
+    let fx = Fx::new().await;
+    for round in 0..12 {
+        let c = fx.meeting(None).await;
+        fx.store
+            .mark_joined_from_sfu(c.id, c.host, "PA_old")
+            .await
+            .unwrap();
+        fx.store.mark_joined(c.org, c.host, c.id).await.unwrap();
+        let (left, joined) = tokio::join!(
+            fx.store.mark_left_from_sfu(c.id, c.host, "PA_old"),
+            fx.store
+                .mark_joined_from_sfu_at(c.id, c.host, "PA_new", Some(now_unix()))
+        );
+        left.unwrap();
+        joined.unwrap();
+        assert!(
+            fx.left_at_is_null(&c, c.host).await,
+            "round {round}: the refreshed host was left closed by the race"
+        );
+        let session: Option<String> = sqlx::query_scalar(
+            "SELECT session_id FROM call_participants WHERE call_id = $1 AND user_id = $2",
+        )
+        .bind(c.id)
+        .bind(c.host)
+        .fetch_one(&fx.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            session.as_deref(),
+            Some("PA_new"),
+            "round {round}: the new session was not the one recorded"
+        );
+        assert_eq!(fx.status(&c).await, "LIVE", "round {round}");
+    }
 }
 
 // ── explicit termination, connection loss, duplicates ────────────────────────

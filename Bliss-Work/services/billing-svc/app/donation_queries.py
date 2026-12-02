@@ -28,8 +28,13 @@ def _iso(value) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+_RECEIPT_STATUSES = frozenset({"completed", "partially_refunded", "refunded", "disputed"})
+
+
 def _donation_to_response(row) -> DonationResponse:
-    settled = row.status != "pending"
+    paid_ref = row.payment_reference or row.gateway_payment_id
+    # A transaction reference is shown only for money Razorpay has confirmed (or, for legacy rows, AEIV did).
+    confirmed = row.status in _RECEIPT_STATUSES
     return DonationResponse(
         id=str(row.id),
         status=row.status,
@@ -38,12 +43,15 @@ def _donation_to_response(row) -> DonationResponse:
         currency=row.currency,
         amountRefundedMinor=int(row.amount_refunded_minor),
         aeivReference=row.aeiv_order_id,
-        # AEIV's payment reference; rows of the earlier direct flow carry Razorpay's id in gateway_payment_id.
-        transactionReference=(row.payment_reference or row.gateway_payment_id) if settled else None,
+        transactionReference=paid_ref if confirmed else None,
         createdAt=_iso(row.created_at),
         completedAt=_iso(row.completed_at),
         updatedAt=_iso(row.updated_at),
         provider=row.payment_provider,
+        failureReason=row.failure_reason if row.status == "failed" else None,
+        disputeStatus=row.dispute_status,
+        receiptAvailable=bool(confirmed and row.gateway_payment_id and row.payment_provider == "razorpay_usd"),
+        hasOrder=bool(row.gateway_order_id),
     )
 
 

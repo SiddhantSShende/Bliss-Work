@@ -329,11 +329,27 @@ async fn renewal_walks_trial_grace_suspended_and_recovers_without_back_charging(
     };
     assert_eq!(run(day8, &store).await.status, "processed");
     // The next period (about a month later) is unfunded: grace, then the same day again is a no-op skip.
-    let next = day8.add_days(31);
-    assert_eq!(run(next, &store).await.status, "insufficient_funds");
+    // Run at the stored renewal instant, not a fixed "+31 days": the date is anchored to a calendar day (period_at), so a
+    // fixed offset is only right on some days of the month (the fixed offset made this test pass or fail by the date).
+    let mut tx = store.begin(org_scope(&org).unwrap()).await.unwrap();
+    let next_text: String = sqlx::query_scalar(
+        "SELECT to_char(next_renewal_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || '+00:00' \
+           FROM org_membership_billing WHERE org_id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(&org)
+    .bind(&user)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let next = UtcTime::parse(&next_text).expect("next_renewal_at parses");
+    assert!(next > day8, "the renewal after the trial is in the future");
+    let out = run(next, &store).await;
+    assert_eq!(out.status, "insufficient_funds", "{out:?}");
     // Past the grace deadline (7 days) and still unfunded: suspended, exactly one suspension event.
     let late = next.add_days(8);
-    assert_eq!(run(late, &store).await.status, "suspended");
+    let out = run(late, &store).await;
+    assert_eq!(out.status, "suspended", "{out:?}");
     assert_eq!(run(late, &store).await.status, "skipped");
     // Top up: recovery charges ONE period and moves the date past `now`.
     let mut tx = store.begin(org_scope(&org).unwrap()).await.unwrap();
@@ -363,6 +379,13 @@ async fn renewal_walks_trial_grace_suspended_and_recovers_without_back_charging(
 // these need Postgres too).
 
 const ORDER: &str = "ord_01J8Z3TESTVEC7R0000000000Q";
+
+/// One AEIV order id per donation. `support_donations.aeiv_order_id` is UNIQUE and every test here shares one database, so a
+/// single constant order id made all but the first donation-sync test fail with a unique violation (a test-isolation defect,
+/// not a billing-svc defect).
+fn order_of(donation_id: &str) -> String {
+    format!("{ORDER}-{donation_id}")
+}
 
 async fn create_donation(store: &Store, org: &str, user: &str, amount: &str, key: &str) -> String {
     let id = Uuid::now_v7();
@@ -410,7 +433,7 @@ async fn scalar_text(store: &Store, statement: &str) -> String {
 
 fn snap(id: &str, org: &str, user: &str, status: &str, version: i64, refunded: i64) -> Value {
     json!({
-        "donation_id": id, "aeiv_order_id": ORDER, "status": status, "amount_minor": 2500, "currency": "USD",
+        "donation_id": id, "aeiv_order_id": order_of(id), "status": status, "amount_minor": 2500, "currency": "USD",
         "amount_refunded_minor": refunded, "payment_reference": "pay_TESTVECTOR0002",
         "paid_at": "2027-01-15T08:00:05.000Z", "organization_ref": org, "user_ref": user, "version": version
     })
@@ -498,7 +521,7 @@ async fn a_paid_event_completes_the_donation_and_duplicates_and_older_events_cha
         ),
         ("completed", 2500, 0)
     );
-    assert_eq!(row.aeiv_order_id.as_deref(), Some(ORDER));
+    assert_eq!(row.aeiv_order_id.as_deref(), Some(order_of(&id).as_str()));
     assert_eq!(row.payment_reference.as_deref(), Some("pay_TESTVECTOR0002"));
     assert_eq!(
         row.completed_at.map(|t| t.isoformat()).as_deref(),
@@ -705,7 +728,7 @@ async fn pending_pull_snapshots_remember_the_order_and_paid_pulls_are_audited_as
     let row = donation(&store, &id).await;
     assert_eq!(
         (row.status.as_str(), row.aeiv_order_id.as_deref()),
-        ("pending", Some(ORDER))
+        ("pending", Some(order_of(&id).as_str()))
     );
     assert!(transitions(&store, &id).await.is_empty());
 

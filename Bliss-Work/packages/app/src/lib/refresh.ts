@@ -122,6 +122,24 @@ export async function ensureFreshSession(
   return session.accessToken !== null && !isStale(session);
 }
 
+/**
+ * True when a request sent THIS instant can carry a live bearer: online, session
+ * not known dead, a token in memory that is not (near-)expired. Pure — never
+ * touches the network.
+ *
+ * For the unload paths (`pagehide` goodbyes) that cannot wait for, or survive, a
+ * refresh: with an expired token those requests are guaranteed to 401 — the
+ * browser logs each one — and the page is gone before a refresh could run. A
+ * caller that gets false should skip the send and leave its data where it is
+ * (the interval outbox is durable; the server's sweeper closes an unannounced
+ * activity session).
+ */
+export function canSendAuthedNow(): boolean {
+  if (isOffline() || sessionDead) return false;
+  const s = useSession.getState();
+  return s.accessToken !== null && !isStale(s);
+}
+
 // Any successful sign-in mints a NEW token family, so the breaker must open
 // again. Subscribing here covers every entry point at once — login, onboarding,
 // invite-accept, org switch — instead of relying on each one to remember.
@@ -276,6 +294,19 @@ async function performRefresh(
   }
 }
 
+/**
+ * After a refresh that FAILED without ending the session (the server refused it,
+ * or the answer never arrived), every request in the same burst used to start its
+ * own refresh: one pre-flight attempt, then one more per 401 it caused. A burst of
+ * eight requests after a wake-up was up to sixteen /auth/refresh calls, each a
+ * console error, and — because an unanswered rotation may have committed — each
+ * an extra chance to replay a spent token. So a failure is remembered briefly and
+ * answered locally. Any session-store change (sign-in, sign-out, a sibling tab's
+ * session) invalidates it via `epoch`, and a success clears it.
+ */
+const FAILURE_COOLDOWN_MS = 3_000;
+let lastFailure: { at: number; epoch: number; result: RefreshResult } | null = null;
+
 export function refreshSessionDetailed(
   authBase: string,
   persist?: (token: string | null) => void,
@@ -289,6 +320,9 @@ export function refreshSessionDetailed(
   // also what makes "offline" the one outcome where trying again is provably safe.
   if (isOffline()) return Promise.resolve(done(null, "offline"));
   if (inFlight) return inFlight;
+  if (lastFailure && lastFailure.epoch === epoch && Date.now() - lastFailure.at < FAILURE_COOLDOWN_MS) {
+    return Promise.resolve(lastFailure.result);
+  }
   inFlight = (async () => {
     try {
       const locks = (
@@ -298,13 +332,15 @@ export function refreshSessionDetailed(
           };
         }
       ).navigator?.locks;
-      if (locks?.request) {
-        // Exclusive lock across all same-origin tabs; held for the whole refresh.
-        return await locks.request("tb-auth-refresh", () =>
-          performRefresh(authBase, persist, getRefreshToken),
-        );
-      }
-      return await performRefresh(authBase, persist, getRefreshToken);
+      const result = locks?.request
+        ? // Exclusive lock across all same-origin tabs; held for the whole refresh.
+          await locks.request("tb-auth-refresh", () => performRefresh(authBase, persist, getRefreshToken))
+        : await performRefresh(authBase, persist, getRefreshToken);
+      lastFailure =
+        result.outcome === "rejected" || result.outcome === "ambiguous"
+          ? { at: Date.now(), epoch, result }
+          : null;
+      return result;
     } finally {
       // Release the in-flight slot the moment this refresh settles so the next
       // refresh (the following token expiry) starts fresh. Concurrent callers

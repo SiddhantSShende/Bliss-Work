@@ -83,7 +83,7 @@ export function Settings() {
       />
       <div className="min-h-0 flex-1 overflow-auto p-6">
         <div className="mx-auto grid max-w-4xl grid-cols-1 gap-4 lg:grid-cols-2">
-          <SettingsSupport api={api} billingConfigured={Boolean(config.billingBase)} config={config} />
+          <SettingsSupport api={api} billingConfigured={Boolean(config.billingBase)} />
 
           <SettingRow
             icon={<Palette size={18} />}

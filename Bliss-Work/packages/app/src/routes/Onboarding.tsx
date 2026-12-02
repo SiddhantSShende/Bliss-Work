@@ -3,7 +3,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { Quote } from "lucide-react";
 import { Button, Card, Input, Logo } from "@taskboard/ui";
-import { ApiError, isMfaPending } from "@taskboard/shared";
+import { isMfaPending } from "@taskboard/shared";
 import { toast } from "sonner";
 import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
@@ -12,6 +12,7 @@ import { PasswordField } from "../features/PasswordField";
 import { GetAppButton } from "../features/GetAppButton";
 import { checkPassword } from "../lib/password";
 import { CaptchaField, useCaptcha } from "../features/Captcha";
+import { describeCreateOrgError } from "./createOrgError";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher";
 
 export function Onboarding() {
@@ -46,11 +47,8 @@ export function Onboarding() {
       broadcastSession(s);
       nav("/app");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 400) {
-        toast.error(t("onboarding.errors.incorrectSecurityCheckTitle"), { description: t("onboarding.errors.incorrectSecurityCheckDescription") });
-      } else {
-        toast.error(t("onboarding.errors.couldNotCreateOrg"), { description: String(err) });
-      }
+      const failure = describeCreateOrgError(err, t);
+      toast.error(failure.title, failure.description ? { description: failure.description } : undefined);
       // Single-use: the CAPTCHA the server just validated is dead now
       // regardless of why the request ultimately failed — a retry needs a
       // fresh one.
@@ -148,11 +146,13 @@ export function AuthLayout({
 }) {
   const { t } = useTranslation("auth");
   return (
-    // h-full + overflow-y-auto lets tall forms scroll on short screens (the
-    // #root ancestor is overflow-hidden).
-    <div className="relative flex h-full min-h-full w-full overflow-y-auto">
+    // The wrapper is exactly one viewport tall and never scrolls itself; each
+    // column owns its overflow. The hero is pinned (overflow-hidden) and only
+    // the form <main> scrolls, so tall forms stay reachable on short screens
+    // without dragging the hero along (the #root ancestor is overflow-hidden).
+    <div className="relative flex h-[100dvh] w-full overflow-hidden">
       {/* ── Brand hero (lg and up) ── animated gradient, constellation, quotes ── */}
-      <aside className="auth-hero relative hidden w-[46%] shrink-0 flex-col justify-between p-10 text-white lg:flex xl:w-1/2 xl:p-16">
+      <aside className="auth-hero relative hidden h-full w-[46%] shrink-0 flex-col overflow-hidden justify-between p-10 text-white lg:flex xl:w-1/2 xl:p-16">
         <div className="auth-grid pointer-events-none absolute inset-0" />
         <div className="animate-fade-up relative flex items-center gap-2.5">
           <Logo size={34} />
@@ -178,14 +178,18 @@ export function AuthLayout({
       </aside>
 
       {/* ── Form side ─────────────────────────────────────────────────────────── */}
-      <main className="relative flex flex-1 flex-col items-center justify-center p-4 sm:p-6">
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-surface-2 via-bg to-bg" />
+      {/* The scroll container. The background gradient lives on <main> itself
+          (not an absolutely-positioned child) so it stays put while the
+          content scrolls. The card / footer use auto margins rather than
+          justify-center to centre: auto margins collapse to zero on overflow,
+          so a tall form starts at the top instead of being clipped above it. */}
+      <main className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col items-center overflow-y-auto overflow-x-hidden bg-gradient-to-br from-surface-2 via-bg to-bg p-4 sm:p-6">
         {/* Reachable before sign-in, so someone who cannot read the current language can change it. */}
         <div className="absolute right-3 top-3 z-20 sm:right-5 sm:top-5">
           <LanguageSwitcher />
         </div>
 
-        <Card className="glass animate-fade-up relative z-10 my-auto w-full max-w-md p-6 shadow-card sm:p-8">
+        <Card className="glass animate-fade-up relative z-10 mt-auto w-full lg:mb-auto max-w-md p-6 shadow-card sm:p-8">
           <div className="mb-7">
             {/* Logo on the card for mobile, where the hero panel is hidden. */}
             <div className="mb-5 flex items-center gap-2.5 lg:hidden">
@@ -204,7 +208,7 @@ export function AuthLayout({
           </div>
         </Card>
 
-        <p className="relative z-10 mt-5 text-center text-xs text-muted lg:hidden">
+        <p className="relative z-10 mb-auto mt-5 text-center text-xs text-muted lg:hidden">
           <Trans
             i18nKey="auth:onboarding.authLayout.poweredBy"
             components={{ company: <span className="font-semibold text-fg/70" /> }}

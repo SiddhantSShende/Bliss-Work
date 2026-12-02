@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo } from "react";
 import { ApiClient, WsClient } from "@taskboard/shared";
 import type { PlatformConfig, RtcTransport } from "../platform";
 import { useSession } from "../store/session";
-import { isSessionDead, refreshSession } from "./refresh";
+import { ensureFreshSession, isSessionDead, refreshSession } from "./refresh";
 
 // How long before the access token's real expiry to refresh it proactively.
 // Comfortably inside the ~15min TTL so ordinary latency/clock drift can never
@@ -55,7 +55,19 @@ export function RuntimeProvider({
       integrationsBase: config.integrationsBase,
       billingBase: config.billingBase,
       presenceBase,
-      getToken,
+      // Pre-flight: a token that has already expired (the machine slept, or a
+      // background tab's throttled timer never fired the proactive refresh) is
+      // renewed BEFORE the request, not after the server has refused it. Without
+      // this every request in the burst that follows a wake-up goes out with a dead
+      // token, 401s, and only then refreshes — N console errors and N server-side
+      // rejections for one expiry. ensureFreshSession is single-flight and a no-op
+      // while the token is live, signed out, or offline; if it cannot produce a
+      // live token the request still goes out and the existing 401-replay in
+      // CoreTransport.req stays the fallback.
+      getToken: async () => {
+        await ensureFreshSession(config.authBase, config.persistToken, config.getRefreshToken);
+        return getToken();
+      },
       // Auto-recover from an expired access token: refresh (single-flight,
       // shared with bootstrap + WS) and let req() retry. null ⇒ refresh failed.
       refreshToken: () =>

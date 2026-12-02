@@ -7,6 +7,8 @@ import type { FlushPayload } from "./telemetryQueue";
 const mocks = vi.hoisted(() => ({
   /** Awaited inside the readiness gate, so a test can hold a flush open mid-flight. */
   gate: Promise.resolve() as Promise<void>,
+  /** What `canSendAuthedNow` answers: false = the token is expired / session dead. */
+  canSend: true,
   api: { sendBeacon: vi.fn() },
   config: { authBase: "", persistToken: () => {}, getRefreshToken: () => null } as {
     authBase: string;
@@ -19,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./runtime", () => ({ useRuntime: () => ({ api: mocks.api, config: mocks.config }) }));
 vi.mock("./refresh", () => ({
+  canSendAuthedNow: () => mocks.canSend,
   ensureFreshSession: async () => {
     await mocks.gate;
     return true;
@@ -63,6 +66,7 @@ beforeEach(() => {
     return { sessionId: "s1", accepted: p.events.length };
   });
   mocks.gate = Promise.resolve();
+  mocks.canSend = true;
   mocks.config.osActivityTracking = undefined;
   mocks.config.drainActivitySpans = undefined;
   setVisibility("visible");
@@ -339,5 +343,29 @@ describe("TelemetryBridge — G. web is untouched by the span path", () => {
     expect(actions()).toContain("idle.start");
     expect(sum("activeMs")).toBeGreaterThan(4 * MIN);
     expect(sum("activeMs")).toBeLessThan(30 * MIN);
+  });
+});
+
+describe("TelemetryBridge — pagehide goodbye", () => {
+  it("sends the closing beacon while the token is live", async () => {
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(payloads.some((p) => p.ended)).toBe(true);
+  });
+
+  it("does not fire a request that is certain to 401 when the token has expired", async () => {
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    mocks.api.sendBeacon.mockClear();
+    mocks.canSend = false;
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.api.sendBeacon).not.toHaveBeenCalled();
   });
 });

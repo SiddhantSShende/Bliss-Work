@@ -15,6 +15,22 @@
 # desktop/mobile release first.
 {
 	email {$ACME_EMAIL}
+	# Bearer credentials never reach the logs. The browser WebSocket API cannot set
+	# an Authorization header, so /ws?token=<access JWT> is how the socket
+	# authenticates, and Caddy's ERROR log writes the full request URI whenever the
+	# upstream is unreachable ("no upstreams available" during a restart): without
+	# this a 15-minute access token per reconnect attempt lands in `docker logs`.
+	# The Authorization header is already redacted by Caddy itself.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token REDACTED
+				}
+			}
+		}
+	}
 	# For a staging/private CA, uncomment:
 	# acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
 }
@@ -124,6 +140,15 @@
 		respond 404
 	}
 
+	# billing-svc ALSO has its own direct Razorpay receiver (POST /webhooks/razorpay, services/billing-svc/
+	# app/routes/razorpay_webhook.py). AEIV owns the ONE webhook registered in the Razorpay dashboard, so this
+	# one must never be reachable from the internet: otherwise someone could register it by accident (or
+	# probe it) through the /api/billing/* proxy below. Matched like @internal, regardless of prefix.
+	@rzdirect path */webhooks/razorpay */webhooks/razorpay/*
+	handle @rzdirect {
+		respond 404
+	}
+
 	# WebSocket upgrades (real-time fan-out) → ws-gateway. This MUST be a `handle`
 	# block (not a bare `reverse_proxy @ws`): a bare reverse_proxy directive sorts
 	# AFTER all handle blocks, so the catch-all `handle { … nginx }` below would
@@ -179,6 +204,11 @@
 	# (raw body), so nothing here may touch or buffer-transform the body.
 	@aeivwebhook path /api/v1/integrations/aeiv/billing/webhook
 	handle @aeivwebhook {
+		# Real events are a few KB. Cap well above that, far below the WAF's 12.5 MB default, so a signed-looking
+		# flood cannot make auth-svc buffer megabytes before the HMAC check. Over the cap -> 413 (AEIV retries/parks).
+		request_body {
+			max_size 1MB
+		}
 		rewrite * /v1/integrations/aeiv/billing/webhook
 		reverse_proxy {
 			import upstream auth-svc 8001
@@ -237,6 +267,8 @@
 	# in the browser as a failed preflight ("Failed to fetch"). Keep in
 	# lock-step with Caddyfile.waf.
 	handle_path /api/billing/* {
+		# Money/receipt/donor data: never stored by a shared cache or the browser's back/forward cache.
+		header Cache-Control "no-store"
 		reverse_proxy {
 			import upstream billing-svc 8010
 		}
@@ -304,7 +336,14 @@
 	# the <meta> one, and default-src 'self' does not cover blob:, so leaving it
 	# out here blocks that preview on the live site however the meta tag reads.
 	handle {
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# Razorpay Standard Checkout (donations, Settings > Support). The header CSP is enforced
+		# independently of (and in addition to) apps/web/index.html's <meta> CSP, so BOTH must name the same
+		# two Razorpay origins or the browser blocks checkout.js / the payment iframe: script-src gets ONLY
+		# https://checkout.razorpay.com, frame-src ONLY https://api.razorpay.com + https://checkout.razorpay.com.
+		# connect-src already allows https:, so Checkout's own API/telemetry calls need no new entry. Applied to the
+		# SPA shell only (this block), never to API responses or the marketing site. Razorpay publishes no official
+		# CSP host list: confirm in a TEST-mode checkout (docs/operations/BLISSWORK_DONATION_DEPLOYMENT_PLAN.md).
+		header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		reverse_proxy nginx:80
 	}
 

@@ -432,7 +432,8 @@ pub async fn leave_call(
         // reconnect policy gave up. That is recorded as a departure and nothing more; it never ends the call. No body, an unreadable
         // body or any other reason is the ordinary deliberate leave, exactly as before (an older client keeps its behaviour, and a
         // leave must always be accepted).
-        let connection_lost = leave_reason(&ctx.body).as_deref() == Some(LEAVE_REASON_CONNECTION_LOST);
+        let connection_lost =
+            leave_reason(&ctx.body).as_deref() == Some(LEAVE_REASON_CONNECTION_LOST);
         let outcome = if connection_lost {
             slog::info(
                 "participant reported a lost connection",
@@ -545,8 +546,13 @@ pub async fn end_call(
             .await
             .map_err(|e| map_store_error(&e))?
         {
-            ended_call_side_effects(&state, &ended, &ctx.user.to_string(), end_reason::HOST_ENDED)
-                .await;
+            ended_call_side_effects(
+                &state,
+                &ended,
+                &ctx.user.to_string(),
+                end_reason::HOST_ENDED,
+            )
+            .await;
         }
         Ok(empty_response(204))
     })
@@ -982,7 +988,10 @@ async fn handle_room_event(state: &AppState, event: crate::livekit::RoomEvent) {
                             ],
                         );
                     }
-                    Ok((_, outcome @ (RoomFinishedOutcome::Present | RoomFinishedOutcome::InGrace))) => {
+                    Ok((
+                        _,
+                        outcome @ (RoomFinishedOutcome::Present | RoomFinishedOutcome::InGrace),
+                    )) => {
                         // Not an ending: the room is gone but the call is not; `expire_empty_calls` decides once the grace passes.
                         metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => "room_finished", "outcome" => "deferred").increment(1);
                         slog::info(

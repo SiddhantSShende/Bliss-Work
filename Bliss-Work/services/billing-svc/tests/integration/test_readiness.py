@@ -27,6 +27,8 @@ async def test_ready_when_razorpay_disabled(db_app, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_ready_fails_when_webhook_secret_missing(db_app, monkeypatch):
+    # Only when the DIRECT webhook receiver is deliberately enabled is its signing secret mandatory.
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)
     monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
     monkeypatch.setattr("app.config.settings.razorpay_key_id", "key")
     monkeypatch.setattr("app.config.settings.razorpay_key_secret", "secret")
@@ -52,3 +54,20 @@ async def test_ready_when_all_razorpay_config_present(db_app, monkeypatch):
     r = await _get_ready()
     assert r.status_code == 200
     assert r.json()["status"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_donations_only_config_is_ready_without_a_webhook_secret_and_keeps_credit_purchases_off(db_app, monkeypatch):
+    """AEIV holds the webhook signing secret: API credentials alone must not take billing-svc out of rotation."""
+    from app.config import settings
+
+    monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
+    monkeypatch.setattr("app.config.settings.razorpay_key_id", "rzp_test_key")
+    monkeypatch.setattr("app.config.settings.razorpay_key_secret", "secret")
+    monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "")
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", False)
+
+    r = await _get_ready()
+    assert r.status_code == 200 and r.json()["status"] == "ready"
+    assert settings.razorpay_api_ready is True      # donations can create orders
+    assert settings.razorpay_ready is False         # credit purchases (webhook-verified INR flow) stay off

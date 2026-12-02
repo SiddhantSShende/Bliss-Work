@@ -47,9 +47,12 @@ def verify_event_signature(
     sigs: list[str] = []
     for item in header.split(","):
         k, _, v = item.strip().partition("=")
-        if k == "t" and v.isdigit():
+        # ASCII only, and bounded: str.isdigit() is true for e.g. "\u00b2" (int() then raises), a 5000-digit string
+        # trips int()'s conversion limit, and compare_digest() raises TypeError on a non-ASCII str. Each of those
+        # would be a 500 from an UNAUTHENTICATED endpoint; a malformed header must simply fail verification.
+        if k == "t" and v.isascii() and v.isdigit() and len(v) <= 12:
             t_val = int(v)
-        elif k == "v1" and v:
+        elif k == "v1" and v and v.isascii() and len(v) <= 256:
             sigs.append(v)
     if t_val is None or not sigs or abs(now - t_val) > tolerance:
         return False

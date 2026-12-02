@@ -1,8 +1,9 @@
 """Internal client for billing-svc's donation endpoints (X-Internal-Token, service to service).
 
-billing-svc owns donation records; auth-svc owns the AEIV credentials, the public webhook and
-the reconciliation job. Everything that crosses between them goes through here, so billing-svc
-never holds an AEIV secret and no AEIV event is ever applied without being stored first.
+billing-svc owns donation records AND the Razorpay credentials/verification; auth-svc owns the AEIV event secrets
+and the public AEIV webhook. The only thing that crosses is a stored, signature-verified AEIV event
+(`forward_donation_event`), so billing-svc never holds an AEIV secret and no event is forwarded before it is stored.
+(The AEIV-hosted-checkout calls -- get_donation, list_pending, apply_snapshot -- were retired with that flow.)
 
 Failures are typed so callers can choose: `BillingSvcError.transient` means "try again later"
 (unreachable, 5xx, 429, or an auth/config problem an operator must fix); the event inbox and
@@ -18,6 +19,7 @@ from ..config import settings
 _TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 _transport: httpx.AsyncBaseTransport | None = None
 _PREFIX = "/internal/v1/billing/donations"
+FORWARD_OUTCOMES = frozenset({"processed", "ignored", "duplicate", "retry"})
 
 
 class BillingSvcError(Exception):
@@ -60,34 +62,17 @@ async def _call(method: str, path: str, *, params: dict | None = None, body: dic
     return data
 
 
-async def get_donation(donation_id: str) -> dict | None:
-    """billing-svc's own record of a donation, or None if it has none."""
-    try:
-        return await _call("GET", f"/{donation_id}")
-    except BillingSvcError as exc:
-        if exc.status == 404:
-            return None
-        raise
+async def forward_donation_event(*, event_id: str, event_type: str, data: dict) -> dict:
+    """Hand a signed, stored AEIV event that names Razorpay donation ids to billing-svc.
 
+    billing-svc treats it as a HINT: it records the event (deduplicated on `eventId`), asks Razorpay what really
+    happened and applies that. auth-svc decides nothing. Answer: `{"outcome": "processed" | "ignored" |
+    "duplicate" | "retry", "donationId"?: str}`.
 
-async def list_pending(*, min_age_minutes: int, max_age_days: int, limit: int) -> list[dict]:
-    data = await _call("GET", "/pending", params={
-        "min_age_minutes": min_age_minutes, "max_age_days": max_age_days, "limit": limit})
-    items = data.get("donations")
-    return [d for d in items if isinstance(d, dict) and d.get("id")] if isinstance(items, list) else []
-
-
-async def apply_snapshot(*, trigger: str, data: dict, event_id: str | None = None, event_type: str | None = None) -> str:
-    """Hand an AEIV donation snapshot to billing-svc, which applies it by version under the
-    donation's row lock. Returns billing-svc's outcome word (applied, unchanged, stale,
-    mismatch, orphaned, invalid)."""
-    body: dict = {"trigger": trigger, "data": data}
-    if event_id:
-        body["eventId"] = event_id
-    if event_type:
-        body["eventType"] = event_type
-    out = await _call("POST", "/apply", body=body)
+    `processed`/`ignored`/`duplicate` finish the event; `retry` and every transient failure (unreachable, 5xx,
+    429, 401/403/404/405 = deployment skew or configuration) keep it queued -- an event is never dropped here."""
+    out = await _call("POST", "/events", body={"eventId": event_id, "eventType": event_type, "data": data})
     outcome = out.get("outcome")
-    if not isinstance(outcome, str):
+    if outcome not in FORWARD_OUTCOMES:
         raise BillingSvcError(502, "bad_response")
-    return outcome
+    return out

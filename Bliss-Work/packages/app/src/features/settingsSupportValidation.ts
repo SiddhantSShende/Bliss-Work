@@ -19,15 +19,35 @@ export type SupportValidationErrorCode =
   | "subjectRequired"
   | "requirementsRequired";
 export const DONATION_AMOUNTS_USD = [1, 5, 10, 25] as const;
+export const MIN_DONATION_USD = 1;
 export const MAX_DONATION_USD = 1_000_000;
 
-/** `max` is the server's configured cap (GET /api/v1/billing/donations/limits); the default is only the
- *  contract's own ceiling, used until that answer is known. The server enforces the real limit either way. */
-export function parseDonationAmount(input: string, max: number = MAX_DONATION_USD): number | null {
-  const normalized = input.trim();
-  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
-  const amount = Number(normalized);
-  return Number.isFinite(amount) && amount >= 1 && amount <= max ? amount : null;
+/** A USD amount typed by the donor, as whole CENTS. Parsed from the decimal text itself (never `Number * 100`),
+ *  so 0.07 or 1.15 cannot drift by a cent. At most two decimals; null when malformed or outside [min, max]
+ *  (both in dollars, from GET /donations/config; the defaults are only the contract's own bounds until it is
+ *  known). The server enforces the real limits either way. */
+export function parseDonationAmountCents(
+  input: string,
+  max: number = MAX_DONATION_USD,
+  min: number = MIN_DONATION_USD,
+): number | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(input.trim());
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) return null;
+  const minCents = Math.round(min * 100);
+  const maxCents = Math.round(max * 100);
+  return cents >= minCents && cents <= maxCents ? cents : null;
+}
+
+/** The same, as dollars (cents / 100 is the single float conversion, done last, for the request body). */
+export function parseDonationAmount(
+  input: string,
+  max: number = MAX_DONATION_USD,
+  min: number = MIN_DONATION_USD,
+): number | null {
+  const cents = parseDonationAmountCents(input, max, min);
+  return cents === null ? null : cents / 100;
 }
 
 export function isValidWorkEmail(input: string): boolean {

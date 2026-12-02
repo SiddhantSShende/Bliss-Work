@@ -1,10 +1,9 @@
-"""Donations on AEIV's hosted checkout ("Design 1"): creating the pending record, history, isolation,
-the guards, and that the earlier direct-Razorpay rows keep working.
+"""BlissWork-owned donations: creating the pending record (provider razorpay_usd), history, isolation, the guards,
+the config the UI reads, and that the earlier rows (direct-Razorpay 'razorpay', AEIV-hosted 'aeiv') are untouched.
 
-billing-svc never talks to AEIV or Razorpay for a donation: creating one only writes a `pending` row.
-Applying AEIV's state (events, pull snapshots) is tested in test_donation_events.py. Postgres is real.
-Behaviours of the earlier direct-Razorpay *creation* flow (FX conversion, receipt recovery, Razorpay-side
-confirmation) were removed with it, not ported; only the webhook that settles its existing rows remains.
+Creating a donation only writes a `pending` row; it never calls Razorpay. Payment lifecycle is in
+test_donation_payments.py, provider events in test_donation_provider_events.py, the retired AEIV-hosted
+snapshot ingestion in test_donation_events.py. Postgres is real.
 """
 from __future__ import annotations
 
@@ -24,6 +23,17 @@ ORG = "11111111-1111-1111-1111-111111111111"
 OTHER_ORG = "22222222-2222-2222-2222-222222222222"
 MEMBER = "33333333-3333-3333-3333-333333333333"
 OTHER_MEMBER = "44444444-4444-4444-4444-444444444444"
+
+
+@pytest.fixture(autouse=True)
+def _donations_configured(monkeypatch):
+    """Test-mode Razorpay API credentials (never real, never a webhook secret: that belongs to AEIV)."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "razorpay_enabled", True)
+    monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_unit")
+    monkeypatch.setattr(settings, "razorpay_key_secret", "unit-key-secret")
+    monkeypatch.setattr(settings, "donations_enabled", True)
 
 
 def _as(user_id: str = MEMBER, org_id: str = ORG, roles: list[str] | None = None) -> httpx.AsyncClient:
@@ -85,24 +95,24 @@ async def test_a_member_can_create_a_pending_usd_donation_in_integer_cents(db_ap
         response = await _donate(client, "25.50")
     assert response.status_code == 201
     body = response.json()
-    assert body["status"] == "pending" and body["currency"] == "USD" and body["provider"] == "aeiv"
+    assert body["status"] == "pending" and body["currency"] == "USD" and body["provider"] == "razorpay_usd"
     assert body["amountMinor"] == 2550 and body["amountUsd"] == "25.50" and body["amountRefundedMinor"] == 0
     # Nothing that belongs to a payment gateway is ever returned or stored for a donation.
     assert not {"gatewayOrderId", "razorpayKeyId", "gatewayEnabled", "donorEmail", "donorName"} & set(body)
     row = await _scalar("SELECT row_to_json(d) FROM support_donations d")
-    assert row["payment_provider"] == "aeiv" and row["amount_minor"] == 2550 and row["aeiv_version"] == 0
-    assert row["gateway_order_id"] is None and row["aeiv_order_id"] is None
+    assert row["payment_provider"] == "razorpay_usd" and row["amount_minor"] == 2550
+    assert row["gateway_order_id"] is None and row["aeiv_order_id"] is None  # no order until checkout
     assert str(row["org_id"]) == ORG and str(row["user_id"]) == MEMBER
 
 
 @pytest.mark.asyncio
 async def test_the_client_cannot_claim_a_status_or_extra_fields(db_app):
     """There is no field a caller can send to mark a donation paid or to carry donor details: unknown
-    fields are ignored and the status can only come from a verified AEIV snapshot."""
+    fields are ignored and the status can only come from Razorpay's own answer."""
     async with _as() as client:
         donation = (await _donate(client, "5", status="completed", aeivVersion=9, donorEmail="x@y.z",
                                   amountRefundedMinor=500, paymentProvider="razorpay")).json()
-    assert donation["status"] == "pending" and donation["amountRefundedMinor"] == 0 and donation["provider"] == "aeiv"
+    assert donation["status"] == "pending" and donation["amountRefundedMinor"] == 0 and donation["provider"] == "razorpay_usd"
     assert await _scalar("SELECT aeiv_version FROM support_donations") == 0
 
 
@@ -129,7 +139,6 @@ async def test_the_same_idempotency_key_returns_the_same_donation(db_app):
 @pytest.mark.asyncio
 async def test_disabling_new_donations_preserves_existing_history_and_settlement(db_app, monkeypatch):
     from app.config import settings
-    from app.main import app
 
     async with _as() as client:
         existing = (await _donate(client, "5", key="existing")).json()
@@ -140,31 +149,11 @@ async def test_disabling_new_donations_preserves_existing_history_and_settlement
     assert refused.status_code == 503
     assert retry.status_code == 201 and retry.json()["id"] == existing["id"]
     assert await _scalar("SELECT count(*) FROM support_donations") == 1
-    token = "test-internal-token"
-    monkeypatch.setattr(settings, "internal_token", token)
-    snapshot = {
-        "donation_id": existing["id"],
-        "aeiv_order_id": "ord_test_donation_switch",
-        "status": "paid",
-        "amount_minor": 500,
-        "currency": "USD",
-        "amount_refunded_minor": 0,
-        "payment_reference": "pay_test_donation_switch",
-        "paid_at": "2026-11-24T09:00:00Z",
-        "organization_ref": ORG,
-        "user_ref": MEMBER,
-        "version": 1,
-    }
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as internal:
-        settled = await internal.post(
-            "/internal/v1/billing/donations/apply",
-            json={"trigger": "event", "eventId": "evt_test_donation_switch", "eventType": "donation.paid", "data": snapshot},
-            headers={"X-Internal-Token": token},
-        )
-    assert settled.status_code == 200 and settled.json()["outcome"] == "applied"
     async with _as() as client:
         history = await client.get("/api/v1/billing/donations")
-    assert history.status_code == 200 and history.json()[0]["status"] == "completed"
+        cfg = (await client.get("/api/v1/billing/donations/config")).json()
+    assert history.status_code == 200 and history.json()[0]["id"] == existing["id"]
+    assert cfg["enabled"] is False and cfg["reason"] == "disabled" and cfg["razorpayKeyId"] is None
 
 
 @pytest.mark.asyncio
@@ -261,10 +250,11 @@ async def _razorpay_capture(order_id: str, amount: int, currency: str) -> httpx.
 
 
 @pytest.mark.asyncio
-async def test_a_razorpay_event_cannot_settle_an_aeiv_owned_donation(db_app, monkeypatch):
-    """AEIV is the payment authority: even a correctly signed Razorpay capture that happens to name an
-    order id stored on an AEIV-owned donation changes nothing here."""
+async def test_a_direct_razorpay_webhook_cannot_settle_a_blisswork_usd_donation(db_app, monkeypatch):
+    """Donations are settled only by sync_donation (Razorpay's own answer): even a correctly signed direct
+    capture that names the order stored on a razorpay_usd donation changes nothing."""
     monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "test-webhook-secret")
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)
     async with _as() as client:
         donation = (await _donate(client, "5")).json()
     await _sql_exec("UPDATE support_donations SET gateway_order_id = 'order_AEIVOWNED' WHERE id = CAST(:i AS uuid)", i=donation["id"])
@@ -280,6 +270,7 @@ async def test_a_donation_from_the_earlier_direct_flow_is_still_settled_by_its_w
     from app.db import get_engine
 
     monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "test-webhook-secret")
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)
     legacy_id = str(uuid.uuid4())
     async with get_engine().begin() as conn:
         await conn.execute(text(
@@ -295,23 +286,66 @@ async def test_a_donation_from_the_earlier_direct_flow_is_still_settled_by_its_w
 # --- abuse guards -------------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_a_second_donation_is_refused_while_the_first_is_still_open(db_app):
+async def test_an_open_unpaid_donation_is_reused_or_superseded_never_duplicated(db_app):
     from app.donation_metrics import IN_PROGRESS_REFUSED
 
     before = IN_PROGRESS_REFUSED._value.get()
     async with _as() as client:
         first = await _donate(client, "5", key="a")
         assert first.status_code == 201
-        second = await _donate(client, "7", key="b")
-        assert second.status_code == 409 and "in progress" in second.json()["error"]["message"]
-        # The donor continues from their history: exactly one pending donation, the first.
-        pending = [d for d in (await client.get("/api/v1/billing/donations")).json() if d["status"] == "pending"]
-        assert [d["id"] for d in pending] == [first.json()["id"]]
+        # Same amount, new key, nothing was ever sent to Razorpay: the donor simply continues with the first.
+        same = await _donate(client, "5", key="b")
+        assert same.status_code == 201 and same.json()["id"] == first.json()["id"]
+        # A different amount supersedes the never-paid one (cancelled, audited) and creates exactly one new donation.
+        other = await _donate(client, "7", key="c")
+        assert other.status_code == 201 and other.json()["id"] != first.json()["id"]
+        statuses = {d["id"]: d["status"] for d in (await client.get("/api/v1/billing/donations")).json()}
+        assert statuses[first.json()["id"]] == "cancelled" and statuses[other.json()["id"]] == "pending"
+        assert await _scalar("SELECT count(*) FROM support_donation_transitions WHERE to_status = 'cancelled' AND note LIKE 'superseded%'") == 1
         # Retrying the SAME request is not "another donation": it returns the same one.
-        again = await _donate(client, "5", key="a")
-        assert again.status_code == 201 and again.json()["id"] == first.json()["id"]
+        again = await _donate(client, "7", key="c")
+        assert again.status_code == 201 and again.json()["id"] == other.json()["id"]
+        # Once a Razorpay order exists the donor must finish (or cancel) that donation first.
+        await _sql_exec("UPDATE support_donations SET gateway_order_id = 'order_OPEN0001', status = 'processing' WHERE id = CAST(:i AS uuid)",
+                        i=other.json()["id"])
+        blocked = await _donate(client, "9", key="d")
+        assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "DONATION_IN_PROGRESS"
     assert IN_PROGRESS_REFUSED._value.get() == before + 1
-    assert await _scalar("SELECT count(*) FROM support_donations") == 1
+
+
+@pytest.mark.asyncio
+async def test_the_direct_razorpay_webhook_is_off_by_default(db_app):
+    """AEIV owns the single registered Razorpay webhook: this receiver answers 404 unless deliberately enabled."""
+    from app.main import app
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.post("/webhooks/razorpay", content=b"{}", headers={"x-razorpay-signature": "x"})
+    assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_config_reports_exactly_what_the_ui_may_offer(db_app, monkeypatch):
+    from app.config import settings
+
+    async with _as() as client:
+        ok = (await client.get("/api/v1/billing/donations/config")).json()
+        assert ok == {"enabled": True, "reason": None, "currency": "USD", "minUsd": 1, "maxUsd": settings.donation_max_usd,
+                      "presetsUsd": [1, 5, 10, 25], "razorpayKeyId": "rzp_test_unit", "mode": "test", "paypalEnabled": False}
+        assert "unit-key-secret" not in json.dumps(ok)
+        monkeypatch.setattr(settings, "razorpay_key_secret", "")
+        assert (await client.get("/api/v1/billing/donations/config")).json()["reason"] == "not_configured"
+        monkeypatch.setattr(settings, "razorpay_key_secret", "s")
+        monkeypatch.setattr(settings, "razorpay_key_id", "rzp_live_abc")
+        live = (await client.get("/api/v1/billing/donations/config")).json()
+        assert live["enabled"] is False and live["reason"] == "live_not_authorised" and live["razorpayKeyId"] is None
+        monkeypatch.setattr(settings, "donations_allow_live", True)
+        assert (await client.get("/api/v1/billing/donations/config")).json()["enabled"] is True
+        # PayPal is never advertised unless explicitly switched on after Razorpay confirms it.
+        assert (await client.get("/api/v1/billing/donations/config")).json()["paypalEnabled"] is False
+        # Creating a donation while not configured is refused with a machine-readable code.
+        monkeypatch.setattr(settings, "razorpay_enabled", False)
+        refused = await _donate(client, "5", key="x")
+        assert refused.status_code == 503 and refused.json()["error"]["code"] == "DONATIONS_NOT_CONFIGURED"
 
 
 @pytest.mark.asyncio

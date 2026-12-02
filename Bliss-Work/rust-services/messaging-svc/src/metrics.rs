@@ -103,7 +103,8 @@ pub const ALL_END_REASONS: [&str; 9] = [
 
 /// The reasons nobody asked for - a rule fired, rather than a host acting or the schedule running out. Only these are counted on
 /// `messaging_meetings_terminated_unexpectedly_total`.
-pub const UNEXPECTED_END_REASONS: [&str; 4] = ["one_to_one_gone", "abandoned", "empty", "room_finished"];
+pub const UNEXPECTED_END_REASONS: [&str; 4] =
+    ["one_to_one_gone", "abandoned", "empty", "room_finished"];
 
 /// The `(rule, outcome)` pairs `messaging_meeting_cleanup_operations_total` can carry.
 pub const CLEANUP_SERIES: [(&str, &str); 16] = [
@@ -140,7 +141,8 @@ pub const FAILURE_RULES: [&str; 8] = [
 /// Registers every meeting-lifecycle series at zero (see above). Called from `preregister_call_metrics`.
 fn preregister_meeting_metrics() {
     for call_type in ["direct", "group", "unknown"] {
-        metrics::counter!("messaging_meeting_heartbeat_timeouts_total", "call_type" => call_type).absolute(0);
+        metrics::counter!("messaging_meeting_heartbeat_timeouts_total", "call_type" => call_type)
+            .absolute(0);
         metrics::counter!("messaging_meeting_reconnections_total", "call_type" => call_type, "reason" => "presence_restored").absolute(0);
         for reason in ALL_END_REASONS {
             metrics::counter!("messaging_meetings_terminated_total", "call_type" => call_type, "reason" => reason).absolute(0);
@@ -153,7 +155,8 @@ fn preregister_meeting_metrics() {
         metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => rule, "outcome" => outcome).absolute(0);
     }
     for rule in FAILURE_RULES {
-        metrics::counter!("messaging_meeting_lifecycle_transition_failures_total", "rule" => rule).absolute(0);
+        metrics::counter!("messaging_meeting_lifecycle_transition_failures_total", "rule" => rule)
+            .absolute(0);
     }
     metrics::gauge!("messaging_active_meetings").set(0.0);
 }
@@ -311,7 +314,9 @@ mod tests {
     }
 
     fn series<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
-        text.lines().filter(|l| l.starts_with(name) && !l.starts_with('#')).collect()
+        text.lines()
+            .filter(|l| l.starts_with(name) && !l.starts_with('#'))
+            .collect()
     }
 
     /// Every one of the seven contracted metrics exists from start, under its exact name, with its exact label names.
@@ -319,21 +324,45 @@ mod tests {
     fn the_seven_meeting_metrics_are_exposed_at_zero_with_the_contracted_labels() {
         let text = rendered(|| {});
         for (name, labels) in [
-            ("messaging_meetings_terminated_total", &["call_type", "reason"][..]),
-            ("messaging_meetings_terminated_unexpectedly_total", &["call_type", "reason"][..]),
-            ("messaging_meeting_reconnections_total", &["call_type", "reason"][..]),
-            ("messaging_meeting_heartbeat_timeouts_total", &["call_type"][..]),
-            ("messaging_meeting_cleanup_operations_total", &["rule", "outcome"][..]),
-            ("messaging_meeting_lifecycle_transition_failures_total", &["rule"][..]),
+            (
+                "messaging_meetings_terminated_total",
+                &["call_type", "reason"][..],
+            ),
+            (
+                "messaging_meetings_terminated_unexpectedly_total",
+                &["call_type", "reason"][..],
+            ),
+            (
+                "messaging_meeting_reconnections_total",
+                &["call_type", "reason"][..],
+            ),
+            (
+                "messaging_meeting_heartbeat_timeouts_total",
+                &["call_type"][..],
+            ),
+            (
+                "messaging_meeting_cleanup_operations_total",
+                &["rule", "outcome"][..],
+            ),
+            (
+                "messaging_meeting_lifecycle_transition_failures_total",
+                &["rule"][..],
+            ),
             ("messaging_active_meetings", &[][..]),
         ] {
             let lines = series(&text, name);
             assert!(!lines.is_empty(), "{name} is not exposed at start");
             for line in lines {
                 for label in labels {
-                    assert!(line.contains(&format!("{label}=\"")), "{name} lost label {label}: {line}");
+                    assert!(
+                        line.contains(&format!("{label}=\"")),
+                        "{name} lost label {label}: {line}"
+                    );
                 }
-                assert!(line.ends_with(" 0") || line.ends_with(" 0.0"), "{name} is not at zero at start: {line}");
+                assert!(
+                    line.ends_with(" 0") || line.ends_with(" 0.0"),
+                    "{name} is not at zero at start: {line}"
+                );
             }
         }
     }
@@ -342,16 +371,50 @@ mod tests {
     #[test]
     fn meeting_label_values_are_bounded_and_the_series_count_is_exact() {
         let text = rendered(|| {});
-        assert_eq!(series(&text, "messaging_meetings_terminated_total").len(), 3 * ALL_END_REASONS.len());
-        assert_eq!(series(&text, "messaging_meetings_terminated_unexpectedly_total").len(), 3 * UNEXPECTED_END_REASONS.len());
-        assert_eq!(series(&text, "messaging_meeting_cleanup_operations_total").len(), CLEANUP_SERIES.len());
-        assert_eq!(series(&text, "messaging_meeting_lifecycle_transition_failures_total").len(), FAILURE_RULES.len());
+        assert_eq!(
+            series(&text, "messaging_meetings_terminated_total").len(),
+            3 * ALL_END_REASONS.len()
+        );
+        assert_eq!(
+            series(&text, "messaging_meetings_terminated_unexpectedly_total").len(),
+            3 * UNEXPECTED_END_REASONS.len()
+        );
+        assert_eq!(
+            series(&text, "messaging_meeting_cleanup_operations_total").len(),
+            CLEANUP_SERIES.len()
+        );
+        assert_eq!(
+            series(
+                &text,
+                "messaging_meeting_lifecycle_transition_failures_total"
+            )
+            .len(),
+            FAILURE_RULES.len()
+        );
         for line in series(&text, "messaging_meetings_terminated_total") {
-            let reason = line.split("reason=\"").nth(1).and_then(|r| r.split('"').next()).unwrap();
-            assert!(ALL_END_REASONS.contains(&reason), "{reason} is outside the bounded set");
+            let reason = line
+                .split("reason=\"")
+                .nth(1)
+                .and_then(|r| r.split('"').next())
+                .unwrap();
+            assert!(
+                ALL_END_REASONS.contains(&reason),
+                "{reason} is outside the bounded set"
+            );
         }
         for (_, outcome) in CLEANUP_SERIES {
-            assert!(["ended", "deferred", "error", "closed", "marked", "confirmed", "sfu_error"].contains(&outcome));
+            assert!(
+                [
+                    "ended",
+                    "deferred",
+                    "error",
+                    "closed",
+                    "marked",
+                    "confirmed",
+                    "sfu_error"
+                ]
+                .contains(&outcome)
+            );
         }
     }
 
@@ -366,18 +429,36 @@ mod tests {
         let value = |name: &str, reason: &str| -> f64 {
             series(&text, name)
                 .into_iter()
-                .find(|l| l.contains("call_type=\"group\"") && l.contains(&format!("reason=\"{reason}\"")))
+                .find(|l| {
+                    l.contains("call_type=\"group\"") && l.contains(&format!("reason=\"{reason}\""))
+                })
                 .and_then(|l| l.rsplit(' ').next())
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(f64::NAN)
         };
         for reason in ["empty", "host_ended", "scheduled_end", "room_finished"] {
-            assert_eq!(value("messaging_meetings_terminated_total", reason), 1.0, "{reason} not counted as terminated");
+            assert_eq!(
+                value("messaging_meetings_terminated_total", reason),
+                1.0,
+                "{reason} not counted as terminated"
+            );
         }
-        assert_eq!(value("messaging_meetings_terminated_unexpectedly_total", "empty"), 1.0);
-        assert_eq!(value("messaging_meetings_terminated_unexpectedly_total", "room_finished"), 1.0);
+        assert_eq!(
+            value("messaging_meetings_terminated_unexpectedly_total", "empty"),
+            1.0
+        );
+        assert_eq!(
+            value(
+                "messaging_meetings_terminated_unexpectedly_total",
+                "room_finished"
+            ),
+            1.0
+        );
         for reason in ["host_ended", "scheduled_end"] {
-            assert!(value("messaging_meetings_terminated_unexpectedly_total", reason).is_nan(), "{reason} must never be an unexpected termination");
+            assert!(
+                value("messaging_meetings_terminated_unexpectedly_total", reason).is_nan(),
+                "{reason} must never be an unexpected termination"
+            );
         }
     }
 }

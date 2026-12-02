@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
-import { ensureFreshSession, isOffline, isSessionDead, refreshSession } from "./refresh";
+import { canSendAuthedNow, ensureFreshSession, isOffline, isSessionDead, refreshSession } from "./refresh";
 
 const AUTH = "https://auth.example.test";
 const USER: SessionDTO["user"] = {
@@ -229,5 +229,61 @@ describe("refreshSession on desktop (body-token fallback)", () => {
 
     const [, init] = fetchMock.mock.calls[0]!;
     expect(init?.body).toBeUndefined();
+  });
+});
+
+describe("canSendAuthedNow (the unload-path gate)", () => {
+  it("is true only with a live token, online, session not dead — and never touches the network", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(canSendAuthedNow()).toBe(false); // signed out
+    signInExpiringIn(10 * 60_000);
+    expect(canSendAuthedNow()).toBe(true);
+    signInExpiringIn(-1_000); // lapsed
+    expect(canSendAuthedNow()).toBe(false);
+    signInExpiringIn(2_000); // inside the 5 s margin
+    expect(canSendAuthedNow()).toBe(false);
+    signInExpiringIn(10 * 60_000);
+    setOnline(false);
+    expect(canSendAuthedNow()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("refreshSession after a failed refresh (burst cooldown)", () => {
+  it("answers the rest of the burst locally instead of re-calling /auth/refresh", async () => {
+    const fetchMock = refreshReplies({ code: "missing" }, 401);
+    signInExpiringIn(-1_000);
+    expect(await refreshSession(AUTH)).toBeNull();
+    expect(await refreshSession(AUTH)).toBeNull();
+    expect(await refreshSession(AUTH)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries again once the cooldown has passed", async () => {
+    const fetchMock = refreshReplies({ code: "missing" }, 401);
+    signInExpiringIn(-1_000);
+    await refreshSession(AUTH);
+    vi.setSystemTime(Date.now() + 3_500);
+    await refreshSession(AUTH);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("is forgotten the moment the session changes (a fresh sign-in must not inherit the failure)", async () => {
+    const fetchMock = refreshReplies({ code: "missing" }, 401);
+    signInExpiringIn(-1_000);
+    await refreshSession(AUTH);
+    signInExpiringIn(-1_000); // any session-store change
+    await refreshSession(AUTH);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("never caches a success: the next expiry refreshes normally", async () => {
+    const fetchMock = refreshReplies({ accessToken: "new", expiresIn: 900, user: USER } as SessionDTO);
+    signInExpiringIn(-1_000);
+    expect((await refreshSession(AUTH))?.accessToken).toBe("new");
+    signInExpiringIn(-1_000);
+    await refreshSession(AUTH);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

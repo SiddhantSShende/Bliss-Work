@@ -1,15 +1,18 @@
 /**
  * createOrg / acceptInvite / leaveOrg for an identity with MFA enrolled.
  *
- * createOrg always creates a brand-new user row for a brand-new org (see
- * auth-svc's `POST /auth/orgs`, `response_model=SessionDTO`, no MFA branch) —
- * a row that has never enrolled MFA for that org, so it can never answer with
- * an MfaPendingDTO and is tested for the plain-session case only.
+ * createOrg and acceptInvite can both put an EXISTING identity into a new org.
+ * Enrolment is per-membership, so the fresh row has no factor of its own, but
+ * the identity's other memberships do — auth-svc therefore answers both with the
+ * same MfaPendingDTO that /auth/login returns (the org/membership IS created;
+ * the challenge signs the user into it): `POST /auth/orgs` and `POST
+ * /auth/invites/accept` are both `response_model=SessionDTO | MfaPendingDTO`
+ * (routes/mfa_service.py::pending_for_new_membership).
  *
- * acceptInvite CAN join an existing identity into the org, so auth-svc answers
- * it with the same MfaPendingDTO that /auth/login returns (the membership IS
- * created; the challenge signs the user into it) — see `POST
- * /auth/invites/accept`, `response_model=SessionDTO | MfaPendingDTO`.
+ * createOrg used to be parsed as a bare SessionDTO. That turned the 201 above
+ * into a client-side "invalid response from server" (status 502, local), so the
+ * UI reported a failed creation for a workspace that had been created — and a
+ * retry then needed a fresh CAPTCHA. Guarded below.
  * leaveOrg takes an optional step-up body, sent only when given.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -68,9 +71,27 @@ describe.each([
   });
 });
 
+describe("createOrg for an identity with MFA enrolled elsewhere", () => {
+  it("returns the MFA challenge, not a 502 parse error, for the 201 the server sends", async () => {
+    stubFetch(() => json(201, PENDING));
+
+    const result = await client().createOrg(CREATE);
+
+    expect(isMfaPending(result)).toBe(true);
+    expect(result).toMatchObject({ pendingToken: "pend-1", methods: ["totp"], enrollmentRequired: false });
+  });
+
+  it("still rejects a 201 that is neither a session nor a challenge", async () => {
+    stubFetch(() => json(201, { accessToken: "only-a-token" }));
+
+    const err = await client().createOrg(CREATE).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 502, local: true });
+  });
+});
+
 describe("acceptInvite", () => {
-  // Only acceptInvite can join an already-enrolled identity into a new org -
-  // createOrg's user row is always brand new, so it has no such case.
   it("returns the MFA challenge, not a parse error, for an identity with MFA enrolled", async () => {
     stubFetch(() => json(201, PENDING));
 

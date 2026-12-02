@@ -41,4 +41,4 @@ GRANT CONNECT ON DATABASE telemetry_test_db TO telemetry_app_test;
 SQL
 export BLISS_DOCKER_NET="$network"
 export BLISS_EXTRA_ENV="CARGO_NET_OFFLINE=true BLISS_TEST_TELEMETRY_ADMIN_URL=postgres://postgres:$admin_pw@telemetry-test/telemetry_test_db BLISS_TEST_TELEMETRY_APP_URL=postgres://telemetry_app_test:$app_pw@telemetry-test/telemetry_test_db"
-tools/dev/cargo.sh test -p telemetry-svc --test postgres --test settings --test beacon --test analytics --test timeline --test consumer --locked -- --ignored --test-threads=1
+tools/dev/cargo.sh test --no-fail-fast -p telemetry-svc --test postgres --test settings --test beacon --test analytics --test timeline --test consumer --locked -- --ignored --test-threads=1

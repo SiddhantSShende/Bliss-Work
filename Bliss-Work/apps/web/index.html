@@ -24,10 +24,15 @@
       Clickjacking is closed by the real Content-Security-Policy: frame-ancestors
       'none' HTTP header (plus X-Frame-Options: DENY) set at the Caddy edge — see
       infra/caddy/Caddyfile{,.waf}.
+
+      Razorpay Standard Checkout (donations, Settings > Support): script-src names ONLY
+      https://checkout.razorpay.com (checkout.js is injected lazily when a donor starts a payment) and
+      frame-src names ONLY https://api.razorpay.com + https://checkout.razorpay.com (the payment
+      iframe). Nothing else is widened. The edge Caddy header CSP must allow the same two origins.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>BlissWork</title>

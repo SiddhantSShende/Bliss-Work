@@ -223,11 +223,16 @@ pub async fn login(
 // ── refresh / logout ─────────────────────────────────────────────────────────
 
 fn refresh_rejected(code: &str, clear_cookie: bool) -> Response {
-    let mut response = (
-        StatusCode::UNAUTHORIZED,
-        Json(json!({"detail": "invalid refresh token", "code": code})),
-    )
-        .into_response();
+    refresh_rejected_with_reason(code, None, clear_cookie)
+}
+
+/// `reason` is additive and informational (parity with Python); clients decide on `code` only.
+fn refresh_rejected_with_reason(code: &str, reason: Option<&str>, clear_cookie: bool) -> Response {
+    let body = match reason {
+        Some(reason) => json!({"detail": "invalid refresh token", "code": code, "reason": reason}),
+        None => json!({"detail": "invalid refresh token", "code": code}),
+    };
+    let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
     if clear_cookie {
         set_cookie(&mut response, &cleared_cookie_value());
     }
@@ -267,10 +272,14 @@ pub async fn refresh(
     match outcome {
         Err(rejected) => {
             tracing::info!(
-                error = rejected.message, code = rejected.code, user_id = ?rejected.user_id, family_id = ?rejected.family_id,
+                error = rejected.message, code = rejected.code, reason = rejected.reason, user_id = ?rejected.user_id, family_id = ?rejected.family_id,
                 source = if from_body { "body" } else { "cookie" }, "refresh_rejected"
             );
-            Ok(refresh_rejected(rejected.code, true))
+            Ok(refresh_rejected_with_reason(
+                rejected.code,
+                (rejected.reason != rejected.code).then_some(rejected.reason),
+                true,
+            ))
         }
         Ok((session, new_raw)) => {
             let cookie = refresh_cookie_value(&state, &new_raw);

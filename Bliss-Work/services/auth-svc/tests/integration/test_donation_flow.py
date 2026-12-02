@@ -1,57 +1,52 @@
-"""AEIV-hosted donations ("Design 1") in auth-svc, against a REAL Postgres at the RLS-scoped role.
+"""BlissWork-owned donations, auth-svc's half, against a REAL Postgres at the RLS-scoped role.
 
-auth-svc owns: the hand-over token, the one public AEIV webhook (+ its durable inbox), the AEIV pull
-client and the billing-sync job. billing-svc owns the donation rows; here it is a small in-memory fake
-that speaks the real internal contract (`FakeBillingSvc`), so what is proven is auth-svc's half: what it
-signs, what it stores, what it forwards, what it retries and what it refuses. billing-svc's half (applying
-by version) is proven in its own suite, and `test_billing_sync_job.py` / `test_aeiv_billing.py` /
-`test_complimentary.py` remain the subscription regression.
+AEIV owns the single Razorpay webhook and relays signed events to the one public AEIV receiver. auth-svc verifies the
+signature, stores the event, and -- for an event that names Razorpay donation ids -- hands the STORED envelope to
+billing-svc (`POST /internal/v1/billing/donations/events`), which re-fetches the payment from Razorpay and settles.
+auth-svc decides nothing about a donation and never trusts an event's claim of success. billing-svc is a small in-memory
+fake here (`FakeBillingSvc`) that speaks the real internal contract, so what is proven is auth-svc's half: what it
+verifies, stores, forwards, retries and refuses. The hosted hand-over is RETIRED and is asserted to be so.
 
-AEIV is the in-repo simulator (tests/aeiv_sim.py), written from the contract text. The donation
-test-vectors file the AEIV contract cites (`test-vectors.json`) is NOT in this repository, so no test here
-claims to reproduce AEIV's donation vectors: the token tests check the contract's claim rules and that
-the signature is the same HMAC the subscription vectors (tests/test_aeiv_signing.py) already pin.
+NOT AEIV's contract: AEIV's real Razorpay-routing vectors are not in this repository (see
+tests/integration/test_aeiv_vector_compat.py, which runs against them the moment they are dropped in). The envelopes
+used here are the documented shape {id,type,api_version,created_at,data} with BlissWork-authored synthetic content.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import json
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import text
 
-from app import authz_publish, service
-from app.billing import aeiv_client, billing_svc_client, donation, reconcile, signing
+from app import authz_publish
+from app.billing import billing_svc_client, events
 from app.config import settings
 from app.jobs import billing_sync
-from tests.aeiv_sim import API_KID, API_SECRET, EVENT_KID, EVENT_SECRET
+from tests.aeiv_sim import EVENT_KID, EVENT_SECRET
 from tests.integration.test_aeiv_billing import _grant_comp, _principal, as_user, env  # noqa: F401  (shared fixtures)
 from tests.integration.test_billing_sync_job import job  # noqa: F401
 
 pytestmark = pytest.mark.integration
 URL = "/v1/integrations/aeiv/billing/webhook"
 BS_TOKEN = "bs-internal-token-0123456789abcdef"
-PAID_AT = "2027-01-15T08:00:05.000Z"
+SYNTHETIC = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "aeiv" / "synthetic_envelopes.json").read_text())
 
 
 # ── fakes ───────────────────────────────────────────────────────────────────────
 
 class FakeBillingSvc:
-    """billing-svc's internal donation contract, in memory."""
+    """billing-svc's internal event contract, in memory: POST /internal/v1/billing/donations/events."""
 
     def __init__(self) -> None:
-        self.donations: dict[str, dict] = {}
-        self.pending: list[dict] = []
-        self.applied: list[dict] = []
-        self.outcome = "applied"
+        self.applied: list[dict] = []        # every body received (one entry per call)
+        self.outcome = "processed"
         self.down = False
+        self.http_status: int | None = None  # force an HTTP status instead of the outcome
         self.calls: list[str] = []
 
     def transport(self) -> httpx.MockTransport:
@@ -61,15 +56,10 @@ class FakeBillingSvc:
             self.calls.append(f"{req.method} {req.url.path}")
             if req.headers.get("x-internal-token") != BS_TOKEN:
                 return httpx.Response(401, json={"error": {"code": "unauthorized"}})
-            path = req.url.path.removeprefix("/internal/v1/billing/donations")
-            if req.method == "GET" and path == "/pending":
-                return httpx.Response(200, json={"donations": self.pending})
-            if req.method == "GET":
-                rec = self.donations.get(path.lstrip("/"))
-                return httpx.Response(200, json=rec) if rec else httpx.Response(404, json={})
-            if req.method == "POST" and path == "/apply":
-                body = json.loads(req.content)
-                self.applied.append(body)
+            if req.method == "POST" and req.url.path == "/internal/v1/billing/donations/events":
+                self.applied.append(json.loads(req.content))
+                if self.http_status is not None:
+                    return httpx.Response(self.http_status, json={})
                 return httpx.Response(200, json={"outcome": self.outcome})
             return httpx.Response(404, json={})
         return httpx.MockTransport(handler)
@@ -77,9 +67,6 @@ class FakeBillingSvc:
 
 @pytest_asyncio.fixture
 async def bsvc(job, monkeypatch):  # noqa: F811
-    from app.routes import billing_donation
-
-    monkeypatch.setattr(billing_donation, "engine", job.engine)
     monkeypatch.setattr(settings, "billing_internal_base", "http://billing-svc:8010")
     monkeypatch.setattr(settings, "billing_internal_token", BS_TOKEN)
     monkeypatch.setattr(authz_publish.publisher, "_redis", None)  # suspension flags are tested elsewhere
@@ -91,315 +78,73 @@ async def bsvc(job, monkeypatch):  # noqa: F811
 
 
 def dsnap(donation_id: str, *, org: str, user: str = "user_9", status="paid", version=1, amount=2500, refunded=0,
-          order="ord_01J8Z3TESTVEC7R0000000000Q", ref="pay_TESTVECTOR0002", paid_at=PAID_AT) -> dict:
-    return {"donation_id": donation_id, "aeiv_order_id": order, "status": status, "amount_minor": amount, "currency": "USD",
-            "amount_refunded_minor": refunded, "payment_reference": ref, "paid_at": paid_at,
+          order="order_TESTVEC7R0000000Q", ref="pay_TESTVECTOR0002", paid_at="2027-01-15T08:00:05.000Z") -> dict:
+    """A SYNTHETIC donation-shaped `data` object (BlissWork-authored). The Razorpay-looking ids are what make an
+    event 'about a donation' to the receiver; the rest is padding that must never decide anything."""
+    return {"donation_id": donation_id, "razorpay_order_id": order, "status": status, "amount_minor": amount,
+            "currency": "USD", "amount_refunded_minor": refunded, "payment_reference": ref, "paid_at": paid_at,
             "organization_ref": org, "user_ref": user, "version": version}
 
-
-def record(donation_id: str, p, *, amount=2500, status="pending", provider="aeiv") -> dict:
-    return {"id": donation_id, "orgId": p.org_id, "userId": p.user_id, "provider": provider, "status": status,
-            "amountMinor": amount, "currency": "USD"}
-
-
-def claims_of(url: str) -> tuple[dict, str]:
-    token = url.split("session=", 1)[1]
-    payload = token.split(".")[1]
-    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))), token
-
-
-# ═══ the token ════════════════════════════════════════════════════════════════════
-
-def _claims(**over) -> dict:
-    base = dict(donation_id=str(uuid.uuid4()), amount_minor=2500, org_id="org_123", org_name="Acme Ltd", admin_user_id="user_9",
-                admin_email="admin@acme.test", jti="a" * 32, now=1800000000, app_url="https://app.example.test")
-    return donation.build_claims(**{**base, **over})
-
-
-def test_claims_carry_exactly_the_contracts_fields():
-    c = _claims()
-    assert c["purpose"] == "donation" and c["currency"] == "USD" and c["amount_minor"] == 2500
-    assert {"org_id", "org_name", "admin_user_id", "admin_email", "jti", "iat", "exp", "donation_id"} <= set(c)
-    assert c["exp"] - c["iat"] == 600 <= 900
-    assert c["return_url"] == "https://app.example.test/app/settings?donation=return"
-
-
-@pytest.mark.parametrize("amount", [99, 0, -5, 100_000_001, 25.5, "2500", True, None])
-def test_an_amount_outside_the_contract_cannot_be_signed(amount):
-    with pytest.raises(donation.InvalidDonationClaims):
-        _claims(amount_minor=amount)
-
-
-@pytest.mark.parametrize("amount", [100, 2500, 100_000_000])
-def test_the_contracts_amount_bounds_are_inclusive(amount):
-    assert _claims(amount_minor=amount)["amount_minor"] == amount
-
-
-@pytest.mark.parametrize("over", [{"donation_id": "not-a-uuid"}, {"org_id": "bad org!"}, {"org_id": "x" * 65}, {"org_name": "  "},
-                                  {"admin_user_id": ""}, {"admin_user_id": "u" * 65}, {"admin_email": ""}, {"jti": "short"}, {"jti": "j" * 65}])
-def test_identity_claims_outside_the_contract_are_refused(over):
-    with pytest.raises(donation.InvalidDonationClaims):
-        _claims(**over)
-
-
-def test_the_return_url_is_only_ever_https_and_built_by_us():
-    assert "return_url" not in _claims(app_url="")
-    assert "return_url" not in _claims(app_url="http://app.example.test")  # AEIV would ignore it anyway
-    assert _claims(app_url="https://app.example.test/")["return_url"] == "https://app.example.test/app/settings?donation=return"
-
-
-def test_an_org_name_longer_than_the_contract_allows_is_truncated_not_rejected():
-    assert len(_claims(org_name="N" * 500)["org_name"]) == 200
-
-
-def test_the_donation_token_is_the_same_signed_format_as_every_other_handover_token():
-    c = _claims()
-    token = signing.mint_handover_token(c, API_KID, API_SECRET)
-    version, payload, sig = token.split(".")
-    assert version == "v1"
-    expected = base64.urlsafe_b64encode(hmac.new(API_SECRET.encode(), f"aeiv-session-v1.{payload}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
-    assert sig == expected
-    decoded = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    assert decoded["v"] == 1 and decoded["kid"] == API_KID and decoded["purpose"] == "donation"
-
-
-# ═══ the hand-over route ══════════════════════════════════════════════════════════
-
-async def test_a_member_gets_a_signed_url_to_the_hosted_donation_page_and_the_token_is_audited(bsvc, as_user):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p, amount=2550)
-    r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["url"].startswith("https://aeivinternational.com/billing/blisswork/donate?session=v1.")
-    assert body["origin"] == "https://aeivinternational.com" and body["expiresIn"] == 600
-    c, token = claims_of(body["url"])
-    assert c["purpose"] == "donation" and c["donation_id"] == did and c["amount_minor"] == 2550 and c["currency"] == "USD"
-    assert c["org_id"] == oid and c["admin_user_id"] == p.user_id and c["admin_email"] == "admin@acme.test" and c["kid"] == API_KID
-    assert c["exp"] - c["iat"] == 600 and c["return_url"] == "https://app.example.test/app/settings?donation=return"
-    assert token == signing.mint_handover_token({k: v for k, v in c.items() if k not in ("v", "kid")}, API_KID, API_SECRET)
-    rows = await bsvc.q("SELECT purpose, org_id::text AS o, admin_id::text AS a, donation_id::text AS d, jti FROM billing_handover_tokens")
-    assert [(x["purpose"], x["o"], x["a"], x["d"], x["jti"]) for x in rows] == [("donation", oid, p.user_id, did, c["jti"])]
-
-
-async def test_the_signed_amount_comes_from_billing_svc_never_from_the_browser(bsvc, as_user):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p, amount=500)
-    r = await bsvc.client.post("/auth/billing/donations/handover",
-                               json={"donationId": did, "amountMinor": 100_000_000, "amount_minor": 999999, "currency": "EUR", "orgId": str(uuid.uuid4())})
-    assert r.status_code == 200
-    c, _ = claims_of(r.json()["url"])
-    assert c["amount_minor"] == 500 and c["currency"] == "USD" and c["org_id"] == oid
-
-
-async def test_a_fresh_token_for_the_same_donation_is_allowed_and_each_has_its_own_jti(bsvc, as_user):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p)
-    jtis = []
-    for _ in range(3):
-        r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})
-        assert r.status_code == 200
-        jtis.append(claims_of(r.json()["url"])[0]["jti"])
-    assert len(set(jtis)) == 3
-    assert (await bsvc.q("SELECT count(DISTINCT donation_id) AS n FROM billing_handover_tokens"))[0]["n"] == 1
-
-
-@pytest.mark.parametrize("case", ["other_user", "other_org", "unknown"])
-async def test_someone_elses_or_unknown_donation_is_a_404_and_no_token_is_minted(bsvc, as_user, case):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    rec = record(did, p)
-    if case == "other_user":
-        rec["userId"] = str(uuid.uuid4())
-    elif case == "other_org":
-        rec["orgId"] = str(uuid.uuid4())
-    if case != "unknown":
-        bsvc.bsvc.donations[did] = rec
-    r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})
-    assert r.status_code == 404
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0
-
-
-@pytest.mark.parametrize("over", [{"status": "completed"}, {"status": "refunded"}, {"status": "disputed"}, {"provider": "razorpay"}])
-async def test_only_a_pending_aeiv_donation_can_be_paid(bsvc, as_user, over):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p) | over
-    r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})
-    assert r.status_code == 409 and "DONATION_NOT_PAYABLE" in r.text
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0
-
-
-async def test_a_suspended_or_removed_user_gets_no_token(bsvc, as_user):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p)
-    await bsvc.q("UPDATE users SET status='suspended' WHERE id=:u RETURNING 1", u=p.user_id)
-    r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})
-    assert r.status_code == 403
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0
-
-
-async def test_a_malformed_donation_id_is_rejected_before_anything_else(bsvc, as_user):
-    oid = await bsvc.org()
-    as_user(await _principal(bsvc, oid, admin=False))
-    r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": "1' OR '1'='1"})
-    assert r.status_code == 422 and bsvc.bsvc.calls == []
-
-
-async def test_donations_answer_503_not_configured_without_aeiv_secrets_or_billing_svc(bsvc, as_user, monkeypatch):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p)
-    for attr, value in (("aeiv_api_secrets", ""), ("billing_internal_base", "")):
-        monkeypatch.setattr(settings, attr, value)
-        r = await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})
-        assert r.status_code == 503 and "BILLING_NOT_CONFIGURED" in r.text
-        monkeypatch.setattr(settings, "aeiv_api_secrets", f"{API_KID}:{API_SECRET}")
-        monkeypatch.setattr(settings, "billing_internal_base", "http://billing-svc:8010")
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0
-
-
-async def test_disabling_new_donations_keeps_webhooks_reconciliation_and_subscriptions_live(bsvc, as_user, monkeypatch):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=True)
-    as_user(p)
-    monkeypatch.setattr(settings, "donations_enabled", False)
-
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p)
-    assert (await bsvc.client.get("/auth/billing/donations/availability")).json() == {"available": False}
-    assert (await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})).status_code == 503
-    assert (await bsvc.client.post("/auth/billing/handover", json={"purpose": "checkout"})).status_code == 200
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_handover_tokens WHERE purpose='donation'"))[0]["n"] == 0
-
-    paid = bsvc.sim.event("donation.paid", dsnap(did, org=oid))
-    partial = bsvc.sim.event("donation.partially_refunded",
-                             dsnap(did, org=oid, status="partially_refunded", version=2, refunded=500))
-    disputed = bsvc.sim.event("donation.disputed",
-                              dsnap(did, org=oid, status="disputed", version=3, refunded=500))
-    assert (await bsvc.post(paid)).status_code == 200
-    bsvc.bsvc.pending = [_pending(str(uuid.uuid4()), oid)]
-    pending_id = bsvc.bsvc.pending[0]["id"]
-    bsvc.sim.donations[pending_id] = dsnap(pending_id, org=oid)
-
-    assert await billing_sync.run() == 0
-    handled = [(a.get("eventType"), a["trigger"]) for a in bsvc.bsvc.applied]
-    assert handled == [
-        ("donation.paid", "event"),
-        ("donation.partially_refunded", "event"),
-        ("donation.disputed", "event"),
-        (None, "pull"),
-    ]
-    assert await _status(bsvc, partial["id"]) == "processed"
-    assert await _status(bsvc, disputed["id"]) == "processed"
-
-
-async def test_billing_svc_being_down_is_a_502_not_a_token(bsvc, as_user):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p)
-    bsvc.bsvc.down = True
-    assert (await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})).status_code == 502
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_handover_tokens"))[0]["n"] == 0
-
-
-async def test_handover_requests_are_rate_limited_per_user(bsvc, as_user):
-    oid = await bsvc.org()
-    p = await _principal(bsvc, oid, admin=False)
-    as_user(p)
-    did = str(uuid.uuid4())
-    bsvc.bsvc.donations[did] = record(did, p)
-    codes = [(await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": did})).status_code for _ in range(12)]
-    assert codes[:10] == [200] * 10 and set(codes[10:]) == {429}
-
-
-async def test_the_availability_endpoint_reports_whether_donations_are_wired_and_status_is_untouched(bsvc, as_user, monkeypatch):
-    oid = await bsvc.org()
-    as_user(await _principal(bsvc, oid, admin=False))
-    assert (await bsvc.client.get("/auth/billing/donations/availability")).json() == {"available": True}
-    assert "donationsAvailable" not in (await bsvc.client.get("/auth/billing/status")).json()
-    monkeypatch.setattr(settings, "billing_internal_base", "")
-    assert (await bsvc.client.get("/auth/billing/donations/availability")).json() == {"available": False}
-
-
-async def test_checkout_and_manage_handover_still_carry_no_donation_claims(bsvc, as_user):
-    oid = await bsvc.org()
-    as_user(await _principal(bsvc, oid, admin=True))
-    for purpose in ("checkout", "manage"):
-        r = await bsvc.client.post("/auth/billing/handover", json={"purpose": purpose})
-        assert r.status_code == 200
-        c, _ = claims_of(r.json()["url"])
-        assert c["purpose"] == purpose and not {"donation_id", "amount_minor", "currency"} & set(c)
-    assert {x["purpose"] for x in await bsvc.q("SELECT purpose FROM billing_handover_tokens")} == {"checkout", "manage"}
-
-
-async def test_the_database_ties_a_donation_id_to_the_donation_purpose_only(bsvc):
-    from sqlalchemy.exc import IntegrityError
-
-    oid = await bsvc.org()
-    uid = str(uuid.uuid4())
-    async with bsvc.engine.begin() as c:
-        await service.set_bypass_rls(c)
-        await c.execute(text("INSERT INTO users (id, org_id, username, password_hash) VALUES (:i,:o,:u,'x')"), {"i": uid, "o": oid, "u": f"u-{uid[:8]}"})
-    for purpose, did in (("checkout", str(uuid.uuid4())), ("donation", None), ("bogus", None)):
-        with pytest.raises(IntegrityError):
-            async with bsvc.engine.begin() as c:
-                await service.set_bypass_rls(c)
-                await c.execute(text("INSERT INTO billing_handover_tokens (jti, org_id, admin_id, purpose, donation_id) "
-                                     "VALUES (:j, :o, :a, :p, CAST(:d AS uuid))"), {"j": uuid.uuid4().hex, "o": oid, "a": uid, "p": purpose, "d": did})
-
-
-# ═══ the webhook: signed events → inbox → billing-svc ═════════════════════════════
 
 async def _status(e, event_id: str) -> str:
     return (await e.q("SELECT processing_status AS s FROM billing_events WHERE event_id=:i", i=event_id))[0]["s"]
 
 
-async def test_a_signed_donation_event_is_stored_then_forwarded_unchanged_to_billing_svc(bsvc):
+async def _row(e, event_id: str):
+    return (await e.q("SELECT * FROM billing_events WHERE event_id=:i", i=event_id))[0]
+
+
+async def _requeue(e) -> None:
+    await e.q("UPDATE billing_events SET next_retry_at = now() - interval '1 second' WHERE processing_status='failed' RETURNING 1")
+
+
+# ═══ the receiver: signature, replay, expiry ══════════════════════════════════════
+
+async def test_a_signed_event_is_stored_then_forwarded_exactly_as_delivered(bsvc):
     oid = await bsvc.org()
-    did = str(uuid.uuid4())
-    data = dsnap(did, org=oid)
-    ev = bsvc.sim.event("donation.paid", data)
+    data = dsnap(str(uuid.uuid4()), org=oid)
+    ev = bsvc.sim.event("synthetic.payment.captured", data)
     r = await bsvc.post(ev)
     assert r.status_code == 200 and r.json() == {"received": True}
     assert await _status(bsvc, ev["id"]) == "processed"
-    assert bsvc.bsvc.applied == [{"trigger": "event", "data": data, "eventId": ev["id"], "eventType": "donation.paid"}]
-    stored = (await bsvc.q("SELECT event_type, version, organization_ref, signature_status FROM billing_events"))[0]
-    assert (stored["event_type"], stored["version"], stored["organization_ref"], stored["signature_status"]) == ("donation.paid", 1, oid, "verified")
+    # EXACT contract with billing-svc: the envelope id as delivered, the type, the data object. Nothing else.
+    assert bsvc.bsvc.applied == [{"eventId": ev["id"], "eventType": "synthetic.payment.captured", "data": data}]
+    stored = await _row(bsvc, ev["id"])
+    assert (stored["event_type"], stored["signature_status"]) == ("synthetic.payment.captured", "verified")
+    assert stored["payload"]["data"] == data, "the full envelope is kept, so nothing is lost if billing-svc is down"
+
+
+async def test_the_event_id_is_the_envelopes_exactly_not_normalised(bsvc):
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org="o"))
+    ev["id"] = "evt_Mixed-Case.id_01"  # whatever AEIV delivers is what is stored and forwarded
+    raw, h = bsvc.sim.sign(ev)
+    assert (await bsvc.client.post(URL, content=raw, headers=h)).status_code == 200
+    assert bsvc.bsvc.applied[0]["eventId"] == "evt_Mixed-Case.id_01"
+    assert await _status(bsvc, "evt_Mixed-Case.id_01") == "processed"
 
 
 async def test_a_duplicate_delivery_is_answered_2xx_and_forwarded_once(bsvc):
     oid = await bsvc.org()
-    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
     assert (await bsvc.post(ev)).status_code == 200
     assert (await bsvc.post(ev)).status_code == 200
     assert await bsvc.n_events() == 1 and len(bsvc.bsvc.applied) == 1
 
 
-@pytest.mark.parametrize("case", ["bad_sig", "tampered", "wrong_key", "stale_t", "future_t", "unknown_kid"])
-async def test_a_donation_event_with_a_bad_signature_or_timestamp_is_401_stores_and_forwards_nothing(bsvc, case):
+async def test_replaying_the_very_same_signed_request_is_harmless(bsvc):
+    """A captured request replayed byte for byte (same body, same signature, still inside the window)."""
     oid = await bsvc.org()
-    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid), record=False)
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
+    raw, h = bsvc.sim.sign(ev)
+    for _ in range(3):
+        assert (await bsvc.client.post(URL, content=raw, headers=h)).status_code == 200
+    assert await bsvc.n_events() == 1 and len(bsvc.bsvc.applied) == 1
+
+
+@pytest.mark.parametrize("case", ["bad_sig", "tampered", "wrong_key", "stale_t", "future_t", "unknown_kid", "no_sig", "no_kid"])
+async def test_a_bad_signature_or_timestamp_is_401_stores_and_forwards_nothing(bsvc, case):
+    oid = await bsvc.org()
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid), record=False)
     raw, h = bsvc.sim.sign(ev)
     if case == "bad_sig":
         h["X-AEIV-Signature"] = h["X-AEIV-Signature"][:-4] + "0000"
@@ -408,9 +153,13 @@ async def test_a_donation_event_with_a_bad_signature_or_timestamp_is_401_stores_
     elif case == "wrong_key":
         raw, h = bsvc.sim.sign(ev, secret="x" * 40)
     elif case == "stale_t":
-        raw, h = bsvc.sim.sign(ev, t=int(time.time()) - 301)
+        raw, h = bsvc.sim.sign(ev, t=int(time.time()) - 301)  # expired
     elif case == "future_t":
         raw, h = bsvc.sim.sign(ev, t=int(time.time()) + 301)
+    elif case == "no_sig":
+        del h["X-AEIV-Signature"]
+    elif case == "no_kid":
+        del h["X-AEIV-Key-Id"]
     else:
         h["X-AEIV-Key-Id"] = "nope"
     r = await bsvc.client.post(URL, content=raw, headers=h)
@@ -418,83 +167,187 @@ async def test_a_donation_event_with_a_bad_signature_or_timestamp_is_401_stores_
     assert await bsvc.n_events() == 0 and bsvc.bsvc.applied == [] and bsvc.bsvc.calls == []
 
 
-async def test_a_second_event_key_is_accepted_during_rotation_and_the_signature_may_carry_both(bsvc, monkeypatch):
+async def test_a_second_event_key_is_accepted_during_rotation(bsvc, monkeypatch):
     oid = await bsvc.org()
     monkeypatch.setattr(settings, "aeiv_event_secrets", f"{EVENT_KID}:{EVENT_SECRET},av2:{'n' * 40}")
-    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
     assert (await bsvc.post(ev, secret="n" * 40, kid="av2")).status_code == 200
-    ev2 = bsvc.sim.event("donation.refunded", dsnap(ev["data"]["donation_id"], org=oid, status="refunded", version=2, refunded=2500))
-    assert (await bsvc.post(ev2)).status_code == 200
-    assert len(bsvc.bsvc.applied) == 2
+    assert len(bsvc.bsvc.applied) == 1
 
 
-async def test_with_billing_svc_down_the_event_is_still_stored_and_acknowledged_then_retried_to_completion(bsvc):
+async def test_without_event_secrets_the_receiver_is_503_so_aeiv_retries_and_nothing_is_stored(bsvc, monkeypatch):
+    monkeypatch.setattr(settings, "aeiv_event_secrets", "")
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org="o"), record=False)
+    r = await bsvc.post(ev)
+    assert r.status_code == 503 and await bsvc.n_events() == 0 and bsvc.bsvc.applied == []
+
+
+# ═══ malformed input never damages anything ═══════════════════════════════════════
+
+async def test_signed_but_unparseable_json_is_kept_and_answered_200_never_forwarded(bsvc):
+    ev = {"id": "evt_BAD01", "type": "x", "data": {}}
+    raw, h = bsvc.sim.sign(ev, body="{this is not json")
+    assert (await bsvc.client.post(URL, content=raw, headers=h)).status_code == 200
+    assert await bsvc.n_events() == 1 and bsvc.bsvc.applied == []
+    r = await _row(bsvc, "evt_BAD01")
+    assert r["event_type"] == "unparseable" and r["processing_status"] == "conflict"
+
+
+@pytest.mark.parametrize("body", ["[1,2,3]", '"just a string"', "{}", '{"id": ""}', "null"])
+async def test_signed_bodies_that_are_not_an_event_are_acknowledged_and_store_nothing_forwardable(bsvc, body):
+    raw, h = bsvc.sim.sign({"id": "", "type": "x"}, body=body)
+    h["X-AEIV-Event-Id"] = ""
+    assert (await bsvc.client.post(URL, content=raw, headers=h)).status_code == 200
+    assert await bsvc.n_events() == 0 and bsvc.bsvc.applied == []
+
+
+async def test_a_malformed_event_never_changes_an_existing_donation_event_or_the_subscription(bsvc):
     oid = await bsvc.org()
-    data = dsnap(str(uuid.uuid4()), org=oid)
-    ev = bsvc.sim.event("donation.paid", data)
-    bsvc.bsvc.down = True
+    good = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
+    assert (await bsvc.post(good)).status_code == 200
+    before = await _row(bsvc, good["id"])
+    sub_before = await bsvc.sub(oid)
+    junk = bsvc.sim.event("synthetic.payment.captured", {"payload": "x" * 300, "nested": [[[[[[[[[["order_TOODEEP00000"]]]]]]]]]]})
+    assert (await bsvc.post(junk)).status_code == 200
+    assert await _row(bsvc, good["id"]) == before and await bsvc.sub(oid) == sub_before
+    assert len(bsvc.bsvc.applied) == 1, "a payload whose ids are buried beyond the depth bound names no donation"
+
+
+# ═══ synthetic envelopes: every shape reaches billing-svc; none is decided here ═════
+
+@pytest.mark.parametrize("envelope", SYNTHETIC["envelopes"], ids=lambda e: e["type"])
+async def test_each_synthetic_envelope_shape_is_forwarded_with_its_type_and_data_untouched(bsvc, envelope):
+    assert SYNTHETIC["_synthetic"] is True
+    bsvc.sim.n += 1
+    raw, h = bsvc.sim.sign(envelope)
+    assert (await bsvc.client.post(URL, content=raw, headers=h)).status_code == 200
+    assert bsvc.bsvc.applied == [{"eventId": envelope["id"], "eventType": envelope["type"], "data": envelope["data"]}]
+    assert await _status(bsvc, envelope["id"]) == "processed"
+
+
+@pytest.mark.parametrize("envelope", SYNTHETIC["no_hint_envelopes"], ids=lambda e: e["type"])
+async def test_events_naming_no_razorpay_id_are_kept_visibly_and_never_forwarded(bsvc, envelope):
+    raw, h = bsvc.sim.sign(envelope)
+    assert (await bsvc.client.post(URL, content=raw, headers=h)).status_code == 200
+    assert bsvc.bsvc.applied == []
+    r = await _row(bsvc, envelope["id"])
+    if envelope["type"].startswith("donation."):
+        assert r["processing_status"] == "stale" and "retired" in r["error"]  # recorded, not applied, not alerting
+    else:
+        assert r["processing_status"] == "conflict" and "unsupported event type" in r["error"]  # a person should see it
+
+
+async def test_a_legacy_hosted_checkout_event_that_does_carry_razorpay_ids_is_forwarded_for_independent_verification(bsvc):
+    """The retired `donation.paid` name is not what decides anything: with Razorpay ids it is a hint like any other,
+    and billing-svc (not auth-svc) concludes -- for an AEIV-hosted row it answers `ignored`."""
+    oid = await bsvc.org()
+    bsvc.bsvc.outcome = "ignored"
+    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))
+    assert (await bsvc.post(ev)).status_code == 200
+    assert len(bsvc.bsvc.applied) == 1 and bsvc.bsvc.applied[0]["eventType"] == "donation.paid"
+    r = await _row(bsvc, ev["id"])
+    assert r["processing_status"] == "processed" and r["error"] == "billing-svc: ignored"
+
+
+async def test_the_events_own_claim_of_success_is_never_used_here(bsvc):
+    """A 'paid'/'captured' claim changes nothing in auth-svc: the inbox status comes ONLY from billing-svc's answer."""
+    oid = await bsvc.org()
+    bsvc.bsvc.outcome = "retry"
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid, status="captured"))
+    assert (await bsvc.post(ev)).status_code == 200
+    assert await _status(bsvc, ev["id"]) == "failed", "billing-svc could not verify with Razorpay: queued, not 'processed'"
+
+
+# ═══ billing-svc's answer decides the inbox status; nothing is ever dropped ═══════
+
+@pytest.mark.parametrize("outcome,status,note", [("processed", "processed", None), ("duplicate", "processed", "billing-svc: duplicate"),
+                                                 ("ignored", "processed", "billing-svc: ignored")])
+async def test_finished_answers_mark_the_event_done_and_it_is_never_retried(bsvc, outcome, status, note):
+    oid = await bsvc.org()
+    bsvc.bsvc.outcome = outcome
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
+    assert (await bsvc.post(ev)).status_code == 200
+    r = await _row(bsvc, ev["id"])
+    assert (r["processing_status"], r["error"]) == (status, note)
+    assert await events.process_pending() == 0 and len(bsvc.bsvc.applied) == 1
+
+
+@pytest.mark.parametrize("make_unavailable", [
+    lambda f: setattr(f, "down", True),
+    lambda f: setattr(f, "http_status", 503),
+    lambda f: setattr(f, "http_status", 500),
+    lambda f: setattr(f, "http_status", 502),
+    lambda f: setattr(f, "http_status", 429),
+    lambda f: setattr(f, "http_status", 401),   # a wrong/rotated internal token is configuration, not an answer
+    lambda f: setattr(f, "http_status", 404),   # rolling deploy: auth-svc is ahead of billing-svc
+    lambda f: setattr(f, "outcome", "retry"),   # billing-svc could not reach Razorpay
+    lambda f: setattr(f, "outcome", "something-new"),  # version skew: do not guess
+])
+async def test_when_billing_svc_cannot_conclude_the_event_stays_queued_and_is_retried_to_completion(bsvc, make_unavailable):
+    oid = await bsvc.org()
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
+    make_unavailable(bsvc.bsvc)
     r = await bsvc.post(ev)
     assert r.status_code == 200, "AEIV is answered 2xx once the event is durably stored, whatever billing-svc is doing"
     assert await bsvc.n_events() == 1 and await _status(bsvc, ev["id"]) in ("received", "failed")
-    assert bsvc.bsvc.applied == []
-    bsvc.bsvc.down = False
-    await bsvc.q("UPDATE billing_events SET next_retry_at = now() - interval '1 second' WHERE processing_status='failed' RETURNING 1")
-    from app.billing import events
+    row = await _row(bsvc, ev["id"])
+    assert row["processing_status"] == "failed" and row["retry_count"] == 1 and row["next_retry_at"] is not None
 
+    bsvc.bsvc.down, bsvc.bsvc.http_status, bsvc.bsvc.outcome = False, None, "processed"  # billing-svc recovers
+    assert await events.process_pending() == 0, "back-off is respected: not retried before next_retry_at"
+    await _requeue(bsvc)
     assert await events.process_pending() == 1
     assert await _status(bsvc, ev["id"]) == "processed"
-    assert [a["data"] for a in bsvc.bsvc.applied] == [data]
+    assert bsvc.bsvc.applied[-1]["eventId"] == ev["id"]
     assert await events.process_pending() == 0, "a processed event is never retried"
 
 
-@pytest.mark.parametrize("outcome,expected", [("applied", "processed"), ("unchanged", "processed"), ("stale", "stale"),
-                                              ("orphaned", "orphaned"), ("mismatch", "conflict"), ("invalid", "conflict")])
-async def test_billing_svcs_answer_decides_the_inbox_status(bsvc, outcome, expected):
-    oid = await bsvc.org()
-    bsvc.bsvc.outcome = outcome
-    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))
+async def test_the_receiver_answers_200_when_billing_svc_hangs_longer_than_the_processing_budget(bsvc, monkeypatch):
+    import asyncio
+
+    from app.routes import aeiv_webhook
+
+    monkeypatch.setattr(aeiv_webhook, "_PROCESS_BUDGET_SECONDS", 0.05)
+
+    async def slow(*a, **k):
+        await asyncio.sleep(1)
+        return {"outcome": "processed"}
+
+    monkeypatch.setattr(billing_svc_client, "forward_donation_event", slow)
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org="o"))
+    r = await bsvc.post(ev)
+    assert r.status_code == 200 and await _status(bsvc, ev["id"]) == "received", "stored; the worker finishes it"
+
+
+async def test_without_billing_svc_configured_the_event_is_kept_queued(bsvc, monkeypatch):
+    monkeypatch.setattr(settings, "billing_internal_base", "")
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org="o"))
     assert (await bsvc.post(ev)).status_code == 200
-    assert await _status(bsvc, ev["id"]) == expected
+    assert await _status(bsvc, ev["id"]) == "failed" and bsvc.bsvc.calls == []
 
 
-async def test_an_unknown_billing_svc_answer_is_retried_not_guessed(bsvc):
+@pytest.mark.parametrize("code", [400, 413, 422])
+async def test_a_permanent_refusal_of_the_payload_is_parked_for_a_person_not_looped(bsvc, code):
     oid = await bsvc.org()
-    bsvc.bsvc.outcome = "something-new"
-    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))
+    bsvc.bsvc.http_status = code
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
     assert (await bsvc.post(ev)).status_code == 200
-    assert await _status(bsvc, ev["id"]) == "failed"
+    r = await _row(bsvc, ev["id"])
+    assert r["processing_status"] == "conflict" and str(code) in r["error"]
+    assert await events.process_pending() == 0
 
 
-@pytest.mark.parametrize("etype", ["donation.failed", "donation.unknown", "donation."])
-async def test_only_the_four_contract_event_types_are_applied(bsvc, etype):
-    oid = await bsvc.org()
-    ev = bsvc.sim.event(etype, dsnap(str(uuid.uuid4()), org=oid, status="failed"))
-    assert (await bsvc.post(ev)).status_code == 200
-    assert await _status(bsvc, ev["id"]) == "conflict" and bsvc.bsvc.applied == []
-
-
-async def test_each_of_the_four_event_types_is_forwarded(bsvc):
-    oid = await bsvc.org()
-    did = str(uuid.uuid4())
-    chain = [("donation.paid", dsnap(did, org=oid)),
-             ("donation.partially_refunded", dsnap(did, org=oid, status="partially_refunded", version=2, refunded=500)),
-             ("donation.disputed", dsnap(did, org=oid, status="disputed", version=3, refunded=500)),
-             ("donation.refunded", dsnap(did, org=oid, status="refunded", version=4, refunded=2500))]
-    for etype, data in chain:
-        assert (await bsvc.post(bsvc.sim.event(etype, data))).status_code == 200
-    assert [(a["eventType"], a["data"]["version"]) for a in bsvc.bsvc.applied] == [(t, d["version"]) for t, d in chain]
-
+# ═══ subscriptions are untouched ═════════════════════════════════════════════════
 
 async def test_a_donation_event_never_touches_subscription_state_or_a_complimentary_grant(bsvc):
-    """The RNR-style scenario: an organisation on a live complimentary grant receives donation events."""
     oid = await bsvc.org()
     gid = await _grant_comp(bsvc, oid)
     before = await bsvc.sub(oid)
     grant_before = (await bsvc.q("SELECT * FROM complimentary_grants WHERE id=CAST(:g AS uuid)", g=gid))[0]
     notes_before = (await bsvc.q("SELECT count(*) AS n FROM outbox WHERE payload->>'type'='billing.notice'"))[0]["n"]
     transitions_before = (await bsvc.q("SELECT count(*) AS n FROM subscription_transitions WHERE org_id=:o", o=oid))[0]["n"]
-    for ev in (bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid)),
-               bsvc.sim.event("donation.disputed", dsnap(str(uuid.uuid4()), org=oid, status="disputed"))):
+    for t in ("synthetic.payment.captured", "synthetic.dispute.created"):
+        ev = bsvc.sim.event(t, dsnap(str(uuid.uuid4()), org=oid))
         assert (await bsvc.post(ev)).status_code == 200
         assert await _status(bsvc, ev["id"]) == "processed"
     after = await bsvc.sub(oid)
@@ -504,196 +357,121 @@ async def test_a_donation_event_never_touches_subscription_state_or_a_compliment
     assert (await bsvc.q("SELECT count(*) AS n FROM subscription_transitions WHERE org_id=:o", o=oid))[0]["n"] == transitions_before
 
 
-async def test_donation_events_interleaved_with_subscription_events_change_nothing_about_either(bsvc):
+async def test_subscription_events_still_take_their_original_path_and_never_reach_billing_svc(bsvc):
+    """REGRESSION: subscription.* events are applied exactly as before, even if their data happened to hold ids that
+    look like Razorpay's (a payment reference such as pay_...)."""
     oid = await bsvc.org()
     s0 = datetime.now(timezone.utc)
-    from datetime import timedelta
-
-    activated = bsvc.sim.event("subscription.activated", bsvc.sim.snapshot(oid, qty=12, start=s0, end=s0 + timedelta(days=30)))
-    don = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))
+    activated = bsvc.sim.event("subscription.activated", bsvc.sim.snapshot(oid, qty=12, start=s0, end=s0 + timedelta(days=30))
+                               | {"payment": {"reference": "pay_SubscriptionRef01"}})
+    don = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
     renewed = bsvc.sim.event("subscription.renewed", bsvc.sim.snapshot(oid, version=2, qty=12, start=s0, end=s0 + timedelta(days=60)))
     for ev in (activated, don, renewed):
         assert (await bsvc.post(ev)).status_code == 200
     s = await bsvc.sub(oid)
     assert s["subscription_status"] == "ACTIVE" and s["member_limit"] == 12 and s["last_event_version"] == 2
-    assert len(bsvc.bsvc.applied) == 1 and bsvc.bsvc.applied[0]["eventType"] == "donation.paid"
+    assert s["last_payment_reference"] == "pay_SubscriptionRef01"
+    assert [a["eventType"] for a in bsvc.bsvc.applied] == ["synthetic.payment.captured"]
 
 
-async def test_a_donation_event_for_an_organisation_AEIV_names_by_a_non_uuid_is_still_stored_and_forwarded(bsvc):
-    """Donation events carry billing-svc's organisation id; the inbox must not depend on it being a live org."""
-    ev = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org="org_123"))
+async def test_a_donation_event_for_an_organisation_named_by_a_non_uuid_is_still_stored_and_forwarded(bsvc):
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org="org_123"))
     assert (await bsvc.post(ev)).status_code == 200
     assert await _status(bsvc, ev["id"]) == "processed" and len(bsvc.bsvc.applied) == 1
 
 
-# ═══ the pull client ══════════════════════════════════════════════════════════════
+# ═══ the hosted hand-over is retired ═════════════════════════════════════════════
 
-async def test_the_pull_request_is_signed_over_method_path_and_empty_body_and_returns_the_snapshot(bsvc):
+async def test_the_hosted_handover_is_gone_and_mints_nothing(bsvc, as_user):
+    oid = await bsvc.org()
+    as_user(await _principal(bsvc, oid, admin=True))
+    for body in ({"donationId": str(uuid.uuid4())}, {}):
+        r = await bsvc.client.post("/auth/billing/donations/handover", json=body)
+        assert r.status_code == 410
+        assert r.json()["error"]["code"] == "DONATION_HANDOVER_RETIRED" and "aeiv" not in r.text.lower()
+    assert await bsvc.q("SELECT * FROM billing_handover_tokens WHERE purpose='donation'") == []
+    assert bsvc.bsvc.calls == [], "no call to billing-svc, no AEIV URL, no token"
+
+
+async def test_the_handover_stays_gone_even_with_every_old_setting_present(bsvc, as_user, monkeypatch):
+    oid = await bsvc.org()
+    as_user(await _principal(bsvc, oid, admin=True))
+    monkeypatch.setattr(settings, "donations_enabled", True)
+    assert settings.aeiv_api_secrets and settings.billing_internal_base  # everything the old flow needed is configured
+    assert (await bsvc.client.post("/auth/billing/donations/handover", json={"donationId": str(uuid.uuid4())})).status_code == 410
+
+
+async def test_availability_is_always_false_and_deprecated_so_an_old_client_never_offers_a_hosted_flow(bsvc, as_user, monkeypatch):
+    oid = await bsvc.org()
+    as_user(await _principal(bsvc, oid, admin=False))
+    expected = {"available": False, "deprecated": True, "configUrl": "/api/v1/billing/donations/config"}
+    assert (await bsvc.client.get("/auth/billing/donations/availability")).json() == expected
+    monkeypatch.setattr(settings, "aeiv_api_secrets", "")
+    assert (await bsvc.client.get("/auth/billing/donations/availability")).json() == expected
+
+
+async def test_checkout_and_manage_handover_for_subscriptions_still_work_unchanged(bsvc, as_user):
+    import base64
+
+    oid = await bsvc.org()
+    as_user(await _principal(bsvc, oid, admin=True))
+    for purpose in ("checkout", "manage"):
+        r = await bsvc.client.post("/auth/billing/handover", json={"purpose": purpose})
+        assert r.status_code == 200
+        payload = r.json()["url"].split("session=", 1)[1].split(".")[1]
+        c = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        assert c["purpose"] == purpose and not {"donation_id", "amount_minor"} & set(c)
+
+
+# ═══ billing-sync: no donation pull; retry and attention still work ═══════════════
+
+async def test_billing_sync_no_longer_asks_aeiv_about_donations_and_reports_it(bsvc):
     oid = await bsvc.org()
     did = str(uuid.uuid4())
     bsvc.sim.donations[did] = dsnap(did, org=oid)
-    snap = await aeiv_client.get_donation(did)
-    assert snap["status"] == "paid" and snap["version"] == 1
-    assert bsvc.sim.pull_calls == [f"GET /billing/api/integrations/blisswork/donations/{did}"]
-    assert bsvc.sim.bad_signature_seen == 0, "the simulator verifies the HMAC over the exact method, path and sha256('')"
+    assert await billing_sync.run() == 0
+    stats = (await bsvc.q("SELECT stats FROM billing_sync_runs"))[0]["stats"]
+    assert stats["donations"] == "retired_moved_to_billing_svc" and "inspected" in stats
+    assert not any("/donations" in c for c in bsvc.sim.pull_calls), "AEIV is never asked about a donation"
+    assert bsvc.bsvc.calls == []
 
 
-async def test_an_unknown_donation_is_none_not_an_error(bsvc):
-    assert await aeiv_client.get_donation(str(uuid.uuid4())) is None
+async def test_billing_sync_retries_an_event_billing_svc_could_not_conclude_and_reports_events_needing_a_person(bsvc):
+    oid = await bsvc.org()
+    bsvc.bsvc.outcome = "retry"
+    ev = bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
+    stuck = bsvc.sim.event("synthetic.unrelated.ping", {"organization_ref": oid, "hello": "x"})  # no hints -> conflict
+    await bsvc.post(ev)
+    await bsvc.post(stuck)
+    bsvc.bsvc.outcome = "processed"
+    await _requeue(bsvc)
+    assert await billing_sync.run() == 0
+    assert await _status(bsvc, ev["id"]) == "processed"
+    stats = (await bsvc.q("SELECT stats FROM billing_sync_runs"))[0]["stats"]
+    assert stats["retried"] >= 1 and stats["donation_events_attention"] == 1
+    assert [a["eventId"] for a in bsvc.bsvc.applied].count(ev["id"]) == 2
+    assert await _status(bsvc, stuck["id"]) == "conflict"
 
 
-@pytest.mark.parametrize("status", [401, 429, 500, 503])
-async def test_an_unavailable_or_refusing_api_raises_and_is_never_read_as_a_payment_state(bsvc, status):
-    did = str(uuid.uuid4())
-    bsvc.sim.donation_errors[did] = status
-    with pytest.raises(aeiv_client.AeivError) as exc:
-        await aeiv_client.get_donation(did)
-    assert exc.value.status == status
-
-
-async def test_a_bad_donation_id_never_reaches_the_network(bsvc):
-    with pytest.raises(aeiv_client.AeivError) as exc:
-        await aeiv_client.get_donation("../subscriptions/x")
-    assert exc.value.status == 400 and bsvc.sim.pull_calls == []
-
-
-async def test_a_response_that_is_not_a_donation_snapshot_is_an_error(bsvc, monkeypatch):
-    async def fake_call(*a, **k):
-        return {"object": "subscription", "donation": None}
-
-    monkeypatch.setattr(aeiv_client, "_call", fake_call)
-    with pytest.raises(aeiv_client.AeivError) as exc:
-        await aeiv_client.get_donation(str(uuid.uuid4()))
-    assert exc.value.status == 502
-
-
-# ═══ reconciliation (billing-sync) ═════════════════════════════════════════════════
-
-def _pending(did: str, org: str = "o") -> dict:
-    return {"id": did, "orgId": org, "createdAt": "2027-01-15T07:00:00+00:00"}
-
-
-async def test_billing_sync_asks_aeiv_about_pending_donations_and_applies_the_snapshot_as_a_pull(bsvc):
+async def test_a_missed_event_is_recovered_from_the_shared_events_feed_and_forwarded_once(bsvc):
     oid = await bsvc.org()
     did = str(uuid.uuid4())
-    bsvc.sim.donations[did] = dsnap(did, org=oid)
-    bsvc.bsvc.pending = [_pending(did, oid)]
-    assert await billing_sync.run() == 0
-    assert [a["trigger"] for a in bsvc.bsvc.applied] == ["pull"] and bsvc.bsvc.applied[0]["data"]["donation_id"] == did
-    stats = (await bsvc.q("SELECT stats, status FROM billing_sync_runs"))[0]
-    assert stats["status"] == "ok" and stats["stats"]["donations"]["checked"] == 1 and stats["stats"]["donations"]["applied"] == 1
-    assert "GET /billing/api/integrations/blisswork/donations/" + did in bsvc.sim.pull_calls[-1]
-
-
-async def test_a_donation_aeiv_has_not_seen_or_that_is_still_unpaid_is_left_pending_and_never_applied(bsvc):
-    oid = await bsvc.org()
-    unseen, unpaid = str(uuid.uuid4()), str(uuid.uuid4())
-    bsvc.sim.donations[unpaid] = dsnap(unpaid, org=oid, status="pending", version=0, ref=None, paid_at=None)
-    bsvc.bsvc.pending = [_pending(unseen, oid), _pending(unpaid, oid)]
-    assert await billing_sync.run() == 0
-    assert bsvc.bsvc.applied == []
-    d = (await bsvc.q("SELECT stats FROM billing_sync_runs"))[0]["stats"]["donations"]
-    assert (d["not_started"], d["still_pending"], d["applied"], d["errors"]) == (1, 1, 0, 0)
-
-
-@pytest.mark.parametrize("status", [401, 429, 503])
-async def test_an_aeiv_outage_ends_the_donation_pass_without_marking_anything_paid_and_turns_the_run_red(bsvc, status):
-    oid = await bsvc.org()
-    ids = [str(uuid.uuid4()) for _ in range(3)]
-    for i in ids:
-        bsvc.sim.donations[i] = dsnap(i, org=oid)
-    bsvc.sim.donation_errors["*"] = status
-    bsvc.bsvc.pending = [_pending(i, oid) for i in ids]
-    assert await billing_sync.run() == 1
-    donation_calls = [c for c in bsvc.sim.pull_calls if "/donations/" in c]
-    assert bsvc.bsvc.applied == [] and len(donation_calls) == 1, "it stops at the first failure instead of hammering AEIV"
-    run = (await bsvc.q("SELECT status, stats FROM billing_sync_runs"))[0]
-    assert run["status"] == "degraded" and run["stats"]["donations"]["stopped"] == "aeiv"
-
-
-async def test_one_bad_donation_does_not_block_the_others_or_the_lifecycle_tick(bsvc):
-    oid = await bsvc.org()
-    bad, good = str(uuid.uuid4()), str(uuid.uuid4())
-    bsvc.sim.donation_errors[bad] = 400
-    bsvc.sim.donations[good] = dsnap(good, org=oid)
-    bsvc.bsvc.pending = [_pending(bad, oid), _pending(good, oid)]
-    assert await billing_sync.run() == 1  # the 400 is a failure worth looking at
-    assert [a["data"]["donation_id"] for a in bsvc.bsvc.applied] == [good]
-    run = (await bsvc.q("SELECT status, stats FROM billing_sync_runs"))[0]
-    assert run["stats"]["donations"]["errors"] == 1 and "inspected" in run["stats"], "the lifecycle tick still ran"
-
-
-async def test_a_mismatched_snapshot_is_reported_and_left_for_a_person(bsvc):
-    oid = await bsvc.org()
-    did = str(uuid.uuid4())
-    bsvc.sim.donations[did] = dsnap(did, org=oid)
-    bsvc.bsvc.pending = [_pending(did, oid)]
-    bsvc.bsvc.outcome = "mismatch"
-    assert await billing_sync.run() == 1
-    assert (await bsvc.q("SELECT stats FROM billing_sync_runs"))[0]["stats"]["donations"]["unapplied"] == 1
-
-
-async def test_billing_svc_down_during_reconciliation_does_not_stop_the_subscription_tick(bsvc):
-    bsvc.bsvc.down = True
-    assert await billing_sync.run() == 1
-    run = (await bsvc.q("SELECT status, stats FROM billing_sync_runs"))[0]
-    assert run["status"] == "degraded" and run["stats"]["donations"]["stopped"] == "billing_svc" and "inspected" in run["stats"]
-
-
-async def test_without_billing_svc_configured_donations_are_reported_not_failed(bsvc, monkeypatch):
-    monkeypatch.setattr(settings, "billing_internal_base", "")
-    assert await billing_sync.run() == 0
-    assert (await bsvc.q("SELECT stats FROM billing_sync_runs"))[0]["stats"]["donations"] == "billing_svc_not_configured"
-
-
-async def test_the_run_reports_donation_events_that_need_a_person(bsvc):
-    oid = await bsvc.org()
-    bsvc.bsvc.outcome = "mismatch"
-    await bsvc.post(bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid)))
-    bsvc.bsvc.outcome = "applied"
-    assert await billing_sync.run() == 0
-    assert (await bsvc.q("SELECT stats FROM billing_sync_runs"))[0]["stats"]["donation_events_attention"] == 1
-
-
-async def test_a_missed_donation_event_is_recovered_from_the_shared_events_feed(bsvc):
-    oid = await bsvc.org()
-    did = str(uuid.uuid4())
-    paid = bsvc.sim.event("donation.paid", dsnap(did, org=oid))                       # delivered
-    refund = bsvc.sim.event("donation.refunded", dsnap(did, org=oid, status="refunded", version=2, refunded=2500))  # missed
-    assert (await bsvc.post(paid)).status_code == 200
-    assert await billing_sync.run() == 0
-    assert [(a["eventType"], a["data"]["version"], a["trigger"]) for a in bsvc.bsvc.applied] == \
-        [("donation.paid", 1, "event"), ("donation.refunded", 2, "event")]
+    paid = bsvc.sim.event("synthetic.payment.captured", dsnap(did, org=oid))
+    refund = bsvc.sim.event("synthetic.refund.processed", dsnap(did, org=oid, status="refunded", version=2, refunded=2500) | {"refund_id": "rfnd_SYNTHrefund01"})
+    assert (await bsvc.post(paid)).status_code == 200            # delivered
+    assert await billing_sync.run() == 0                         # `refund` was missed: the feed finds it
+    assert [a["eventId"] for a in bsvc.bsvc.applied] == [paid["id"], refund["id"]]
     assert await _status(bsvc, refund["id"]) == "processed"
-    applied = len(bsvc.bsvc.applied)
-    assert await billing_sync.run() == 0 and len(bsvc.bsvc.applied) == applied, "replaying the feed is idempotent"
+    n = len(bsvc.bsvc.applied)
+    assert await billing_sync.run() == 0 and len(bsvc.bsvc.applied) == n, "replaying the feed is idempotent"
 
 
-async def test_the_events_cursor_is_never_a_synthetic_snapshot_id(bsvc):
-    """pull_snapshot stores `snap_*` rows, which sort after every `evt_*`. If one became the cursor, AEIV would
-    not know it and a later event could never be replayed."""
-    oid = await bsvc.org()
-    s0 = datetime.now(timezone.utc)
-    from datetime import timedelta
-
-    bsvc.sim.snapshot(oid, start=s0, end=s0 + timedelta(days=30))
-    snap = bsvc.sim.snapshot(oid, version=1, start=s0, end=s0 + timedelta(days=30))
-    bsvc.sim.subs[oid] = snap
-    await reconcile.pull_snapshot(oid)  # stores snap_sub_A_1
-    assert (await bsvc.q("SELECT count(*) AS n FROM billing_events WHERE event_id LIKE 'snap\\_%'"))[0]["n"] == 1
-    late = bsvc.sim.event("donation.paid", dsnap(str(uuid.uuid4()), org=oid))        # never delivered by webhook
-    assert await reconcile.pull_events() >= 1
-    assert await _status(bsvc, late["id"]) == "processed", "the missed event was found despite the snapshot row"
-
-
-async def test_the_complimentary_grant_survives_a_full_donation_reconciliation_pass_unchanged(bsvc):
+async def test_the_complimentary_grant_survives_a_full_sync_pass_unchanged(bsvc):
     oid = await bsvc.org()
     gid = await _grant_comp(bsvc, oid)
     before = (await bsvc.q("SELECT * FROM complimentary_grants WHERE id=CAST(:g AS uuid)", g=gid))[0]
     sub_before = await bsvc.sub(oid)
-    did = str(uuid.uuid4())
-    bsvc.sim.donations[did] = dsnap(did, org=oid)
-    bsvc.bsvc.pending = [_pending(did, oid)]
+    bsvc.sim.event("synthetic.payment.captured", dsnap(str(uuid.uuid4()), org=oid))
     assert await billing_sync.run() == 0
     assert (await bsvc.q("SELECT * FROM complimentary_grants WHERE id=CAST(:g AS uuid)", g=gid))[0] == before
     after = await bsvc.sub(oid)

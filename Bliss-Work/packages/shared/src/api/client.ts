@@ -338,6 +338,12 @@ export class ApiClient {
     const qs = replaces ? `?replaces=${encodeURIComponent(replaces)}` : "";
     return this.req(this.cfg.authBase, `/auth/captcha${qs}`, {}, CaptchaChallengeDTO);
   }
+  /** Returns either a session, or an MfaPendingDTO when the email already
+   *  belongs to an identity with a second factor enrolled in another workspace
+   *  (the new org IS created; the challenge signs the user into it). Parsing
+   *  this as a bare SessionDTO rejected that 201 as "invalid response", so the
+   *  UI reported a failure for a workspace that existed — check with
+   *  `isMfaPending()` before treating the result as a session. */
   createOrg(body: {
     orgName: string;
     email: string;
@@ -349,7 +355,7 @@ export class ApiClient {
     return this.req(this.cfg.authBase, "/auth/orgs", {
       method: "POST",
       body: JSON.stringify(body),
-    }, SessionDTO);
+    }, LoginResult);
   }
   /** Returns either a session, or an MfaPendingDTO when a second factor is
    *  still owed — check with `isMfaPending()` before treating the result as
@@ -2561,14 +2567,6 @@ export class ApiClient {
   subscriptionRefresh() {
     return this.subscription.subscriptionRefresh();
   }
-  /** Signed hand-over to AEIV's hosted DONATION page for a pending donation of the caller's. The amount
-   *  is never sent: the server signs the one billing-svc recorded. */
-  donationHandover(donationId: string) {
-    return this.subscription.donationHandover(donationId);
-  }
-  donationAvailability() {
-    return this.subscription.donationAvailability();
-  }
 
   // ── billing (org credit balance/ledger/catalog; operator-only pricing & ──
   // package management). Implementation lives in BillingClient (ARCH-01
@@ -2653,19 +2651,38 @@ export class ApiClient {
     return this.billing.billingConfirmPurchase(purchaseId, body);
   }
 
-  /** Records a pending one-time USD donation (any authenticated user may donate; no org credits are
-   *  granted). The donor then pays on AEIV's hosted checkout via `donationHandover`. */
+  /** Donations: BlissWork creates its own Razorpay USD order and the donor pays in Razorpay Checkout inside
+   *  the app. A browser callback never settles a donation; only `billingVerifyDonation`/`billingRefreshDonation`
+   *  answers (the backend re-checks with Razorpay) do. */
+  billingDonationConfig() {
+    return this.billing.billingDonationConfig();
+  }
   billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
     return this.billing.billingInitiateDonation(amountUsd, idempotencyKey);
   }
-  billingDonationLimits() {
-    return this.billing.billingDonationLimits();
+  billingCheckoutDonation(donationId: string) {
+    return this.billing.billingCheckoutDonation(donationId);
   }
-  billingListDonations(limit?: number) {
-    return this.billing.billingListDonations(limit);
+  billingVerifyDonation(
+    donationId: string,
+    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) {
+    return this.billing.billingVerifyDonation(donationId, body);
+  }
+  billingRefreshDonation(donationId: string) {
+    return this.billing.billingRefreshDonation(donationId);
+  }
+  billingCancelDonation(donationId: string) {
+    return this.billing.billingCancelDonation(donationId);
+  }
+  billingListDonations(limit?: number, before?: string) {
+    return this.billing.billingListDonations(limit, before);
   }
   billingGetDonation(donationId: string) {
     return this.billing.billingGetDonation(donationId);
+  }
+  billingDonationReceipt(donationId: string) {
+    return this.billing.billingDonationReceipt(donationId);
   }
 
   /** Single task assigned to me at ANY status — used by the inbox detail view so

@@ -20,6 +20,11 @@ on:
       - "Bliss-Work/services/sticky-relay/**"
       - "Bliss-Work/services/sticky-svc/**"
       - "Bliss-Work/services/shared/**"
+      - "Bliss-Work/docker-compose.prod.yml"
+      - "Bliss-Work/docker-compose.rust.d/**"
+      - "Bliss-Work/Makefile"
+      - "Bliss-Work/scripts/ci/check-rust-first.sh"
+      - "Bliss-Work/docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt"
       - ".github/workflows/rust-services.yml"
   pull_request:
     paths:
@@ -30,6 +35,11 @@ on:
       - "Bliss-Work/services/sticky-relay/**"
       - "Bliss-Work/services/sticky-svc/**"
       - "Bliss-Work/services/shared/**"
+      - "Bliss-Work/docker-compose.prod.yml"
+      - "Bliss-Work/docker-compose.rust.d/**"
+      - "Bliss-Work/Makefile"
+      - "Bliss-Work/scripts/ci/check-rust-first.sh"
+      - "Bliss-Work/docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt"
       - ".github/workflows/rust-services.yml"
 
 concurrency:
@@ -47,6 +57,19 @@ env:
   TOOLCHAIN_IMAGE: bliss-rust-toolchain:1.100.0
 
 jobs:
+  # Rust-first policy (no docker, no secrets): every application service in docker-compose.prod.yml is a Rust default with an
+  # overlay, or an approved, unexpired exception in docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt. Keeps a new Go/Python/Node
+  # service, or a stale exception, from slipping in unnoticed.
+  rust-first-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust-first policy
+        run: bash scripts/ci/check-rust-first.sh
+      - name: Rust-first policy self-test (expired / missing / invalid / stale exceptions must fail)
+        run: bash scripts/ci/check-rust-first.test.sh
+
   # fmt, clippy (-D warnings), tests, dependency policy and advisories - all inside
   # the pinned toolchain image so CI and a developer's machine run the same compiler.
   checks:

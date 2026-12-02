@@ -183,6 +183,8 @@ pub fn is_exempt_platform(settings: &Settings, client_platform: Option<&str>) ->
     })
 }
 
+pub const CAPTCHA_INVALID_CODE: &str = "CAPTCHA_INVALID";
+
 /// `verify_and_consume`: no-op when disabled or the platform is exempt; any failure is the same 400.
 pub async fn verify_and_consume(
     settings: &Settings,
@@ -194,7 +196,16 @@ pub async fn verify_and_consume(
     if !settings.captcha_enabled || is_exempt_platform(settings, client_platform) {
         return Ok(());
     }
-    let invalid = || ApiErr::bad_request("invalid or expired captcha");
+    // 400 + a machine code: clients tell a CAPTCHA rejection from any other 400 by `error.code`, not the bare status
+    // (captcha_service.py `_INVALID_CAPTCHA`).
+    let invalid = || {
+        ApiErr::domain(
+            400,
+            CAPTCHA_INVALID_CODE,
+            "invalid or expired captcha",
+            None,
+        )
+    };
     let (Some(id), Some(value)) = (
         captcha_id.filter(|s| !s.is_empty()),
         captcha_value.filter(|s| !s.is_empty()),
@@ -419,8 +430,8 @@ mod tests {
                 .await
                 .expect_err("refused");
             assert_eq!(
-                (err.status, err.message.as_str()),
-                (400, "invalid or expired captcha"),
+                (err.status, err.code.as_deref(), err.message.as_str()),
+                (400, Some("CAPTCHA_INVALID"), "invalid or expired captcha"),
                 "{id:?} {value:?}"
             );
         }

@@ -100,3 +100,44 @@ async def test_an_unknown_token_is_rejected_and_touches_no_family(real_engine):
 
     assert rejected.status_code == 401 and b'"code":"unknown"' in rejected.body
     assert await _revoked_flags(real_engine, family_id) == before
+
+
+async def _rejection_body(resp) -> dict:
+    import json
+
+    return json.loads(resp.body)
+
+
+async def test_replayed_rotated_token_is_reported_as_replayed(real_engine):
+    # A token that was rotated and then comes back is the theft signal.
+    _family, stale, _current = await _rotated_family(real_engine)
+    body = await _rejection_body(await _refresh(stale))
+    assert body["code"] == "reused" and body["reason"] == "replayed"
+
+
+async def test_a_revoked_family_is_terminal_but_not_reported_as_a_replay(real_engine):
+    # What an admin role change / sign-out-everywhere leaves behind: the CURRENT
+    # token is revoked and was never rotated. The client must still see the
+    # terminal 'reused' code (builds in the field only know that one), but the
+    # record must not read as token theft.
+    family_id, _stale, current = await _rotated_family(real_engine)
+    async with real_engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        await conn.execute(text("UPDATE refresh_tokens SET revoked = true WHERE family_id = :f"), {"f": family_id})
+
+    resp = await _refresh(current)
+
+    assert resp.status_code == 401
+    body = await _rejection_body(resp)
+    assert body["code"] == "reused" and body["reason"] == "revoked"
+
+
+async def test_a_second_device_is_unaffected_by_revoking_the_first(real_engine):
+    # Multi-device: families are independent sessions.
+    fam_a, _s, cur_a = await _rotated_family(real_engine)
+    fam_b, _s2, _cur_b = await _rotated_family(real_engine)
+    async with real_engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        await conn.execute(text("UPDATE refresh_tokens SET revoked = true WHERE family_id = :f"), {"f": fam_a})
+    assert (await _refresh(cur_a)).status_code == 401
+    assert await _revoked_flags(real_engine, fam_b) == [True, False]

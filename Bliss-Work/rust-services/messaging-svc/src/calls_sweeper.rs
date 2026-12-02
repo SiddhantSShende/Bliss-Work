@@ -92,7 +92,8 @@ pub fn record_call_ended(call: &CallDto, reason: &'static str) {
 fn sweep_decision(rule: &'static str, ended: usize, error: Option<&crate::apierror::StoreError>) {
     if let Some(error) = error {
         metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => rule, "outcome" => "error").increment(1);
-        metrics::counter!("messaging_meeting_lifecycle_transition_failures_total", "rule" => rule).increment(1);
+        metrics::counter!("messaging_meeting_lifecycle_transition_failures_total", "rule" => rule)
+            .increment(1);
         warn("call sweep failed", rule, error);
     } else if ended > 0 {
         metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => rule, "outcome" => "ended").increment(ended as u64);
@@ -317,7 +318,12 @@ pub async fn reconcile_presence<L: ParticipantLister>(store: &Store, lister: &L)
     };
     let grace = reconnect_grace_seconds();
     for call in ids {
-        let listed = match tokio::time::timeout(SFU_TIMEOUT, lister.list_participants(&call.to_string())).await {
+        let listed = match tokio::time::timeout(
+            SFU_TIMEOUT,
+            lister.list_participants(&call.to_string()),
+        )
+        .await
+        {
             Ok(Ok(listed)) => listed,
             Ok(Err(error)) => {
                 metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => "reconcile", "outcome" => "sfu_error").increment(1);
@@ -335,7 +341,10 @@ pub async fn reconcile_presence<L: ParticipantLister>(store: &Store, lister: &L)
                 metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => "reconcile", "outcome" => "sfu_error").increment(1);
                 slog::warn(
                     "presence reconcile skipped: the SFU did not answer in time",
-                    &[("impl", json!("rust")), ("call_id", json!(call.to_string()))],
+                    &[
+                        ("impl", json!("rust")),
+                        ("call_id", json!(call.to_string())),
+                    ],
                 );
                 continue;
             }
@@ -344,7 +353,10 @@ pub async fn reconcile_presence<L: ParticipantLister>(store: &Store, lister: &L)
             metrics::counter!("messaging_meeting_cleanup_operations_total", "rule" => "reconcile", "outcome" => "sfu_error").increment(1);
             slog::warn(
                 "presence reconcile skipped: the SFU returned an unknown participant state",
-                &[("impl", json!("rust")), ("call_id", json!(call.to_string()))],
+                &[
+                    ("impl", json!("rust")),
+                    ("call_id", json!(call.to_string())),
+                ],
             );
             continue;
         }
@@ -566,7 +578,10 @@ mod tests {
             end_reason::ROOM_FINISHED,
             end_reason::RING_UNANSWERED,
         ] {
-            assert!(crate::metrics::ALL_END_REASONS.contains(&reason), "{reason} is not a registered reason");
+            assert!(
+                crate::metrics::ALL_END_REASONS.contains(&reason),
+                "{reason} is not a registered reason"
+            );
         }
         assert_eq!(crate::metrics::ALL_END_REASONS.len(), 9);
         for unexpected in crate::metrics::UNEXPECTED_END_REASONS {
@@ -577,7 +592,8 @@ mod tests {
     /// The sweep tick must stay at most half the reconnect grace, or one tick could straddle the whole recovery window.
     #[test]
     fn sweep_tick_is_at_most_half_the_reconnect_grace() {
-        let grace = Duration::from_secs(crate::store::calls_sweep::MEETING_RECONNECT_GRACE_SECONDS as u64);
+        let grace =
+            Duration::from_secs(crate::store::calls_sweep::MEETING_RECONNECT_GRACE_SECONDS as u64);
         assert!(CALL_SWEEP_INTERVAL * 2 <= grace);
     }
 }

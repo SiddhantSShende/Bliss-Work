@@ -47,7 +47,10 @@ async def _http_exception_handler(request: Request, exc: HTTPException) -> JSONR
     details = None
     if not isinstance(exc.detail, str) and exc.detail is not None:
         details = {"detail": exc.detail}
-    body = _error_body(_code_for_status(exc.status_code), msg, rid, details)
+    # A machine-readable code a client can switch on (e.g. DONATIONS_NOT_CONFIGURED); other errors keep the
+    # generic status-derived code, so existing responses are unchanged.
+    code = getattr(exc, "code", None) or _code_for_status(exc.status_code)
+    body = _error_body(code, msg, rid, details)
     response = JSONResponse(status_code=exc.status_code, content=body)
     response.headers["X-Request-Id"] = rid
     if exc.headers:

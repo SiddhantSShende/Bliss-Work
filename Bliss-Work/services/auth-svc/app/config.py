@@ -99,10 +99,11 @@ class Settings(BaseSettings):
     aeiv_api_secrets: str = ""
     # Public app URL AEIV validates `return_url` against (BLISSWORK_APP_URL).
     blisswork_app_url: str = ""
-    # Stops new donation records and hand-over tokens without disabling the
-    # shared AEIV webhook, event feed, or reconciliation worker.
+    # Legacy switch from the AEIV-hosted flow; it no longer gates anything in auth-svc (the hand-over is retired).
+    # billing-svc owns the donation switch (DONATIONS_ENABLED there, plus the RAZORPAY_* credentials).
     donations_enabled: bool = Field(default=True, validation_alias="DONATIONS_ENABLED")
-    # Donations (Design 1): AEIV hosts the checkout. Reconciliation asks AEIV about donations
+    # RETIRED (AEIV-hosted donations; nothing reads these any more, kept so existing env files still load).
+    # Reconciliation asked AEIV about donations
     # that are still pending after this many minutes (the donor may still be paying), and stops
     # asking about ones older than the max age (an abandoned checkout is not worth a call every run).
     donation_reconcile_min_age_minutes: int = Field(default=5, ge=1, validation_alias="DONATION_RECONCILE_MIN_AGE_MINUTES")

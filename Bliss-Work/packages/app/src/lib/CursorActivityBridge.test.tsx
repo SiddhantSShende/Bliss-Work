@@ -6,12 +6,13 @@ import { IntervalOutbox, resetSharedMemoryBackendForTests } from "./intervalOutb
 import { useSession } from "../store/session";
 
 const mocks = vi.hoisted(() => ({
+  canSend: true,
   api: { sendIntervals: vi.fn(), trackingSettings: vi.fn() },
   config: { authBase: "", persistToken: () => {}, getRefreshToken: () => null } as Record<string, unknown>,
 }));
 
 vi.mock("./runtime", () => ({ useRuntime: () => ({ api: mocks.api, config: mocks.config }) }));
-vi.mock("./refresh", () => ({ ensureFreshSession: async () => true }));
+vi.mock("./refresh", () => ({ ensureFreshSession: async () => true, canSendAuthedNow: () => mocks.canSend }));
 
 import { CursorActivityBridge, endCursorActivity } from "./CursorActivityBridge";
 
@@ -30,6 +31,7 @@ beforeEach(() => {
   localStorage.clear();
   resetSharedMemoryBackendForTests(); // a fresh "browser profile" per test
   batches = [];
+  mocks.canSend = true;
   mocks.api.sendIntervals.mockReset();
   mocks.api.sendIntervals.mockImplementation(async (b: IntervalBatch) => {
     batches.push(b);
@@ -189,6 +191,18 @@ describe("CursorActivityBridge — a session that changes under an in-flight flu
     a.unmount();
     act(() => useSession.setState({ status: "authed", user: { id: "bob" } as never }));
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.api.sendIntervals).not.toHaveBeenCalled();
+  });
+  it("pagehide with an expired token sends nothing and keeps the backlog for the next mount", async () => {
+    render(<CursorActivityBridge />);
+    await vi.advanceTimersByTimeAsync(0);
+    await work(30_000);
+    mocks.api.sendIntervals.mockClear();
+    mocks.canSend = false;
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await vi.advanceTimersByTimeAsync(0);
     expect(mocks.api.sendIntervals).not.toHaveBeenCalled();
   });
 });

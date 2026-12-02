@@ -427,13 +427,31 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 # not become healthy at deploy time, only that service falls back to the legacy
 # Go/Python image and the deploy carries on. See docs/deployment/rust-first.md.
 #
-# The default set is exactly the services whose legacy source is IDENTICAL to the
-# source the Rust port was written against (verified 2026-11-25). auth-svc,
-# billing-svc, messaging-svc, task-svc, notification-svc and ws-gateway are NOT in
-# it: the legacy side has since gained complimentary subscriptions, billing sync,
-# Aerion donations, external mail, meeting limits, analytics all-time and topic
-# resolution that the Rust ports do not have yet, and a health check cannot see a
-# missing feature. Add one to RUST_SERVICES only once its delta has been ported.
+# The default set is the six services that already run Rust in production. The legacy
+# deltas of auth-svc, billing-svc, task-svc and notification-svc (complimentary
+# subscriptions, billing sync, Aerion donations, analytics all-time, topic resolution)
+# were ported in b2accc77, but a port is not a validation: those four stay Go/Python
+# by default (see below), as do:
+#   messaging-svc  the Rust build refuses to boot with EXTMAIL_ENABLED=true (external
+#                  mail is not ported) and .env.prod sets it; with 2 replicas a Rust
+#                  attempt would take messaging down before the fallback.
+#   ws-gateway     overlay + `healthcheck` command now exist (opt in with
+#                  RUST_SERVICES="... ws-gateway"), but it is a singleton holding live
+#                  websockets and the new command has never been compiled or run, so
+#                  it is not a default yet.
+#   auth-svc,      2026-11-28: pinned to Go/Python for the BlissWork-owned donation flow (billing-svc creates its
+#   billing-svc    own Razorpay USD orders; AEIV forwards signed events). The Rust ports still implement the OLD
+#                  AEIV-hosted-checkout donations and have none of the new endpoints, state machine, refunds,
+#                  disputes or reconciliation, so a Rust deploy would 404 the donate flow. See
+#                  docs/operations/BLISSWORK_RUST_DONATION_PARITY_REPORT.md; re-add once ported AND compiled/tested.
+#   task-svc,      2026-11-28 (auth remediation): REMOVED from the default again. The default is
+#   notification-  exactly the six services already running Rust in production (.deploy/rust-active),
+#   svc            so a plain `make prod-deploy` can never switch another service to Rust by itself.
+#                  Their Rust ports (b2accc77) are not parity validated; opt in explicitly with
+#                  RUST_SERVICES="<the default set> task-svc", one service at a time, only after its
+#                  differential run is clean (docs/migration/rust/RUST_MIGRATION_PARITY_REPORT.md).
+# None of the Rust services is parity validated; the per-service fallback only
+# catches a failed build or an unhealthy container, not a behavioural difference.
 #
 #   make prod-deploy                          Rust for the default set
 #   make prod-deploy RUST_SERVICES="a b"      Rust for exactly these (order = rollout order)
@@ -442,6 +460,12 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 # always skipped. Registry/preloaded (release-*) deploys are legacy-only.
 RUST_DEFAULT_SERVICES := doc-converter integrations-svc telemetry-svc sticky-svc sticky-relay email-worker
 RUST_SERVICES ?= $(RUST_DEFAULT_SERVICES)
+# Services whose legacy build has an HTTP rate limiter (slowapi fixed window, per caller AND per route, keys `LIMITER/<caller>/<endpoint>/<n>/1/minute`).
+# The Rust limiter is a different model (one counter per caller across routes, different key text), so Rust and legacy replicas of the same service
+# can NOT share budgets: a mixed fleet would let a caller consume up to double the limit (D-06). For these the rollout therefore DRAINS (stops) the
+# running replicas before starting the other implementation instead of recreating them one at a time. Cost: a short per-service outage (until the new
+# replicas are healthy; longer if the Rust build fails and the fallback has to start). RUST_DRAIN_SERVICES="" restores one-by-one recreation.
+RUST_DRAIN_SERVICES ?= auth-svc task-svc telemetry-svc integrations-svc sticky-svc notification-svc
 DEPLOY_RUST_SERVICES := $(if $(or $(REGISTRY),$(PRELOADED)),,$(filter-out none,$(RUST_SERVICES)))
 
 define DEPLOY_LIB
@@ -484,6 +508,15 @@ RUST_STATE_FILE="$$DEPLOY_STATE_DIR/rust-active"        # services left running 
 RUST_DISABLED_FILE="$$DEPLOY_STATE_DIR/rust-disabled"   # services an operator pinned to Go/Python
 RUST_ACTIVE=($(DEPLOY_RUST_SERVICES))
 BASE_COMPOSE_ARGS=("$${COMPOSE_ARGS[@]}")
+
+# Stop every running replica of $1 (the OTHER implementation, $2) when it has an incompatible rate limiter (RUST_DRAIN_SERVICES), so Rust and
+# legacy replicas never serve at the same time. No-op for services without one.
+rust_drain() {
+	local svc="$$1" other="$$2"
+	case " $(RUST_DRAIN_SERVICES) " in *" $$svc "*) ;; *) return 0 ;; esac
+	log "Draining $$other replicas of $$svc before starting the other implementation (rate-limit buckets are not shared, D-06)"
+	compose stop "$$svc" || warn "could not stop $$svc; continuing (a brief mixed fleet is possible)"
+}
 
 rust_in_active() {
 	local s
@@ -826,20 +859,25 @@ deploy_edge_guard() {
 # certificate store. Catches an ambiguous or malformed site definition here,
 # not as a crash-looping edge after caddy has been recreated.
 deploy_caddy_validate() {
-	local out domain
+	local out domain caddy_file
 	domain="$$(get_deploy_env_var DOMAIN | tr -d '"')"
+	# Validate the file docker-compose.prod.yml actually MOUNTS (today Caddyfile.internal),
+	# not a hard-coded sibling: the .waf file is only the rollback artifact, so validating it
+	# let a broken mounted file reach `--force-recreate caddy` (crash-looping edge).
+	caddy_file="$$(sed -nE 's|^[[:space:]]*-[[:space:]]+\./(infra/caddy/Caddyfile[A-Za-z0-9._-]*):/etc/caddy/Caddyfile:ro.*|\1|p' docker-compose.prod.yml | head -1)"
+	[ -n "$$caddy_file" ] && [ -f "$$caddy_file" ] || caddy_file="infra/caddy/Caddyfile.waf"
 	local caddy_image
 	caddy_image="$$(deploy_image_ref caddy-waf)"
-	log "Validating the Caddy config for DOMAIN '$$domain' with $$caddy_image"
+	log "Validating $$caddy_file for DOMAIN '$$domain' with $$caddy_image"
 	if ! out="$$($(SUDO) docker run --rm --network none \
 			-e DOMAIN="$$domain" -e ACME_EMAIL="$$(get_deploy_env_var ACME_EMAIL | tr -d '"')" \
 			--add-host host.docker.internal:host-gateway \
-			-v "$$PWD/infra/caddy/Caddyfile.waf:/etc/caddy/Caddyfile:ro" \
+			-v "$$PWD/$$caddy_file:/etc/caddy/Caddyfile:ro" \
 			-v "$$PWD/infra/caddy/coraza:/etc/caddy/coraza:ro" \
 			"$$caddy_image" \
 			caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
 		printf '%s\n' "$$out" | tail -15 >&2
-		die "Refusing to deploy: Caddy rejects infra/caddy/Caddyfile.waf for DOMAIN '$$domain' (above). No production service was changed."
+		die "Refusing to deploy: Caddy rejects $$caddy_file for DOMAIN '$$domain' (above). No production service was changed."
 	fi
 }
 
@@ -984,6 +1022,7 @@ deploy_rust_rollout() {
 	local s
 	for s in "$${RUST_ACTIVE[@]}"; do
 		log "Rolling $$s (Rust)"
+		rust_drain "$$s" "legacy"
 		if compose up -d --no-deps "$$s" && deploy_wait_healthy "$$s"; then
 			continue
 		fi
@@ -991,6 +1030,7 @@ deploy_rust_rollout() {
 		compose logs --no-color --tail 40 "$$s" >&2 || true
 		warn "FALLING BACK to the Go/Python image for $$s (the other services are unaffected)."
 		rust_drop "$$s"
+		rust_drain "$$s" "Rust"
 		compose build "$$s"
 		compose up -d --no-deps "$$s"
 		deploy_wait_healthy "$$s"

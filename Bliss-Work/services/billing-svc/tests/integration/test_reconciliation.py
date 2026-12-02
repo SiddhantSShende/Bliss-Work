@@ -106,6 +106,7 @@ def _enable_razorpay(monkeypatch):
     monkeypatch.setattr("app.config.settings.razorpay_key_id", "test-key")
     monkeypatch.setattr("app.config.settings.razorpay_key_secret", "test-secret")
     monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "test-secret")
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)
 
 
 def _captured_payment(amount=_TOTAL_CENTS, currency="INR", payment_id="pay_1"):

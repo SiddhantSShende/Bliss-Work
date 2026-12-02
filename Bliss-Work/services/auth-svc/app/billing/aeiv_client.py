@@ -4,7 +4,6 @@ Tests inject a fake transport via `set_transport` (the in-repo AEIV simulator)."
 from __future__ import annotations
 
 import time
-import uuid
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -106,25 +105,3 @@ async def get_events(after: str | None = None, org_ref: str | None = None, limit
 async def notify_deleted(org_ref: str) -> dict:
     """After permanently deleting an org. Idempotent on AEIV's side."""
     return await _call("POST", f"/organizations/{org_ref}/deleted", body=b"{}")
-
-
-async def get_donation(donation_id: str) -> dict | None:
-    """AEIV's whole current state of a donation (the same shape as a `donation.*` event's `data`),
-    or None if AEIV has never seen it. `status` is `pending` (version 0) while no money is in.
-
-    Raises AeivError for 400/401/429/5xx/unreachable and for an answer that is not a donation
-    snapshot: an unavailable or malformed API is NEVER read as "paid" (or as "not paid")."""
-    try:
-        canonical = str(uuid.UUID(str(donation_id)))
-    except ValueError as exc:
-        raise AeivError(400, "invalid_donation_id") from exc
-    try:
-        body = await _call("GET", f"/donations/{canonical}")
-    except AeivError as e:
-        if e.status == 404:
-            return None
-        raise
-    donation = body.get("donation")
-    if body.get("object") != "donation" or not isinstance(donation, dict):
-        raise AeivError(502, "bad_response")
-    return donation

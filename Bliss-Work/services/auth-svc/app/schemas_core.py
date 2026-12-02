@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints, field_validator
 
 Role = Literal["org_admin", "member"]
 
@@ -34,11 +35,34 @@ _HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
 # multi-MB strings — storage bloat, and (for passwords) an expensive Argon2
 # verify of a huge input is a cheap DoS. 256 is well above any real password;
 # the hasher only needs the first bytes anyway.
+def _no_control_chars(value: str) -> str:
+    """Reject Unicode category Cc (NUL, newlines, tabs, ...). They have no place in
+    a display name, and a NUL byte is refused by Postgres — which used to surface
+    as a generic 400 (`DataError`) from deep inside the INSERT."""
+    if any(unicodedata.category(ch) == "Cc" for ch in value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+# Leading/trailing whitespace is trimmed BEFORE the length check, so "   " is an
+# empty name (422), not a one-character one that slugs to "org". The length rules
+# live INSIDE StringConstraints (not in an outer Field) so the errors keep the
+# `string_too_short` / `string_too_long` types every other field reports. The Rust
+# auth-svc applies the identical rule (validate.rs::Fields::str_req_name); both are
+# pinned by tests/fixtures/create_org_contract.json.
+OrgNameStr = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), AfterValidator(_no_control_chars)
+]
+DisplayNameStr = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80), AfterValidator(_no_control_chars)
+]
+
+
 class CreateOrgRequest(BaseModel):
-    orgName: str = Field(min_length=1, max_length=100)
+    orgName: OrgNameStr
     email: EmailStr
     password: str = Field(min_length=8, max_length=256)
-    displayName: str = Field(min_length=1, max_length=80)
+    displayName: DisplayNameStr
     # Optional at the schema level so CAPTCHA_ENABLED=false callers (dev/CI
     # tooling that cannot solve an image challenge) needn't send them at all;
     # captcha_service.verify_and_consume is what actually enforces presence

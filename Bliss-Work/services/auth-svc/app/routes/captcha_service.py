@@ -216,7 +216,15 @@ async def generate_challenge(replaces: str | None = None) -> tuple[str, bytes, i
     return captcha_id, captcha_image.render(value), settings.captcha_ttl_seconds
 
 
-_INVALID_CAPTCHA = HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired captcha")
+# 400, and the same message for every failure mode (see verify_and_consume) — but
+# carrying a machine-readable code, which errors._http_exception_handler lifts into
+# `error.code`. Clients decide "this was the CAPTCHA" from the code, not from the
+# bare status: a 400 on /auth/login or /auth/orgs is not always a CAPTCHA rejection.
+CAPTCHA_INVALID_CODE = "CAPTCHA_INVALID"
+_INVALID_CAPTCHA = HTTPException(
+    status.HTTP_400_BAD_REQUEST,
+    {"code": CAPTCHA_INVALID_CODE, "message": "invalid or expired captcha"},
+)
 
 
 def is_exempt_platform(client_platform: str | None) -> bool:

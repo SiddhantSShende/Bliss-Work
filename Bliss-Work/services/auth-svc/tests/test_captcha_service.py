@@ -366,22 +366,33 @@ async def test_whitespace_inside_the_answer_still_fails() -> None:
 async def test_all_failures_return_the_same_generic_message() -> None:
     """No variant reveals WHY it failed — missing, wrong id, expired, wrong
     value, and exhausted-attempts must all look identical to the caller."""
-    messages = set()
+    details = []
 
     captcha_id = await _mint("AbCdEf12")
     with pytest.raises(cs.HTTPException) as e1:
         await cs.verify_and_consume(captcha_id, "nope")
-    messages.add(e1.value.detail)
+    details.append(e1.value.detail)
 
     with pytest.raises(cs.HTTPException) as e2:
         await cs.verify_and_consume("unknown-id", "AbCdEf12")
-    messages.add(e2.value.detail)
+    details.append(e2.value.detail)
 
     with pytest.raises(cs.HTTPException) as e3:
         await cs.verify_and_consume(None, None)
-    messages.add(e3.value.detail)
+    details.append(e3.value.detail)
 
-    assert len(messages) == 1
+    # `detail` is a {code, message} dict (unhashable), so compare, don't set().
+    assert details[0] == details[1] == details[2]
+    assert all(e.value.status_code == 400 for e in (e1, e2, e3))
+
+
+async def test_failure_carries_a_machine_readable_code() -> None:
+    """Clients tell a CAPTCHA rejection from any other 400 by this code, not by
+    the bare status (Onboarding/Login used to treat every 400 as a CAPTCHA miss)."""
+    with pytest.raises(cs.HTTPException) as e:
+        await cs.verify_and_consume(None, None)
+    assert e.value.status_code == 400
+    assert e.value.detail == {"code": "CAPTCHA_INVALID", "message": "invalid or expired captcha"}
 
 
 # ── Security: single-use, attempt limiting, disabled mode ────────────────────

@@ -58,9 +58,6 @@ export const HandoverDTO = z.object({
 });
 export type HandoverDTO = z.infer<typeof HandoverDTO>;
 
-export const DonationAvailabilityDTO = z.object({ available: z.boolean() });
-export type DonationAvailabilityDTO = z.infer<typeof DonationAvailabilityDTO>;
-
 export const RefreshDTO = z.object({ applied: z.boolean(), result: z.string() });
 export type RefreshDTO = z.infer<typeof RefreshDTO>;
 
@@ -83,19 +80,6 @@ export class SubscriptionClient {
       { method: "POST", body: JSON.stringify({ purpose }) },
       HandoverDTO,
     );
-  }
-  /** Any live member, for a pending donation of their own. Mints a fresh short-lived token each call. */
-  donationHandover(donationId: string) {
-    return this.core.req(
-      this.cfg.authBase,
-      "/auth/billing/donations/handover",
-      { method: "POST", body: JSON.stringify({ donationId }) },
-      HandoverDTO,
-    );
-  }
-  /** Whether donations are wired on this server (a yes/no, never configuration). */
-  donationAvailability() {
-    return this.core.req(this.cfg.authBase, "/auth/billing/donations/availability", {}, DonationAvailabilityDTO);
   }
   /** Snapshot-on-return: one server-side pull of AEIV's state for this org. */
   subscriptionRefresh() {

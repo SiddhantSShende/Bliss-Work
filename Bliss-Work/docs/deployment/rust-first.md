@@ -12,15 +12,23 @@ For each service in `RUST_SERVICES` it builds the **Rust** image
 limits, Caddy upstream). Everything else deploys exactly as before.
 
 Default `RUST_SERVICES`: `doc-converter integrations-svc telemetry-svc sticky-svc sticky-relay email-worker`
+(exactly the six already running Rust in production, `.deploy/rust-active`).
+`auth-svc` and `billing-svc` are out because the BlissWork-owned donation flow exists only in Python — see `docs/operations/BLISSWORK_RUST_DONATION_PARITY_REPORT.md`.
+`task-svc` and `notification-svc` are out (2026-11-28) until their differential run is clean, so a plain `make prod-deploy` can never switch a service to Rust by itself.
+All four are approved exceptions in `docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt`; opt in explicitly with `RUST_SERVICES="<default set> task-svc"`.
+None of the services is fully parity validated (see `docs/migration/rust/RUST_MIGRATION_PARITY_REPORT.md`).
 
 | Service | Rust image | Go/Python image (fallback) |
 |---|---|---|
 | doc-converter, integrations-svc, telemetry-svc, sticky-svc, email-worker | `task-board/<svc>-rust:<tag>` | `task-board/<svc>:<tag>` (Python) |
+| auth-svc, billing-svc, task-svc, notification-svc | `task-board/<svc>-rust:<tag>` | `task-board/<svc>:<tag>` (Python; notification-svc is Go) |
 | sticky-relay | `task-board/sticky-relay-rust:<tag>` | `task-board/sticky-relay:<tag>` (Go) |
 
-Not Rust (still Go/Python): auth-svc, billing-svc, messaging-svc, task-svc,
-notification-svc, ws-gateway, graph-gw (Node, retained by decision), caddy.
-See section 4 for why.
+Not Rust (still Go/Python): messaging-svc (Rust refuses to boot with `EXTMAIL_ENABLED=true`,
+which `.env.prod` sets; external mail is not ported), ws-gateway (overlay and `ws-gateway healthcheck` added 2026-11-27 but never compiled or run, and it is a
+singleton holding live websockets; opt in with `RUST_SERVICES="<defaults> ws-gateway"`), graph-gw (Node, retained by
+decision), caddy. Section 4's reasoning for the other four (legacy deltas not ported) was
+overtaken by commit b2accc77; its warning that nothing is parity validated still stands.
 
 ```
 make prod-deploy                        # Rust for the default set

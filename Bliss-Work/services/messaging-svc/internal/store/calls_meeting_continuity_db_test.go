@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // A meeting that is "extended in time" is a meeting every sweep leaves alone.
@@ -212,6 +214,62 @@ func TestMeetingContinuity_TokenRefreshReconnectKeepsTheHostPresent(t *testing.T
 		t.Fatal("the meeting was ended around a host who had just refreshed their token")
 	}
 	requireLive(t, s, c.id, "after the token refresh")
+}
+
+// Go twin of the Rust test `a_token_refresh_departure_and_join_racing_in_any_order_...`.
+// A token refresh makes the SFU emit a departure for the OLD session and a join for the NEW one, and the two can
+// arrive in either order or at the same moment:
+//
+//	departure first: it closes the row (its session is still current), then the join re-opens it and records the new session;
+//	join first:      the new session replaces the old, and the old session's later departure is ignored as stale.
+//
+// Either way the host must end present, on the new session, and the meeting must still be live. Repeated so both
+// orders occur.
+func TestMeetingContinuity_RefreshDepartureAndJoinRacingInAnyOrderLeaveTheHostPresent(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	for round := 0; round < 12; round++ {
+		c := seedLiveCall(t, s, nil)
+		if err := s.MarkJoinedFromSFU(ctx, c.id, c.host, "PA_old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkJoined(ctx, c.orgID, c.host, c.id); err != nil { // callToken(REFRESH): clears left_at first
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		errs := make(chan error, 2)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _, err := s.MarkLeftFromSFU(ctx, c.id, c.host, "PA_old")
+			errs <- err
+		}()
+		go func() {
+			defer wg.Done()
+			_, err := s.MarkJoinedFromSFUAt(ctx, c.id, c.host, "PA_new", time.Now())
+			errs <- err
+		}()
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		if row := getParticipantRow(t, s, c.id, c.host); row.leftAt != nil {
+			t.Fatalf("round %d: the refreshed host was left closed by the race", round)
+		}
+		var sid *string
+		if err := s.withBypass(ctx, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT session_id FROM call_participants WHERE call_id = $1 AND user_id = $2`, c.id, c.host).Scan(&sid)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if sid == nil || *sid != "PA_new" {
+			t.Fatalf("round %d: the new session was not the one recorded: %v", round, sid)
+		}
+		requireLive(t, s, c.id, "after the racing refresh departure and join")
+	}
 }
 
 // A join event that is STALE — its connection has demonstrably ended before the

@@ -57,3 +57,13 @@ def test_replay_grace_window_is_short_but_nonzero() -> None:
     # Long enough to absorb a retried request or a dropped rotation response,
     # short enough that a stolen token is not broadly useful.
     assert 5 <= service.REFRESH_REPLAY_GRACE.total_seconds() <= 60
+
+
+def test_reason_is_additive_and_defaults_to_the_code() -> None:
+    # Clients decide on `code` alone; `reason` is forensic detail on top of it.
+    resp = auth._refresh_rejected("reused", reason="revoked")
+    assert b'"code":"reused"' in resp.body
+    assert b'"reason":"revoked"' in resp.body
+    assert b"reason" not in auth._refresh_rejected("expired").body
+    assert service.RefreshError("expired", "x").reason == "expired"
+    assert service.RefreshError("reused", "x", reason="replayed").reason == "replayed"

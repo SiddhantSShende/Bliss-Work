@@ -1,0 +1,1295 @@
+{
+ "_comment": "Shared by services/auth-svc/tests (Python) and rust-services/auth-svc/src/routes/orgs.rs tests: the CreateOrgRequest validation contract. `expect.fields` is [loc, pydantic error type] in order; `expect.orgName/displayName/email` are the normalised values of a valid body. Regenerate ONLY from the Python model.",
+ "cases": [
+  {
+   "name": "valid minimum payload",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "valid with captcha fields",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace",
+    "captchaId": "cap-1",
+    "captchaValue": "AbCdEf"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "captcha fields null",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace",
+    "captchaId": null,
+    "captchaValue": null
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "unicode org and display name",
+   "body": {
+    "orgName": "Ünïcode 日本語 Org",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Zoë 山田"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Ünïcode 日本語 Org",
+    "displayName": "Zoë 山田",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "emoji org name",
+   "body": {
+    "orgName": "Rocket 🚀 Labs",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Rocket 🚀 Labs",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "surrounding whitespace is trimmed",
+   "body": {
+    "orgName": "  Acme  ",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "\tAda \n"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme",
+    "displayName": "Ada",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "org name exactly 100 chars",
+   "body": {
+    "orgName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "org name 101 chars",
+   "body": {
+    "orgName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_too_long"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "org name 100 chars plus padding trims to valid",
+   "body": {
+    "orgName": " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "display name 80 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "display name 81 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "displayName"
+      ],
+      "string_too_long"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "empty org name",
+   "body": {
+    "orgName": "",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "whitespace-only org name",
+   "body": {
+    "orgName": "   ",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "unicode-whitespace-only org name",
+   "body": {
+    "orgName": "  ",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "missing org name",
+   "body": {
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "missing"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "null org name",
+   "body": {
+    "orgName": null,
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "numeric org name",
+   "body": {
+    "orgName": 123,
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "boolean org name",
+   "body": {
+    "orgName": true,
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "array org name",
+   "body": {
+    "orgName": [
+     "Acme"
+    ],
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "NUL in org name",
+   "body": {
+    "orgName": "a\u0000b",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "newline inside org name",
+   "body": {
+    "orgName": "a\nb",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "tab inside org name",
+   "body": {
+    "orgName": "a\tb",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "NUL in display name",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "x\u0000y"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "displayName"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "empty display name",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": ""
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "displayName"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "whitespace-only display name",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "  "
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "displayName"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "missing display name",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "displayName"
+      ],
+      "missing"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "numeric display name",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": 7
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "displayName"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "missing email",
+   "body": {
+    "orgName": "Acme Inc.",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "missing"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "empty email",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email without at-sign",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "not-an-email",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email with leading space",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": " ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "email with trailing space",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io ",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "email on .test",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.test",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email on .invalid",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.invalid",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email on .local",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.local",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email on .localhost",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.localhost",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email on .onion",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.onion",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email on .arpa",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@in-addr.arpa",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email with numeric tld",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@1.2.3",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email label with double dash",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@ex--ample.com",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email without dot in domain",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email with two dots in a row",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme..io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email with plus tag",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada+workspace@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada+workspace@acme.io"
+   }
+  },
+  {
+   "name": "email upper-case domain is normalised",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "Ada@ACME.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "Ada@acme.io"
+   }
+  },
+  {
+   "name": "numeric email",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": 5,
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "pretty email Name <addr>",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "Ada Lovelace <ada@acme.io>",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "pretty email with trailing space",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "Ada <ada@acme.io> ",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "pretty email with punctuation in name",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "Dr. Ada <ada@acme.io>",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "pretty email with empty address",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "Ada <>",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email with embedded space",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ad a@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email with trailing newline",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io\n",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "email local part 64 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@acme.io"
+   }
+  },
+  {
+   "name": "email local part 65 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email unicode local part",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ä@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ä@acme.io"
+   }
+  },
+  {
+   "name": "email local part 64 bytes of non-ascii",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ääääääääääääääääääääääääääääääää@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ääääääääääääääääääääääääääääääää@acme.io"
+   }
+  },
+  {
+   "name": "email local part 66 bytes of non-ascii",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "äääääääääääääääääääääääääääääääää@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "äääääääääääääääääääääääääääääääää@acme.io"
+   }
+  },
+  {
+   "name": "email domain with underscore",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@ac_me.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "email domain starting with hyphen",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@-acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "missing password",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "password"
+      ],
+      "missing"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "password 7 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "aaaaaaa",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "password"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "password 8 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "aaaaaaaa",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "password 256 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  },
+  {
+   "name": "password 257 chars",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "password"
+      ],
+      "string_too_long"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "numeric password",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": 12345678,
+    "displayName": "Ada Lovelace"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "password"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "captcha id too long",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace",
+    "captchaId": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "captchaId"
+      ],
+      "string_too_long"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "captcha value too long",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace",
+    "captchaValue": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "captchaValue"
+      ],
+      "string_too_long"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "numeric captcha id",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace",
+    "captchaId": 9
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "captchaId"
+      ],
+      "string_type"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "several errors are all reported in declaration order",
+   "body": {
+    "orgName": "",
+    "email": "x",
+    "password": "short",
+    "displayName": ""
+   },
+   "expect": {
+    "valid": false,
+    "fields": [
+     [
+      [
+       "orgName"
+      ],
+      "string_too_short"
+     ],
+     [
+      [
+       "email"
+      ],
+      "value_error"
+     ],
+     [
+      [
+       "password"
+      ],
+      "string_too_short"
+     ],
+     [
+      [
+       "displayName"
+      ],
+      "string_too_short"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "unknown extra field is ignored",
+   "body": {
+    "orgName": "Acme Inc.",
+    "email": "ada@acme.io",
+    "password": "Str0ng!Passw0rd#1",
+    "displayName": "Ada Lovelace",
+    "workspaceType": "enterprise",
+    "slug": "forced-slug"
+   },
+   "expect": {
+    "valid": true,
+    "orgName": "Acme Inc.",
+    "displayName": "Ada Lovelace",
+    "email": "ada@acme.io"
+   }
+  }
+ ]
+}

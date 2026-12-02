@@ -1,0 +1,156 @@
+{
+  "audit": {
+    "date": "2026-11-30",
+    "repository_root": "/home/blisswork/projects/Bliss-Work",
+    "application_root": "/home/blisswork/projects/Bliss-Work/Bliss-Work",
+    "head": "59570c3c",
+    "tracked_files": 4714,
+    "worktree_at_start": {
+      "modified": 121,
+      "untracked": 69,
+      "deleted": 1
+    },
+    "read_only": true,
+    "production_modified": false
+  },
+  "discovered_services": [
+    {"name": "web-builder", "language": "Node 22/Vite", "status": "active_host_build_profile_gated_registry", "responsibility": "web SPA build", "dependencies": [], "protocol": "build artifact", "evidence": "docker-compose.prod.yml:190-225; docker-compose.registry.yml:17-19,29-44"},
+    {"name": "nginx", "language": "nginx 1.27", "status": "active", "responsibility": "static SPA, downloads, update manifests", "dependencies": [], "protocol": "HTTP", "evidence": "docker-compose.prod.yml:227-257; infra/nginx/default.conf:38-83"},
+    {"name": "caddy", "language": "Caddy + Coraza", "status": "active", "responsibility": "TLS edge, routing, WAF", "dependencies": ["nginx", "all API services", "ws-gateway"], "protocol": "HTTP/WebSocket", "evidence": "docker-compose.prod.yml:259-346; infra/caddy/Caddyfile.internal:125-275"},
+    {"name": "coturn", "language": "coturn", "status": "active", "responsibility": "TURN for 1:1 media", "dependencies": [], "protocol": "UDP/TURN", "evidence": "docker-compose.prod.yml:348-412"},
+    {"name": "livekit", "language": "LiveKit SFU", "status": "active", "responsibility": "group calls", "dependencies": [], "protocol": "HTTP/RTC", "evidence": "docker-compose.prod.yml:414-509; infra/livekit/livekit.yaml:1-34"},
+    {"name": "postgres", "language": "PostgreSQL 17", "status": "active", "responsibility": "database-per-service", "dependencies": [], "protocol": "TCP 5432", "evidence": "docker-compose.prod.yml:512-623; infra/postgres/init/01-create-databases.sql:1-29"},
+    {"name": "redis", "language": "Redis 7.4", "status": "active", "responsibility": "replay outbox, presence, node registry, rate limits", "dependencies": [], "protocol": "TCP 6379", "evidence": "docker-compose.prod.yml:625-732"},
+    {"name": "kafka", "language": "KRaft single broker", "status": "active", "responsibility": "event bus", "dependencies": [], "protocol": "PLAINTEXT 9092", "evidence": "docker-compose.prod.yml:734-812"},
+    {"name": "kafka-init", "language": "shell", "status": "active_once", "responsibility": "topic creation", "dependencies": ["kafka"], "protocol": "Kafka admin", "evidence": "infra/kafka/create-topics.sh:65-135"},
+    {"name": "auth-svc", "language": "Python/FastAPI", "status": "active_legacy_exception", "responsibility": "auth, JWT/JWKS, sessions, donation handover", "dependencies": ["postgres", "kafka", "billing-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:832-877; docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt:7"},
+    {"name": "task-svc", "language": "Python/FastAPI", "status": "active_legacy_exception", "responsibility": "tasks, projects, assignments", "dependencies": ["postgres", "kafka", "auth-svc", "messaging-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:909-938; RUST_APPROVED_EXCEPTIONS.txt:11"},
+    {"name": "notification-svc", "language": "Go", "status": "active_legacy_exception", "responsibility": "notification fan-out", "dependencies": ["postgres", "kafka", "auth-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:940-968; RUST_APPROVED_EXCEPTIONS.txt:8"},
+    {"name": "messaging-svc", "language": "Go", "status": "active_legacy_exception", "responsibility": "messages, channels, calls, media tokens", "dependencies": ["postgres", "kafka", "auth-svc", "doc-converter"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:970-1020; RUST_APPROVED_EXCEPTIONS.txt:6"},
+    {"name": "billing-svc", "language": "Python/FastAPI", "status": "active_legacy_exception", "responsibility": "subscriptions, Razorpay donations, reconciliation", "dependencies": ["postgres", "kafka", "auth-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:1107-1143; RUST_APPROVED_EXCEPTIONS.txt:9-10"},
+    {"name": "ws-gateway", "language": "Go", "status": "active_legacy_exception_singleton", "responsibility": "WebSocket hub, replay, presence, TURN credentials", "dependencies": ["redis", "kafka", "auth-svc"], "protocol": "WebSocket/HTTP", "evidence": "docker-compose.prod.yml:1250-1297; RUST_APPROVED_EXCEPTIONS.txt:12"},
+    {"name": "doc-converter", "language": "Rust", "status": "active_default", "responsibility": "untrusted Office document sandbox", "dependencies": [], "protocol": "internal HTTP", "evidence": "docker-compose.prod.yml:1022-1074; Makefile:461"},
+    {"name": "integrations-svc", "language": "Rust", "status": "active_default", "responsibility": "integrations and /ext callbacks", "dependencies": ["postgres", "kafka", "auth-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:1076-1105; Makefile:461"},
+    {"name": "telemetry-svc", "language": "Rust", "status": "active_default", "responsibility": "telemetry ingestion and query", "dependencies": ["postgres", "kafka", "auth-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:1145-1172; Makefile:461"},
+    {"name": "sticky-svc", "language": "Rust", "status": "active_default", "responsibility": "desktop sticky projection state", "dependencies": ["postgres", "kafka", "auth-svc"], "protocol": "HTTP/JSON", "evidence": "docker-compose.prod.yml:1174-1213; Makefile:461"},
+    {"name": "sticky-relay", "language": "Rust", "status": "active_default", "responsibility": "desktop delivery watchdog", "dependencies": ["kafka", "sticky-svc"], "protocol": "HTTP health/metrics", "evidence": "docker-compose.prod.yml:1215-1248; Makefile:461"},
+    {"name": "email-worker", "language": "Rust", "status": "active_default", "responsibility": "outbound mail consumer", "dependencies": ["kafka", "auth-svc", "messaging-svc", "integrations-svc"], "protocol": "Kafka consumer + internal HTTP", "evidence": "docker-compose.prod.yml:879-907; Makefile:461"},
+    {"name": "graph-gw", "language": "Node", "status": "active_legacy_exception", "responsibility": "read-composition GraphQL gateway", "dependencies": ["auth-svc", "messaging-svc"], "protocol": "GraphQL/HTTP", "evidence": "docker-compose.prod.yml:1370-1411; RUST_APPROVED_EXCEPTIONS.txt:8"},
+    {"name": "delivery-svc", "language": "not_active", "status": "profile_routed_optional", "responsibility": "routed WS delivery", "dependencies": [], "protocol": "Kafka", "evidence": "docker-compose.prod.yml:1299-1348; docs/architecture/WEBSOCKET_ARCHITECTURE.md:13,67"}
+  ],
+  "inspected_directories": [
+    "Bliss-Work/.github", "Bliss-Work/.deploy", "Bliss-Work/apps/desktop", "Bliss-Work/apps/mobile", "Bliss-Work/apps/web",
+    "Bliss-Work/docker-compose.rust.d", "Bliss-Work/docs/architecture", "Bliss-Work/docs/deployment", "Bliss-Work/docs/migration/rust", "Bliss-Work/docs/operations",
+    "Bliss-Work/infra/caddy", "Bliss-Work/infra/kafka", "Bliss-Work/infra/livekit", "Bliss-Work/infra/nginx", "Bliss-Work/infra/observability", "Bliss-Work/infra/postgres", "Bliss-Work/infra/redis", "Bliss-Work/infra/systemd",
+    "Bliss-Work/loadtest", "Bliss-Work/loadtest/k6", "Bliss-Work/loadtest/pprof_profiles", "Bliss-Work/loadtest/results_prodlimits",
+    "Bliss-Work/packages/app/src", "Bliss-Work/packages/shared/src", "Bliss-Work/packages/ui/src",
+    "Bliss-Work/rust-services", "Bliss-Work/rust-services/crates", "Bliss-Work/rust-services/auth-svc", "Bliss-Work/rust-services/billing-svc", "Bliss-Work/rust-services/messaging-svc",
+    "Bliss-Work/rust-services/task-svc", "Bliss-Work/rust-services/notification-svc", "Bliss-Work/rust-services/ws-gateway", "Bliss-Work/rust-services/telemetry-svc", "Bliss-Work/rust-services/integrations-svc",
+    "Bliss-Work/rust-services/sticky-svc", "Bliss-Work/rust-services/sticky-relay", "Bliss-Work/rust-services/doc-converter", "Bliss-Work/rust-services/email-worker", "Bliss-Work/rust-services/tools",
+    "Bliss-Work/scripts", "Bliss-Work/scripts/ci", "Bliss-Work/services", "Bliss-Work/services/shared", "all services/*/migrations"
+  ],
+  "inspected_files": [
+    "Bliss-Work/README.md", "Bliss-Work/package.json", "Bliss-Work/Makefile", "Bliss-Work/Jenkinsfile", "Bliss-Work/docker-compose.prod.yml", "Bliss-Work/docker-compose.yml",
+    "Bliss-Work/docker-compose.registry.yml", "Bliss-Work/docker-compose.extmail.yml", "Bliss-Work/docker-compose.recording.yml", "Bliss-Work/docker-compose.crossregion.yml", "Bliss-Work/docker-compose.billing-staging.yml",
+    "Bliss-Work/.env.prod.example", "Bliss-Work/.github/workflows/deploy-prod.yml", "Bliss-Work/.github/workflows/rust-services.yml", "Bliss-Work/scripts/ci/check-rust-first.sh", "Bliss-Work/scripts/ci/check-rust-first.test.sh",
+    "Bliss-Work/infra/caddy/Caddyfile.internal", "Bliss-Work/infra/nginx/default.conf", "Bliss-Work/infra/kafka/create-topics.sh", "Bliss-Work/infra/livekit/livekit.yaml", "Bliss-Work/infra/postgres/init/01-create-databases.sql",
+    "Bliss-Work/docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt", "Bliss-Work/docs/migration/rust/R7-refresh-token-reuse-race.md", "Bliss-Work/docs/architecture/WEBSOCKET_ARCHITECTURE.md", "Bliss-Work/docs/architecture/rust-target/mixed_fleet_and_rollback_strategy.md", "Bliss-Work/docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md",
+    "Bliss-Work/rust-services/Cargo.toml", "Bliss-Work/rust-services/deny.toml", "Bliss-Work/rust-services/tools/dev/cargo.sh",
+    "Bliss-Work/rust-services/crates/bliss-kafka/src/producer.rs", "Bliss-Work/rust-services/crates/bliss-outbox-worker/src/lib.rs", "Bliss-Work/rust-services/crates/bliss-authz/src/lib.rs", "Bliss-Work/rust-services/crates/bliss-auth/src/jwks.rs", "Bliss-Work/rust-services/crates/bliss-redis/src/lib.rs", "Bliss-Work/rust-services/crates/bliss-db/src/config.rs",
+    "Bliss-Work/rust-services/auth-svc/src/service.rs", "Bliss-Work/rust-services/auth-svc/src/routes/auth.rs", "Bliss-Work/rust-services/auth-svc/src/routes/billing.rs", "Bliss-Work/rust-services/auth-svc/src/authz_publish.rs", "Bliss-Work/rust-services/auth-svc/src/password.rs", "Bliss-Work/rust-services/auth-svc/src/middleware.rs", "Bliss-Work/rust-services/auth-svc/src/events.rs", "Bliss-Work/rust-services/auth-svc/src/audit.rs",
+    "Bliss-Work/rust-services/billing-svc/src/fx.rs", "Bliss-Work/rust-services/billing-svc/src/pricing.rs", "Bliss-Work/rust-services/billing-svc/src/app.rs", "Bliss-Work/rust-services/billing-svc/src/config.rs", "Bliss-Work/rust-services/billing-svc/src/routes/webhook.rs", "Bliss-Work/rust-services/billing-svc/src/routes/donations.rs",
+    "Bliss-Work/rust-services/task-svc/src/create.rs", "Bliss-Work/rust-services/task-svc/src/participants.rs", "Bliss-Work/rust-services/task-svc/src/projects.rs", "Bliss-Work/rust-services/task-svc/src/messaging.rs", "Bliss-Work/rust-services/task-svc/src/deferred.rs",
+    "Bliss-Work/rust-services/messaging-svc/src/outbox_poller.rs", "Bliss-Work/rust-services/messaging-svc/src/api.rs", "Bliss-Work/rust-services/messaging-svc/src/meeting_limits.rs", "Bliss-Work/rust-services/notification-svc/src/push.rs", "Bliss-Work/rust-services/ws-gateway/src/fanout.rs", "Bliss-Work/rust-services/ws-gateway/src/gateway.rs",
+    "Bliss-Work/rust-services/integrations-svc/src/workers.rs", "Bliss-Work/rust-services/sticky-svc/src/workers.rs", "Bliss-Work/rust-services/telemetry-svc/src/activity.rs", "Bliss-Work/rust-services/email-worker/src/health.rs",
+    "Bliss-Work/services/auth-svc/app/routes/auth.py", "Bliss-Work/services/auth-svc/app/routes/billing_donation.py", "Bliss-Work/services/auth-svc/app/service.py", "Bliss-Work/services/auth-svc/app/rate_limit.py", "Bliss-Work/services/shared/authz_version/authz_version.py", "Bliss-Work/services/shared/authzver/authzver.go",
+    "Bliss-Work/services/billing-svc/app/config.py", "Bliss-Work/services/billing-svc/app/routes/razorpay_webhook.py", "Bliss-Work/services/billing-svc/app/routes/__init__.py", "Bliss-Work/services/messaging-svc/internal/api/task_discussions.go", "Bliss-Work/services/messaging-svc/internal/store/task_discussions.go", "Bliss-Work/services/messaging-svc/internal/store/outbox.go", "Bliss-Work/services/ws-gateway/internal/store/outbox.go",
+    "Bliss-Work/services/auth-svc/migrations/0013_org_isolation.sql", "Bliss-Work/services/auth-svc/migrations/0032_invite_batches.sql", "Bliss-Work/services/messaging-svc/migrations/0026_org_isolation.sql", "Bliss-Work/services/messaging-svc/migrations/0046_ext_mail.sql", "Bliss-Work/services/messaging-svc/migrations/0047_ext_mail_hardening.sql", "Bliss-Work/services/messaging-svc/migrations/0042_outbox_wakeup_and_backoff.sql",
+    "Bliss-Work/packages/shared/src/api/client.ts", "Bliss-Work/packages/shared/src/ws-client/WsClient.ts", "Bliss-Work/packages/shared/src/api/responseLimits.ts", "Bliss-Work/packages/app/src/lib/queryBridge.tsx", "Bliss-Work/packages/app/src/lib/coalesceInvalidations.ts", "Bliss-Work/packages/app/src/lib/useAvailability.ts", "Bliss-Work/packages/app/src/lib/inboxPatch.ts", "Bliss-Work/packages/app/src/lib/xlsx/workbook.ts", "Bliss-Work/packages/app/src/routes/TasksAssignedBucket.tsx", "Bliss-Work/apps/mobile/src/hooks/useMessages.ts", "Bliss-Work/apps/mobile/src/hooks/useChannels.ts", "Bliss-Work/apps/mobile/src/screens/chats/ChatConversationScreen.tsx"
+  ],
+  "bulk_inspected_counts": {
+    "sql_migrations": 178,
+    "rust_src_files": 354,
+    "python_app_files": 368,
+    "python_shared_files": 168,
+    "frontend_source_trees": ["packages/app/src", "packages/shared/src", "packages/ui/src", "apps/web/src", "apps/desktop/src", "apps/mobile/src"],
+    "manifests": {"Cargo.toml": 30, "package.json": 8, "go.mod": 10, "requirements_or_pyproject": 41}
+  },
+  "excluded_files_and_reasons": [
+    {"pattern": ".git/**", "reason": "version control metadata"},
+    {"pattern": "**/node_modules/**", "reason": "third-party installed dependencies; not application source"},
+    {"pattern": "**/target/**", "reason": "Rust build artifacts"},
+    {"pattern": "**/__pycache__/**", "reason": "Python bytecode cache"},
+    {"pattern": "**/dist/** and build outputs", "reason": "generated artifacts; bundle sizes sampled from apps/web/dist but not manually read line by line"},
+    {"pattern": "locale JSON files", "reason": "validated by i18n:check; not manually read"},
+    {"pattern": "binary media, fonts, .pak files", "reason": "non-source assets; inventoried only"},
+    {"pattern": "test fixtures", "reason": "reviewed where relevant; not all fixtures read"},
+    {"pattern": ".env, .env.prod, keys/**", "reason": "potential secrets; presence checked, values not read or reported"}
+  ],
+  "tests_executed": [
+    {"command": "bash scripts/ci/check-rust-first.sh", "result": "pass", "detail": "13 services, 6 Rust defaults, 7 approved exceptions", "exit_code": 0},
+    {"command": "bash scripts/ci/check-rust-first.test.sh", "result": "pass", "detail": "11 passed, 0 failed", "exit_code": 0},
+    {"command": "cargo fmt --all -- --check", "result": "fail", "detail": "formatting diffs in auth-svc/src/service.rs and auth-svc Postgres tests", "exit_code": 1},
+    {"command": "cargo check --workspace --all-targets --offline", "result": "pass", "detail": "exit 0", "exit_code": 0},
+    {"command": "cargo clippy --workspace --all-targets --offline -- -D warnings", "result": "fail", "detail": "3 lints in auth-svc/tests/postgres/{billing.rs,common.rs,complimentary.rs}", "exit_code": 101},
+    {"command": "cargo test --workspace --lib --bins --offline", "result": "pass", "detail": "1344 passed, 0 failed, 2 ignored across 50 suites", "exit_code": 0},
+    {"command": "cargo test --workspace --offline", "result": "pass", "detail": "1427 passed, 0 failed, 283 ignored across 131 suites", "exit_code": 0},
+    {"command": "cargo audit --no-fetch", "result": "pass_with_warning", "detail": "411 dependencies scanned; ttf-parser 0.25.1 unmaintained RUSTSEC-2026-0192 allowed", "exit_code": 0},
+    {"command": "cargo deny check", "result": "pass_with_warnings", "detail": "23 warnings, mostly duplicate crate versions; 0 errors", "exit_code": 0},
+    {"command": "npm run i18n:check", "result": "pass", "detail": "8 locales, 23 namespaces, 3208 keys/plural groups", "exit_code": 0},
+    {"command": "npm run check:office-readers", "result": "pass", "detail": "no Office reader outside services/doc-converter", "exit_code": 0},
+    {"command": "npm run check:migrations", "result": "fail", "detail": "3 inlined org-isolation policy blocks", "exit_code": 1},
+    {"command": "npm run check:migration-backcompat", "result": "blocked", "detail": "origin/main...HEAD: no merge base", "exit_code": 1},
+    {"command": "git diff --check", "result": "fail", "detail": "new blank line at services/billing-svc/app/schemas.py:164", "exit_code": 2},
+    {"command": "npm audit --omit=dev --audit-level=high", "result": "blocked", "detail": "Invalid comparator npm:@stackline/deepmerge@^1.1.0", "exit_code": 1}
+  ],
+  "tests_not_executed": [
+    {"suite": "Go tests", "blocker": "go binary not on PATH; offline container run of services/shared/jwtauth failed because modules were not cached and proxy.golang.org was unreachable with --network none"},
+    {"suite": "Python tests", "blocker": "pytest, fastapi, sqlalchemy, asyncpg and aiokafka are not installed in host Python"},
+    {"suite": "Frontend typecheck", "blocker": "tsc missing from installed node_modules; npm run typecheck failed in all workspaces"},
+    {"suite": "Frontend lint", "blocker": "installed ESLint 6.4.0 cannot find/parse eslint.config.mjs (package.json expects ESLint 9)"},
+    {"suite": "Frontend tests", "blocker": "vitest and jest missing from installed node_modules"},
+    {"suite": "Production frontend build", "blocker": "frontend toolchain missing; no dependency installation performed"},
+    {"suite": "Integration tests needing Postgres/Redis/Kafka", "blocker": "not run; 283 Rust tests ignored by suite configuration and no live dependencies were authorized"},
+    {"suite": "Live API load tests and benchmarks", "blocker": "no production probe or load test authorized; historical data is limited to pprof profiles and one outbox latency comment"}
+  ],
+  "findings": {
+    "total": 41,
+    "by_severity": {"P0": 0, "P1": 6, "P2": 27, "P3": 8},
+    "by_category": {
+      "performance": 24,
+      "functional": 9,
+      "security": 4,
+      "cleanup": 4
+    },
+    "confirmed": [
+      "PERF-01", "PERF-02", "PERF-03", "PERF-04", "PERF-05", "PERF-06", "PERF-07", "PERF-08", "PERF-09", "PERF-10", "PERF-11", "PERF-12",
+      "PERF-13", "PERF-14", "PERF-15", "PERF-16", "PERF-17", "PERF-18", "PERF-19", "PERF-20", "PERF-21", "PERF-22", "PERF-23", "PERF-24",
+      "FUNC-01", "FUNC-02", "FUNC-03", "FUNC-04", "FUNC-05", "FUNC-06", "FUNC-07", "FUNC-08", "FUNC-09",
+      "CLEAN-01", "CLEAN-02", "CLEAN-03", "CLEAN-04"
+    ],
+    "verification_required": ["SEC-01", "SEC-02", "SEC-03", "SEC-04"]
+  },
+  "audit_completion_status": {
+    "structural_discovery_complete": true,
+    "service_inventory_complete": true,
+    "deployment_configuration_reviewed": true,
+    "all_rust_workspace_members_reviewed": true,
+    "all_sql_migrations_scanned": true,
+    "all_frontend_source_trees_reviewed": true,
+    "deep_line_by_line_read_of_every_locale_fixture_or_binary": false,
+    "live_production_state_verified": false,
+    "live_database_or_redis_commands_run": false,
+    "benchmarks_measured": false,
+    "overall": "complete_static_audit_with_explicit_runtime_verification_gaps"
+  },
+  "unverified": [
+    "actual live service digests and whether host-build or registry deploy last succeeded",
+    "production p50/p95/p99 latency, throughput, CPU, memory, pool utilization and WebSocket event overhead",
+    "Go and Python test suites due missing toolchains/dependencies",
+    "frontend typecheck, lint, test and clean production build due mismatched/missing node_modules tooling",
+    "external shared nginx-proxy TLS/HSTS/keep-alive configuration",
+    "host firewall state for published Postgres and media ports",
+    "service-level validation on WAF-bypassed messaging media routes",
+    "EXPLAIN plans for suspected missing indexes at production row counts"
+  ]
+}

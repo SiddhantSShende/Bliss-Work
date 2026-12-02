@@ -13,7 +13,7 @@
 import { useEffect } from "react";
 import { ApiError, DEFAULT_TRACKING_SETTINGS, type ActivityPlatform, type TrackingSettings } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
-import { ensureFreshSession } from "./refresh";
+import { canSendAuthedNow, ensureFreshSession } from "./refresh";
 import { useSession } from "../store/session";
 import { getActivityDeviceId } from "./activityDevice";
 import { IntervalOutbox } from "./intervalOutbox";
@@ -121,7 +121,10 @@ export function CursorActivityBridge() {
     // `pagehide`, not `beforeunload`: it fires on mobile Safari and discarded tabs.
     const onPageHide = () => {
       activity.stop();
-      void uploader.flush({ final: true });
+      // `final` skips the readiness gate, so with an expired token this would be a
+      // guaranteed 401 that cannot be refreshed before the page goes. The outbox is
+      // durable: leaving the intervals there loses nothing — the next mount sends them.
+      if (canSendAuthedNow()) void uploader.flush({ final: true });
     };
     // Restored from the back/forward cache: the page is live again.
     const onPageShow = (e: PageTransitionEvent) => {

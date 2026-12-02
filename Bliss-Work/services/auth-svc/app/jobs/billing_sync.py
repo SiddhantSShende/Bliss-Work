@@ -10,11 +10,11 @@ Every 15 minutes (systemd timer, see infra/systemd/README.md). One run:
   4. GET /subscriptions/{org} for organizations that look like they should have
      renewed (period ended, still PAYMENT_PENDING / PAST_DUE) — AEIV may already
      know they paid;
-  4b. DONATIONS (AEIV-hosted checkout, a separate business process from subscriptions): donations
-     still `pending` after a few minutes are asked of AEIV (GET /donations/{id}) and each authoritative
-     snapshot is handed to billing-svc, which applies it by version like a webhook; missed refund/dispute
-     events come back through step 3 (the shared events feed). A donation problem never stops 2-4 above
-     or the tick, and an unavailable AEIV is never read as a payment result (billing/reconcile.py);
+  4b. DONATIONS: RETIRED here. BlissWork owns donations (billing-svc creates the Razorpay order and runs its own
+     reconciliation against Razorpay, app/donation_service.reconcile_donations); this job no longer asks AEIV about
+     donations. Events AEIV relays for them still arrive through step 3 (the shared feed) and step 2 (retry of an
+     event billing-svc could not conclude yet), both via events.process_event, which forwards them to billing-svc.
+     Only the count of such events that need a person is still reported (`donation_events_attention`);
   5. THE LIFECYCLE TICK: recomputes every organization whose status may have changed
      from its stored facts + the clock (billing/scheduler.py -> lifecycle.recompute,
      the one place stored status is written) and queues the existing notices and
@@ -49,7 +49,7 @@ from sqlalchemy import text
 
 from .. import service
 from ..authz_publish import publisher as authz_publisher
-from ..billing import aeiv_client, billing_svc_client, events, reconcile, scheduler
+from ..billing import aeiv_client, events, reconcile, scheduler
 from ..db import engine
 from ..logging_config import log
 
@@ -137,29 +137,17 @@ async def _events_attention() -> int:
 
 
 async def _donation_steps(stats: dict) -> int:
-    """Donations (AEIV-hosted checkout) ride the same run: pending ones are re-asked of AEIV and the
-    snapshot goes to billing-svc. Kept apart from the subscription steps, and never raises, so a
-    donation problem cannot stop subscription reconciliation or the lifecycle tick. Returns failures.
-
-    Without BILLING_INTERNAL_BASE/TOKEN donations cannot be started at all (the hand-over answers 503
-    and the UI says so), so, like "AEIV not configured", that is a reported state and not a failure."""
-    async with engine.begin() as conn:  # visible even when nothing else works: events a person must look at
+    """Donation RECONCILIATION moved to billing-svc (against Razorpay). Here: report only. Never raises, never
+    fails the run on its own. `donations` is a string, so no `blisswork_billing_sync_donations_*` series is emitted
+    any more (their alerts have nothing to fire on); events a person must look at are still counted."""
+    async with engine.begin() as conn:  # events about donations (any non-subscription type) that need a person
         await service.set_bypass_rls(conn)
         stats["donation_events_attention"] = int((await conn.execute(text(
-            "SELECT count(*) FROM billing_events WHERE event_type LIKE 'donation.%' "
-            "AND processing_status IN ('conflict', 'orphaned', 'failed')"))).scalar() or 0)
-    if not billing_svc_client.is_configured():
-        stats["donations"] = "billing_svc_not_configured"
-        log.warning("billing_sync_billing_svc_not_configured")
-        return 0
-    try:
-        result = await reconcile.reconcile_donations()
-    except Exception as exc:  # noqa: BLE001 - an unexpected bug must not take the tick down with it
-        log.error("billing_sync_donations_failed", error=type(exc).__name__)
-        stats["donations"] = "failed"
-        return 1
-    stats["donations"] = result
-    return int(result["errors"]) + int(result["unapplied"] > 0)
+            "SELECT count(*) FROM billing_events WHERE event_type NOT LIKE 'subscription.%' "
+            "AND processing_status IN ('conflict', 'orphaned', 'failed') AND received_at > now() - make_interval(days => :d)"),
+            {"d": EVENTS_ATTENTION_DAYS})).scalar() or 0)
+    stats["donations"] = "retired_moved_to_billing_svc"
+    return 0
 
 
 async def _execute(run_id: str, stats: dict) -> tuple[str, int]:

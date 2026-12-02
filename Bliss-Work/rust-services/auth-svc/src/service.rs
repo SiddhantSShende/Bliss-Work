@@ -593,6 +593,10 @@ pub struct RefreshError {
     pub message: &'static str,
     pub user_id: Option<String>,
     pub family_id: Option<String>,
+    /// Finer than `code`, additive and informational (parity with Python `RefreshError.reason`). The wire `code` stays
+    /// `reused` for a revoked family so deployed clients keep treating it as terminal; `reason` separates a REPLAYED token
+    /// (possible theft) from one whose family a logout / role change / admin revocation ended (routine).
+    pub reason: &'static str,
 }
 
 impl RefreshError {
@@ -607,7 +611,13 @@ impl RefreshError {
             message,
             user_id: user_id.map(str::to_owned),
             family_id: family_id.map(str::to_owned),
+            reason: code,
         }
+    }
+
+    fn with_reason(mut self, reason: &'static str) -> Self {
+        self.reason = reason;
+        self
     }
 }
 
@@ -674,7 +684,9 @@ pub async fn rotate_refresh_token(
                 "refresh token reuse detected",
                 Some(&user_id),
                 Some(&family_id),
-            )));
+            )
+            // No successor was ever issued from this row = revoked, not rotated; a rotated token coming back is the replay.
+            .with_reason(if rotated_to.is_some() { "replayed" } else { "revoked" })));
         }
     }
     if expired {

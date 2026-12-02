@@ -55,10 +55,11 @@ class AeivSim:
                "created_at": iso(datetime.now(timezone.utc)), "data": data}
         if record:
             self.log.append(env)
-            if etype.startswith("donation."):
+            if etype.startswith("donation.") and "donation_id" in data:
                 self.donations[data["donation_id"]] = data  # a donation event is a whole snapshot, never a subscription
-            else:
+            elif "aeiv_subscription_id" in data:
                 self.subs[data["organization_ref"]] = data
+            # anything else (e.g. synthetic Razorpay-shaped events) is only logged: it is not a subscription
         return env
 
     def commit(self, *event_ids: str) -> None:

@@ -56,6 +56,24 @@
 # ─────────────────────────────────────────────────────────────────────────────
 {
 	email {$ACME_EMAIL}
+	# Bearer credentials never reach the logs. The browser WebSocket API cannot set
+	# an Authorization header, so /ws?token=<access JWT> is how the socket
+	# authenticates, and Caddy's ERROR log writes the full request URI whenever the
+	# upstream is unreachable ("no upstreams available" during a restart): without
+	# this a 5-minute access token per reconnect attempt lands in `docker logs`.
+	# The Authorization/Cookie headers are already redacted by Caddy itself.
+	# THIS is the file docker-compose.prod.yml mounts; Caddyfile and Caddyfile.waf
+	# carry the same block so a rollback to either keeps the protection.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token REDACTED
+				}
+			}
+		}
+	}
 	# Serve every site over HTTP/1.1 ONLY — unchanged from Caddyfile.waf. Browsers
 	# negotiate HTTP/2 by default, and `new WebSocket()` over an h2 connection uses
 	# RFC 8441 Extended CONNECT, which does not survive the Coraza response
@@ -156,9 +174,18 @@ http://:8088 {
 		@internal path */internal/*
 		respond @internal 404
 
+		# billing-svc's own direct Razorpay receiver (POST /webhooks/razorpay) must never be public: AEIV owns the ONE
+		# registered Razorpay webhook. Matched like @internal, regardless of the /api/<svc> prefix.
+		@rzdirect path */webhooks/razorpay */webhooks/razorpay/*
+		respond @rzdirect 404
+
 		# AEIV billing webhook (server-to-server), rewritten to auth-svc's route.
 		@aeivwebhook path /api/v1/integrations/aeiv/billing/webhook
 		handle @aeivwebhook {
+			# Real events are a few KB: cap at 1MB so a flood cannot make auth-svc buffer megabytes pre-HMAC (413).
+			request_body {
+				max_size 1MB
+			}
 			rewrite * /v1/integrations/aeiv/billing/webhook
 			reverse_proxy {
 				import upstream auth-svc 8001
@@ -202,6 +229,8 @@ http://:8088 {
 			}
 		}
 		handle_path /api/billing/* {
+			# Money/receipt/donor data: never stored by a shared cache or bfcache.
+			header Cache-Control "no-store"
 			reverse_proxy {
 				import upstream billing-svc 8010
 			}
@@ -239,7 +268,10 @@ http://:8088 {
 		}
 
 		# 7) Everything else → the SPA served by nginx on the private network.
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# Razorpay Standard Checkout (donations): script-src ONLY https://checkout.razorpay.com, frame-src ONLY
+		# https://api.razorpay.com + https://checkout.razorpay.com. Must match apps/web/index.html (header and <meta>
+		# CSP are enforced independently). connect-src already allows https:. SPA shell only.
+		header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		reverse_proxy nginx:80
 	}
 
@@ -301,6 +333,11 @@ communication.rnrtechs.com {
 		@internal path */internal/*
 		respond @internal 404
 
+		# billing-svc's own direct Razorpay receiver (POST /webhooks/razorpay) must never be public: AEIV owns the ONE
+		# registered Razorpay webhook. Matched like @internal, regardless of the /api/<svc> prefix.
+		@rzdirect path */webhooks/razorpay */webhooks/razorpay/*
+		respond @rzdirect 404
+
 		handle_path /api/auth/* {
 			reverse_proxy {
 				import upstream auth-svc 8001
@@ -337,6 +374,8 @@ communication.rnrtechs.com {
 			}
 		}
 		handle_path /api/billing/* {
+			# Money/receipt/donor data: never stored by a shared cache or bfcache.
+			header Cache-Control "no-store"
 			reverse_proxy {
 				import upstream billing-svc 8010
 			}

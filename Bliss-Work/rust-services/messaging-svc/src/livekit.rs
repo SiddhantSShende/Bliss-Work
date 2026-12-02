@@ -123,17 +123,30 @@ pub fn parse_participants(body: &str) -> Result<Vec<RoomParticipant>, String> {
     let list = match object.get("participants") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(list)) => list,
-        Some(_) => return Err("livekit: ListParticipants: body: participants is not a list".to_owned()),
+        Some(_) => {
+            return Err("livekit: ListParticipants: body: participants is not a list".to_owned());
+        }
     };
     let mut participants = Vec::with_capacity(list.len());
     for p in list {
         let participant = RoomParticipant {
-            identity: p.get("identity").and_then(Value::as_str).unwrap_or("").to_owned(),
-            sid: p.get("sid").and_then(Value::as_str).unwrap_or("").to_owned(),
+            identity: p
+                .get("identity")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            sid: p
+                .get("sid")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
             state: participant_state(p.get("state")),
         };
         if !participant.known_state() {
-            return Err(format!("livekit: ListParticipants: unknown participant state {:?}", participant.state));
+            return Err(format!(
+                "livekit: ListParticipants: unknown participant state {:?}",
+                participant.state
+            ));
         }
         participants.push(participant);
     }
@@ -536,7 +549,8 @@ mod tests {
 
     const REAL_WEBHOOKS: &str = include_str!("../tests/fixtures/real_webhooks.jsonl");
     const REAL_LIST_TWO: &str = include_str!("../tests/fixtures/real_list_participants_two.json");
-    const REAL_LIST_EMPTY: &str = include_str!("../tests/fixtures/real_list_participants_empty.json");
+    const REAL_LIST_EMPTY: &str =
+        include_str!("../tests/fixtures/real_list_participants_empty.json");
 
     /// Payloads captured from a real livekit-server v1.13.5 with real SDK participants (see the Go side's testdata/README.md): the
     /// formats the lifecycle fix depends on, no longer assumed.
@@ -547,20 +561,42 @@ mod tests {
         let mut events = Vec::new();
         for line in REAL_WEBHOOKS.lines().filter(|l| !l.trim().is_empty()) {
             let header = webhook(&lk, line.as_bytes(), 5000, 600);
-            let event = lk.parse_room_webhook(&header, line.as_bytes(), 5000).expect("a real webhook was rejected");
-            kinds.push(if event.event.is_empty() { "(ignored)".to_owned() } else { event.event.clone() });
+            let event = lk
+                .parse_room_webhook(&header, line.as_bytes(), 5000)
+                .expect("a real webhook was rejected");
+            kinds.push(if event.event.is_empty() {
+                "(ignored)".to_owned()
+            } else {
+                event.event.clone()
+            });
             if !event.event.is_empty() {
                 assert_eq!(event.room, "probe-room-1");
-                assert!(event.at.is_some(), "{}: the real createdAt (a quoted int64) was not read", event.event);
+                assert!(
+                    event.at.is_some(),
+                    "{}: the real createdAt (a quoted int64) was not read",
+                    event.event
+                );
             }
             if event.event == EVENT_PARTICIPANT_JOINED || event.event == EVENT_PARTICIPANT_LEFT {
-                assert!(!event.identity.is_empty() && !event.sid.is_empty(), "{event:?}");
+                assert!(
+                    !event.identity.is_empty() && !event.sid.is_empty(),
+                    "{event:?}"
+                );
             }
             events.push(event);
         }
         assert_eq!(
             kinds,
-            ["(ignored)", "participant_joined", "participant_joined", "participant_left", "participant_joined", "participant_left", "participant_left", "room_finished"]
+            [
+                "(ignored)",
+                "participant_joined",
+                "participant_joined",
+                "participant_left",
+                "participant_joined",
+                "participant_left",
+                "participant_left",
+                "room_finished"
+            ]
         );
         // The race the whole fix exists for: on a refresh reconnect the OLD session's departure arrives BEFORE the NEW session's join,
         // with a different sid, and the join is not older.
@@ -575,9 +611,16 @@ mod tests {
         let two = parse_participants(REAL_LIST_TWO).unwrap();
         assert_eq!(two.len(), 2);
         for p in &two {
-            assert!(p.connected() && p.state == "ACTIVE" && !p.identity.is_empty() && !p.sid.is_empty(), "{p:?}");
+            assert!(
+                p.connected() && p.state == "ACTIVE" && !p.identity.is_empty() && !p.sid.is_empty(),
+                "{p:?}"
+            );
         }
-        assert_eq!(parse_participants(REAL_LIST_EMPTY).unwrap(), Vec::new(), "a finished room is an empty list, not an error");
+        assert_eq!(
+            parse_participants(REAL_LIST_EMPTY).unwrap(),
+            Vec::new(),
+            "a finished room is an empty list, not an error"
+        );
     }
 
     #[test]
@@ -590,12 +633,25 @@ mod tests {
             {"identity":"u5","sid":"PA_5","state":3},
             {"identity":"","sid":"PA_6","state":"ACTIVE"}]}"#;
         let got = parse_participants(body).unwrap();
-        let connected: Vec<(&str, bool)> = got.iter().map(|p| (p.identity.as_str(), p.connected())).collect();
+        let connected: Vec<(&str, bool)> = got
+            .iter()
+            .map(|p| (p.identity.as_str(), p.connected()))
+            .collect();
         assert_eq!(
             connected,
-            [("u1", true), ("u2", true), ("u3", false), ("u4", true), ("u5", false), ("", false)]
+            [
+                ("u1", true),
+                ("u2", true),
+                ("u3", false),
+                ("u4", true),
+                ("u5", false),
+                ("", false)
+            ]
         );
-        assert!(parse_participants(r#"{"participants":[{"identity":"u6","state":"FUTURE_STATE"}]}"#).is_err());
+        assert!(
+            parse_participants(r#"{"participants":[{"identity":"u6","state":"FUTURE_STATE"}]}"#)
+                .is_err()
+        );
         assert!(parse_participants(r#"{"participants":[{"identity":"u6"}]}"#).is_err());
     }
 
@@ -604,7 +660,10 @@ mod tests {
     #[test]
     fn an_empty_room_is_not_a_failure_and_a_failure_is_not_an_empty_room() {
         assert_eq!(parse_participants("{}").unwrap(), Vec::new());
-        assert_eq!(parse_participants(r#"{"participants":null}"#).unwrap(), Vec::new());
+        assert_eq!(
+            parse_participants(r#"{"participants":null}"#).unwrap(),
+            Vec::new()
+        );
         assert!(parse_participants("not json").is_err());
         assert!(parse_participants("[]").is_err());
         assert!(parse_participants("<html>bad gateway</html>").is_err());

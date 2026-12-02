@@ -140,8 +140,8 @@ async fn world(h: &Harness, active: &[Uuid], rows: &[(Uuid, &str)], past_deadlin
     .unwrap();
     for (assignee, status) in rows {
         sqlx::query(
-            "INSERT INTO task_assignees (task_id, org_id, assignee_id, status) \
-             VALUES ($1, $2, $3, CAST($4 AS assignee_status))",
+            "INSERT INTO task_assignees (task_id, org_id, assignee_id, status, status_version) \
+             VALUES ($1, $2, $3, CAST($4 AS assignee_status), 1)",
         )
         .bind(w.task)
         .bind(w.org)
@@ -456,14 +456,17 @@ async fn add_refusals_write_nothing() {
         ),
         (409, "cannot add participants to a completed task")
     );
-    let late = world(&h, &[a, stranger], &[(a, "SENT")], true).await;
+    // Fresh users: `user_projection` is keyed by user_id alone, so reusing `a`/`stranger` from the world above would leave them
+    // registered under THAT org, and the (correct) membership check, which runs before the deadline check, would answer 400.
+    let (late_a, late_stranger) = (Uuid::now_v7(), Uuid::now_v7());
+    let late = world(&h, &[late_a, late_stranger], &[(late_a, "SENT")], true).await;
     let error = add_participants(
         &h.app,
         &h.cryptor,
         &dead(),
         &principal(late.sender, late.org, "s"),
         &late.task.to_string(),
-        add(&[stranger], &[]),
+        add(&[late_stranger], &[]),
     )
     .await
     .unwrap_err();

@@ -38,7 +38,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useRuntime } from "./runtime";
-import { ensureFreshSession } from "./refresh";
+import { canSendAuthedNow, ensureFreshSession } from "./refresh";
 import { useSession } from "../store/session";
 import { surfaceOf } from "./section";
 import { TelemetryQueue, type QueuedEvent } from "./telemetryQueue";
@@ -255,7 +255,11 @@ export function TelemetryBridge() {
     const onPageHide = () => {
       accrue();
       closeSurface();
-      void queue.flush({ ended: true });
+      // The goodbye skips the readiness gate (there is no later attempt), but a
+      // goodbye carrying an expired token is certain to 401 — and the page is
+      // gone before a refresh could run. Skip it then; the server's sweeper
+      // closes the session, exactly as for a crash.
+      if (canSendAuthedNow()) void queue.flush({ ended: true });
     };
 
     const closeSurface = () => {

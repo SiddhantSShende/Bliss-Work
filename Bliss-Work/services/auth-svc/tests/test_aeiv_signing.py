@@ -48,3 +48,17 @@ def test_parse_secrets():
     assert s.parse_secrets("a:%s,b:%s" % ("x" * 32, "y" * 32))[0][0] == "a"
     with pytest.raises(ValueError):
         s.parse_secrets("a:short")
+
+
+@pytest.mark.parametrize("header", [
+    "t=²,v1=abc",                 # str.isdigit() is True, int() raises
+    "t=" + "9" * 5000 + ",v1=abc",    # beyond int()'s digit-conversion limit
+    "t=1700000000,v1=éé",    # compare_digest() raises TypeError on non-ASCII str
+    "t=1700000000,v1=" + "a" * 5000,
+    "t=٣٤,v1=abc",           # Arabic-indic digits
+    ",,,=,t=,v1=",
+])
+def test_a_malformed_signature_header_fails_verification_instead_of_raising(header):
+    from app.billing import signing
+
+    assert signing.verify_event_signature(header, b"{}", "s" * 32, 1700000000) is False

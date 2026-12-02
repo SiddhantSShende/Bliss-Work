@@ -567,14 +567,19 @@ impl Store {
         Ok(out)
     }
 
-    /// `MarkJoinedFromSFU` for a caller with no event time: the join is taken to have just happened.
+    /// `MarkJoinedFromSFU` for a caller with no event time: the join is taken to have just happened (the stricter Go on the
+    /// `meeting-reconciliation-review-2026-11-26` branch passes `time.Now()` here). Passing NO time to the `_at` variant
+    /// would instead mean "untimed", which that variant refuses to let re-open a closed roster row.
     pub async fn mark_joined_from_sfu(
         &self,
         call: Uuid,
         user: Uuid,
         session: &str,
     ) -> Result<(), StoreError> {
-        self.mark_joined_from_sfu_at(call, user, session, None)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        self.mark_joined_from_sfu_at(call, user, session, Some(now))
             .await
             .map(|_| ())
     }

@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from . import (
     balance,
     donation_confirmation,
+    donation_payments,
     donations,
     internal,
     internal_donations,
@@ -22,6 +23,7 @@ router.include_router(pricing.router)
 router.include_router(purchases.router)
 router.include_router(purchase_resolution.router)
 router.include_router(donations.router)
+router.include_router(donation_payments.router)
 router.include_router(donation_confirmation.router)
 
 # Razorpay's webhook caller can't send a bearer token, and shouldn't be

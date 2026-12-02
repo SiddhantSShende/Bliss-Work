@@ -58,6 +58,8 @@ def _razorpay_webhook_secret(monkeypatch):
     # Webhook signature verification needs this regardless of whether a
     # test also enables outbound order-creation calls.
     monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "test-webhook-secret")
+    # The direct webhook receiver is opt-in (AEIV owns the registered webhook); these tests exercise it deliberately.
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)
     monkeypatch.setattr("app.config.settings.razorpay_key_secret", "test-key-secret")
     yield
 

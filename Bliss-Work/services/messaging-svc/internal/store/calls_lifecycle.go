@@ -212,6 +212,13 @@ func (s *Store) MarkJoinedFromSFUAt(ctx context.Context, callID, userID, sid str
 		if selErr != nil {
 			return selErr
 		}
+		isNewConnection := oldSID == nil || *oldSID != sid
+		if isNewConnection && leftAt != nil &&
+			(at.IsZero() || leftAt.After(at.Add(presenceResurrectSkew))) {
+			// A stale or untimed join cannot replace the current session or
+			// clear reconciliation state for a participant already marked left.
+			return nil
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE call_participants SET session_id = $3
 			WHERE call_id = $1 AND user_id = $2`, callID, userID, sid); err != nil {
@@ -231,7 +238,6 @@ func (s *Store) MarkJoinedFromSFUAt(ctx context.Context, callID, userID, sid str
 		// metrics/calls.go's package doc comment for why this, not callToken
 		// returning 200, is what "connected" means.
 		kindOut = kind
-		isNewConnection := oldSID == nil || *oldSID != sid
 		if isNewConnection {
 			metrics.CallConnectedTotal.WithLabelValues(metrics.CallTypeFor(kind)).Inc()
 		}
@@ -245,12 +251,6 @@ func (s *Store) MarkJoinedFromSFUAt(ctx context.Context, callID, userID, sid str
 			}
 		}
 		if !isNewConnection || leftAt == nil || joinedAt == nil || status != CallLive {
-			return nil
-		}
-		if !at.IsZero() && leftAt.After(at.Add(presenceResurrectSkew)) {
-			// The departure on record post-dates this connection by more than
-			// delivery jitter can explain: this join is the stale half of a
-			// pair delivered out of order.
 			return nil
 		}
 		ct, err := tx.Exec(ctx, `
@@ -280,11 +280,10 @@ func (s *Store) MarkJoinedFromSFUAt(ctx context.Context, callID, userID, sid str
 // than the interval at which a connection could genuinely form and die again.
 const presenceResurrectSkew = 15 * time.Second
 
-// MarkJoinedFromSFU is MarkJoinedFromSFUAt for a caller with no event time: the
-// join is taken to have just happened, so a departure on record is never newer
-// than it and a new connection always restores presence.
+// MarkJoinedFromSFU is MarkJoinedFromSFUAt for a caller without an event
+// timestamp; such a local call is treated as having happened now.
 func (s *Store) MarkJoinedFromSFU(ctx context.Context, callID, userID, sid string) error {
-	_, err := s.MarkJoinedFromSFUAt(ctx, callID, userID, sid, time.Time{})
+	_, err := s.MarkJoinedFromSFUAt(ctx, callID, userID, sid, time.Now())
 	return err
 }
 

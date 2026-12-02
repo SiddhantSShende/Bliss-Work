@@ -1780,8 +1780,37 @@ async fn run() -> Result<(), String> {
     server_result.map_err(|error| error.to_string())
 }
 
+/// `ws-gateway healthcheck`: container health probe. The runtime image has no wget/curl, so the binary probes
+/// itself: exit 0 only on an HTTP 200 from `/readyz` on `$PORT` (default 8080), the same contract as the legacy
+/// `wget -q -O /dev/null http://localhost:8080/readyz`. Refused, timed out or non-200 all exit 1.
+fn healthcheck() -> std::process::ExitCode {
+    use std::io::{Read, Write};
+    let port = std::env::var("PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(8080);
+    let result = (|| -> std::io::Result<bool> {
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let timeout = Duration::from_secs(4);
+        let mut stream = std::net::TcpStream::connect_timeout(&address, timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.write_all(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response)?;
+        Ok(response.starts_with(b"HTTP/1.1 200") || response.starts_with(b"HTTP/1.0 200"))
+    })();
+    if result.unwrap_or(false) {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::FAILURE
+    }
+}
+
 #[tokio::main]
-async fn main() {
+async fn main() -> std::process::ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck();
+    }
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(
@@ -1792,8 +1821,9 @@ async fn main() {
         .ok();
     if let Err(error) = run().await {
         eprintln!("ws-gateway: {error}");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]

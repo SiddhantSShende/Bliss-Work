@@ -44,6 +44,7 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import text
 
 from .. import razorpay
+from ..config import settings
 from ..db import session
 from ..logging_setup import log
 from ..purchase_attempts import (
@@ -79,6 +80,9 @@ def _paise_to_rupees_str(paise) -> str | None:
 
 @router.post("/webhooks/razorpay")
 async def razorpay_webhook(request: Request) -> dict:
+    if not settings.razorpay_direct_webhook_enabled:
+        # AEIV owns the one registered Razorpay webhook; this receiver must not become a second one by accident.
+        raise HTTPException(status_code=404, detail="not found")
     raw_body = await request.body()
     signature = request.headers.get("x-razorpay-signature", "")
 

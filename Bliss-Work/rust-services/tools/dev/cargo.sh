@@ -41,6 +41,24 @@ args=(run --rm -i
 if [ -z "${BLISS_NO_SERVICES_MOUNT:-}" ] && [ -d "$root/../services" ]; then
   args+=(-v "$(cd "$root/.." && pwd)/services:/services:ro")
 fi
+# Memory guard. This host also runs production, its RAM is ballooned by the hypervisor (seen as low as 9.4 GiB, with NO swap), and on
+# 2026-11-27 11:11 and 2026-11-28 05:10 UTC the VM was shut down (qemu-guest-agent `guest-shutdown`) after it ran short of memory while
+# builds/tests were running. Refuse to start a container while headroom is thin: wait up to BLISS_MEMGUARD_WAIT seconds (default 600) for
+# MemAvailable >= BLISS_MIN_AVAIL_GIB (default 12) and MemTotal >= BLISS_MIN_TOTAL_GIB (default 14), then give up with exit 75.
+# Set BLISS_NO_MEMGUARD=1 on a dedicated build machine / CI runner to skip it.
+if [ -z "${BLISS_NO_MEMGUARD:-}" ] && [ -r /proc/meminfo ]; then
+  min_avail=$(( ${BLISS_MIN_AVAIL_GIB:-12} * 1048576 )); min_total=$(( ${BLISS_MIN_TOTAL_GIB:-14} * 1048576 ))
+  deadline=$(( $(date +%s) + ${BLISS_MEMGUARD_WAIT:-600} ))
+  while :; do
+    avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo); total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+    if [ "${avail:-0}" -ge "$min_avail" ] && [ "${total:-0}" -ge "$min_total" ]; then break; fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "cargo.sh: refusing to start: MemAvailable $((avail/1024)) MiB / MemTotal $((total/1024)) MiB is below the guard ($((min_avail/1024)) / $((min_total/1024)) MiB). The VM is shared with production; try again later (or BLISS_NO_MEMGUARD=1 on a dedicated build host)." >&2
+      exit 75
+    fi
+    sleep 15
+  done
+fi
 [ -n "${BLISS_DOCKER_NET:-}" ] && args+=(--network "$BLISS_DOCKER_NET")
 for kv in ${BLISS_EXTRA_ENV:-}; do args+=(-e "$kv"); done
 

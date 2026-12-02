@@ -24,26 +24,20 @@ package store
 // ── Running it ───────────────────────────────────────────────────────────────
 // Opt-in, so `go test ./...` on a machine with no database still passes:
 //
-//	docker run -d --name lifecycle-pg -e POSTGRES_PASSWORD=pw -p 5599:5432 postgres:16
-//	psql … -c "CREATE ROLE messaging_user LOGIN PASSWORD 'pw';
-//	           GRANT ALL ON SCHEMA public TO messaging_user;
-//	           ALTER SCHEMA public OWNER TO messaging_user;"
+// Use only an approved disposable PostgreSQL instance. Never start a test
+// container through a production-connected Docker daemon or use production
+// credentials.
+//
 //	MESSAGING_TEST_DATABASE_URL='postgres://messaging_user:pw@127.0.0.1:5599/postgres' \
 //	  go test ./internal/store/ -run TestCallLifecycle -v
 //
-// ── Why the schema is not built with Store.Migrate ───────────────────────────
-// It cannot be, on an EMPTY database. Migrate runs every file in one
-// transaction, and 0012_channel_roles.sql ends its backfill with a hard
-// `set_config('app.bypass_rls', 'off')` — the same mistake this file's subject
-// was — which leaves the bypass off for 0020_hide_chat_inbox_items.sql later in
-// that same transaction, and 0020 refuses to run without it.
-//
-// Deployed databases never meet this: 0012 has long been in the ledger and does
-// not re-run, so the bypass Migrate sets survives to 0020. A FIRST boot against
-// an empty database does meet it, which is a real defect in its own right and
-// out of this change's scope. So the schema here is applied file by file, each
-// in its own transaction with the bypass freshly on — the same statements, in
-// the same order, without the shared-transaction coupling.
+// ── Fresh-database migration status ──────────────────────────────────────────
+// This harness still applies migration files separately, so it does not test
+// Store.Migrate on an empty database. The historical failure was caused by
+// 0012 hard-resetting app.bypass_rls to off. Current Store.Migrate sets it on
+// before the loop and current 0012 restores the previous value, so 0020 should
+// see it on. That conclusion is static only; a fresh-database test against a
+// disposable PostgreSQL instance remains a release gate.
 
 import (
 	"context"

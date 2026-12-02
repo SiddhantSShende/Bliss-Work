@@ -26,3 +26,20 @@ IN_PROGRESS_REFUSED = Counter(
     "billing_donation_in_progress_refused_total",
     "Donation creations refused because the user already has an open (pending) donation.",
 )
+
+# ---- BlissWork-owned Razorpay donations (app/donation_service.py) ------------------------------------------
+ORDERS = Counter("billing_donation_orders_total", "Razorpay USD donation orders, by result (created, reused, failed, recovered).", ["result"])
+SYNCS = Counter(
+    "billing_donation_syncs_total",
+    "Donation states re-derived from Razorpay, by trigger (verify, refresh, event, reconcile, cancel, refund) and outcome "
+    "(applied, unchanged, refused, anomaly, provider_unavailable, not_found).", ["trigger", "outcome"])
+ANOMALIES = Counter(
+    "billing_donation_anomalies_total",
+    "Provider data that disagreed with the stored donation (amount, currency, order, duplicate capture, missing capture): "
+    "a person must look (grep donation_anomaly).", ["kind"])
+PROVIDER_EVENTS = Counter(
+    "billing_donation_provider_events_total",
+    "AEIV-forwarded events handled, by outcome (processed, duplicate, ignored, retry, failed).", ["outcome"])
+SIGNATURE_REJECTED = Counter("billing_donation_checkout_signature_rejected_total", "Checkout callbacks whose Razorpay signature did not verify.")
+REFUNDS = Counter("billing_donation_refunds_total", "Donation refund requests, by result (requested, processed, pending, failed, ambiguous).", ["result"])
+RECONCILED = Counter("billing_donation_reconciled_total", "Donations visited by reconciliation, by outcome.", ["outcome"])

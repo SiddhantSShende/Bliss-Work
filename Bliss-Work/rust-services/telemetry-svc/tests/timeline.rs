@@ -283,6 +283,17 @@ async fn the_visible_window_and_org_user_isolation_are_enforced_server_side() {
         .begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker)
         .await
         .unwrap();
+    // `ensure_activity_partitions()` only creates [yesterday, today + N]; production still has older day partitions
+    // until retention drops them, a fresh test database does not. Create the one 30-day-old day this row needs
+    // (a test-setup gap, not a service defect: ingest never writes that far back).
+    sqlx::query(
+        "DO $$ DECLARE d date := ((now() AT TIME ZONE 'UTC') - interval '30 days')::date; \
+         BEGIN EXECUTE format('CREATE TABLE IF NOT EXISTS %I PARTITION OF activity_events FOR VALUES FROM (%L) TO (%L)', \
+                'activity_events_' || to_char(d, 'YYYYMMDD'), d, d + 1); END $$",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO activity_events (id, org_id, user_id, occurred_at, source, category, action) \
                  VALUES ($1, $2, $3, now() - interval '30 days', 'web', 'navigation', 'ancient')",

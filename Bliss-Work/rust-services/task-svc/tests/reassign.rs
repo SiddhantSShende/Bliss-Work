@@ -94,9 +94,9 @@ async fn world(
     for (assignee, status) in assignees {
         sqlx::query(
             "INSERT INTO task_assignees \
-               (task_id, org_id, assignee_id, status, completed_at, acknowledged_at, \
+               (task_id, org_id, assignee_id, status, status_version, completed_at, acknowledged_at, \
                 review_enc, review_rating, reviewed_at) \
-             VALUES ($1, $2, $3, CAST($4 AS assignee_status), now(), now(), $5, 4, now())",
+             VALUES ($1, $2, $3, CAST($4 AS assignee_status), 1, now(), now(), $5, 4, now())",
         )
         .bind(w.task)
         .bind(w.org)

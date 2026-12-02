@@ -304,6 +304,34 @@ pub fn enforce_origin(headers: &HeaderMap, web_origin: &str) -> Result<(), ApiEr
     }
 }
 
+/// `security/content_type.py::require_json_content_type`: 415 (code `UNSUPPORTED_MEDIA_TYPE`) unless the media type is
+/// `application/json` or `application/*+json` (parameters such as `; charset=utf-8` and case are ignored). FastAPI would
+/// otherwise answer a form/text body with a 422 about a missing body.
+pub fn require_json_content_type(headers: &HeaderMap) -> Result<(), ApiErr> {
+    let ct = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let media = ct
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let json = media == "application/json"
+        || (media.starts_with("application/") && media.ends_with("+json"));
+    if json {
+        Ok(())
+    } else {
+        Err(ApiErr::domain(
+            415,
+            "UNSUPPORTED_MEDIA_TYPE",
+            "request body must be application/json",
+            None,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

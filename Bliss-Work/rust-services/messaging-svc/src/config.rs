@@ -442,11 +442,11 @@ impl Config {
         let outbox_poll_interval_ms =
             getenv_int(env, "OUTBOX_POLL_INTERVAL_MS", 500).max(10) as u64;
         let outbox_listen = getenv_bool(env, "OUTBOX_LISTEN", true);
-        let call_reconnect_grace_seconds =
-            match getenv_int(env, "CALL_RECONNECT_GRACE_SECONDS", 90) {
-                secs if secs > 0 && secs <= i64::from(i32::MAX) => secs as i32,
-                _ => 90,
-            };
+        let call_reconnect_grace_seconds = match getenv_int(env, "CALL_RECONNECT_GRACE_SECONDS", 90)
+        {
+            secs if secs > 0 && secs <= i64::from(i32::MAX) => secs as i32,
+            _ => 90,
+        };
 
         if database_url.is_empty() {
             return err("MESSAGING_DATABASE_URL is required");

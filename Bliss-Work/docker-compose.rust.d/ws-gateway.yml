@@ -1,0 +1,32 @@
+# Rust build of ws-gateway. Layered over docker-compose.prod.yml by `make prod-deploy`
+# (see DEPLOY_RUST_SERVICES in the Makefile); NEVER used on its own.
+#
+# Only what differs from the legacy service is overridden: the image, how it is
+# built, and the healthcheck (the Rust runtime image has no wget). Env, env_file,
+# networks, volumes, depends_on and the memory reservation are inherited unchanged
+# from the legacy definition, so the Rust and legacy builds are interchangeable
+# under the same service name -- which is what makes the per-service fallback to
+# the Go image possible.
+#
+# The healthcheck is `ws-gateway healthcheck`: HTTP 200 from /readyz on $PORT
+# (default 8080, i.e. Redis answers a PING), the same contract as the legacy
+# `wget http://localhost:8080/readyz`.
+#
+# ws-gateway is a SINGLETON with live websockets: a Rust attempt that fails its
+# health check drops every connection, then the fallback drops them again. Clients
+# reconnect and replay from the outbox, but pick a quiet moment for the first run.
+#
+# The Rust image is tagged <svc>-rust so it can never be mistaken for, or
+# overwrite, the legacy <svc>:<tag> image that rollback relies on. The same image
+# also carries delivery-svc and outbox-redrive; only ws-gateway is selected here.
+services:
+  ws-gateway:
+    build:
+      context: .
+      dockerfile: rust-services/ws-gateway/Dockerfile
+    image: ${REGISTRY_PREFIX:-task-board}/ws-gateway-rust:${IMAGE_TAG:-latest}
+    healthcheck:
+      test: ["CMD", "/app/ws-gateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 20

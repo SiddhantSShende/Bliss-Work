@@ -15,44 +15,58 @@
         "custom": "Personalizado",
         "customAmountLabel": "Importe personalizado en USD",
         "customAmountAriaLabel": "Importe de donación personalizado en USD",
-        "amountHelp": "Mínimo 1,00 $; máximo {{max}} $.",
+        "amountHelp": "Mínimo ${{min}}; máximo ${{max}}.",
         "unavailable": "Las donaciones en línea no están disponibles temporalmente.",
-        "invalidAmount": "Introduzca un importe válido en USD, de 1,00 $ a {{max}} $, con un máximo de dos decimales.",
+        "invalidAmount": "Introduce un importe válido en USD de ${{min}} a ${{max}}, con un máximo de dos decimales.",
         "amountAboveLimit": "La donación máxima que podemos aceptar en línea es de {{max}} $. Introduzca un importe menor.",
         "startFailed": "No se pudo iniciar tu donación. {{error}}",
-        "handoverFailed": "No se pudo abrir la página de pago. Inténtelo de nuevo.",
         "notPayable": "Esta donación ya no se puede pagar. Consulte su historial de donaciones a continuación.",
+        "inProgress": "Ya tiene una donación en curso. Termínela o cancélela primero, o espere un poco antes de iniciar otra.",
         "refreshFailed": "No se pudo actualizar el estado de la donación.",
         "checkAgain": "Comprobar de nuevo",
         "thankYou": "Gracias. Tu donación de {{amount}} está confirmada.",
         "paymentFailed": "El pago no se completó. Puedes intentarlo de nuevo.",
-        "waitingConfirmation": "Esperando la confirmación del pago. Volver de la página de pago no confirma una donación por sí solo.",
-        "continuePayment": "Continuar al pago",
-        "startingCheckout": "Abriendo la página de pago…",
+        "waitingConfirmation": "Esperando a que el proveedor de pagos confirme tu pago. Suele tardar unos segundos.",
+        "startingCheckout": "Abriendo el pago seguro…",
         "donateButton": "Donar {{amount}}",
-        "checkoutNote": "Las donaciones se realizan en dólares estadounidenses (USD), con tarjeta (o PayPal cuando esté disponible). No se ofrecen UPI ni banca en línea. El pago lo procesa AEIV International en su propia página segura.",
+        "checkoutNote": "Las donaciones son en dólares estadounidenses (USD) y se pagan de forma segura con Razorpay Checkout. No se ofrecen UPI ni banca en línea. Una donación solo se considera confirmada cuando el proveedor de pagos la ha verificado.",
         "rateLimited": "Has iniciado varias donaciones recientemente. Inténtalo de nuevo más tarde.",
-        "resumedExisting": "Ya tiene una donación en curso. Continúe al pago o espere un poco antes de iniciar otra."
+        "unavailableNotConfigured": "Las donaciones en línea aún no están configuradas. Vuelve a comprobarlo más tarde.",
+        "unavailableDisabled": "Las donaciones en línea están desactivadas por el momento.",
+        "unavailableNotOpen": "Las donaciones en línea aún no están abiertas.",
+        "providerUnavailable": "El proveedor de pagos no responde. Inténtalo de nuevo en un momento.",
+        "verifyFailed": "Todavía no hemos podido verificar ese pago. Seguimos consultando al proveedor de pagos.",
+        "checkoutLoadFailed": "No se pudo cargar la ventana de pago segura. Comprueba tu conexión e inténtalo de nuevo.",
+        "confirmingPayment": "Confirmando tu pago…",
+        "paymentInProgress": "Pago en curso…",
+        "cancelled": "Pago cancelado. No se realizó ningún cobro.",
+        "confirmationDelayed": "Seguimos esperando la confirmación del proveedor de pagos. Tu historial de donaciones se actualizará cuando llegue.",
+        "paypalNote": "PayPal también está disponible."
       },
       "status": {
         "pending": "Pendiente",
-        "completed": "Completada",
+        "completed": "Correcta",
         "failed": "Fallida",
         "refunded": "Reembolsada",
         "partially_refunded": "Reembolsada parcialmente",
-        "disputed": "En disputa"
+        "disputed": "En disputa",
+        "processing": "En proceso",
+        "cancelled": "Cancelada"
       },
       "receipt": {
         "amount": "Importe",
         "status": "Estado",
         "refunded": "Importe reembolsado",
         "reference": "Referencia",
-        "date": "Fecha"
+        "date": "Fecha",
+        "download": "Descargar recibo",
+        "downloadFailed": "No se pudo descargar el recibo. Inténtalo de nuevo."
       },
       "history": {
         "title": "Tus donaciones",
         "empty": "Aún no has hecho ninguna donación.",
-        "loadFailed": "No se pudo cargar tu historial de donaciones."
+        "loadFailed": "No se pudo cargar tu historial de donaciones.",
+        "checkStatus": "Comprobar estado"
       }
     },
     "onPrem": {

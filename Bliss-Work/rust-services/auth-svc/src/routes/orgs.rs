@@ -1,6 +1,6 @@
 //! `POST /auth/orgs` (`routes/auth.py::create_org`): create an organization and its Owner.
 //!
-//! Order preserved: origin guard, body validation, CAPTCHA (before any DB/Argon2 work), password POLICY (422), then ONE transaction:
+//! Order preserved: origin guard, content type (415), body validation, CAPTCHA (before any DB/Argon2 work), password POLICY (422), then ONE transaction:
 //! slug probe under bypass -> bypass off + bind the NEW org -> site placement (`routing::place_org`: directory row + `routing.upserted`
 //! event, 503 when no site has capacity) -> org row (unique `orgs_slug_key` -> 409) -> encrypted email/display name -> find-or-create the
 //! shared identity (existing identities must prove their password and are counted against the lockout) -> user + `org_admin` role ->
@@ -29,7 +29,7 @@ use crate::mfa::{self, StepErr};
 use crate::password::{PASSWORD_POLICY_MESSAGE, password_meets_policy};
 use crate::routes::auth::{refresh_cookie_value, set_cookie};
 use crate::routing;
-use crate::security::enforce_origin;
+use crate::security::{enforce_origin, require_json_content_type};
 use crate::service;
 use crate::state::AppState;
 use crate::validate::Fields;
@@ -39,17 +39,24 @@ enum Created {
     Mfa(mfa::MfaPending),
 }
 
-pub async fn create_org(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult<Response> {
-    enforce_origin(&headers, &state.settings.web_origin)?;
-    let mut f = Fields::parse(&body)?;
-    let org_name = f.str_req("orgName", 1, 100);
+/// A validated `POST /auth/orgs` body (`CreateOrgRequest`). Names are already trimmed.
+pub struct CreateOrgBody {
+    pub org_name: String,
+    pub email: String,
+    pub password: String,
+    pub display_name: String,
+    pub captcha_id: Option<String>,
+    pub captcha_value: Option<String>,
+}
+
+/// `CreateOrgRequest` validation, in declaration order with every field error collected (422), exactly what the
+/// legacy pydantic model produces: `orgName`/`displayName` trimmed, non-empty and free of control characters.
+pub fn parse_create_org(body: &[u8]) -> ApiResult<CreateOrgBody> {
+    let mut f = Fields::parse(body)?;
+    let org_name = f.str_req_name("orgName", 1, 100);
     let email = f.email_req("email");
     let password = f.str_req("password", 8, 256);
-    let display_name = f.str_req("displayName", 1, 80);
+    let display_name = f.str_req_name("displayName", 1, 80);
     let captcha_id = f.str_opt("captchaId", 0, 64);
     let captcha_value = f.str_opt("captchaValue", 0, 64);
     f.finish()?;
@@ -58,6 +65,32 @@ pub async fn create_org(
     else {
         return Err(ApiErr::internal());
     };
+    Ok(CreateOrgBody {
+        org_name,
+        email,
+        password,
+        display_name,
+        captcha_id,
+        captcha_value,
+    })
+}
+
+pub async fn create_org(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    // Dependency order of the legacy route: origin (403), content type (415), then the body (422).
+    enforce_origin(&headers, &state.settings.web_origin)?;
+    require_json_content_type(&headers)?;
+    let CreateOrgBody {
+        org_name,
+        email,
+        password,
+        display_name,
+        captcha_id,
+        captcha_value,
+    } = parse_create_org(&body)?;
     // Never passes a platform: registration stays challenged everywhere.
     captcha::verify_and_consume(
         &state.settings,
@@ -173,5 +206,157 @@ pub async fn create_org(
             set_cookie(&mut response, &refresh_cookie_value(&state, &raw));
             Ok(response)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// The shared `CreateOrgRequest` contract, generated from the Python pydantic model
+    /// (`services/auth-svc/tests/fixtures/create_org_contract.json`; `services/auth-svc/tests/test_create_org_contract.py`
+    /// pins the Python side). `/services` is the read-only legacy mount `tools/dev/cargo.sh` provides; on a plain checkout the
+    /// repo-relative path is used. Neither existing is a hard failure, never a silent skip.
+    fn load_fixture() -> Value {
+        let rel = "services/auth-svc/tests/fixtures/create_org_contract.json";
+        let candidates = [
+            std::path::PathBuf::from("/").join(rel),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../")
+                .join(rel),
+        ];
+        for p in &candidates {
+            if let Ok(text) = std::fs::read_to_string(p) {
+                return serde_json::from_str(&text).expect("fixture is JSON");
+            }
+        }
+        panic!("create_org_contract.json not found in {candidates:?}");
+    }
+
+    #[test]
+    fn rust_validation_matches_the_python_contract_for_every_fixture_case() {
+        let fixture = load_fixture();
+        let cases = fixture["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 60, "fixture shrank: {}", cases.len());
+        let mut mismatches = Vec::new();
+        for case in cases {
+            let name = case["name"].as_str().unwrap_or("?");
+            let body = serde_json::to_vec(&case["body"]).expect("body");
+            let expect = &case["expect"];
+            match parse_create_org(&body) {
+                Ok(parsed) => {
+                    if expect["valid"] != Value::Bool(true) {
+                        mismatches.push(format!(
+                            "{name}: Rust accepted, Python rejected {}",
+                            expect["fields"]
+                        ));
+                        continue;
+                    }
+                    for (key, got) in [
+                        ("orgName", &parsed.org_name),
+                        ("displayName", &parsed.display_name),
+                        ("email", &parsed.email),
+                    ] {
+                        if expect[key].as_str() != Some(got.as_str()) {
+                            mismatches.push(format!(
+                                "{name}: {key} Rust {got:?} vs Python {}",
+                                expect[key]
+                            ));
+                        }
+                    }
+                }
+                Err(err) => {
+                    assert_eq!(err.status, 422, "{name}");
+                    if expect["valid"] == Value::Bool(true) {
+                        mismatches.push(format!(
+                            "{name}: Rust rejected ({}), Python accepted",
+                            err.body("")["error"]["details"]["fields"]
+                        ));
+                        continue;
+                    }
+                    let got: Vec<(String, String)> = err.body("")["error"]["details"]["fields"]
+                        .as_array()
+                        .expect("fields")
+                        .iter()
+                        .map(|f| {
+                            (
+                                f["loc"]
+                                    .as_array()
+                                    .and_then(|l| l.last())
+                                    .map(|v| v.to_string())
+                                    .unwrap_or_default(),
+                                f["type"].as_str().unwrap_or("").to_owned(),
+                            )
+                        })
+                        .collect();
+                    let want: Vec<(String, String)> = expect["fields"]
+                        .as_array()
+                        .expect("fields")
+                        .iter()
+                        .map(|f| {
+                            (
+                                f[0].as_array()
+                                    .and_then(|l| l.last())
+                                    .map(|v| v.to_string())
+                                    .unwrap_or_default(),
+                                f[1].as_str().unwrap_or("").to_owned(),
+                            )
+                        })
+                        .collect();
+                    if got != want {
+                        mismatches.push(format!("{name}: Rust {got:?} vs Python {want:?}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "Rust/Python create-org validation diverges:\n{}",
+            mismatches.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_non_json_content_type_is_415_with_a_machine_code() {
+        use axum::http::{HeaderMap, HeaderValue};
+        let with = |v: Option<&str>| {
+            let mut h = HeaderMap::new();
+            if let Some(v) = v {
+                h.insert("content-type", HeaderValue::from_str(v).expect("header"));
+            }
+            require_json_content_type(&h)
+        };
+        for ok in [
+            "application/json",
+            "Application/JSON; charset=utf-8",
+            "application/problem+json",
+        ] {
+            assert!(with(Some(ok)).is_ok(), "{ok}");
+        }
+        for bad in [
+            None,
+            Some("text/plain"),
+            Some("application/x-www-form-urlencoded"),
+            Some("multipart/form-data; boundary=x"),
+            Some("application/jsonx"),
+        ] {
+            let err = with(bad).expect_err("refused");
+            assert_eq!(
+                (err.status, err.code().as_str()),
+                (415, "UNSUPPORTED_MEDIA_TYPE"),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn name_trimming_returns_the_trimmed_value() {
+        let body = br#"{"orgName":"  Acme  ","email":"ada@acme.io","password":"Str0ng!Passw0rd#1","displayName":"\tAda \n"}"#;
+        let parsed = parse_create_org(body).expect("valid");
+        assert_eq!(
+            (parsed.org_name.as_str(), parsed.display_name.as_str()),
+            ("Acme", "Ada")
+        );
     }
 }

@@ -259,6 +259,69 @@ func TestReconcile_NeverReopensARowAndIgnoresClosedOnes(t *testing.T) {
 	}
 }
 
+func TestReconcile_StaleJoinAfterClosureCannotReplaceSessionOrReopen(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	c := seededSessions(t, s)
+	reconcile(t, s, c.id, inSFU(c.guest))
+	ageMarkers(t, s, c.id, reconGrace+time.Second)
+	if r := reconcile(t, s, c.id, inSFU(c.guest)); len(r.Closed) != 1 {
+		t.Fatalf("reconciliation closed %d rows, want the absent host only", len(r.Closed))
+	}
+
+	var originalSID *string
+	if err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT session_id FROM call_participants WHERE call_id = $1 AND user_id = $2`,
+			c.id, c.host).Scan(&originalSID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closed := getParticipantRow(t, s, c.id, c.host)
+	if closed.leftAt == nil {
+		t.Fatal("fixture: reconciliation did not close the missing host")
+	}
+
+	for name, at := range map[string]time.Time{
+		"stale event time":   closed.leftAt.Add(-presenceResurrectSkew - time.Second),
+		"missing event time": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			restored, err := s.MarkJoinedFromSFUAt(ctx, c.id, c.host, "PA_stale", at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored {
+				t.Fatal("a stale or untimed webhook reopened the reconciled row")
+			}
+			if got := getParticipantRow(t, s, c.id, c.host); got.leftAt == nil {
+				t.Fatal("a stale or untimed webhook cleared left_at")
+			}
+			var gotSID *string
+			if err := s.withBypass(ctx, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `
+					SELECT session_id FROM call_participants WHERE call_id = $1 AND user_id = $2`,
+					c.id, c.host).Scan(&gotSID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if gotSID == nil || originalSID == nil || *gotSID != *originalSID {
+				t.Fatalf("stale webhook replaced session_id: got %v, want %v", gotSID, originalSID)
+			}
+		})
+	}
+
+	if err := s.MarkJoined(ctx, c.orgID, c.host, c.id); err != nil {
+		t.Fatal(err)
+	}
+	if recorded, _, err := s.MarkLeftFromSFU(ctx, c.id, c.host, "PA_stale"); err != nil || recorded {
+		t.Fatalf("stale departure after token reconnect: recorded=%v err=%v", recorded, err)
+	}
+	if row := getParticipantRow(t, s, c.id, c.host); row.leftAt != nil {
+		t.Fatal("stale session departure closed the participant after token reconnect")
+	}
+}
+
 // Not LIVE → nothing to reconcile, and no error.
 func TestReconcile_SkipsACallThatIsNotLive(t *testing.T) {
 	s := lifecycleStore(t)

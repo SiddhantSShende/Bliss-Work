@@ -1,0 +1,129 @@
+{
+ "_synthetic": true,
+ "_note": "BlissWork-AUTHORED GUESSES, NOT AEIV's contract. AEIV's real Razorpay-routing event names, field names and razorpay-routing-vectors.json were not available when this was written. These envelopes only exercise the plumbing (signature -> store -> hint harvesting -> forward) with the documented envelope shape {id,type,api_version,created_at,data}. Never cite them as proof of AEIV compatibility; that proof is tests/integration/test_aeiv_vector_compat.py, which runs against the real file when it is dropped in tests/fixtures/aeiv/razorpay-routing-vectors.json.",
+ "envelopes": [
+  {
+   "id": "evt_SYNTH000000000000000000001",
+   "type": "synthetic.payment.captured",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:01.000Z",
+   "data": {
+    "donation_id": "0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+    "amount_minor": 2500,
+    "currency": "USD",
+    "razorpay_order_id": "order_SYNTHorder0001",
+    "razorpay_payment_id": "pay_SYNTHpay00001",
+    "status": "captured"
+   }
+  },
+  {
+   "id": "evt_SYNTH000000000000000000002",
+   "type": "synthetic.payment.failed",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:02.000Z",
+   "data": {
+    "donation_id": "0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+    "amount_minor": 2500,
+    "currency": "USD",
+    "razorpay_order_id": "order_SYNTHorder0001",
+    "razorpay_payment_id": "pay_SYNTHpay00002",
+    "status": "failed",
+    "error_code": "BAD_REQUEST_ERROR"
+   }
+  },
+  {
+   "id": "evt_SYNTH000000000000000000003",
+   "type": "synthetic.refund.processed",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:03.000Z",
+   "data": {
+    "payload": {
+     "refund": {
+      "entity": {
+       "id": "rfnd_SYNTHrefund01",
+       "payment_id": "pay_SYNTHpay00001",
+       "amount": 500,
+       "status": "processed",
+       "notes": {
+        "donation_id": "0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_SYNTH000000000000000000004",
+   "type": "synthetic.dispute.created",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:04.000Z",
+   "data": {
+    "payload": {
+     "dispute": {
+      "entity": {
+       "id": "disp_SYNTHdispute01",
+       "payment_id": "pay_SYNTHpay00001",
+       "status": "open"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_SYNTH000000000000000000005",
+   "type": "synthetic.dispute.won",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:05.000Z",
+   "data": {
+    "payload": {
+     "dispute": {
+      "entity": {
+       "id": "disp_SYNTHdispute01",
+       "payment_id": "pay_SYNTHpay00001",
+       "status": "won"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_SYNTH000000000000000000006",
+   "type": "synthetic.dispute.lost",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:06.000Z",
+   "data": {
+    "payload": {
+     "dispute": {
+      "entity": {
+       "id": "disp_SYNTHdispute01",
+       "payment_id": "pay_SYNTHpay00001",
+       "status": "lost"
+      }
+     }
+    }
+   }
+  }
+ ],
+ "no_hint_envelopes": [
+  {
+   "id": "evt_SYNTH000000000000000000007",
+   "type": "synthetic.unrelated.ping",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:07.000Z",
+   "data": {
+    "hello": "world",
+    "organization_ref": "org_x"
+   }
+  },
+  {
+   "id": "evt_SYNTH000000000000000000008",
+   "type": "donation.paid",
+   "api_version": "1",
+   "created_at": "2027-01-15T08:00:08.000Z",
+   "data": {
+    "donation_id_note": "legacy AEIV-hosted-checkout event with no Razorpay ids",
+    "status": "paid"
+   }
+  }
+ ]
+}

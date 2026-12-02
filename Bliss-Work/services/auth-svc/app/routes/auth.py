@@ -31,6 +31,7 @@ from ..schemas import (
     UserDTO,
 )
 from ..security.auth_dep import Principal, get_principal
+from ..security.content_type import require_json_content_type
 from ..security.origin import enforce_origin
 from ..security.passwords import (
     PASSWORD_POLICY_MESSAGE,
@@ -51,7 +52,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     "/orgs",
     response_model=SessionDTO | MfaPendingDTO,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(enforce_origin)],
+    dependencies=[Depends(enforce_origin), Depends(require_json_content_type)],
 )
 async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO | MfaPendingDTO:
     # Checked before anything else touches the DB or Argon2 — see
@@ -394,7 +395,7 @@ async def login(body: LoginRequest, response: Response, request: Request) -> Ses
     return session
 
 
-def _refresh_rejected(code: str, *, clear_cookie: bool = True) -> JSONResponse:
+def _refresh_rejected(code: str, *, clear_cookie: bool = True, reason: str | None = None) -> JSONResponse:
     """401 for a refresh that cannot be honoured.
 
     RETURNED, never raised. Raising HTTPException discards the `response` object
@@ -410,7 +411,8 @@ def _refresh_rejected(code: str, *, clear_cookie: bool = True) -> JSONResponse:
     """
     payload = JSONResponse(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        content={"detail": "invalid refresh token", "code": code},
+        # `reason` is additive and informational; clients decide on `code` only.
+        content={"detail": "invalid refresh token", "code": code, **({"reason": reason} if reason else {})},
     )
     if clear_cookie:
         clear_refresh_cookie(payload)
@@ -453,11 +455,12 @@ async def refresh(
             "refresh_rejected",
             error=str(rejected),
             code=rejected.code,
+            reason=rejected.reason,
             user_id=rejected.user_id,
             family_id=rejected.family_id,
             source="body" if from_body else "cookie",
         )
-        return _refresh_rejected(rejected.code)
+        return _refresh_rejected(rejected.code, reason=rejected.reason)
 
     set_refresh_cookie(response, new_raw)
     return session

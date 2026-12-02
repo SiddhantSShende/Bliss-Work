@@ -41,4 +41,4 @@ GRANT CONNECT ON DATABASE task_test_db TO task_app_test;
 SQL
 export BLISS_DOCKER_NET="$network"
 export BLISS_EXTRA_ENV="CARGO_NET_OFFLINE=true BLISS_TEST_TASK_ADMIN_URL=postgres://postgres:$admin_pw@task-test/task_test_db BLISS_TEST_TASK_APP_URL=postgres://task_app_test:$app_pw@task-test/task_test_db"
-tools/dev/cargo.sh test -p task-svc --test postgres --test comments --test reassign --test availability --test deadlines --test schedules --test analytics_export --test participants --test internal --test consumer --locked -- --ignored --test-threads=1
+tools/dev/cargo.sh test --no-fail-fast -p task-svc --test postgres --test comments --test reassign --test availability --test deadlines --test schedules --test analytics_export --test participants --test internal --test consumer --locked -- --ignored --test-threads=1

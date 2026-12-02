@@ -1,4 +1,8 @@
-"""Applying AEIV's donation state: the internal endpoints auth-svc calls, and the rules behind them.
+"""RETIRED AEIV-hosted donation checkout: applying AEIV's donation snapshots to historical `aeiv` rows.
+
+New donations are BlissWork-owned Razorpay orders (see test_donation_payments.py). This ingestion is OFF by default
+(DONATIONS_AEIV_HOSTED_SYNC_ENABLED): the autouse fixture turns it on for these rule tests, and
+test_retired_hosted_sync_answers_410_by_default proves the default. Applying AEIV's donation state: the internal endpoints auth-svc calls, and the rules behind them.
 
 What is under test is billing-svc's half of the contract in donations.md ("AEIV side"): every `donation.*`
 event and every pull snapshot is the WHOLE current state with a `version` that only goes up; an older or
@@ -33,6 +37,7 @@ def _internal_token(monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "internal_token", TOKEN)
+    monkeypatch.setattr(settings, "donations_aeiv_hosted_sync_enabled", True)
 
 
 def _internal() -> httpx.AsyncClient:
@@ -69,9 +74,17 @@ async def _transitions(donation_id: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def _create(amount="25.00", key="k", user: str = MEMBER) -> str:
-    async with _as(user) as client:
-        return (await client.post("/api/v1/billing/donations", json={"amountUsd": amount}, headers={"Idempotency-Key": key})).json()["id"]
+async def _create(amount="25.00", key="k", user: str = MEMBER, org: str = ORG) -> str:
+    """A historical AEIV-hosted donation row (new donations can no longer be created with this provider)."""
+    from app.db import get_engine
+
+    did = str(uuid.uuid4())
+    async with get_engine().begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO support_donations (id, user_id, org_id, amount_usd, status, idempotency_key, receipt, payment_provider, currency) "
+            "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), CAST(:o AS uuid), :a, 'pending', :k, :r, 'aeiv', 'USD')"),
+            {"i": did, "u": user, "o": org, "a": amount, "k": key, "r": f"donation_{did}"})
+    return did
 
 
 def snap(donation_id: str, *, status="paid", version=1, amount=2500, refunded=0, org=ORG, user=MEMBER, order=ORDER,
@@ -411,4 +424,18 @@ async def test_the_database_itself_refuses_an_overlarge_refund_and_a_non_usd_aei
         with pytest.raises(IntegrityError):
             async with get_engine().begin() as conn:
                 await conn.execute(text(sql))
+    assert (await _row(did))["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_retired_hosted_sync_answers_410_by_default(db_app, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "donations_aeiv_hosted_sync_enabled", False)
+    did = await _create()
+    async with _internal() as c:
+        apply_r = await c.post("/internal/v1/billing/donations/apply", headers=H,
+                               json={"trigger": "event", "eventId": "e", "eventType": "donation.paid", "data": snap(did)})
+        pending_r = await c.get("/internal/v1/billing/donations/pending", headers=H)
+    assert apply_r.status_code == 410 and pending_r.status_code == 410
     assert (await _row(did))["status"] == "pending"

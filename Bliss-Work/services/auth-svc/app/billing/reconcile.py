@@ -18,7 +18,7 @@ from .. import service
 from ..config import settings
 from ..db import engine
 from ..logging_config import log
-from . import aeiv_client, billing_svc_client, events
+from . import aeiv_client, events
 
 MAX_PAGES = 20          # forward pages per run (100 events each); the next run resumes from the checkpoint
 REPLAY_MAX_PAGES = 10   # replay pages per run; the next run resumes the same pass from `billing_feed_replay`
@@ -61,7 +61,7 @@ async def pull_events() -> int:
 
 
 async def pull_feed() -> FeedResult:
-    """Read the shared events feed (subscription AND donation events) in two passes.
+    """Read the shared events feed (subscription events AND events about BlissWork donations, which `events.process_event` forwards to billing-svc) in two passes.
 
     FORWARD: resume after the checkpoint, i.e. the last event id a previous PULL recorded. The checkpoint
     lives in `billing_feed_checkpoints`, written in the same transaction as the page it names, and is
@@ -236,52 +236,3 @@ async def pull_snapshot(org_id: str, now: datetime | None = None) -> events.Outc
         await service.set_bypass_rls(conn)
         await events.store_event(conn, env, signature_status="pulled")
     return await events.process_event(env["id"], now)
-
-
-async def reconcile_donations() -> dict:
-    """Ask AEIV about donations that are still `pending` after a few minutes (the webhook may have been
-    missed) and hand each authoritative snapshot to billing-svc, which applies it by version -- the same
-    path a webhook takes. Missed events of other kinds (refunds, disputes) come back through
-    `pull_events`, which replays the shared events feed, donation events included.
-
-    One donation's failure never blocks the others: only a problem that would hit EVERY call (bad
-    credentials, AEIV or billing-svc unavailable, rate limited) ends the pass, and the next run retries.
-    An unavailable API is never read as a payment result. Returns counts for the run ledger."""
-    stats = {"checked": 0, "applied": 0, "still_pending": 0, "not_started": 0, "unapplied": 0, "errors": 0, "stopped": None}
-    try:
-        pending = await billing_svc_client.list_pending(
-            min_age_minutes=settings.donation_reconcile_min_age_minutes,
-            max_age_days=settings.donation_reconcile_max_age_days, limit=settings.donation_reconcile_batch)
-    except billing_svc_client.BillingSvcError as exc:
-        log.error("billing_sync_donation_list_failed", status=exc.status)
-        stats["errors"], stats["stopped"] = 1, "billing_svc"
-        return stats
-    for d in pending:
-        donation_id = str(d["id"])
-        stats["checked"] += 1
-        try:
-            snap = await aeiv_client.get_donation(donation_id)
-            if snap is None:
-                stats["not_started"] += 1  # the donor never reached AEIV's page
-            elif snap.get("status") == "pending":
-                stats["still_pending"] += 1
-            else:
-                outcome = await billing_svc_client.apply_snapshot(trigger="pull", data=snap)
-                if outcome in ("applied", "unchanged", "stale"):
-                    stats["applied"] += outcome == "applied"
-                else:  # mismatch / orphaned / invalid: needs a person; billing-svc already logged why
-                    stats["unapplied"] += 1
-                    log.error("billing_sync_donation_unapplied", donation_id=donation_id, outcome=outcome)
-        except aeiv_client.AeivError as exc:
-            stats["errors"] += 1
-            log.error("billing_sync_donation_pull_failed", donation_id=donation_id, status=exc.status, code=exc.code)
-            if exc.status != 400:  # 400 = this id is bad; anything else (401/429/5xx/unreachable) hits every call
-                stats["stopped"] = "aeiv"
-                break
-        except billing_svc_client.BillingSvcError as exc:
-            stats["errors"] += 1
-            log.error("billing_sync_donation_apply_failed", donation_id=donation_id, status=exc.status)
-            if exc.transient:
-                stats["stopped"] = "billing_svc"
-                break
-    return stats

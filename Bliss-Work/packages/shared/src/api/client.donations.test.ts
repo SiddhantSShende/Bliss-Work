@@ -1,12 +1,14 @@
 /**
- * Donations: billing-svc records them; the donor pays on AEIV's hosted checkout after a signed hand-over from
- * auth-svc. Nothing in this client carries a payment, a gateway credential, or a way to mark a donation paid.
+ * Donations: BlissWork owns the whole lifecycle. billing-svc creates the donation and its own Razorpay USD order;
+ * the donor pays in Razorpay Checkout; the donation settles only when the backend has verified the payment with
+ * Razorpay. Nothing in this client carries a gateway credential, an amount for an existing donation, or a way to
+ * mark a donation paid. These tests pin the HTTP contract with billing-svc
+ * (docs/operations/BLISSWORK_DONATION_IMPLEMENTATION_TRACKER.md).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client";
 
-// The shape of billing-svc's own DonationResponse model (app/schemas.py): if the backend adds, renames or drops
-// a field this fixture is what to regenerate.
+// The shape of billing-svc's DonationResponse (app/schemas.py): regenerate this if the backend changes it.
 const BACKEND_RESPONSE = {
   id: "3f1b8a52-0000-4000-8000-000000000001",
   status: "completed",
@@ -14,12 +16,51 @@ const BACKEND_RESPONSE = {
   amountMinor: 500,
   currency: "USD",
   amountRefundedMinor: 0,
-  aeivReference: "ord_AEIV1",
-  transactionReference: "pay_REAL1",
+  transactionReference: "pay_REAL000001",
   createdAt: "2026-11-23T10:00:00+00:00",
   completedAt: "2026-11-23T10:01:00+00:00",
   updatedAt: "2026-11-23T10:01:00+00:00",
-  provider: "aeiv",
+  provider: "razorpay_usd",
+  failureReason: null,
+  disputeStatus: null,
+  receiptAvailable: true,
+  hasOrder: true,
+};
+const ID = BACKEND_RESPONSE.id;
+const CONFIG = {
+  enabled: true,
+  reason: null,
+  currency: "USD",
+  minUsd: 1,
+  maxUsd: 5000,
+  presetsUsd: [1, 5, 10, 25],
+  razorpayKeyId: "rzp_test_publishable",
+  mode: "test",
+  paypalEnabled: false,
+};
+const CHECKOUT = {
+  donationId: ID,
+  orderId: "order_TEST000001",
+  keyId: "rzp_test_publishable",
+  amountMinor: 500,
+  currency: "USD",
+  name: "BlissWork",
+  description: "Donation to BlissWork",
+  prefill: { name: "alex", email: "alex@example.com" },
+  status: "processing",
+};
+const RECEIPT = {
+  receiptNumber: "BW-202611-3F1B8A52",
+  donationId: ID,
+  status: "completed",
+  amountMinor: 500,
+  amountRefundedMinor: 0,
+  currency: "USD",
+  paidAt: "2026-11-23T10:01:00+00:00",
+  transactionReference: "pay_REAL000001",
+  issuer: "BlissWork",
+  donor: { name: "alex", email: null },
+  organizationName: null,
 };
 
 function setup(body: unknown, status = 200) {
@@ -33,79 +74,177 @@ function setup(body: unknown, status = 200) {
   } as never);
   return { client, fetchMock };
 }
+const call = (fetchMock: ReturnType<typeof setup>["fetchMock"]) => {
+  const [url, init] = fetchMock.mock.calls[0]!;
+  return { url: String(url), init: (init ?? {}) as RequestInit };
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("donation API", () => {
+describe("donation API: records", () => {
   it("parses the backend's donation response", async () => {
     const { client } = setup(BACKEND_RESPONSE);
-    const donation = await client.billingGetDonation(BACKEND_RESPONSE.id);
-    expect(donation).toMatchObject({ status: "completed", amountMinor: 500, currency: "USD", transactionReference: "pay_REAL1", provider: "aeiv" });
+    await expect(client.billingGetDonation(ID)).resolves.toMatchObject({
+      status: "completed",
+      amountMinor: 500,
+      transactionReference: "pay_REAL000001",
+      receiptAvailable: true,
+      hasOrder: true,
+    });
   });
 
-  it("accepts every status the backend can report", async () => {
-    for (const status of ["pending", "completed", "failed", "refunded", "partially_refunded", "disputed"]) {
+  it.each(["pending", "processing", "completed", "failed", "cancelled", "partially_refunded", "refunded", "disputed"])(
+    "accepts status %s",
+    async (status) => {
       const { client } = setup({ ...BACKEND_RESPONSE, status });
-      await expect(client.billingGetDonation(BACKEND_RESPONSE.id)).resolves.toMatchObject({ status });
-    }
-  });
+      await expect(client.billingGetDonation(ID)).resolves.toMatchObject({ status });
+    },
+  );
 
   it("rejects a response with an unknown status instead of showing it as a success", async () => {
-    const { client } = setup({ ...BACKEND_RESPONSE, status: "settled" });
-    await expect(client.billingGetDonation(BACKEND_RESPONSE.id)).rejects.toThrow();
+    const { client } = setup({ ...BACKEND_RESPONSE, status: "paid" });
+    await expect(client.billingGetDonation(ID)).rejects.toMatchObject({ status: 502 });
   });
 
-  it("treats a row from the earlier direct flow as history, not as payable", async () => {
-    const { client } = setup({ ...BACKEND_RESPONSE, status: "pending", provider: "razorpay" });
-    await expect(client.billingGetDonation(BACKEND_RESPONSE.id)).resolves.toMatchObject({ provider: "razorpay", status: "pending" });
+  it("degrades safely when an older backend omits the newer fields", async () => {
+    const { failureReason: _f, disputeStatus: _d, receiptAvailable: _r, hasOrder: _h, ...old } = BACKEND_RESPONSE;
+    const { client } = setup({ ...old, status: "pending" });
+    await expect(client.billingGetDonation(ID)).resolves.toMatchObject({ receiptAvailable: false, hasOrder: false });
   });
 
-  it("sends ONLY the amount and the idempotency key -- never an identity, a status or a gateway field", async () => {
-    const { client, fetchMock } = setup({ ...BACKEND_RESPONSE, status: "pending" });
-    await client.billingInitiateDonation(5, "key-1");
-    const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://x.test/api/billing/api/v1/billing/donations");
-    expect(init?.method).toBe("POST");
-    const headers = init?.headers as Record<string, string>;
-    expect(headers["idempotency-key"]).toBe("key-1");
-    expect(headers.authorization).toBe("Bearer jwt");
-    expect(JSON.parse(init?.body as string)).toEqual({ amountUsd: 5 });
+  it("keeps earlier-provider rows readable as history (provider is free-form)", async () => {
+    const { client } = setup({ ...BACKEND_RESPONSE, provider: "aeiv", status: "pending" });
+    await expect(client.billingGetDonation(ID)).resolves.toMatchObject({ provider: "aeiv", status: "pending" });
   });
 
-  it("reads the USD limits", async () => {
-    const { client, fetchMock } = setup({ currency: "USD", minUsd: 1, maxUsd: 5000 });
-    await expect(client.billingDonationLimits()).resolves.toEqual({ currency: "USD", minUsd: 1, maxUsd: 5000 });
-    expect(fetchMock.mock.calls[0]![0]).toBe("https://x.test/api/billing/api/v1/billing/donations/limits");
-  });
-
-  it("lists the caller's donations", async () => {
+  it("lists the caller's donations, paged by id", async () => {
     const { client, fetchMock } = setup([BACKEND_RESPONSE]);
-    const rows = await client.billingListDonations(5);
-    expect(fetchMock.mock.calls[0]![0]).toBe("https://x.test/api/billing/api/v1/billing/donations?limit=5");
-    expect(rows).toHaveLength(1);
-  });
-
-  it("has no confirm call: a browser callback can never settle a donation", () => {
-    const { client } = setup({});
-    expect((client as unknown as Record<string, unknown>).billingConfirmDonation).toBeUndefined();
+    await expect(client.billingListDonations(5, "abc")).resolves.toHaveLength(1);
+    expect(call(fetchMock).url).toBe("https://x.test/api/billing/api/v1/billing/donations?limit=5&before=abc");
+    const second = setup([]);
+    await second.client.billingListDonations(10);
+    expect(call(second.fetchMock).url).toBe("https://x.test/api/billing/api/v1/billing/donations?limit=10");
   });
 });
 
-describe("donation hand-over API (auth-svc)", () => {
-  const HANDOVER = { url: "https://aeivinternational.com/billing/blisswork/donate?session=v1.a.b", origin: "https://aeivinternational.com", expiresIn: 600 };
+describe("donation API: create", () => {
+  it("sends ONLY the amount and the idempotency key -- never an identity, a status or a gateway field", async () => {
+    const { client, fetchMock } = setup({ ...BACKEND_RESPONSE, status: "pending" }, 201);
+    await client.billingInitiateDonation(5, "key-1");
+    const { url, init } = call(fetchMock);
+    expect(url).toBe("https://x.test/api/billing/api/v1/billing/donations");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ amountUsd: 5 });
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe("key-1");
+  });
+});
 
-  it("names only the donation: the browser never supplies an amount", async () => {
-    const { client, fetchMock } = setup(HANDOVER);
-    await expect(client.donationHandover("donation-1")).resolves.toEqual(HANDOVER);
-    const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://x.test/api/auth/auth/billing/donations/handover");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(init?.body as string)).toEqual({ donationId: "donation-1" });
+describe("donation API: config", () => {
+  it("reads GET /donations/config", async () => {
+    const { client, fetchMock } = setup(CONFIG);
+    await expect(client.billingDonationConfig()).resolves.toMatchObject({
+      enabled: true,
+      currency: "USD",
+      presetsUsd: [1, 5, 10, 25],
+      paypalEnabled: false,
+    });
+    expect(call(fetchMock).url).toBe("https://x.test/api/billing/api/v1/billing/donations/config");
   });
 
-  it("reads whether donations are available", async () => {
-    const { client, fetchMock } = setup({ available: true });
-    await expect(client.donationAvailability()).resolves.toEqual({ available: true });
-    expect(fetchMock.mock.calls[0]![0]).toBe("https://x.test/api/auth/auth/billing/donations/availability");
+  it("carries the reason when disabled, and degrades a partial answer to disabled-safe defaults", async () => {
+    const { client } = setup({ enabled: false, reason: "not_configured" });
+    await expect(client.billingDonationConfig()).resolves.toMatchObject({
+      enabled: false,
+      reason: "not_configured",
+      paypalEnabled: false,
+      presetsUsd: [1, 5, 10, 25],
+    });
+  });
+
+  it("refuses an answer without `enabled` (never guesses that donating is possible)", async () => {
+    const { client } = setup({ minUsd: 1 });
+    await expect(client.billingDonationConfig()).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe("donation API: checkout, verify, refresh, cancel, receipt", () => {
+  it("creates/reuses the order: POST /donations/{id}/checkout with no body", async () => {
+    const { client, fetchMock } = setup(CHECKOUT);
+    await expect(client.billingCheckoutDonation(ID)).resolves.toMatchObject({
+      orderId: "order_TEST000001",
+      keyId: "rzp_test_publishable",
+      amountMinor: 500,
+      currency: "USD",
+    });
+    const { url, init } = call(fetchMock);
+    expect(url).toBe(`https://x.test/api/billing/api/v1/billing/donations/${ID}/checkout`);
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("verify sends exactly Checkout's three values, under the backend's names, and nothing else", async () => {
+    const { client, fetchMock } = setup(BACKEND_RESPONSE);
+    await client.billingVerifyDonation(ID, {
+      razorpayOrderId: "order_TEST000001",
+      razorpayPaymentId: "pay_TEST000001",
+      razorpaySignature: "sig",
+    });
+    const { url, init } = call(fetchMock);
+    expect(url).toBe(`https://x.test/api/billing/api/v1/billing/donations/${ID}/verify`);
+    expect(JSON.parse(String(init.body))).toEqual({
+      razorpayOrderId: "order_TEST000001",
+      razorpayPaymentId: "pay_TEST000001",
+      razorpaySignature: "sig",
+    });
+  });
+
+  it.each([
+    ["billingRefreshDonation", "refresh"],
+    ["billingCancelDonation", "cancel"],
+  ] as const)("%s is POST /donations/{id}/%s and returns the authoritative donation", async (method, action) => {
+    const { client, fetchMock } = setup({ ...BACKEND_RESPONSE, status: "processing" });
+    await expect(client[method](ID)).resolves.toMatchObject({ status: "processing" });
+    const { url, init } = call(fetchMock);
+    expect(url).toBe(`https://x.test/api/billing/api/v1/billing/donations/${ID}/${action}`);
+    expect(init.method).toBe("POST");
+  });
+
+  it("reads the receipt", async () => {
+    const { client, fetchMock } = setup(RECEIPT);
+    await expect(client.billingDonationReceipt(ID)).resolves.toMatchObject({
+      receiptNumber: "BW-202611-3F1B8A52",
+      transactionReference: "pay_REAL000001",
+    });
+    expect(call(fetchMock).url).toBe(`https://x.test/api/billing/api/v1/billing/donations/${ID}/receipt`);
+  });
+
+  it("percent-encodes the donation id into the path", async () => {
+    const { client, fetchMock } = setup(BACKEND_RESPONSE);
+    await client.billingCancelDonation("../x?y");
+    expect(call(fetchMock).url).toBe("https://x.test/api/billing/api/v1/billing/donations/..%2Fx%3Fy/cancel");
+  });
+
+  it("surfaces billing-svc's machine code so the UI can tell 'not configured' from 'provider down'", async () => {
+    const body = { error: { code: "DONATIONS_NOT_CONFIGURED", message: "donations are temporarily unavailable", requestId: "r1" } };
+    const { client } = setup(body, 503);
+    const err = await client.billingCheckoutDonation(ID).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 503, domainCode: "DONATIONS_NOT_CONFIGURED" });
+  });
+});
+
+describe("donation API: no browser path can settle a donation", () => {
+  it("has no confirm-by-browser call and no AEIV hand-over", () => {
+    const client = setup({}).client as unknown as Record<string, unknown>;
+    expect(client.billingConfirmDonation).toBeUndefined();
+    expect(client.donationHandover).toBeUndefined();
+    expect(client.donationAvailability).toBeUndefined();
+    expect(client.billingDonationLimits).toBeUndefined();
+  });
+
+  it("rejects calls cleanly when billing is not configured", async () => {
+    const client = new ApiClient({ authBase: "https://x.test/api/auth", getToken: async () => "jwt" } as never);
+    await expect(client.billingDonationConfig()).rejects.toThrow(/not configured/);
+    await expect(client.billingCheckoutDonation(ID)).rejects.toThrow(/not configured/);
+    await expect(client.billingVerifyDonation(ID, { razorpayOrderId: "o", razorpayPaymentId: "p", razorpaySignature: "s" })).rejects.toThrow(/not configured/);
   });
 });

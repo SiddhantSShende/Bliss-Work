@@ -41,8 +41,8 @@ async fn task(h: &Harness, org: Uuid, rows: &[(Uuid, &'static str)], past: bool)
     .unwrap();
     for (assignee, status) in rows {
         sqlx::query(
-            "INSERT INTO task_assignees (task_id, org_id, assignee_id, status) \
-             VALUES ($1, $2, $3, CAST($4 AS assignee_status))",
+            "INSERT INTO task_assignees (task_id, org_id, assignee_id, status, status_version) \
+             VALUES ($1, $2, $3, CAST($4 AS assignee_status), 1)",
         )
         .bind(id)
         .bind(org)

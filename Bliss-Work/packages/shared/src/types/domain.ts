@@ -2145,31 +2145,89 @@ export const BillingPurchaseDTO = z.object({
 });
 export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;
 
+/** Donation lifecycle as billing-svc reports it. `completed` is the only "paid" state and is shown to donors as
+ *  "Successful". The browser's Checkout callback never sets any of these -- only the backend does. */
+export const BillingDonationStatus = z.enum([
+  "pending",
+  "processing",
+  "completed",
+  "failed",
+  "cancelled",
+  "partially_refunded",
+  "refunded",
+  "disputed",
+]);
+export type BillingDonationStatus = z.infer<typeof BillingDonationStatus>;
+
 export const BillingDonationDTO = z.object({
   id: z.string(),
-  // Paid on AEIV International's hosted checkout; billing-svc only mirrors the state AEIV reports. `failed`
-  // exists only on rows from the earlier direct flow: AEIV announces no failure (a failed attempt is not final).
-  status: z.enum(["pending", "completed", "failed", "refunded", "partially_refunded", "disputed"]),
+  status: BillingDonationStatus,
   amountUsd: z.string(),
   // Integer minor units (cents) of `currency` (always USD).
   amountMinor: z.number().int().positive(),
   currency: z.string(),
   amountRefundedMinor: z.number().int().default(0),
-  // The reference the donor can quote: AEIV's for the payment, Razorpay's once paid.
-  aeivReference: z.string().nullable().default(null),
+  // Razorpay's payment id once paid. Optional/nullable so an older backend still parses.
   transactionReference: z.string().nullable().default(null),
   createdAt: z.string(),
   completedAt: z.string().nullable().default(null),
   updatedAt: z.string(),
-  // "razorpay" rows are the earlier direct flow: history only, they can no longer be paid from here.
-  provider: z.enum(["aeiv", "razorpay"]).default("aeiv"),
+  // Free-form so a backend that adds a provider does not crash the page; nothing branches on it.
+  provider: z.string().default("razorpay"),
+  // Added with in-modal Razorpay Checkout. All optional: an older backend omits them.
+  failureReason: z.string().nullable().default(null),
+  disputeStatus: z.string().nullable().default(null),
+  receiptAvailable: z.boolean().default(false),
+  hasOrder: z.boolean().default(false),
 });
 export type BillingDonationDTO = z.infer<typeof BillingDonationDTO>;
 
-/** What a donation may be: USD only, from `minUsd` up to the server's configured cap. */
-export const BillingDonationLimitsDTO = z.object({
-  currency: z.literal("USD"),
-  minUsd: z.number(),
-  maxUsd: z.number(),
+/** GET /donations/config: whether donating is possible right now, and the limits to validate against.
+ *  Every field except `enabled` has a safe default so a partial/older response degrades to "disabled". */
+export const BillingDonationConfigDTO = z.object({
+  enabled: z.boolean(),
+  reason: z.string().nullable().default(null),
+  currency: z.string().default("USD"),
+  minUsd: z.number().default(1),
+  maxUsd: z.number().default(1_000_000),
+  presetsUsd: z.array(z.number()).default([1, 5, 10, 25]),
+  razorpayKeyId: z.string().nullable().default(null),
+  mode: z.string().nullable().default(null),
+  paypalEnabled: z.boolean().default(false),
 });
-export type BillingDonationLimitsDTO = z.infer<typeof BillingDonationLimitsDTO>;
+export type BillingDonationConfigDTO = z.infer<typeof BillingDonationConfigDTO>;
+
+/** POST /donations/{id}/checkout: everything Razorpay Checkout needs for the order the server created.
+ *  The key id is the publishable one; no secret ever reaches the browser. */
+export const BillingDonationCheckoutDTO = z.object({
+  donationId: z.string(),
+  orderId: z.string(),
+  keyId: z.string(),
+  amountMinor: z.number().int().positive(),
+  currency: z.string(),
+  name: z.string().default("BlissWork"),
+  description: z.string().default(""),
+  prefill: z
+    .object({ name: z.string().nullish(), email: z.string().nullish() })
+    .default({}),
+  status: z.string().optional(),
+});
+export type BillingDonationCheckoutDTO = z.infer<typeof BillingDonationCheckoutDTO>;
+
+/** GET /donations/{id}/receipt (409 until the donation is paid). */
+export const BillingDonationReceiptDTO = z.object({
+  receiptNumber: z.string(),
+  donationId: z.string(),
+  status: z.string(),
+  amountMinor: z.number().int(),
+  amountRefundedMinor: z.number().int().default(0),
+  currency: z.string(),
+  paidAt: z.string().nullable().default(null),
+  transactionReference: z.string().nullable().default(null),
+  issuer: z.string().default(""),
+  donor: z
+    .object({ name: z.string().nullish(), email: z.string().nullish() })
+    .default({}),
+  organizationName: z.string().nullish(),
+});
+export type BillingDonationReceiptDTO = z.infer<typeof BillingDonationReceiptDTO>;
