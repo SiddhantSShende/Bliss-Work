@@ -35,16 +35,16 @@
     "postinstall": "patch-package"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
-    "eslint": "^9.39.4",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.7.0",
     "patch-package": "^8.0.1",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "typescript-eslint": "^8.62.0",
-    "vitest": "^4.1.12"
+    "typescript": "^7.0.2",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "@react-native/eslint-config": {
@@ -98,8 +98,8 @@
     "unzipper@^0.10.0": "^0.12.3"
   },
   "dependencies": {
-    "cookie": "^1.1.1",
+    "cookie": "^2.0.2",
     "deepmerge": "npm:@stackline/deepmerge@^1.1.0",
-    "set-cookie-parser": "^2.7.3"
+    "set-cookie-parser": "^4.0.0"
   }
 }
