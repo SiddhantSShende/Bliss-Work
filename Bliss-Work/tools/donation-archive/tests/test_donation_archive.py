@@ -31,6 +31,12 @@ NEW_BILLING = "0014_remove_donation_schema.sql"
 NEW_AUTH = "0043_remove_donation_schema.sql"
 
 
+def mig(svc: str, name: str):
+    """Path of a migration file; billing 0014 lives in migrations-deferred/ (not run by the boot-time runner)."""
+    d = "migrations-deferred" if name == NEW_BILLING else "migrations"
+    return REPO / f"services/{svc}/{d}/{name}"
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -41,7 +47,10 @@ async def make_db(prefix: str, svc: str, *, with_removal: bool, skip: tuple[str,
     await adm.execute(f"CREATE DATABASE {name}")
     await adm.close()
     c = await asyncpg.connect(f"{BASE}/{name}")
-    for f in sorted((REPO / f"services/{svc}/migrations").glob("*.sql")):
+    files = sorted((REPO / f"services/{svc}/migrations").glob("*.sql"))
+    if with_removal and svc == "billing-svc":
+        files = sorted(files + [mig(svc, NEW_BILLING)], key=lambda f: f.name)
+    for f in files:
         if f.name in (NEW_BILLING, NEW_AUTH) and not with_removal:
             continue
         if f.name in skip:
@@ -361,11 +370,11 @@ def test_execute_removes_schema_and_records_only_where_safe_and_leaves_everythin
         sq(world.dsns["auth"], "INSERT INTO billing_handover_tokens (jti,org_id,admin_id,purpose) VALUES ('j-x',$1,$2,'donation')", ORG, USER)
     # ledger rows the runners will see are exactly the file checksums
     for db, svc, name in (("billing", "billing-svc", NEW_BILLING), ("auth", "auth-svc", NEW_AUTH)):
-        sql = (REPO / f"services/{svc}/migrations/{name}").read_text()
+        sql = mig(svc, name).read_text()
         assert sq(world.dsns[db], "SELECT checksum FROM schema_migrations WHERE filename=$1", name)[0][0] == hashlib.sha256(sql.encode()).hexdigest()
     # idempotent: both migration files run again cleanly on the cleaned databases
     for db, svc, name in (("billing", "billing-svc", NEW_BILLING), ("auth", "auth-svc", NEW_AUTH)):
-        run(_exec(world.dsns[db], (REPO / f"services/{svc}/migrations/{name}").read_text()))
+        run(_exec(world.dsns[db], mig(svc, name).read_text()))
 
 
 async def _objects(dsn: str):
@@ -400,7 +409,7 @@ def test_restore_brings_every_record_back_exactly(world):
 # ── migrations on their own ──────────────────────────────────────────────────────────────────────────────────────
 def test_migrations_refuse_to_drop_unarchived_data(world):
     with pytest.raises(asyncpg.CheckViolationError, match="still present"):
-        run(_exec(world.dsns["billing"], (REPO / "services/billing-svc/migrations" / NEW_BILLING).read_text()))
+        run(_exec(world.dsns["billing"], mig("billing-svc", NEW_BILLING).read_text()))
     with pytest.raises(asyncpg.CheckViolationError, match="still present"):
         run(_exec(world.dsns["auth"], (REPO / "services/auth-svc/migrations" / NEW_AUTH).read_text()))
     assert_untouched(world)
@@ -413,7 +422,7 @@ def test_migrations_apply_on_databases_that_never_held_a_donation():
         assert run(_objects(f"{BASE}/{b}")) == [] and run(_objects(f"{BASE}/{a}")) == []
         # the runner re-applies every file on a database that already has the ledger: still fine
         for db, svc, name in ((b, "billing-svc", NEW_BILLING), (a, "auth-svc", NEW_AUTH)):
-            run(_exec(f"{BASE}/{db}", (REPO / f"services/{svc}/migrations/{name}").read_text()))
+            run(_exec(f"{BASE}/{db}", mig(svc, name).read_text()))
     finally:
         run(drop_db(b))
         run(drop_db(a))
@@ -799,4 +808,4 @@ def test_migration_0014_refuses_a_non_empty_legacy_webhook_inbox(world):
     sq(world.dsns["billing"], "DELETE FROM support_donations WHERE id <> $1", D_C)
     sq(world.dsns["billing"], "INSERT INTO support_donation_webhook_events (dedup_key,id_source,event_type,payload_sha256) VALUES ('k','header','x',$1)", "cd" * 32)
     with pytest.raises(asyncpg.CheckViolationError, match="support_donation_webhook_events"):
-        run(_exec(world.dsns["billing"], (REPO / "services/billing-svc/migrations" / NEW_BILLING).read_text()))
+        run(_exec(world.dsns["billing"], mig("billing-svc", NEW_BILLING).read_text()))

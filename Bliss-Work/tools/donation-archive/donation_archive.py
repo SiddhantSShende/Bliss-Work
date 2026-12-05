@@ -47,7 +47,9 @@ MAP_DIGEST_CHARS = 16  # the map keeps a 64-bit prefix of each row digest; the f
 ARCHIVE_ID_RE = re.compile(r"^DA-\d{8}T\d{6}Z-[0-9a-f]{8}$")
 
 REPO = Path(__file__).resolve().parents[2]
-MIGRATION_BILLING = REPO / "services/billing-svc/migrations/0014_remove_donation_schema.sql"
+# Deliberately NOT in migrations/: billing-svc's boot-time runner would crash-loop on it while donation rows exist
+# (2026-12-05 prod rollback). This tool applies it, and records the ledger row, after `remove` has emptied the tables.
+MIGRATION_BILLING = REPO / "services/billing-svc/migrations-deferred/0014_remove_donation_schema.sql"
 MIGRATION_AUTH = REPO / "services/auth-svc/migrations/0043_remove_donation_schema.sql"
 SCHEMA_FILES_BILLING = [REPO / f"services/billing-svc/migrations/{n}" for n in (
     "0010_support_donations.sql", "0011_donations_via_aeiv.sql", "0012_donations_blisswork_razorpay.sql")]

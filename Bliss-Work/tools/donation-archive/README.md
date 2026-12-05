@@ -2,7 +2,7 @@
 
 BlissWork has no donation feature any more (see `docs/billing/DONATIONS.md`). The historical donation records are **personal and
 financial data and are never destroyed**. This tool preserves them in one compact, checksummed, self-describing archive, proves the
-archive complete, and only then removes the operational copies so migrations `billing-svc 0014` and `auth-svc 0043` can drop the
+archive complete, and only then removes the operational copies so migrations `billing-svc 0014` (kept in `services/billing-svc/migrations-deferred/`, applied by this tool, NOT at service boot) and `auth-svc 0043` can drop the
 donation schema.
 
 ```
@@ -51,8 +51,9 @@ and checkout/manage hand-over tokens are never matched. Rows that merely *mentio
 8. re-digest: every non-donation table must be byte-identical; a catalog scan must find **no** donation-named/-defined table, column, constraint, index, function, trigger, type or view;
 9. only then `COMMIT` (both databases). Any error rolls both back.
 
-If a deploy brings the new images up **before** this tool ran against a database that still holds donation rows, migrations 0014/0043
-refuse (`RAISE EXCEPTION`) and the service stops at startup: fail-closed, never silently dropping unarchived data. Run the tool first.
+Billing 0014 is in `migrations-deferred/`, so a deploy no longer trips on it: until this tool has run, billing keeps its (unused) donation tables.
+Auth 0043 still runs at auth-svc boot and refuses (`RAISE EXCEPTION`, service stops) if a donation hand-over token row exists: fail-closed, never
+silently dropping unarchived data. (It already applied on production on 2026-12-05 because there were none.) Run the tool before shipping 0043 anywhere else.
 
 ## Archive format (`blisswork-donation-archive` v1)
 
