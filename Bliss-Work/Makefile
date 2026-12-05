@@ -826,10 +826,13 @@ deploy_env_guard() {
 }
 
 # Global IPv4 addresses this host owns, plus DEPLOY_PUBLIC_IPS (comma list) for a
-# gateway you operate that forwards its public address to this host.
+# gateway you operate that forwards its public address to this host. The value
+# comes from the shell environment and/or .env/.env.prod, so a host behind a
+# forwarding gateway records it once instead of on every deploy.
 deploy_local_ips() {
 	{ ip -4 -o addr show scope global 2>/dev/null | awk '{sub("/.*","",$$4); print $$4}'
-	  printf '%s\n' "$${DEPLOY_PUBLIC_IPS:-}" | tr ',' '\n'; } | grep -v '^$$' | sort -u
+	  printf '%s\n' "$${DEPLOY_PUBLIC_IPS:-}" | tr ',' '\n'
+	  get_deploy_env_var DEPLOY_PUBLIC_IPS | tr -d '"' | tr ',' '\n'; } | grep -v '^$$' | sort -u
 }
 
 # Refuse a deploy whose PUBLIC EDGE cannot work, before any image is built or
