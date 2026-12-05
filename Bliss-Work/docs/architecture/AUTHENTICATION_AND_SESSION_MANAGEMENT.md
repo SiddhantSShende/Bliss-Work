@@ -123,4 +123,4 @@ Resolve `org_id` from the token and ownership from the database inside the trans
 ## Related documentation
 
 [`../AUTH_AUTHZ_REMEDIATION_PLAN.md`](../AUTH_AUTHZ_REMEDIATION_PLAN.md) · [`FRONTEND_LOADING_AND_NAVIGATION.md`](FRONTEND_LOADING_AND_NAVIGATION.md) (request lifecycle, retries) ·
-[`../SECURITY.md`](../SECURITY.md) · [`../THREAT_MODEL.md`](../THREAT_MODEL.md) · [`../KEY-ROTATION.md`](../KEY-ROTATION.md)
+[`../SECURITY.md`](../SECURITY.md) · [`../SECURITY.md` §10 (threat model)](../SECURITY.md#10-threat-model) · [`../KEY-ROTATION.md`](../KEY-ROTATION.md)

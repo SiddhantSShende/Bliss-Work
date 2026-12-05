@@ -11,15 +11,12 @@
 //! AEIV's contract (verified): `after` takes only an event id, and `next_cursor` is the id of the page's last event. There is no opaque cursor;
 //! `feed_seq` is AEIV-internal and is never sent. The id is sent exactly as stored.
 //!
-//! Also here: [`reconcile_donations`] (ask AEIV about donations still `pending` and hand each snapshot to billing-svc).
-//!
 //! STATUS: pure helpers are unit-tested; the SQL and the page walk are unverified without a real PostgreSQL and AEIV.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::Row;
 
 use crate::aeiv::{self, AeivError};
-use crate::billing_svc::{self, BillingSvcError};
 use crate::dbx;
 use crate::error::ApiErr;
 use crate::state::AppState;
@@ -170,7 +167,7 @@ pub async fn pull_events(state: &AppState) -> Result<usize, FeedError> {
     Ok(pull_feed(state).await?.applied)
 }
 
-/// Read the shared events feed (subscription AND donation events) in two passes.
+/// Read the shared events feed (subscription events; any other type is recorded and ignored by the inbox) in two passes.
 ///
 /// FORWARD: resume after the checkpoint, i.e. the last event id a previous PULL recorded. The checkpoint lives in `billing_feed_checkpoints`,
 /// written in the same transaction as the page it names, and is never moved by a webhook: an event that arrived by webhook is still read again when
@@ -429,122 +426,6 @@ async fn walk(
     Ok(false)
 }
 
-/// Ask AEIV about donations that are still `pending` after a few minutes (the webhook may have been missed) and hand each authoritative snapshot to
-/// billing-svc, which applies it by version -- the same path a webhook takes. Missed events of other kinds (refunds, disputes) come back through
-/// [`pull_events`], which replays the shared events feed, donation events included.
-///
-/// One donation's failure never blocks the others: only a problem that would hit EVERY call (bad credentials, AEIV or billing-svc unavailable,
-/// rate limited) ends the pass, and the next run retries. An unavailable API is never read as a payment result. Returns counts for the run ledger.
-pub async fn reconcile_donations(state: &AppState) -> Map<String, Value> {
-    let s = &state.settings;
-    let pending = match billing_svc::list_pending(
-        s,
-        s.donation_reconcile_min_age_minutes,
-        s.donation_reconcile_max_age_days,
-        s.donation_reconcile_batch,
-    )
-    .await
-    {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(status = e.status, "billing_sync_donation_list_failed");
-            return DonationStats {
-                errors: 1,
-                stopped: Some("billing_svc"),
-                ..DonationStats::default()
-            }
-            .to_map();
-        }
-    };
-    let mut st = DonationStats::default();
-    for d in &pending {
-        let donation_id = d.get("id").map(bliss_authz::py_str).unwrap_or_default();
-        st.checked += 1;
-        let snap = match aeiv::get_donation(state, &donation_id).await {
-            Ok(snap) => snap,
-            Err(e) => {
-                st.errors += 1;
-                tracing::error!(donation_id = %donation_id, status = e.status, code = %e.code, "billing_sync_donation_pull_failed");
-                if e.status != 400 {
-                    // 400 = this id is bad; anything else (401/429/5xx/unreachable) hits every call.
-                    st.stopped = Some("aeiv");
-                    break;
-                }
-                continue;
-            }
-        };
-        match donation_step(state, &donation_id, snap, &mut st).await {
-            Ok(()) => {}
-            Err(e) => {
-                st.errors += 1;
-                tracing::error!(donation_id = %donation_id, status = e.status, "billing_sync_donation_apply_failed");
-                if e.transient() {
-                    st.stopped = Some("billing_svc");
-                    break;
-                }
-            }
-        }
-    }
-    st.to_map()
-}
-
-async fn donation_step(
-    state: &AppState,
-    donation_id: &str,
-    snap: Option<Value>,
-    st: &mut DonationStats,
-) -> Result<(), BillingSvcError> {
-    match snap {
-        None => st.not_started += 1, // the donor never reached AEIV's page
-        Some(s) if s.get("status").and_then(Value::as_str) == Some("pending") => {
-            st.still_pending += 1;
-        }
-        Some(s) => {
-            let outcome =
-                billing_svc::apply_snapshot(&state.settings, "pull", &s, None, None).await?;
-            if matches!(outcome.as_str(), "applied" | "unchanged" | "stale") {
-                st.applied += usize::from(outcome == "applied");
-            } else {
-                // mismatch / orphaned / invalid: needs a person; billing-svc already logged why.
-                st.unapplied += 1;
-                tracing::error!(donation_id = donation_id, outcome = %outcome, "billing_sync_donation_unapplied");
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The counters of one donation pass (`stats.donations`).
-#[derive(Default, Clone, Debug, PartialEq)]
-pub struct DonationStats {
-    pub checked: usize,
-    pub applied: usize,
-    pub still_pending: usize,
-    pub not_started: usize,
-    pub unapplied: usize,
-    pub errors: usize,
-    pub stopped: Option<&'static str>,
-}
-
-impl DonationStats {
-    /// Legacy key order.
-    pub fn to_map(&self) -> Map<String, Value> {
-        let mut m = Map::new();
-        for (k, v) in [
-            ("checked", self.checked),
-            ("applied", self.applied),
-            ("still_pending", self.still_pending),
-            ("not_started", self.not_started),
-            ("unapplied", self.unapplied),
-            ("errors", self.errors),
-        ] {
-            m.insert(k.to_owned(), json!(v));
-        }
-        m.insert("stopped".to_owned(), json!(self.stopped));
-        m
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,7 +434,7 @@ mod tests {
     const E2: &str = "evt_01J8Z3TESTVEC7R0000000001Q";
 
     fn ev(id: &str) -> Value {
-        json!({"id": id, "type": "donation.paid", "data": {}})
+        json!({"id": id, "type": "subscription.created", "data": {}})
     }
 
     fn err_of(r: Result<Vec<Value>, AeivError>) -> (u16, String) {
@@ -683,32 +564,6 @@ mod tests {
         r.replay_complete = true;
         r.forward_complete = false;
         assert!(r.incomplete());
-    }
-
-    #[test]
-    fn donation_stats_render_in_legacy_order() {
-        let st = DonationStats {
-            checked: 3,
-            applied: 1,
-            stopped: Some("aeiv"),
-            errors: 1,
-            ..DonationStats::default()
-        };
-        let m = st.to_map();
-        assert_eq!(
-            m.keys().cloned().collect::<Vec<_>>(),
-            [
-                "checked",
-                "applied",
-                "still_pending",
-                "not_started",
-                "unapplied",
-                "errors",
-                "stopped"
-            ]
-        );
-        assert_eq!(m["stopped"], "aeiv");
-        assert_eq!(DonationStats::default().to_map()["stopped"], Value::Null);
     }
 
     #[test]

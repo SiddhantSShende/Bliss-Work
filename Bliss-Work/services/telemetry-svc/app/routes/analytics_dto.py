@@ -9,7 +9,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from ..config import settings
-from ..schemas import AnomalyIndicator, DayBucket, NamedCount, SourceShare, SummaryDTO
+from ..schemas import AnomalyIndicator, DayBucket, DaySlots, NamedCount, SourceShare, SummaryDTO
+from ..reconcile import SLOTS_PER_DAY
 
 MAX_RANGE_DAYS = 400
 
@@ -46,7 +47,7 @@ _SHARE_FIELD = {
 
 def _summary_from_rollup(
     user_id: str, start: date, end: date, rows, live: DayBucket | None,
-    *, apps: list[NamedCount] | None = None,
+    *, apps: list[NamedCount] | None = None, with_slots: bool = False,
 ) -> SummaryDTO:
     """Builds a member's SummaryDTO from already-fetched activity_daily rows
     plus an already-fetched `live` (today's) bucket.
@@ -112,6 +113,7 @@ def _summary_from_rollup(
     return SummaryDTO(
         **{"from": start.isoformat(), "to": end.isoformat()},
         userId=user_id,
+        timeZone=settings.rollup_timezone,
         totalActiveMs=sum(d.activeMs for d in days),
         totalIdleMs=sum(d.idleMs for d in days),
         totalOnlineMs=sum(d.onlineMs for d in days),
@@ -137,7 +139,42 @@ def _summary_from_rollup(
         byAction=_named(by_action),
         topApps=apps or [],
         hourly=hourly,
+        bucketSizeMinutes=30,
+        bucketBasis="UTC",
+        dailySlots=_daily_slots(rows) if with_slots else [],
     )
+
+
+_MAX_SLOTS = 50  # a 25-hour local day in a non-UTC rollup zone
+
+
+def _dense_slots(sparse) -> list[int]:
+    """Sparse {"<slot>": ms} -> a dense list, at least a day long. Keys that are not slot numbers and
+    negative values are ignored; a slot past _MAX_SLOTS is dropped."""
+    dense = [0] * SLOTS_PER_DAY
+    for key, ms in (sparse or {}).items():
+        if str(key).isdigit() and int(key) < _MAX_SLOTS:
+            index = int(key)
+            if index >= len(dense):
+                dense.extend([0] * (index + 1 - len(dense)))
+            dense[index] += max(0, int(ms or 0))
+    return dense
+
+
+def _daily_slots(rows) -> list[DaySlots]:
+    """One entry per stored day, in day order. activeSlots is None — never a guess — for a legacy day and for
+    a reconciled day whose rec_by_slot is NULL (written before slot support)."""
+    out = []
+    for r in sorted(rows, key=lambda r: r.day):
+        reconciled = _is_reconciled(r)
+        sparse = getattr(r, "rec_by_slot", None) if reconciled else None
+        start, _ = _day_bounds(r.day)
+        out.append(DaySlots(
+            date=r.day.isoformat(), startsAt=_iso(start) or "",
+            activeSlots=_dense_slots(sparse) if sparse is not None else None,
+            measurement="reconciled" if reconciled else "legacy",
+        ))
+    return out
 
 
 def _accumulate(into: dict[str, int], src) -> None:
@@ -221,6 +258,7 @@ def _parse_day(value: str | None) -> date | None:
     if not value:
         return None
     try:
+        # The calendar date as written, whatever offset follows it (the Rust service does the same).
         return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
     except ValueError:
         return None

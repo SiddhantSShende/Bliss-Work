@@ -49,14 +49,6 @@ pub struct Settings {
     pub aeiv_event_secrets: String,
     pub aeiv_api_secrets: String,
     pub blisswork_app_url: String,
-    /// `DONATIONS_ENABLED`: stops new donation records and hand-over tokens without disabling the shared AEIV webhook, event feed, or reconciliation.
-    pub donations_enabled: bool,
-    /// `DONATION_RECONCILE_MIN_AGE_MINUTES` (>= 1, default 5): reconciliation asks AEIV about donations still `pending` after this long.
-    pub donation_reconcile_min_age_minutes: i64,
-    /// `DONATION_RECONCILE_MAX_AGE_DAYS` (>= 1, default 30): it stops asking about older ones.
-    pub donation_reconcile_max_age_days: i64,
-    /// `DONATION_RECONCILE_BATCH` (1..=500, default 200).
-    pub donation_reconcile_batch: i64,
     /// `AEIV_FEED_LOOKBACK_MINUTES` (5..=10080, default 120): how far behind the feed's head the replay starts.
     pub aeiv_feed_lookback_minutes: i64,
     pub billing_trial_days: i64,
@@ -165,22 +157,6 @@ impl Settings {
             aeiv_event_secrets: r.string("AEIV_EVENT_SECRETS", ""),
             aeiv_api_secrets: r.string("AEIV_API_SECRETS", ""),
             blisswork_app_url: r.string("BLISSWORK_APP_URL", ""),
-            donations_enabled: r.boolean("DONATIONS_ENABLED", true),
-            donation_reconcile_min_age_minutes: ranged(
-                &mut r,
-                "DONATION_RECONCILE_MIN_AGE_MINUTES",
-                5,
-                1,
-                i64::MAX,
-            ),
-            donation_reconcile_max_age_days: ranged(
-                &mut r,
-                "DONATION_RECONCILE_MAX_AGE_DAYS",
-                30,
-                1,
-                i64::MAX,
-            ),
-            donation_reconcile_batch: ranged(&mut r, "DONATION_RECONCILE_BATCH", 200, 1, 500),
             aeiv_feed_lookback_minutes: ranged(
                 &mut r,
                 "AEIV_FEED_LOOKBACK_MINUTES",
@@ -483,36 +459,17 @@ mod tests {
     }
 
     #[test]
-    fn donation_and_feed_settings_default_and_validate_like_the_legacy_fields() {
+    fn feed_settings_default_and_validate_like_the_legacy_fields() {
         let s =
             Settings::from_env(&Env::from_pairs([("TB_ENV", "development")])).expect("defaults");
-        assert!(s.donations_enabled);
-        assert_eq!(
-            (
-                s.donation_reconcile_min_age_minutes,
-                s.donation_reconcile_max_age_days,
-                s.donation_reconcile_batch,
-                s.aeiv_feed_lookback_minutes
-            ),
-            (5, 30, 200, 120)
-        );
+        assert_eq!(s.aeiv_feed_lookback_minutes, 120);
         let s = Settings::from_env(&Env::from_pairs([
             ("TB_ENV", "development"),
-            ("DONATIONS_ENABLED", "false"),
-            ("DONATION_RECONCILE_BATCH", "500"),
             ("AEIV_FEED_LOOKBACK_MINUTES", "5"),
         ]))
         .expect("bounds are inclusive");
-        assert!(!s.donations_enabled);
-        assert_eq!(
-            (s.donation_reconcile_batch, s.aeiv_feed_lookback_minutes),
-            (500, 5)
-        );
+        assert_eq!(s.aeiv_feed_lookback_minutes, 5);
         for (name, value) in [
-            ("DONATION_RECONCILE_BATCH", "501"),
-            ("DONATION_RECONCILE_BATCH", "0"),
-            ("DONATION_RECONCILE_MIN_AGE_MINUTES", "0"),
-            ("DONATION_RECONCILE_MAX_AGE_DAYS", "0"),
             ("AEIV_FEED_LOOKBACK_MINUTES", "4"),
             ("AEIV_FEED_LOOKBACK_MINUTES", "10081"),
             ("AEIV_FEED_LOOKBACK_MINUTES", "soon"),

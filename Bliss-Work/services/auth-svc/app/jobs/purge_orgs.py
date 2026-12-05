@@ -176,6 +176,12 @@ async def purge_one(conn, org_id: str, slug: str | None, requested_by: str | Non
         await conn.execute(text(stmt), {"org": org_id})
 
 
+    # Tell AEIV (it owns the Razorpay subscription): a durable, retried notice written in THIS transaction, delivered by
+    # billing-sync (app/billing/aeiv_deletion_notice.py). Both deletion paths come through here.
+    from ..billing import aeiv_deletion_notice  # late: keeps this module importable without the billing package
+
+    await aeiv_deletion_notice.enqueue(conn, org_id)
+
     # Announce last, in the SAME transaction, so the event and the shred commit
     # together — no window where consumers purge an org that then rolls back.
     await enqueue_event(

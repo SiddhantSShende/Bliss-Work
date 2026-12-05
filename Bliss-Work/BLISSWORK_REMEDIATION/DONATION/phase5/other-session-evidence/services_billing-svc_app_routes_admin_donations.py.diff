@@ -1,0 +1,97 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/routes/admin_donations.py	2026-12-04 06:06:26.162698667 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/routes/admin_donations.py	2026-12-04 07:25:52.308890155 +0000
+@@ -2,8 +2,7 @@
+ 
+   GET /admin/donations                  list / search / filter (status, provider, date range, anomaly, free-text id)
+   GET /admin/donations/reconciliation   database-only consistency report (no Razorpay call is made)
+-  GET /admin/donations/provider-events  history of events relayed by AEIV (what arrived, what it did)
+-  GET /admin/donations/{id}             one donation with its audit trail, refunds, disputes and events
++  GET /admin/donations/{id}             one donation with its audit trail, refunds and disputes
+ 
+ Authorization is the `platform_operators` table (app/platform_authz.py), never a JWT role claim, exactly like the operator
+ refund route in donation_payments.py. Operators read across organisations on purpose; a donor can never reach these
+@@ -37,7 +36,6 @@
+ router = APIRouter(prefix="/admin/donations")
+ 
+ _PROVIDERS = ("razorpay_usd", "razorpay", "aeiv")
+-_EVENT_STATUSES = ("received", "processed", "ignored", "retry", "failed")
+ _SAMPLE = 20  # ids returned per reconciliation check; the count is always exact
+ _SETTLED = sorted(ds.SETTLED)
+ 
+@@ -162,12 +160,6 @@
+                 table="support_donation_refunds", order="created_at"),
+             "refundsFailed": await _check(db, "status = 'failed' AND created_at > now() - interval '30 days'",
+                                           table="support_donation_refunds", order="created_at"),
+-            # Relayed events not concluded (retry/received too long) or parked as failed: never silently dropped.
+-            "eventsUnprocessed": await _check(
+-                db, "status IN ('received', 'retry') AND received_at < now() - interval '5 minutes'",
+-                table="support_donation_provider_events", order="received_at", id_col="event_id"),
+-            "eventsFailed": await _check(db, "status = 'failed'", table="support_donation_provider_events",
+-                                         order="received_at", id_col="event_id"),
+         }
+         legacy_pending = await _check(db, "payment_provider <> 'razorpay_usd' AND status = 'pending'")
+         last = (await db.execute(text(f"SELECT max(last_reconciled_at) AS t FROM support_donations WHERE {ours}"))).scalar()
+@@ -176,43 +168,12 @@
+         "generatedFrom": "database",
+         "byStatus": by_status,
+         "checks": checks,
+-        "legacyPending": legacy_pending,  # earlier direct-INR / AEIV-hosted rows: history, never reconciled, never auto-resolved
++        "legacyPending": legacy_pending,  # earlier direct-INR / hosted-checkout rows: history, never reconciled, never auto-resolved
+         "lastReconciledAt": _iso(last),
+         "healthy": all(c["count"] == 0 for k, c in checks.items() if k not in ("openDisputes", "failedDonations", "abandonedBeforeCheckout")),
+     }
+ 
+ 
+-@router.get("/provider-events")
+-async def provider_events(
+-    principal: Principal = PlatformOperatorDep,
+-    status: str | None = Query(default=None, max_length=16),
+-    donation_id: str | None = Query(default=None, alias="donationId", max_length=36),
+-    limit: int = Query(default=50, ge=1, le=100),
+-    before: datetime | None = Query(default=None),
+-) -> dict:
+-    if status is not None and status not in _EVENT_STATUSES:
+-        raise HTTPException(status_code=422, detail="unknown status")
+-    where, params = ["TRUE"], {"limit": limit}
+-    if status:
+-        where.append("status = :status"); params["status"] = status
+-    if donation_id:
+-        where.append("donation_id = CAST(:d AS uuid)"); params["d"] = parse_donation_id(donation_id)
+-    if before:
+-        where.append("received_at < :before"); params["before"] = before
+-    async with session() as db:
+-        rows = (await db.execute(
+-            text("SELECT event_id, source, event_type, status, donation_id, razorpay_order_id, razorpay_payment_id, outcome, "
+-                 "last_error, attempts, received_at, processed_at FROM support_donation_provider_events WHERE "
+-                 + " AND ".join(where) + " ORDER BY received_at DESC LIMIT :limit"), params)).all()
+-    log.info("admin_donation_events_listed", actor=principal.user_id, returned=len(rows))
+-    return {"items": [{
+-        "eventId": r.event_id, "source": r.source, "eventType": r.event_type, "status": r.status,
+-        "donationId": str(r.donation_id) if r.donation_id else None, "razorpayOrderId": r.razorpay_order_id,
+-        "razorpayPaymentId": r.razorpay_payment_id, "outcome": r.outcome, "lastError": r.last_error,
+-        "attempts": int(r.attempts), "receivedAt": _iso(r.received_at), "processedAt": _iso(r.processed_at),
+-    } for r in rows]}
+-
+-
+ @router.get("/{donation_id}")
+ async def donation_detail(donation_id: str, principal: Principal = PlatformOperatorDep) -> dict:
+     did = parse_donation_id(donation_id)
+@@ -230,10 +191,6 @@
+         disputes = (await db.execute(
+             text("SELECT razorpay_dispute_id, status, provider_status, amount_minor, reason_code, phase, opened_at, closed_at "
+                  "FROM support_donation_disputes WHERE donation_id = CAST(:i AS uuid) ORDER BY opened_at"), {"i": did})).all()
+-        events = (await db.execute(
+-            text("SELECT event_id, event_type, status, outcome, last_error, attempts, received_at, processed_at "
+-                 "FROM support_donation_provider_events WHERE donation_id = CAST(:i AS uuid) ORDER BY received_at LIMIT 100"),
+-            {"i": did})).all()
+     log.info("admin_donation_read", actor=principal.user_id, donation_id=did)
+     return {
+         "donation": _row(row),
+@@ -248,7 +205,4 @@
+         "disputes": [{"razorpayDisputeId": d.razorpay_dispute_id, "status": d.status, "providerStatus": d.provider_status,
+                       "amountMinor": int(d.amount_minor) if d.amount_minor else None, "reasonCode": d.reason_code,
+                       "phase": d.phase, "openedAt": _iso(d.opened_at), "closedAt": _iso(d.closed_at)} for d in disputes],
+-        "events": [{"eventId": e.event_id, "eventType": e.event_type, "status": e.status, "outcome": e.outcome,
+-                    "lastError": e.last_error, "attempts": int(e.attempts), "receivedAt": _iso(e.received_at),
+-                    "processedAt": _iso(e.processed_at)} for e in events],
+     }

@@ -12,6 +12,11 @@ interface Handlers {
   [event: string]: (...args: unknown[]) => void;
 }
 
+interface LifecycleHandlers extends Handlers {
+  close: (...args: unknown[]) => void;
+  show: (...args: unknown[]) => void;
+}
+
 const dock = { hide: vi.fn(), show: vi.fn() };
 
 function makeWindowMock() {
@@ -42,6 +47,10 @@ vi.mock("./windows", () => ({
 vi.mock("./updater", () => ({ checkOnWindowFocus: vi.fn() }));
 vi.mock("./renderer-load-log", () => ({ logRendererLoadFailures: vi.fn() }));
 
+function testHandlers(win: unknown): LifecycleHandlers {
+  return (win as { handlers: LifecycleHandlers }).handlers;
+}
+
 async function freshLifecycle(platform: string) {
   vi.resetModules();
   Object.defineProperty(process, "platform", { value: platform });
@@ -69,16 +78,16 @@ describe("main window / Dock visibility (darwin tray-only mode)", () => {
 
   it("hides the Dock when the window closes to the tray, on darwin", async () => {
     const { createAndWireMainWindow } = await freshLifecycle("darwin");
-    const win = createAndWireMainWindow();
-    win.handlers.close({ preventDefault: () => {} });
+    const handlers = testHandlers(createAndWireMainWindow());
+    handlers.close({ preventDefault: () => {} });
     expect(dock.hide).toHaveBeenCalledTimes(1);
   });
 
   it("shows the Dock when the window is shown again, on darwin", async () => {
     const { createAndWireMainWindow } = await freshLifecycle("darwin");
-    const win = createAndWireMainWindow();
-    win.handlers.close({ preventDefault: () => {} });
-    win.handlers.show();
+    const handlers = testHandlers(createAndWireMainWindow());
+    handlers.close({ preventDefault: () => {} });
+    handlers.show();
     expect(dock.show).toHaveBeenCalledTimes(1);
   });
 
@@ -90,9 +99,9 @@ describe("main window / Dock visibility (darwin tray-only mode)", () => {
 
   it("never touches the Dock on win32", async () => {
     const { createAndWireMainWindow } = await freshLifecycle("win32");
-    const win = createAndWireMainWindow(true);
-    win.handlers.close({ preventDefault: () => {} });
-    win.handlers.show();
+    const handlers = testHandlers(createAndWireMainWindow(true));
+    handlers.close({ preventDefault: () => {} });
+    handlers.show();
     expect(dock.hide).not.toHaveBeenCalled();
     expect(dock.show).not.toHaveBeenCalled();
   });

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bliss_db::Db;
@@ -34,7 +35,7 @@ pub struct OutboxWorker {
     db: Db,
     brokers: Vec<String>,
     security: SecurityConfig,
-    producers: Mutex<HashMap<String, Producer>>,
+    producers: Mutex<HashMap<String, Arc<Producer>>>,
     batch_size: i64,
     max_payload_bytes: usize,
     max_attempts: i32,
@@ -109,6 +110,111 @@ impl OutboxWorker {
     }
 
     pub async fn drain_once(&self) -> Result<usize, WorkerError> {
+        // One replica drains per cycle (B-AUTH-16, per-key publish order). The lock is session-level on a dedicated
+        // connection, so NO transaction is open across the Kafka publish; leases still recover a crashed drainer's rows.
+        let Some(lock) = self
+            .db
+            .try_session_advisory_lock(OUTBOX_LOCK_KEY)
+            .await
+            .map_err(WorkerError::database)?
+        else {
+            return Ok(0);
+        };
+        let result = self.drain_locked().await;
+        lock.release().await;
+        result
+    }
+
+    async fn drain_locked(&self) -> Result<usize, WorkerError> {
+        let owner = format!(
+            "sticky-svc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let mut tx = self
+            .db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(WorkerError::database)?;
+        let rows = bliss_outbox::OutboxTx::claim_with_lease_tx(tx.conn(), self.batch_size, &owner)
+            .await
+            .map_err(WorkerError::outbox)?;
+        if rows.is_empty() {
+            tx.commit().await.map_err(WorkerError::database)?;
+            return Ok(0);
+        }
+        let oversized: Vec<Uuid> = rows
+            .iter()
+            .filter(|r| r.payload.len() > self.max_payload_bytes)
+            .filter_map(|r| Uuid::parse_str(&r.id).ok())
+            .collect();
+        if !oversized.is_empty() {
+            bliss_outbox::OutboxTx::quarantine_oversize(
+                tx.conn(),
+                &oversized,
+                self.max_payload_bytes,
+            )
+            .await
+            .map_err(WorkerError::outbox)?;
+        }
+        let skip: std::collections::HashSet<Uuid> = oversized.iter().copied().collect();
+        tx.commit().await.map_err(WorkerError::database)?;
+        let mut published = Vec::new();
+        let mut failed = None;
+        for row in rows {
+            let id = Uuid::parse_str(&row.id)
+                .map_err(|_| WorkerError::Outbox("invalid outbox UUID".to_owned()))?;
+            if skip.contains(&id) {
+                continue;
+            }
+            let key = row.kafka_key.as_deref().unwrap_or_default();
+            match self
+                .produce(&row.topic, key.as_bytes(), row.payload.as_bytes())
+                .await
+            {
+                Ok(()) => published.push(row.id),
+                Err(error) => {
+                    failed = Some((id, error));
+                    break;
+                }
+            }
+        }
+        let mut completion = self
+            .db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(WorkerError::database)?;
+        let ids: Vec<Uuid> = published
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        bliss_outbox::OutboxTx::mark_published_with_lease_tx(completion.conn(), &ids, &owner)
+            .await
+            .map_err(WorkerError::outbox)?;
+        if let Some((id, error)) = &failed {
+            let dead = bliss_outbox::OutboxTx::record_publish_failure_with_lease_tx(
+                completion.conn(),
+                *id,
+                &owner,
+                error,
+                self.max_attempts,
+            )
+            .await
+            .map_err(WorkerError::outbox)?;
+            if dead {
+                metrics::counter!(OUTBOX_DEAD_LETTER_METRIC, "service" => "sticky-svc", "reason" => "poison").increment(1);
+            }
+        }
+        completion.commit().await.map_err(WorkerError::database)?;
+        if let Some((_, error)) = failed {
+            return Err(WorkerError::Broker(error));
+        }
+        Ok(published.len())
+    }
+
+    pub async fn drain_once_legacy(&self) -> Result<usize, WorkerError> {
         let mut tx = self
             .db
             .begin_system(SystemPurpose::CrossOrgWorker)
@@ -222,19 +328,23 @@ impl OutboxWorker {
     async fn produce(&self, topic: &str, key: &[u8], payload: &[u8]) -> Result<(), String> {
         let mut producers = self.producers.lock().await;
         if !producers.contains_key(topic) {
-            let producer = Producer::new(
-                self.brokers.clone(),
-                topic.to_owned(),
-                self.security.clone(),
-            )
-            .client_id("sticky-svc-outbox")
-            // Legacy producer is Python/aiokafka (murmur2); keeps per-key ordering across a mixed rollout or rollback.
-            .partitioner(bliss_kafka::partitioner::Partitioner::Murmur2);
+            let producer = Arc::new(
+                Producer::new(
+                    self.brokers.clone(),
+                    topic.to_owned(),
+                    self.security.clone(),
+                )
+                .client_id("sticky-svc-outbox")
+                // Legacy producer is Python/aiokafka (murmur2); keeps per-key ordering across a mixed rollout or rollback.
+                .partitioner(bliss_kafka::partitioner::Partitioner::Murmur2),
+            );
             producers.insert(topic.to_owned(), producer);
         }
         let producer = producers
             .get(topic)
-            .ok_or_else(|| "Kafka producer construction failed".to_owned())?;
+            .ok_or_else(|| "Kafka producer construction failed".to_owned())?
+            .clone();
+        drop(producers);
         let message = [Message {
             key: key.to_vec(),
             value: payload.to_vec(),

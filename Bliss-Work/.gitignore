@@ -39,6 +39,8 @@ bin/
 .env.prod
 .env.backup.*
 .env.billing-staging
+# Load-test environment (can hold real keys): never stage it. Added 2026-12-04 after it was found untracked and unignored.
+/.env.ws-load
 *.local
 
 # deploy state written on the prod host by `make prod-deploy` (Makefile)

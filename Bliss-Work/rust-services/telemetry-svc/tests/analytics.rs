@@ -12,7 +12,7 @@ use chrono::NaiveDate;
 use common::{Harness, harness};
 use telemetry_svc::analytics::{export_rows, member_summary_for, org_summary_for};
 use telemetry_svc::reconcile::UtcZone;
-use telemetry_svc::reconcile_store::StoreSettings;
+use telemetry_svc::reconcile_store::{StoreSettings, rollup_reconciled};
 use uuid::Uuid;
 
 const STORE: StoreSettings = StoreSettings {
@@ -214,4 +214,171 @@ async fn the_export_is_flat_newest_first_scoped_and_labels_the_measurement() {
         .await
         .unwrap();
     assert_eq!(all.len(), 3, "the whole org, never another org's rows");
+}
+
+/// One stored raw interval (what the desktop uploads), inserted as the system worker would see it.
+async fn interval(
+    h: &Harness,
+    org: Uuid,
+    user: Uuid,
+    device: Uuid,
+    source: &str,
+    state: &str,
+    from: &str,
+    to: &str,
+) {
+    let mut tx = h
+        .admin
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO activity_intervals (id, org_id, user_id, device_id, source, state, started_at, ended_at, \
+             confidence, platform) \
+         VALUES ($1, $2, $3, $4, $5, $6, CAST($7 AS timestamptz), CAST($8 AS timestamptz), 90, 'windows')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(user)
+    .bind(device)
+    .bind(source)
+    .bind(state)
+    .bind(from)
+    .bind(to)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn roll(h: &Harness, day: &str) {
+    let mut tx = h
+        .admin
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .unwrap();
+    rollup_reconciled(&mut tx, &UtcZone, &STORE, d(day))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires isolated throwaway PostgreSQL; use tests/run-postgres-tests.sh"]
+async fn rollup_stores_half_hour_slots_that_reconcile_with_active_and_survive_a_rerun() {
+    let h = harness().await;
+    let (org, user, device) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    // 09:00-10:00 seen by the cursor engine, 09:30-10:30 by the legacy OS sampler on the same device (so 09:00-10:30
+    // is ACTIVE once, not 90 + 60), plus a stretch that crosses UTC midnight.
+    interval(
+        &h,
+        org,
+        user,
+        device,
+        "cursor_primary",
+        "ACTIVE",
+        "2026-12-01T09:00:00Z",
+        "2026-12-01T10:00:00Z",
+    )
+    .await;
+    interval(
+        &h,
+        org,
+        user,
+        device,
+        "legacy_os",
+        "ACTIVE",
+        "2026-12-01T09:30:00Z",
+        "2026-12-01T10:30:00Z",
+    )
+    .await;
+    interval(
+        &h,
+        org,
+        user,
+        device,
+        "cursor_primary",
+        "ACTIVE",
+        "2026-12-01T23:45:00Z",
+        "2026-12-02T00:15:00Z",
+    )
+    .await;
+
+    // Rolling a day up twice must give the same rows, not doubled ones.
+    roll(&h, "2026-12-01").await;
+    roll(&h, "2026-12-01").await;
+    roll(&h, "2026-12-02").await;
+
+    let summary = member_summary_for(
+        &h.app,
+        &UtcZone,
+        &STORE,
+        &[],
+        org,
+        &user.to_string(),
+        d("2026-12-01"),
+        d("2026-12-02"),
+        d("2026-12-20"),
+    )
+    .await
+    .unwrap();
+    const MIN: i64 = 60_000;
+    assert_eq!(
+        (summary.time_zone.as_str(), summary.bucket_size_minutes),
+        ("UTC", 30)
+    );
+    assert_eq!(
+        summary.days[0].active_ms,
+        105 * MIN,
+        "90 minutes once, plus the 15 before midnight"
+    );
+    let first = summary.daily_slots[0].active_slots.as_ref().unwrap();
+    assert_eq!(first.len(), 48);
+    assert_eq!(
+        (first[18], first[19], first[20], first[47]),
+        (30 * MIN, 30 * MIN, 30 * MIN, 15 * MIN)
+    );
+    assert_eq!(
+        first.iter().sum::<i64>(),
+        summary.days[0].active_ms,
+        "slots reconcile with the reconciled total"
+    );
+    let second = summary.daily_slots[1].active_slots.as_ref().unwrap();
+    assert_eq!(
+        (second[0], second.iter().sum::<i64>()),
+        (15 * MIN, summary.days[1].active_ms)
+    );
+    assert_eq!(summary.daily_slots[0].starts_at, "2026-12-01T00:00:00.000Z");
+}
+
+#[tokio::test]
+#[ignore = "requires isolated throwaway PostgreSQL; use tests/run-postgres-tests.sh"]
+async fn a_reconciled_day_without_stored_slots_reads_as_not_measured() {
+    let h = harness().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    daily(&h, org, user, "2026-11-20", 3_600_000, true).await; // reconciled, rec_by_slot NULL (pre-0015)
+    daily(&h, org, user, "2026-11-21", 1_000, false).await; // legacy
+    let summary = member_summary_for(
+        &h.app,
+        &UtcZone,
+        &STORE,
+        &[],
+        org,
+        &user.to_string(),
+        d("2026-11-20"),
+        d("2026-11-21"),
+        d("2026-12-20"),
+    )
+    .await
+    .unwrap();
+    let kinds: Vec<(bool, &str)> = summary
+        .daily_slots
+        .iter()
+        .map(|day| (day.active_slots.is_some(), day.measurement.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [(false, "reconciled"), (false, "legacy")],
+        "NULL stays NULL: nothing is invented from rec_by_hour"
+    );
 }

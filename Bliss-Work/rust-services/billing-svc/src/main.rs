@@ -122,7 +122,6 @@ async fn run() -> Result<(), String> {
     let auth: AuthFlow = Authenticator::new(jwks, guard, settings.jwt_issuer.clone());
     let metrics = bliss_http_metrics::install_recorder()
         .map_err(|error| format!("metrics recorder initialization failed: {error}"))?;
-    billing_svc::donation_metrics::init();
 
     let state = AppState {
         store: store.clone(),

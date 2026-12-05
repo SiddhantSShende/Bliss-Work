@@ -3,14 +3,18 @@
 //! Construction is lazy. Records are explicitly assigned the kafka-go Hash partition for
 //! the topic's current partition count, preserving per-key ordering during rolling cutovers.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use rdkafka::message::OwnedHeaders;
 use rdkafka::producer::{FutureProducer, FutureRecord, Producer as RdkafkaProducer};
+use tokio::sync::RwLock;
 
 use crate::partitioner::Partitioner;
 use crate::security::SecurityConfig;
 
 pub const DEFAULT_RETRY_DEADLINE: Duration = Duration::from_secs(10);
+const PARTITION_CACHE_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
@@ -37,6 +41,7 @@ pub struct Producer {
     security: SecurityConfig,
     client_id: String,
     partitioner: Partitioner,
+    partition_cache: Arc<RwLock<Option<(usize, Instant)>>>,
 }
 
 impl Producer {
@@ -69,6 +74,7 @@ impl Producer {
             security,
             client_id: "bliss-producer".to_owned(),
             partitioner: Partitioner::default(),
+            partition_cache: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -108,19 +114,30 @@ impl Producer {
                 )));
             }
         }
+        self.partition_cache = Arc::new(RwLock::new(None));
         self
     }
 
     async fn partitions(&self) -> Result<usize, PublishError> {
+        if let Some((count, fetched_at)) = *self.partition_cache.read().await
+            && fetched_at.elapsed() < PARTITION_CACHE_TTL
+        {
+            return Ok(count);
+        }
         let producer = self.producer.as_ref().ok_or_else(|| {
             self.config_error
                 .clone()
                 .unwrap_or_else(|| PublishError("kafka producer unavailable".to_owned()))
         })?;
-        let metadata = producer
-            .client()
-            .fetch_metadata(Some(&self.topic), self.retry_deadline)
-            .map_err(|e| PublishError(format!("fetch kafka metadata: {e}")))?;
+        let producer = producer.clone();
+        let topic = self.topic.clone();
+        let deadline = self.retry_deadline;
+        let metadata = tokio::task::spawn_blocking(move || {
+            producer.client().fetch_metadata(Some(&topic), deadline)
+        })
+        .await
+        .map_err(|error| PublishError(format!("metadata worker: {error}")))?
+        .map_err(|e| PublishError(format!("fetch kafka metadata: {e}")))?;
         let topic = metadata
             .topics()
             .iter()
@@ -137,6 +154,7 @@ impl Producer {
                     self.topic
                 ))
             })?;
+        *self.partition_cache.write().await = Some((count, Instant::now()));
         Ok(count)
     }
 
@@ -145,25 +163,7 @@ impl Producer {
             return Ok(());
         }
         let count = self.partitions().await?;
-        let mut first_error = None;
-        for message in messages {
-            let partition = self.partitioner.partition(&message.key, count);
-            let record = FutureRecord::to(&self.topic)
-                .payload(&message.value)
-                .key(&message.key)
-                .partition(partition);
-            let producer = self.producer.as_ref().ok_or_else(|| {
-                self.config_error
-                    .clone()
-                    .unwrap_or_else(|| PublishError("kafka producer unavailable".to_owned()))
-            })?;
-            if let Err((error, _)) = producer.send(record, self.retry_deadline).await
-                && first_error.is_none()
-            {
-                first_error = Some(PublishError(format!("write to {}: {error}", self.topic)));
-            }
-        }
-        first_error.map_or(Ok(()), Err)
+        self.publish_partitioned(messages, count, None).await
     }
 
     pub async fn publish_with_headers(
@@ -175,33 +175,71 @@ impl Producer {
             return Ok(());
         }
         let count = self.partitions().await?;
-        let mut first_error = None;
+        self.publish_partitioned(messages, count, Some(headers))
+            .await
+    }
+
+    async fn publish_partitioned(
+        &self,
+        messages: &[Message],
+        partition_count: usize,
+        headers: Option<&[Header]>,
+    ) -> Result<(), PublishError> {
+        let producer = self.producer.as_ref().ok_or_else(|| {
+            self.config_error
+                .clone()
+                .unwrap_or_else(|| PublishError("kafka producer unavailable".to_owned()))
+        })?;
+        let mut by_partition: Vec<Vec<Message>> =
+            (0..partition_count).map(|_| Vec::new()).collect();
         for message in messages {
-            let partition = self.partitioner.partition(&message.key, count);
-            let mut owned_headers = rdkafka::message::OwnedHeaders::new();
-            for header in headers {
-                owned_headers = owned_headers.insert(rdkafka::message::Header {
-                    key: header.key.as_str(),
-                    value: Some(header.value.as_slice()),
-                });
-            }
-            let record = FutureRecord::to(&self.topic)
-                .payload(&message.value)
-                .key(&message.key)
-                .partition(partition)
-                .headers(owned_headers);
-            let producer = self.producer.as_ref().ok_or_else(|| {
-                self.config_error
-                    .clone()
-                    .unwrap_or_else(|| PublishError("kafka producer unavailable".to_owned()))
-            })?;
-            if let Err((error, _)) = producer.send(record, self.retry_deadline).await
-                && first_error.is_none()
-            {
-                first_error = Some(PublishError(format!("write to {}: {error}", self.topic)));
-            }
+            let partition = self.partitioner.partition(&message.key, partition_count);
+            by_partition[partition as usize].push(message.clone());
         }
-        first_error.map_or(Ok(()), Err)
+        let topic = self.topic.clone();
+        let deadline = self.retry_deadline;
+        let owned_headers = headers.map(|items| {
+            items
+                .iter()
+                .map(|header| (header.key.clone(), header.value.clone()))
+                .collect::<Vec<_>>()
+        });
+        let mut tasks = Vec::new();
+        for (partition, batch) in by_partition.into_iter().enumerate() {
+            if batch.is_empty() {
+                continue;
+            }
+            let producer = producer.clone();
+            let topic = topic.clone();
+            let headers = owned_headers.clone();
+            tasks.push(tokio::spawn(async move {
+                for message in batch {
+                    let mut record = FutureRecord::to(&topic)
+                        .payload(&message.value)
+                        .key(&message.key)
+                        .partition(partition as i32);
+                    if let Some(headers) = &headers {
+                        let mut owned = OwnedHeaders::new();
+                        for (key, value) in headers {
+                            owned = owned.insert(rdkafka::message::Header {
+                                key,
+                                value: Some(value.as_slice()),
+                            });
+                        }
+                        record = record.headers(owned);
+                    }
+                    if let Err((error, _)) = producer.send(record, deadline).await {
+                        return Err(PublishError(format!("write to {topic}: {error}")));
+                    }
+                }
+                Ok::<(), PublishError>(())
+            }));
+        }
+        for task in tasks {
+            task.await
+                .map_err(|error| PublishError(format!("producer worker: {error}")))??;
+        }
+        Ok(())
     }
 
     pub fn flush(&self) -> Result<(), PublishError> {

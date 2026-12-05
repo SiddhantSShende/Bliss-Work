@@ -1,0 +1,1 @@
+BENCHMARK: Redis ZADD+TRIM ops: 3445 ops/s (1451.17 ms per 5k)

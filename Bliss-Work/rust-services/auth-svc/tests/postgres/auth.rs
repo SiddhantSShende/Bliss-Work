@@ -221,7 +221,9 @@ async fn the_same_email_may_found_a_second_org_only_with_its_existing_password()
 #[ignore = "needs PostgreSQL"]
 async fn pii_is_stored_encrypted_with_a_blind_index_and_survives_dek_rotation() {
     let env = Env::new().await;
-    let a = env.signup("Crypto Org", "secret.person@crypto.example.com").await;
+    let a = env
+        .signup("Crypto Org", "secret.person@crypto.example.com")
+        .await;
     let (enc, dn_enc, bidx): (Vec<u8>, Vec<u8>, Vec<u8>) = sqlx::query_as(
         "SELECT email_enc, display_name_enc, email_bidx FROM users WHERE id = $1::uuid",
     )
@@ -318,7 +320,9 @@ async fn login_succeeds_and_failures_are_indistinguishable_for_unknown_and_wrong
     assert_eq!(ok.status, 200, "{}", ok.text());
     assert!(ok.refresh_cookie().is_some());
     assert_eq!(ok.json()["user"]["id"], a.user_id);
-    let wrong = env.login("user@acme.example.com", "Wrong-Password-1!").await;
+    let wrong = env
+        .login("user@acme.example.com", "Wrong-Password-1!")
+        .await;
     let unknown = env.login("nobody@acme.example.com", PASSWORD).await;
     assert_eq!((wrong.status, unknown.status), (401, 401));
     // (the envelope also carries a per-request id, which legitimately differs)
@@ -634,9 +638,8 @@ async fn a_cookie_is_accepted_like_a_body_token_and_a_wrong_origin_is_refused() 
 }
 
 /// The race the revocation logic exists for: many requests presenting the SAME token at once. The row lock serialises them. NOTE (shared with
-/// the Python service, whose SQL is identical): `refresh_tokens.issued_at` defaults to `now()`, the TRANSACTION start, so a waiting request's
-/// sibling can carry an `issued_at` no later than the successor's and the "is latest in family" freshness check can pass more than once; the
-/// exact number of successes under a burst is therefore not bounded by 2 in EITHER implementation. What is guaranteed, and asserted:
+/// the Python service): the presented token row is locked and its replay_granted_at marker is claimed before a grace sibling is minted, so
+/// the burst can have at most one ordinary rotation plus one grace replay. What is guaranteed, and asserted:
 /// no 5xx, every other response is reuse, one family, and one ordinary refresh followed by a stale replay ends with the family fully revoked.
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
@@ -661,6 +664,11 @@ async fn concurrent_refreshes_with_one_token_never_error_stay_in_one_family_and_
         .filter(|r| r.status == 401 && r.json()["code"] == "reused")
         .count();
     assert!(!ok.is_empty(), "the first request must rotate");
+    assert!(
+        ok.len() <= 2,
+        "a token may mint at most one grace sibling: {}",
+        ok.len()
+    );
     assert_eq!(
         ok.len() + reused,
         8,
@@ -922,7 +930,10 @@ async fn changing_the_password_needs_the_current_one_revokes_every_session_and_b
         401,
         "every session of the identity is revoked"
     );
-    assert_eq!(env.login("user@acme.example.com", PASSWORD).await.status, 401);
+    assert_eq!(
+        env.login("user@acme.example.com", PASSWORD).await.status,
+        401
+    );
     assert_eq!(
         env.login("user@acme.example.com", "New-Passw0rd-Long-1!")
             .await
@@ -1021,7 +1032,10 @@ async fn the_forgot_and_reset_flow_is_non_enumerating_single_use_and_revokes_ses
         401,
         "sessions are revoked by a reset"
     );
-    assert_eq!(env.login("user@acme.example.com", PASSWORD).await.status, 401);
+    assert_eq!(
+        env.login("user@acme.example.com", PASSWORD).await.status,
+        401
+    );
     assert_eq!(
         env.login("user@acme.example.com", "Reset-Passw0rd-Long-1!")
             .await

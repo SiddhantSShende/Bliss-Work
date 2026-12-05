@@ -73,6 +73,8 @@ export const MAX_PER_FLUSH = 100;
  */
 export const BACKOFF_BASE_MS = 60_000;
 export const BACKOFF_MAX_MS = 120_000;
+/** Server-side cap on activeMs or idleMs per batch (24 h = 86_400_000 ms). */
+export const MAX_BATCH_MS = 86_400_000;
 
 export class TelemetryQueue {
   private events: QueuedEvent[] = [];
@@ -177,7 +179,32 @@ export class TelemetryQueue {
       }
     }
 
+    // Session close while a failed attempt is still frozen AND newer telemetry has accrued since: deliver the frozen attempt
+    // exactly as it was first sent (NOT upgraded to `ended`, which would close the session ahead of the newer data and strand it),
+    // then close the session with whatever is in the live queue. If the retry fails, nothing is mutated or discarded — both stay
+    // queued for the caller's next attempt.
+    if (opts.ended && this.pendingRetry && (this.events.length > 0 || this.activeMs > 0 || this.idleMs > 0)) {
+      if (!(await this.attempt({}))) return false;
+    }
+    return this.attempt(opts);
+  }
+
+  /**
+   * One send attempt: take the frozen retry if there is one, otherwise freeze a new batch OUT of the live queue.
+   *
+   * Invariants (approved accounting contract):
+   *  - the live queue (`events`/`activeMs`/`idleMs`) holds only telemetry that is not yet part of any payload;
+   *  - a payload built from it takes its events AND its time with it at that moment, so a failed send can never leave the same
+   *    events/time both in `pendingRetry` and in the live queue (the double accrual this replaced);
+   *  - `pendingRetry` is the exact failed payload — same clientEventId, same events, same time — until it is acknowledged;
+   *  - a payload over the server's per-batch time cap is split; pieces already acknowledged are gone, the failed piece becomes
+   *    `pendingRetry`, and the pieces after it go back to the FRONT of the live queue with their time. Nothing is dropped or sent twice
+   *    by this client (delivery to the server stays at-least-once; idempotency is by clientEventId).
+   */
+  private async attempt(opts: { ended?: boolean; keepalive?: boolean }): Promise<boolean> {
+    if (this.inFlight) return false;
     let payload: FlushPayload;
+
     if (this.pendingRetry) {
       // A caller asking to close the session now (pagehide / sign-out) must
       // not be silently dropped just because an earlier attempt is still
@@ -206,28 +233,55 @@ export class TelemetryQueue {
         events: batch,
         clientEventId: crypto.randomUUID(),
       };
+      // Freeze: the batch and its time leave the live queue NOW. A failed send keeps this payload as pendingRetry; leaving them here
+      // as well would send the same events/time a second time and count the time twice.
       this.events = this.events.slice(batch.length);
       this.activeMs = 0;
       this.idleMs = 0;
     }
 
+    // ── Check if the payload exceeds server validation limits and split if needed ───────────────
+    // Split payloads that exceed server limits, regardless of source, to prevent
+    // one permanently invalid payload from blocking subsequent events (Req #10).
+    // The split preserves total duration and event ordering (Reqs #2, #5).
+    if (payload.activeMs > MAX_BATCH_MS || payload.idleMs > MAX_BATCH_MS) {
+      const batches = this.splitPayloadIfNeeded(payload);
+
+      // Send the pieces in order. A piece that fails is frozen as the retry (same ids, same time); the pieces after it go back to the
+      // FRONT of the live queue with their time, so nothing is lost and nothing is sent twice by this client.
+      for (let i = 0; i < batches.length; i++) {
+        // A piece that has not been sent yet follows the session id the server last acknowledged; the first keeps the id it was frozen with.
+        const piece = i === 0 ? batches[i]! : { ...batches[i]!, sessionId: this.sessionId };
+        batches[i] = piece;
+        this.inFlight = true;
+        try {
+          this.adoptAck(await this.send(piece));
+        } catch {
+          this.pendingRetry = batches[i]!;
+          const rest = batches.slice(i + 1);
+          this.events = [...rest.flatMap((b) => b.events), ...this.events];
+          this.activeMs += rest.reduce((n, b) => n + b.activeMs, 0);
+          this.idleMs += rest.reduce((n, b) => n + b.idleMs, 0);
+          this.backOff();
+          return false;
+        } finally {
+          this.inFlight = false;
+        }
+      }
+      this.pendingRetry = null;
+      this.failures = 0;
+      this.retryNotBefore = 0;
+      return true;
+    }
+
+    // ── Send the payload as usual (no splitting needed) ────────────────────────────────────────
     this.inFlight = true;
     try {
       const ack = await this.send(payload);
       this.pendingRetry = null;
       this.failures = 0;
       this.retryNotBefore = 0;
-      // The server may hand back a DIFFERENT id than we sent: when a session has
-      // already been closed (swept after this client went quiet), reusing the id
-      // would silently drop every further beat. Adopting the new one is what
-      // makes a returning client's activity keep landing.
-      if (ack?.sessionId && ack.sessionId !== this.sessionId) {
-        this.sessionId = ack.sessionId;
-        // Tell the sibling tabs too — otherwise each would keep sending the
-        // dead id and each would be handed its own replacement, turning one
-        // returning client back into N sessions.
-        setSessionId(ack.sessionId);
-      }
+      this.adoptAck(ack);
       return true;
     } catch {
       // Freeze this exact attempt for the next flush() call to retry
@@ -246,12 +300,74 @@ export class TelemetryQueue {
     this.retryNotBefore = 0;
   }
 
+  /**
+   * The server may hand back a DIFFERENT id than we sent: when a session has already been closed (swept after this client went
+   * quiet), reusing the id would silently drop every further beat. Adopting the new one is what makes a returning client's activity
+   * keep landing. Sibling tabs are told too — otherwise each would keep sending the dead id and each would be handed its own
+   * replacement, turning one returning client back into N sessions.
+   */
+  private adoptAck(ack: { sessionId: string } | undefined | null): void {
+    if (ack?.sessionId && ack.sessionId !== this.sessionId) {
+      this.sessionId = ack.sessionId;
+      setSessionId(ack.sessionId);
+    }
+  }
+
   private backOff(): void {
     this.failures += 1;
     const delay = Math.min(BACKOFF_BASE_MS * 2 ** (this.failures - 1), BACKOFF_MAX_MS);
     // Jitter so every client that failed during the same outage doesn't retry
     // in lockstep; subtracting (never adding) keeps the result under the cap.
     this.retryNotBefore = Date.now() + delay - Math.random() * delay * 0.2;
+  }
+
+  /**
+   * Split a payload's activeMs/idleMs and events into multiple valid batches
+   * so that no batch exceeds MAX_BATCH_MS. The sum of activeMs across all batches
+   * equals the original activeMs; the same for idleMs. Events are partitioned
+   * preserving original order.
+   */
+  private splitPayloadIfNeeded(
+    payload: FlushPayload,
+    maxMs: number = MAX_BATCH_MS
+  ): FlushPayload[] {
+    if (payload.activeMs <= maxMs && payload.idleMs <= maxMs) {
+      return [payload];
+    }
+
+    // Split events into two halves, preserving order
+    const mid = Math.ceil(payload.events.length / 2);
+    const firstEvents = payload.events.slice(0, mid);
+    const secondEvents = payload.events.slice(mid);
+
+    // Divide activeMs evenly, ensuring sum = original
+    const firstActive = Math.ceil(payload.activeMs / 2);
+    const secondActive = payload.activeMs - firstActive;
+
+    // Divide idleMs evenly, ensuring sum = original
+    const firstIdle = Math.ceil(payload.idleMs / 2);
+    const secondIdle = payload.idleMs - firstIdle;
+
+    const firstBatch: FlushPayload = {
+      ...payload,
+      events: firstEvents,
+      activeMs: firstActive,
+      idleMs: firstIdle,
+      clientEventId: crypto.randomUUID(),
+    };
+    const secondBatch: FlushPayload = {
+      ...payload,
+      events: secondEvents,
+      activeMs: secondActive,
+      idleMs: secondIdle,
+      clientEventId: crypto.randomUUID(),
+    };
+
+    // Recursively split both batches until all are within limits
+    return [
+      ...this.splitPayloadIfNeeded(firstBatch, maxMs),
+      ...this.splitPayloadIfNeeded(secondBatch, maxMs),
+    ];
   }
 
   /** Drop everything without sending — used on sign-out, when the queue belongs

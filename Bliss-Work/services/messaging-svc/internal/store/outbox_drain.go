@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // NOTE on RLS for this file: outbox, consumed_events, consumed_events_inbox_tasks
@@ -74,17 +76,31 @@ func (s *Store) Drain(
 	ctx context.Context, limit int, opts DrainOptions, publish func([]OutboxRow) PublishOutcome,
 ) (DrainStats, error) {
 	var stats DrainStats
+	owner := uuid.NewString()
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return stats, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialise the CLAIM (claim -> lease -> commit, milliseconds; NOT the publish) across replicas. Without it, replica B can run its claim
+	// statement while A's lease is still uncommitted: B cannot see A's lease, so the "live key" filter below does not exclude the key,
+	// and B claims the NEWER rows of a key whose OLDER rows A is about to publish -> per-key order inversion (measured: 4 of 8 two-replica
+	// runs delivered a key out of order once the claim became claim+lease+commit round trips). The lock is transaction-scoped, so it is
+	// released at the claim's commit/rollback or if this process dies; once A's lease is committed, B's claim sees it and skips the key.
+	// Different keys still publish concurrently across replicas.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, "messaging-svc:outbox-claim"); err != nil {
+		return stats, err
+	}
 
 	rows, err := tx.Query(ctx,
-		`SELECT id, topic, kafka_key, payload FROM outbox
+		`WITH live AS MATERIALIZED (SELECT DISTINCT kafka_key FROM outbox
+		                             WHERE lease_until > now() AND published_at IS NULL AND dead_lettered_at IS NULL)
+		 SELECT id, topic, kafka_key, payload FROM outbox
 		 WHERE published_at IS NULL AND dead_lettered_at IS NULL
 		   AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+		   AND (lease_until IS NULL OR lease_until <= now())
+		   AND NOT EXISTS (SELECT 1 FROM live WHERE live.kafka_key = outbox.kafka_key)
 		 ORDER BY created_at LIMIT $1
 		 FOR UPDATE SKIP LOCKED`, limit)
 	if err != nil {
@@ -141,16 +157,39 @@ func (s *Store) Drain(
 		// rows block the queue again on the next tick.
 		return stats, tx.Commit(ctx)
 	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE outbox SET lease_owner = $2, lease_until = now() + interval '30 seconds'
+		  WHERE id = ANY($1) AND published_at IS NULL AND dead_lettered_at IS NULL`, rowIDs(batch), owner); err != nil {
+		return stats, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return stats, err
+	}
 
 	// Produce. Only rows that actually reached Kafka get marked, so a failure
 	// here leaves every one of them unpublished for the next tick.
+	// A publish may outlast the 30 s lease: keep the claim alive (owner-fenced, own short statement per renewal, nothing held
+	// open across the broker call). Stops with the publish; it never publishes or completes, so at-least-once is unchanged.
+	renewCtx, stopRenewal := context.WithCancel(ctx)
+	defer stopRenewal()
+	go s.renewLease(renewCtx, owner)
 	outcome := publish(batch)
-	if perr := outcome.BatchErr; perr != nil {
+	stopRenewal()
+	if perr := outcome.BatchErr; perr != nil && ctx.Err() != nil {
+		// The worker is being cancelled or shut down: that is not a broker verdict, so no attempt is charged — but the rows are
+		// leased to US and the cancelled ctx cannot release them. Release on a detached, bounded context, otherwise a restarted
+		// worker finds its predecessor's rows leased and publishes nothing for LeaseSeconds.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, rerr := s.pool.Exec(rctx,
+			`UPDATE outbox SET lease_owner = NULL, lease_until = NULL
+			  WHERE lease_owner = $1 AND published_at IS NULL AND dead_lettered_at IS NULL`, owner)
+		return stats, errors.Join(perr, rerr)
+	} else if perr != nil {
 		// Roll back the claim so the locks are released and the rows stay
 		// unpublished, then record the attempt SEPARATELY — the counter has to
 		// survive a rollback or it can never reach the quarantine threshold.
-		_ = tx.Rollback(ctx)
-		n, cerr := s.recordPublishFailure(ctx, rowIDs(batch), perr, opts.MaxAttempts)
+		n, cerr := s.recordPublishFailure(ctx, rowIDs(batch), owner, perr, opts.MaxAttempts)
 		stats.DeadLettered += n
 		// The publish error is the one worth reading, so it comes first; the
 		// bookkeeping error is joined rather than swallowed because losing the
@@ -164,10 +203,15 @@ func (s *Store) Drain(
 			okIDs = append(okIDs, r.ID)
 		}
 	}
+	completion, err := s.pool.Begin(ctx)
+	if err != nil {
+		return stats, err
+	}
+	defer func() { _ = completion.Rollback(ctx) }()
 	if len(okIDs) > 0 {
-		lat, err := tx.Query(ctx,
-			`UPDATE outbox SET published_at = now(), next_attempt_at = NULL WHERE id = ANY($1)
-			 RETURNING EXTRACT(EPOCH FROM (now() - created_at))::float8`, okIDs)
+		lat, err := completion.Query(ctx,
+			`UPDATE outbox SET published_at = now(), next_attempt_at = NULL, lease_owner = NULL, lease_until = NULL WHERE id = ANY($1) AND lease_owner = $2
+			 RETURNING EXTRACT(EPOCH FROM (now() - created_at))::float8`, okIDs, owner)
 		if err != nil {
 			return stats, err
 		}
@@ -204,23 +248,25 @@ func (s *Store) Drain(
 		// whole-batch outages also drive up (a 5-minute outage is ~600 attempts, which
 		// would put the first real rejection straight on the 5-minute cap). Both are
 		// the values BEFORE this increment.
-		if _, err := tx.Exec(ctx, `
+		if _, err := completion.Exec(ctx, `
 			UPDATE outbox o
 			   SET publish_attempts = o.publish_attempts + 1,
 			       row_rejections   = o.row_rejections + 1,
 			       publish_error    = f.err,
 			       next_attempt_at  = CASE WHEN f.defer AND o.row_rejections >= 2
 			           THEN now() + make_interval(secs => LEAST(power(2, LEAST(o.row_rejections - 2, 8))::int, 300))
-			           ELSE o.next_attempt_at END
+			           ELSE o.next_attempt_at END,
+			       lease_owner = NULL,
+			       lease_until = NULL
 			  FROM unnest($1::uuid[], $2::text[], $3::bool[]) AS f(id, err, defer)
-			 WHERE o.id = f.id`, ids, errs, defers); err != nil {
+		 WHERE o.id = f.id AND o.lease_owner = $4`, ids, errs, defers, owner); err != nil {
 			return stats, err
 		}
 	}
 	// Commit also releases the row locks. If it fails the rows are already on
 	// the wire and stay unpublished, so a later tick re-produces them — the
 	// same rare at-least-once duplicate the batch semantics above describe.
-	if err := tx.Commit(ctx); err != nil {
+	if err := completion.Commit(ctx); err != nil {
 		stats.PublishLatencies = nil
 		return stats, err
 	}
@@ -250,7 +296,7 @@ func truncateErr(err error) string {
 //
 // Returns how many rows were quarantined by this call.
 func (s *Store) recordPublishFailure(
-	ctx context.Context, ids []string, cause error, maxAttempts int,
+	ctx context.Context, ids []string, owner string, cause error, maxAttempts int,
 ) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -264,8 +310,8 @@ func (s *Store) recordPublishFailure(
 
 	if maxAttempts <= 0 {
 		_, err := s.pool.Exec(ctx,
-			`UPDATE outbox SET publish_attempts = publish_attempts + 1, publish_error = $2
-			  WHERE id = ANY($1) AND published_at IS NULL`, ids, reason)
+			`UPDATE outbox SET publish_attempts = publish_attempts + 1, publish_error = $3, lease_owner = NULL, lease_until = NULL
+			  WHERE id = ANY($1) AND lease_owner = $2 AND published_at IS NULL`, ids, owner, reason)
 		return 0, err
 	}
 
@@ -286,16 +332,18 @@ func (s *Store) recordPublishFailure(
 		`WITH bumped AS (
 		     UPDATE outbox
 		        SET publish_attempts = publish_attempts + 1,
-		            publish_error    = $2,
+		            publish_error    = $3,
+		            lease_owner     = NULL,
+		            lease_until     = NULL,
 		            dead_lettered_at = CASE
-		                WHEN publish_attempts + 1 >= $3 THEN now()
+			                WHEN publish_attempts + 1 >= $4 THEN now()
 		                ELSE dead_lettered_at
 		            END
-		      WHERE id = ANY($1) AND published_at IS NULL AND dead_lettered_at IS NULL
+		      WHERE id = ANY($1) AND lease_owner = $2 AND published_at IS NULL AND dead_lettered_at IS NULL
 		  RETURNING dead_lettered_at
 		 )
 		 SELECT count(*) FROM bumped WHERE dead_lettered_at IS NOT NULL`,
-		ids, reason, maxAttempts).Scan(&quarantined)
+		ids, owner, reason, maxAttempts).Scan(&quarantined)
 	return quarantined, err
 }
 
@@ -315,4 +363,30 @@ func rowIDs(rows []OutboxRow) []string {
 		ids[i] = r.ID
 	}
 	return ids
+}
+
+// leaseRenewInterval is how often a live claim's lease is extended (a third of the 30 s lease); a variable so tests can shorten it.
+var leaseRenewInterval = 10 * time.Second
+
+const leaseRenewMax = 5 * time.Minute // a publish is bounded by the producer timeout; never renew forever
+
+// renewLease extends the lease of every still-unpublished row held by owner until ctx ends, the claim is gone (completed,
+// released or reclaimed by another owner: 0 rows) or leaseRenewMax passes. A failed renewal is retried on the next tick.
+func (s *Store) renewLease(ctx context.Context, owner string) {
+	t := time.NewTicker(leaseRenewInterval)
+	defer t.Stop()
+	deadline := time.Now().Add(leaseRenewMax)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		tag, err := s.pool.Exec(ctx,
+			`UPDATE outbox SET lease_until = now() + interval '30 seconds'
+			  WHERE lease_owner = $1 AND published_at IS NULL AND dead_lettered_at IS NULL`, owner)
+		if err == nil && tag.RowsAffected() == 0 {
+			return
+		}
+	}
 }

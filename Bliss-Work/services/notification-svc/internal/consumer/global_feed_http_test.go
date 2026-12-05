@@ -225,7 +225,10 @@ func TestGlobalFeedCarriesEveryProducersNotificationsInOneNewestFirstList(t *tes
 	}
 
 	token := env.sign(me)
-	want := []string{"FUTURE_KIND", "TASK_COMPLETED", "MEETING_INVITATION", "MEETING_SCHEDULED", "CHANNEL_ADDED", "CHANNEL_MESSAGE", "DM_MESSAGE", "TASK_ASSIGNED"}
+	// The DIRECT, unscheduled call.ring above is an ad-hoc call somebody was added to, which callNotice deliberately records as CALL_ADDED
+	// (not a meeting invitation; see its comment). The test predates that split and expected MEETING_INVITATION. A ring for a MEETING
+	// (the newcomer above) is still a MEETING_INVITATION; that is asserted separately.
+	want := []string{"FUTURE_KIND", "TASK_COMPLETED", "CALL_ADDED", "MEETING_SCHEDULED", "CHANNEL_ADDED", "CHANNEL_MESSAGE", "DM_MESSAGE", "TASK_ASSIGNED"}
 	// newest first
 	all := env.feed(t, token, "")
 	if !slices.Equal(kindsOf(all), want) {
@@ -251,8 +254,8 @@ func TestGlobalFeedCarriesEveryProducersNotificationsInOneNewestFirstList(t *tes
 	if r := byKind["MEETING_SCHEDULED"]; r.CallID == nil || *r.CallID != meeting {
 		t.Errorf("meeting row = %+v", r)
 	}
-	if r := byKind["MEETING_INVITATION"]; r.CallID == nil || *r.CallID != call {
-		t.Errorf("call-ring row = %+v (a ringing call is persisted as MEETING_INVITATION with its callId)", r)
+	if r := byKind["CALL_ADDED"]; r.CallID == nil || *r.CallID != call {
+		t.Errorf("call-ring row = %+v (an ad-hoc ring is persisted as CALL_ADDED with its callId)", r)
 	}
 	if r := byKind["TASK_ASSIGNED"]; r.TaskID == nil || *r.TaskID != taskA {
 		t.Errorf("task row = %+v", r)

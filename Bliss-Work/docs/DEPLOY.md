@@ -284,7 +284,7 @@ images — reconciling that overlap is a separate, unresolved question.
 **The Jenkins pipeline now produces immutable, digest-based releases.** Build
 VM → Registry VM → scan/verify → release manifest → `make prod-deploy
 RELEASE_MANIFEST=…`, with automatic rollback by digest. See
-[`deployment/jenkins-release-pipeline.md`](deployment/jenkins-release-pipeline.md).
+[`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §9](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md#9-jenkins-digest-based-immutable-release-pipeline).
 
 **`/healthz` reports the deployed `IMAGE_TAG`.** Every backend service
 returns its running image tag alongside the liveness check, e.g.:
@@ -329,7 +329,7 @@ sudo docker compose -f docker-compose.prod.yml exec ws-gateway wget -qO- http://
 (`/api/system/version`, backend `/healthz` versions, JWKS, websocket route) and records `.deploy/releases/<tag>/status.json`.
 `deploy-prod.yml` runs it when the repository variable `RELEASE_MODE=sync`; the default is the single-host deploy above.
 The web image is domain-agnostic (origin-relative URLs, `apps/web/src/resolveBase.ts`), so one image serves every domain.
-Details, the audit of the two domains and the remaining manual steps: [deployment/](deployment/dual-domain-cicd.md).
+Details, the audit of the two domains and the remaining manual steps: [`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §8](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md#8-dual-domain-release-appblissworknetworkcom--communicationrnrtechscom).
 
 ## Desktop app
 

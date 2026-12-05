@@ -213,7 +213,12 @@
       "hint": "Mapa de calor de actividad: más oscuro significa más actividad",
       "less": "Menos",
       "more": "Más",
-      "outsideHours": "{{time}} más activo fuera de estas horas"
+      "outsideHours": "{{time}} más activo fuera de estas horas",
+      "timeZone": "Horas mostradas en {{zone}}",
+      "noSlots": "No se midió la actividad por medias horas en este período, así que no hay mapa de calor. Los días anteriores solo se registran como totales diarios.",
+      "unmeasuredDays_one": "{{count}} día sin datos por media hora no se muestra",
+      "unmeasuredDays_many": "{{count}} de días sin datos por media hora no se muestran",
+      "unmeasuredDays_other": "{{count}} días sin datos por media hora no se muestran"
     },
     "trend": {
       "title": "Tendencia de actividad",

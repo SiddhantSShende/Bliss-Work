@@ -358,3 +358,99 @@ async fn domain_events_written_by_real_requests_are_drained_in_per_user_order() 
         0
     );
 }
+
+// ── whole-cycle drain lock (B-AUTH-16): session-level, no open transaction across the publish ─────────────────────────────────────────
+
+/// A sink whose publish takes long enough to inspect the database while it is in flight.
+#[derive(Clone)]
+struct Slow(Arc<Rec>, Duration);
+
+impl Sink for Slow {
+    async fn send(&self, topic: &str, key: &[u8], value: &[u8]) -> Result<(), String> {
+        tokio::time::sleep(self.1).await;
+        Shared(self.0.clone()).send(topic, key, value).await
+    }
+}
+
+const ADVISORY_HELD: &str = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted \
+     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_drain_lock_is_held_for_the_whole_publish_without_an_open_transaction_and_released_after() {
+    let env = Env::new().await;
+    seed(&env, 1).await;
+    let rec = Arc::new(Rec::default());
+    let p = Poller::new(env.state.db.clone(), Slow(rec.clone(), Duration::from_millis(600)));
+    let task = tokio::spawn(async move { p.drain_once().await });
+    tokio::time::sleep(Duration::from_millis(250)).await; // mid-publish
+    assert_eq!(env.scalar_i64(ADVISORY_HELD).await, 1, "the drain lock is held while Kafka is being written");
+    assert_eq!(
+        env.scalar_i64(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%' \
+             AND pid <> pg_backend_pid()"
+        )
+        .await,
+        0,
+        "no transaction may be open across the publish"
+    );
+    assert_eq!(task.await.unwrap().unwrap(), 1);
+    assert_eq!(env.scalar_i64(ADVISORY_HELD).await, 0, "released when the cycle ends");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_replica_arriving_mid_publish_skips_and_the_first_replicas_rows_stay_in_order() {
+    let env = Env::new().await;
+    seed(&env, 6).await;
+    let rec = Arc::new(Rec::default());
+    let a = Poller::new(env.state.db.clone(), Slow(rec.clone(), Duration::from_millis(80)));
+    let b = Poller::new(env.state.db.clone(), Slow(rec.clone(), Duration::from_millis(80)));
+    let ta = tokio::spawn(async move { a.drain_once().await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(b.drain_once().await.unwrap(), 0, "B must not drain while A holds the cycle");
+    assert_eq!(ta.await.unwrap().unwrap(), 6);
+    assert_eq!(rec.ns(), vec![0, 1, 2, 3, 4, 5], "one key, strictly in order");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_lock_holder_whose_connection_is_killed_releases_the_lock_to_another_replica() {
+    let env = Env::new().await;
+    let held = env.state.db.try_session_advisory_lock(DRAIN_LOCK_KEY).await.unwrap().expect("first taker");
+    assert!(env.state.db.try_session_advisory_lock(DRAIN_LOCK_KEY).await.unwrap().is_none(), "exclusive while held");
+    env.exec(
+        "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+    )
+    .await; // the owner crashes
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let next = env.state.db.try_session_advisory_lock(DRAIN_LOCK_KEY).await.unwrap();
+    assert!(next.is_some(), "the server dropped the dead owner's lock");
+    held.release().await; // unlock on a dead connection must not panic or leak
+    next.unwrap().release().await;
+    assert_eq!(env.scalar_i64(ADVISORY_HELD).await, 0);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn dropping_the_guard_without_release_closes_the_connection_instead_of_leaking_the_lock() {
+    let env = Env::new().await;
+    drop(env.state.db.try_session_advisory_lock(DRAIN_LOCK_KEY).await.unwrap().expect("taker")); // task cancelled / panic path
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(env.scalar_i64(ADVISORY_HELD).await, 0, "a dropped guard must never return a lock-holding connection to the pool");
+    assert!(env.state.db.try_session_advisory_lock(DRAIN_LOCK_KEY).await.unwrap().is_some());
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_failed_first_event_is_retried_first_and_the_second_replica_continues_in_order() {
+    let env = Env::new().await;
+    seed(&env, 4).await;
+    let rec = Arc::new(Rec::default());
+    *rec.fail_first.lock().unwrap() = true;
+    let (a, b) = (poller(&env, &rec), poller(&env, &rec));
+    assert!(a.drain_once().await.is_err());
+    assert_eq!(b.drain_once().await.unwrap(), 4);
+    assert_eq!(rec.ns(), vec![0, 1, 2, 3], "nothing behind the failed row was published ahead of it");
+}

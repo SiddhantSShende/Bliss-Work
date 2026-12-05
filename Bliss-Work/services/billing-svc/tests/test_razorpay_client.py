@@ -15,6 +15,8 @@ def _enable(monkeypatch):
     monkeypatch.setattr(razorpay.settings, "razorpay_key_id", "key_id")
     monkeypatch.setattr(razorpay.settings, "razorpay_key_secret", "key_secret")
     monkeypatch.setattr(razorpay.settings, "razorpay_webhook_secret", "webhook_secret")
+    # credit purchases are a separate, explicitly enabled feature
+    monkeypatch.setattr(razorpay.settings, "razorpay_purchases_enabled", True)
 
 
 class _Response:
@@ -297,41 +299,16 @@ def test_verify_webhook_signature_missing_secret_rejected():
     assert not razorpay.verify_webhook_signature(b"anything", "anything")
 
 
-# ---- USD donation orders / refunds (donations use API credentials only; the webhook secret is AEIV's) ----------
+# ---- credit-purchase order guards ---------------------------------------------------------------------------
 
-def _enable_api_only(monkeypatch):
+@pytest.mark.asyncio
+async def test_credit_purchase_orders_require_the_webhook_secret_and_are_always_inr(monkeypatch):
     from app import razorpay
 
-    monkeypatch.setattr(razorpay.settings, "razorpay_enabled", True)
-    monkeypatch.setattr(razorpay.settings, "razorpay_key_id", "rzp_test_k")
-    monkeypatch.setattr(razorpay.settings, "razorpay_key_secret", "s")
+    _enable(monkeypatch)
     monkeypatch.setattr(razorpay.settings, "razorpay_webhook_secret", "")
-
-
-@pytest.mark.asyncio
-async def test_usd_order_in_cents_needs_no_webhook_secret(monkeypatch):
-    from app import razorpay
-
-    _enable_api_only(monkeypatch)
-    sent = {}
-
-    async def fake_post(url, *, json, auth):
-        sent.update(json=json, auth=auth)
-        return _Response(200, {"id": "order_usd", "amount": json["amount"]})
-
-    _client(monkeypatch, post=fake_post)
-    await razorpay.create_order(amount_paise=2500, receipt="dn_x", currency="USD", api_only=True, notes={"source": "blisswork"})
-    assert sent["json"]["amount"] == 2500 and sent["json"]["currency"] == "USD" and sent["json"]["notes"] == {"source": "blisswork"}
-    assert sent["auth"] == ("rzp_test_k", "s")
-
-
-@pytest.mark.asyncio
-async def test_credit_purchase_orders_still_require_the_webhook_secret_and_default_to_inr(monkeypatch):
-    from app import razorpay
-
-    _enable_api_only(monkeypatch)
     with pytest.raises(razorpay.RazorpayDisabledError):
-        await razorpay.create_order(amount_paise=100, receipt="r")          # INR credit purchase, api_only False
+        await razorpay.create_order(amount_paise=100, receipt="r")
     _enable(monkeypatch)
     sent = {}
 
@@ -345,11 +322,11 @@ async def test_credit_purchase_orders_still_require_the_webhook_secret_and_defau
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("currency,amount", [("EUR", 100), ("usd", 100), ("USD", 0), ("USD", -5), ("USD", True), ("USD", 1.5)])
-async def test_order_creation_rejects_bad_currency_or_non_integer_amounts_before_any_network_call(monkeypatch, currency, amount):
+@pytest.mark.parametrize("amount", [0, -5, True, 1.5])
+async def test_order_creation_rejects_non_positive_or_non_integer_amounts_before_any_network_call(monkeypatch, amount):
     from app import razorpay
 
-    _enable_api_only(monkeypatch)
+    _enable(monkeypatch)
 
     class _Boom:
         def __init__(self, *a, **k):
@@ -357,47 +334,14 @@ async def test_order_creation_rejects_bad_currency_or_non_integer_amounts_before
 
     monkeypatch.setattr(razorpay.httpx, "AsyncClient", _Boom)
     with pytest.raises(ValueError):
-        await razorpay.create_order(amount_paise=amount, receipt="r", currency=currency, api_only=True)
-
-
-@pytest.mark.asyncio
-async def test_donations_are_disabled_without_api_credentials(monkeypatch):
-    from app import razorpay
-
-    monkeypatch.setattr(razorpay.settings, "razorpay_enabled", True)
-    monkeypatch.setattr(razorpay.settings, "razorpay_key_id", "")
-    monkeypatch.setattr(razorpay.settings, "razorpay_key_secret", "")
-    with pytest.raises(razorpay.RazorpayDisabledError):
-        await razorpay.create_order(amount_paise=100, receipt="r", currency="USD", api_only=True)
-    with pytest.raises(razorpay.RazorpayDisabledError):
-        await razorpay.list_payment_refunds("pay_x")
-
-
-@pytest.mark.asyncio
-async def test_refund_request_shape_and_validation(monkeypatch):
-    from app import razorpay
-
-    _enable_api_only(monkeypatch)
-    sent = {}
-
-    async def fake_post(url, *, json, auth):
-        sent.update(url=url, json=json)
-        return _Response(200, {"id": "rfnd_1", "status": "pending"})
-
-    _client(monkeypatch, post=fake_post)
-    out = await razorpay.create_refund(payment_id="pay_9", amount_minor=300, notes={"blisswork_refund_key": "k"})
-    assert out["status"] == "pending" and sent["url"] == "/payments/pay_9/refund"
-    assert sent["json"]["amount"] == 300 and sent["json"]["notes"] == {"blisswork_refund_key": "k"}
-    for bad in (0, -1, True, 2.5):
-        with pytest.raises(ValueError):
-            await razorpay.create_refund(payment_id="pay_9", amount_minor=bad)
+        await razorpay.create_order(amount_paise=amount, receipt="r")
 
 
 def test_checkout_signature_is_hmac_of_order_and_payment_with_the_key_secret(monkeypatch):
     from app import razorpay
 
-    _enable_api_only(monkeypatch)
-    good = hmac.new(b"s", b"order_1|pay_1", hashlib.sha256).hexdigest()
+    _enable(monkeypatch)
+    good = hmac.new(b"key_secret", b"order_1|pay_1", hashlib.sha256).hexdigest()
     assert razorpay.verify_checkout_signature(order_id="order_1", payment_id="pay_1", signature=good)
     assert not razorpay.verify_checkout_signature(order_id="order_2", payment_id="pay_1", signature=good)
     assert not razorpay.verify_checkout_signature(order_id="order_1", payment_id="pay_1", signature="")

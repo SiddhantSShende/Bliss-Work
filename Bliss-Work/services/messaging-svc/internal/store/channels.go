@@ -65,14 +65,17 @@ func (s *Store) CreateChannel(ctx context.Context, orgID, creatorID, name string
 		// at all. Nobody could add a member, change a role, kick or block in it: the
 		// creator saw no "Add people" (the client hides what would 403) and an org
 		// admin was the only person on earth who could moderate it.
-		for _, uid := range members {
-			role := RoleMember
-			if uid == creatorID {
-				role = RoleOwner
-			}
-			if err := s.insertChannelMember(ctx, tx, chanID, orgID, uid, role); err != nil {
-				return err
-			}
+		// Seed all members in one set-based insert. The creator remains OWNER and
+		// every other seed member remains MEMBER; the unique constraint preserves
+		// the existing idempotency behavior without one round trip per member.
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO channel_members (channel_id, org_id, user_id, role)
+			 SELECT $1, $2, user_id,
+			        CASE WHEN user_id = $3::uuid THEN $5 ELSE $6 END
+			 FROM unnest($4::uuid[]) AS requested(user_id)
+			 ON CONFLICT (channel_id, user_id) DO NOTHING`,
+			chanID, orgID, creatorID, members, RoleOwner, RoleMember); err != nil {
+			return err
 		}
 		creatorUsername, creatorDisplayName, err := s.cachedUserNames(ctx, tx, orgID, creatorID)
 		if err != nil {

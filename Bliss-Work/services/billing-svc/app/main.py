@@ -14,7 +14,7 @@ from .errors import register_exception_handlers
 from .logging_setup import configure_logging, log
 from .middleware import BodySizeLimitMiddleware, RequestIDMiddleware
 from .outbox_poller import poller as outbox_poller
-from .routes import internal_donations_router, internal_router, razorpay_webhook_router, router
+from .routes import internal_router, razorpay_webhook_router, router
 
 configure_logging(settings.log_level)
 
@@ -27,7 +27,6 @@ async def lifespan(app: FastAPI):
     # app/outbox_poller.py); writes to `outbox` happen in the same
     # transaction as the billing state change that caused them.
     await outbox_poller.start()
-    log.info("billing_svc_started", port=settings.port)
     try:
         yield
     finally:
@@ -58,7 +57,6 @@ app.add_middleware(
 app.include_router(router)
 app.include_router(internal_router)
 app.include_router(razorpay_webhook_router)
-app.include_router(internal_donations_router)
 
 
 @app.get("/healthz")

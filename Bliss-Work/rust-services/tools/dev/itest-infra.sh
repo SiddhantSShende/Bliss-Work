@@ -34,7 +34,11 @@ up() {
     --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add FOWNER --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
     --tmpfs /var/lib/postgresql/data:size=1g -e POSTGRES_PASSWORD="$ADMIN_PW" postgres:17-alpine \
     -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c shared_buffers=128MB -c max_connections=200 >/dev/null
+  # redis:7.4-alpine's entrypoint drops from root to the redis user with
+  # setresuid/setresgid. Keep the test container capability-minimal while
+  # granting only the two transitions that this pinned image requires.
   docker run -d --name $RD --network $NET --label $LABEL --memory 256m --cpus 1 --pids-limit 128 --cap-drop ALL \
+    --cap-add SETUID --cap-add SETGID \
     --security-opt no-new-privileges redis:7.4-alpine redis-server --save "" --appendonly no >/dev/null
   docker run -d --name $KF --network $NET --label $LABEL --memory 1g --cpus 2 --pids-limit 512 --cap-drop ALL \
     --security-opt no-new-privileges --tmpfs /tmp:size=512m \

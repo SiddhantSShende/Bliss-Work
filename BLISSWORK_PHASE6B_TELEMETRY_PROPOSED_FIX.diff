@@ -1,0 +1,92 @@
+--- /dev/fd/63	2026-12-05 05:16:19.671923805 +0000
++++ /tmp/claude-1000/-home-blisswork-projects-Bliss-Work/cb522206-f254-4cde-8372-8fd9e7c377ec/scratchpad/proposed_telemetryQueue.ts	2026-12-05 05:09:35.946853648 +0000
+@@ -181,8 +181,6 @@
+ 
+     // ── Build the payload from pendingRetry or the queue ──────────────────────────────────────
+     let payload: FlushPayload;
+-    let eventsForRemoval = 0;
+-    let pendingRetryWasSet = false;
+ 
+     if (this.pendingRetry) {
+       // A caller asking to close the session now (pagehide / sign-out) must
+@@ -194,8 +192,6 @@
+         opts.ended && !this.pendingRetry.ended
+           ? { ...this.pendingRetry, ended: true }
+           : this.pendingRetry;
+-      eventsForRemoval = this.pendingRetry.events.length;
+-      pendingRetryWasSet = true;
+     } else {
+       const batch = this.events.slice(0, MAX_PER_FLUSH);
+       const activeMs = this.activeMs;
+@@ -214,7 +210,11 @@
+         events: batch,
+         clientEventId: crypto.randomUUID(),
+       };
+-      eventsForRemoval = batch.length;
++      // Freeze: take the batch and its time OUT of the live queue now (HEAD behaviour). A failed send keeps this payload as
++      // pendingRetry; leaving the same events/time in the live queue would send them a second time.
++      this.events = this.events.slice(batch.length);
++      this.activeMs = 0;
++      this.idleMs = 0;
+     }
+ 
+     // ── Check if the payload exceeds server validation limits and split if needed ───────────────
+@@ -224,31 +224,28 @@
+     if (payload.activeMs > MAX_BATCH_MS || payload.idleMs > MAX_BATCH_MS) {
+       const batches = this.splitPayloadIfNeeded(payload);
+ 
+-      // Send each batch sequentially, preserving order
+-      let allSucceeded = true;
+-      let cumulativeEventsSent = 0;
+-
+-      for (const batch of batches) {
++      // Send each piece in order. A piece that fails is frozen as the retry (same ids, same time); the pieces after it go back
++      // to the FRONT of the live queue with their time, so nothing is lost and nothing is sent twice.
++      for (let i = 0; i < batches.length; i++) {
+         this.inFlight = true;
+         try {
+-          await this.send(batch);
+-          cumulativeEventsSent += batch.events.length;
++          await this.send(batches[i]);
+         } catch {
+-          allSucceeded = false;
++          this.pendingRetry = batches[i];
++          const rest = batches.slice(i + 1);
++          this.events = [...rest.flatMap((b) => b.events), ...this.events];
++          this.activeMs += rest.reduce((n, b) => n + b.activeMs, 0);
++          this.idleMs += rest.reduce((n, b) => n + b.idleMs, 0);
++          this.backOff();
++          return false;
+         } finally {
+           this.inFlight = false;
+         }
+       }
+-
+-      // Remove the events that were sent (cumulative across all batches),
+-      // reset counters, and clear pending retry state.
+-      this.events = this.events.slice(cumulativeEventsSent);
+-      this.activeMs = 0;
+-      this.idleMs = 0;
+       this.pendingRetry = null;
+       this.failures = 0;
+       this.retryNotBefore = 0;
+-      return allSucceeded;
++      return true;
+     }
+ 
+     // ── Send the payload as usual (no splitting needed) ────────────────────────────────────────
+@@ -269,14 +266,6 @@
+         // returning client back into N sessions.
+         setSessionId(ack.sessionId);
+       }
+-      // Remove events from queue and reset counters — only when the payload
+-      // was built from the queue, not from pendingRetry (which preserves
+-      // events for verbatim retry).
+-      if (!pendingRetryWasSet) {
+-        this.events = this.events.slice(eventsForRemoval);
+-        this.activeMs = 0;
+-        this.idleMs = 0;
+-      }
+       return true;
+     } catch {
+       // Freeze this exact attempt for the next flush() call to retry

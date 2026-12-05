@@ -1,0 +1,17 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/routes/donation_confirmation.py	2026-12-04 06:58:19.471188105 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/routes/donation_confirmation.py	2026-12-04 07:25:50.264980101 +0000
+@@ -1,9 +1,9 @@
+-"""One donation's status, for the page the donor returns to from AEIV.
++"""One donation's status, for the donor's own page.
+ 
+-Read-only. It shows what billing-svc has recorded from AEIV's verified events and pull snapshots and
+-NOTHING else: returning from AEIV's checkout (or any browser callback) settles nothing, so there is no
+-"confirm" route and no way for a request here to change a donation. While a donation is still pending
+-the donor sees "waiting for confirmation" until the signed event (or the next reconciliation pass) lands.
++Read-only: it shows what billing-svc has recorded after verifying with Razorpay's API and NOTHING else. A browser
++callback settles nothing here, so there is no "confirm" route and no way for a request to change a donation (the
++verify/refresh routes in donation_payments.py ask Razorpay themselves). While a donation is still `processing` the
++donor sees "waiting for confirmation" until verification or the next scheduled reconciliation pass concludes it.
+ """
+ from __future__ import annotations
+ 

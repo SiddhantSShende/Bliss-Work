@@ -18,6 +18,7 @@ WORKDIR /src
 # dependency actually changes.
 COPY services/notification-svc/go.mod services/notification-svc/go.sum services/notification-svc/
 COPY services/shared/kafkaauth/go.mod services/shared/kafkaauth/
+COPY services/shared/workermetrics/go.mod services/shared/workermetrics/
 COPY services/shared/authzver/go.mod services/shared/authzver/
 COPY services/shared/jwtauth/go.mod services/shared/jwtauth/
 WORKDIR /src/services/notification-svc
@@ -27,6 +28,7 @@ RUN go mod download
 WORKDIR /src
 COPY services/notification-svc services/notification-svc
 COPY services/shared/kafkaauth services/shared/kafkaauth
+COPY services/shared/workermetrics services/shared/workermetrics
 COPY services/shared/authzver services/shared/authzver
 COPY services/shared/jwtauth services/shared/jwtauth
 WORKDIR /src/services/notification-svc

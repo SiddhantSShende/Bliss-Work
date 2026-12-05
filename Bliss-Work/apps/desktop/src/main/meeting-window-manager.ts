@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { appIcon } from "./assets";
 import { mainT } from "./i18n";
 import { hardenWindow } from "./harden";
+import { isTrustedSender } from "./ipc-sender";
 
 /** How long a meeting window is given to disconnect the room and post its
  *  leave before it is destroyed regardless — same budget the app-quit
@@ -140,7 +141,9 @@ export class MeetingWindowManager {
         win.destroy();
       };
       const onReady = (ev: IpcMainEvent) => {
-        if (ev.sender === win.webContents) finish();
+        // Removable one-shot listener, so the trustedOn wrapper does not fit;
+        // same role/frame/origin validation, called directly (ipc-sender-core.ts).
+        if (ev.sender === win.webContents && isTrustedSender("meeting-window:close-ready", ev)) finish();
       };
       ipcMain.on("meeting-window:close-ready", onReady);
       win.webContents.send("meeting-window:before-close");

@@ -1,0 +1,9 @@
+diff --git a/Bliss-Work/infra/caddy/Caddyfile.internal b/Bliss-Work/infra/caddy/Caddyfile.internal
+index 147a5682..70755af3 100644
+--- a/Bliss-Work/infra/caddy/Caddyfile.internal
++++ b/Bliss-Work/infra/caddy/Caddyfile.internal
+@@ -273,3 +273,3 @@ http://:8088 {
+ 		# CSP are enforced independently). connect-src already allows https:. SPA shell only.
+-		header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
++		header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss:; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+ 		reverse_proxy nginx:80

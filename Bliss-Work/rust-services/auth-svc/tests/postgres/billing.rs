@@ -26,8 +26,19 @@ pub struct SubRow {
     pub grant_id: Option<Uuid>,
 }
 
+type SubRowTuple = (
+    String,
+    i32,
+    Option<String>,
+    bool,
+    Option<String>,
+    i32,
+    Option<String>,
+    Option<Uuid>,
+);
+
 pub async fn sub(env: &Env, org: Uuid) -> SubRow {
-    let r: (String, i32, Option<String>, bool, Option<String>, i32, Option<String>, Option<Uuid>) = sqlx::query_as(
+    let r: SubRowTuple = sqlx::query_as(
         "SELECT subscription_status, member_limit, plan_type, grants_access, last_payment_reference, last_event_version, \
          aeiv_subscription_id, complimentary_grant_id FROM organization_subscriptions WHERE org_id = $1",
     )

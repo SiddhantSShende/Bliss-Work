@@ -1,0 +1,11 @@
+-- messagingdb part; @A_PATH@/@A_SHA@/@A_SIZE@ etc. are filled in by the self-test from the media files it really creates
+INSERT INTO channels (id, org_id, name, created_by) VALUES
+  ('a6000000-0000-4000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'general', 'a1000000-0000-4000-8000-000000000001'),
+  ('b6000000-0000-4000-8000-000000000001', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'general', 'b1000000-0000-4000-8000-000000000001');
+INSERT INTO channel_members (channel_id, org_id, user_id) VALUES
+  ('a6000000-0000-4000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1000000-0000-4000-8000-000000000001');
+INSERT INTO attachments (id, org_id, uploader_id, scope, scope_id, sha256, mime, size_bytes, storage_path) VALUES
+  ('a7000000-0000-4000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a1000000-0000-4000-8000-000000000001', 'channel',
+   'a6000000-0000-4000-8000-000000000001', '@A_SHA@', 'text/plain', @A_SIZE@, '@A_PATH@'),
+  ('b7000000-0000-4000-8000-000000000001', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'b1000000-0000-4000-8000-000000000001', 'channel',
+   'b6000000-0000-4000-8000-000000000001', '@B_SHA@', 'text/plain', @B_SIZE@, '@B_PATH@');

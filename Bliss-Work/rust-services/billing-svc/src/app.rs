@@ -4,12 +4,9 @@
 //! Public (JWT, prefix `/api/v1/billing`): `GET balance`, `GET ledger`, `GET balance/reconcile`,
 //! `GET|POST packages`, `GET|PATCH packages/{id}`, `GET pricing`, `PUT pricing/{key}`, `POST purchases/quote`,
 //! `POST purchases`, `GET purchases/{id}`, `POST purchases/{id}/retry`, `POST purchases/{id}/confirm`,
-//! `GET donations/limits`, `GET|POST donations`, `GET donations/{id}` (no `confirm`: AEIV settles donations).
 //! Webhook (HMAC): `POST /webhooks/razorpay`.
 //! Internal (`X-Internal-Token`): `PUT /internal/v1/billing/orgs/{org_id}/init`,
 //! `POST|DELETE /internal/v1/billing/orgs/{org_id}/memberships/{user_id}`.
-//! Internal donations (`X-Internal-Token`, auth-svc): `GET /internal/v1/billing/donations/pending`,
-//! `GET /internal/v1/billing/donations/{id}`, `POST /internal/v1/billing/donations/apply`.
 //! Operational: `GET /healthz`, `GET /readyz`, `GET /metrics`.
 //!
 //! Layer order, innermost to outermost (legacy: request id inside body size inside CORS), and HTTP RED metrics
@@ -25,8 +22,7 @@ use axum::routing::{get, post, put};
 
 use crate::middleware::{Cors, body_size_middleware, cors_middleware, request_id_middleware};
 use crate::routes::{
-    self, balance, catalog, donations, donations_internal, health, internal, method_not_allowed,
-    purchases, resolution, webhook,
+    self, balance, catalog, health, internal, method_not_allowed, purchases, resolution, webhook,
 };
 use crate::state::AppState;
 
@@ -95,38 +91,8 @@ pub fn router(state: AppState) -> Router {
             post(resolution::confirm_purchase).fallback(m_post.clone()),
         )
         .route(
-            &format!("{P}/donations/limits"),
-            get(donations::donation_limits).fallback(m_get.clone()),
-        )
-        .route(
-            &format!("{P}/donations"),
-            get(donations::list_donations)
-                .post(donations::initiate_donation)
-                .fallback(method_not_allowed("GET, HEAD, POST")),
-        )
-        .route(
-            &format!("{P}/donations/{{donation_id}}"),
-            get(donations::get_donation).fallback(m_get.clone()),
-        )
-        .route(
             "/webhooks/razorpay",
             post(webhook::razorpay_webhook).fallback(m_post),
-        )
-        .route(
-            "/internal/v1/billing/donations/pending",
-            get(donations_internal::list_pending).fallback(m_get.clone()),
-        )
-        .route(
-            "/internal/v1/billing/donations/apply",
-            // Declared after `/{donation_id}` in legacy: GET `/apply` is that route with id "apply" (401 / 404),
-            // and any other method is the 405 of `/{donation_id}` (`Allow: GET, HEAD`).
-            post(donations_internal::apply)
-                .get(donations_internal::get_donation_named_apply)
-                .fallback(m_get.clone()),
-        )
-        .route(
-            "/internal/v1/billing/donations/{donation_id}",
-            get(donations_internal::get_donation).fallback(m_get.clone()),
         )
         .route(
             "/internal/v1/billing/orgs/{org_id}/init",

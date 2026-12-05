@@ -59,19 +59,6 @@ class Settings(BaseSettings):
     auth_internal_base: str = Field(default="http://auth-svc:8001", validation_alias="AUTH_INTERNAL_BASE")
     auth_internal_token: str = Field(default="", validation_alias="AUTH_INTERNAL_TOKEN")
 
-    # Donation abuse guards (app/routes/donations.py). Both count only rows this user created.
-    # This gates creation and checkout only; history, receipts, verification, events and reconciliation of existing donations always stay available.
-    donations_enabled: bool = Field(default=True, validation_alias="DONATIONS_ENABLED")
-    donation_max_per_hour: int = Field(default=10, ge=1, validation_alias="DONATION_MAX_PER_HOUR")
-    # While a donor's earlier donation is still pending and younger than this, a second one is refused
-    # (409, naming the open one) instead of creating another: they continue to pay the first.
-    donation_open_minutes: int = Field(default=30, ge=1, validation_alias="DONATION_OPEN_MINUTES")
-    # Largest single donation we accept, in whole USD. The AEIV contract allows up to 1,000,000, but the
-    # card gateway's per-transaction limit is lower (INR 5 lakh when last reported, roughly USD 5,500), and a
-    # larger amount only fails at checkout. OWNER DECISION: set this to the limit AEIV confirms; the default
-    # is deliberately below it. A donation above it is refused HERE with a clear message, not at the gateway.
-    donation_max_usd: int = Field(default=5000, ge=1, le=1_000_000, validation_alias="DONATION_MAX_USD")
-
     # Razorpay payment gateway — OFF by default (see app/razorpay.py). Real
     # outbound calls only happen when razorpay_enabled is true AND both
     # credentials are non-empty. Never log/echo these; never send to frontend.
@@ -79,6 +66,9 @@ class Settings(BaseSettings):
     # integration) -- Razorpay distinguishes test vs live purely by which
     # key pair is configured.
     razorpay_enabled: bool = Field(default=False, validation_alias="RAZORPAY_ENABLED")
+    # The legacy INR credit-purchase gateway. OFF by default: RAZORPAY_ENABLED (+ a webhook secret that happens to be
+    # present) must not open it.
+    razorpay_purchases_enabled: bool = Field(default=False, validation_alias="RAZORPAY_PURCHASES_ENABLED")
     razorpay_key_id: str = Field(default="", validation_alias="RAZORPAY_KEY_ID")
     razorpay_key_secret: str = Field(default="", validation_alias="RAZORPAY_KEY_SECRET")
     razorpay_webhook_secret: str = Field(default="", validation_alias="RAZORPAY_WEBHOOK_SECRET")
@@ -92,11 +82,10 @@ class Settings(BaseSettings):
         """Names (never values) of required Razorpay settings that are missing
         while the integration is enabled. Empty when disabled or complete.
 
-        The webhook secret is required when the DIRECT webhook receiver is deliberately enabled
+        The webhook secret is required only when the DIRECT webhook receiver is deliberately enabled
         (RAZORPAY_DIRECT_WEBHOOK_ENABLED): creating orders there without it would take money we could never
-        verify a webhook for, so readiness must fail closed. By default AEIV owns the single registered webhook
-        and its signing secret never reaches this service, so API credentials alone make the service ready
-        (donations); credit purchases stay off until the secret is present too (see razorpay_ready)."""
+        verify a webhook for, so readiness must fail closed. The Razorpay merchant account is SHARED with AEIV and
+        its single registered webhook is AEIV's, so by default API credentials alone make this service ready."""
         if not self.razorpay_enabled:
             return []
         missing: list[str] = []
@@ -110,60 +99,18 @@ class Settings(BaseSettings):
 
     @property
     def razorpay_ready(self) -> bool:
-        """CREDIT PURCHASES (INR): unchanged contract -- needs key id/secret AND the webhook secret."""
-        return self.razorpay_enabled and not self.razorpay_config_errors and bool(self.razorpay_webhook_secret)
+        """CREDIT PURCHASES (legacy INR flow): key id/secret, the webhook secret AND the explicit
+        RAZORPAY_PURCHASES_ENABLED switch. A secret in the environment is a requirement, never a trigger: the merchant
+        account is shared with AEIV and its one registered webhook is AEIV's, so enabling RAZORPAY_ENABLED alone must
+        never silently open a second purchasing path."""
+        return (self.razorpay_enabled and self.razorpay_purchases_enabled and not self.razorpay_config_errors
+                and bool(self.razorpay_webhook_secret))
 
-    # ---- donations (BlissWork-owned Razorpay USD orders; the webhook belongs to AEIV) -------------------
-    # LIVE keys are refused unless the owner explicitly authorises live donation checkout. A test key
-    # (rzp_test_...) is always allowed so staging works; credentials are never defaulted or invented.
-    donations_allow_live: bool = Field(default=False, validation_alias="DONATIONS_ALLOW_LIVE")
-    # PayPal is NOT advertised until Razorpay confirms it is enabled on the merchant account.
-    donations_paypal_enabled: bool = Field(default=False, validation_alias="DONATIONS_PAYPAL_ENABLED")
-    # Reconciliation (app/donation_service.reconcile_donations): bounded and paced.
-    donation_reconcile_min_age_minutes: int = Field(default=5, ge=1, validation_alias="DONATION_RECONCILE_MIN_AGE_MINUTES")
-    donation_reconcile_max_age_days: int = Field(default=30, ge=1, validation_alias="DONATION_RECONCILE_MAX_AGE_DAYS")
-    donation_reconcile_batch: int = Field(default=50, ge=1, le=200, validation_alias="DONATION_RECONCILE_BATCH")
-    donation_reconcile_pause_ms: int = Field(default=150, ge=0, le=5000, validation_alias="DONATION_RECONCILE_PAUSE_MS")
-    donation_abandon_hours: int = Field(default=24, ge=1, validation_alias="DONATION_ABANDON_HOURS")
-
-    # BlissWork's credit purchases and donations are settled by AEIV's single registered Razorpay webhook
-    # (forwarded, signed, to auth-svc) plus independent verification and reconciliation. The direct
-    # POST /webhooks/razorpay receiver below is therefore OFF unless an operator deliberately turns it on (it also
-    # needs RAZORPAY_WEBHOOK_SECRET, which is otherwise held only by AEIV); off, the route answers 404.
+    # The Razorpay merchant account is SHARED with AEIV, and AEIV owns the account's single registered webhook
+    # (https://aeivinternational.com/billing/api/webhooks/razorpay, for its subscriptions). This receiver therefore
+    # stays OFF (404) unless an operator deliberately turns it on for the legacy credit-purchase flow, and must not be
+    # registered with Razorpay while the account's webhook belongs to AEIV.
     razorpay_direct_webhook_enabled: bool = Field(default=False, validation_alias="RAZORPAY_DIRECT_WEBHOOK_ENABLED")
-
-    # The AEIV-HOSTED donation checkout is retired (BlissWork now owns the donation lifecycle). Its snapshot
-    # ingestion (/internal/v1/billing/donations/apply and /pending) stays in the code for the historical
-    # `aeiv` rows but is OFF unless an operator turns it on: they answer 410.
-    donations_aeiv_hosted_sync_enabled: bool = Field(default=False, validation_alias="DONATIONS_AEIV_HOSTED_SYNC_ENABLED")
-
-    @property
-    def razorpay_api_ready(self) -> bool:
-        """Enough to CALL Razorpay (orders, fetch, refund). Deliberately does not need the webhook signing
-        secret, which stays exclusively in AEIV."""
-        return bool(self.razorpay_enabled and self.razorpay_key_id and self.razorpay_key_secret)
-
-    @property
-    def razorpay_key_mode(self) -> str | None:
-        kid = self.razorpay_key_id
-        if kid.startswith("rzp_test_"):
-            return "test"
-        if kid.startswith("rzp_live_"):
-            return "live"
-        return None
-
-    @property
-    def donations_checkout_state(self) -> tuple[bool, str | None, str | None]:
-        """(enabled, reason, mode). `reason` is machine-readable and never leaks a value:
-        disabled | not_configured | live_not_authorised."""
-        if not self.donations_enabled:
-            return False, "disabled", None
-        if not self.razorpay_api_ready or self.razorpay_key_mode is None:
-            return False, "not_configured", None
-        mode = self.razorpay_key_mode
-        if mode == "live" and not self.donations_allow_live:
-            return False, "live_not_authorised", mode
-        return True, None, mode
 
     @property
     def sqlalchemy_url(self) -> str:

@@ -228,6 +228,7 @@ http://:8088 {
 				import upstream sticky-svc 8008
 			}
 		}
+
 		handle_path /api/billing/* {
 			# Money/receipt/donor data: never stored by a shared cache or bfcache.
 			header Cache-Control "no-store"
@@ -268,17 +269,22 @@ http://:8088 {
 		}
 
 		# 7) Everything else → the SPA served by nginx on the private network.
-		# Razorpay Standard Checkout (donations): script-src ONLY https://checkout.razorpay.com, frame-src ONLY
-		# https://api.razorpay.com + https://checkout.razorpay.com. Must match apps/web/index.html (header and <meta>
-		# CSP are enforced independently). connect-src already allows https:. SPA shell only.
-		header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		reverse_proxy nginx:80
 	}
 
 	# Security headers. HSTS intentionally OMITTED — it must be set at the
 	# shared nginx-proxy (the actual TLS terminator for this hostname) instead.
 	# Every other header is unchanged from Caddyfile.waf.
+	#
+	# X-Robots-Tag: this hostname is the authenticated application (and its APIs); it has
+	# no public, indexable content — the public site is blissworknetwork.com. The header
+	# covers every response (SPA shell, /api/*, /graphql, /ext/*, downloads) so nothing
+	# here is indexed even if a URL leaks. robots.txt (apps/web/public) deliberately does
+	# NOT block the SPA routes: a crawler has to be allowed to fetch a page to see its
+	# noindex. See BLISSWORK_SEO/.
 	header {
+		X-Robots-Tag "noindex, nofollow"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
@@ -411,6 +417,8 @@ communication.rnrtechs.com {
 	}
 
 	header {
+		# API surface for desktop/mobile clients; never search content (see the app block above).
+		X-Robots-Tag "noindex, nofollow"
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"

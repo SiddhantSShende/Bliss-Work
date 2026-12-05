@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSession } from "../store/session";
@@ -74,6 +74,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Unmount WHILE the fake clock is still installed. The bridge's teardown banks the time since its last accrual and flushes; if
+  // that ran after useRealTimers() (RTL's own auto-cleanup is registered earlier, so it runs later), Date.now() would jump from the
+  // fake September clock to the real one and the bridge would bank ~75 days (6.47e9 ms) of "active" time at every unmount. The 24 h
+  // split then fed that out as ~128 pieces of ≈50.5 M ms into the NEXT test's payload list.
+  cleanup();
   vi.useRealTimers();
   useSession.setState({ status: "loading" });
 });

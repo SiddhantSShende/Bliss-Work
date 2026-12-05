@@ -260,12 +260,10 @@
 			import upstream sticky-svc 8008
 		}
 	}
-	# Donations (Settings → Support). billing-svc's own CORSMiddleware
-	# (allow_origins=[WEB_ORIGIN]) only ever applies if a request reaches it —
-	# without this block OPTIONS/POST both fell through to the SPA catch-all
-	# below, which 405s a non-GET and sends no CORS headers at all, surfacing
-	# in the browser as a failed preflight ("Failed to fetch"). Keep in
-	# lock-step with Caddyfile.waf.
+	# billing-svc's API (balance, packages, purchases). billing-svc's own CORSMiddleware
+	# (allow_origins=[WEB_ORIGIN]) only ever applies if a request reaches it, so the route must exist here:
+	# without it OPTIONS/POST fall through to the SPA catch-all below, which 405s a non-GET and sends no CORS
+	# headers at all. Keep in lock-step with Caddyfile.waf.
 	handle_path /api/billing/* {
 		# Money/receipt/donor data: never stored by a shared cache or the browser's back/forward cache.
 		header Cache-Control "no-store"
@@ -336,19 +334,15 @@
 	# the <meta> one, and default-src 'self' does not cover blob:, so leaving it
 	# out here blocks that preview on the live site however the meta tag reads.
 	handle {
-		# Razorpay Standard Checkout (donations, Settings > Support). The header CSP is enforced
-		# independently of (and in addition to) apps/web/index.html's <meta> CSP, so BOTH must name the same
-		# two Razorpay origins or the browser blocks checkout.js / the payment iframe: script-src gets ONLY
-		# https://checkout.razorpay.com, frame-src ONLY https://api.razorpay.com + https://checkout.razorpay.com.
-		# connect-src already allows https:, so Checkout's own API/telemetry calls need no new entry. Applied to the
-		# SPA shell only (this block), never to API responses or the marketing site. Razorpay publishes no official
-		# CSP host list: confirm in a TEST-mode checkout (docs/operations/BLISSWORK_DONATION_DEPLOYMENT_PLAN.md).
-		header Content-Security-Policy "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		reverse_proxy nginx:80
 	}
 
 	# Security headers. HSTS is safe because every route is HTTPS-only here.
+	# X-Robots-Tag: authenticated app + APIs, no public indexable content (the public site is
+	# blissworknetwork.com). Kept in lock-step with Caddyfile.internal; see BLISSWORK_SEO/.
 	header {
+		X-Robots-Tag "noindex, nofollow"
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"

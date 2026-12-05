@@ -11,7 +11,7 @@ from kafka_lazy_producer import LazyKafkaProducer
 from kafka_security import kafka_security_kwargs
 
 from .config import settings
-from .db import session, set_bypass_rls
+from .db import get_engine, session, set_bypass_rls
 from .logging_setup import log
 from outbox_dlq import (
     MAX_PUBLISH_ATTEMPTS,
@@ -19,6 +19,12 @@ from outbox_dlq import (
     payload_bytes,
     quarantine_oversize,
     record_publish_failure,
+    claim_rows,
+    complete_rows,
+    release_failed_rows,
+    release_on_cancel,
+    start_lease_renewal,
+    drain_lock,
 )
 from tracing import inject_headers
 
@@ -82,7 +88,11 @@ class OutboxPoller:
                 await asyncio.wait_for(self._task, timeout=5.0)
             except asyncio.TimeoutError:
                 self._task.cancel()
-        await self._lazy_producer.stop()
+        try:
+            # A frozen broker must not hold the process past its stop grace period: the producer flush is bounded.
+            await asyncio.wait_for(self._lazy_producer.stop(), timeout=5.0)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+            log.warning("outbox_producer_stop_timed_out")
         log.info("outbox_poller_stopped")
 
     async def _run(self) -> None:
@@ -124,6 +134,58 @@ class OutboxPoller:
                 backoff = min(backoff * 2, _BACKOFF_CAP)
 
     async def _drain_once(self) -> int:
+        # One replica drains per cycle (per-key order); leases handle a crashed drainer's rows.
+        async with drain_lock(lambda: get_engine().connect(), _DRAIN_LOCK_KEY) as got:
+            if not got:
+                return 0
+            return await self._drain_locked()
+
+    async def _drain_locked(self) -> int:
+        producer = await self._ensure_producer()
+        async with session() as db:
+            await set_bypass_rls(db)
+            owner, rows = await claim_rows(db, 100, service="sticky-svc")
+            if not rows:
+                await db.commit()
+                return 0
+            oversize = [r for r in rows if payload_bytes(r.payload) > MAX_PUBLISH_BYTES]
+            if oversize:
+                await quarantine_oversize(db, [str(r.id) for r in oversize], service="sticky-svc")
+            oversize_ids = {r.id for r in oversize}
+            rows = [r for r in rows if r.id not in oversize_ids]
+            await db.commit()
+        published_ids: list[str] = []
+        failure: BaseException | None = None
+        failed_ids: list[str] = []
+        renewer = start_lease_renewal(session, owner, prepare=set_bypass_rls)  # keeps the lease alive if the publish outlasts it
+
+        for row in rows:
+            payload = json.loads(row.payload) if isinstance(row.payload, str) else row.payload
+            try:
+                with _tracer.start_as_current_span(f"{row.topic} send", kind=SpanKind.PRODUCER):
+                    await producer.send_and_wait(row.topic, value=payload, key=row.kafka_key, headers=inject_headers())
+            except asyncio.CancelledError:
+                renewer.cancel()
+                await asyncio.shield(release_on_cancel(session, owner, published_ids, prepare=set_bypass_rls))
+                raise
+            except Exception as exc:  # noqa: BLE001
+                failure = exc
+                failed_ids = [str(row.id)]
+                break
+            published_ids.append(str(row.id))
+        renewer.cancel()
+        async with session() as db:
+            await set_bypass_rls(db)
+            if published_ids:
+                await complete_rows(db, published_ids, owner)
+            if failure is not None:
+                await release_failed_rows(db, failed_ids, owner, failure, service="sticky-svc")
+            await db.commit()
+        if failure is not None:
+            raise RuntimeError("outbox publish failed; backing off") from failure
+        return len(published_ids)
+
+    async def _drain_once_legacy(self) -> int:
         producer = await self._ensure_producer()
         async with session() as db:
             # Cross-org background worker. The outbox table itself carries no

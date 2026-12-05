@@ -60,6 +60,8 @@ def kinds(ns):
 
 
 async def facts(env, oid, **cols):
+    if cols.get("aeiv_subscription_id") and "payment_verified_subscription_id" not in cols:
+        cols = cols | {"payment_verified_subscription_id": cols["aeiv_subscription_id"]}  # a paid-for subscription
     sets = ", ".join(f"{k}=:{k}" for k in cols)
     async with env.engine.begin() as c:
         await service.set_bypass_rls(c)
@@ -97,7 +99,7 @@ async def test_final_day_reminder_once_in_the_last_24_hours(env):
 async def test_worked_example_sends_each_notice_once_in_order(env):
     oid, _ = await org_with_admins(env, admins=1)
     await paid(env, oid, U(2026, 12, 1))
-    for when in [U(2026, 11, 24), U(2026, 11, 24, 6), U(2026, 12, 1), U(2026, 12, 1, 6), U(2026, 12, 3), U(2026, 12, 3, 6),
+    for when in [U(2026, 11, 28), U(2026, 11, 28, 6), U(2026, 12, 1), U(2026, 12, 1, 6), U(2026, 12, 3), U(2026, 12, 3, 6),
                  U(2026, 12, 7), U(2026, 12, 7, 6)]:
         await scheduler.tick(when)
     seq = [p["kind"] for p in await notices(env, oid) if p["kind"] != "TRIAL_STARTED"]
@@ -114,9 +116,9 @@ async def test_trial_expiry_notice_and_next_periods_reminder_is_a_new_notice(env
     assert "TRIAL_EXPIRED" in kinds(await notices(env, oid))
     # the next billing period gets its own reminder (ledger key = the period's anchor date)
     await paid(env, oid, U(2027, 1, 1), subscription_status="ACTIVE")
-    await scheduler.tick(U(2026, 12, 26))
+    await scheduler.tick(U(2026, 12, 29))
     await paid(env, oid, U(2027, 2, 1), subscription_status="ACTIVE")
-    await scheduler.tick(U(2027, 1, 26))
+    await scheduler.tick(U(2027, 1, 29))
     assert [p["kind"] for p in await notices(env, oid)].count("RENEWAL_REMINDER") == 2
 
 
@@ -127,7 +129,7 @@ async def test_payment_events_notify_once_even_when_the_webhook_is_retried_or_re
                                                                     payment={"reference": "pay_1", "invoice_number": "INV-1"}))
     for _ in range(3):
         assert (await env.post(act)).status_code == 200      # AEIV retries
-    ren = env.sim.event("subscription.renewed", env.sim.snapshot(oid, version=2, start=s0, end=s0 + D(days=60)))
+    ren = env.sim.event("subscription.renewed", env.sim.snapshot(oid, version=2, start=s0 + D(days=30), end=s0 + D(days=60)))
     await env.post(ren)
     from app.billing import reconcile
     await reconcile.pull_events()                            # reconciliation replays both: harmless

@@ -9,8 +9,6 @@
 //! 3. pulls the AEIV events feed (`feed::pull_feed`: own checkpoints, persistent late replay); a run that spends a page budget while AEIV still has
 //!    pages is `degraded` (`stats.feed.incomplete`) with its progress saved for the next run;
 //! 4. `GET /subscriptions/{org}` for organizations that look like they should have renewed;
-//! 4. (b) DONATIONS (AEIV-hosted checkout, a separate business process): donations still `pending` after a few minutes are asked of AEIV and each
-//!    authoritative snapshot is handed to billing-svc; a donation problem never stops the other steps or the tick;
 //! 5. THE LIFECYCLE TICK (`aeiv::tick`): recomputes every organization whose status may have changed and queues the existing notices and
 //!    deletion-schedule rows. It never deletes anything: permanent deletion is `purge-orgs`'s business;
 //! 6. re-publishes the suspended-organization flags now.
@@ -35,7 +33,6 @@ use sqlx::Row;
 use sqlx::postgres::PgConnection;
 
 use crate::aeiv;
-use crate::billing_svc;
 use crate::clock;
 use crate::dbx;
 use crate::error::ApiErr;
@@ -130,7 +127,7 @@ async fn finish_run(
     Ok(())
 }
 
-/// Event retry, pull, snapshots, donations. Returns the number of failures.
+/// Event retry, pull, snapshots. Returns the number of failures.
 async fn aeiv_steps(state: &AppState, stats: &mut Stats) -> Result<u32, SyncError> {
     let mut failures = 0;
     stats.insert(
@@ -196,11 +193,10 @@ async fn aeiv_steps(state: &AppState, stats: &mut Stats) -> Result<u32, SyncErro
         }
     }
     stats.insert("snapshots".into(), json!(snapshots));
-    failures += donation_steps(state, stats).await?;
     Ok(failures)
 }
 
-/// AEIV events of ANY kind (subscription or donation) stored in the last week that a person has to look at: `conflict` (e.g. a second subscription
+/// AEIV events of ANY kind stored in the last week that a person has to look at: `conflict` (e.g. a second subscription
 /// id: AEIV may have charged twice), `orphaned`, or `failed` and still retrying.
 async fn events_attention(state: &AppState) -> Result<i64, SyncError> {
     let mut tx = dbx::begin_bypass(&state.db).await?;
@@ -212,38 +208,6 @@ async fn events_attention(state: &AppState) -> Result<i64, SyncError> {
     .await?;
     tx.commit().await?;
     Ok(n)
-}
-
-/// Donations (AEIV-hosted checkout) ride the same run: pending ones are re-asked of AEIV and the snapshot goes to billing-svc. Kept apart from the
-/// subscription steps so a donation problem cannot stop subscription reconciliation or the lifecycle tick. Returns failures.
-///
-/// Without BILLING_INTERNAL_BASE/TOKEN donations cannot be started at all (the hand-over answers 503 and the UI says so), so, like "AEIV not
-/// configured", that is a reported state and not a failure.
-async fn donation_steps(state: &AppState, stats: &mut Stats) -> Result<u32, SyncError> {
-    // Visible even when nothing else works: events a person must look at.
-    let mut tx = dbx::begin_bypass(&state.db).await?;
-    let attention: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM billing_events WHERE event_type LIKE 'donation.%' AND processing_status IN ('conflict', 'orphaned', 'failed')",
-    )
-    .fetch_one(tx.conn())
-    .await?;
-    tx.commit().await?;
-    stats.insert("donation_events_attention".into(), json!(attention));
-    if !billing_svc::is_configured(&state.settings) {
-        stats.insert("donations".into(), json!("billing_svc_not_configured"));
-        tracing::warn!("billing_sync_billing_svc_not_configured");
-        return Ok(0);
-    }
-    let result = feed::reconcile_donations(state).await;
-    let failures = failures_of_donations(&result);
-    stats.insert("donations".into(), Value::Object(result));
-    Ok(failures)
-}
-
-/// `int(result["errors"]) + int(result["unapplied"] > 0)`.
-pub fn failures_of_donations(result: &Map<String, Value>) -> u32 {
-    let n = |k: &str| result.get(k).and_then(Value::as_u64).unwrap_or(0);
-    u32::try_from(n("errors")).unwrap_or(u32::MAX) + u32::from(n("unapplied") > 0)
 }
 
 /// The work of one run. Returns `(status, failures)`; errors only if the tick itself failed.
@@ -319,22 +283,6 @@ pub fn metric_lines(stats: &Value, status: &str, duration: f64, now: f64) -> Vec
                 feed.get(k).and_then(Value::as_i64).unwrap_or(0)
             ));
         }
-    }
-    if let Some(don) = stats.get("donations").filter(|d| d.is_object()) {
-        for k in ["checked", "applied", "errors", "unapplied"] {
-            lines.push(format!(
-                "blisswork_billing_sync_donations_{k} {}",
-                don.get(k).and_then(Value::as_i64).unwrap_or(0)
-            ));
-        }
-    }
-    if let Some(n) = stats
-        .get("donation_events_attention")
-        .and_then(Value::as_i64)
-    {
-        lines.push(format!(
-            "blisswork_billing_sync_donation_events_attention {n}"
-        ));
     }
     lines
 }
@@ -571,8 +519,7 @@ mod tests {
 
     #[test]
     fn every_metric_the_alert_rules_use_is_pushed() {
-        let stats = json!({"feed": feed_stats(), "events_attention": 4, "donation_events_attention": 1,
-                           "donations": {"errors": 0, "unapplied": 0}});
+        let stats = json!({"feed": feed_stats(), "events_attention": 4});
         let g = got(&metric_lines(&stats, "degraded", 1.5, 1000.0));
         assert_eq!(g["blisswork_billing_sync_feed_incomplete"], "1");
         assert_eq!(g["blisswork_billing_sync_feed_cursor_resets"], "2");
@@ -581,8 +528,6 @@ mod tests {
         assert_eq!(g["blisswork_billing_sync_feed_replay_pages"], "1");
         assert_eq!(g["blisswork_billing_sync_events_attention"], "4");
         assert_eq!(g["blisswork_billing_sync_last_run_ok"], "0");
-        assert_eq!(g["blisswork_billing_sync_donation_events_attention"], "1");
-        assert_eq!(g["blisswork_billing_sync_donations_errors"], "0");
         assert_eq!(g["blisswork_billing_sync_duration_seconds"], "1.500");
         assert_eq!(
             g["blisswork_billing_sync_last_run_timestamp_seconds"],
@@ -617,27 +562,6 @@ mod tests {
         assert!(
             !g.contains_key("blisswork_billing_sync_events_attention"),
             "absent stat, absent series"
-        );
-    }
-
-    #[test]
-    fn donation_failures_count_errors_and_any_unapplied_once() {
-        let m = |v: Value| v.as_object().cloned().expect("object");
-        assert_eq!(
-            failures_of_donations(&m(json!({"errors": 0, "unapplied": 0}))),
-            0
-        );
-        assert_eq!(
-            failures_of_donations(&m(json!({"errors": 2, "unapplied": 0}))),
-            2
-        );
-        assert_eq!(
-            failures_of_donations(&m(json!({"errors": 0, "unapplied": 5}))),
-            1
-        );
-        assert_eq!(
-            failures_of_donations(&m(json!({"errors": 1, "unapplied": 1}))),
-            2
         );
     }
 

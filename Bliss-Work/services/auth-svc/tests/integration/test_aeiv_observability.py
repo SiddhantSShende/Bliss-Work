@@ -19,14 +19,14 @@ FEED = {"pages": 3, "late": 1, "cursor_resets": 2, "forward_pages": 2, "replay_p
 
 
 def test_every_metric_the_alert_rules_use_is_pushed():
-    lines = billing_sync._metric_lines({"feed": FEED, "events_attention": 4, "donation_events_attention": 1,
-                                        "donations": {"errors": 0, "unapplied": 0}}, "degraded", 1.5, 1000.0)
+    lines = billing_sync._metric_lines({"feed": FEED, "events_attention": 4}, "degraded", 1.5, 1000.0)
     got = {l.split(" ")[0]: l.split(" ")[1] for l in lines}
     assert got["blisswork_billing_sync_feed_incomplete"] == "1"
     assert got["blisswork_billing_sync_feed_cursor_resets"] == "2" and got["blisswork_billing_sync_feed_late"] == "1"
     assert got["blisswork_billing_sync_feed_forward_pages"] == "2" and got["blisswork_billing_sync_feed_replay_pages"] == "1"
     assert got["blisswork_billing_sync_events_attention"] == "4" and got["blisswork_billing_sync_last_run_ok"] == "0"
     assert "blisswork_billing_sync_last_tick_timestamp_seconds" in got, "a degraded run still completed its tick"
+    assert not any("donation" in n for n in got), "donations are not an AEIV concern: no donation series is pushed"
 
 
 def test_a_failed_run_pushes_no_tick_and_no_feed_series_when_the_feed_was_not_read():
@@ -35,7 +35,7 @@ def test_a_failed_run_pushes_no_tick_and_no_feed_series_when_the_feed_was_not_re
     assert not any("feed_" in n for n in got)
 
 
-async def test_events_attention_counts_subscription_and_donation_events_of_the_last_week_only(job):  # noqa: F811
+async def test_events_attention_counts_events_of_any_kind_of_the_last_week_only(job):  # noqa: F811
     ins = ("INSERT INTO billing_events (event_id, event_type, payload, processing_status, received_at) "
            "VALUES (:i, :t, '{}', :s, now() - make_interval(days => :d)) RETURNING 1")
     for i, (t, s, d) in enumerate([("subscription.updated", "conflict", 1), ("donation.disputed", "failed", 2),
@@ -60,7 +60,7 @@ async def test_misconfigured_event_secrets_are_counted_as_unavailable(env, monke
     from app.config import settings
     monkeypatch.setattr(settings, "aeiv_event_secrets", "")
     before = aeiv_webhook.REJECTED.labels("unavailable")._value.get()
-    ev = env.sim.event("donation.paid", {"donation_id": "x", "organization_ref": "y", "version": 1, "status": "paid"})
+    ev = env.sim.event("subscription.updated", {"organization_ref": "y", "aeiv_subscription_id": "s", "version": 1})
     raw, h = env.sim.sign(ev)
     assert (await env.client.post(URL, content=raw, headers=h)).status_code == 503
     assert aeiv_webhook.REJECTED.labels("unavailable")._value.get() == before + 1

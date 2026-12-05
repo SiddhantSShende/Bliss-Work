@@ -1,0 +1,1 @@
+BENCHMARK: Batch size 100: 293.72 ms (340 msg/s)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 from starlette.testclient import TestClient
@@ -108,9 +109,11 @@ def test_schedules_is_not_shadowed_by_a_task_id_route():
 def test_the_edge_strips_exactly_the_prefix_the_clients_base_url_carries(caddyfile: Path):
     # What the browser sends: VITE_TASK_BASE + client path, e.g.
     #   https://host/api/tasks + /api/v1/tasks/schedules
-    base = re.search(r"^VITE_TASK_BASE=https?://[^/]+(/.*)$", ENV_EXAMPLE.read_text(), re.M)
-    assert base, "VITE_TASK_BASE has no path prefix"
-    prefix = base.group(1).rstrip("/")  # /api/tasks
+    value = re.search(r"^VITE_TASK_BASE=(.+)$", ENV_EXAMPLE.read_text(), re.M)
+    assert value, "VITE_TASK_BASE is not declared"
+    raw_base = value.group(1).strip()
+    prefix = (urlparse(raw_base).path if re.match(r"https?://", raw_base) else raw_base).rstrip("/")
+    assert prefix.startswith("/"), "VITE_TASK_BASE has no path prefix"
 
     # handle_path strips its own prefix and proxies the REST to the named upstream.
     block = re.search(r"handle_path\s+(/api/tasks)/\*\s*\{(.*?)\n\t*\}\s*\n", caddyfile.read_text(), re.S)

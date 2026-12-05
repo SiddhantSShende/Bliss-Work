@@ -153,6 +153,10 @@ func (s *Store) Ping(ctx context.Context) error {
 // Close releases the underlying client.
 func (s *Store) Close() error { return s.rdb.Close() }
 
+// Client exposes the underlying Redis client (standalone or cluster) for
+// packages that own their own key space, e.g. internal/wsticket.
+func (s *Store) Client() redis.UniversalClient { return s.rdb }
+
 // Key prefixes are deliberately NOT the old `presence:user:` / `presence:org:`.
 //
 // These keys change type from SET to ZSET, and SADD against an existing ZSET

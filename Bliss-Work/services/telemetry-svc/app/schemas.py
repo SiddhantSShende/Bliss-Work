@@ -252,10 +252,26 @@ class AnomalyIndicator(BaseModel):
     value: int  # the largest value seen (milliseconds for time-based codes, otherwise a count)
 
 
+class DaySlots(BaseModel):
+    """One stored day's ACTIVE time in real 30-minute slots (member summary only).
+
+    Slot i covers the instants [startsAt + i*30min, startsAt + (i+1)*30min). A viewer converts those
+    instants to its own zone; nothing here is local to anyone.
+    """
+
+    date: str  # the stored day (YYYY-MM-DD in SummaryDTO.timeZone)
+    startsAt: str  # UTC instant (ISO-8601, Z) at which slot 0 begins
+    # Active ms per slot (48 on an ordinary UTC day). None = NOT MEASURED: a legacy day, or a reconciled
+    # day written before slot support. Never a copy of an hourly value.
+    activeSlots: list[int] | None = None
+    measurement: str = "legacy"  # "reconciled" | "legacy"
+
+
 class SummaryDTO(BaseModel):
     userId: str
     from_: str = Field(alias="from")
     to: str
+    timeZone: str = "UTC"
     totalActiveMs: int = 0
     totalIdleMs: int = 0
     totalOnlineMs: int = 0
@@ -280,8 +296,13 @@ class SummaryDTO(BaseModel):
     byAction: list[NamedCount] = Field(default_factory=list)
     # Desktop foreground applications, most used first (member summary only).
     topApps: list[NamedCount] = Field(default_factory=list)
-    # 7 x 24 grid of active ms, Monday-first, in the rollup timezone.
+    # 7 x 24 grid of active ms, Monday-first, in the rollup timezone (UTC in production — NOT viewer-local;
+    # kept for existing consumers). A viewer that shows clock hours uses dailySlots.
     hourly: list[list[int]] = Field(default_factory=list)
+    bucketSizeMinutes: int = 30
+    bucketBasis: str = "UTC"
+    # Real 30-minute slots per stored day (member summary only; empty for the org-wide summary).
+    dailySlots: list[DaySlots] = Field(default_factory=list)
 
     model_config = {"populate_by_name": True}
 

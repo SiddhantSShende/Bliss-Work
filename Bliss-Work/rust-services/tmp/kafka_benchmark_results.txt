@@ -1,0 +1,1 @@
+BENCHMARK: Batch size 500: 1160.72 ms (431 msg/s)

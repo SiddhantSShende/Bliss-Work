@@ -63,7 +63,11 @@ class OutboxPoller:
                 await asyncio.wait_for(self._task, timeout=5.0)
             except asyncio.TimeoutError:
                 self._task.cancel()
-        await self._lazy_producer.stop()
+        try:
+            # A frozen broker must not hold the process past its stop grace period: the producer flush is bounded.
+            await asyncio.wait_for(self._lazy_producer.stop(), timeout=5.0)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+            log.warning("outbox_producer_stop_timed_out")
         log.info("outbox_poller_stopped")
 
     async def _run(self) -> None:

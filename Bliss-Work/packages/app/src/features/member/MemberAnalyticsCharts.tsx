@@ -1,12 +1,13 @@
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import type { ActivityDaySlots } from "@taskboard/shared";
 import { useTheme } from "@taskboard/ui";
 import { formatMs } from "../../i18n/format";
 import { parseLocalDay } from "../../lib/dateRange";
 import type { ActivityBucket, WeekdayPoint } from "./memberAnalyticsData";
+import { DEFAULT_WORKING_WINDOW, slotLabel, toLocalSlotGrid, windowSlotRange, windowSplit, type WorkingWindow } from "./heatmapSlots";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-/** Working-day hours the heatmap shows: 9 AM through 6 PM. */
-const HEAT_HOURS = Array.from({ length: 10 }, (_, i) => i + 9);
 /** Light themes: the theme's own sequential ramp (light → dark = low → high),
  *  the same tokens the shared Heatmap uses. */
 const LIGHT_RAMP = [0, 1, 2, 3, 4, 5].map((n) => `var(--color-heat-${n})`);
@@ -27,48 +28,89 @@ function rampStep(ms: number, max: number): number {
 }
 
 /**
- * Weekday × working-hours grid of active time, from the summary's 7×24 `hourly`
- * grid (Monday first, in the server's rollup timezone). Only 9 AM–6 PM is drawn;
- * whatever fell outside that window is summed in the caption instead of being
- * silently dropped.
+ * Weekday × working-hours grid of active time, in the VIEWER's timezone.
+ *
+ * Input is the server's real UTC half-hour slots (`dailySlots`), converted here with the zone database
+ * (heatmapSlots.ts) — never the server's UTC `hourly` grid, whose hour index is not a local clock hour. One
+ * column per half-hour of the working window (20 for 09:00–19:00); whatever fell outside it is summed in the
+ * caption from the same converted grid instead of being dropped. Days the server did not measure in half-hours
+ * (legacy, or reconciled before slot support) are counted and named, never filled in.
  */
-export function WorkHeatmap({ grid }: { grid: number[][] }) {
+export function WorkHeatmap({
+  slots,
+  timeZone,
+  window = DEFAULT_WORKING_WINDOW,
+}: {
+  /** `dailySlots` of the member summary. */
+  slots: readonly ActivityDaySlots[] | undefined;
+  /** The viewer's IANA zone (default: the browser's). */
+  timeZone?: string;
+  /** The local working window; default 09:00–19:00. */
+  window?: WorkingWindow;
+}) {
   const { t, i18n } = useTranslation("members");
   const ramp = useTheme().isDark ? DARK_RAMP : LIGHT_RAMP;
-  const cell = (d: number, h: number) => grid[d]?.[h] ?? 0;
-  const max = Math.max(0, ...WEEKDAYS.flatMap((_, d) => HEAT_HOURS.map((h) => cell(d, h))));
-  const total = grid.flat().reduce((sum, v) => sum + v, 0);
-  const shown = WEEKDAYS.reduce((sum, _, d) => sum + HEAT_HOURS.reduce((s, h) => s + cell(d, h), 0), 0);
-  const hourLabel = (h: number) =>
-    new Date(2000, 0, 1, h).toLocaleTimeString(i18n.language, { hour: "numeric" });
+  const local = useMemo(() => toLocalSlotGrid(slots, timeZone), [slots, timeZone]);
+  const { from, to } = windowSlotRange(window);
+  const columns = Array.from({ length: to - from }, (_, i) => from + i);
+  const split = useMemo(() => windowSplit(local.grid, window), [local.grid, window]);
+  const max = Math.max(0, ...local.grid.flatMap((row) => columns.map((c) => row[c] ?? 0)));
+  const label = (slot: number) => slotLabel(slot, i18n.language);
+  const hourLabel = (slot: number) =>
+    new Date(2000, 0, 1, Math.floor(slot / 2)).toLocaleTimeString(i18n.language, { hour: "numeric" });
+
+  if (local.measuredDays === 0) {
+    return (
+      <p className="text-sm text-muted" role="status">
+        {t("members:analytics.work.noSlots")}
+      </p>
+    );
+  }
 
   return (
     <figure className="m-0">
       <div className="overflow-x-auto">
         <div
-          className="grid min-w-[420px] gap-1"
-          style={{ gridTemplateColumns: `2.25rem repeat(${HEAT_HOURS.length}, minmax(0, 1fr))` }}
+          className="grid min-w-[560px] gap-x-0.5 gap-y-1"
+          style={{ gridTemplateColumns: `2.25rem repeat(${columns.length}, minmax(0, 1fr))` }}
           role="table"
           aria-label={t("members:analytics.work.hint")}
         >
           <span />
-          {HEAT_HOURS.map((h) => (
-            <span key={h} role="columnheader" className="text-center text-[10px] text-muted">
-              {hourLabel(h)}
-            </span>
-          ))}
+          {columns.map((slot) =>
+            slot % 2 === 0 ? (
+              <span
+                key={slot}
+                role="columnheader"
+                aria-label={`${label(slot)}–${label(slot + 2)}`}
+                className="text-[10px] text-muted"
+                style={{ gridColumn: slot + 1 < to ? "span 2" : "span 1" }}
+              >
+                {hourLabel(slot)}
+              </span>
+            ) : slot === from ? (
+              <span key={slot} role="columnheader" aria-label={label(slot)} className="text-[10px] text-muted">
+                :30
+              </span>
+            ) : null,
+          )}
           {WEEKDAYS.map((day, d) => (
             <div key={day} className="contents" role="row">
               <span role="rowheader" className="self-center text-[11px] text-muted">{day}</span>
-              {HEAT_HOURS.map((h) => (
-                <span
-                  key={h}
-                  role="cell"
-                  className="h-6 rounded-md"
-                  style={{ background: ramp[rampStep(cell(d, h), max)] }}
-                  title={`${day} ${hourLabel(h)} — ${formatMs(cell(d, h))}`}
-                />
-              ))}
+              {columns.map((slot) => {
+                const ms = local.grid[d]?.[slot] ?? 0;
+                const range = `${label(slot)}–${label(slot + 1)}`;
+                return (
+                  <span
+                    key={slot}
+                    role="cell"
+                    aria-label={`${day} ${range}: ${formatMs(ms)}`}
+                    className="h-6 rounded-[5px]"
+                    style={{ background: ramp[rampStep(ms, max)] }}
+                    title={`${day} ${range} — ${formatMs(ms)}`}
+                  />
+                );
+              })}
             </div>
           ))}
         </div>
@@ -81,8 +123,12 @@ export function WorkHeatmap({ grid }: { grid: number[][] }) {
           ))}
           {t("members:analytics.work.more")}
         </span>
-        {total > shown && (
-          <span>{t("members:analytics.work.outsideHours", { time: formatMs(total - shown) })}</span>
+        <span>{t("members:analytics.work.timeZone", { zone: local.timeZone })}</span>
+        {split.outsideMs > 0 && (
+          <span>{t("members:analytics.work.outsideHours", { time: formatMs(split.outsideMs) })}</span>
+        )}
+        {local.unmeasuredDays > 0 && (
+          <span>{t("members:analytics.work.unmeasuredDays", { count: local.unmeasuredDays })}</span>
         )}
       </figcaption>
     </figure>

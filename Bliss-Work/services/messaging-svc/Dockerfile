@@ -20,6 +20,7 @@ WORKDIR /src
 # dependency actually changes.
 COPY services/messaging-svc/go.mod services/messaging-svc/go.sum services/messaging-svc/
 COPY services/shared/kafkaauth/go.mod services/shared/kafkaauth/
+COPY services/shared/workermetrics/go.mod services/shared/workermetrics/
 COPY services/shared/authzver/go.mod services/shared/authzver/
 COPY services/shared/internalauth/go.mod services/shared/internalauth/
 COPY services/shared/jwtauth/go.mod services/shared/jwtauth/
@@ -29,6 +30,7 @@ RUN go mod download
 WORKDIR /src
 COPY services/messaging-svc services/messaging-svc
 COPY services/shared/kafkaauth services/shared/kafkaauth
+COPY services/shared/workermetrics services/shared/workermetrics
 COPY services/shared/authzver services/shared/authzver
 COPY services/shared/internalauth services/shared/internalauth
 COPY services/shared/jwtauth services/shared/jwtauth

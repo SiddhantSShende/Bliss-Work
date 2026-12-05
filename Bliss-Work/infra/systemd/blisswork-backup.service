@@ -13,6 +13,11 @@ WorkingDirectory=/home/ubuntu/BlissWork/Bliss-Work
 # systemd's default PATH excludes /snap/bin, so `docker` would not be found.
 Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=BACKUP_DIR=/var/backups/blisswork
+# Signing key for the manifest / restore evidence (Ed25519, root:root 0600; create it ONCE with scripts/backup-keygen.sh). The PUBLIC half goes
+# to auth-svc (./keys/backup-manifest-ed25519.pub.pem). Missing key => the run FAILS (exit 3/4) rather than produce unsigned evidence.
+Environment=BACKUP_MANIFEST_SIGNING_KEY=/etc/blisswork/backup-signing/manifest-ed25519.pem
+# Numeric group that auth-svc is added to (docker-compose.prod.yml group_add) so it can READ — never write — the backup set.
+Environment=BACKUP_READ_GID=10099
 Environment=BACKUP_KEEP_DAYS=14
 # Off-host target lives here, not in git — it names a private host. Optional
 # file (leading `-`) so a missing one doesn't make the unit unloadable.

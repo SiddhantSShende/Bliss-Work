@@ -211,7 +211,10 @@
       "hint": "活动热力图，颜色越深表示活动越多",
       "less": "较少",
       "more": "较多",
-      "outsideHours": "在这些时段之外多活跃 {{time}}"
+      "outsideHours": "在这些时段之外多活跃 {{time}}",
+      "timeZone": "时间以 {{zone}} 显示",
+      "noSlots": "此时间段未测量半小时粒度的活动，因此无法绘制热力图。较早的日期仅记录每日总计。",
+      "unmeasuredDays_other": "有 {{count}} 天没有半小时数据，未显示"
     },
     "trend": {
       "title": "活动趋势",

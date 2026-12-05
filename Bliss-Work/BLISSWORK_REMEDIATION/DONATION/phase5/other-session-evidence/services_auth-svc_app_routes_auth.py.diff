@@ -1,0 +1,10 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/auth-svc/app/routes/auth.py	2026-12-04 06:58:19.443081147 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/auth-svc/app/routes/auth.py	2026-12-02 06:28:01.899071675 +0000
+@@ -409,6 +409,7 @@
+     session is over) or not ('missing'), which is the difference between a clean
+     trip to /login and a silent 401 loop.
+     """
++    reason = reason or code
+     payload = JSONResponse(
+         status_code=status.HTTP_401_UNAUTHORIZED,
+         # `reason` is additive and informational; clients decide on `code` only.

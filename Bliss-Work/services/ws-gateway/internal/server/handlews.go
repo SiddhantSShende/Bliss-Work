@@ -24,11 +24,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := extractToken(r)
-	claims, err := s.verifier.VerifyFor(r.Context(), token, http.MethodGet)
-	if err != nil {
-		s.log.Warn("ws auth rejected", "err", err)
-		http.Error(w, http.StatusText(authzStatus(err)), authzStatus(err))
+	// Ticket (preferred, `?ticket=`) or legacy bearer/`?token=`; see
+	// authenticateWS. Either way authentication completes BEFORE Accept.
+	claims, ok := s.authenticateWS(w, r, origin)
+	if !ok {
 		return
 	}
 

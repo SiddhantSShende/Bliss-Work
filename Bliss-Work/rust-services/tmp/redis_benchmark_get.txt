@@ -1,0 +1,1 @@
+BENCHMARK: Redis GET ops: 6916 ops/s (1445.89 ms per 10k)

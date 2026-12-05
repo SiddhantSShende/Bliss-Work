@@ -379,6 +379,11 @@ pub struct Totals {
     pub break_ms: i64,
     pub by_source: BTreeMap<String, BTreeMap<String, i64>>,
     pub by_hour: [i64; 24],
+    /// ACTIVE time per 30-minute slot of the day window (slot 0 starts at the window start). Always at least
+    /// `SLOTS_PER_DAY` long (a 25-hour local day in a non-UTC zone has 50); every millisecond of `active_ms`
+    /// lands in exactly one slot, so `by_slot.iter().sum() == active_ms`. In production the window is the UTC
+    /// day, so the slots are UTC half-hours.
+    pub by_slot: Vec<i64>,
     pub by_task: BTreeMap<String, i64>,
     /// Indicators from `anomaly::detect`, set by the store layer.
     pub anomalies: Vec<serde_json::Value>,
@@ -432,8 +437,11 @@ fn days_since_epoch(date: NaiveDate) -> i64 {
 /// Fold a reconciled timeline into the numbers the dashboards show. `active_ms` counts ACTIVE and FOCUS;
 /// `task_active_ms` is the part of it with a task attached. MEETING-state time (sitting in a call without
 /// interacting) is NOT idle and is reported as `meeting_ms`; ACTIVE time inside a meeting counts in BOTH.
-pub fn summarize(segments: &[Segment], zone: &dyn ZoneRules) -> Totals {
-    let mut totals = Totals::default();
+pub fn summarize(segments: &[Segment], zone: &dyn ZoneRules, window_start: i64) -> Totals {
+    let mut totals = Totals {
+        by_slot: vec![0; SLOTS_PER_DAY],
+        ..Totals::default()
+    };
     for segment in segments {
         let ms = segment.ms();
         let state = segment.state.as_str();
@@ -448,6 +456,12 @@ pub fn summarize(segments: &[Segment], zone: &dyn ZoneRules) -> Totals {
         if active {
             totals.active_ms += ms;
             add_hours(&mut totals.by_hour, segment.start, segment.end, zone);
+            add_slots(
+                &mut totals.by_slot,
+                window_start,
+                segment.start,
+                segment.end,
+            );
             if let Some(task) = &segment.task {
                 totals.task_active_ms += ms;
                 *totals.by_task.entry(task.clone()).or_insert(0) += ms;
@@ -467,6 +481,29 @@ pub fn summarize(segments: &[Segment], zone: &dyn ZoneRules) -> Totals {
         }
     }
     totals
+}
+
+/// Width of one heatmap slot.
+pub const SLOT_MS: i64 = 1_800_000;
+/// Slots in a 24-hour window.
+pub const SLOTS_PER_DAY: usize = 48;
+
+/// Spread `[start, end)` over 30-minute slots counted from `window_start`, splitting at each slot boundary.
+/// Pure interval overlap at millisecond precision: nothing is rounded and nothing is copied, so the slots sum to
+/// exactly `end - start` (for the part at or after `window_start`; segments are clipped to the window upstream).
+fn add_slots(slots: &mut Vec<i64>, window_start: i64, start: i64, end: i64) {
+    let mut t = start.max(window_start);
+    while t < end {
+        let index = (t - window_start).div_euclid(SLOT_MS);
+        let boundary = window_start + (index + 1) * SLOT_MS;
+        let step = end.min(boundary) - t;
+        let index = usize::try_from(index).unwrap_or(0);
+        if slots.len() <= index {
+            slots.resize(index + 1, 0);
+        }
+        slots[index] += step;
+        t += step;
+    }
 }
 
 /// Spread `[start, end)` over local hours, splitting at each hour boundary.
@@ -559,7 +596,7 @@ mod tests {
                 (40, 60, "IDLE", "cursor_primary"),
             ]
         );
-        let totals = summarize(&segments, &UtcZone);
+        let totals = summarize(&segments, &UtcZone, 0);
         assert_eq!((totals.active_ms, totals.idle_ms), (20 * MIN, 40 * MIN));
         assert_eq!(totals.observed_ms(), 60 * MIN, "never more than the window");
     }
@@ -573,7 +610,7 @@ mod tests {
         server_b.session = Some("s2".into()); // a second tab over the same hour
         let observed = iv("cursor_primary", "ACTIVE", 10, 20, "d1", 90);
         let segments = reconcile(&[server_a, server_b, observed], 0, 60 * MIN);
-        let totals = summarize(&segments, &UtcZone);
+        let totals = summarize(&segments, &UtcZone, 0);
         assert_eq!(totals.active_ms, 10 * MIN);
         assert_eq!(
             totals.unknown_ms,
@@ -587,7 +624,7 @@ mod tests {
         let mut active = iv("cursor_primary", "ACTIVE", 0, 10, "d1", 90);
         active.task = Some("task-1".into());
         let meeting = iv("server_meeting", "MEETING", 5, 20, "call", 95);
-        let totals = summarize(&reconcile(&[active, meeting], 0, 30 * MIN), &UtcZone);
+        let totals = summarize(&reconcile(&[active, meeting], 0, 30 * MIN), &UtcZone, 0);
         assert_eq!(totals.active_ms, 10 * MIN);
         assert_eq!(
             totals.meeting_ms,
@@ -604,7 +641,7 @@ mod tests {
         let mut away = iv("cursor_primary", "AWAY", 0, 10, "d1", 90);
         away.reason = Some("break".into());
         let idle = iv("cursor_primary", "IDLE", 0, 10, "d2", 90);
-        let totals = summarize(&reconcile(&[away, idle], 0, 10 * MIN), &UtcZone);
+        let totals = summarize(&reconcile(&[away, idle], 0, 10 * MIN), &UtcZone, 0);
         assert_eq!(
             (totals.away_ms, totals.break_ms, totals.idle_ms),
             (10 * MIN, 10 * MIN, 0)
@@ -625,9 +662,9 @@ mod tests {
             reason: None,
             meeting: false,
         }];
-        let utc = summarize(&segments, &UtcZone);
+        let utc = summarize(&segments, &UtcZone, 0);
         assert_eq!((utc.by_hour[9], utc.by_hour[10]), (10 * MIN, 20 * MIN));
-        let ist = summarize(&segments, &FixedZone(5 * 3_600_000 + 30 * MIN));
+        let ist = summarize(&segments, &FixedZone(5 * 3_600_000 + 30 * MIN), 0);
         assert_eq!(ist.by_hour[15], 30 * MIN);
         assert_eq!(ist.by_hour.iter().sum::<i64>(), 30 * MIN);
     }
@@ -643,6 +680,156 @@ mod tests {
             start - ist_start,
             5 * 3_600_000 + 30 * MIN,
             "local midnight is earlier in UTC east of Greenwich"
+        );
+    }
+    // ── 30-minute slots ────────────────────────────────────────────────────────────────────────
+    const HOUR: i64 = 60 * MIN;
+    const DAY: i64 = 24 * HOUR;
+
+    fn active(start: i64, end: i64) -> Segment {
+        Segment {
+            start,
+            end,
+            state: "ACTIVE".into(),
+            source: "cursor_primary".into(),
+            confidence: 90,
+            task: None,
+            reason: None,
+            meeting: false,
+        }
+    }
+
+    /// An interval in epoch milliseconds (the `iv` helper above takes minutes).
+    fn ivms(source: &str, state: &str, start: i64, end: i64, device: &str) -> Iv {
+        Iv {
+            start,
+            end,
+            ..iv(source, state, 0, 0, device, 90)
+        }
+    }
+
+    /// Non-zero slots as `(index, minutes)`.
+    fn slots_of(segments: &[Segment], window_start: i64) -> Vec<(usize, i64)> {
+        summarize(segments, &UtcZone, window_start)
+            .by_slot
+            .iter()
+            .enumerate()
+            .filter(|(_, ms)| **ms != 0)
+            .map(|(index, ms)| (index, ms / MIN))
+            .collect()
+    }
+
+    #[test]
+    fn slots_follow_interval_overlap_not_start_time() {
+        let at = |h: i64, m: i64| h * HOUR + m * MIN;
+        // 09:00-10:00 -> slots 18, 19 (30 min each)
+        assert_eq!(
+            slots_of(&[active(at(9, 0), at(10, 0))], 0),
+            [(18, 30), (19, 30)]
+        );
+        // 09:30-10:30 -> slots 19, 20
+        assert_eq!(
+            slots_of(&[active(at(9, 30), at(10, 30))], 0),
+            [(19, 30), (20, 30)]
+        );
+        // 11:45-14:15 -> 15 + 4x30 + 15 minutes over SIX slots (23..=28), not five
+        assert_eq!(
+            slots_of(&[active(at(11, 45), at(14, 15))], 0),
+            [(23, 15), (24, 30), (25, 30), (26, 30), (27, 30), (28, 15)]
+        );
+        // 18:00-19:00 -> slots 36, 37
+        assert_eq!(
+            slots_of(&[active(at(18, 0), at(19, 0))], 0),
+            [(36, 30), (37, 30)]
+        );
+        // 08:30-09:30 -> slots 17, 18
+        assert_eq!(
+            slots_of(&[active(at(8, 30), at(9, 30))], 0),
+            [(17, 30), (18, 30)]
+        );
+    }
+
+    #[test]
+    fn slots_keep_millisecond_precision_and_sum_to_active() {
+        // Odd millisecond edges, several events inside one slot, one spanning a boundary.
+        let segments = [
+            active(9 * HOUR + 7, 9 * HOUR + 1_001),
+            active(9 * HOUR + 5_000, 9 * HOUR + 29 * MIN + 59_999),
+            active(9 * HOUR + 29 * MIN + 59_999, 9 * HOUR + 30 * MIN + 3),
+        ];
+        let totals = summarize(&segments, &UtcZone, 0);
+        assert_eq!(totals.by_slot.iter().sum::<i64>(), totals.active_ms);
+        // seg 1 + seg 2, plus the 1 ms of seg 3 before the 09:30 boundary; the other 3 ms fall in slot 19
+        assert_eq!(
+            totals.by_slot[18],
+            (1_001 - 7) + (29 * MIN + 59_999 - 5_000) + 1
+        );
+        assert_eq!(totals.by_slot[19], 3);
+    }
+
+    #[test]
+    fn overlapping_sources_count_a_minute_once() {
+        let legacy = ivms("legacy_os", "ACTIVE", 9 * HOUR, 10 * HOUR, "d1");
+        let cursor = ivms(
+            "cursor_primary",
+            "ACTIVE",
+            9 * HOUR + 15 * MIN,
+            9 * HOUR + 45 * MIN,
+            "d1",
+        );
+        let other_device = ivms(
+            "cursor_primary",
+            "ACTIVE",
+            9 * HOUR,
+            9 * HOUR + 30 * MIN,
+            "d2",
+        );
+        let segments = reconcile(&[legacy, cursor, other_device], 0, DAY);
+        let totals = summarize(&segments, &UtcZone, 0);
+        assert_eq!(
+            totals.active_ms, HOUR,
+            "09:00-10:00 is one hour of presence, however many sources saw it"
+        );
+        assert_eq!(totals.by_slot.iter().sum::<i64>(), HOUR);
+        assert_eq!(
+            (totals.by_slot[18], totals.by_slot[19]),
+            (30 * MIN, 30 * MIN)
+        );
+    }
+
+    #[test]
+    fn utc_midnight_crossing_splits_across_two_day_windows() {
+        let segments_of = |w0: i64, w1: i64| {
+            let ivs = [ivms(
+                "cursor_primary",
+                "ACTIVE",
+                DAY - 15 * MIN,
+                DAY + 15 * MIN,
+                "d1",
+            )];
+            summarize(&reconcile(&ivs, w0, w1), &UtcZone, w0)
+        };
+        let first = segments_of(0, DAY);
+        let second = segments_of(DAY, 2 * DAY);
+        assert_eq!((first.by_slot[47], first.active_ms), (15 * MIN, 15 * MIN));
+        assert_eq!((second.by_slot[0], second.active_ms), (15 * MIN, 15 * MIN));
+    }
+
+    #[test]
+    fn day_window_slot_zero_starts_at_the_window() {
+        // A +05:30 rollup zone: local midnight is 18:30 UTC the day before; slot 0 is 00:00-00:30 local.
+        let zone = FixedZone(5 * 3_600_000 + 30 * MIN);
+        let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let (w0, _) = day_window(day, &zone);
+        let local_0900 = w0 + 9 * HOUR;
+        let totals = summarize(&[active(local_0900, local_0900 + HOUR)], &zone, w0);
+        assert_eq!(
+            (totals.by_slot[18], totals.by_slot[19]),
+            (30 * MIN, 30 * MIN)
+        );
+        assert_eq!(
+            totals.by_hour[9], HOUR,
+            "the hourly view of the same time is unchanged"
         );
     }
 }

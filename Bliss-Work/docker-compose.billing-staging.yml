@@ -44,19 +44,10 @@
 #                                        the gateway disabled.
 #   RAZORPAY_KEY_SECRET                 Razorpay TEST-MODE key secret.
 #   RAZORPAY_WEBHOOK_SECRET              Dedicated TEST-MODE webhook secret
-#                                        (distinct from the key secret).
-#                                        NOT needed for DONATIONS (AEIV owns the
-#                                        one webhook); see the note in
-#                                        services/billing-svc/.env.staging.example.
-#   DONATIONS_ENABLED / DONATIONS_ALLOW_LIVE / DONATIONS_PAYPAL_ENABLED
-#                                        Donation checkout switches. Defaults
-#                                        true / false / false. Staging must
-#                                        keep ALLOW_LIVE=false.
-#   DONATION_RECONCILE_*                 Optional reconciliation tuning.
-#   BILLING_INTERNAL_TOKEN               Shared secret with the auth-svc that
-#                                        forwards AEIV events (donation test).
-#
-# Donation staging runbook: docs/operations/BLISSWORK_DONATION_DEPLOYMENT_PLAN.md
+#                                        (distinct from the key secret), for
+#                                        the legacy credit-purchase receiver.
+#   BILLING_INTERNAL_TOKEN               Shared secret with auth-svc (service
+#                                        to service calls).
 #
 # None of the above have real values anywhere in this repository. This file
 # only ever references them via ${VAR} substitution, which Docker Compose
@@ -141,24 +132,12 @@ services:
       RAZORPAY_ENABLED: ${RAZORPAY_ENABLED:-false}
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
-      # Legacy credit-purchase receiver only. NOT part of the donation flow: AEIV owns the single registered
-      # Razorpay webhook and the only copy of its signing secret (see the donation deployment plan).
+      # Legacy credit-purchase receiver only: AEIV owns the single registered Razorpay webhook and the only copy
+      # of its signing secret.
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
-      # Donation checkout (BlissWork-owned Razorpay USD orders). Safe defaults; a live key is refused unless
-      # DONATIONS_ALLOW_LIVE=true, which staging must never set. PayPal is not advertised.
-      DONATIONS_ENABLED: ${DONATIONS_ENABLED:-true}
-      DONATIONS_ALLOW_LIVE: ${DONATIONS_ALLOW_LIVE:-false}
-      DONATIONS_PAYPAL_ENABLED: ${DONATIONS_PAYPAL_ENABLED:-false}
-      # Retired paths stay OFF: AEIV owns the one Razorpay webhook; the hosted-checkout sync answers 410.
+      # The direct receiver stays OFF (404): AEIV owns the one Razorpay webhook.
       RAZORPAY_DIRECT_WEBHOOK_ENABLED: ${RAZORPAY_DIRECT_WEBHOOK_ENABLED:-false}
-      DONATIONS_AEIV_HOSTED_SYNC_ENABLED: ${DONATIONS_AEIV_HOSTED_SYNC_ENABLED:-false}
-      # Bounded, paced reconciliation (app/donation_service.reconcile_donations). Blank = the app default.
-      DONATION_RECONCILE_MIN_AGE_MINUTES: ${DONATION_RECONCILE_MIN_AGE_MINUTES:-5}
-      DONATION_RECONCILE_MAX_AGE_DAYS: ${DONATION_RECONCILE_MAX_AGE_DAYS:-30}
-      DONATION_RECONCILE_BATCH: ${DONATION_RECONCILE_BATCH:-50}
-      DONATION_RECONCILE_PAUSE_MS: ${DONATION_RECONCILE_PAUSE_MS:-150}
-      DONATION_ABANDON_HOURS: ${DONATION_ABANDON_HOURS:-24}
-      # Shared with the auth-svc that forwards AEIV events here (/internal/v1/billing/donations/*).
+      # Shared with auth-svc (service-to-service calls).
       BILLING_INTERNAL_TOKEN: ${BILLING_INTERNAL_TOKEN:-}
     ports:
       # Loopback-only, so this is reachable from the host for manual

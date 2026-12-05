@@ -1,0 +1,1 @@
+BENCHMARK: Redis ZRANGEBYSCORE ops: 1916 ops/s (52.20 ms per 100)

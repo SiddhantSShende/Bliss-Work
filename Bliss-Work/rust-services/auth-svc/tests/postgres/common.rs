@@ -6,7 +6,7 @@
 //! * A fresh database per test cloned from the template, so every test starts from a known empty state.
 //! * A superuser pool (`admin`) for seeding and ground truth ONLY; every service call goes through the `auth_user` pool.
 //! * The real axum router + middleware served on a loopback port; the JWKS URL points back at it, so bearer verification is the
-//!   production path. AEIV and billing-svc are in-process fakes on loopback ports (nothing leaves the test network).
+//!   production path. AEIV is an in-process fake on a loopback port (nothing leaves the test network).
 #![allow(
     dead_code,
     clippy::unwrap_used,
@@ -31,8 +31,8 @@ use auth_svc::state::{AppState, build_cryptor};
 use auth_svc::{adminsrc, aeiv, captcha, middleware, routes};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path as AxPath, Query, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bliss_auth::jwks::{HttpJwksFetcher, JwksCache, JwksConfig};
 use bliss_authz::{AuthzGuard, FailFastPolicy, GuardOptions};
@@ -47,7 +47,6 @@ use uuid::Uuid;
 
 pub const MIGRATIONS: &str = "/services/auth-svc/migrations";
 pub const INTERNAL_TOKEN: &str = "internal-token-0123456789abcdef-0123456789";
-pub const BILLING_TOKEN: &str = "billing-svc-token-0123456789abcdef-0123456789";
 pub const EVENT_KID: &str = "av1";
 pub const EVENT_SECRET: &str = "aeiv-test-secret-0123456789abcdef0123456789";
 pub const API_KID: &str = "bw1";
@@ -232,7 +231,6 @@ pub struct Env {
     pub base: String,
     pub http: reqwest::Client,
     pub aeiv: Arc<FakeAeiv>,
-    pub billing: Arc<FakeBilling>,
     counter: AtomicU64,
 }
 
@@ -271,7 +269,6 @@ impl Env {
         let addr = listener.local_addr().unwrap();
         let base = format!("http://{addr}");
         let aeiv = FakeAeiv::start().await;
-        let billing = FakeBilling::start().await;
 
         let mut vars: HashMap<String, String> = HashMap::new();
         for (k, v) in [
@@ -290,8 +287,6 @@ impl Env {
             ("AEIV_EVENT_SECRETS", format!("{EVENT_KID}:{EVENT_SECRET}")),
             ("AEIV_API_SECRETS", format!("{API_KID}:{API_SECRET}")),
             ("AEIV_API_BASE", format!("{}{API_PATH}", aeiv.base)),
-            ("BILLING_INTERNAL_BASE", billing.base.clone()),
-            ("BILLING_INTERNAL_TOKEN", BILLING_TOKEN.to_owned()),
             ("BLISSWORK_APP_URL", "https://app.test.invalid".to_owned()),
             ("SITE_ID", "site-a".to_owned()),
             ("TRUSTED_PROXY_HOPS", "1".to_owned()),
@@ -385,7 +380,6 @@ impl Env {
                 .build()
                 .unwrap(),
             aeiv,
-            billing,
             counter: AtomicU64::new(1),
         }
     }
@@ -636,8 +630,6 @@ struct AeivInner {
     n: u64,
     log: Vec<Value>,
     subs: HashMap<String, Value>,
-    donations: HashMap<String, Value>,
-    donation_errors: HashMap<String, u16>,
     pull_calls: Vec<String>,
     hidden: HashSet<String>,
     feed_afters: Vec<Option<String>>,
@@ -703,10 +695,8 @@ impl FakeAeiv {
                          "created_at": iso(0), "data": data});
         if record {
             i.log.push(env.clone());
-            if etype.starts_with("donation.") {
-                let id = env["data"]["donation_id"].as_str().unwrap().to_owned();
-                i.donations.insert(id, env["data"].clone());
-            } else {
+            // A `donation.*` event is a flow BlissWork does not support: the fake only keeps the subscription snapshots.
+            if !etype.starts_with("donation.") {
                 let r = env["data"]["organization_ref"].as_str().unwrap().to_owned();
                 i.subs.insert(r, env["data"].clone());
             }
@@ -720,15 +710,6 @@ impl FakeAeiv {
     }
     pub fn commit(&self, id: &str) {
         self.lock().hidden.remove(id);
-    }
-    pub fn set_donation(&self, id: &str, snap: Value) {
-        self.lock().donations.insert(id.to_owned(), snap);
-    }
-    pub fn force_donation_error(&self, id: &str, status: u16) {
-        self.lock().donation_errors.insert(id.to_owned(), status);
-    }
-    pub fn clear_donation_errors(&self) {
-        self.lock().donation_errors.clear();
     }
     pub fn force_feed(&self, status: u16, body: Value) {
         self.lock().feed_forced = Some((status, body.to_string()));
@@ -890,23 +871,6 @@ async fn aeiv_handler(State(me): State<Arc<FakeAeiv>>, req: Request) -> Response
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     if method == "GET" {
-        if let Some(id) = rel_path.strip_prefix("/donations/") {
-            let forced = i
-                .donation_errors
-                .get(id)
-                .or_else(|| i.donation_errors.get("*"))
-                .copied();
-            if let Some(f) = forced {
-                return json_resp(f, json!({"error": "forced"}));
-            }
-            return match i.donations.get(id) {
-                Some(s) => json_resp(
-                    200,
-                    json!({"object": "donation", "as_of": iso(0), "donation": s}),
-                ),
-                None => json_resp(404, json!({"error": "not_found", "message": "unknown"})),
-            };
-        }
         if let Some(id) = rel_path.strip_prefix("/subscriptions/") {
             return match i.subs.get(id) {
                 Some(s) => json_resp(
@@ -954,134 +918,15 @@ async fn aeiv_handler(State(me): State<Arc<FakeAeiv>>, req: Request) -> Response
             );
         }
     }
-    if method == "POST" {
-        if let Some(rest) = rel_path.strip_prefix("/organizations/")
-            && let Some(org) = rest.strip_suffix("/deleted")
-        {
-            i.deleted.push(org.to_owned());
-            return json_resp(
-                200,
-                json!({"organization_ref": org, "cancelled": [], "announced_deleted": []}),
-            );
-        }
+    if method == "POST"
+        && let Some(rest) = rel_path.strip_prefix("/organizations/")
+        && let Some(org) = rest.strip_suffix("/deleted")
+    {
+        i.deleted.push(org.to_owned());
+        return json_resp(
+            200,
+            json!({"organization_ref": org, "cancelled": [], "announced_deleted": []}),
+        );
     }
     json_resp(404, json!({"error": "not_found"}))
-}
-
-// ── fake billing-svc (internal donation contract) ────────────────────────────
-
-#[derive(Default)]
-struct BillingInner {
-    /// donation id -> billing-svc's own record
-    records: HashMap<String, Value>,
-    pending: Vec<Value>,
-    applies: Vec<Value>,
-    /// outcome for /apply (default "applied")
-    outcome: Option<Value>,
-    down: bool,
-    unauthorized_seen: u32,
-}
-
-pub struct FakeBilling {
-    inner: Mutex<BillingInner>,
-    pub base: String,
-}
-
-impl FakeBilling {
-    async fn start() -> Arc<Self> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let me = Arc::new(Self {
-            inner: Mutex::new(BillingInner::default()),
-            base,
-        });
-        let app = Router::new()
-            .route(
-                "/internal/v1/billing/donations/pending",
-                axum::routing::get(billing_pending),
-            )
-            .route(
-                "/internal/v1/billing/donations/apply",
-                axum::routing::post(billing_apply),
-            )
-            .route(
-                "/internal/v1/billing/donations/{id}",
-                axum::routing::get(billing_get),
-            )
-            .with_state(me.clone());
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        me
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, BillingInner> {
-        self.inner.lock().unwrap()
-    }
-    pub fn set_record(&self, id: &str, rec: Value) {
-        self.lock().records.insert(id.to_owned(), rec);
-    }
-    pub fn set_pending(&self, items: Vec<Value>) {
-        self.lock().pending = items;
-    }
-    pub fn set_outcome(&self, o: Option<Value>) {
-        self.lock().outcome = o;
-    }
-    pub fn set_down(&self, d: bool) {
-        self.lock().down = d;
-    }
-    pub fn applies(&self) -> Vec<Value> {
-        self.lock().applies.clone()
-    }
-    pub fn unauthorized_seen(&self) -> u32 {
-        self.lock().unauthorized_seen
-    }
-}
-
-fn billing_gate(me: &FakeBilling, h: &HeaderMap) -> Option<Response> {
-    let mut i = me.lock();
-    if i.down {
-        return Some(json_resp(503, json!({"error": "down"})));
-    }
-    if h.get("x-internal-token").and_then(|v| v.to_str().ok()) != Some(BILLING_TOKEN) {
-        i.unauthorized_seen += 1;
-        return Some(json_resp(401, json!({"error": "unauthorized"})));
-    }
-    None
-}
-
-async fn billing_pending(
-    State(me): State<Arc<FakeBilling>>,
-    h: HeaderMap,
-    Query(_q): Query<HashMap<String, String>>,
-) -> Response {
-    if let Some(r) = billing_gate(&me, &h) {
-        return r;
-    }
-    json_resp(200, json!({"donations": me.lock().pending.clone()}))
-}
-
-async fn billing_apply(State(me): State<Arc<FakeBilling>>, h: HeaderMap, body: Bytes) -> Response {
-    if let Some(r) = billing_gate(&me, &h) {
-        return r;
-    }
-    let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let mut i = me.lock();
-    i.applies.push(b);
-    let out = i.outcome.clone().unwrap_or_else(|| json!("applied"));
-    json_resp(200, json!({"outcome": out}))
-}
-
-async fn billing_get(
-    State(me): State<Arc<FakeBilling>>,
-    h: HeaderMap,
-    AxPath(id): AxPath<String>,
-) -> Response {
-    if let Some(r) = billing_gate(&me, &h) {
-        return r;
-    }
-    match me.lock().records.get(&id) {
-        Some(r) => json_resp(200, r.clone()),
-        None => json_resp(404, json!({"error": "not_found"})),
-    }
 }

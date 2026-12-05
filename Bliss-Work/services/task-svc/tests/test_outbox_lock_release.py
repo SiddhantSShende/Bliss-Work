@@ -23,8 +23,9 @@ from app.outbox import OutboxPoller
 
 
 class _FakeResult:
-    def __init__(self, rows: list) -> None:
+    def __init__(self, rows: list, rowcount: int = 0) -> None:
         self._rows = rows
+        self.rowcount = rowcount
 
     def all(self):
         return self._rows
@@ -52,8 +53,10 @@ class _FakeDb:
         self.executed.append((sql, params))
         if "pg_try_advisory_xact_lock" in sql:
             return _FakeResult([True])  # the drain lock is free
-        if sql.strip().upper().startswith("SELECT"):
+        if sql.strip().upper().startswith(("SELECT", "WITH")):
             return _FakeResult(self._select_rows)
+        if sql.strip().upper().startswith("UPDATE"):
+            return _FakeResult([], rowcount=1)
         return _FakeResult([])
 
     async def commit(self) -> None:
@@ -91,6 +94,19 @@ def _bypass_rls(monkeypatch):
     monkeypatch.setattr(outbox_module, "set_bypass_rls", _noop)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_drain_lock(monkeypatch):
+    """These unit tests drive `_drain_once` with fake sessions; the cross-replica advisory lock is orthogonal
+    (covered against real Postgres by tests/integration/test_outbox_single_drainer.py), so stub it to 'acquired'."""
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _lock(connect, key):
+        yield True
+
+    monkeypatch.setattr(outbox_module, "drain_lock", _lock)
+
+
 async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_sends(monkeypatch):
     good = _Row("good-1", "topic.a", "k1", {"small": True})
     bad = _Row("bad-1", "topic.a", "k2", {"huge": True})
@@ -101,6 +117,10 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
 
     def _session_factory():
         db = main_db if not sessions_created else _FakeDb()
+        if db is not main_db:
+            async def _completion_commit() -> None:
+                events.append("commit")
+            db.commit = _completion_commit
         sessions_created.append(db)
         return _FakeSessionCtx(db)
 
@@ -132,10 +152,11 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
     published = await poller._drain_once()  # noqa: SLF001
 
     assert published == 1  # only the non-oversized row
-    assert len(sessions_created) == 1  # no second session: it would wait on our row locks
-    # Exactly one commit, AFTER the healthy row was sent: committing earlier
-    # would release the SKIP LOCKED / advisory locks on rows still to be sent.
-    assert events == ["quarantine:['bad-1']", "send", "commit"]
+    assert len(sessions_created) == 2  # claim/quarantine plus fenced completion
+    assert sessions_created[0] is main_db
+    # The lease is committed before Kafka network I/O; fenced completion happens
+    # in a separate short transaction after the send.
+    assert events == ["quarantine:['bad-1']", "commit", "send", "commit"]
     assert producer.sent == ["k1"]
 
 

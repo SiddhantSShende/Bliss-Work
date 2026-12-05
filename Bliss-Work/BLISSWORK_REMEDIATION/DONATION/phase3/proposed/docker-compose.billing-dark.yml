@@ -1,0 +1,9 @@
+# PROPOSED (not applied): per-service image override for the donation DARK deploy of billing-svc only.
+# Used as an extra `-f` on the SAME compose invocation as the last deploy (backups/resource-limits-2026-11-25/dc.sh), e.g.
+#   BILLING_DARK_TAG=<tag> dc.sh -f BLISSWORK_REMEDIATION/DONATION/phase3/proposed/docker-compose.billing-dark.yml up -d --no-build --no-deps billing-svc
+# It changes ONLY the image reference of billing-svc; every other service keeps $IMAGE_TAG (.deploy/last-good = 3d28c0ce), and
+# .deploy/last-good is NOT modified (it names one tag for the whole fleet). Rollback = run the same command WITHOUT this file.
+# No environment variable, secret, port, volume or limit is touched.
+services:
+  billing-svc:
+    image: ${REGISTRY_PREFIX:-task-board}/billing-svc:${BILLING_DARK_TAG:?set BILLING_DARK_TAG to the externally built tag}

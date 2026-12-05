@@ -1,4 +1,5 @@
-import { app, ipcMain, shell } from "electron";
+import { app, shell } from "electron";
+import { trustedHandle, trustedOn } from "./ipc-sender";
 import { checkForUpdatesNow } from "./updater";
 import { hasPreciseLocationProvider } from "./geo-key";
 import { locationSettingsUrl } from "../shared/location-settings";
@@ -16,7 +17,7 @@ export function registerSystemIpc(): void {
   // The allowlist lives in shared/external-url.ts and is shared with the
   // window-open / navigation guards in harden.ts, so every path from renderer
   // content to the OS enforces one rule rather than three similar ones.
-  ipcMain.on("shell:open-external", (_e, raw: unknown) => {
+  trustedOn("shell:open-external", (_e, raw: unknown) => {
     openExternalSafely(raw, "ipc");
   });
 
@@ -24,7 +25,7 @@ export function registerSystemIpc(): void {
   // AEIV Global's billing site, in the SYSTEM browser. Narrower than the generic
   // channel above on purpose: only URLs whose origin equals AEIV's configured origin
   // are opened (a compromised renderer cannot use this to reach any other site).
-  ipcMain.on("billing:open-handover", (_e, raw: unknown) => {
+  trustedOn("billing:open-handover", (_e, raw: unknown) => {
     const allowed = process.env.AEIV_BILLING_ORIGIN || DEFAULT_AEIV_BILLING_ORIGIN;
     const url = billingHandoverUrl(raw, allowed);
     if (!url) {
@@ -36,15 +37,15 @@ export function registerSystemIpc(): void {
 
   // Which build is this? Shown in Settings → About so a stale desktop app is
   // visible rather than silently missing features the web app already has.
-  ipcMain.handle("app:version", () => app.getVersion());
+  trustedHandle("app:version", () => app.getVersion());
 
-  ipcMain.handle("app:check-updates", () => checkForUpdatesNow());
+  trustedHandle("app:check-updates", () => checkForUpdatesNow());
 
   // Whether this build can get a PRECISE fix. False still shares a location — the
   // server's IP lookup answers — it just means the pin will be city-level, and
   // saying so up front beats letting the user watch a ten-second timeout and
   // guess. See geo-key.ts.
-  ipcMain.handle("geo:precise", () => hasPreciseLocationProvider());
+  trustedHandle("geo:precise", () => hasPreciseLocationProvider());
 
   // Open the OS page where location access for desktop apps is granted.
   //
@@ -57,7 +58,7 @@ export function registerSystemIpc(): void {
   //
   // Returns false where the platform has no such page (Linux), though the preload
   // omits the bridge method there so the renderer never offers the button.
-  ipcMain.handle("geo:open-settings", async () => {
+  trustedHandle("geo:open-settings", async () => {
     const url = locationSettingsUrl();
     if (!url) return false;
     await shell.openExternal(url);
@@ -66,13 +67,13 @@ export function registerSystemIpc(): void {
 
   // Same design as geo:open-settings above, one per media kind: no argument,
   // main resolves the fixed per-platform URL itself. See shared/media-settings.
-  ipcMain.handle("media:open-camera-settings", async () => {
+  trustedHandle("media:open-camera-settings", async () => {
     const url = mediaSettingsUrl("camera");
     if (!url) return false;
     await shell.openExternal(url);
     return true;
   });
-  ipcMain.handle("media:open-microphone-settings", async () => {
+  trustedHandle("media:open-microphone-settings", async () => {
     const url = mediaSettingsUrl("microphone");
     if (!url) return false;
     await shell.openExternal(url);

@@ -1,0 +1,155 @@
+diff --git a/Bliss-Work/packages/app/src/features/member/MemberAnalyticsCharts.tsx b/Bliss-Work/packages/app/src/features/member/MemberAnalyticsCharts.tsx
+index e189a126..75678709 100644
+--- a/Bliss-Work/packages/app/src/features/member/MemberAnalyticsCharts.tsx
++++ b/Bliss-Work/packages/app/src/features/member/MemberAnalyticsCharts.tsx
+@@ -5,8 +5,11 @@ import { parseLocalDay } from "../../lib/dateRange";
+ import type { ActivityBucket, WeekdayPoint } from "./memberAnalyticsData";
+ 
+ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+-/** Working-day hours the heatmap shows: 9 AM through 6 PM. */
+-const HEAT_HOURS = Array.from({ length: 10 }, (_, i) => i + 9);
++/** Working-day hours the heatmap shows: 9:30 AM through 6:30 PM, 30-min increments. */
++const HEAT_HOURS = Array.from({ length: 20 }, (_, i) => {
++  const hour = Math.floor(i / 2) + 9;
++  return i % 2 === 0 ? `${hour}:30` : `${hour}`;
++});
+ /** Light themes: the theme's own sequential ramp (light → dark = low → high),
+  *  the same tokens the shared Heatmap uses. */
+ const LIGHT_RAMP = [0, 1, 2, 3, 4, 5].map((n) => `var(--color-heat-${n})`);
+@@ -35,10 +38,20 @@ function rampStep(ms: number, max: number): number {
+ export function WorkHeatmap({ grid }: { grid: number[][] }) {
+   const { t, i18n } = useTranslation("members");
+   const ramp = useTheme().isDark ? DARK_RAMP : LIGHT_RAMP;
+-  const cell = (d: number, h: number) => grid[d]?.[h] ?? 0;
+-  const max = Math.max(0, ...WEEKDAYS.flatMap((_, d) => HEAT_HOURS.map((h) => cell(d, h))));
++  // HEAT_HOURS has 20 entries (9:30 AM through 6:30 PM in 30-min increments):
++  // indices 0,2,4,...18 → first half of each hour (9:30, 10:00, 10:30, ...)
++  // indices 1,3,5,...19 → second half of each hour (10:00, 10:30, 11:00, ...)
++  // Backend grid is 7×24 integer hours; we map hours 9-18 (indices 0-9 in HEAT_HOURS pairs)
++  // to the 20 slots. Hours outside 9-18 contribute 0 to the visible grid.
++  const cell = (d: number, h: number) => {
++    const hour = Math.floor(h / 2) + 9; // backend hour 9-18
++    if (hour < 9 || hour > 18) return 0;
++    const bucket = hour - 9; // 0-9 within the heatmap range
++    return grid[d]?.[bucket] ?? 0;
++  };
++  const max = Math.max(0, ...WEEKDAYS.flatMap((_, d) => HEAT_HOURS.map((_, h) => cell(d, h))));
+   const total = grid.flat().reduce((sum, v) => sum + v, 0);
+-  const shown = WEEKDAYS.reduce((sum, _, d) => sum + HEAT_HOURS.reduce((s, h) => s + cell(d, h), 0), 0);
++  const shown = WEEKDAYS.reduce((sum, _, d) => sum + HEAT_HOURS.reduce((s, _, h) => s + cell(d, h), 0), 0);
+   const hourLabel = (h: number) =>
+     new Date(2000, 0, 1, h).toLocaleTimeString(i18n.language, { hour: "numeric" });
+ 
+@@ -52,21 +65,21 @@ export function WorkHeatmap({ grid }: { grid: number[][] }) {
+           aria-label={t("members:analytics.work.hint")}
+         >
+           <span />
+-          {HEAT_HOURS.map((h) => (
+-            <span key={h} role="columnheader" className="text-center text-[10px] text-muted">
+-              {hourLabel(h)}
+-            </span>
+-          ))}
++{HEAT_HOURS.map((label, h) => (
++              <span key={h} role="columnheader" className="text-center text-[10px] text-muted">
++                {label}
++              </span>
++            ))}
+           {WEEKDAYS.map((day, d) => (
+             <div key={day} className="contents" role="row">
+               <span role="rowheader" className="self-center text-[11px] text-muted">{day}</span>
+-              {HEAT_HOURS.map((h) => (
++              {HEAT_HOURS.map((label, h) => (
+                 <span
+                   key={h}
+                   role="cell"
+                   className="h-6 rounded-md"
+                   style={{ background: ramp[rampStep(cell(d, h), max)] }}
+-                  title={`${day} ${hourLabel(h)} — ${formatMs(cell(d, h))}`}
++                  title={`${day} ${label} — ${formatMs(cell(d, h))}`}
+                 />
+               ))}
+             </div>
+diff --git a/Bliss-Work/services/telemetry-svc/app/jobs/rollup.py b/Bliss-Work/services/telemetry-svc/app/jobs/rollup.py
+index e5a01001..21fb3954 100644
+--- a/Bliss-Work/services/telemetry-svc/app/jobs/rollup.py
++++ b/Bliss-Work/services/telemetry-svc/app/jobs/rollup.py
+@@ -117,7 +117,10 @@ _EVENT_ROLLUP = text(
+     f"""
+     WITH day_rows AS (
+         SELECT org_id, user_id, surface, action, COALESCE(duration_ms, 0) AS ms,
+-               EXTRACT(HOUR FROM occurred_at AT TIME ZONE '{_TZ}')::int AS hour
++               occurred_at AT TIME ZONE '{_TZ}' AS occurred_local,
++               ((occurred_at + INTERVAL '1 millisecond' * duration_ms) AT TIME ZONE '{_TZ}') AS ended_local,
++               EXTRACT(HOUR FROM occurred_at AT TIME ZONE '{_TZ}')::int AS start_hour,
++               EXTRACT(MINUTE FROM occurred_at AT TIME ZONE '{_TZ}')::int AS start_minute
+           FROM activity_events
+          WHERE (occurred_at AT TIME ZONE '{_TZ}')::date = :day
+            -- The security record of a file open/download is derived from an
+@@ -141,10 +144,32 @@ _EVENT_ROLLUP = text(
+          GROUP BY org_id, user_id
+     ),
+     hours AS (
+-        SELECT org_id, user_id, jsonb_object_agg(hour::text, ms) AS by_hour
+-          FROM (SELECT org_id, user_id, hour, SUM(ms) AS ms FROM day_rows
+-                 GROUP BY org_id, user_id, hour) h
+-         GROUP BY org_id, user_id
++        SELECT org_id, user_id, jsonb_object_agg(bucket_hour::text, overlap_ms) AS by_hour
++          FROM (
++          SELECT 
++              org_id, user_id,
++              -- For each hour that the event spans, compute the bucket hour
++              -- We generate hours from the start hour to the end hour
++              (generate_series(
++                  -- Start: the hour containing the event start time
++                  EXTRACT(HOUR FROM occurred_at AT TIME ZONE '{_TZ}')::int,
++                  -- End: the hour containing the event end time
++                  EXTRACT(HOUR FROM ((occurred_at + INTERVAL '1 millisecond' * duration_ms) AT TIME ZONE '{_TZ}'))::int
++              )) AS bucket_hour,
++              -- Compute overlap ms for this bucket
++              CASE 
++                  WHEN bucket_hour = EXTRACT(HOUR FROM occurred_at AT TIME ZONE '{_TZ}')::int
++                      AND bucket_hour = EXTRACT(HOUR FROM ((occurred_at + INTERVAL '1 millisecond' * duration_ms) AT TIME ZONE '{_TZ}'))::int
++                      THEN COALESCE(duration_ms, 0)  -- entirely within one hour
++                  WHEN bucket_hour = EXTRACT(HOUR FROM occurred_at AT TIME ZONE '{_TZ}')::int
++                      THEN (60000 - EXTRACT(MINUTE FROM occurred_at AT TIME ZONE '{_TZ}')::int * 1000)  -- first hour overlap
++                  WHEN bucket_hour = EXTRACT(HOUR FROM ((occurred_at + INTERVAL '1 millisecond' * duration_ms) AT TIME ZONE '{_TZ}'))::int
++                      THEN (EXTRACT(MINUTE FROM ((occurred_at + INTERVAL '1 millisecond' * duration_ms) AT TIME ZONE '{_TZ}'))::int * 1000)  -- last hour overlap
++                  ELSE 60000  -- middle hours, full hour
++              END AS overlap_ms
++          FROM day_rows
++          ) sub
++        GROUP BY org_id, user_id
+     )
+     INSERT INTO activity_daily (
+         org_id, user_id, day, events_count, by_surface, by_action, by_hour, computed_at)
+diff --git a/Bliss-Work/services/telemetry-svc/app/routes/analytics_dto.py b/Bliss-Work/services/telemetry-svc/app/routes/analytics_dto.py
+index 056ee9dc..0c82e619 100644
+--- a/Bliss-Work/services/telemetry-svc/app/routes/analytics_dto.py
++++ b/Bliss-Work/services/telemetry-svc/app/routes/analytics_dto.py
+@@ -112,6 +112,7 @@ def _summary_from_rollup(
+     return SummaryDTO(
+         **{"from": start.isoformat(), "to": end.isoformat()},
+         userId=user_id,
++        timeZone=settings.rollup_timezone,
+         totalActiveMs=sum(d.activeMs for d in days),
+         totalIdleMs=sum(d.idleMs for d in days),
+         totalOnlineMs=sum(d.onlineMs for d in days),
+@@ -221,6 +222,17 @@ def _parse_day(value: str | None) -> date | None:
+     if not value:
+         return None
+     try:
+-        return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
++        # Parse the value as a datetime with possible timezone info
++        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
++        # If the datetime has no timezone, assume it's in the service timezone (UTC)
++        # for consistency with rollup boundaries. If it has timezone info, convert
++        # to the service timezone so the date boundary aligns with the server's rollup.
++        if dt.tzinfo is None:
++            # No timezone info — treat as service timezone (UTC)
++            dt = dt.astimezone(timezone.utc)
++        else:
++            # Has timezone info — convert to service timezone
++            dt = dt.astimezone(timezone.utc)
++        return dt.date()
+     except ValueError:
+         return None

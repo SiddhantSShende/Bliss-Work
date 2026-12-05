@@ -8,8 +8,12 @@
       text, never via dangerouslySetInnerHTML). script-src 'self' blocks injected
       inline scripts. style-src allows 'unsafe-inline' because framer-motion /
       sonner set inline style attributes. connect-src permits the API/WS origins:
-      https/wss in production and http/ws localhost in dev. object-src 'none'
-      closes plugin vectors.
+      https/wss in production and http/ws localhost in dev. The localhost
+      sources below are DEV-ONLY: the production build (apps/web/vite.config.ts
+      productionCsp, src/prodCsp.ts) strips them from this meta tag, and the
+      edge header policy in infra/caddy/Caddyfile* never carries them. Keep
+      them here only so `npm run web` can reach the local services.
+      object-src 'none' closes plugin vectors.
 
       frame-src 'self' blob: is for in-app document preview (Lightbox's
       DocFrame): a shared PDF/text attachment is fetched via `connect-src` into
@@ -24,21 +28,45 @@
       Clickjacking is closed by the real Content-Security-Policy: frame-ancestors
       'none' HTTP header (plus X-Frame-Options: DENY) set at the Caddy edge — see
       infra/caddy/Caddyfile{,.waf}.
-
-      Razorpay Standard Checkout (donations, Settings > Support): script-src names ONLY
-      https://checkout.razorpay.com (checkout.js is injected lazily when a donor starts a payment) and
-      frame-src names ONLY https://api.razorpay.com + https://checkout.razorpay.com (the payment
-      iframe). Nothing else is widened. The edge Caddy header CSP must allow the same two origins.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob: https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>BlissWork</title>
+    <!--
+      SEO posture of this origin: it is the signed-in application, not a public
+      site, so NOTHING on it is indexable. The same directive is sent as an
+      X-Robots-Tag header by the edge (infra/caddy/Caddyfile*); the tag here
+      covers a copy of the bundle served without that header. There is
+      deliberately no canonical URL: every route here is noindex, and a canonical
+      on a noindex page sends crawlers a contradictory signal. See BLISSWORK_SEO/.
+
+      The description and Open Graph tags are generic on purpose. They are static,
+      identical for every route and every visitor, and describe the product — never
+      an organisation, project, task, meeting or person — because this shell is
+      what link unfurlers (chat apps previewing a shared /join or /invite link)
+      read: they do not run JavaScript. No og:url / og:image: a URL here could
+      carry an invite token, and there is no brand image asset to point at.
+    -->
+    <meta name="robots" content="noindex, nofollow" />
+    <meta
+      name="description"
+      content="BlissWork is a team workspace for messaging, tasks, meetings and calls. Sign in to continue."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BlissWork" />
+    <meta property="og:title" content="BlissWork" />
+    <meta
+      property="og:description"
+      content="BlissWork is a team workspace for messaging, tasks, meetings and calls. Sign in to continue."
+    />
+    <meta name="twitter:card" content="summary" />
     <script src="/theme-init.js"></script>
   </head>
   <body>
+    <noscript>BlissWork needs JavaScript to run. Please enable JavaScript and reload this page.</noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

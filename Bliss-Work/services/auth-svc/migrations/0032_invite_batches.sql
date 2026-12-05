@@ -24,16 +24,4 @@ CREATE INDEX IF NOT EXISTS idx_invite_batches_org ON invite_batches (org_id);
 
 ALTER TABLE invite_batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invite_batches FORCE  ROW LEVEL SECURITY;
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies
-        WHERE policyname = 'org_isolation' AND tablename = 'invite_batches'
-    ) THEN
-        CREATE POLICY org_isolation ON invite_batches
-            USING      (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid
-                        OR current_setting('app.bypass_rls', true) = 'on')
-            WITH CHECK (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid
-                        OR current_setting('app.bypass_rls', true) = 'on');
-    END IF;
-END $$;
+SELECT apply_org_isolation('invite_batches');

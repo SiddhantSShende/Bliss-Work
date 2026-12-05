@@ -16,6 +16,7 @@
 
 pub mod config;
 pub mod error;
+pub mod lock;
 pub mod migrate;
 pub mod pool;
 #[cfg(feature = "system-scope")]

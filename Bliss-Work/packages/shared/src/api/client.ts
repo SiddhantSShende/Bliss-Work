@@ -1118,12 +1118,28 @@ export class ApiClient {
    */
   taskDiscussions(taskIds: string[]) {
     if (taskIds.length === 0) return Promise.resolve([] as TaskDiscussionSummaryDTO[]);
-    return this.req(
-      this.cfg.messagingBase,
-      `/api/v1/tasks/discussions?taskIds=${taskIds.join(",")}`,
-      {},
-      z.array(TaskDiscussionSummaryDTO),
-    );
+    // Keep every URL comfortably below proxy request-line limits. The server also
+    // enforces this bound; batching preserves the one logical result without
+    // creating a 70KB+ URL for a large task roster.
+    const batches: string[][] = [];
+    for (let i = 0; i < taskIds.length; i += 200) batches.push(taskIds.slice(i, i + 200));
+    return (async () => {
+      const results: TaskDiscussionSummaryDTO[][] = Array.from({ length: batches.length });
+      let next = 0;
+      const worker = async () => {
+        while (next < batches.length) {
+          const index = next++;
+          results[index] = await this.req(
+            this.cfg.messagingBase,
+            `/api/v1/tasks/discussions?taskIds=${batches[index]!.join(",")}`,
+            {},
+            z.array(TaskDiscussionSummaryDTO),
+          );
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, batches.length) }, worker));
+      return results.flat();
+    })();
   }
   /** Send through a task's "Chat" entry point — DM or channel, whichever
    *  `target` names. Creates the discussion (and, for a DM's first message,
@@ -2649,40 +2665,6 @@ export class ApiClient {
     body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
   ) {
     return this.billing.billingConfirmPurchase(purchaseId, body);
-  }
-
-  /** Donations: BlissWork creates its own Razorpay USD order and the donor pays in Razorpay Checkout inside
-   *  the app. A browser callback never settles a donation; only `billingVerifyDonation`/`billingRefreshDonation`
-   *  answers (the backend re-checks with Razorpay) do. */
-  billingDonationConfig() {
-    return this.billing.billingDonationConfig();
-  }
-  billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
-    return this.billing.billingInitiateDonation(amountUsd, idempotencyKey);
-  }
-  billingCheckoutDonation(donationId: string) {
-    return this.billing.billingCheckoutDonation(donationId);
-  }
-  billingVerifyDonation(
-    donationId: string,
-    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
-  ) {
-    return this.billing.billingVerifyDonation(donationId, body);
-  }
-  billingRefreshDonation(donationId: string) {
-    return this.billing.billingRefreshDonation(donationId);
-  }
-  billingCancelDonation(donationId: string) {
-    return this.billing.billingCancelDonation(donationId);
-  }
-  billingListDonations(limit?: number, before?: string) {
-    return this.billing.billingListDonations(limit, before);
-  }
-  billingGetDonation(donationId: string) {
-    return this.billing.billingGetDonation(donationId);
-  }
-  billingDonationReceipt(donationId: string) {
-    return this.billing.billingDonationReceipt(donationId);
   }
 
   /** Single task assigned to me at ANY status — used by the inbox detail view so

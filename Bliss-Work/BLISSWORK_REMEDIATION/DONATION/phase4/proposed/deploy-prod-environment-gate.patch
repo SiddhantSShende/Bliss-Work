@@ -1,0 +1,12 @@
+--- a/.github/workflows/deploy-prod.yml	2026-12-04 07:23:19.485527601 +0000
++++ b/.github/workflows/deploy-prod.yml	2026-12-04 07:23:19.509165573 +0000
+@@ -55,6 +55,9 @@
+ jobs:
+   deploy:
+     name: Deploy to production
++    # Requires a manual approval by the reviewers configured on the GitHub Environment named "production"
++    # (Settings > Environments > production > Required reviewers). Applies to BOTH the CI-triggered path and workflow_dispatch.
++    environment: production
+     runs-on: ubuntu-latest
+     timeout-minutes: 30
+     # Manual dispatch always runs; the CI-triggered path only on a green run.

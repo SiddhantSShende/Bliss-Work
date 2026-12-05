@@ -53,7 +53,8 @@ SSH_CMD="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20
 
 echo "shipping $SRC -> $BACKUP_REMOTE"
 if ! rsync -a --human-readable --stats \
-      --include='*.sql.enc' --include='*.tar.enc' --exclude='*' \
+      --include='*.sql.enc' --include='*.tar.enc' --include='bk-*.manifest.json' --include='bk-*.manifest.json.sig' \
+      --include='bk-*.restore-test.json' --include='bk-*.restore-test.json.sig' --exclude='*' \
       -e "$SSH_CMD" "$SRC"/ "$BACKUP_REMOTE"/ 2>&1 | tail -6; then
   echo "OFFSITE FAILED: rsync returned non-zero" >&2
   exit 1

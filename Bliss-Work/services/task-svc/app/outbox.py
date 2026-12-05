@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 from aiokafka import AIOKafkaProducer
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 from sqlalchemy import text
-from kafka_lazy_producer import LazyKafkaProducer
+from kafka_lazy_producer import LazyKafkaProducer, NotAttempted, send_batch_and_wait, send_batch_stop_on_failure
 from kafka_security import kafka_security_kwargs
 
 from .config import settings
-from .db import session, set_bypass_rls
+from .db import get_engine, session, set_bypass_rls
 from .logging_setup import log
 from .outbox_dlq import (
     MAX_PUBLISH_ATTEMPTS,
@@ -19,12 +20,23 @@ from .outbox_dlq import (
     payload_bytes,
     quarantine_oversize,
     record_publish_failure,
+    claim_rows,
+    complete_rows,
+    release_failed_rows,
+    release_claim,
+    start_lease_renewal,
+    drain_lock,
 )
 from tracing import inject_headers
 
 _tracer = trace.get_tracer(__name__)
 
 _POLL_INTERVAL = 0.5  # seconds
+# Publish strategy. Default is the original strict serial stop-at-first-failure: nothing behind a failed row is ever
+# offered to the broker (no duplicates, no reordering). TASK_SVC_OUTBOX_CONCURRENT_PUBLISH=1 opts in to the key-aware
+# concurrent sender (different keys in parallel, a key's own rows strictly in order); it is faster for batches that span
+# many keys but offers other keys' rows in the same drain as a failed row. Owner decision — see Phase 6B report.
+_CONCURRENT_PUBLISH = os.environ.get("TASK_SVC_OUTBOX_CONCURRENT_PUBLISH", "0") == "1"
 _BACKOFF_CAP = 30.0  # seconds — max wait between retries after a publish failure
 # After the first failure, only re-log every Nth consecutive one.
 _FAILURE_LOG_EVERY = 10
@@ -77,10 +89,15 @@ class OutboxPoller:
         self._stop.set()
         if self._task is not None:
             try:
+                # On timeout wait_for CANCELS the task and waits for it to finish, which runs the claim release above.
                 await asyncio.wait_for(self._task, timeout=5.0)
             except asyncio.TimeoutError:
-                self._task.cancel()
-        await self._lazy_producer.stop()
+                pass
+        try:
+            # A frozen broker must not hold the process past its stop grace period: the producer flush is bounded.
+            await asyncio.wait_for(self._lazy_producer.stop(), timeout=5.0)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+            log.warning("outbox_producer_stop_timed_out")
         log.info("outbox_poller_stopped")
 
     async def _run(self) -> None:
@@ -122,6 +139,84 @@ class OutboxPoller:
                 backoff = min(backoff * 2, _BACKOFF_CAP)
 
     async def _drain_once(self) -> int:
+        # One replica drains per cycle (B-AUTH-16: per-key order); leases below handle a crashed drainer's rows.
+        async with drain_lock(lambda: get_engine().connect(), _DRAIN_LOCK_KEY) as got:
+            if not got:
+                return 0
+            return await self._drain_locked()
+
+    async def _drain_locked(self) -> int:
+        producer = await self._ensure_producer()
+        async with session() as db:
+            await set_bypass_rls(db)
+            owner, rows = await claim_rows(db, 100, service="task-svc")
+            if not rows:
+                await db.commit()
+                return 0
+            oversize = [r for r in rows if payload_bytes(r.payload) > MAX_PUBLISH_BYTES]
+            if oversize:
+                await quarantine_oversize(db, [str(r.id) for r in oversize], service="task-svc")
+            oversize_ids = {r.id for r in oversize}
+            rows = [r for r in rows if r.id not in oversize_ids]
+            await db.commit()
+
+        records: list[dict] = []
+        for row in rows:
+            payload = json.loads(row.payload) if isinstance(row.payload, str) else row.payload
+            records.append({
+                "topic": row.topic,
+                "value": payload,
+                "key": row.kafka_key,
+                "headers": inject_headers(),
+            })
+        renewer = start_lease_renewal(session, owner, prepare=set_bypass_rls)  # keeps the lease alive if the publish outlasts it
+        try:
+            outcomes = await (send_batch_and_wait if _CONCURRENT_PUBLISH else send_batch_stop_on_failure)(producer, records)
+        except asyncio.CancelledError:
+            renewer.cancel()
+            # Shutdown/cancellation while the batch is in flight is not a broker verdict: hand the claim back NOW (no attempt
+            # charged) instead of leaving it leased for LEASE_SECONDS, and let the cancellation continue.
+            await asyncio.shield(self._release_claim(owner))
+            raise
+        finally:
+            renewer.cancel()
+
+        published_ids: list[str] = []
+        failure: BaseException | None = None
+        failed_ids: list[str] = []
+        # Per key, successes always form a prefix (send_batch_and_wait stops a key at its first failure), so every
+        # successful row can be completed without breaking per-key order; only real failures are charged an attempt.
+        # NotAttempted rows (the tail of a failed key) are released by release_failed_rows without being charged.
+        for row, outcome in zip(rows, outcomes):
+            if outcome is None:
+                published_ids.append(str(row.id))
+            elif isinstance(outcome, NotAttempted):
+                continue
+            else:
+                failure = failure or outcome
+                failed_ids.append(str(row.id))
+
+        async with session() as db:
+            await set_bypass_rls(db)
+            if published_ids:
+                await complete_rows(db, published_ids, owner)
+            if failure is not None:
+                await release_failed_rows(db, failed_ids, owner, failure, service="task-svc")
+            await db.commit()
+        if failure is not None:
+            raise RuntimeError("outbox publish failed; backing off") from failure
+        return len(published_ids)
+
+    async def _release_claim(self, owner: str) -> None:
+        try:
+            async with session() as db:
+                await set_bypass_rls(db)
+                await release_claim(db, owner)
+                await db.commit()
+        except Exception:  # noqa: BLE001 — best effort; the lease expiry still recovers the rows
+            log.warning("outbox_claim_release_failed", owner=owner)
+
+    async def _drain_once_legacy(self) -> int:
         producer = await self._ensure_producer()
         async with session() as db:
             # Cross-org background worker. The outbox table itself carries no

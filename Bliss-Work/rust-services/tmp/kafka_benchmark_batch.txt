@@ -1,0 +1,1 @@
+BENCHMARK: Batch (100 msgs): 213.64 ms (468 msg/s)

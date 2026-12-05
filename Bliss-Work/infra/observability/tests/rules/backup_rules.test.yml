@@ -1,0 +1,203 @@
+rule_files:
+- ../../prometheus/rules/backup.yml
+- ../../prometheus/rules/billing_deletion.yml
+evaluation_interval: 1m
+tests:
+- name: a failed backup run is critical after 5 minutes and clears when the next run succeeds
+  interval: 1m
+  input_series:
+  - series: blisswork_backup_last_run_ok{job="blisswork_backup"}
+    values: 0x20 1x20
+  alert_rule_test:
+  - alertname: BackupFailed
+    eval_time: 3m
+    exp_alerts: []
+  - alertname: BackupFailed
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_backup}
+      exp_annotations:
+        summary: "the last database backup run failed"
+        description: "scripts/backup-db.sh exited non-zero (a failed database, globals, media or manifest step; no partial set is left behind). Read `journalctl -u blisswork-backup`. Until a run succeeds, deletion verification sees only the previous set and goes stale."
+  - alertname: BackupFailed
+    eval_time: 30m
+    exp_alerts: []
+
+- name: artifacts written but manifest missing (signing key problem) is critical
+  interval: 1m
+  input_series:
+  - series: blisswork_backup_artifacts_ok{job="blisswork_backup"}
+    values: 1x20
+  - series: blisswork_backup_manifest_ok{job="blisswork_backup"}
+    values: 0x20
+  alert_rule_test:
+  - alertname: BackupManifestNotWritten
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_backup}
+      exp_annotations:
+        summary: "backup artifacts were written but no signed manifest was produced"
+        description: "Typically the signing key (BACKUP_MANIFEST_SIGNING_KEY) is missing or unreadable on the backup host. Without a signed manifest the set is not usable as deletion evidence."
+
+- name: a stale backup and a stale manifest fire only past the 26 hour window; a fresh one does not
+  interval: 4m
+  input_series:
+  - series: blisswork_backup_last_success_timestamp_seconds{job="blisswork_backup"}
+    values: 90000x1000       # 25 h after the epoch of the test clock
+  - series: blisswork_backup_manifest_last_success_timestamp_seconds{job="blisswork_backup"}
+    values: 90000x1000
+  alert_rule_test:
+  - alertname: BackupStale
+    eval_time: 26h          # 1 h old
+    exp_alerts: []
+  - alertname: BackupStale
+    eval_time: 52h          # 27 h old, for > 10 m
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_backup}
+      exp_annotations:
+        summary: "no successful database backup for more than 26 hours"
+        description: "The newest good backup is older than the freshness window (26 h). Every deletion is blocked with backup_stale until a new backup succeeds."
+  - alertname: BackupManifestStale
+    eval_time: 52h
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_backup}
+      exp_annotations:
+        summary: "no signed backup manifest for more than 26 hours"
+        description: "Backups may be running but not producing signed evidence. Deletion verification will report backup_stale / backup_missing / backup_manifest_untrusted."
+
+- name: nothing ever reported is a warning, not a page
+  interval: 30m
+  input_series:
+  - series: up{job="prometheus"}
+    values: 1x120
+  alert_rule_test:
+  - alertname: BackupNeverReported
+    eval_time: 20h
+    exp_alerts: []
+  - alertname: BackupNeverReported
+    eval_time: 40h
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "no backup success has ever been reported to the Pushgateway"
+        description: "The backup job is not installed, has never succeeded, or its metrics are not reaching the Pushgateway at 127.0.0.1:9099 (best-effort push). Deletion stays blocked (backup_verification_not_configured / backup_missing)."
+  - alertname: RestoreTestNeverReported
+    eval_time: 40h
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "no restore-test success has ever been reported to the Pushgateway"
+        description: "The restore-test timer is not installed or has never passed. This is the state of production until the backup infrastructure is deployed: deletion stays blocked (backup_restore_unverified)."
+
+- name: low backup storage warns on absolute free space and on percentage
+  interval: 1m
+  input_series:
+  - series: blisswork_backup_dir_free_bytes{job="blisswork_backup"}
+    values: 5368709120x30           # 5 GiB
+  - series: blisswork_backup_dir_size_bytes{job="blisswork_backup"}
+    values: 107374182400x30         # 100 GiB
+  alert_rule_test:
+  - alertname: BackupStorageLow
+    eval_time: 20m
+    exp_alerts:
+    - exp_labels: {severity: warning, job: blisswork_backup}
+      exp_annotations:
+        summary: "the backup volume has under 10 GiB or 10% free"
+        description: "A full disk is the usual way backups silently stop (2026-11-20 incident). A write failure fails the run and removes the partial set, but frees nothing: prune, extend or move the backup volume. Retention is BACKUP_KEEP_DAYS (14)."
+
+- name: plenty of backup storage does not alert
+  interval: 1m
+  input_series:
+  - series: blisswork_backup_dir_free_bytes{job="blisswork_backup"}
+    values: 53687091200x30          # 50 GiB
+  - series: blisswork_backup_dir_size_bytes{job="blisswork_backup"}
+    values: 107374182400x30
+  alert_rule_test:
+  - alertname: BackupStorageLow
+    eval_time: 20m
+    exp_alerts: []
+
+- name: a failed restore test and an organisation that could not be recovered are critical; both clear on success
+  interval: 1m
+  input_series:
+  - series: blisswork_restore_test_last_run_ok{job="blisswork_restore_test"}
+    values: 0x20 1x20
+  - series: blisswork_restore_test_organisation_recovery_failures{job="blisswork_restore_test"}
+    values: 1x20 0x20
+  alert_rule_test:
+  - alertname: RestoreTestFailed
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_restore_test}
+      exp_annotations:
+        summary: "the last backup restore test failed"
+        description: "The newest backup could not be restored into a scratch Postgres or failed an integrity check. A FAILED signed evidence file is written when possible: deletion is blocked with backup_restore_failed. The backup is NOT proven recoverable. Read `journalctl -u blisswork-restore-test` and docs 'BLISSWORK_BACKUP_RESTORE_VERIFICATION_RUNBOOK.md'."
+  - alertname: OrganisationRecoveryFailing
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_restore_test}
+      exp_annotations:
+        summary: "an organisation could not be recovered from the restored backup"
+        description: "The extract or the merge rehearsal failed for one or more sampled/pending-deletion organisations (see `organisations.failed` in <backup_id>.restore-test.json; exit code 5 of restore-test.sh). Deletion of such an organisation stays blocked (backup_organisation_not_recovered) — investigate before anything else is restored from this backup."
+  - alertname: RestoreTestFailed
+    eval_time: 35m
+    exp_alerts: []
+  - alertname: OrganisationRecoveryFailing
+    eval_time: 35m
+    exp_alerts: []
+
+- name: a passing restore test with no signed evidence, or with no organisation recovered, alerts
+  interval: 1m
+  input_series:
+  - series: blisswork_restore_test_last_run_ok{job="blisswork_restore_test"}
+    values: 1x20
+  - series: blisswork_restore_test_evidence_written{job="blisswork_restore_test"}
+    values: 0x20
+  - series: blisswork_restore_test_organisations_recovered{job="blisswork_restore_test"}
+    values: 0x20
+  alert_rule_test:
+  - alertname: RestoreTestEvidenceNotWritten
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_restore_test}
+      exp_annotations:
+        summary: "a restore test passed but signed evidence was not written"
+        description: "Deletion needs the signed evidence file next to the manifest. Check the signing key and write access to the backup directory."
+  - alertname: RestoreTestRecoveredNoOrganisations
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels: {severity: warning, job: blisswork_restore_test}
+      exp_annotations:
+        summary: "a restore test passed but recovered no organisation"
+        description: "Nothing proved organisation-level recovery: the database may be empty or the selection found no organisation. Deletion cannot pass (backup_organisation_not_recovered)."
+
+- name: restore evidence older than 8 days alerts
+  interval: 4m
+  input_series:
+  - series: blisswork_restore_test_last_success_timestamp_seconds{job="blisswork_restore_test"}
+    values: 3600x4000
+  alert_rule_test:
+  - alertname: RestoreTestStale
+    eval_time: 150h
+    exp_alerts: []
+  - alertname: RestoreTestStale
+    eval_time: 250h
+    exp_alerts:
+    - exp_labels: {severity: critical, job: blisswork_restore_test}
+      exp_annotations:
+        summary: "no successful restore test for more than 8 days"
+        description: "Restore evidence older than BILLING_BACKUP_RESTORE_TEST_MAX_AGE_HOURS (192 h) is rejected: deletion is blocked with backup_restore_unverified."
+
+- name: slow backup verification in the deletion path warns
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_deletion_backup_verification_seconds_max{job="blisswork_billing_deletion"}
+    values: 400x30
+  alert_rule_test:
+  - alertname: BillingDeletionBackupVerificationSlow
+    eval_time: 20m
+    exp_alerts:
+    - exp_labels: {severity: warning, job: blisswork_billing_deletion}
+      exp_annotations:
+        summary: "organisation deletion backup verification is slow"
+        description: "The slowest backup verification of the last run took over 5 minutes (timeout 600 s => backup_verification_timeout). Backup artifacts have grown, or the backup mount is slow/unreachable."

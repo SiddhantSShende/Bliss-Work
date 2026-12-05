@@ -7,7 +7,7 @@ H = lambda n: timedelta(hours=n)
 
 def paid(end, **kw):
     return Facts(trial_ends_at=U(2026, 11, 8), aeiv_subscription_id="sub_1", aeiv_status=kw.pop("st", "active"),
-                 period_end=end, **kw)
+                 period_end=end, verified_payment=kw.pop("verified_payment", True), **kw)
 
 
 def st(f, now):
@@ -16,8 +16,8 @@ def st(f, now):
 
 def test_worked_example_monthly():
     f = paid(U(2026, 12, 1))
-    assert st(f, U(2026, 11, 23, 23)) == Status.ACTIVE
-    assert st(f, U(2026, 11, 24)) == Status.RENEWAL_DUE          # 7-day reminder
+    assert st(f, U(2026, 11, 27, 23)) == Status.ACTIVE
+    assert st(f, U(2026, 11, 28)) == Status.RENEWAL_DUE          # 3-day reminder (approved lifecycle)
     assert st(f, U(2026, 12, 1)) == Status.PAYMENT_PENDING        # due, no renewed yet
     assert st(f, U(2026, 12, 2, 23)) == Status.PAYMENT_PENDING    # recovery, access kept
     assert resolve(f, U(2026, 12, 2, 23)).access
@@ -74,7 +74,7 @@ def test_deleted_is_terminal_and_naive_times_are_utc():
 
 def test_upgrade_during_trial_and_missing_trial_fail_safe():
     f = Facts(trial_ends_at=U(2026, 11, 19), aeiv_subscription_id="sub_1", aeiv_status="active",
-              period_end=U(2026, 12, 19))
+              period_end=U(2026, 12, 19), verified_payment=True)
     assert st(f, U(2026, 11, 20)) == Status.ACTIVE
     assert resolve(Facts(trial_ends_at=None), U(2026, 11, 20)).access
 
@@ -115,3 +115,30 @@ def test_a_trial_without_a_grant_is_unchanged():
     f = Facts(trial_ends_at=U(2026, 11, 27))
     assert st(f, U(2026, 11, 28)) == Status.TRIAL_EXPIRED
     assert st(f, U(2026, 12, 5)) == Status.DELETION_PENDING
+
+
+# ── a paid period needs verified payment; AEIV's own flags can only take access away ─────────────────────
+
+def test_an_unverified_subscription_confers_no_paid_period_whatever_its_dates():
+    f = paid(U(2027, 12, 1), verified_payment=False)         # a year away, status "active", but nobody verified a payment
+    assert st(f, U(2026, 11, 9)) == Status.TRIAL_EXPIRED and resolve(f, U(2026, 11, 9)).access   # only the trial's own recovery window
+    assert st(f, U(2026, 11, 11)) == Status.SUSPENDED and not resolve(f, U(2026, 11, 11)).access
+    assert st(f, U(2026, 12, 4)) == Status.DELETION_PENDING
+    assert st(paid(U(2027, 12, 1)), U(2026, 12, 4)) == Status.ACTIVE     # the same dates, verified, are paid time
+
+
+def test_unverified_is_the_safe_default_of_the_dataclass():
+    assert Facts(trial_ends_at=None).verified_payment is False
+
+
+def test_aeiv_withdrawing_access_on_a_verified_subscription_is_treated_like_a_failing_payment():
+    f = paid(U(2026, 12, 1), aeiv_grants_access=False)
+    assert st(f, U(2026, 11, 10)) == Status.PAST_DUE and resolve(f, U(2026, 11, 10)).access      # the paid time still counts
+    assert st(f, U(2026, 12, 2)) == Status.PAST_DUE                                             # recovery window
+    assert st(f, U(2026, 12, 3)) == Status.SUSPENDED and not resolve(f, U(2026, 12, 3)).access
+    assert st(paid(U(2026, 12, 1), aeiv_grants_access=True), U(2026, 11, 10)) == Status.ACTIVE
+
+
+def test_complimentary_is_unaffected_by_the_payment_flags():
+    f = Facts(trial_ends_at=U(2026, 11, 27), period_end=U(2027, 1, 1), complimentary=True)
+    assert st(f, U(2026, 12, 1)) == Status.ACTIVE and resolve(f, U(2026, 12, 1)).access

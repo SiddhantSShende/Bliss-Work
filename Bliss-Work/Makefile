@@ -429,7 +429,7 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 #
 # The default set is the six services that already run Rust in production. The legacy
 # deltas of auth-svc, billing-svc, task-svc and notification-svc (complimentary
-# subscriptions, billing sync, Aerion donations, analytics all-time, topic resolution)
+# subscriptions, billing sync, analytics all-time, topic resolution)
 # were ported in b2accc77, but a port is not a validation: those four stay Go/Python
 # by default (see below), as do:
 #   messaging-svc  the Rust build refuses to boot with EXTMAIL_ENABLED=true (external
@@ -439,11 +439,9 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 #                  RUST_SERVICES="... ws-gateway"), but it is a singleton holding live
 #                  websockets and the new command has never been compiled or run, so
 #                  it is not a default yet.
-#   auth-svc,      2026-11-28: pinned to Go/Python for the BlissWork-owned donation flow (billing-svc creates its
-#   billing-svc    own Razorpay USD orders; AEIV forwards signed events). The Rust ports still implement the OLD
-#                  AEIV-hosted-checkout donations and have none of the new endpoints, state machine, refunds,
-#                  disputes or reconciliation, so a Rust deploy would 404 the donate flow. See
-#                  docs/operations/BLISSWORK_RUST_DONATION_PARITY_REPORT.md; re-add once ported AND compiled/tested.
+#   auth-svc,      pinned to Go/Python: the Rust ports are not parity validated against the current Python
+#   billing-svc    behaviour (auth-svc: the AEIV subscription lifecycle, see the Rust auth-svc GUARD below).
+#                  Re-add once ported AND compiled/tested. (BlissWork no longer has a donation feature.)
 #   task-svc,      2026-11-28 (auth remediation): REMOVED from the default again. The default is
 #   notification-  exactly the six services already running Rust in production (.deploy/rust-active),
 #   svc            so a plain `make prod-deploy` can never switch another service to Rust by itself.
@@ -460,6 +458,21 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 # always skipped. Registry/preloaded (release-*) deploys are legacy-only.
 RUST_DEFAULT_SERVICES := doc-converter integrations-svc telemetry-svc sticky-svc sticky-relay email-worker
 RUST_SERVICES ?= $(RUST_DEFAULT_SERVICES)
+# ── Rust auth-svc GUARD ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Python auth-svc is the authoritative implementation of the AEIV subscription lifecycle (payment-evidence validation, expiry/grace/suspension,
+# deletion safety). The Rust port has none of it (see docs/migration/rust/RUST_AUTH_SVC_GUARD.md) and would GRANT ACCESS Python denies, so it
+# can never be selected by RUST_SERVICES, by RUST_DEFAULT_SERVICES or by the rust-active state file until an approval record exists:
+# docs/migration/rust/RUST_AUTH_SVC_PARITY_APPROVAL.txt with non-empty `Approved-By:` and `Parity-Report:` lines (independent parity evidence).
+# The file does not exist; creating it is a deliberate, reviewed act. Enforced here (parse time), in rust_apply_args below (deploy time) and by
+# scripts/ci/check-rust-first.sh (CI). Do not weaken any of the three without the approval.
+RUST_BLOCKED_SERVICES := auth-svc
+RUST_AUTH_APPROVAL_FILE := docs/migration/rust/RUST_AUTH_SVC_PARITY_APPROVAL.txt
+RUST_AUTH_APPROVED := $(shell grep -qE '^Approved-By:[[:space:]]*[^[:space:]]' $(RUST_AUTH_APPROVAL_FILE) 2>/dev/null && grep -qE '^Parity-Report:[[:space:]]*[^[:space:]]' $(RUST_AUTH_APPROVAL_FILE) 2>/dev/null && echo yes)
+ifeq ($(RUST_AUTH_APPROVED),)
+ifneq ($(filter $(RUST_BLOCKED_SERVICES),$(RUST_SERVICES) $(RUST_DEFAULT_SERVICES) $(RUST_ACTIVE_NOW)),)
+$(error RUST AUTH-SVC GUARD: auth-svc may not run as Rust (RUST_SERVICES / RUST_DEFAULT_SERVICES / .deploy/rust-active names it) until $(RUST_AUTH_APPROVAL_FILE) records independent parity approval. See docs/migration/rust/RUST_AUTH_SVC_GUARD.md)
+endif
+endif
 # Services whose legacy build has an HTTP rate limiter (slowapi fixed window, per caller AND per route, keys `LIMITER/<caller>/<endpoint>/<n>/1/minute`).
 # The Rust limiter is a different model (one counter per caller across routes, different key text), so Rust and legacy replicas of the same service
 # can NOT share budgets: a mixed fleet would let a caller consume up to double the limit (D-06). For these the rollout therefore DRAINS (stops) the
@@ -535,6 +548,9 @@ rust_apply_args() {
 		COMPOSE_ARGS+=(-f docker-compose.extmail.yml)
 	fi
 	for s in "$${RUST_ACTIVE[@]}"; do
+		if [ "$$s" = "auth-svc" ] && [ -z "$(RUST_AUTH_APPROVED)" ]; then
+			die "RUST AUTH-SVC GUARD: auth-svc may not run as Rust: $(RUST_AUTH_APPROVAL_FILE) has no parity approval (docs/migration/rust/RUST_AUTH_SVC_GUARD.md)."
+		fi
 		[ -f "docker-compose.rust.d/$$s.yml" ] || die "RUST_SERVICES names '$$s' but docker-compose.rust.d/$$s.yml does not exist."
 		COMPOSE_ARGS+=(-f "docker-compose.rust.d/$$s.yml")
 	done
@@ -735,8 +751,10 @@ deploy_guard() {
 	dirty="$$(git status --porcelain)"
 
 	if [ "$${DEPLOY_ALLOW_DIRTY:-0}" = "1" ]; then
+		[ -n "$$RELEASE_MANIFEST" ] && [ -n "$$RELEASE_MANIFEST_SHA256" ] || \
+			die "DEPLOY_ALLOW_DIRTY=1 is permitted only for an integrity-checked immutable release manifest."
 		warn "DEPLOY_ALLOW_DIRTY=1 — branch/clean-tree guard skipped."
-		warn "Deploying whatever is in the working tree. Never set this in CI."
+		warn "Deploying the reviewed immutable release manifest; local source changes are not trusted."
 		return 0
 	fi
 
@@ -1357,6 +1375,11 @@ deploy_rollback() {
 		done
 	fi
 	rust_apply_args
+	# Rollback must stop any currently running implementation before Compose starts
+	# the restored one. This also handles a rollback to an all-legacy fleet.
+	for s in $(RUST_DRAIN_SERVICES); do
+		compose stop "$$s" || warn "could not stop $$s before rollback; continuing (mixed fleet remains possible)"
+	done
 	# Restore by DIGEST when the previous release is known: no tag lookup, no
 	# build — the exact image set that was verified healthy last time.
 	if [ -n "$$RELEASE_PREV_MANIFEST" ] && [ -f "$$RELEASE_PREV_MANIFEST" ]; then

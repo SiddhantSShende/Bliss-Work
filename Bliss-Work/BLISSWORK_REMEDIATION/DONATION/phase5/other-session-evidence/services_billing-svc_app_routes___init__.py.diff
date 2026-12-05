@@ -1,0 +1,18 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/routes/__init__.py	2026-12-04 06:06:26.493704251 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/routes/__init__.py	2026-12-04 07:25:02.196008896 +0000
+@@ -9,7 +9,6 @@
+     donation_payments,
+     donations,
+     internal,
+-    internal_donations,
+     packages,
+     pricing,
+     purchase_resolution,
+@@ -39,6 +38,5 @@
+ # auth, never JWT/principal auth — kept as a separate router so the two
+ # auth models are never accidentally merged under one prefix.
+ internal_router = internal.router
+-internal_donations_router = internal_donations.router
+ 
+-__all__ = ["router", "internal_router", "internal_donations_router", "razorpay_webhook_router"]
++__all__ = ["router", "internal_router", "razorpay_webhook_router"]

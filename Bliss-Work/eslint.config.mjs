@@ -16,6 +16,7 @@ export default tseslint.config(
       "**/build/**",
       "**/release/**",
       "**/node_modules/**",
+      "apps/mobile/**",
       "**/.shot/**",
       "**/.ui-verify/**",
       "**/*.config.{js,cjs,mjs,ts}",

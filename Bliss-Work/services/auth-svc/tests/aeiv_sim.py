@@ -28,8 +28,6 @@ class AeivSim:
         self.log: list[dict] = []                 # every envelope AEIV "issued", in order
         self.subs: dict[str, dict] = {}           # organization_ref -> current snapshot
         self.deleted: list[str] = []
-        self.donations: dict[str, dict] = {}      # donation_id -> current snapshot (the pull API's answer)
-        self.donation_errors: dict[str, int] = {}  # donation_id -> forced HTTP status ("*" = every donation)
         self.pull_calls: list[str] = []
         # events feed behaviour a test can steer
         self.hidden: set[str] = set()              # issued but not yet COMMITTED: not served until `commit()` (late commit)
@@ -42,10 +40,14 @@ class AeivSim:
     def snapshot(self, org_ref: str, *, sub="sub_A", version=1, status="active", grants=True, plan="monthly",
                  qty=10, start: datetime, end: datetime, cancel=False, cus="cus_A", **extra) -> dict:
         d = {"organization_ref": org_ref, "aeiv_customer_id": cus, "aeiv_subscription_id": sub, "status": status,
-             "grants_access": grants, "plan_type": plan, "sku": "BLISS_SEAT_MONTHLY", "currency": "USD",
+             "grants_access": grants, "plan_type": plan,
+             "sku": "BLISS_SEAT_ANNUAL" if plan == "annual" else "BLISS_SEAT_MONTHLY", "currency": "USD",
              "amount_minor": 3540, "quantity": qty, "period_start": iso(start), "period_end": iso(end),
              "next_billing_date": iso(end) if status == "active" and not cancel else None,
              "cancel_at_period_end": cancel, "version": version}
+        if status == "active" and "payment" not in extra:
+            # A paid, active snapshot carries the payment that paid for it (BlissWork refuses to grant access without).
+            d["payment"] = {"reference": "pay_" + re.sub(r"[^A-Za-z0-9]", "", sub) + str(version), "amount_minor": 3540, "currency": "USD"}  # alphanumeric: AEIV handoff 5
         d.update(extra)
         return d
 
@@ -55,11 +57,10 @@ class AeivSim:
                "created_at": iso(datetime.now(timezone.utc)), "data": data}
         if record:
             self.log.append(env)
-            if etype.startswith("donation.") and "donation_id" in data:
-                self.donations[data["donation_id"]] = data  # a donation event is a whole snapshot, never a subscription
-            elif "aeiv_subscription_id" in data:
-                self.subs[data["organization_ref"]] = data
-            # anything else (e.g. synthetic Razorpay-shaped events) is only logged: it is not a subscription
+            if "aeiv_subscription_id" in data and "organization_ref" in data:
+                self.subs[data["organization_ref"]] = data  # a minimal `subscription.deleted` ({id, version}) names no org
+            # anything else (a `donation.*` event, synthetic Razorpay-shaped events) is only logged: it is not a subscription,
+            # and this simulator has no pull endpoint for it (BlissWork must never ask AEIV about one)
         return env
 
     def commit(self, *event_ids: str) -> None:
@@ -87,15 +88,6 @@ class AeivSim:
                 return httpx.Response(401, json={"error": "unauthorized"})
             self.pull_calls.append(f"{req.method} {path}")
             rel = path[len("/billing/api/integrations/blisswork"):]
-            m = re.match(r"^/donations/([^/?]+)$", rel)
-            if m and req.method == "GET":
-                forced = self.donation_errors.get(m.group(1)) or self.donation_errors.get("*")
-                if forced:
-                    return httpx.Response(forced, json={"error": "forced"}, headers={"Retry-After": "1"} if forced == 429 else {})
-                snap = self.donations.get(m.group(1))
-                if not snap:
-                    return httpx.Response(404, json={"error": "not_found", "message": "unknown"})
-                return httpx.Response(200, json={"object": "donation", "as_of": iso(datetime.now(timezone.utc)), "donation": snap})
             m = re.match(r"^/subscriptions/([^/?]+)$", rel)
             if m and req.method == "GET":
                 snap = self.subs.get(m.group(1))
@@ -110,7 +102,7 @@ class AeivSim:
                 if self.feed_forced is not None:
                     return self.feed_forced
                 evs = [e for e in self.log if (not after or e["id"] > after) and e["id"] not in self.hidden
-                       and (not q.get("organization_ref") or e["data"]["organization_ref"] == q["organization_ref"])]
+                       and (not q.get("organization_ref") or e["data"].get("organization_ref") == q["organization_ref"])]
                 if after and not any(e["id"] == after for e in self.log):
                     return httpx.Response(400, json={"error": self.cursor_code, "message": "x"})
                 page = evs[:limit]

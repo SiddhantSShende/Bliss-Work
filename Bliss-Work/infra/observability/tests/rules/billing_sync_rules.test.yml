@@ -19,7 +19,7 @@ tests:
         job: blisswork_billing_sync
       exp_annotations:
         summary: billing-sync has not caught up with AEIV's events feed for an hour
-        description: Every billing-sync run for the last hour ended with pages still unread (stats.feed.forward_complete / replay_complete in billing_sync_runs). Missed subscription and donation events are being recovered more slowly than they arrive. Check blisswork_billing_sync_feed_forward_pages and _replay_pages, AEIV latency, and whether the timer runs.
+        description: Every billing-sync run for the last hour ended with pages still unread (stats.feed.forward_complete / replay_complete in billing_sync_runs). Missed subscription events are being recovered more slowly than they arrive. Check blisswork_billing_sync_feed_forward_pages and _replay_pages, AEIV latency, and whether the timer runs.
   - alertname: BillingFeedIncomplete
     eval_time: 100m
     exp_alerts: []

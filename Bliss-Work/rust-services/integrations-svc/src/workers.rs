@@ -43,7 +43,7 @@ pub trait Publish: Send + Sync {
 pub struct KafkaPublisher {
     brokers: Vec<String>,
     security: SecurityConfig,
-    producers: Mutex<HashMap<String, Producer>>,
+    producers: Mutex<HashMap<String, Arc<Producer>>>,
     trace_headers: bool,
 }
 
@@ -73,19 +73,23 @@ impl Publish for KafkaPublisher {
             // reboot races the broker) delays publishing instead of crash-looping the service.
             producers.insert(
                 topic.to_owned(),
-                Producer::new(
-                    self.brokers.clone(),
-                    topic.to_owned(),
-                    self.security.clone(),
-                )
-                .client_id("integrations-svc-outbox")
-                // Legacy producer is Python/aiokafka (murmur2); see bliss-kafka partitioner.
-                .partitioner(bliss_kafka::partitioner::Partitioner::Murmur2),
+                Arc::new(
+                    Producer::new(
+                        self.brokers.clone(),
+                        topic.to_owned(),
+                        self.security.clone(),
+                    )
+                    .client_id("integrations-svc-outbox")
+                    // Legacy producer is Python/aiokafka (murmur2); see bliss-kafka partitioner.
+                    .partitioner(bliss_kafka::partitioner::Partitioner::Murmur2),
+                ),
             );
         }
         let producer = producers
             .get(topic)
-            .ok_or_else(|| "Kafka producer construction failed".to_owned())?;
+            .ok_or_else(|| "Kafka producer construction failed".to_owned())?
+            .clone();
+        drop(producers);
         // The legacy sends no Kafka headers unless OpenTelemetry tracing is enabled
         // (`OTEL_EXPORTER_OTLP_ENDPOINT`); then `inject_headers()` adds `traceparent` of a fresh PRODUCER span.
         let message = [Message {
@@ -174,6 +178,108 @@ impl<P: Publish + 'static> OutboxWorker<P> {
     /// it, because SKIP LOCKED alone would let a second replica publish a key's NEWER rows while
     /// the first is still retrying its OLDER ones.
     pub async fn drain_once(&self) -> Result<usize, WorkerError> {
+        // One replica drains per cycle (B-AUTH-16, per-key publish order). The lock is session-level on a dedicated
+        // connection, so NO transaction is open across the Kafka publish; leases still recover a crashed drainer's rows.
+        let Some(lock) = self
+            .db
+            .try_session_advisory_lock(OUTBOX_LOCK_KEY)
+            .await
+            .map_err(db_err)?
+        else {
+            return Ok(0);
+        };
+        let result = self.drain_locked().await;
+        lock.release().await;
+        result
+    }
+
+    async fn drain_locked(&self) -> Result<usize, WorkerError> {
+        let owner = format!(
+            "integrations-svc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let mut tx = self
+            .db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(db_err)?;
+        let rows = OutboxTx::claim_with_lease_tx(tx.conn(), BATCH, &owner)
+            .await
+            .map_err(db_err)?;
+        if rows.is_empty() {
+            tx.commit().await.map_err(db_err)?;
+            return Ok(0);
+        }
+        let oversized: Vec<Uuid> = rows
+            .iter()
+            .filter(|r| r.payload.len() > MAX_PUBLISH_BYTES)
+            .filter_map(|r| Uuid::parse_str(&r.id).ok())
+            .collect();
+        if !oversized.is_empty() {
+            OutboxTx::quarantine_oversize(tx.conn(), &oversized, MAX_PUBLISH_BYTES)
+                .await
+                .map_err(db_err)?;
+        }
+        let skip: HashSet<Uuid> = oversized.iter().copied().collect();
+        tx.commit().await.map_err(db_err)?;
+        let mut published = Vec::new();
+        let mut failed = None;
+        for row in rows {
+            let id = Uuid::parse_str(&row.id)
+                .map_err(|_| db_err("outbox row has an invalid UUID primary key"))?;
+            if skip.contains(&id) {
+                continue;
+            }
+            let key = row.kafka_key.as_deref().unwrap_or_default();
+            match self
+                .publisher
+                .publish(&row.topic, key.as_bytes(), row.payload.as_bytes())
+                .await
+            {
+                Ok(()) => published.push(row.id),
+                Err(error) => {
+                    failed = Some((id, error));
+                    break;
+                }
+            }
+        }
+        let mut completion = self
+            .db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(db_err)?;
+        let ids: Vec<Uuid> = published
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        OutboxTx::mark_published_with_lease_tx(completion.conn(), &ids, &owner)
+            .await
+            .map_err(db_err)?;
+        if let Some((id, error)) = &failed {
+            let dead = OutboxTx::record_publish_failure_with_lease_tx(
+                completion.conn(),
+                *id,
+                &owner,
+                error,
+                MAX_PUBLISH_ATTEMPTS,
+            )
+            .await
+            .map_err(db_err)?;
+            if dead {
+                metrics::counter!(DEAD_LETTER_METRIC, "service" => "integrations-svc", "reason" => "poison").increment(1);
+            }
+        }
+        completion.commit().await.map_err(db_err)?;
+        if let Some((_, error)) = failed {
+            return Err(WorkerError::Broker(error));
+        }
+        Ok(published.len())
+    }
+
+    pub async fn drain_once_legacy(&self) -> Result<usize, WorkerError> {
         let mut tx = self
             .db
             .begin_system(SystemPurpose::CrossOrgWorker)

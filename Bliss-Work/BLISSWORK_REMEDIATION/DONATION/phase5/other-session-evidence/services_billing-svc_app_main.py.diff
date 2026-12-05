@@ -1,0 +1,19 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/main.py	2026-12-04 06:58:19.468619901 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/main.py	2026-12-04 07:25:02.196531859 +0000
+@@ -14,7 +14,7 @@
+ from .logging_setup import configure_logging, log
+ from .middleware import BodySizeLimitMiddleware, RequestIDMiddleware
+ from .outbox_poller import poller as outbox_poller
+-from .routes import internal_donations_router, internal_router, razorpay_webhook_router, router
++from .routes import internal_router, razorpay_webhook_router, router
+ 
+ configure_logging(settings.log_level)
+ 
+@@ -58,7 +58,6 @@
+ app.include_router(router)
+ app.include_router(internal_router)
+ app.include_router(razorpay_webhook_router)
+-app.include_router(internal_donations_router)
+ 
+ 
+ @app.get("/healthz")

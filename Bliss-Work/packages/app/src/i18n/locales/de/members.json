@@ -212,7 +212,11 @@
       "hint": "Aktivitäts-Heatmap – dunkler bedeutet mehr Aktivität",
       "less": "Weniger",
       "more": "Mehr",
-      "outsideHours": "{{time}} mehr aktiv außerhalb dieser Zeiten"
+      "outsideHours": "{{time}} mehr aktiv außerhalb dieser Zeiten",
+      "timeZone": "Zeiten in {{zone}}",
+      "noSlots": "Für diesen Zeitraum wurde keine Halbstunden-Aktivität gemessen, daher gibt es keine Heatmap. Ältere Tage liegen nur als Tagessummen vor.",
+      "unmeasuredDays_one": "{{count}} Tag ohne Halbstunden-Daten wird nicht angezeigt",
+      "unmeasuredDays_other": "{{count}} Tage ohne Halbstunden-Daten werden nicht angezeigt"
     },
     "trend": {
       "title": "Aktivitätstrend",

@@ -47,7 +47,7 @@ async def _http_exception_handler(request: Request, exc: HTTPException) -> JSONR
     details = None
     if not isinstance(exc.detail, str) and exc.detail is not None:
         details = {"detail": exc.detail}
-    # A machine-readable code a client can switch on (e.g. DONATIONS_NOT_CONFIGURED); other errors keep the
+    # A machine-readable code a client can switch on (set as `exc.code`); other errors keep the
     # generic status-derived code, so existing responses are unchanged.
     code = getattr(exc, "code", None) or _code_for_status(exc.status_code)
     body = _error_body(code, msg, rid, details)

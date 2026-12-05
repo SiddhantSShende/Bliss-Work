@@ -42,6 +42,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+SLOT_MS = 1_800_000
+SLOTS_PER_DAY = 48
 SOURCE_TIER = {"cursor_primary": 0, "server_meeting": 0, "legacy_os": 1, "legacy_renderer": 2, "server_derived": 3}
 _NO_DEVICE = "~"
 
@@ -283,6 +285,10 @@ class Totals:
     break_ms: int = 0
     by_source: dict[str, dict[str, int]] = field(default_factory=dict)
     by_hour: list[int] = field(default_factory=lambda: [0] * 24)
+    # ACTIVE ms per 30-minute slot of the day window (slot 0 starts at the window start; 00:00 UTC in
+    # production). At least SLOTS_PER_DAY long (a 25-hour local day has 50). Every ms of active_ms lands in
+    # exactly one slot: sum(by_slot) == active_ms.
+    by_slot: list[int] = field(default_factory=lambda: [0] * SLOTS_PER_DAY)
     by_task: dict[str, int] = field(default_factory=dict)
     # Indicators from anomaly.detect() — statistical flags about the data, set by the store layer.
     anomalies: list[dict] = field(default_factory=list)
@@ -292,7 +298,7 @@ class Totals:
         return self.active_ms + self.idle_ms + self.away_ms + self.unknown_ms
 
 
-def summarize(segments: list[Segment], tz: str = "UTC") -> Totals:
+def summarize(segments: list[Segment], tz: str = "UTC", window_start: int = 0) -> Totals:
     """Fold a reconciled timeline into the numbers the dashboards show.
 
     `active_ms` counts ACTIVE and FOCUS; `task_active_ms` is the part of it with
@@ -312,6 +318,7 @@ def summarize(segments: list[Segment], tz: str = "UTC") -> Totals:
         if state in ("ACTIVE", "FOCUS"):
             t.active_ms += ms
             _add_hours(t.by_hour, s.start, s.end, zone)
+            _add_slots(t.by_slot, window_start, s.start, s.end)
             if s.task:
                 t.task_active_ms += ms
                 t.by_task[s.task] = t.by_task.get(s.task, 0) + ms
@@ -326,6 +333,23 @@ def summarize(segments: list[Segment], tz: str = "UTC") -> Totals:
         if s.meeting or state == "MEETING":
             t.meeting_ms += ms
     return t
+
+
+def _add_slots(slots: list[int], window_start: int, start: int, end: int) -> None:
+    """Spread [start, end) over 30-minute slots counted from `window_start`, splitting at each slot boundary.
+
+    Pure interval overlap at millisecond precision — nothing rounded, nothing copied — so the slots receive
+    exactly `end - start` (the part at or after the window start; segments are clipped to the window upstream).
+    """
+    t = max(start, window_start)
+    while t < end:
+        index = (t - window_start) // SLOT_MS
+        boundary = window_start + (index + 1) * SLOT_MS
+        step = min(end, boundary) - t
+        if index >= len(slots):
+            slots.extend([0] * (index + 1 - len(slots)))
+        slots[index] += step
+        t += step
 
 
 def _add_hours(buckets: list[int], start: int, end: int, zone: ZoneInfo) -> None:

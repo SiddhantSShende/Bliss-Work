@@ -7,68 +7,6 @@
     "title": "お問い合わせ"
   },
   "support": {
-    "donate": {
-      "title": "BlissWorkに寄付する",
-      "description": "BlissWorkの継続的な開発を支援します。",
-      "form": {
-        "amountLabel": "寄付金額を選択(USD)",
-        "custom": "カスタム",
-        "customAmountLabel": "USDでのカスタム金額",
-        "customAmountAriaLabel": "USDでのカスタム寄付金額",
-        "amountHelp": "最低 ${{min}}、最高 ${{max}}。",
-        "unavailable": "オンライン寄付は現在一時的にご利用いただけません。",
-        "invalidAmount": "${{min}} から ${{max}} までの有効な USD 金額を、小数点以下 2 桁までで入力してください。",
-        "amountAboveLimit": "オンラインで受け付けられる寄付の上限は ${{max}} です。より小さい金額を入力してください。",
-        "startFailed": "寄付を開始できませんでした。{{error}}",
-        "notPayable": "この寄付はもうお支払いできません。下の寄付履歴をご確認ください。",
-        "inProgress": "すでに進行中の寄付があります。先に完了またはキャンセルするか、しばらくしてからやり直してください。",
-        "refreshFailed": "寄付のステータスを更新できませんでした。",
-        "checkAgain": "再確認",
-        "thankYou": "ありがとうございます。{{amount}}の寄付が確定しました。",
-        "paymentFailed": "お支払いが完了しませんでした。再度お試しいただけます。",
-        "waitingConfirmation": "決済事業者によるお支払いの確認を待っています。通常は数秒で完了します。",
-        "startingCheckout": "安全な支払い画面を開いています…",
-        "donateButton": "{{amount}}を寄付する",
-        "checkoutNote": "寄付は米ドル(USD)で、Razorpay Checkout により安全にお支払いいただきます。UPI とネットバンキングはご利用いただけません。寄付は、決済事業者が確認した時点で初めて確定となります。",
-        "rateLimited": "短時間に複数の寄付が開始されました。しばらくしてからもう一度お試しください。",
-        "unavailableNotConfigured": "オンライン寄付はまだ設定されていません。後ほどもう一度ご確認ください。",
-        "unavailableDisabled": "オンライン寄付は現在オフになっています。",
-        "unavailableNotOpen": "オンライン寄付はまだ開始されていません。",
-        "providerUnavailable": "決済事業者から応答がありません。しばらくしてからもう一度お試しください。",
-        "verifyFailed": "この支払いはまだ確認できていません。決済事業者への確認を続けています。",
-        "checkoutLoadFailed": "安全な支払いウィンドウを読み込めませんでした。接続を確認してもう一度お試しください。",
-        "confirmingPayment": "お支払いを確認しています…",
-        "paymentInProgress": "お支払い中…",
-        "cancelled": "お支払いはキャンセルされました。請求は行われていません。",
-        "confirmationDelayed": "決済事業者からの確認をまだ待っています。確認され次第、寄付履歴が更新されます。",
-        "paypalNote": "PayPal もご利用いただけます。"
-      },
-      "status": {
-        "pending": "保留中",
-        "completed": "成功",
-        "failed": "失敗",
-        "refunded": "返金済み",
-        "partially_refunded": "一部返金済み",
-        "disputed": "異議申し立て中",
-        "processing": "処理中",
-        "cancelled": "キャンセル済み"
-      },
-      "receipt": {
-        "amount": "金額",
-        "status": "ステータス",
-        "refunded": "返金額",
-        "reference": "参照番号",
-        "date": "日付",
-        "download": "領収書をダウンロード",
-        "downloadFailed": "領収書をダウンロードできませんでした。もう一度お試しください。"
-      },
-      "history": {
-        "title": "寄付の履歴",
-        "empty": "まだ寄付はありません。",
-        "loadFailed": "寄付の履歴を読み込めませんでした。",
-        "checkStatus": "ステータスを確認"
-      }
-    },
     "onPrem": {
       "title": "オンプレミス導入をリクエスト",
       "description": "お客様の組織が管理するインフラ上への有料導入についてご相談ください。",

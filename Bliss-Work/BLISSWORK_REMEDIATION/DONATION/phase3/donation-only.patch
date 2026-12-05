@@ -1,0 +1,2449 @@
+diff --git a/Bliss-Work/.gitignore b/Bliss-Work/.gitignore
+index 048b33f5..3b4ee676 100644
+--- a/Bliss-Work/.gitignore
++++ b/Bliss-Work/.gitignore
+@@ -39,6 +39,8 @@ bin/
+ .env.prod
+ .env.backup.*
+ .env.billing-staging
++# Load-test environment (can hold real keys): never stage it. Added 2026-12-04 after it was found untracked and unignored.
++.env.ws-load
+ *.local
+ 
+ # deploy state written on the prod host by `make prod-deploy` (Makefile)
+diff --git a/Bliss-Work/infra/systemd/README.md b/Bliss-Work/infra/systemd/README.md
+index 4e9ce85e..9d6c5b9d 100644
+--- a/Bliss-Work/infra/systemd/README.md
++++ b/Bliss-Work/infra/systemd/README.md
+@@ -516,3 +516,26 @@ the same stdout-JSON convention as every other Python service here):
+   into `infra/observability/`), which is deployment infrastructure this
+   task does not have standing to add. Until then, grepping the above after
+   every staging verification session is the manual equivalent.
++
++## blisswork-donation-reconciliation.{service,timer}
++
++Every 10 minutes, runs `python -m app.jobs.run_donation_reconciliation` **inside** the running `billing-svc` container
++(`docker exec task-board-prod-billing-svc-1 ...`), so it uses that container's own `BILLING_DATABASE_URL` and `RAZORPAY_*`
++and there is no second copy of any credential. It asks Razorpay about unfinished BlissWork-owned donations, closes
++donations abandoned before Checkout, resolves refund requests whose outcome was never seen, re-applies stored AEIV events
++that were never concluded, and re-checks recent settlements for refund/dispute drift. Idempotent, row-locked, bounded by
++`DONATION_RECONCILE_BATCH` / `DONATION_RECONCILE_PAUSE_MS`; it touches only `payment_provider = 'razorpay_usd'` rows.
++
++**Inert by default.** The service has `ConditionPathExists=/etc/blisswork/donation-reconciliation.enabled`, so installing
++the units changes nothing. Create that file only after the new billing-svc image (migration 0012) is deployed and the owner
++has authorised live donation checkout. Remove it to stop the job without touching systemd.
++
++```sh
++sudo cp infra/systemd/blisswork-donation-reconciliation.* /etc/systemd/system/
++sudo systemctl daemon-reload
++sudo systemctl enable --now blisswork-donation-reconciliation.timer     # still inert: no flag file yet
++sudo mkdir -p /etc/blisswork && sudo touch /etc/blisswork/donation-reconciliation.enabled   # ONLY when authorised
++sudo journalctl -u blisswork-donation-reconciliation.service            # what happened last time
++```
++
++The `-staging` variant above targets the isolated staging stack (Razorpay test keys); do not enable both against one database.
+diff --git a/Bliss-Work/infra/systemd/blisswork-donation-reconciliation.service b/Bliss-Work/infra/systemd/blisswork-donation-reconciliation.service
+new file mode 100644
+index 00000000..1efdc8ff
+--- /dev/null
++++ b/Bliss-Work/infra/systemd/blisswork-donation-reconciliation.service
+@@ -0,0 +1,21 @@
++[Unit]
++Description=BlissWork donation reconciliation against Razorpay (PRODUCTION)
++Documentation=file:///home/blisswork/projects/Bliss-Work/Bliss-Work/infra/systemd/README.md
++After=docker.service
++Requires=docker.service
++# Installing this unit does NOT start reconciliation. It runs only once the owner has authorised live donation
++# checkout and created this flag file (see BLISSWORK_REMEDIATION/DONATION/DONATION_DEPLOYMENT_CHECKLIST.md):
++#   sudo mkdir -p /etc/blisswork && sudo touch /etc/blisswork/donation-reconciliation.enabled
++ConditionPathExists=/etc/blisswork/donation-reconciliation.enabled
++
++[Service]
++Type=oneshot
++# The job runs INSIDE the running billing-svc container and inherits that container's own environment
++# (BILLING_DATABASE_URL, RAZORPAY_*), so there is no second copy of any credential here. One replica is enough:
++# the job is idempotent and row-locked, and bounded by DONATION_RECONCILE_BATCH / DONATION_RECONCILE_PAUSE_MS.
++# It selects ONLY payment_provider = 'razorpay_usd' rows; credit purchases and legacy rows are never touched.
++# Container name: docker compose project "task-board-prod". Adjust if the project name or replica numbering changes.
++ExecStart=/usr/bin/docker exec task-board-prod-billing-svc-1 python -m app.jobs.run_donation_reconciliation
++TimeoutStartSec=300
++StandardOutput=journal
++StandardError=journal
+diff --git a/Bliss-Work/infra/systemd/blisswork-donation-reconciliation.timer b/Bliss-Work/infra/systemd/blisswork-donation-reconciliation.timer
+new file mode 100644
+index 00000000..4d5affd5
+--- /dev/null
++++ b/Bliss-Work/infra/systemd/blisswork-donation-reconciliation.timer
+@@ -0,0 +1,13 @@
++[Unit]
++Description=BlissWork donation reconciliation, every 10 minutes (PRODUCTION; inert until the enable flag file exists)
++
++[Timer]
++# Frequent enough to recover a missed AEIV event or an abandoned Checkout promptly, infrequent enough not to
++# hammer Razorpay, whose API quota is shared with AEIV (the job is also bounded by DONATION_RECONCILE_BATCH).
++OnCalendar=*:0/10
++RandomizedDelaySec=60
++Persistent=true
++Unit=blisswork-donation-reconciliation.service
++
++[Install]
++WantedBy=timers.target
+diff --git a/Bliss-Work/packages/app/src/App.tsx b/Bliss-Work/packages/app/src/App.tsx
+index a733be3a..6c91c624 100644
+--- a/Bliss-Work/packages/app/src/App.tsx
++++ b/Bliss-Work/packages/app/src/App.tsx
+@@ -88,6 +88,7 @@ const Org = lazyRoute(() => import("./routes/Org"), "Org");
+ const Analytics = lazyRoute(() => import("./routes/Analytics"), "Analytics");
+ const Subscription = lazyRoute(() => import("./routes/Subscription"), "Subscription");
+ const OperatorPricing = lazyRoute(() => import("./routes/OperatorPricing"), "OperatorPricing");
++const OperatorDonations = lazyRoute(() => import("./routes/OperatorDonations"), "OperatorDonations");
+ // The Mail layout owns the message column; the routes below it are what shows
+ // in the reading pane beside it. Both named exports live in one module, so the
+ // two wrappers resolve the same chunk.
+@@ -323,6 +324,8 @@ export function App({ config }: { config: PlatformConfig }) {
+                         under settings/* and NOT linked from any nav; see
+                         OperatorPricing.tsx for why. */}
+                     <Route path="operator/pricing" element={<OperatorPricing />} />
++                    {/* Platform-operator donation administration; same reasoning, see OperatorDonations.tsx. */}
++                    <Route path="operator/donations" element={<OperatorDonations />} />
+                     <Route path="org" element={<Org />} />
+                     <Route path="analytics" element={<Analytics />} />
+                     <Route path="analytics/projects/:projectId" element={<Analytics />} />
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/de/billing.json b/Bliss-Work/packages/app/src/i18n/locales/de/billing.json
+index 057ecf0a..22f02a88 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/de/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/de/billing.json
+@@ -130,6 +130,79 @@
+       "deactivate": "Deaktivieren",
+       "activate": "Aktivieren",
+       "save": "Speichern"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/en/billing.json b/Bliss-Work/packages/app/src/i18n/locales/en/billing.json
+index 2059993c..7bfba9c3 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/en/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/en/billing.json
+@@ -130,6 +130,79 @@
+       "deactivate": "Deactivate",
+       "activate": "Activate",
+       "save": "Save"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/es/billing.json b/Bliss-Work/packages/app/src/i18n/locales/es/billing.json
+index 2596c060..82bc1527 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/es/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/es/billing.json
+@@ -133,6 +133,79 @@
+       "deactivate": "Desactivar",
+       "activate": "Activar",
+       "save": "Guardar"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/fr/billing.json b/Bliss-Work/packages/app/src/i18n/locales/fr/billing.json
+index 970833e3..711eb171 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/fr/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/fr/billing.json
+@@ -133,6 +133,79 @@
+       "deactivate": "Désactiver",
+       "activate": "Activer",
+       "save": "Enregistrer"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/hi/billing.json b/Bliss-Work/packages/app/src/i18n/locales/hi/billing.json
+index bf330c45..9d493e84 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/hi/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/hi/billing.json
+@@ -130,6 +130,79 @@
+       "deactivate": "निष्क्रिय करें",
+       "activate": "सक्रिय करें",
+       "save": "सेव करें"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/ja/billing.json b/Bliss-Work/packages/app/src/i18n/locales/ja/billing.json
+index a9b1a986..6d55cce8 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/ja/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/ja/billing.json
+@@ -127,6 +127,79 @@
+       "deactivate": "無効化",
+       "activate": "有効化",
+       "save": "保存"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/ko/billing.json b/Bliss-Work/packages/app/src/i18n/locales/ko/billing.json
+index dfa494c6..5d22e236 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/ko/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/ko/billing.json
+@@ -127,6 +127,79 @@
+       "deactivate": "비활성화",
+       "activate": "활성화",
+       "save": "저장"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/pt/billing.json b/Bliss-Work/packages/app/src/i18n/locales/pt/billing.json
+index a0787ff3..e203a7dd 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/pt/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/pt/billing.json
+@@ -133,6 +133,79 @@
+       "deactivate": "Desativar",
+       "activate": "Ativar",
+       "save": "Salvar"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/i18n/locales/zh/billing.json b/Bliss-Work/packages/app/src/i18n/locales/zh/billing.json
+index be66bbba..a661577a 100644
+--- a/Bliss-Work/packages/app/src/i18n/locales/zh/billing.json
++++ b/Bliss-Work/packages/app/src/i18n/locales/zh/billing.json
+@@ -127,6 +127,79 @@
+       "deactivate": "停用",
+       "activate": "启用",
+       "save": "保存"
++    },
++    "donations": {
++      "title": "Donations",
++      "subtitle": "Search donations, review their audit trail and refund confirmed payments.",
++      "forbidden": "Donation administration is available to platform operators only.",
++      "loadFailed": "Could not load donations. Try again shortly.",
++      "empty": "No donations match.",
++      "anomaly": "Needs review",
++      "statuses": {
++        "pending": "Pending",
++        "processing": "Processing",
++        "completed": "Completed",
++        "failed": "Failed",
++        "cancelled": "Cancelled",
++        "partially_refunded": "Partially refunded",
++        "refunded": "Refunded",
++        "disputed": "Disputed"
++      },
++      "filters": {
++        "status": "Status",
++        "anyStatus": "Any status",
++        "search": "Search",
++        "searchHint": "Donation, donor or organisation id; order, payment, refund or receipt id",
++        "apply": "Apply"
++      },
++      "fields": {
++        "id": "Donation",
++        "donor": "Donor",
++        "org": "Organisation",
++        "order": "Razorpay order",
++        "payment": "Razorpay payment",
++        "method": "Method",
++        "refunded": "Refunded",
++        "failure": "Failure",
++        "anomaly": "Anomaly"
++      },
++      "sections": {
++        "trail": "Audit trail",
++        "refunds": "Refunds",
++        "events": "Relayed events"
++      },
++      "refund": {
++        "title": "Refund",
++        "note": "A refund request is not a refund. The donation shows refunded only when Razorpay reports the refund processed.",
++        "amount": "Amount (blank = all remaining)",
++        "full": "Full",
++        "reason": "Reason",
++        "submit": "Request refund",
++        "confirm": "Request this refund from Razorpay? It cannot be undone.",
++        "requested": "Refund {{status}}",
++        "failed": "The refund could not be requested.",
++        "duplicate": "This refund was already requested; nothing new was sent to Razorpay."
++      },
++      "recon": {
++        "title": "Consistency check",
++        "healthy": "All consistent",
++        "attention": "Needs attention",
++        "note": "Computed from BlissWork records only. Non-zero counts are prompts to look, not proof of loss.",
++        "checks": {
++          "anomalies": "Flagged by reconciliation",
++          "settledWithoutPayment": "Paid but no payment id",
++          "refundTotalMismatch": "Refund totals disagree",
++          "orphanedOrders": "Orders unpaid after 24 h",
++          "stuckProcessing": "Processing over 30 min",
++          "abandonedBeforeCheckout": "Abandoned before checkout",
++          "openDisputes": "Open disputes",
++          "failedDonations": "Failed (7 days)",
++          "refundsUnresolved": "Refund outcome unknown",
++          "refundsFailed": "Refunds failed (30 days)",
++          "eventsUnprocessed": "Relayed events waiting",
++          "eventsFailed": "Relayed events failed"
++        }
++      }
+     }
+   }
+ }
+diff --git a/Bliss-Work/packages/app/src/lib/queryKeys.ts b/Bliss-Work/packages/app/src/lib/queryKeys.ts
+index c0be7b6a..a4a71de1 100644
+--- a/Bliss-Work/packages/app/src/lib/queryKeys.ts
++++ b/Bliss-Work/packages/app/src/lib/queryKeys.ts
+@@ -193,5 +193,8 @@ export const qk = {
+   billingLedger: ["billing", "ledger"] as const,
+   billingPackages: ["billing", "packages"] as const,
+   billingPricing: ["billing", "pricing"] as const,
++  billingAdminDonations: (status: string, q: string) => ["billing", "admin", "donations", "list", status, q] as const,
++  billingAdminDonation: (id: string) => ["billing", "admin", "donations", "one", id] as const,
++  billingAdminDonationReconciliation: ["billing", "admin", "donations", "reconciliation"] as const,
+   billingPurchase: (purchaseId: string) => ["billing", "purchase", purchaseId] as const,
+ };
+diff --git a/Bliss-Work/packages/app/src/routes/OperatorDonations.test.tsx b/Bliss-Work/packages/app/src/routes/OperatorDonations.test.tsx
+new file mode 100644
+index 00000000..f8478ca1
+--- /dev/null
++++ b/Bliss-Work/packages/app/src/routes/OperatorDonations.test.tsx
+@@ -0,0 +1,201 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { cleanup, render, screen, waitFor } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { MemoryRouter } from "react-router-dom";
++import { ApiError } from "@taskboard/shared";
++
++const h = vi.hoisted(() => ({
++  billingAdminListDonations: vi.fn(),
++  billingAdminDonation: vi.fn(),
++  billingAdminDonationReconciliation: vi.fn(),
++  billingAdminRefundDonation: vi.fn(),
++}));
++vi.mock("../lib/runtime", () => ({
++  useRuntime: () => ({ api: h, config: { billingBase: "http://billing.test" } }),
++}));
++vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
++
++import { toast } from "sonner";
++import { OperatorDonations, formatMinor } from "./OperatorDonations";
++
++const DONATION = {
++  id: "0190aaaa-0000-7000-8000-000000000001", userId: "u1", orgId: "o1", status: "completed", provider: "razorpay_usd",
++  currency: "USD", amountMinor: 2500, amountRefundedMinor: 0, razorpayOrderId: "order_ABC12345", razorpayPaymentId: "pay_XYZ12345",
++  providerOrderStatus: "paid", providerPaymentStatus: "captured", paymentMethod: "card", failureCode: null, failureReason: null,
++  disputeStatus: null, anomaly: null, reconcileAttempts: 0, createdAt: "2026-12-01T10:00:00Z", orderCreatedAt: "2026-12-01T10:00:01Z",
++  completedAt: "2026-12-01T10:01:00Z", lastSyncedAt: null, lastReconciledAt: null, updatedAt: "2026-12-01T10:01:00Z",
++};
++const DETAIL = {
++  donation: DONATION,
++  transitions: [{ from: "processing", to: "completed", amountRefundedMinor: 0, trigger: "verify", eventId: null, razorpayPaymentId: "pay_XYZ12345", providerStatus: "captured", actorUserId: null, note: null, at: "2026-12-01T10:01:00Z" }],
++  refunds: [],
++  disputes: [],
++  events: [{ eventId: "evt_1", eventType: "payment.captured", status: "processed", outcome: "applied", lastError: null, attempts: 1, receivedAt: "2026-12-01T10:01:05Z", processedAt: "2026-12-01T10:01:06Z" }],
++};
++const RECON = {
++  generatedFrom: "database", byStatus: [], healthy: false, legacyPending: { count: 2, sample: [] }, lastReconciledAt: null,
++  checks: { anomalies: { count: 1, sample: ["x"] }, stuckProcessing: { count: 0, sample: [] } },
++};
++
++afterEach(() => {
++  cleanup();
++  vi.clearAllMocks();
++  vi.restoreAllMocks();
++});
++
++function renderPage() {
++  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++  return render(
++    <QueryClientProvider client={qc}>
++      <MemoryRouter>
++        <OperatorDonations />
++      </MemoryRouter>
++    </QueryClientProvider>,
++  );
++}
++
++function arrange() {
++  h.billingAdminListDonations.mockResolvedValue({ items: [DONATION], nextBefore: null });
++  h.billingAdminDonationReconciliation.mockResolvedValue(RECON);
++  h.billingAdminDonation.mockResolvedValue(DETAIL);
++}
++
++describe("OperatorDonations", () => {
++  it("formats integer minor units as currency and never as raw cents", () => {
++    expect(formatMinor(2500, "USD")).toMatch(/25\.00/);
++    expect(formatMinor(5, "USD")).toMatch(/0\.05/);
++  });
++
++  it("lists donations, shows the consistency check, and expands a row to its audit trail and relayed events", async () => {
++    arrange();
++    renderPage();
++    await waitFor(() => expect(screen.getByText("pay_XYZ12345")).toBeInTheDocument());
++    expect(screen.getByText("Needs attention")).toBeInTheDocument();
++    expect(screen.getByText("Flagged by reconciliation")).toBeInTheDocument();
++
++    await userEvent.setup().click(screen.getByText("pay_XYZ12345"));
++    await waitFor(() => expect(h.billingAdminDonation).toHaveBeenCalledWith(DONATION.id));
++    await waitFor(() => expect(screen.getByText(/payment\.captured/)).toBeInTheDocument());
++    expect(screen.getByText("Audit trail")).toBeInTheDocument();
++  });
++
++  it("passes the chosen status and search text to the server", async () => {
++    arrange();
++    renderPage();
++    await waitFor(() => expect(h.billingAdminListDonations).toHaveBeenCalled());
++    const user = userEvent.setup();
++    await user.selectOptions(screen.getByRole("combobox"), "failed");
++    await user.type(screen.getByPlaceholderText(/Donation, donor/i), "pay_ABC");
++    await user.click(screen.getByRole("button", { name: "Apply" }));
++    await waitFor(() => expect(h.billingAdminListDonations).toHaveBeenLastCalledWith({ status: "failed", q: "pay_ABC" }));
++  });
++
++  it("shows a not-available state when the server refuses with 403 (not a platform operator)", async () => {
++    h.billingAdminListDonations.mockRejectedValue(new ApiError(403, "forbidden"));
++    h.billingAdminDonationReconciliation.mockRejectedValue(new ApiError(403, "forbidden"));
++    renderPage();
++    await waitFor(() => expect(screen.getByText(/platform operators only/i)).toBeInTheDocument());
++    expect(screen.queryByText("pay_XYZ12345")).not.toBeInTheDocument();
++  });
++
++  it("requests a refund with ONE idempotency key per opened form, after confirmation", async () => {
++    arrange();
++    h.billingAdminRefundDonation.mockResolvedValue({ refundId: null, status: "pending", amountMinor: 1000, duplicate: false });
++    vi.spyOn(window, "confirm").mockReturnValue(true);
++    renderPage();
++    const user = userEvent.setup();
++    await waitFor(() => expect(screen.getByText("pay_XYZ12345")).toBeInTheDocument());
++    await user.click(screen.getByText("pay_XYZ12345"));
++    await waitFor(() => expect(screen.getByText("Request refund")).toBeInTheDocument());
++
++    const submit = screen.getByRole("button", { name: "Request refund" });
++    expect(submit).toBeDisabled(); // a reason is required
++    await user.type(screen.getByLabelText(/Amount/i), "10");
++    await user.type(screen.getByLabelText("Reason"), "donor asked");
++    await user.click(submit);
++
++    await waitFor(() => expect(h.billingAdminRefundDonation).toHaveBeenCalledTimes(1));
++    const [id, body] = h.billingAdminRefundDonation.mock.calls[0]!;
++    expect(id).toBe(DONATION.id);
++    expect(body).toMatchObject({ amountMinor: 1000, reason: "donor asked" });
++    expect(typeof body.idempotencyKey).toBe("string");
++    expect(body.idempotencyKey.length).toBeGreaterThan(8);
++    await waitFor(() => expect(toast.success).toHaveBeenCalled());
++  });
++
++  it("does not request a refund when the operator declines the confirmation", async () => {
++    arrange();
++    vi.spyOn(window, "confirm").mockReturnValue(false);
++    renderPage();
++    const user = userEvent.setup();
++    await waitFor(() => expect(screen.getByText("pay_XYZ12345")).toBeInTheDocument());
++    await user.click(screen.getByText("pay_XYZ12345"));
++    await waitFor(() => expect(screen.getByLabelText("Reason")).toBeInTheDocument());
++    await user.type(screen.getByLabelText("Reason"), "x");
++    await user.click(screen.getByRole("button", { name: "Request refund" }));
++    expect(h.billingAdminRefundDonation).not.toHaveBeenCalled();
++  });
++
++  it("offers no refund form for a donation that is not refundable", async () => {
++    h.billingAdminListDonations.mockResolvedValue({ items: [{ ...DONATION, status: "failed" }], nextBefore: null });
++    h.billingAdminDonationReconciliation.mockResolvedValue(RECON);
++    h.billingAdminDonation.mockResolvedValue({ ...DETAIL, donation: { ...DONATION, status: "failed" } });
++    renderPage();
++    await waitFor(() => expect(screen.getByText("pay_XYZ12345")).toBeInTheDocument());
++    await userEvent.setup().click(screen.getByText("pay_XYZ12345"));
++    await waitFor(() => expect(h.billingAdminDonation).toHaveBeenCalled());
++    expect(screen.queryByRole("button", { name: "Request refund" })).not.toBeInTheDocument();
++  });
++
++  async function openRefundForm() {
++    arrange();
++    vi.spyOn(window, "confirm").mockReturnValue(true);
++    renderPage();
++    const user = userEvent.setup();
++    await waitFor(() => expect(screen.getByText("pay_XYZ12345")).toBeInTheDocument());
++    await user.click(screen.getByText("pay_XYZ12345"));
++    await waitFor(() => expect(screen.getByLabelText("Reason")).toBeInTheDocument());
++    return user;
++  }
++  async function submitRefund(user: ReturnType<typeof userEvent.setup>, reason: string) {
++    await user.type(screen.getByLabelText("Reason"), reason);
++    await user.click(screen.getByRole("button", { name: "Request refund" }));
++  }
++
++  it("uses a NEW idempotency key for a second refund after the first one was created", async () => {
++    h.billingAdminRefundDonation.mockResolvedValue({ refundId: "rfnd_1", status: "pending", amountMinor: 500, duplicate: false });
++    const user = await openRefundForm();
++    await submitRefund(user, "first");
++    await waitFor(() => expect(h.billingAdminRefundDonation).toHaveBeenCalledTimes(1));
++    await waitFor(() => expect(screen.getByLabelText("Reason")).toHaveValue("")); // form cleared after success
++    await submitRefund(user, "second");
++    await waitFor(() => expect(h.billingAdminRefundDonation).toHaveBeenCalledTimes(2));
++    const [k1, k2] = h.billingAdminRefundDonation.mock.calls.map((c) => c[1].idempotencyKey);
++    expect(k1).not.toBe(k2);
++  });
++
++  it("keeps the SAME key after an ambiguous failure (5xx) so a retry cannot refund twice", async () => {
++    h.billingAdminRefundDonation.mockRejectedValueOnce(new ApiError(503, "unavailable")).mockResolvedValue({ refundId: null, status: "pending", amountMinor: 500, duplicate: true });
++    const user = await openRefundForm();
++    await submitRefund(user, "retry me");
++    await waitFor(() => expect(toast.error).toHaveBeenCalled());
++    await user.click(screen.getByRole("button", { name: "Request refund" }));
++    await waitFor(() => expect(h.billingAdminRefundDonation).toHaveBeenCalledTimes(2));
++    const [k1, k2] = h.billingAdminRefundDonation.mock.calls.map((c) => c[1].idempotencyKey);
++    expect(k1).toBe(k2);
++    await waitFor(() => expect(toast.info).toHaveBeenCalled()); // server said duplicate: tell the operator, do not claim a new refund
++    expect(toast.success).not.toHaveBeenCalled();
++  });
++
++  it("takes a NEW key after a definitive refusal (4xx), so the corrected request is not answered with the old failure", async () => {
++    h.billingAdminRefundDonation.mockRejectedValueOnce(new ApiError(422, "too much")).mockResolvedValue({ refundId: null, status: "pending", amountMinor: 100, duplicate: false });
++    const user = await openRefundForm();
++    await submitRefund(user, "too big");
++    await waitFor(() => expect(toast.error).toHaveBeenCalled());
++    await user.click(screen.getByRole("button", { name: "Request refund" }));
++    await waitFor(() => expect(h.billingAdminRefundDonation).toHaveBeenCalledTimes(2));
++    const [k1, k2] = h.billingAdminRefundDonation.mock.calls.map((c) => c[1].idempotencyKey);
++    expect(k1).not.toBe(k2);
++  });
++});
+diff --git a/Bliss-Work/packages/app/src/routes/OperatorDonations.tsx b/Bliss-Work/packages/app/src/routes/OperatorDonations.tsx
+new file mode 100644
+index 00000000..882b4281
+--- /dev/null
++++ b/Bliss-Work/packages/app/src/routes/OperatorDonations.tsx
+@@ -0,0 +1,330 @@
++/**
++ * /operator/donations — platform-operator-only donation administration: search and filter every donation, see its
++ * audit trail and the AEIV-relayed events that touched it, read the database consistency report, and issue a refund.
++ *
++ * Like /operator/pricing it is not linked from any nav and cannot gate itself on a role the client can see (operator
++ * status lives only in billing-svc's platform_operators table). Every call is refused with 403 server-side for anyone
++ * else, and this page then shows a "not available" state. Hiding controls is a convenience, never the gate.
++ *
++ * Amounts are integer minor units from the server (USD cents) and are only formatted here. A refund request is not a
++ * refund: the donation's refunded amount changes only when Razorpay reports the refund processed, and this page says so.
++ */
++import { useState } from "react";
++import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++import { AlertTriangle } from "lucide-react";
++import { toast } from "sonner";
++import { useTranslation } from "react-i18next";
++import { Badge, Button, Card, EmptyState, Input, PageHeader, Spinner } from "@taskboard/ui";
++import { ApiError, type AdminDonationDTO } from "@taskboard/shared";
++import { useRuntime } from "../lib/runtime";
++import { useGoBack } from "../lib/useGoBack";
++import { qk } from "../lib/queryKeys";
++
++const STATUSES = ["pending", "processing", "completed", "failed", "cancelled", "partially_refunded", "refunded", "disputed"] as const;
++const REFUNDABLE = new Set(["completed", "partially_refunded"]);
++
++function tone(status: string): "success" | "danger" | "warning" | "neutral" {
++  if (status === "completed") return "success";
++  if (status === "failed" || status === "disputed") return "danger";
++  if (status === "processing" || status === "pending" || status === "partially_refunded") return "warning";
++  return "neutral";
++}
++
++export function formatMinor(minor: number, currency: string): string {
++  try {
++    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
++  } catch {
++    return `${(minor / 100).toFixed(2)} ${currency}`;
++  }
++}
++
++function isForbidden(err: unknown): boolean {
++  return err instanceof ApiError && err.status === 403;
++}
++
++export function OperatorDonations() {
++  const { t } = useTranslation(["billing", "common"]);
++  const { api, config } = useRuntime();
++  const goBack = useGoBack();
++  const configured = Boolean(config.billingBase);
++  const [status, setStatus] = useState("");
++  const [search, setSearch] = useState("");
++  const [applied, setApplied] = useState<{ status: string; q: string }>({ status: "", q: "" });
++  const [selected, setSelected] = useState<string | null>(null);
++
++  const listQ = useQuery({
++    queryKey: qk.billingAdminDonations(applied.status, applied.q),
++    queryFn: () => api.billingAdminListDonations({ status: applied.status || undefined, q: applied.q || undefined }),
++    enabled: configured,
++    retry: false,
++  });
++  const reconQ = useQuery({
++    queryKey: qk.billingAdminDonationReconciliation,
++    queryFn: () => api.billingAdminDonationReconciliation(),
++    enabled: configured,
++    retry: false,
++  });
++
++  const forbidden = isForbidden(listQ.error) || isForbidden(reconQ.error);
++
++  return (
++    <div className="flex h-full flex-col">
++      <PageHeader title={t("billing:operator.donations.title")} subtitle={t("billing:operator.donations.subtitle")} onBack={goBack} />
++      <div className="min-h-0 flex-1 overflow-auto p-6">
++        <div className="mx-auto max-w-5xl space-y-5">
++          {!configured ? (
++            <EmptyState icon={<AlertTriangle size={24} />} title={t("billing:org.unavailable.title")} hint={t("billing:org.unavailable.hint")} />
++          ) : forbidden ? (
++            <EmptyState icon={<AlertTriangle size={24} />} title={t("billing:operator.donations.forbidden")} />
++          ) : (
++            <>
++              <ReconciliationCard recon={reconQ.data} loading={reconQ.isLoading} failed={reconQ.isError} t={t} />
++
++              <Card className="p-4">
++                <form
++                  className="flex flex-wrap items-end gap-2"
++                  onSubmit={(e) => {
++                    e.preventDefault();
++                    setApplied({ status, q: search.trim() });
++                  }}
++                >
++                  <label className="text-xs text-muted">
++                    {t("billing:operator.donations.filters.status")}
++                    <select
++                      className="mt-1 block h-9 rounded-lg border border-border/60 bg-surface-2 px-2 text-sm text-fg"
++                      value={status}
++                      onChange={(e) => setStatus(e.target.value)}
++                    >
++                      <option value="">{t("billing:operator.donations.filters.anyStatus")}</option>
++                      {STATUSES.map((s) => (
++                        <option key={s} value={s}>
++                          {t(`billing:operator.donations.statuses.${s}`)}
++                        </option>
++                      ))}
++                    </select>
++                  </label>
++                  <label className="min-w-[16rem] flex-1 text-xs text-muted">
++                    {t("billing:operator.donations.filters.search")}
++                    <Input
++                      className="mt-1 h-9"
++                      value={search}
++                      maxLength={100}
++                      placeholder={t("billing:operator.donations.filters.searchHint")}
++                      onChange={(e) => setSearch(e.target.value)}
++                    />
++                  </label>
++                  <Button type="submit" size="sm" variant="subtle">
++                    {t("billing:operator.donations.filters.apply")}
++                  </Button>
++                </form>
++              </Card>
++
++              <Card className="p-0">
++                {listQ.isLoading ? (
++                  <div className="flex items-center justify-center py-12">
++                    <Spinner />
++                  </div>
++                ) : listQ.isError ? (
++                  <p className="p-4 text-sm text-muted">{t("billing:operator.donations.loadFailed")}</p>
++                ) : listQ.data && listQ.data.items.length > 0 ? (
++                  <ul className="divide-y divide-border/60">
++                    {listQ.data.items.map((d) => (
++                      <li key={d.id}>
++                        <button
++                          type="button"
++                          className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left text-sm hover:bg-surface-2"
++                          onClick={() => setSelected(d.id === selected ? null : d.id)}
++                          aria-expanded={d.id === selected}
++                        >
++                          <Badge tone={tone(d.status)}>{t(`billing:operator.donations.statuses.${d.status}`, d.status)}</Badge>
++                          <span className="font-medium text-fg">{formatMinor(d.amountMinor, d.currency)}</span>
++                          <span className="text-muted">{d.createdAt ? new Date(d.createdAt).toLocaleString() : ""}</span>
++                          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{d.razorpayPaymentId ?? d.razorpayOrderId ?? d.id}</span>
++                          {d.anomaly && <Badge tone="danger">{t("billing:operator.donations.anomaly")}</Badge>}
++                        </button>
++                        {d.id === selected && <DonationDetail id={d.id} listed={d} t={t} />}
++                      </li>
++                    ))}
++                  </ul>
++                ) : (
++                  <p className="p-4 text-sm text-muted">{t("billing:operator.donations.empty")}</p>
++                )}
++              </Card>
++            </>
++          )}
++        </div>
++      </div>
++    </div>
++  );
++}
++
++function ReconciliationCard({
++  recon,
++  loading,
++  failed,
++  t,
++}: {
++  recon: Awaited<ReturnType<ReturnType<typeof useRuntime>["api"]["billingAdminDonationReconciliation"]>> | undefined;
++  loading: boolean;
++  failed: boolean;
++  t: (k: string, o?: Record<string, unknown>) => string;
++}) {
++  return (
++    <Card className="p-4">
++      <div className="mb-2 flex items-center gap-2">
++        <h2 className="text-sm font-semibold text-fg">{t("billing:operator.donations.recon.title")}</h2>
++        {recon && <Badge tone={recon.healthy ? "success" : "danger"}>{t(recon.healthy ? "billing:operator.donations.recon.healthy" : "billing:operator.donations.recon.attention")}</Badge>}
++      </div>
++      {loading ? (
++        <Spinner />
++      ) : failed || !recon ? (
++        <p className="text-sm text-muted">{t("billing:operator.donations.loadFailed")}</p>
++      ) : (
++        <>
++          <p className="mb-2 text-xs text-muted">{t("billing:operator.donations.recon.note")}</p>
++          <ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
++            {Object.entries(recon.checks).map(([key, c]) => (
++              <li key={key} className="flex items-center justify-between">
++                <span className="text-muted">{t(`billing:operator.donations.recon.checks.${key}`, { defaultValue: key })}</span>
++                <span className={c.count > 0 ? "font-semibold text-fg" : "text-muted"}>{c.count}</span>
++              </li>
++            ))}
++          </ul>
++        </>
++      )}
++    </Card>
++  );
++}
++
++function DonationDetail({ id, listed, t }: { id: string; listed: AdminDonationDTO; t: (k: string, o?: Record<string, unknown>) => string }) {
++  const { api } = useRuntime();
++  const qc = useQueryClient();
++  const q = useQuery({ queryKey: qk.billingAdminDonation(id), queryFn: () => api.billingAdminDonation(id), retry: false });
++  const [reason, setReason] = useState("");
++  const [amount, setAmount] = useState("");
++  // The key makes a double click, or a retry after an ambiguous failure (network error, 5xx), ONE refund. It is replaced
++  // as soon as the outcome is known (a refund was created, or the server definitively refused), otherwise a second,
++  // different refund from the same open panel would be answered with the first one's result as a "duplicate".
++  const [refundKey, setRefundKey] = useState(() => globalThis.crypto.randomUUID());
++
++  const refund = useMutation({
++    mutationFn: () => {
++      const cents = amount.trim() === "" ? undefined : Math.round(Number(amount) * 100);
++      return api.billingAdminRefundDonation(id, { amountMinor: cents, reason: reason.trim(), idempotencyKey: refundKey });
++    },
++    onSuccess: (r) => {
++      if (r.duplicate) toast.info(t("billing:operator.donations.refund.duplicate"));
++      else toast.success(t("billing:operator.donations.refund.requested", { status: r.status }));
++      setRefundKey(globalThis.crypto.randomUUID());
++      setAmount("");
++      setReason("");
++      qc.invalidateQueries({ queryKey: qk.billingAdminDonation(id) });
++      qc.invalidateQueries({ queryKey: ["billing", "admin", "donations"] });
++    },
++    onError: (err) => {
++      // 5xx / network: the outcome is unknown, keep the key so a retry cannot double-refund. A 4xx is a definitive
++      // refusal (e.g. amount too large): the next attempt is a new request and needs a new key.
++      if (err instanceof ApiError && err.status < 500) setRefundKey(globalThis.crypto.randomUUID());
++      toast.error(isForbidden(err) ? t("billing:operator.donations.forbidden") : t("billing:operator.donations.refund.failed"));
++    },
++  });
++
++  const amountInvalid = amount.trim() !== "" && !(Number(amount) > 0 && Number.isFinite(Number(amount)));
++  const d = q.data;
++
++  return (
++    <div className="space-y-3 border-t border-border/60 bg-surface-2 px-4 py-3 text-sm">
++      {q.isLoading ? (
++        <Spinner />
++      ) : q.isError || !d ? (
++        <p className="text-muted">{t("billing:operator.donations.loadFailed")}</p>
++      ) : (
++        <>
++          <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
++            <Field label={t("billing:operator.donations.fields.id")} value={d.donation.id} />
++            <Field label={t("billing:operator.donations.fields.donor")} value={d.donation.userId} />
++            <Field label={t("billing:operator.donations.fields.org")} value={d.donation.orgId} />
++            <Field label={t("billing:operator.donations.fields.order")} value={d.donation.razorpayOrderId} />
++            <Field label={t("billing:operator.donations.fields.payment")} value={d.donation.razorpayPaymentId} />
++            <Field label={t("billing:operator.donations.fields.method")} value={d.donation.paymentMethod} />
++            <Field label={t("billing:operator.donations.fields.refunded")} value={formatMinor(d.donation.amountRefundedMinor, d.donation.currency)} />
++            <Field label={t("billing:operator.donations.fields.failure")} value={d.donation.failureReason} />
++            <Field label={t("billing:operator.donations.fields.anomaly")} value={d.donation.anomaly} />
++          </dl>
++
++          <Section title={t("billing:operator.donations.sections.trail")}>
++            {d.transitions.map((x, i) => (
++              <li key={i} className="text-xs text-muted">
++                {x.at ? new Date(x.at).toLocaleString() : ""} · {x.from ?? "—"} → <span className="text-fg">{x.to}</span> · {x.trigger}
++                {x.note ? ` · ${x.note}` : ""}
++              </li>
++            ))}
++          </Section>
++          <Section title={t("billing:operator.donations.sections.refunds")}>
++            {d.refunds.map((r, i) => (
++              <li key={i} className="text-xs text-muted">
++                {formatMinor(r.amountMinor, d.donation.currency)} · <span className="text-fg">{r.status}</span> · {r.source}
++                {r.razorpayRefundId ? ` · ${r.razorpayRefundId}` : ""}
++              </li>
++            ))}
++          </Section>
++          <Section title={t("billing:operator.donations.sections.events")}>
++            {d.events.map((e) => (
++              <li key={e.eventId} className="text-xs text-muted">
++                {e.receivedAt ? new Date(e.receivedAt).toLocaleString() : ""} · {e.eventType} · <span className="text-fg">{e.status}</span>
++                {e.outcome ? ` · ${e.outcome}` : ""}
++                {e.lastError ? ` · ${e.lastError}` : ""}
++              </li>
++            ))}
++          </Section>
++
++          {REFUNDABLE.has(listed.status) && (
++            <form
++              className="space-y-2 rounded-lg border border-border/60 p-3"
++              onSubmit={(e) => {
++                e.preventDefault();
++                if (window.confirm(t("billing:operator.donations.refund.confirm"))) refund.mutate();
++              }}
++            >
++              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{t("billing:operator.donations.refund.title")}</h3>
++              <p className="text-xs text-muted">{t("billing:operator.donations.refund.note")}</p>
++              <div className="flex flex-wrap items-end gap-2">
++                <label className="text-xs text-muted">
++                  {t("billing:operator.donations.refund.amount")}
++                  <Input className="mt-1 h-9 w-32" inputMode="decimal" value={amount} placeholder={t("billing:operator.donations.refund.full")} onChange={(e) => setAmount(e.target.value)} />
++                </label>
++                <label className="min-w-[14rem] flex-1 text-xs text-muted">
++                  {t("billing:operator.donations.refund.reason")}
++                  <Input className="mt-1 h-9" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
++                </label>
++                <Button type="submit" size="sm" variant="subtle" disabled={refund.isPending || reason.trim() === "" || amountInvalid}>
++                  {t("billing:operator.donations.refund.submit")}
++                </Button>
++              </div>
++            </form>
++          )}
++        </>
++      )}
++    </div>
++  );
++}
++
++function Field({ label, value }: { label: string; value: string | null | undefined }) {
++  return (
++    <div className="flex gap-2">
++      <dt className="w-28 shrink-0 text-muted">{label}</dt>
++      <dd className="min-w-0 break-all font-mono text-xs text-fg">{value || "—"}</dd>
++    </div>
++  );
++}
++
++function Section({ title, children }: { title: string; children: React.ReactNode }) {
++  const items = Array.isArray(children) ? children : [children];
++  if (items.length === 0) return null;
++  return (
++    <div>
++      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">{title}</h3>
++      <ul className="space-y-0.5">{children}</ul>
++    </div>
++  );
++}
+diff --git a/Bliss-Work/packages/shared/src/api/billingClient.ts b/Bliss-Work/packages/shared/src/api/billingClient.ts
+index 8bf6fd70..563734b7 100644
+--- a/Bliss-Work/packages/shared/src/api/billingClient.ts
++++ b/Bliss-Work/packages/shared/src/api/billingClient.ts
+@@ -22,6 +22,13 @@ import {
+   BillingQuoteDTO,
+   BillingReconcileDTO,
+ } from "../types/domain";
++import {
++  AdminDonationDetailDTO,
++  AdminDonationListDTO,
++  AdminDonationReconciliationDTO,
++  AdminDonationRefundResultDTO,
++  type AdminDonationFilters,
++} from "../types/donationAdmin";
+ import type { ApiConfig, CoreTransport } from "./core";
+ 
+ export class BillingClient {
+@@ -287,6 +294,45 @@ export class BillingClient {
+     );
+   }
+ 
++  // ---- Platform-operator donation administration (billing-svc /admin/donations; 403 for anyone else) ----
++  /** Authorization is the platform_operators table, enforced server-side; the UI is a convenience, not the gate. */
++  billingAdminListDonations(filters: AdminDonationFilters = {}) {
++    const q = new URLSearchParams({ limit: String(filters.limit ?? 25) });
++    if (filters.status) q.set("status", filters.status);
++    if (filters.q) q.set("q", filters.q);
++    if (filters.createdFrom) q.set("createdFrom", filters.createdFrom);
++    if (filters.createdTo) q.set("createdTo", filters.createdTo);
++    if (filters.anomaly !== undefined) q.set("anomaly", String(filters.anomaly));
++    if (filters.before) q.set("before", filters.before);
++    return this.adminDonationGet(`?${q.toString()}`, AdminDonationListDTO);
++  }
++  billingAdminDonation(donationId: string) {
++    return this.adminDonationGet(`/${encodeURIComponent(donationId)}`, AdminDonationDetailDTO);
++  }
++  /** Database-only consistency report; changes nothing and does not call Razorpay. */
++  billingAdminDonationReconciliation() {
++    return this.adminDonationGet("/reconciliation", AdminDonationReconciliationDTO);
++  }
++  /** `idempotencyKey` makes a retried click one refund; `amountMinor` omitted refunds everything still refundable. */
++  billingAdminRefundDonation(donationId: string, body: { amountMinor?: number; reason: string; idempotencyKey: string }) {
++    if (!this.cfg.billingBase) {
++      return Promise.reject(new Error("billing service is not configured"));
++    }
++    return this.core.req(
++      this.cfg.billingBase,
++      `/api/v1/billing/admin/donations/${encodeURIComponent(donationId)}/refund`,
++      { method: "POST", body: JSON.stringify(body) },
++      AdminDonationRefundResultDTO,
++    );
++  }
++
++  private adminDonationGet<T>(suffix: string, schema: z.ZodType<T, unknown>): Promise<T> {
++    if (!this.cfg.billingBase) {
++      return Promise.reject(new Error("billing service is not configured"));
++    }
++    return this.core.req(this.cfg.billingBase, `/api/v1/billing/admin/donations${suffix}`, {}, schema);
++  }
++
+   private donationPost<T>(donationId: string, action: string, schema: z.ZodType<T, unknown>, body?: unknown): Promise<T> {
+     if (!this.cfg.billingBase) {
+       return Promise.reject(new Error("billing service is not configured"));
+diff --git a/Bliss-Work/packages/shared/src/api/client.ts b/Bliss-Work/packages/shared/src/api/client.ts
+index d417fcc5..b230e8f2 100644
+--- a/Bliss-Work/packages/shared/src/api/client.ts
++++ b/Bliss-Work/packages/shared/src/api/client.ts
+@@ -2684,6 +2684,19 @@ export class ApiClient {
+   billingDonationReceipt(donationId: string) {
+     return this.billing.billingDonationReceipt(donationId);
+   }
++  /** Platform-operator donation administration (server-enforced; 403 for anyone else). */
++  billingAdminListDonations(filters?: Parameters<BillingClient["billingAdminListDonations"]>[0]) {
++    return this.billing.billingAdminListDonations(filters);
++  }
++  billingAdminDonation(donationId: string) {
++    return this.billing.billingAdminDonation(donationId);
++  }
++  billingAdminDonationReconciliation() {
++    return this.billing.billingAdminDonationReconciliation();
++  }
++  billingAdminRefundDonation(donationId: string, body: { amountMinor?: number; reason: string; idempotencyKey: string }) {
++    return this.billing.billingAdminRefundDonation(donationId, body);
++  }
+ 
+   /** Single task assigned to me at ANY status — used by the inbox detail view so
+    *  a terminal (completed/ignored/left) task opened from the unified inbox
+diff --git a/Bliss-Work/packages/shared/src/index.ts b/Bliss-Work/packages/shared/src/index.ts
+index 37aec492..04b42770 100644
+--- a/Bliss-Work/packages/shared/src/index.ts
++++ b/Bliss-Work/packages/shared/src/index.ts
+@@ -1,6 +1,7 @@
+ export * from "./types/events";
+ export * from "./types/domain";
+ export * from "./types/extMail";
++export * from "./types/donationAdmin";
+ export * from "./types/errors";
+ export * from "./logging";
+ export * from "./policy/stickyPin";
+diff --git a/Bliss-Work/packages/shared/src/types/donationAdmin.ts b/Bliss-Work/packages/shared/src/types/donationAdmin.ts
+new file mode 100644
+index 00000000..0c9e90a9
+--- /dev/null
++++ b/Bliss-Work/packages/shared/src/types/donationAdmin.ts
+@@ -0,0 +1,126 @@
++/**
++ * Platform-operator donation administration DTOs (billing-svc app/routes/admin_donations.py).
++ * Read-only views; the only write is the operator refund. These carry Razorpay identifiers an operator needs to
++ * match the Razorpay dashboard, never a key, a signature or an idempotency key.
++ */
++import { z } from "zod";
++
++export const AdminDonationDTO = z.object({
++  id: z.string(),
++  userId: z.string(),
++  orgId: z.string(),
++  status: z.string(),
++  provider: z.string(),
++  currency: z.string(),
++  amountMinor: z.number(),
++  amountRefundedMinor: z.number(),
++  razorpayOrderId: z.string().nullable(),
++  razorpayPaymentId: z.string().nullable(),
++  providerOrderStatus: z.string().nullable(),
++  providerPaymentStatus: z.string().nullable(),
++  paymentMethod: z.string().nullable(),
++  failureCode: z.string().nullable(),
++  failureReason: z.string().nullable(),
++  disputeStatus: z.string().nullable(),
++  anomaly: z.string().nullable(),
++  reconcileAttempts: z.number(),
++  createdAt: z.string().nullable(),
++  orderCreatedAt: z.string().nullable(),
++  completedAt: z.string().nullable(),
++  lastSyncedAt: z.string().nullable(),
++  lastReconciledAt: z.string().nullable(),
++  updatedAt: z.string().nullable(),
++});
++export type AdminDonationDTO = z.infer<typeof AdminDonationDTO>;
++
++export const AdminDonationListDTO = z.object({
++  items: z.array(AdminDonationDTO),
++  nextBefore: z.string().nullable(),
++});
++export type AdminDonationListDTO = z.infer<typeof AdminDonationListDTO>;
++
++const AdminEventDTO = z.object({
++  eventId: z.string(),
++  eventType: z.string(),
++  status: z.string(),
++  outcome: z.string().nullable(),
++  lastError: z.string().nullable(),
++  attempts: z.number(),
++  receivedAt: z.string().nullable(),
++  processedAt: z.string().nullable(),
++});
++
++export const AdminDonationDetailDTO = z.object({
++  donation: AdminDonationDTO,
++  transitions: z.array(
++    z.object({
++      from: z.string().nullable(),
++      to: z.string(),
++      amountRefundedMinor: z.number(),
++      trigger: z.string(),
++      eventId: z.string().nullable(),
++      razorpayPaymentId: z.string().nullable(),
++      providerStatus: z.string().nullable(),
++      actorUserId: z.string().nullable(),
++      note: z.string().nullable(),
++      at: z.string().nullable(),
++    }),
++  ),
++  refunds: z.array(
++    z.object({
++      razorpayRefundId: z.string().nullable(),
++      razorpayPaymentId: z.string(),
++      amountMinor: z.number(),
++      status: z.string(),
++      source: z.string(),
++      requestedBy: z.string().nullable(),
++      reason: z.string().nullable(),
++      createdAt: z.string().nullable(),
++      processedAt: z.string().nullable(),
++    }),
++  ),
++  disputes: z.array(
++    z.object({
++      razorpayDisputeId: z.string(),
++      status: z.string(),
++      providerStatus: z.string().nullable(),
++      amountMinor: z.number().nullable(),
++      reasonCode: z.string().nullable(),
++      phase: z.string().nullable(),
++      openedAt: z.string().nullable(),
++      closedAt: z.string().nullable(),
++    }),
++  ),
++  events: z.array(AdminEventDTO),
++});
++export type AdminDonationDetailDTO = z.infer<typeof AdminDonationDetailDTO>;
++
++const Check = z.object({ count: z.number(), sample: z.array(z.string()) });
++
++export const AdminDonationReconciliationDTO = z.object({
++  generatedFrom: z.string(),
++  byStatus: z.array(z.object({ status: z.string(), count: z.number(), amountMinor: z.number() })),
++  checks: z.record(z.string(), Check),
++  legacyPending: Check,
++  lastReconciledAt: z.string().nullable(),
++  healthy: z.boolean(),
++});
++export type AdminDonationReconciliationDTO = z.infer<typeof AdminDonationReconciliationDTO>;
++
++export const AdminDonationRefundResultDTO = z.object({
++  refundId: z.string().nullable(),
++  status: z.string(),
++  amountMinor: z.number(),
++  duplicate: z.boolean(),
++});
++export type AdminDonationRefundResultDTO = z.infer<typeof AdminDonationRefundResultDTO>;
++
++export interface AdminDonationFilters {
++  status?: string;
++  q?: string;
++  createdFrom?: string;
++  createdTo?: string;
++  anomaly?: boolean;
++  limit?: number;
++  before?: string;
++}
+diff --git a/Bliss-Work/services/billing-svc/app/donation_service.py b/Bliss-Work/services/billing-svc/app/donation_service.py
+index f965dd19..f5c92b21 100644
+--- a/Bliss-Work/services/billing-svc/app/donation_service.py
++++ b/Bliss-Work/services/billing-svc/app/donation_service.py
+@@ -539,10 +539,15 @@ async def refund_donation(donation_id: str, *, amount_minor: int | None, reason:
+                     "duplicate": True}
+         if row.status not in (ds.COMPLETED, ds.PARTIALLY_REFUNDED) or not row.gateway_payment_id:
+             raise DonationAPIError(409, "DONATION_NOT_REFUNDABLE", "only a settled, undisputed donation can be refunded")
+-        committed = (await db.execute(
+-            text("SELECT COALESCE(sum(amount_minor), 0) FROM support_donation_refunds WHERE donation_id = :d "
+-                 "AND status IN ('requested', 'pending')"), {"d": donation_id})).scalar() or 0
+-        remaining = int(row.amount_minor) - int(row.amount_refunded_minor) - int(committed)
++        sums = (await db.execute(
++            text("SELECT COALESCE(sum(amount_minor) FILTER (WHERE status IN ('requested', 'pending')), 0) AS inflight, "
++                 "COALESCE(sum(amount_minor) FILTER (WHERE status = 'processed'), 0) AS processed "
++                 "FROM support_donation_refunds WHERE donation_id = :d"), {"d": donation_id})).one()
++        # A refund Razorpay already reports `processed` counts even before sync_donation has folded it into
++        # amount_refunded_minor (that lags by one provider read): otherwise a second operator in that window is
++        # offered money that was just refunded (SEC-DON-01).
++        refunded = max(int(row.amount_refunded_minor), int(sums.processed))
++        remaining = int(row.amount_minor) - refunded - int(sums.inflight)
+         amount = remaining if amount_minor is None else amount_minor
+         if amount < 1 or amount > remaining:
+             raise DonationAPIError(422, "REFUND_AMOUNT_INVALID", f"refund must be between 1 and {max(remaining, 0)} cents")
+diff --git a/Bliss-Work/services/billing-svc/app/routes/__init__.py b/Bliss-Work/services/billing-svc/app/routes/__init__.py
+index fdebf9f7..e51d2f47 100644
+--- a/Bliss-Work/services/billing-svc/app/routes/__init__.py
++++ b/Bliss-Work/services/billing-svc/app/routes/__init__.py
+@@ -3,6 +3,7 @@ from __future__ import annotations
+ from fastapi import APIRouter
+ 
+ from . import (
++    admin_donations,
+     balance,
+     donation_confirmation,
+     donation_payments,
+@@ -24,6 +25,7 @@ router.include_router(purchases.router)
+ router.include_router(purchase_resolution.router)
+ router.include_router(donations.router)
+ router.include_router(donation_payments.router)
++router.include_router(admin_donations.router)
+ router.include_router(donation_confirmation.router)
+ 
+ # Razorpay's webhook caller can't send a bearer token, and shouldn't be
+diff --git a/Bliss-Work/services/billing-svc/app/routes/admin_donations.py b/Bliss-Work/services/billing-svc/app/routes/admin_donations.py
+new file mode 100644
+index 00000000..22a36217
+--- /dev/null
++++ b/Bliss-Work/services/billing-svc/app/routes/admin_donations.py
+@@ -0,0 +1,254 @@
++"""Platform-operator donation administration: READ-ONLY views over the donation records.
++
++  GET /admin/donations                  list / search / filter (status, provider, date range, anomaly, free-text id)
++  GET /admin/donations/reconciliation   database-only consistency report (no Razorpay call is made)
++  GET /admin/donations/provider-events  history of events relayed by AEIV (what arrived, what it did)
++  GET /admin/donations/{id}             one donation with its audit trail, refunds, disputes and events
++
++Authorization is the `platform_operators` table (app/platform_authz.py), never a JWT role claim, exactly like the operator
++refund route in donation_payments.py. Operators read across organisations on purpose; a donor can never reach these
++routes (403), and the donor routes stay scoped to the caller's (org_id, user_id).
++
++Nothing here changes a donation, calls Razorpay, or reveals a secret. Only identifiers the operator needs to match a
++Razorpay dashboard row are returned (order / payment / refund / dispute ids): no key, no signature, no idempotency key,
++no card or contact detail (billing-svc never stores any). Every read is logged with the operator's id.
++
++Refunds stay in donation_payments.py (POST /admin/donations/{id}/refund). Comparing against Razorpay itself is the
++reconciliation job (donation_service.reconcile_donations); it records what it finds in `support_donations.anomaly`,
++which the report below surfaces. A payment Razorpay holds for an order BlissWork never recorded cannot be found from
++the database alone: that needs the job's provider-side sweep (documented in DONATION_FINAL_COMPLETION_REPORT.md).
++"""
++from __future__ import annotations
++
++import uuid
++from datetime import datetime
++
++from fastapi import APIRouter, HTTPException, Query
++from sqlalchemy import text
++
++from .. import donation_state as ds
++from ..auth import Principal
++from ..config import settings
++from ..db import session
++from ..donation_queries import _iso, parse_donation_id
++from ..logging_setup import log
++from ..platform_authz import PlatformOperatorDep
++
++router = APIRouter(prefix="/admin/donations")
++
++_PROVIDERS = ("razorpay_usd", "razorpay", "aeiv")
++_EVENT_STATUSES = ("received", "processed", "ignored", "retry", "failed")
++_SAMPLE = 20  # ids returned per reconciliation check; the count is always exact
++_SETTLED = sorted(ds.SETTLED)
++
++
++def _row(r) -> dict:
++    return {
++        "id": str(r.id), "userId": str(r.user_id), "orgId": str(r.org_id), "status": r.status,
++        "provider": r.payment_provider, "currency": r.currency, "amountMinor": int(r.amount_minor),
++        "amountRefundedMinor": int(r.amount_refunded_minor),
++        "razorpayOrderId": r.gateway_order_id, "razorpayPaymentId": r.gateway_payment_id,
++        "providerOrderStatus": r.provider_order_status, "providerPaymentStatus": r.provider_payment_status,
++        "paymentMethod": r.payment_method, "failureCode": r.failure_code, "failureReason": r.failure_reason,
++        "disputeStatus": r.dispute_status, "anomaly": r.anomaly, "reconcileAttempts": int(r.reconcile_attempts),
++        "createdAt": _iso(r.created_at), "orderCreatedAt": _iso(r.order_created_at), "completedAt": _iso(r.completed_at),
++        "lastSyncedAt": _iso(r.last_synced_at), "lastReconciledAt": _iso(r.last_reconciled_at), "updatedAt": _iso(r.updated_at),
++    }
++
++
++def _search(q: str, params: dict) -> str:
++    """One free-text box: a UUID matches the donation / donor / organisation; an order, payment, receipt or
++    payment reference matches exactly; a refund id finds its donation. Exact matches only: no LIKE, no scan."""
++    q = q.strip()
++    try:
++        params["q_uuid"] = str(uuid.UUID(q))
++        return "(id = CAST(:q_uuid AS uuid) OR user_id = CAST(:q_uuid AS uuid) OR org_id = CAST(:q_uuid AS uuid))"
++    except ValueError:
++        pass
++    params["q"] = q
++    if q.startswith("rfnd_"):
++        return "id IN (SELECT donation_id FROM support_donation_refunds WHERE razorpay_refund_id = :q)"
++    return "(gateway_order_id = :q OR gateway_payment_id = :q OR receipt = :q OR payment_reference = :q)"
++
++
++@router.get("")
++async def list_donations(
++    principal: Principal = PlatformOperatorDep,
++    status: str | None = Query(default=None, max_length=24),
++    provider: str | None = Query(default=None, max_length=24),
++    q: str | None = Query(default=None, min_length=1, max_length=100),
++    created_from: datetime | None = Query(default=None, alias="createdFrom"),
++    created_to: datetime | None = Query(default=None, alias="createdTo"),
++    anomaly: bool | None = Query(default=None),
++    limit: int = Query(default=25, ge=1, le=100),
++    before: str | None = Query(default=None, max_length=36),
++) -> dict:
++    if status is not None and status not in ds.ALL_STATUSES:
++        raise HTTPException(status_code=422, detail="unknown status")
++    if provider is not None and provider not in _PROVIDERS:
++        raise HTTPException(status_code=422, detail="unknown provider")
++    where: list[str] = ["TRUE"]
++    params: dict = {"limit": limit + 1}  # one extra row tells us whether another page exists
++    if status:
++        where.append("status = :status"); params["status"] = status
++    if provider:
++        where.append("payment_provider = :provider"); params["provider"] = provider
++    if created_from:
++        where.append("created_at >= :cf"); params["cf"] = created_from
++    if created_to:
++        where.append("created_at < :ct"); params["ct"] = created_to
++    if anomaly is True:
++        where.append("anomaly IS NOT NULL")
++    elif anomaly is False:
++        where.append("anomaly IS NULL")
++    if q:
++        where.append(_search(q, params))
++    if before is not None:
++        where.append("(created_at, id) < (SELECT created_at, id FROM support_donations WHERE id = CAST(:before AS uuid))")
++        params["before"] = parse_donation_id(before)
++    async with session() as db:
++        rows = (await db.execute(
++            text("SELECT * FROM support_donations WHERE " + " AND ".join(where) + " ORDER BY created_at DESC, id DESC LIMIT :limit"),
++            params)).all()
++    log.info("admin_donations_listed", actor=principal.user_id, returned=min(len(rows), limit))
++    page = rows[:limit]
++    return {"items": [_row(r) for r in page], "nextBefore": str(page[-1].id) if len(rows) > limit and page else None}
++
++
++async def _check(db, where: str, params: dict | None = None, table: str = "support_donations", order: str = "created_at",
++                 id_col: str = "id") -> dict:
++    p = params or {}
++    n = (await db.execute(text(f"SELECT count(*) FROM {table} WHERE {where}"), p)).scalar() or 0
++    ids = [str(r[0]) for r in (await db.execute(
++        text(f"SELECT {id_col} FROM {table} WHERE {where} ORDER BY {order} LIMIT {_SAMPLE}"), p)).all()]
++    return {"count": int(n), "sample": ids}
++
++
++@router.get("/reconciliation")
++async def reconciliation_report(principal: Principal = PlatformOperatorDep) -> dict:
++    """Database-only consistency checks. `count` is exact; `sample` is the oldest few ids to start from. A non-zero
++    count is a prompt to look, not proof of loss, and nothing is changed by reading this."""
++    ours = "payment_provider = 'razorpay_usd'"
++    s = {"settled": _SETTLED}
++    async with session() as db:
++        by_status = [{"status": r.status, "count": int(r.n), "amountMinor": int(r.amt)} for r in (await db.execute(
++            text(f"SELECT status, count(*) AS n, COALESCE(sum(amount_minor), 0) AS amt FROM support_donations WHERE {ours} "
++                 "GROUP BY status ORDER BY status"))).all()]
++        checks = {
++            # Reconciliation job recorded a provider/record disagreement a person must resolve.
++            "anomalies": await _check(db, f"{ours} AND anomaly IS NOT NULL"),
++            # Marked as kept money, but no Razorpay payment id on record.
++            "settledWithoutPayment": await _check(db, f"{ours} AND status = ANY(CAST(:settled AS text[])) AND gateway_payment_id IS NULL", s),
++            # Refunded total on the donation differs from the sum of PROCESSED refund rows, or exceeds the amount.
++            "refundTotalMismatch": await _check(
++                db, f"{ours} AND status = ANY(CAST(:settled AS text[])) AND (amount_refunded_minor > amount_minor OR "
++                    "amount_refunded_minor <> COALESCE((SELECT sum(r.amount_minor) FROM support_donation_refunds r "
++                    "WHERE r.donation_id = support_donations.id AND r.status = 'processed'), 0))", s),
++            # An order exists but nothing was paid for a day: an orphaned order (harmless, but visible).
++            "orphanedOrders": await _check(
++                db, f"{ours} AND gateway_order_id IS NOT NULL AND gateway_payment_id IS NULL "
++                    "AND status IN ('processing', 'failed', 'cancelled', 'pending') AND created_at < now() - interval '24 hours'"),
++            # Waiting on Razorpay longer than a checkout normally takes.
++            "stuckProcessing": await _check(db, f"{ours} AND status = 'processing' AND updated_at < now() - interval '30 minutes'", order="updated_at"),
++            # Never reached checkout and not yet swept by the abandoned-donation rule.
++            "abandonedBeforeCheckout": await _check(
++                db, f"{ours} AND gateway_order_id IS NULL AND status = 'pending' "
++                    "AND created_at < now() - make_interval(hours => :h)", {"h": settings.donation_abandon_hours}),
++            "openDisputes": await _check(db, f"{ours} AND dispute_status = 'open'"),
++            "failedDonations": await _check(db, f"{ours} AND status = 'failed' AND created_at > now() - interval '7 days'"),
++            # Refund requests whose outcome we have not seen, and refunds Razorpay reported failed.
++            "refundsUnresolved": await _check(
++                db, "status IN ('requested', 'pending') AND created_at < now() - interval '5 minutes'",
++                table="support_donation_refunds", order="created_at"),
++            "refundsFailed": await _check(db, "status = 'failed' AND created_at > now() - interval '30 days'",
++                                          table="support_donation_refunds", order="created_at"),
++            # Relayed events not concluded (retry/received too long) or parked as failed: never silently dropped.
++            "eventsUnprocessed": await _check(
++                db, "status IN ('received', 'retry') AND received_at < now() - interval '5 minutes'",
++                table="support_donation_provider_events", order="received_at", id_col="event_id"),
++            "eventsFailed": await _check(db, "status = 'failed'", table="support_donation_provider_events",
++                                         order="received_at", id_col="event_id"),
++        }
++        legacy_pending = await _check(db, "payment_provider <> 'razorpay_usd' AND status = 'pending'")
++        last = (await db.execute(text(f"SELECT max(last_reconciled_at) AS t FROM support_donations WHERE {ours}"))).scalar()
++    log.info("admin_donations_reconciliation_read", actor=principal.user_id)
++    return {
++        "generatedFrom": "database",
++        "byStatus": by_status,
++        "checks": checks,
++        "legacyPending": legacy_pending,  # earlier direct-INR / AEIV-hosted rows: history, never reconciled, never auto-resolved
++        "lastReconciledAt": _iso(last),
++        "healthy": all(c["count"] == 0 for k, c in checks.items() if k not in ("openDisputes", "failedDonations", "abandonedBeforeCheckout")),
++    }
++
++
++@router.get("/provider-events")
++async def provider_events(
++    principal: Principal = PlatformOperatorDep,
++    status: str | None = Query(default=None, max_length=16),
++    donation_id: str | None = Query(default=None, alias="donationId", max_length=36),
++    limit: int = Query(default=50, ge=1, le=100),
++    before: datetime | None = Query(default=None),
++) -> dict:
++    if status is not None and status not in _EVENT_STATUSES:
++        raise HTTPException(status_code=422, detail="unknown status")
++    where, params = ["TRUE"], {"limit": limit}
++    if status:
++        where.append("status = :status"); params["status"] = status
++    if donation_id:
++        where.append("donation_id = CAST(:d AS uuid)"); params["d"] = parse_donation_id(donation_id)
++    if before:
++        where.append("received_at < :before"); params["before"] = before
++    async with session() as db:
++        rows = (await db.execute(
++            text("SELECT event_id, source, event_type, status, donation_id, razorpay_order_id, razorpay_payment_id, outcome, "
++                 "last_error, attempts, received_at, processed_at FROM support_donation_provider_events WHERE "
++                 + " AND ".join(where) + " ORDER BY received_at DESC LIMIT :limit"), params)).all()
++    log.info("admin_donation_events_listed", actor=principal.user_id, returned=len(rows))
++    return {"items": [{
++        "eventId": r.event_id, "source": r.source, "eventType": r.event_type, "status": r.status,
++        "donationId": str(r.donation_id) if r.donation_id else None, "razorpayOrderId": r.razorpay_order_id,
++        "razorpayPaymentId": r.razorpay_payment_id, "outcome": r.outcome, "lastError": r.last_error,
++        "attempts": int(r.attempts), "receivedAt": _iso(r.received_at), "processedAt": _iso(r.processed_at),
++    } for r in rows]}
++
++
++@router.get("/{donation_id}")
++async def donation_detail(donation_id: str, principal: Principal = PlatformOperatorDep) -> dict:
++    did = parse_donation_id(donation_id)
++    async with session() as db:
++        row = (await db.execute(text("SELECT * FROM support_donations WHERE id = CAST(:i AS uuid)"), {"i": did})).first()
++        if row is None:
++            raise HTTPException(status_code=404, detail="donation not found")
++        transitions = (await db.execute(
++            text("SELECT from_status, to_status, amount_refunded_minor, trigger, event_id, razorpay_payment_id, provider_status, "
++                 "actor_user_id, note, at FROM support_donation_transitions WHERE donation_id = CAST(:i AS uuid) "
++                 "ORDER BY at, id LIMIT 200"), {"i": did})).all()
++        refunds = (await db.execute(
++            text("SELECT razorpay_refund_id, razorpay_payment_id, amount_minor, status, source, requested_by, reason, created_at, "
++                 "processed_at FROM support_donation_refunds WHERE donation_id = CAST(:i AS uuid) ORDER BY created_at, id"), {"i": did})).all()
++        disputes = (await db.execute(
++            text("SELECT razorpay_dispute_id, status, provider_status, amount_minor, reason_code, phase, opened_at, closed_at "
++                 "FROM support_donation_disputes WHERE donation_id = CAST(:i AS uuid) ORDER BY opened_at"), {"i": did})).all()
++        events = (await db.execute(
++            text("SELECT event_id, event_type, status, outcome, last_error, attempts, received_at, processed_at "
++                 "FROM support_donation_provider_events WHERE donation_id = CAST(:i AS uuid) ORDER BY received_at LIMIT 100"),
++            {"i": did})).all()
++    log.info("admin_donation_read", actor=principal.user_id, donation_id=did)
++    return {
++        "donation": _row(row),
++        "transitions": [{"from": t.from_status, "to": t.to_status, "amountRefundedMinor": int(t.amount_refunded_minor),
++                         "trigger": t.trigger, "eventId": t.event_id, "razorpayPaymentId": t.razorpay_payment_id,
++                         "providerStatus": t.provider_status, "actorUserId": str(t.actor_user_id) if t.actor_user_id else None,
++                         "note": t.note, "at": _iso(t.at)} for t in transitions],
++        "refunds": [{"razorpayRefundId": r.razorpay_refund_id, "razorpayPaymentId": r.razorpay_payment_id,
++                     "amountMinor": int(r.amount_minor), "status": r.status, "source": r.source,
++                     "requestedBy": str(r.requested_by) if r.requested_by else None, "reason": r.reason,
++                     "createdAt": _iso(r.created_at), "processedAt": _iso(r.processed_at)} for r in refunds],
++        "disputes": [{"razorpayDisputeId": d.razorpay_dispute_id, "status": d.status, "providerStatus": d.provider_status,
++                      "amountMinor": int(d.amount_minor) if d.amount_minor else None, "reasonCode": d.reason_code,
++                      "phase": d.phase, "openedAt": _iso(d.opened_at), "closedAt": _iso(d.closed_at)} for d in disputes],
++        "events": [{"eventId": e.event_id, "eventType": e.event_type, "status": e.status, "outcome": e.outcome,
++                    "lastError": e.last_error, "attempts": int(e.attempts), "receivedAt": _iso(e.received_at),
++                    "processedAt": _iso(e.processed_at)} for e in events],
++    }
+diff --git a/Bliss-Work/services/billing-svc/tests/integration/test_donation_admin.py b/Bliss-Work/services/billing-svc/tests/integration/test_donation_admin.py
+new file mode 100644
+index 00000000..267fd958
+--- /dev/null
++++ b/Bliss-Work/services/billing-svc/tests/integration/test_donation_admin.py
+@@ -0,0 +1,130 @@
++"""Operator-only, read-only donation administration (app/routes/admin_donations.py).
++
++NOT YET RUN: written 2026-12-04 on a host with no pytest and no scratch Postgres (production-VM safety rules).
++Run with the rest of the billing integration suite on a non-production host (TEST_DATABASE_URL or testcontainers).
++Razorpay is the stateful stand-in in rzp_fake.py; nothing here can reach the real gateway.
++"""
++from __future__ import annotations
++
++import pytest
++
++from . import rzp_fake
++from .test_donation_payments import (  # shared helpers: same actors, same fake gateway, same real Postgres
++    B, MEMBER, OPERATOR, ORG, OTHER_MEMBER, OTHER_ORG, _as, _new, _operator, _paid_donation, _q, _x,
++)
++
++pytestmark = pytest.mark.integration
++A = f"{B}/admin/donations"
++
++
++@pytest.fixture
++def rz(monkeypatch):
++    return rzp_fake.install(monkeypatch)
++
++
++@pytest.mark.asyncio
++async def test_every_admin_read_refuses_a_non_operator(db_app, rz):
++    async with _as() as c:
++        did, *_ = await _paid_donation(c, rz)
++        for path in (A, f"{A}/reconciliation", f"{A}/provider-events", f"{A}/{did}"):
++            r = await c.get(path)
++            assert r.status_code == 403, path
++
++
++@pytest.mark.asyncio
++async def test_operator_lists_across_organisations_with_filters_and_search(db_app, rz):
++    await _operator()
++    async with _as() as c:
++        paid, order, pid = await _paid_donation(c, rz, "5", "k-paid")
++        pending = await _new(c, "10", "k-pending")
++    async with _as(OTHER_MEMBER, OTHER_ORG) as other:
++        theirs = await _new(other, "25", "k-other")
++    async with _as(OPERATOR) as op:
++        allrows = (await op.get(A)).json()
++        assert {i["id"] for i in allrows["items"]} == {paid, pending, theirs}, "operators read across organisations"
++        done = (await op.get(A, params={"status": "completed"})).json()["items"]
++        assert [i["id"] for i in done] == [paid] and done[0]["razorpayPaymentId"] == pid
++        assert (await op.get(A, params={"q": pid})).json()["items"][0]["id"] == paid
++        assert (await op.get(A, params={"q": order})).json()["items"][0]["id"] == paid
++        assert [i["id"] for i in (await op.get(A, params={"q": OTHER_ORG})).json()["items"]] == [theirs]
++        assert (await op.get(A, params={"q": MEMBER})).json()["items"][0]["userId"] == MEMBER
++        assert (await op.get(A, params={"status": "nonsense"})).status_code == 422
++        assert (await op.get(A, params={"provider": "nonsense"})).status_code == 422
++        page1 = (await op.get(A, params={"limit": 2})).json()
++        assert len(page1["items"]) == 2 and page1["nextBefore"]
++        page2 = (await op.get(A, params={"limit": 2, "before": page1["nextBefore"]})).json()
++        assert len(page2["items"]) == 1 and page2["nextBefore"] is None
++
++
++@pytest.mark.asyncio
++async def test_list_is_injection_safe_and_never_returns_secrets(db_app, rz):
++    await _operator()
++    async with _as() as c:
++        await _paid_donation(c, rz)
++    async with _as(OPERATOR) as op:
++        r = await op.get(A, params={"q": "x' OR '1'='1"})
++        assert r.status_code == 200 and r.json()["items"] == []
++        body = (await op.get(A)).text.lower()
++    for forbidden in ("secret", "signature", "idempotency", "key_id", "razorpaykeyid"):
++        assert forbidden not in body
++
++
++@pytest.mark.asyncio
++async def test_detail_shows_audit_trail_and_unknown_ids_are_404(db_app, rz):
++    await _operator()
++    async with _as() as c:
++        did, order, pid = await _paid_donation(c, rz, "10")
++    async with _as(OPERATOR) as op:
++        d = (await op.get(f"{A}/{did}")).json()
++        assert d["donation"]["status"] == "completed" and d["donation"]["razorpayOrderId"] == order
++        assert [t["to"] for t in d["transitions"]][-1] == "completed"
++        assert (await op.get(f"{A}/00000000-0000-0000-0000-000000000000")).status_code == 404
++        assert (await op.get(f"{A}/not-a-uuid")).status_code == 404
++
++
++@pytest.mark.asyncio
++async def test_reconciliation_report_flags_inconsistent_rows_and_changes_nothing(db_app, rz):
++    await _operator()
++    async with _as() as c:
++        good, *_ = await _paid_donation(c, rz, "5", "k-good")
++        bad, *_ = await _paid_donation(c, rz, "6", "k-bad")
++    # Corrupt one row the way a bug or a manual edit could: "paid" with no payment id and a refund total no refund row backs.
++    await _x("UPDATE support_donations SET gateway_payment_id = NULL, amount_refunded_minor = 200 WHERE id = CAST(:i AS uuid)", i=bad)
++    await _x("INSERT INTO support_donation_provider_events (event_id, event_type, status, received_at) "
++             "VALUES ('evt_stuck', 'x', 'retry', now() - interval '1 hour')")
++    before = await _q("SELECT id, status, amount_refunded_minor, gateway_payment_id FROM support_donations ORDER BY id")
++    async with _as(OPERATOR) as op:
++        rep = (await op.get(f"{A}/reconciliation")).json()
++    assert rep["generatedFrom"] == "database" and rep["healthy"] is False
++    assert rep["checks"]["settledWithoutPayment"]["sample"] == [bad]
++    assert rep["checks"]["refundTotalMismatch"]["sample"] == [bad] and good not in rep["checks"]["refundTotalMismatch"]["sample"]
++    assert rep["checks"]["eventsUnprocessed"]["sample"] == ["evt_stuck"]
++    assert any(s["status"] == "completed" and s["count"] == 2 for s in rep["byStatus"])
++    assert await _q("SELECT id, status, amount_refunded_minor, gateway_payment_id FROM support_donations ORDER BY id") == before
++    assert rz.called("create_refund") == 0
++
++
++@pytest.mark.asyncio
++async def test_reconciliation_report_is_healthy_when_everything_agrees(db_app, rz):
++    await _operator()
++    async with _as() as c:
++        await _paid_donation(c, rz)
++    async with _as(OPERATOR) as op:
++        rep = (await op.get(f"{A}/reconciliation")).json()
++    assert rep["healthy"] is True and all(v["count"] == 0 for k, v in rep["checks"].items() if k != "openDisputes")
++
++
++@pytest.mark.asyncio
++async def test_provider_event_history_filters_by_status_and_donation(db_app, rz):
++    await _operator()
++    async with _as() as c:
++        did, *_ = await _paid_donation(c, rz)
++    await _x("INSERT INTO support_donation_provider_events (event_id, event_type, status, donation_id) "
++             "VALUES ('evt_a', 'payment.captured', 'processed', CAST(:d AS uuid)), ('evt_b', 'other', 'ignored', NULL)", d=did)
++    async with _as(OPERATOR) as op:
++        assert {e["eventId"] for e in (await op.get(f"{A}/provider-events")).json()["items"]} == {"evt_a", "evt_b"}
++        only = (await op.get(f"{A}/provider-events", params={"status": "ignored"})).json()["items"]
++        assert [e["eventId"] for e in only] == ["evt_b"]
++        mine = (await op.get(f"{A}/provider-events", params={"donationId": did})).json()["items"]
++        assert [e["eventId"] for e in mine] == ["evt_a"]
++        assert (await op.get(f"{A}/provider-events", params={"status": "nope"})).status_code == 422
+diff --git a/Bliss-Work/services/billing-svc/tests/integration/test_donation_migration_0012_deep.py b/Bliss-Work/services/billing-svc/tests/integration/test_donation_migration_0012_deep.py
+new file mode 100644
+index 00000000..ec66f066
+--- /dev/null
++++ b/Bliss-Work/services/billing-svc/tests/integration/test_donation_migration_0012_deep.py
+@@ -0,0 +1,230 @@
++"""Migration 0012 validated the way production will actually meet it (phase 2 pre-deployment validation).
++
++test_donation_migration_0012.py proves the SQL on its own. This file goes through the REAL runner (app.db.run_migrations),
++because that is what happens on the first boot of the new image: every unapplied file runs, in ONE transaction, under an
++advisory lock, on a database that already holds earlier donation rows and is still being served by replicas of the
++previous release. Each test runs in its own scratch database; nothing here touches the shared one.
++"""
++from __future__ import annotations
++
++import asyncio
++import shutil
++import uuid
++from pathlib import Path
++from urllib.parse import urlsplit, urlunsplit
++
++import asyncpg
++import pytest
++
++pytestmark = pytest.mark.integration
++
++ROOT = Path(__file__).resolve().parents[2]
++FULL = ROOT / "migrations"
++ALL = sorted(FULL.glob("*.sql"))
++UP = ROOT / "migrations" / "0012_donations_blisswork_razorpay.sql"
++DOWN = ROOT / "rollback" / "0012_donations_blisswork_razorpay_down.sql"
++ORG, USER = uuid.uuid4(), uuid.uuid4()
++
++
++@pytest.fixture
++async def env(database_url, tmp_path, monkeypatch):
++    from app import db
++    from app.config import settings
++
++    parts = urlsplit(database_url)
++    name = "mig2_" + uuid.uuid4().hex[:10]
++    admin = await asyncpg.connect(database_url)
++    await admin.execute(f'CREATE DATABASE "{name}"')
++    dsn = urlunsplit(parts._replace(path="/" + name))
++    pre = tmp_path / "pre"
++    pre.mkdir()
++    for f in ALL:
++        if f.name < UP.name:
++            shutil.copy(f, pre / f.name)
++    await db.dispose_engine()
++    monkeypatch.setattr(settings, "billing_database_url", dsn)
++    conn = await asyncpg.connect(dsn)
++
++    class E:
++        pass
++
++    e = E()
++    e.conn, e.pre, e.dsn, e.tmp = conn, pre, dsn, tmp_path
++
++    async def run(directory: Path, times: int = 1):
++        monkeypatch.setattr(db, "MIGRATIONS_DIR", directory)
++        await db.dispose_engine()
++        try:
++            if times == 1:
++                await db.run_migrations()
++            else:
++                await asyncio.gather(*[db.run_migrations() for _ in range(times)])
++        finally:
++            await db.dispose_engine()
++
++    e.run = run
++    try:
++        yield e
++    finally:
++        await conn.close()
++        await db.dispose_engine()
++        await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
++        await admin.close()
++
++
++async def _seed_history(conn):
++    await conn.execute(
++        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, idempotency_key, receipt, payment_provider) "
++        "VALUES ($1, $2, $3, 1, 9000, 90, 'pending', 'legacy1', 'rc1', 'razorpay'), ($4, $2, $3, 5, 45000, 90, 'pending', 'legacy2', 'rc2', 'razorpay')",
++        uuid.uuid4(), ORG, USER, uuid.uuid4())
++    await conn.execute(
++        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, status, idempotency_key, receipt, payment_provider, currency, "
++        "aeiv_order_id, payment_reference, completed_at) VALUES ($1, $2, $3, 25, 'completed', 'hosted', 'rc3', 'aeiv', 'USD', 'ord_x', 'pay_x', now())",
++        uuid.uuid4(), ORG, USER)
++
++
++async def _snapshot(conn):
++    cols = await conn.fetch(
++        "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns "
++        "WHERE table_schema = 'public' AND table_name LIKE 'support_donation%' ORDER BY 1, 2")
++    cons = await conn.fetch(
++        "SELECT conrelid::regclass::text AS t, conname, pg_get_constraintdef(oid) AS d FROM pg_constraint "
++        "WHERE conrelid::regclass::text LIKE 'support_donation%' ORDER BY 1, 2")
++    idx = await conn.fetch(
++        "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename LIKE 'support_donation%' ORDER BY 1, 2")
++    return [tuple(r) for r in cols], [tuple(r) for r in cons], [tuple(r) for r in idx]
++
++
++@pytest.mark.asyncio
++async def test_first_boot_upgrade_through_the_real_runner_keeps_history_and_is_idempotent(env):
++    await env.run(env.pre)
++    await _seed_history(env.conn)
++    before = [tuple(r) for r in await env.conn.fetch("SELECT id, status, payment_provider, amount_minor FROM support_donations ORDER BY idempotency_key")]
++    assert not await env.conn.fetchval("SELECT to_regclass('support_donation_refunds')")
++
++    await env.run(FULL)  # what the new image does on its first boot
++
++    assert before == [tuple(r) for r in await env.conn.fetch("SELECT id, status, payment_provider, amount_minor FROM support_donations ORDER BY idempotency_key")]
++    assert await env.conn.fetchval("SELECT count(*) FROM schema_migrations WHERE filename = $1", UP.name) == 1
++    for t in ("support_donation_refunds", "support_donation_disputes", "support_donation_provider_events"):
++        assert await env.conn.fetchval("SELECT to_regclass($1)", t) is not None
++    stamp = await env.conn.fetchval("SELECT applied_at FROM schema_migrations WHERE filename = $1", UP.name)
++    await env.run(FULL)  # every later boot: nothing runs again
++    assert stamp == await env.conn.fetchval("SELECT applied_at FROM schema_migrations WHERE filename = $1", UP.name)
++
++
++@pytest.mark.asyncio
++async def test_indexes_constraints_and_uniqueness_are_what_the_code_relies_on(env):
++    await env.run(env.pre)
++    await env.run(FULL)
++    c = env.conn
++    idx = {r["indexname"] for r in await c.fetch("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")}
++    assert {"idx_support_donations_recon", "idx_support_donations_abandoned", "idx_support_donations_settled_recent",
++            "idx_support_donation_transitions_event", "idx_support_donation_refunds_donation",
++            "idx_support_donation_disputes_donation", "idx_support_donation_provider_events_donation",
++            "idx_support_donation_provider_events_open"} <= idx
++    cons = {(r["conrelid"], r["conname"]): r["d"] for r in await c.fetch(
++        "SELECT conrelid::regclass::text AS conrelid, conname, pg_get_constraintdef(oid) AS d FROM pg_constraint")}
++    assert "razorpay_usd" in cons[("support_donations", "support_donations_provider_check")]
++    assert "processing" in cons[("support_donations", "support_donations_status_check")]
++    assert "USD" in cons[("support_donations", "support_donations_razorpay_usd_check")]
++    fks = {r["t"] for r in await c.fetch(
++        "SELECT conrelid::regclass::text AS t FROM pg_constraint WHERE contype = 'f' AND confrelid = 'support_donations'::regclass")}
++    assert {"support_donation_refunds", "support_donation_disputes", "support_donation_provider_events", "support_donation_transitions"} <= fks
++
++    ins = ("INSERT INTO support_donations (id, org_id, user_id, amount_usd, status, idempotency_key, receipt, payment_provider, currency, "
++           "gateway_order_id, gateway_payment_id) VALUES ($1, $2, $3, 5, 'processing', $4, $5, 'razorpay_usd', 'USD', $6, $7)")
++    d1, d2 = uuid.uuid4(), uuid.uuid4()
++    await c.execute(ins, d1, ORG, USER, "k1", "r1", "order_AAAAAA1", "pay_AAAAAA1")
++    with pytest.raises(asyncpg.UniqueViolationError):  # one Razorpay order can never belong to two donations
++        await c.execute(ins, d2, ORG, USER, "k2", "r2", "order_AAAAAA1", "pay_BBBBBB2")
++    with pytest.raises(asyncpg.UniqueViolationError):  # nor one payment
++        await c.execute(ins, d2, ORG, USER, "k3", "r3", "order_BBBBBB2", "pay_AAAAAA1")
++    with pytest.raises(asyncpg.UniqueViolationError):  # nor one idempotency key per donor
++        await c.execute(ins, d2, ORG, USER, "k1", "r4", "order_CCCCCC3", "pay_CCCCCC3")
++    r = ("INSERT INTO support_donation_refunds (donation_id, razorpay_refund_id, razorpay_payment_id, amount_minor, status, source) "
++         "VALUES ($1, 'rfnd_AAAAAA1', 'pay_AAAAAA1', 100, 'processed', 'provider')")
++    await c.execute(r, d1)
++    with pytest.raises(asyncpg.UniqueViolationError):
++        await c.execute(r, d1)
++    with pytest.raises(asyncpg.ForeignKeyViolationError):  # a refund must belong to a real donation
++        await c.execute(r.replace("'rfnd_AAAAAA1'", "'rfnd_ZZZZZZ9'"), uuid.uuid4())
++    await c.execute("INSERT INTO support_donation_provider_events (event_id, event_type) VALUES ('evt_1', 't')")
++    with pytest.raises(asyncpg.UniqueViolationError):  # event id is the idempotency key
++        await c.execute("INSERT INTO support_donation_provider_events (event_id, event_type) VALUES ('evt_1', 't')")
++
++
++@pytest.mark.asyncio
++async def test_a_replica_still_on_the_previous_release_keeps_working_after_0012(env):
++    """The statements the 0011-era code issues must still succeed: rolling deploys run both releases at once."""
++    await env.run(env.pre)
++    await env.run(FULL)
++    c = env.conn
++    legacy, hosted = uuid.uuid4(), uuid.uuid4()
++    await c.execute(
++        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, idempotency_key, receipt, payment_provider) "
++        "VALUES ($1, $2, $3, 3, 27000, 90, 'pending', 'old1', 'orc1', 'razorpay')", legacy, ORG, USER)
++    await c.execute("UPDATE support_donations SET status = 'completed', completed_at = now(), gateway_payment_id = 'pay_OLD0001' WHERE id = $1", legacy)
++    await c.execute(
++        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, status, idempotency_key, receipt, payment_provider, currency, aeiv_order_id) "
++        "VALUES ($1, $2, $3, 10, 'pending', 'old2', 'orc2', 'aeiv', 'USD', 'ord_1')", hosted, ORG, USER)
++    await c.execute("UPDATE support_donations SET status = 'partially_refunded', amount_refunded_minor = 200, aeiv_version = 2 WHERE id = $1", hosted)
++    for trig in ("event", "pull"):
++        await c.execute(
++            "INSERT INTO support_donation_transitions (donation_id, from_status, to_status, amount_refunded_minor, trigger, event_id, aeiv_version) "
++            "VALUES ($1, 'pending', 'completed', 0, $2, 'e1', 1)", hosted, trig)
++
++
++@pytest.mark.asyncio
++async def test_rollback_restores_the_exact_previous_schema_and_preserves_history(env):
++    c = env.conn
++    for f in sorted(env.pre.glob("*.sql")):
++        await c.execute(f.read_text())
++    await _seed_history(c)
++    before_schema = await _snapshot(c)
++    before_rows = [tuple(r) for r in await c.fetch("SELECT id, status, payment_provider, amount_minor FROM support_donations ORDER BY idempotency_key")]
++    await c.execute(UP.read_text())
++    assert await _snapshot(c) != before_schema
++    await c.execute(DOWN.read_text())
++    assert await _snapshot(c) == before_schema, "rollback must leave exactly the pre-0012 schema"
++    assert before_rows == [tuple(r) for r in await c.fetch("SELECT id, status, payment_provider, amount_minor FROM support_donations ORDER BY idempotency_key")]
++    await c.execute(UP.read_text())  # and the migration can be applied again afterwards
++
++
++@pytest.mark.asyncio
++async def test_rollback_refuses_once_a_blisswork_razorpay_donation_exists(env):
++    c = env.conn
++    for f in sorted(env.pre.glob("*.sql")):
++        await c.execute(f.read_text())
++    await c.execute(UP.read_text())
++    await c.execute(
++        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, status, idempotency_key, receipt, payment_provider, currency) "
++        "VALUES ($1, $2, $3, 5, 'pending', 'k', 'r', 'razorpay_usd', 'USD')", uuid.uuid4(), ORG, USER)
++    with pytest.raises(asyncpg.RaiseError):
++        await c.execute(DOWN.read_text())
++    assert await c.fetchval("SELECT to_regclass('support_donation_refunds')") is not None, "refusal must change nothing"
++
++
++@pytest.mark.asyncio
++async def test_two_replicas_booting_together_apply_0012_exactly_once(env):
++    await env.run(env.pre)
++    await env.run(FULL, times=2)
++    assert await env.conn.fetchval("SELECT count(*) FROM schema_migrations WHERE filename = $1", UP.name) == 1
++    assert await env.conn.fetchval("SELECT to_regclass('support_donation_provider_events')") is not None
++
++
++@pytest.mark.asyncio
++async def test_a_failing_migration_in_the_batch_leaves_the_database_exactly_as_it_was(env):
++    """The runner is one transaction: if anything after 0012 fails, 0012 is not applied either, so a failed boot
++    cannot leave a half-migrated database."""
++    await env.run(env.pre)
++    bad = env.tmp / "bad"
++    bad.mkdir()
++    for f in ALL:
++        shutil.copy(f, bad / f.name)
++    (bad / "9999_broken.sql").write_text("SELECT 1/0;")
++    snap = await _snapshot(env.conn)
++    with pytest.raises(Exception):
++        await env.run(bad)
++    assert await env.conn.fetchval("SELECT count(*) FROM schema_migrations WHERE filename = $1", UP.name) == 0
++    assert await _snapshot(env.conn) == snap
+diff --git a/Bliss-Work/services/billing-svc/tests/integration/test_donation_security_regressions.py b/Bliss-Work/services/billing-svc/tests/integration/test_donation_security_regressions.py
+new file mode 100644
+index 00000000..be789f42
+--- /dev/null
++++ b/Bliss-Work/services/billing-svc/tests/integration/test_donation_security_regressions.py
+@@ -0,0 +1,112 @@
++"""Regression tests from the phase-2 security review of the donation implementation (2026-12-04).
++
++The existing suites already cover amount parsing, forged/foreign signatures, tenant isolation, replay and hostile events.
++These cover what the review found they did not: refund headroom while a refund is processed but not yet reflected,
++secret leakage across every donor-facing response, and audit-trail continuity.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from . import rzp_fake
++from .test_donation_payments import B, OPERATOR, ORG, _as, _checkout, _new, _operator, _paid_donation, _q, _verify, _x
++
++pytestmark = pytest.mark.integration
++
++
++@pytest.fixture
++def rz(monkeypatch):
++    return rzp_fake.install(monkeypatch)
++
++
++@pytest.mark.asyncio
++async def test_refund_headroom_counts_a_refund_razorpay_already_processed_but_not_yet_reflected(db_app, rz):
++    """Between 'Razorpay says processed' and 'the donation's refunded total is updated' a second operator must not be
++    offered the money that was just refunded (SEC-DON-01). The donation row can lag behind the refund rows."""
++    await _operator()
++    async with _as() as c:
++        did, order, pid = await _paid_donation(c, rz, "10")  # 1000 cents
++    # The state in that window: a PROCESSED refund of 600 exists, amount_refunded_minor still 0.
++    await _x("INSERT INTO support_donation_refunds (donation_id, razorpay_refund_id, razorpay_payment_id, amount_minor, status, source, idempotency_key) "
++             "VALUES (CAST(:d AS uuid), 'rfnd_window0001', :p, 600, 'processed', 'operator', 'first')", d=did, p=pid)
++    assert (await _q("SELECT amount_refunded_minor FROM support_donations"))[0][0] == 0
++    async with _as(OPERATOR) as op:
++        over = await op.post(f"{B}/admin/donations/{did}/refund", json={"amountMinor": 500, "reason": "second operator", "idempotencyKey": "second"})
++        fits = await op.post(f"{B}/admin/donations/{did}/refund", json={"amountMinor": 400, "reason": "second operator", "idempotencyKey": "third"})
++    assert over.status_code == 422 and over.json()["error"]["code"] == "REFUND_AMOUNT_INVALID", over.text
++    assert fits.status_code == 200, fits.text
++    assert rz.called("create_refund") == 1, "the over-refund must never reach Razorpay"
++
++
++@pytest.mark.asyncio
++async def test_no_donor_facing_response_ever_contains_a_secret(db_app, rz):
++    seen: list[str] = []
++    async with _as() as c:
++        did = await _new(c, "5", "k-leak")
++        seen.append((await c.get(f"{B}/donations/config")).text)
++        co = await _checkout(c, did)
++        seen.append(json.dumps(co))
++        pid = rz.pay(co["orderId"])
++        seen.append((await _verify(c, did, co["orderId"], pid, "0" * 64)).text)  # bad signature: the error path too
++        seen.append((await _verify(c, did, co["orderId"], pid, rz.sign(co["orderId"], pid))).text)
++        for path in (f"/donations/{did}", "/donations", f"/donations/{did}/receipt"):
++            seen.append((await c.get(f"{B}{path}")).text)
++        seen.append((await c.post(f"{B}/donations/{did}/refresh")).text)
++        seen.append((await c.get(f"{B}/donations/not-a-uuid")).text)
++    await _operator()
++    async with _as(OPERATOR) as op:
++        for path in ("", "/reconciliation", "/provider-events", f"/{did}"):
++            seen.append((await op.get(f"{B}/admin/donations{path}")).text)
++    blob = "\n".join(seen)
++    assert rzp_fake.KEY_SECRET not in blob
++    assert "key_secret" not in blob.lower() and "webhook_secret" not in blob.lower()
++
++
++@pytest.mark.asyncio
++async def test_the_audit_trail_is_a_continuous_chain_ending_in_the_current_status(db_app, rz):
++    """Every status change is an audit row and each row starts where the previous one ended: no gaps, no rewrites."""
++    async with _as() as c:
++        did, order, pid = await _paid_donation(c, rz, "10")
++    await _operator()
++    async with _as(OPERATOR) as op:
++        await op.post(f"{B}/admin/donations/{did}/refund", json={"amountMinor": 300, "reason": "x", "idempotencyKey": "r1"})
++    rz.process_refund(next(iter(rz.refunds)))
++    async with _as() as c:
++        await _x("UPDATE support_donations SET last_synced_at = now() - interval '1 minute'")
++        await c.post(f"{B}/donations/{did}/refresh")
++    rows = await _q("SELECT from_status, to_status FROM support_donation_transitions WHERE donation_id = CAST(:d AS uuid) ORDER BY at, id", d=did)
++    assert rows[0][0] == "pending"
++    for prev, nxt in zip(rows, rows[1:]):
++        assert prev[1] == nxt[0], f"audit chain broken between {prev} and {nxt}"
++    assert rows[-1][1] == (await _q("SELECT status FROM support_donations"))[0][0]
++
++
++@pytest.mark.asyncio
++async def test_verifying_twice_or_from_two_tabs_settles_once(db_app, rz):
++    async with _as() as c:
++        did = await _new(c, "5", "k-twice")
++        co = await _checkout(c, did)
++        pid = rz.pay(co["orderId"])
++        sig = rz.sign(co["orderId"], pid)
++        first = await _verify(c, did, co["orderId"], pid, sig)
++        second = await _verify(c, did, co["orderId"], pid, sig)
++    assert first.json()["status"] == second.json()["status"] == "completed"
++    assert (await _q("SELECT count(*) FROM support_donation_transitions WHERE donation_id = CAST(:d AS uuid) AND to_status = 'completed'", d=did))[0][0] == 1
++
++
++@pytest.mark.asyncio
++async def test_two_operators_refunding_at_once_cannot_together_exceed_the_donation(db_app, rz):
++    import asyncio
++
++    await _operator()
++    async with _as() as c:
++        did, *_ = await _paid_donation(c, rz, "10")  # 1000 cents
++    async with _as(OPERATOR) as a, _as(OPERATOR) as b:
++        r = await asyncio.gather(
++            a.post(f"{B}/admin/donations/{did}/refund", json={"amountMinor": 600, "reason": "a", "idempotencyKey": "ka"}),
++            b.post(f"{B}/admin/donations/{did}/refund", json={"amountMinor": 600, "reason": "b", "idempotencyKey": "kb"}))
++    assert sorted(x.status_code for x in r) == [200, 422], [x.text for x in r]
++    assert rz.called("create_refund") == 1
++    assert (await _q("SELECT COALESCE(sum(amount_minor), 0) FROM support_donation_refunds WHERE status <> 'failed'"))[0][0] == 600

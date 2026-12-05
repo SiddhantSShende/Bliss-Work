@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -17,6 +18,7 @@ import (
 	"github.com/task-board/messaging-svc/internal/store"
 	"github.com/task-board/messaging-svc/internal/tracing"
 	"github.com/task-board/shared-kafkaauth"
+	"github.com/task-board/shared-workermetrics"
 )
 
 // outboxBatchSize is how many rows one drain claims and produces together.
@@ -96,6 +98,8 @@ type OutboxPoller struct {
 	log     *slog.Logger
 	brokers []string
 	opts    OutboxOptions
+	// depth feeds worker_queue_depth{worker="outbox"}; nil if registration failed.
+	depth *workermetrics.PendingSampler
 }
 
 // NewOutboxPoller builds a poller with a single shared writer (topic per message).
@@ -127,7 +131,29 @@ func newOutboxPoller(st *store.Store, w publisher, brokers []string, log *slog.L
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = 500 * time.Millisecond
 	}
-	return &OutboxPoller{store: st, writer: w, log: log, brokers: brokers, opts: opts}
+	p := &OutboxPoller{store: st, writer: w, log: log, brokers: brokers, opts: opts}
+	if wm, err := workermetrics.Install(prometheus.DefaultRegisterer, "messaging-svc"); err == nil {
+		p.depth = workermetrics.NewPendingSampler(wm.Queue("outbox"), depthSampleInterval)
+	} else {
+		log.Warn("worker metrics not registered", "err", err)
+	}
+	return p
+}
+
+const (
+	depthSampleInterval = 5 * time.Second
+	depthSampleCap      = 10_000
+)
+
+// sampleDepth refreshes worker_queue_depth at most every depthSampleInterval.
+// A failed count keeps the previous value; it never affects publishing.
+func (p *OutboxPoller) sampleDepth(ctx context.Context) {
+	if p.depth == nil {
+		return
+	}
+	if err := p.depth.Maybe(func() (int64, error) { return p.store.OutboxPendingCount(ctx, depthSampleCap) }); err != nil {
+		p.log.Debug("outbox depth sample failed", "err", err)
+	}
 }
 
 // Run loops until ctx is cancelled, draining the outbox on every wake-up and tick.
@@ -162,6 +188,7 @@ func (p *OutboxPoller) Run(ctx context.Context) {
 			metrics.OutboxWakeupsTotal.WithLabelValues("poll").Inc()
 		}
 		p.drainWhileFull(ctx)
+		p.sampleDepth(ctx)
 	}
 }
 

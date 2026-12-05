@@ -548,7 +548,9 @@ services:
       # sizes are for (see services/*/app/db.py and store.go), and it is why the
       # replica counts are bounded by this number rather than by memory.
       - -c
-      - max_connections=200
+      # Raised from 200 on 2026-12-05 (Postgres has no "unlimited"). The real cap on
+      # demand is now each service's own pool size, which was not changed.
+      - max_connections=1000
       # 25% of the 6144M limit below. Stock was 128MB.
       - -c
       - shared_buffers=1536MB
@@ -696,10 +698,9 @@ services:
       # Re-derive rather than copying: the honest input is `redis-cli INFO
       # memory` plus ZCARD on a few live outbox keys, because the 500 B event
       # figure is the assumption most likely to be wrong.
-      - --maxmemory
-      - 2gb
-      - --maxmemory-policy
-      - noeviction
+      # --maxmemory 2gb / --maxmemory-policy noeviction REMOVED 2026-12-05 at the
+      # owner's request. Redis now grows without a ceiling (the VM is the only
+      # boundary). Restore both lines to bring back admission control.
       # ── Opt-in TLS (managed-CA / post-code-follow-up only) ──
       # - --tls-port
       # - "6379"
@@ -839,14 +840,30 @@ services:
     image: ${REGISTRY_PREFIX:-task-board}/auth-svc:${IMAGE_TAG:-latest}
     environment:
       IMAGE_TAG: ${IMAGE_TAG:-dev}
-      # auth-svc -> billing-svc (X-Internal-Token = BILLING_INTERNAL_TOKEN from .env.prod): donation hand-over
-      # reads the donation's own record, and donation events / reconciliation snapshots are applied there.
-      # In-network service DNS (never the public Caddy route, which 404s /internal/ anyway).
+      # auth-svc -> billing-svc (X-Internal-Token = BILLING_INTERNAL_TOKEN from .env.prod): credit enforcement
+      # on membership/role changes. In-network service DNS (never the public Caddy route, which 404s /internal/ anyway).
       BILLING_INTERNAL_BASE: http://billing-svc:8010
+      # Subscription-deletion backup gate (docs: BLISSWORK_REMEDIATION/AEIV/BLISSWORK_BACKUP_RESTORE_VERIFICATION_RUNBOOK.md).
+      # Read-only view of the signed backup manifests + restore evidence, and the PUBLIC half of the backup host's signing key
+      # (./keys/backup-manifest-ed25519.pub.pem). Missing mount/key => the gate fails closed (backup_missing / backup_signing_key_*),
+      # i.e. deletion stays blocked. Setting these does NOT enable or schedule deletion (BILLING_DELETION_* and the timer do that).
+      BILLING_BACKUP_MANIFEST_DIR: /backups
+      BILLING_BACKUP_MANIFEST_PUBKEY_FILE: /keys/backup-manifest-ed25519.pub.pem
     # env_file inherited from x-svc-defaults (.env.prod, which now also
     # carries AUTH_INTERNAL_TOKEN — see the Phase 2 addendum).
+    # Read access to the backup set is by GROUP (backup-db.sh chgrp's the files to BACKUP_READ_GID, mode 0640/0750); auth-svc runs as
+    # uid 10001 and is added to that group only. It cannot write, so it can verify evidence but never forge or alter it.
+    group_add:
+      - "${BACKUP_READ_GID:-10099}"
     volumes:
       - ./keys:/keys:ro   # Ed25519 keypair — provisioned per-env, gitignored.
+      # Backup evidence: READ-ONLY. If the host directory were missing Docker would create an EMPTY root-owned one: the verifier then
+      # reports backup_missing and deletion stays blocked (and BillingDeletionBackupVerificationFailing fires) — auth-svc itself still
+      # starts, which matters more than failing the container for a feature that is off by default.
+      - type: bind
+        source: ${BACKUP_DIR:-/var/backups/blisswork}
+        target: /backups
+        read_only: true
       # Re-listed (not inherited) — see the x-svc-defaults note: `<<:` replaces
       # the `volumes:` list rather than merging it.
       - ./infra/postgres/certs/ca.crt:/etc/ssl/db/ca.crt:ro
@@ -1104,7 +1121,7 @@ services:
         # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
         reservations: { memory: 32M }
 
-  # Donations (Settings → Support). NOTE: billingdb is NOT created by the
+  # Credit balance / purchases (billing-svc). NOTE: billingdb is NOT created by the
   # postgres init SQL on an existing volume. `make prod-deploy` runs
   # scripts/create-billing-db.sh (idempotent) before rolling any service;
   # outside that, run it by hand or this container crash-loops on a missing
@@ -1281,8 +1298,9 @@ services:
     # compose service name, which under replicas resolves to all of them and
     # misroutes cross-node pushes; see the header note and the delivery-svc block.
     #
-    # No container memory/CPU cap (the VM is the boundary), but WS_MAX_CONNECTIONS
-    # (.env.prod) is KEPT as admission control: it makes the gateway refuse a
+    # No container memory/CPU cap (the VM is the boundary). WS_MAX_CONNECTIONS
+    # (.env.prod) was REMOVED (=0, unlimited) on 2026-12-05; the text below describes
+    # the admission control it used to provide: it makes the gateway refuse a
     # socket cleanly (1013) instead of growing until the VM's OOM killer picks a
     # victim. A websocket costs ~64 KiB MEASURED (4,000 idle sockets = 268.5 MB
     # RSS vs a 21.1 MB baseline; 3.02 goroutines per connection; reproduce with

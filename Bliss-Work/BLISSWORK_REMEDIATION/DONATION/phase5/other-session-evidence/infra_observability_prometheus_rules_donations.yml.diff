@@ -1,0 +1,91 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/infra/observability/prometheus/rules/donations.yml	2026-12-04 06:58:19.010403046 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/infra/observability/prometheus/rules/donations.yml	2026-12-04 07:29:07.043506562 +0000
+@@ -1,52 +1,40 @@
+-# BlissWork donations paid on AEIV International's hosted checkout ("Design 1").
+-# billing-svc records donations and applies AEIV's verified state (app/donation_sync.py); auth-svc owns the
+-# public webhook and the billing-sync job that reconciles (app/jobs/billing_sync.py, pushing
+-# `blisswork_billing_sync_*` to the Pushgateway). AEIV's own alerts (a payment that doesn't match its order,
+-# an event it could not deliver) are `[billing][ALERT]` log lines on the AEIV host.
++# BlissWork donations are BlissWork-ONLY: billing-svc creates the Razorpay order, verifies the payment with Razorpay's
++# API and reconciles on a schedule (app/jobs/run_donation_reconciliation.py, which pushes `blisswork_donation_reconcile_*`
++# to the Pushgateway). AEIV takes no part in donations, so there is no AEIV donation alert here. The subscription
++# sync (auth-svc app/jobs/billing_sync.py) is covered by billing_sync.yml; BillingSyncStalled stays because the same
++# timer persists subscription expiry/suspension.
+ groups:
+   - name: donations
+     rules:
+-      # AEIV reported an amount, organisation, user or order that disagrees with what billing-svc stored, or a
+-      # refund total that would have DECREASED. The row was NOT changed. Money may be involved.
+-      - alert: DonationSnapshotMismatch
+-        expr: increase(billing_donation_snapshot_mismatch_total[15m]) > 0
++      # The job that recovers a payment whose donor closed the browser stopped completing.
++      - alert: DonationReconcileStalled
++        expr: (time() - blisswork_donation_reconcile_last_success_timestamp_seconds) > 1800
++        for: 5m
+         labels:
+           severity: critical
+         annotations:
+-          summary: "AEIV reported donation state that disagrees with billing-svc's record"
+-          description: "billing-svc refused {{ $value | printf \"%.0f\" }} AEIV donation update(s) in 15 minutes because amount/tenant/order did not match or a refund total would have decreased. Nothing was applied. Find the donation: grep aeiv_donation_snapshot_mismatch in billing-svc logs, compare with AEIV's orders row and Razorpay, refund or correct by hand."
+-
+-      # donation.* events stored in auth-svc's inbox that billing-svc refused, could not match, or that keep failing.
+-      - alert: DonationEventsNeedAttention
+-        expr: blisswork_billing_sync_donation_events_attention > 0
+-        for: 30m
+-        labels:
+-          severity: warning
+-        annotations:
+-          summary: "AEIV donation events are stored but not applied"
+-          description: "{{ $value }} donation event(s) in auth-svc billing_events are 'conflict', 'orphaned' or 'failed'. Donors may see the wrong status until fixed. Inspect: select event_id, event_type, processing_status, error from billing_events where event_type like 'donation.%' and processing_status in ('conflict','orphaned','failed')."
++          summary: "Donation reconciliation has not succeeded recently"
++          description: "No successful donation reconciliation for {{ $value | humanizeDuration }} (it should run every 5-10 minutes). A donor who paid and closed the browser stays `processing` until it runs. Check the blisswork-donation-reconciliation timer and `python -m app.jobs.run_donation_reconciliation --dry-run`."
+ 
+-      # The last billing-sync pass could not finish asking AEIV / billing-svc about pending donations.
+-      - alert: DonationReconcileErrors
+-        expr: blisswork_billing_sync_donations_errors > 0
++      - alert: DonationReconcileFailing
++        expr: blisswork_donation_reconcile_last_run_ok == 0
+         for: 30m
+         labels:
+           severity: warning
+         annotations:
+-          summary: "billing-sync could not reconcile pending donations"
+-          description: "The last billing-sync runs reported {{ $value }} donation reconciliation error(s) (AEIV unreachable or refusing, or billing-svc unavailable). A donation whose event was missed stays pending until this clears. See billing_sync_donation_* log lines in auth-svc."
++          summary: "The last donation reconciliation runs failed"
++          description: "Razorpay was unreachable for a whole run or the job itself failed, repeatedly. See donation_reconcile_* log lines in billing-svc."
+ 
+-      # AEIV answered with a state billing-svc could not apply (mismatch / unknown donation / invalid snapshot).
+-      - alert: DonationReconcileUnapplied
+-        expr: blisswork_billing_sync_donations_unapplied > 0
+-        for: 15m
++      # One account creating many donations: possible abuse of donation creation.
++      - alert: DonationCreationRateLimited
++        expr: increase(billing_donation_rate_limited_total[1h]) > 5
+         labels:
+           severity: warning
+         annotations:
+-          summary: "AEIV returned donation state that billing-svc did not apply"
+-          description: "{{ $value }} pulled donation snapshot(s) were refused by billing-svc in the last billing-sync run. See billing_sync_donation_unapplied (auth-svc) and aeiv_donation_snapshot_* (billing-svc) log lines."
++          summary: "Donation creation is being rate limited repeatedly"
++          description: "{{ $value | printf \"%.0f\" }} donation creations were refused in the last hour (DONATION_MAX_PER_HOUR). Check for a script or a stuck client retrying with new Idempotency-Keys."
+ 
+-      # The sync that recovers missed events and settles pending donations stopped completing its tick.
++      # The sync that recovers missed AEIV subscription events and persists subscription expiry stopped completing.
+       - alert: BillingSyncStalled
+         expr: (time() - blisswork_billing_sync_last_tick_timestamp_seconds) > 2700
+         for: 5m
+@@ -54,13 +42,4 @@
+           severity: warning
+         annotations:
+           summary: "billing-sync has not completed a run recently"
+-          description: "No completed billing-sync tick for {{ $value | humanizeDuration }} (it runs every 15 minutes). Missed AEIV subscription and donation events are not being recovered. Check `systemctl status blisswork-billing-sync` and `python -m app.jobs.billing_sync --check`."
+-
+-      # One account creating many donations: possible abuse of donation creation.
+-      - alert: DonationCreationRateLimited
+-        expr: increase(billing_donation_rate_limited_total[1h]) > 5
+-        labels:
+-          severity: warning
+-        annotations:
+-          summary: "Donation creation is being rate limited repeatedly"
+-          description: "{{ $value | printf \"%.0f\" }} donation creations were refused in the last hour (DONATION_MAX_PER_HOUR). Check for a script or a stuck client retrying with new Idempotency-Keys."
++          description: "No completed billing-sync tick for {{ $value | humanizeDuration }} (it runs every 15 minutes). Missed AEIV subscription events are not being recovered. Check `systemctl status blisswork-billing-sync` and `python -m app.jobs.billing_sync --check`."

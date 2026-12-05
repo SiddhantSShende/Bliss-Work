@@ -45,7 +45,14 @@ type Consumer struct {
 	reader *kafka.Reader
 	hub    *hub.Hub
 	log    *slog.Logger
+	// onRevoke, when set, is called for every valid session.revoked event BEFORE
+	// sockets are closed. The WebSocket ticket service uses it to mark the
+	// session revoked so a ticket can neither be minted nor consumed for it.
+	onRevoke func(userID, sessionID string)
 }
+
+// SetOnRevoke registers the hook above. Call before Run.
+func (c *Consumer) SetOnRevoke(fn func(userID, sessionID string)) { c.onRevoke = fn }
 
 // New builds a Consumer.
 //
@@ -120,6 +127,9 @@ func (c *Consumer) handle(raw []byte) {
 	if ev.UserID == "" || ev.SessionID == "" {
 		c.log.Warn("session.revoked event missing userId/sessionId; ignoring")
 		return
+	}
+	if c.onRevoke != nil {
+		c.onRevoke(ev.UserID, ev.SessionID)
 	}
 	closed := c.hub.CloseSession(ev.UserID, ev.SessionID)
 	metrics.SessionRevokeEventsTotal.Inc()

@@ -96,45 +96,27 @@ def _auth() -> tuple[str, str]:
     return (settings.razorpay_key_id, settings.razorpay_key_secret)
 
 
-def _require_ready(*, api_only: bool = False) -> None:
-    """`api_only` is for DONATIONS: BlissWork only calls the Razorpay API (create order, fetch payment,
-    refund) and the webhook is AEIV's, so the webhook signing secret is neither needed nor held here.
-    Credit purchases (api_only False) still require it, exactly as before."""
-    ready = settings.razorpay_api_ready if api_only else settings.razorpay_ready
-    if not ready:
+def _require_ready() -> None:
+    if not settings.razorpay_ready:
         raise RazorpayDisabledError("Razorpay is not enabled/configured")
 
 
-# Currencies this client will create orders in. Amounts are ALWAYS integer minor units (paise / cents).
-SUPPORTED_ORDER_CURRENCIES = frozenset({"INR", "USD"})
-
-
-async def create_order(
-    *,
-    amount_paise: int,
-    receipt: str,
-    notes: dict | None = None,
-    currency: str = "INR",
-    api_only: bool = False,
-) -> dict:
+async def create_order(*, amount_paise: int, receipt: str, notes: dict | None = None) -> dict:
     """Creates a Razorpay order for an amount already computed server-side
     (app/pricing_quote.py). Never pass a client-supplied amount here.
 
-    amount_paise is the final amount in the currency's minor unit (paise for INR, cents for USD).
-    `currency` defaults to INR so every existing credit-purchase caller is unchanged.
+    amount_paise must be the final INR amount in paise (smallest unit).
     `receipt` MUST be a value the caller has already durably persisted
     (app/purchase_attempts.insert_pending_attempt) before this call, and
     MUST be reused as-is on any retry of an ambiguous outcome for the same
     attempt -- see is_duplicate_receipt_error for why reuse is safe.
     """
-    _require_ready(api_only=api_only)
-    if currency not in SUPPORTED_ORDER_CURRENCIES:
-        raise ValueError(f"unsupported order currency {currency!r}")
+    _require_ready()
     if isinstance(amount_paise, bool) or not isinstance(amount_paise, int) or amount_paise <= 0:
         raise ValueError("amount must be a positive integer in minor units")
     payload = {
         "amount": amount_paise,
-        "currency": currency,
+        "currency": "INR",
         "receipt": receipt,
         # Deliberate hedge across Razorpay's legacy and current documented
         # automatic-capture configuration -- see module docstring. NOT
@@ -185,7 +167,7 @@ def is_duplicate_receipt_error(exc: RazorpayApiError) -> bool:
     return field == "receipt" and "exist" in description
 
 
-async def find_order_by_receipt(receipt: str, *, api_only: bool = False) -> dict | None:
+async def find_order_by_receipt(receipt: str) -> dict | None:
     """Ambiguous-create-order-timeout recovery: did Razorpay actually create
     an order for this receipt even though we never got the response? Returns
     the most recent matching order, or None if none exists yet.
@@ -194,7 +176,7 @@ async def find_order_by_receipt(receipt: str, *, api_only: bool = False) -> dict
     independently re-verified against a live Razorpay account in this
     change -- treat this path as needing a staging-environment check before
     relying on it in production (see implementation report)."""
-    _require_ready(api_only=api_only)
+    _require_ready()
     async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
         resp = await client.get("/orders", params={"receipt": receipt}, auth=_auth())
     if resp.status_code >= 400:
@@ -204,9 +186,9 @@ async def find_order_by_receipt(receipt: str, *, api_only: bool = False) -> dict
     return items[0] if items else None
 
 
-async def get_payment(payment_id: str, *, api_only: bool = False) -> dict:
+async def get_payment(payment_id: str) -> dict:
     """GET /v1/payments/{id} -- authoritative status for a single payment."""
-    _require_ready(api_only=api_only)
+    _require_ready()
     async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
         resp = await client.get(f"/payments/{payment_id}", auth=_auth())
     if resp.status_code >= 400:
@@ -214,69 +196,16 @@ async def get_payment(payment_id: str, *, api_only: bool = False) -> dict:
     return resp.json()
 
 
-async def list_order_payments(order_id: str, *, api_only: bool = False) -> list[dict]:
+async def list_order_payments(order_id: str) -> list[dict]:
     """GET /v1/orders/{id}/payments -- every payment attempt against one
     order. Reconciliation's "Get Order" equivalent."""
-    _require_ready(api_only=api_only)
+    _require_ready()
     async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
         resp = await client.get(f"/orders/{order_id}/payments", auth=_auth())
     if resp.status_code >= 400:
         raise RazorpayApiError(resp.status_code, resp.text)
     body = resp.json()
     return body.get("items") or []
-
-
-async def list_payment_refunds(payment_id: str, *, api_only: bool = True) -> list[dict]:
-    """GET /v1/payments/{id}/refunds -- every refund of one payment with Razorpay's own refund status
-    (pending | processed | failed). A refund counts only once it is `processed`."""
-    _require_ready(api_only=api_only)
-    async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
-        resp = await client.get(f"/payments/{payment_id}/refunds", params={"count": 100}, auth=_auth())
-    if resp.status_code >= 400:
-        raise RazorpayApiError(resp.status_code, resp.text)
-    return resp.json().get("items") or []
-
-
-async def create_refund(
-    *, payment_id: str, amount_minor: int, notes: dict | None = None, receipt: str | None = None, api_only: bool = True
-) -> dict:
-    """POST /v1/payments/{id}/refund. The caller has already persisted its own refund row (with an
-    idempotency key carried in `notes`) so an ambiguous outcome can be matched afterwards by listing the
-    payment's refunds; a 2xx here means "accepted", NOT "refunded" -- read `status` from the response and
-    keep re-reading it from the provider."""
-    _require_ready(api_only=api_only)
-    if isinstance(amount_minor, bool) or not isinstance(amount_minor, int) or amount_minor <= 0:
-        raise ValueError("refund amount must be a positive integer in minor units")
-    payload: dict = {"amount": amount_minor, "speed": "normal"}
-    if notes:
-        payload["notes"] = notes
-    if receipt:
-        payload["receipt"] = receipt
-    async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
-        resp = await client.post(f"/payments/{payment_id}/refund", json=payload, auth=_auth())
-    if resp.status_code >= 400:
-        raise RazorpayApiError(resp.status_code, resp.text)
-    return resp.json()
-
-
-async def get_refund(refund_id: str, *, api_only: bool = True) -> dict:
-    """GET /v1/refunds/{id}."""
-    _require_ready(api_only=api_only)
-    async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
-        resp = await client.get(f"/refunds/{refund_id}", auth=_auth())
-    if resp.status_code >= 400:
-        raise RazorpayApiError(resp.status_code, resp.text)
-    return resp.json()
-
-
-async def get_dispute(dispute_id: str, *, api_only: bool = True) -> dict:
-    """GET /v1/disputes/{id} -- payment_id, amount, status (open | under_review | won | lost | closed), reason_code, phase."""
-    _require_ready(api_only=api_only)
-    async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
-        resp = await client.get(f"/disputes/{dispute_id}", auth=_auth())
-    if resp.status_code >= 400:
-        raise RazorpayApiError(resp.status_code, resp.text)
-    return resp.json()
 
 
 def verify_checkout_signature(*, order_id: str, payment_id: str, signature: str) -> bool:

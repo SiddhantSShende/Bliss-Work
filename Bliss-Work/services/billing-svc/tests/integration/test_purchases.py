@@ -58,7 +58,7 @@ def _razorpay_webhook_secret(monkeypatch):
     # Webhook signature verification needs this regardless of whether a
     # test also enables outbound order-creation calls.
     monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "test-webhook-secret")
-    # The direct webhook receiver is opt-in (AEIV owns the registered webhook); these tests exercise it deliberately.
+    # The direct webhook receiver is opt-in (the shared merchant account's webhook is AEIV's); these tests exercise it deliberately.
     monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)
     monkeypatch.setattr("app.config.settings.razorpay_key_secret", "test-key-secret")
     yield
@@ -70,6 +70,7 @@ def _enable_razorpay_gateway(monkeypatch) -> None:
     `_try_create_first_order` attempt a REAL network call to Razorpay."""
     monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
     monkeypatch.setattr("app.config.settings.razorpay_key_id", "rzp_test_key")
+    monkeypatch.setattr("app.config.settings.razorpay_purchases_enabled", True)  # the legacy credit-purchase feature
 
 
 @pytest.mark.asyncio

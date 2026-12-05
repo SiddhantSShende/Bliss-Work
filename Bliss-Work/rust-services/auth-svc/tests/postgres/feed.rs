@@ -1,6 +1,6 @@
 //! The AEIV events feed: checkpoints, refused cursors, malformed answers, late-committed events and webhook/pull interplay, against a real
 //! Postgres and the in-process AEIV (port of the core of `test_aeiv_feed_recovery.py`, `test_aeiv_feed_replay.py`,
-//! `test_aeiv_feed_donation_events.py`). Not ported: page-budget exhaustion, the replay-pass resume/crash tests and checkpoint pruning
+//! `test_aeiv_feed_donation_events.py`, whose donation behaviour was removed; the events below are the recorded-and-ignored kind). Not ported: page-budget exhaustion, the replay-pass resume/crash tests and checkpoint pruning
 //! (see the report's uncovered list).
 
 use auth_svc::billing_sync;
@@ -17,7 +17,8 @@ fn dsnap(did: &str, org: &str, status: &str, version: i64) -> Value {
            "organization_ref": org, "user_ref": "user_9", "version": version})
 }
 
-/// A donation event for a fresh donation; returns the issued envelope.
+/// A feed event of a kind BlissWork does not support (`donation.*`): AEIV still sends it, the inbox records it as `stale` and applies nothing.
+/// It is the vehicle for the feed-mechanics tests because it needs no subscription state. Returns the issued envelope.
 fn paid(env: &Env, org: &str) -> Value {
     env.aeiv.event(
         "donation.paid",
@@ -32,12 +33,14 @@ async fn checkpoints(env: &Env) -> Vec<String> {
         .unwrap()
 }
 
-fn forwarded(env: &Env) -> Vec<String> {
-    env.billing
-        .applies()
-        .iter()
-        .filter_map(|a| a["eventId"].as_str().map(str::to_owned))
-        .collect()
+/// The ids of the stored events the inbox has recorded as `stale` (ignored, never applied).
+async fn recorded(env: &Env) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT event_id FROM billing_events WHERE processing_status = 'stale' ORDER BY event_id",
+    )
+    .fetch_all(&env.admin)
+    .await
+    .unwrap()
 }
 
 async fn run_ok(env: &Env) -> Value {
@@ -66,7 +69,7 @@ async fn a_cursor_aeiv_refuses_is_recovered_by_reading_the_feed_again_from_the_s
         for e in [&e1, &e2] {
             assert_eq!(
                 event_status(&env, e["id"].as_str().unwrap()).await,
-                "processed",
+                "stale",
                 "{code}"
             );
         }
@@ -224,7 +227,7 @@ async fn a_missed_middle_event_is_recovered_and_the_delivered_ones_are_not_appli
     let (e1, e2, e3) = (paid(&env, &o), paid(&env, &o), paid(&env, &o));
     assert_eq!(env.webhook(&e1).await.status, 200);
     assert_eq!(env.webhook(&e3).await.status, 200); // e2's delivery was lost
-    assert_eq!(forwarded(&env).len(), 2);
+    assert_eq!(recorded(&env).await.len(), 2);
     assert_eq!(
         checkpoints(&env).await,
         Vec::<String>::new(),
@@ -232,14 +235,13 @@ async fn a_missed_middle_event_is_recovered_and_the_delivered_ones_are_not_appli
     );
     let n = feed::pull_events(&env.state).await.unwrap();
     assert!(n >= 1, "{n}");
-    let mut got = forwarded(&env);
-    got.sort();
+    let got = recorded(&env).await;
     let mut want: Vec<String> = [&e1, &e2, &e3]
         .iter()
         .map(|e| e["id"].as_str().unwrap().to_owned())
         .collect();
     want.sort();
-    assert_eq!(got, want, "every event is forwarded exactly once");
+    assert_eq!(got, want, "every event is recorded exactly once");
     assert_eq!(
         checkpoints(&env).await.last(),
         e3["id"].as_str().map(str::to_owned).as_ref()
@@ -264,25 +266,24 @@ async fn an_event_committed_after_a_higher_one_was_served_is_found_by_the_replay
     assert!(stats["feed"]["late"].as_i64().unwrap() >= 1, "{stats}");
     assert_eq!(
         event_status(&env, e2["id"].as_str().unwrap()).await,
-        "processed"
+        "stale"
     );
-    let mut got = forwarded(&env);
-    got.sort();
+    let got = recorded(&env).await;
     let mut want: Vec<String> = [&e1, &e2, &e3]
         .iter()
         .map(|e| e["id"].as_str().unwrap().to_owned())
         .collect();
     want.sort();
-    assert_eq!(got, want, "each event forwarded once");
+    assert_eq!(got, want, "each event recorded once");
     // and a later run neither re-applies it nor reports it again
     let stats = run_ok(&env).await;
     assert_eq!(stats["feed"]["late"], 0);
-    assert_eq!(forwarded(&env).len(), 3);
+    assert_eq!(recorded(&env).await.len(), 3);
 }
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
-async fn a_dispute_only_the_pull_feed_delivers_is_applied_in_order_and_an_old_version_is_stale() {
+async fn donation_events_from_the_feed_are_recorded_as_stale_and_never_applied_or_sent_anywhere() {
     let env = Env::new().await;
     let o = org(&env).await.to_string();
     let did = Uuid::new_v4().to_string();
@@ -291,27 +292,18 @@ async fn a_dispute_only_the_pull_feed_delivers_is_applied_in_order_and_an_old_ve
         .aeiv
         .event("donation.disputed", dsnap(&did, &o, "disputed", 2));
     run_ok(&env).await;
-    let got: Vec<(String, String)> = env
-        .billing
-        .applies()
-        .iter()
-        .map(|a| {
-            (
-                a["eventType"].as_str().unwrap().into(),
-                a["trigger"].as_str().unwrap().into(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        got,
-        vec![
-            ("donation.paid".into(), "event".into()),
-            ("donation.disputed".into(), "event".into())
-        ],
-        "applied in feed order"
-    );
-    // a duplicate of the dispute (delivered later by webhook) is harmless and not forwarded again
+    for ev in [&paid_ev, &disputed] {
+        assert_eq!(
+            event_status(&env, ev["id"].as_str().unwrap()).await,
+            "stale"
+        );
+    }
+    let note = env
+        .scalar_str("SELECT error FROM billing_events WHERE event_type = 'donation.paid'")
+        .await
+        .unwrap_or_default();
+    assert!(note.contains("does not support donations"), "{note}");
+    // a duplicate of the dispute (delivered later by webhook) is harmless; the subscription state is untouched
     assert_eq!(env.webhook(&disputed).await.status, 200);
-    assert_eq!(env.billing.applies().len(), 2);
-    let _ = paid_ev;
+    assert_eq!(recorded(&env).await.len(), 2);
 }

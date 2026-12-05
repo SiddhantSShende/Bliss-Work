@@ -3,6 +3,7 @@ import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { safeExternalUrl } from "../shared/external-url";
 import { applyContentProtection, watchCaptureKeys } from "./screenshot-guard";
+import { isWindowRole, registerWindowRole } from "./ipc-sender-core";
 
 /**
  * Per-window security hardening, applied to EVERY BrowserWindow the app opens.
@@ -101,6 +102,13 @@ export function isOwnContent(url: string): boolean {
 }
 
 export function hardenWebContents(wc: WebContents, label: string): void {
+  // IPC sender validation needs to know which KIND of window owns this
+  // webContents (see ipc-sender-core.ts). `label` is exactly that kind for all
+  // five window factories ("main" | "meeting" | "meeting-invite" | "sticky" |
+  // "sticky-chat"); an unrecognised label registers no role, so its IPC is
+  // rejected (fail closed) rather than silently trusted.
+  if (isWindowRole(label)) registerWindowRole(wc, label);
+
   // 0. Capture-key interception. Lives here for the same reason as the rest:
   //    every window renders workspace content, and a guard applied per-creation
   //    -path is a guard someone forgets on the fourth one.

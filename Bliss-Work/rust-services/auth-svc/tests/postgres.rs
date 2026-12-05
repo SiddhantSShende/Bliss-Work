@@ -14,8 +14,6 @@ mod billing;
 mod common;
 #[path = "postgres/complimentary.rs"]
 mod complimentary;
-#[path = "postgres/donations.rs"]
-mod donations;
 #[path = "postgres/feed.rs"]
 mod feed;
 #[path = "postgres/helpers.rs"]

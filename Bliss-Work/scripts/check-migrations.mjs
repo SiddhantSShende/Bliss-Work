@@ -128,6 +128,11 @@ const GRANDFATHERED_INLINE_RLS = new Set([
   "services/messaging-svc/migrations/0015_calls.sql",
   "services/messaging-svc/migrations/0019_restore_forward_link.sql",
   "services/messaging-svc/migrations/0023_mail.sql",
+  // Shipped inline in 0046/0047 and, like the others, never edited (the runner refuses a changed checksum). Remediated by
+  // 0051_ext_mail_org_isolation_helper.sql, which calls apply_org_isolation() for every table. Their EXECUTE-format loop has no
+  // literal table name, so the remediation lookup below cannot match them — hence the explicit entries.
+  "services/messaging-svc/migrations/0046_ext_mail.sql",
+  "services/messaging-svc/migrations/0047_ext_mail_hardening.sql",
   "services/task-svc/migrations/003_rls.sql",
   "services/task-svc/migrations/006_task_availability_hidden.sql",
   "services/telemetry-svc/migrations/0001_init.sql",

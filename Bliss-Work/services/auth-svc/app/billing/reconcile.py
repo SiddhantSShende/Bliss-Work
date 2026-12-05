@@ -61,7 +61,7 @@ async def pull_events() -> int:
 
 
 async def pull_feed() -> FeedResult:
-    """Read the shared events feed (subscription events AND events about BlissWork donations, which `events.process_event` forwards to billing-svc) in two passes.
+    """Read the events feed (subscription events; anything else is kept for a person, never applied) in two passes.
 
     FORWARD: resume after the checkpoint, i.e. the last event id a previous PULL recorded. The checkpoint
     lives in `billing_feed_checkpoints`, written in the same transaction as the page it names, and is
@@ -224,12 +224,18 @@ async def _walk(res: FeedResult, after: str | None, *, max_pages: int, replay: b
 
 
 
-async def pull_snapshot(org_id: str, now: datetime | None = None) -> events.Outcome | None:
+async def pull_snapshot(org_id: str, now: datetime | None = None, *, snap: dict | None = None) -> events.Outcome | None:
     """GET /subscriptions/{org} and apply it as a synthetic `subscription.updated`
     (id derived from subscription id + version => idempotent, version-checked)."""
-    snap = await aeiv_client.get_subscription(org_id)
+    snap = snap if snap is not None else await aeiv_client.get_subscription(org_id)  # `snap`: the caller already fetched it
     if not snap or not snap.get("aeiv_subscription_id") or not isinstance(snap.get("version"), int):
         return None
+    want, got = events._uuid_or_none(org_id), events._uuid_or_none(snap.get("organization_ref"))
+    if want is None or got != want:
+        # Binding: we asked about THIS organisation. An answer that names another one (or none) is never applied, to
+        # either organisation, and is an error rather than "no subscription".
+        log.error("aeiv_snapshot_wrong_organization", requested=str(org_id)[:64], answered=str(snap.get("organization_ref"))[:64])
+        raise aeiv_client.AeivError(502, "bad_response")
     env = {"id": f"snap_{snap['aeiv_subscription_id']}_{snap['version']}", "type": "subscription.updated",
            "api_version": "1", "created_at": datetime.now(timezone.utc).isoformat(), "data": snap}
     async with engine.begin() as conn:

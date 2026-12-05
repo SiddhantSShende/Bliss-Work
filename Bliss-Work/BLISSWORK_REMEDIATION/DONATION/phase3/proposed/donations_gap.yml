@@ -1,0 +1,20 @@
+# PROPOSED (not installed, not loaded): donation alert rules for gaps found in phase 3.
+# Only uses metrics that billing-svc's web process really exports (billing_donation_*). The reconciliation job runs as a
+# separate short-lived process, so ITS counters never reach Prometheus: see PHASE3_PRODUCTION_CONFIG_DRIFT.md section 3.
+groups:
+  - name: donations-gap
+    rules:
+      - alert: DonationOrderCreationFailing
+        expr: increase(billing_donation_orders_total{result="failed"}[15m]) > 3
+        for: 0m
+        labels: {severity: warning, service: billing-svc}
+        annotations:
+          summary: "Razorpay order creation is failing for donations"
+          description: "More than 3 donation orders failed in 15 minutes. Check Razorpay status, credentials and the DONATION_ORDER_FAILED errors in billing-svc logs. Donors are told the payment could not be started."
+      - alert: DonationMoneyStateInconsistent
+        expr: increase(billing_donation_anomalies_total{kind=~"settled_without_provider_capture|provider_regressed"}[1h]) > 0
+        for: 0m
+        labels: {severity: critical, service: billing-svc}
+        annotations:
+          summary: "A donation recorded as paid is not paid at Razorpay, or Razorpay moved backwards"
+          description: "Review /operator/donations (anomalies filter) and the Razorpay dashboard. Do not edit rows by hand; reconcile through the audited path."

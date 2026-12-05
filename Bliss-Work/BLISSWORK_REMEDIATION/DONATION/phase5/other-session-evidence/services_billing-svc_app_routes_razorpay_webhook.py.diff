@@ -1,0 +1,82 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/routes/razorpay_webhook.py	2026-12-04 06:58:19.471218473 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/routes/razorpay_webhook.py	2026-12-04 07:25:39.716498643 +0000
+@@ -1,4 +1,5 @@
+-"""Razorpay webhook receiver. No principal auth — authenticity comes
++"""Razorpay webhook receiver for the LEGACY CREDIT-PURCHASE flow only (never donations; OFF by default, see
++config.razorpay_direct_webhook_enabled). No principal auth — authenticity comes
+ entirely from the HMAC signature (app/razorpay.verify_webhook_signature),
+ computed over the EXACT raw request bytes, never a re-parsed/re-serialized
+ body.
+@@ -81,7 +82,8 @@
+ @router.post("/webhooks/razorpay")
+ async def razorpay_webhook(request: Request) -> dict:
+     if not settings.razorpay_direct_webhook_enabled:
+-        # AEIV owns the one registered Razorpay webhook; this receiver must not become a second one by accident.
++        # The merchant account is shared with AEIV, whose webhook is the only one registered; this receiver must not
++        # become a second one by accident (and is also answered 404 at the edge).
+         raise HTTPException(status_code=404, detail="not found")
+     raw_body = await request.body()
+     signature = request.headers.get("x-razorpay-signature", "")
+@@ -103,59 +105,10 @@
+     async with session() as db:
+         purchase_id = await resolve_purchase_id(db, gateway_order_id)
+         if purchase_id is None:
+-            # Only donations created by the earlier direct-Razorpay flow. A donation whose
+-            # payment_provider is 'aeiv' is settled solely by AEIV (the payment authority) through
+-            # its authenticated events; a Razorpay event for such an order must not decide it here.
+-            donation = (
+-                await db.execute(
+-                    text(
+-                        "SELECT * FROM support_donations "
+-                        "WHERE gateway_order_id = :order_id AND payment_provider = 'razorpay' FOR UPDATE"
+-                    ),
+-                    {"order_id": gateway_order_id},
+-                )
+-            ).first()
+-            if donation is None:
+-                await db.commit()
+-                return {"status": "ignored", "reason": "unknown order"}
+-            if event_type in _CAPTURED_EVENTS:
+-                if not payment_id:
+-                    await db.commit()
+-                    return {"status": "ignored", "reason": "missing payment id"}
+-                if (
+-                    entity.get("amount") != int(donation.amount_inr_paise)
+-                    or entity.get("currency") != "INR"
+-                ):
+-                    log.error("razorpay_donation_webhook_amount_mismatch", donation_id=str(donation.id))
+-                    await db.commit()
+-                    return {"status": "amount_mismatch", "donationStatus": donation.status}
+-                if donation.status == "completed":
+-                    if donation.gateway_payment_id != payment_id:
+-                        log.error(
+-                            "razorpay_donation_double_capture",
+-                            donation_id=str(donation.id),
+-                            captured_payment_id=payment_id,
+-                        )
+-                    await db.commit()
+-                    return {"status": "noop", "donationStatus": donation.status}
+-                await db.execute(
+-                    text(
+-                        "UPDATE support_donations SET status = 'completed', gateway_payment_id = :payment_id, "
+-                        "completed_at = now() WHERE id = :id"
+-                    ),
+-                    {"payment_id": payment_id, "id": donation.id},
+-                )
+-                await db.commit()
+-                return {"status": "completed"}
+-            if event_type in _FAILED_EVENTS and donation.status != "completed":
+-                await db.execute(
+-                    text("UPDATE support_donations SET status = 'failed' WHERE id = :id"),
+-                    {"id": donation.id},
+-                )
+-                await db.commit()
+-                return {"status": "failed", "donationStatus": "failed"}
++            # Not a credit purchase of ours. This receiver NEVER touches a donation: donations are verified through
++            # Razorpay's authenticated API (checkout signature, payment fetch, scheduled reconciliation), not by webhook.
+             await db.commit()
+-            return {"status": "noop", "donationStatus": donation.status}
++            return {"status": "ignored", "reason": "unknown order"}
+ 
+         row = (
+             await db.execute(

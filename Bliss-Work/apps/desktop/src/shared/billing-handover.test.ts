@@ -7,10 +7,8 @@ describe("billingHandoverUrl", () => {
   it("accepts AEIV's checkout and manage URLs", () => {
     expect(billingHandoverUrl(OK)).toBe(OK);
     expect(billingHandoverUrl("https://aeivinternational.com/billing/blisswork/manage?session=x")).not.toBeNull();
-    // The hosted DONATION page uses the same channel: still AEIV's origin only, never any other host.
-    const donate = "https://aeivinternational.com/billing/blisswork/donate?session=v1.abc.def";
-    expect(billingHandoverUrl(donate)).toBe(donate);
-    expect(billingHandoverUrl("https://checkout.razorpay.com/donate?session=x")).toBeNull();
+    // Only AEIV's origin: a payment-provider host is never a hand-over target.
+    expect(billingHandoverUrl("https://checkout.razorpay.com/pay?session=x")).toBeNull();
     expect(DEFAULT_AEIV_BILLING_ORIGIN).toBe("https://aeivinternational.com");
   });
 

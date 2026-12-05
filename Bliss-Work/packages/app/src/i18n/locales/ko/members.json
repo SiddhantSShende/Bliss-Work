@@ -211,7 +211,10 @@
       "hint": "활동 히트맵 — 진할수록 활동이 많아요",
       "less": "적음",
       "more": "많음",
-      "outsideHours": "이 시간대 밖에서 {{time}} 더 활동"
+      "outsideHours": "이 시간대 밖에서 {{time}} 더 활동",
+      "timeZone": "시간은 {{zone}} 기준으로 표시",
+      "noSlots": "이 기간에는 30분 단위 활동이 측정되지 않아 히트맵을 그릴 수 없습니다. 이전 날짜는 일별 합계만 기록됩니다.",
+      "unmeasuredDays_other": "30분 단위 데이터가 없는 {{count}}일은 표시되지 않습니다"
     },
     "trend": {
       "title": "활동 추이",

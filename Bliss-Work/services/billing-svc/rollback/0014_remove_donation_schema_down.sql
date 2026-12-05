@@ -1,0 +1,14 @@
+-- Rollback of 0014_remove_donation_schema (never run at startup; outside migrations/).
+--
+-- LIMITATION: this recreates the EMPTY donation tables exactly as migrations 0010, 0011 and 0012 leave them. It does NOT
+-- bring any row back: the historical donation rows exist only in the donation archive. After the schema is back:
+--     python3 tools/donation-archive/donation_archive.py restore --archive <dir> --billing-dsn ... --confirm-archive-id <id>
+-- which reloads the rows and re-verifies them against the archive. Without the archive a rollback restores structure only.
+--
+-- The three historical files are the single source of truth for the DDL, so this file does not repeat them. Re-apply them,
+-- in order, right after 0014 dropped the tables (`donation_archive.py restore --create-schema` does it in one transaction):
+--     services/billing-svc/migrations/0010_support_donations.sql
+--     services/billing-svc/migrations/0011_donations_via_aeiv.sql
+--     services/billing-svc/migrations/0012_donations_blisswork_razorpay.sql
+--     DELETE FROM schema_migrations WHERE filename = '0014_remove_donation_schema.sql';
+SELECT 'see header: re-apply 0010, 0011, 0012, then run donation_archive.py restore' AS rollback_instructions;

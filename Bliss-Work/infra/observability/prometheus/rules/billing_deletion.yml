@@ -1,0 +1,119 @@
+# Permanent organisation deletion (billing-driven) and the durable AEIV deletion notice.
+# `blisswork_billing_deletion_*` are pushed (job `blisswork_billing_deletion`) by `python -m app.jobs.billing_deletion` after EVERY run, dry
+# run included (app/jobs/billing_deletion.py, deletion.metric_lines). `blisswork_billing_sync_deletion_notices_*` are pushed by billing-sync
+# (job `blisswork_billing_sync`, app/jobs/billing_sync.py `_metric_lines`). No series carries an organisation identifier; the only label is
+# `reason`, a bounded code (e.g. backup_stale, aeiv_unavailable, backup_verification_not_configured).
+#
+# The deletion executor is NOT scheduled in production today, so there is no `blisswork_billing_deletion_*` series and nothing here fires.
+# Alerts that only make sense once it runs are gated on blisswork_billing_deletion_executor_enabled == 1.
+# Metric names, labels and thresholds are documented in BLISSWORK_REMEDIATION/AEIV/BLISSWORK_SUBSCRIPTION_SECURITY_AND_DELETION_VERIFICATION.md.
+groups:
+  - name: billing-deletion
+    rules:
+      # A due deletion cannot prove a usable backup: it is BLOCKED (never done). Until the backup facility publishes manifests this is the
+      # expected state of every due job (reason backup_verification_not_configured), so it is a warning, not a page.
+      - alert: BillingDeletionBackupVerificationFailing
+        expr: blisswork_billing_deletion_backup_verification_failures > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "organisation deletion is blocked: backup verification is failing"
+          description: "Jobs are blocked with a backup_* reason (see blisswork_billing_deletion_jobs_blocked{reason=...} and steps.block on the job). Nothing was deleted. Fix the backup or the backup manifest publication; the next run retries by itself."
+
+      # The backup check is the slowest gate (it hashes every artifact); the timeout is BILLING_BACKUP_VERIFY_TIMEOUT_SECONDS (600).
+      - alert: BillingDeletionBackupVerificationSlow
+        expr: blisswork_billing_deletion_backup_verification_seconds_max > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "organisation deletion backup verification is slow"
+          description: "The slowest backup verification of the last run took over 5 minutes (timeout 600 s => backup_verification_timeout). Backup artifacts have grown, or the backup mount is slow/unreachable."
+
+      # AEIV could not be asked, rejected us, or returned something BlissWork will not act on. Deleting without AEIV's verified answer is refused.
+      - alert: BillingDeletionAeivVerificationFailing
+        expr: blisswork_billing_deletion_aeiv_verification_failures > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "organisation deletion is blocked: AEIV verification is failing"
+          description: "Jobs are blocked with an aeiv_* reason (credentials missing/malformed, AEIV unreachable, auth failure, invalid/missing/older snapshot, unapplied events). Nothing was deleted. Check AEIV_API_SECRETS and AEIV reachability; a pending event needs billing-sync to apply it."
+
+      # Blocked or failing at least 3 times in a row, or attempts >= 3: a person must look.
+      - alert: BillingDeletionJobsStuck
+        expr: blisswork_billing_deletion_jobs_stuck > 0
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "organisation deletion jobs are stuck"
+          description: "At least one job has been blocked 3+ consecutive runs or failed 3+ attempts (logs billing_deletion_blocked_repeated / billing_deletion_stuck). Read organization_deletion_jobs.last_error and steps.block."
+
+      # A destructive attempt failed this run (rolled back: nothing is half deleted; retried next run).
+      - alert: BillingDeletionFailed
+        expr: blisswork_billing_deletion_failed_this_run > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "a permanent organisation deletion failed and was rolled back"
+          description: "The deletion transaction raised (log billing_deletion_failed). The organisation is intact and the job is `failed`, retried next run. Repeated failures raise BillingDeletionJobsStuck."
+
+      - alert: BillingDeletionRetriesPersist
+        expr: blisswork_billing_deletion_jobs_failed > 0 and blisswork_billing_deletion_jobs_retrying > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "failed organisation deletions keep being retried"
+          description: "Jobs with status failed remain after a run; see organization_deletion_jobs.attempts and last_error."
+
+      # Only meaningful with the executor enabled: jobs are due more than 24 h ago and still pending.
+      - alert: BillingDeletionOverdue
+        expr: blisswork_billing_deletion_executor_enabled == 1 and blisswork_billing_deletion_jobs_overdue > 0
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "organisations are awaiting deletion beyond their deadline"
+          description: "Jobs due more than 24 hours ago are still pending although the executor is enabled. They are blocked or failing: check the other BillingDeletion* alerts."
+
+      # Executor enabled but the timer is not running.
+      - alert: BillingDeletionNotRunning
+        expr: (time() - blisswork_billing_deletion_last_run_timestamp_seconds > 129600) and on() blisswork_billing_deletion_executor_enabled == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "the organisation deletion job has not run for 36 hours"
+          description: "blisswork_billing_deletion_last_run_timestamp_seconds is stale while the executor is enabled. Check the timer and the unit."
+
+      # Informational: a queue exists while the executor is off (today's expected state until it is authorised).
+      - alert: BillingDeletionQueuedWhileDisabled
+        expr: blisswork_billing_deletion_executor_enabled == 0 and blisswork_billing_deletion_jobs_pending > 0
+        for: 48h
+        labels:
+          severity: info
+        annotations:
+          summary: "organisation deletion jobs are queued but the executor is in dry-run"
+          description: "Expected until permanent deletion is authorised. Nothing is deleted."
+
+  - name: aeiv-deletion-notice
+    rules:
+      # BlissWork could not tell AEIV that an organisation was deleted, after all bounded retries. AEIV (Razorpay) may still be charging for it.
+      - alert: AeivDeletionNoticeFailed
+        expr: blisswork_billing_sync_deletion_notices_failed_permanent > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "AEIV was not told that an organisation was deleted"
+          description: "Rows in aeiv_deletion_notices have status failed_permanent (log aeiv_deletion_notice_failed_permanently). Check AEIV reachability/credentials, then tell AEIV by hand or reset the row to pending."
+
+      - alert: AeivDeletionNoticeBacklog
+        expr: blisswork_billing_sync_deletion_notices_oldest_pending_seconds > 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "an AEIV deletion notice has been pending for over an hour"
+          description: "Notices are retried with back-off by billing-sync; a backlog means AEIV is unreachable, credentials are missing, or billing-sync is not running."

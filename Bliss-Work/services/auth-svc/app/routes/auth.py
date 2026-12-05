@@ -409,6 +409,7 @@ def _refresh_rejected(code: str, *, clear_cookie: bool = True, reason: str | Non
     session is over) or not ('missing'), which is the difference between a clean
     trip to /login and a silent 401 loop.
     """
+    reason = reason or code
     payload = JSONResponse(
         status_code=status.HTTP_401_UNAUTHORIZED,
         # `reason` is additive and informational; clients decide on `code` only.

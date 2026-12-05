@@ -23,6 +23,7 @@ import (
 	"github.com/task-board/ws-gateway/internal/push"
 	"github.com/task-board/ws-gateway/internal/signal"
 	"github.com/task-board/ws-gateway/internal/store"
+	"github.com/task-board/ws-gateway/internal/wsticket"
 )
 
 // Server wires HTTP + websocket handling.
@@ -62,6 +63,14 @@ type Server struct {
 	offline *offlineGrace
 	// helloBudget limits hellos per user across all of that user's connections.
 	helloBudget *userBudget
+
+	// WebSocket tickets (see handle_wsticket.go / WS_TICKET_FINAL_DESIGN.md).
+	// tickets is nil until EnableTickets is called with keys configured;
+	// rejectQueryToken is the zero value (false = legacy ?token= allowed) so
+	// every existing construction of Server keeps today's behaviour.
+	tickets          *wsticket.Service
+	ticketCfg        wsticket.Config
+	rejectQueryToken bool
 }
 
 // Config holds server dependencies.
@@ -181,6 +190,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/readyz", s.handleReadyz)
 	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/ws-ticket", s.handleWSTicket)
 	mux.HandleFunc("/presence", s.handlePresence)
 	// The bounded form: "are these N users online" rather than "who in my org
 	// is online". Additive — /presence stays until clients have moved.

@@ -54,7 +54,7 @@ def _patch(monkeypatch):
     monkeypatch.setattr(internal_routes.service, "set_org_guc", _noop)
 
     async def _ent(conn, org_id):  # billing resolution is covered by the entitlement/billing suites
-        return SimpleNamespace(subscription_type="TRIAL", access=True)
+        return SimpleNamespace(subscription_type="TRIAL", access=True, status=SimpleNamespace(value="TRIAL_ACTIVE"))
 
     monkeypatch.setattr(internal_routes, "get_entitlement", _ent)
 
@@ -102,7 +102,7 @@ async def test_reports_the_billing_entitlement_not_the_retired_plan_label(monkey
     """messaging-svc caps meeting length from these two keys; `plan` stays 'free'
     here (orgs.plan is retired) and must not influence them."""
     async def _ent(conn, org_id):
-        return SimpleNamespace(subscription_type=sub_type, access=access)
+        return SimpleNamespace(subscription_type=sub_type, access=access, status=SimpleNamespace(value="ACTIVE" if access else "SUSPENDED"))
 
     monkeypatch.setattr(internal_routes, "get_entitlement", _ent)
     monkeypatch.setattr(internal_routes, "engine", _engine(SimpleNamespace(plan="free", subscription_status="ACTIVE"), []))

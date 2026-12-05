@@ -12,10 +12,11 @@
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{ApiErr, ApiResult};
 
@@ -49,6 +50,18 @@ const COMMON_PASSWORDS: &[&str] = &[
 const DEFAULT_TIME: u32 = 3;
 const DEFAULT_MEMORY_KIB: u32 = 65_536;
 const DEFAULT_PARALLELISM: u32 = 4;
+const ARGON2_CONCURRENCY: usize = 4;
+
+static ARGON2_SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+async fn acquire_argon2_slot() -> Option<OwnedSemaphorePermit> {
+    ARGON2_SLOTS
+        .get_or_init(|| Arc::new(Semaphore::new(ARGON2_CONCURRENCY)))
+        .clone()
+        .acquire_owned()
+        .await
+        .ok()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct HashParams {
@@ -108,6 +121,9 @@ pub fn verify_password_sync(stored_hash: &str, password: &str) -> bool {
 }
 
 pub async fn hash_password(params: HashParams, password: &str) -> ApiResult<String> {
+    let Some(_slot) = acquire_argon2_slot().await else {
+        return Err(ApiErr::internal());
+    };
     let password = password.to_owned();
     tokio::task::spawn_blocking(move || hash_password_sync(params, &password))
         .await
@@ -116,6 +132,9 @@ pub async fn hash_password(params: HashParams, password: &str) -> ApiResult<Stri
 }
 
 pub async fn verify_password(stored_hash: &str, password: &str) -> bool {
+    let Some(_slot) = acquire_argon2_slot().await else {
+        return false;
+    };
     let (stored, password) = (stored_hash.to_owned(), password.to_owned());
     tokio::task::spawn_blocking(move || verify_password_sync(&stored, &password))
         .await
@@ -126,6 +145,9 @@ static DUMMY_HASH: OnceLock<String> = OnceLock::new();
 
 /// Burn the CPU a real verification would (the hash is computed once, lazily, with the configured params).
 pub async fn dummy_verify(params: HashParams) {
+    let Some(_slot) = acquire_argon2_slot().await else {
+        return;
+    };
     let _ = tokio::task::spawn_blocking(move || {
         let hash = DUMMY_HASH
             .get_or_init(|| {

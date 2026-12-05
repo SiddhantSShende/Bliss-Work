@@ -1,6 +1,18 @@
 import type { DayBucket } from "@taskboard/shared";
 import { localDay, parseLocalDay, subtractDays } from "../../lib/dateRange";
 
+/** Format a calendar date in an explicitly supplied reporting timezone. */
+export function dayInTimeZone(value: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(value);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
 /** Whole calendar days in an inclusive `YYYY-MM-DD` range. */
 function daysInRange(from: string, to: string): number {
   const start = parseLocalDay(from);
@@ -36,6 +48,63 @@ export interface ActivityBucket {
   end: string;
   active: number;
   idle: number;
+}
+
+export interface WorkRhythm {
+  mostActiveDay: string | null;
+  peakHours: { start: number; end: number; ms: number } | null;
+  averageDailyMs: number | null;
+  consistency: number | null;
+  sufficientData: boolean;
+}
+
+/** Derive compact work-rhythm metrics from the existing summary rollups. */
+export function workRhythm(days: DayBucket[], hourly: number[][], from: string, to: string): WorkRhythm {
+  const elapsed = daysInRange(from, to);
+  if (elapsed <= 0) {
+    return { mostActiveDay: null, peakHours: null, averageDailyMs: null, consistency: null, sufficientData: false };
+  }
+
+  const byDay = new Map(days.map((d) => [d.day, d.activeMs]));
+  const activeByWeekday = Array.from({ length: 7 }, () => 0);
+  const activeDayCounts = Array.from({ length: 7 }, () => 0);
+  let activeRecordedDays = 0;
+  for (let cursor = parseLocalDay(from); cursor <= parseLocalDay(to); cursor = subtractDays(cursor, -1)) {
+    const day = localDay(cursor);
+    const ms = byDay.get(day) ?? 0;
+    const weekday = (cursor.getDay() + 6) % 7;
+    activeByWeekday[weekday] = (activeByWeekday[weekday] ?? 0) + ms;
+    activeDayCounts[weekday] = (activeDayCounts[weekday] ?? 0) + 1;
+    if (ms > 0) activeRecordedDays += 1;
+  }
+
+  const totals = activeByWeekday.map((ms, i) => ms / (activeDayCounts[i] || 1));
+  const peakDayIndex = totals.reduce((best, ms, i) => (ms > totals[best]! ? i : best), 0);
+  const hasActiveDay = totals.some((ms) => ms > 0);
+  const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+  const hourlyTotals = Array.from({ length: 24 }, (_, hour) =>
+    hourly.reduce((sum, weekday) => sum + (weekday?.[hour] ?? 0), 0),
+  );
+  let peakStart = 0;
+  let peakMs = 0;
+  for (let hour = 0; hour < 23; hour++) {
+    const twoHourMs = hourlyTotals[hour]! + hourlyTotals[hour + 1]!;
+    if (twoHourMs > peakMs) {
+      peakMs = twoHourMs;
+      peakStart = hour;
+    }
+  }
+
+  const totalActive = days.reduce((sum, d) => sum + d.activeMs, 0);
+  return {
+    mostActiveDay: hasActiveDay ? names[peakDayIndex]! : null,
+    peakHours: peakMs > 0 ? { start: peakStart, end: peakStart + 2, ms: peakMs } : null,
+    averageDailyMs: elapsed > 0 ? totalActive / elapsed : null,
+    // Percentage of elapsed calendar days containing a positive active record.
+    consistency: elapsed > 0 ? Math.round((activeRecordedDays / elapsed) * 100) : null,
+    sufficientData: activeRecordedDays > 0,
+  };
 }
 
 /**

@@ -188,7 +188,7 @@ func TestMigrate_UpgradeFromProductionSchema_0039_To_0042(t *testing.T) {
 		t.Error("second boot released the oversized row")
 	}
 	var ledger int
-	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations WHERE filename >= '0040_'`).Scan(&ledger)
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations WHERE filename >= '0040_' AND filename < '0044_'`).Scan(&ledger)
 	if ledger != 4 {
 		t.Errorf("ledger records %d of 0040-0043, want 4", ledger)
 	}

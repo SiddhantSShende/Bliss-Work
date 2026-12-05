@@ -73,6 +73,21 @@ pub struct Outbox {
 pub struct OutboxTx;
 
 impl OutboxTx {
+    pub const LEASE_SECONDS: i64 = 30;
+
+    /// Unpublished, non-dead-lettered rows (the predicate `claim_with_lease_tx` claims on), saturating at
+    /// `cap`. `LIMIT` inside the subquery stops the scan after `cap` rows, so the cost is bounded by the cap and
+    /// not the table size. Rows leased by an in-flight publish are still unpublished and are counted.
+    pub async fn pending_count(conn: &mut PgConnection, cap: i64) -> Result<i64, OutboxError> {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM (SELECT 1 FROM outbox \
+             WHERE published_at IS NULL AND dead_lettered_at IS NULL LIMIT $1) AS pending",
+        )
+        .bind(cap)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))
+    }
     /// Insert an event in the caller's transaction.
     pub async fn insert(
         conn: &mut PgConnection,
@@ -125,6 +140,129 @@ impl OutboxTx {
                 payload: payload.to_string(),
             })
             .collect())
+    }
+
+    pub async fn claim_with_lease_tx(
+        conn: &mut PgConnection,
+        limit: i64,
+        owner: &str,
+    ) -> Result<Vec<OutboxRow>, OutboxError> {
+        let rows = sqlx::query_as::<_, (uuid::Uuid, String, Option<String>, serde_json::Value)>(
+            "WITH live AS MATERIALIZED (SELECT DISTINCT kafka_key FROM outbox WHERE lease_until > now() \
+                 AND published_at IS NULL AND dead_lettered_at IS NULL) \
+             SELECT id, topic, kafka_key, payload FROM outbox \
+             WHERE published_at IS NULL AND dead_lettered_at IS NULL \
+               AND (lease_until IS NULL OR lease_until <= now()) \
+               AND NOT EXISTS (SELECT 1 FROM live WHERE live.kafka_key = outbox.kafka_key) \
+             ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
+        )
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
+        if !rows.is_empty() {
+            let ids: Vec<uuid::Uuid> = rows.iter().map(|row| row.0).collect();
+            sqlx::query(
+                "UPDATE outbox SET lease_owner = $2, lease_until = now() + ($3 || ' seconds')::interval \
+                 WHERE id = ANY($1) AND published_at IS NULL AND dead_lettered_at IS NULL",
+            )
+            .bind(&ids)
+            .bind(owner)
+            .bind(Self::LEASE_SECONDS)
+            .execute(&mut *conn)
+            .await
+            .map_err(|error| OutboxError::Database(error.to_string()))?;
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(id, topic, kafka_key, payload)| OutboxRow {
+                id: id.to_string(),
+                topic,
+                kafka_key,
+                payload: payload.to_string(),
+            })
+            .collect())
+    }
+
+    pub async fn mark_published_with_lease_tx(
+        conn: &mut PgConnection,
+        ids: &[uuid::Uuid],
+        owner: &str,
+    ) -> Result<u64, OutboxError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let result = sqlx::query(
+            "UPDATE outbox SET published_at = now(), lease_owner = NULL, lease_until = NULL \
+             WHERE id = ANY($1) AND lease_owner = $2 AND published_at IS NULL AND dead_lettered_at IS NULL",
+        ).bind(ids).bind(owner).execute(&mut *conn).await
+            .map_err(|error| OutboxError::Database(error.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    /// Extend by `LEASE_SECONDS` the lease of every still-unpublished row held by `owner` (a publish may outlast one lease).
+    /// Owner-fenced: rows released or reclaimed by another owner are untouched, so a stale worker cannot keep a lease it lost.
+    /// Returns how many rows were renewed (0 = the claim is gone).
+    pub async fn renew_lease_with_lease_tx(
+        conn: &mut PgConnection,
+        owner: &str,
+    ) -> Result<u64, OutboxError> {
+        let result = sqlx::query(
+            "UPDATE outbox SET lease_until = now() + ($2 || ' seconds')::interval \
+             WHERE lease_owner = $1 AND published_at IS NULL AND dead_lettered_at IS NULL",
+        )
+        .bind(owner)
+        .bind(Self::LEASE_SECONDS)
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    /// Release every still-unpublished row leased to `owner` WITHOUT charging an attempt (shutdown/cancellation is not a broker
+    /// verdict). Fenced by the owner token, which is unique per claim. Returns how many leases were released.
+    pub async fn release_claim_with_lease_tx(
+        conn: &mut PgConnection,
+        owner: &str,
+    ) -> Result<u64, OutboxError> {
+        let result = sqlx::query(
+            "UPDATE outbox SET lease_owner = NULL, lease_until = NULL \
+             WHERE lease_owner = $1 AND published_at IS NULL AND dead_lettered_at IS NULL",
+        )
+        .bind(owner)
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    pub async fn record_publish_failure_with_lease_tx(
+        conn: &mut PgConnection,
+        id: uuid::Uuid,
+        owner: &str,
+        error: &str,
+        max_attempts: i32,
+    ) -> Result<bool, OutboxError> {
+        let row = sqlx::query_scalar::<_, bool>(
+            "UPDATE outbox SET publish_attempts = publish_attempts + 1, publish_error = left($3, 500), \
+             lease_owner = NULL, lease_until = NULL, \
+             dead_lettered_at = CASE WHEN publish_attempts + 1 >= $4 THEN now() ELSE dead_lettered_at END \
+             WHERE id = $1 AND lease_owner = $2 AND published_at IS NULL AND dead_lettered_at IS NULL \
+             RETURNING dead_lettered_at IS NOT NULL",
+        ).bind(id).bind(owner).bind(error).bind(max_attempts).fetch_optional(&mut *conn).await
+            .map_err(|error| OutboxError::Database(error.to_string()))?;
+        // The publish loop stops at the first failure, so the rest of this claim was never attempted. Release THEIR leases
+        // now (fenced by the same owner token, unique per claim; no attempt is charged). Otherwise one failing row stalls
+        // every row behind it for LEASE_SECONDS per failure instead of until the next poll.
+        sqlx::query(
+            "UPDATE outbox SET lease_owner = NULL, lease_until = NULL \
+             WHERE lease_owner = $1 AND published_at IS NULL AND dead_lettered_at IS NULL",
+        )
+        .bind(owner)
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
+        Ok(row.unwrap_or(false))
     }
 
     pub async fn mark_published(
@@ -248,6 +386,50 @@ impl Outbox {
             .collect())
     }
 
+    /// Claim with a fencing token. The caller commits this transaction before
+    /// doing any broker I/O; an expired lease is recoverable by another worker.
+    pub async fn claim_with_lease(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+    ) -> Result<Vec<OutboxRow>, OutboxError> {
+        let rows = sqlx::query_as::<_, (String, String, Option<String>, serde_json::Value)>(
+            "WITH live AS MATERIALIZED (SELECT DISTINCT kafka_key FROM outbox WHERE lease_until > now() \
+                 AND published_at IS NULL AND dead_lettered_at IS NULL) \
+             SELECT id::text, topic, kafka_key, payload FROM outbox \
+             WHERE published_at IS NULL AND dead_lettered_at IS NULL \
+               AND (lease_until IS NULL OR lease_until <= now()) \
+               AND NOT EXISTS (SELECT 1 FROM live WHERE live.kafka_key = outbox.kafka_key) \
+             ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
+        )
+        .bind(self.config.batch_size)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
+        if !rows.is_empty() {
+            let ids: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+            sqlx::query(
+                "UPDATE outbox SET lease_owner = $2, lease_until = now() + ($3 || ' seconds')::interval \
+                 WHERE id::text = ANY($1) AND published_at IS NULL AND dead_lettered_at IS NULL",
+            )
+            .bind(&ids)
+            .bind(owner)
+            .bind(OutboxTx::LEASE_SECONDS)
+            .execute(&mut **tx)
+            .await
+            .map_err(|error| OutboxError::Database(error.to_string()))?;
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(id, topic, kafka_key, payload)| OutboxRow {
+                id,
+                topic,
+                kafka_key,
+                payload: payload.to_string(),
+            })
+            .collect())
+    }
+
     pub async fn mark_published(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -261,6 +443,27 @@ impl Outbox {
             .execute(&mut **tx)
             .await
             .map_err(|error| OutboxError::Database(error.to_string()))?;
+        Ok(result.rows_affected())
+    }
+
+    pub async fn mark_published_with_lease(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        ids: &[String],
+        owner: &str,
+    ) -> Result<u64, OutboxError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let result = sqlx::query(
+            "UPDATE outbox SET published_at = now(), lease_owner = NULL, lease_until = NULL \
+             WHERE id::text = ANY($1) AND lease_owner = $2 AND published_at IS NULL AND dead_lettered_at IS NULL",
+        )
+        .bind(ids)
+        .bind(owner)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
         Ok(result.rows_affected())
     }
 
@@ -313,6 +516,31 @@ impl Outbox {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    pub async fn record_publish_failure_with_lease(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: &str,
+        owner: &str,
+        error: &str,
+        max_attempts: i32,
+    ) -> Result<bool, OutboxError> {
+        let row = sqlx::query_scalar::<_, bool>(
+            "UPDATE outbox SET publish_attempts = publish_attempts + 1, publish_error = left($3, 500), \
+             lease_owner = NULL, lease_until = NULL, \
+             dead_lettered_at = CASE WHEN publish_attempts + 1 >= $4 THEN now() ELSE dead_lettered_at END \
+             WHERE id::text = $1 AND lease_owner = $2 AND published_at IS NULL AND dead_lettered_at IS NULL \
+             RETURNING dead_lettered_at IS NOT NULL",
+        )
+        .bind(id)
+        .bind(owner)
+        .bind(error)
+        .bind(max_attempts)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| OutboxError::Database(error.to_string()))?;
+        Ok(row.unwrap_or(false))
     }
 
     pub fn oversize_ids(&self, rows: &[OutboxRow]) -> Vec<String> {

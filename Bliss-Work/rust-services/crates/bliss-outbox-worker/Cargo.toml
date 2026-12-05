@@ -10,6 +10,7 @@ publish.workspace = true
 bliss-db = { path = "../bliss-db", features = ["system-scope"] }
 bliss-kafka = { path = "../bliss-kafka" }
 bliss-outbox = { path = "../bliss-outbox" }
+bliss-worker-metrics = { path = "../bliss-worker-metrics" }
 metrics = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

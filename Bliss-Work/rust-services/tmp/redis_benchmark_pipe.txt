@@ -1,0 +1,1 @@
+BENCHMARK: Redis Pipeline ops: 194122 ops/s (51.51 ms per 10k)

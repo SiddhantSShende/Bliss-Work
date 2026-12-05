@@ -92,7 +92,9 @@ describe("InviteImportDialog", () => {
 
     await screen.findByText("drop@example.com");
     const removeButtons = screen.getAllByText("Remove");
-    await user.click(removeButtons[1]); // removes drop@example.com (second row)
+    const dropRemoveButton = removeButtons[1];
+    expect(dropRemoveButton).toBeDefined();
+    await user.click(dropRemoveButton!); // removes drop@example.com (second row)
 
     expect(screen.queryByText("drop@example.com")).toBeNull();
     await user.click(screen.getByRole("button", { name: /Send invitations/ }));

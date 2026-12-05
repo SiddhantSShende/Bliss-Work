@@ -25,7 +25,7 @@ CREATE DATABASE telemetrydb;
 -- task reaches a terminal status. Stores ids and lifecycle only — task titles
 -- stay encrypted in taskdb and are never copied here.
 CREATE DATABASE stickydb;
--- billing-svc owns donation/purchase orders and the Razorpay webhook ledger.
+-- billing-svc owns the credit ledger, purchase orders and the Razorpay webhook ledger.
 CREATE DATABASE billingdb;
 
 -- citext is used for case-insensitive emails/usernames; enable per-db.

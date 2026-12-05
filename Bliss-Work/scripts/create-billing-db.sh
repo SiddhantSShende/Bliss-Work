@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-shot: create billingdb + its least-privilege role on a LIVE Postgres.
 #
-# billingdb backs billing-svc, which owns donation/purchase orders and the
-# Razorpay webhook ledger.
+# billingdb backs billing-svc, which owns the credit ledger, purchase orders and
+# the Razorpay webhook ledger.
 #
 #   bash scripts/create-billing-db.sh            # reads .env.prod
 #   DRY_RUN=1 bash scripts/create-billing-db.sh  # report only, change nothing
@@ -26,7 +26,7 @@
 # adding billingdb to 01-create-databases.sql (done) does nothing here — only
 # running this once (to do) creates it. Forgetting this is the single most
 # likely way for the first billing-svc deploy to fail: the container
-# crash-loops on a database that was never created, and every donation request
+# crash-loops on a database that was never created, and every billing request
 # fails before billing-svc's own CORS/route logic is ever reached.
 #
 # ── The part that actually matters ───────────────────────────────────────────

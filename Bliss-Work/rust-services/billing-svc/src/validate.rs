@@ -17,8 +17,6 @@ use axum::http::HeaderMap;
 use bliss_error::{ApiError, FieldError, Loc};
 use serde_json::{Map, Value, json};
 
-use crate::dec::Dec;
-
 /// The decoded request body.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RawBody {
@@ -434,94 +432,6 @@ pub fn req_any<'a>(
     map.get(field).ok_or_else(|| missing(scope, field, map))
 }
 
-/// Python `str(value)` of a JSON number as pydantic's Decimal validator sees it (`Decimal(str(float))`).
-fn decimal_source(value: &Value) -> Option<String> {
-    match value {
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Some(i.to_string())
-            } else if let Some(u) = n.as_u64() {
-                Some(u.to_string())
-            } else {
-                n.as_f64().map(bliss_observability::python_float_repr)
-            }
-        }
-        Value::String(text) => Some(text.trim().to_owned()),
-        _ => None,
-    }
-}
-
-/// `Decimal = Field(ge=ge, le=le)` (the donation amount). Returns the parsed value; the caller applies any
-/// after-validator.
-pub fn req_decimal(
-    scope: &str,
-    map: &Map<String, Value>,
-    field: &str,
-    ge: i64,
-    le: i64,
-) -> Result<Dec, FieldError> {
-    let Some(value) = map.get(field) else {
-        return Err(missing(scope, field, map));
-    };
-    let at = loc(scope, field);
-    let Some(source) = decimal_source(value) else {
-        return Err(FieldError::new(
-            "decimal_type",
-            at,
-            "Decimal input should be an integer, float, string or Decimal object",
-            value.clone(),
-        ));
-    };
-    let lowered = source.to_ascii_lowercase();
-    let lowered = lowered.trim_start_matches(['+', '-']);
-    if matches!(lowered, "nan" | "inf" | "infinity" | "snan") {
-        return Err(FieldError::new(
-            "finite_number",
-            at,
-            "Input should be a finite number",
-            value.clone(),
-        ));
-    }
-    let Some(parsed) = Dec::parse(&source) else {
-        return Err(FieldError::new(
-            "decimal_parsing",
-            at,
-            "Input should be a valid decimal",
-            value.clone(),
-        ));
-    };
-    if parsed.lt_i64(ge) {
-        return Err(FieldError::new(
-            "greater_than_equal",
-            at,
-            format!("Input should be greater than or equal to {ge}"),
-            value.clone(),
-        )
-        .with_ctx(ctx1("ge", json!(ge))));
-    }
-    if parsed.gt_i64(le) {
-        return Err(FieldError::new(
-            "less_than_equal",
-            at,
-            format!("Input should be less than or equal to {le}"),
-            value.clone(),
-        )
-        .with_ctx(ctx1("le", json!(le))));
-    }
-    Ok(parsed)
-}
-
-/// A custom `@field_validator` that raised `ValueError(message)`: pydantic prefixes `Value error, `.
-pub fn value_error(scope: &str, field: &str, message: &str, input: &Value) -> FieldError {
-    FieldError::new(
-        "value_error",
-        loc(scope, field),
-        format!("Value error, {message}"),
-        input.clone(),
-    )
-    .with_ctx(ctx1("error", json!(message)))
-}
-
 /// Query string -> ordered pairs (last value wins for scalars, as Starlette's `QueryParams`).
 pub fn query_pairs(query: Option<&str>) -> Vec<(String, String)> {
     form_urlencoded::parse(query.unwrap_or_default().as_bytes())
@@ -617,50 +527,6 @@ mod tests {
             opt_string("body", &m, "absent", None, Some(8)).unwrap(),
             None
         );
-    }
-
-    #[test]
-    fn decimal_amounts_follow_the_donation_rules() {
-        let m = obj(
-            json!({"ok": "5.50", "low": 0.5, "high": "2000000", "bad": "abc", "nan": "NaN", "list": [1], "n": 7}),
-        );
-        assert_eq!(
-            req_decimal("body", &m, "ok", 1, 1_000_000)
-                .unwrap()
-                .to_python_string(),
-            "5.50"
-        );
-        assert_eq!(
-            req_decimal("body", &m, "low", 1, 1_000_000)
-                .unwrap_err()
-                .kind,
-            "greater_than_equal"
-        );
-        assert_eq!(
-            req_decimal("body", &m, "high", 1, 1_000_000)
-                .unwrap_err()
-                .kind,
-            "less_than_equal"
-        );
-        assert_eq!(
-            req_decimal("body", &m, "bad", 1, 1_000_000)
-                .unwrap_err()
-                .kind,
-            "decimal_parsing"
-        );
-        assert_eq!(
-            req_decimal("body", &m, "nan", 1, 1_000_000)
-                .unwrap_err()
-                .kind,
-            "finite_number"
-        );
-        assert_eq!(
-            req_decimal("body", &m, "list", 1, 1_000_000)
-                .unwrap_err()
-                .kind,
-            "decimal_type"
-        );
-        assert!(req_decimal("body", &m, "n", 1, 1_000_000).is_ok());
     }
 
     #[test]

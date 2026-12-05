@@ -7,68 +7,6 @@
     "title": "Nous contacter"
   },
   "support": {
-    "donate": {
-      "title": "Faire un don à BlissWork",
-      "description": "Soutenez le développement continu de BlissWork.",
-      "form": {
-        "amountLabel": "Choisissez un montant de don (USD)",
-        "custom": "Personnalisé",
-        "customAmountLabel": "Montant personnalisé en USD",
-        "customAmountAriaLabel": "Montant de don personnalisé en USD",
-        "amountHelp": "Minimum {{min}} $ ; maximum {{max}} $.",
-        "unavailable": "Les dons en ligne sont temporairement indisponibles.",
-        "invalidAmount": "Saisissez un montant valide en USD de {{min}} $ à {{max}} $, avec au plus deux décimales.",
-        "amountAboveLimit": "Le don maximal que nous pouvons accepter en ligne est de {{max}} $. Veuillez saisir un montant plus faible.",
-        "startFailed": "Impossible de démarrer votre don. {{error}}",
-        "notPayable": "Ce don ne peut plus être payé. Consultez votre historique de dons ci-dessous.",
-        "inProgress": "Un don est déjà en cours. Terminez-le ou annulez-le d'abord, ou patientez un peu avant d'en commencer un autre.",
-        "refreshFailed": "Impossible d'actualiser le statut du don.",
-        "checkAgain": "Vérifier à nouveau",
-        "thankYou": "Merci. Votre don de {{amount}} est confirmé.",
-        "paymentFailed": "Le paiement n'a pas été finalisé. Vous pouvez réessayer.",
-        "waitingConfirmation": "En attente de la confirmation de votre paiement par le prestataire. Cela prend généralement quelques secondes.",
-        "startingCheckout": "Ouverture du paiement sécurisé…",
-        "donateButton": "Faire un don de {{amount}}",
-        "checkoutNote": "Les dons sont en dollars américains (USD) et réglés en toute sécurité via Razorpay Checkout. UPI et la banque en ligne ne sont pas proposés. Un don n'est confirmé qu'une fois vérifié par le prestataire de paiement.",
-        "rateLimited": "Vous avez lancé plusieurs dons récemment. Veuillez réessayer plus tard.",
-        "unavailableNotConfigured": "Les dons en ligne ne sont pas encore configurés. Revenez plus tard.",
-        "unavailableDisabled": "Les dons en ligne sont désactivés pour le moment.",
-        "unavailableNotOpen": "Les dons en ligne ne sont pas encore ouverts.",
-        "providerUnavailable": "Le prestataire de paiement ne répond pas. Réessayez dans un instant.",
-        "verifyFailed": "Nous n'avons pas encore pu vérifier ce paiement. Nous continuons d'interroger le prestataire de paiement.",
-        "checkoutLoadFailed": "La fenêtre de paiement sécurisée n'a pas pu être chargée. Vérifiez votre connexion et réessayez.",
-        "confirmingPayment": "Confirmation de votre paiement…",
-        "paymentInProgress": "Paiement en cours…",
-        "cancelled": "Paiement annulé. Aucun paiement n'a été prélevé.",
-        "confirmationDelayed": "Nous attendons toujours la confirmation du prestataire de paiement. Votre historique de dons sera mis à jour dès qu'elle arrivera.",
-        "paypalNote": "PayPal est également disponible."
-      },
-      "status": {
-        "pending": "En attente",
-        "completed": "Réussi",
-        "failed": "Échoué",
-        "refunded": "Remboursé",
-        "partially_refunded": "Partiellement remboursé",
-        "disputed": "Contesté",
-        "processing": "En cours",
-        "cancelled": "Annulé"
-      },
-      "receipt": {
-        "amount": "Montant",
-        "status": "Statut",
-        "refunded": "Montant remboursé",
-        "reference": "Référence",
-        "date": "Date",
-        "download": "Télécharger le reçu",
-        "downloadFailed": "Le reçu n'a pas pu être téléchargé. Veuillez réessayer."
-      },
-      "history": {
-        "title": "Vos dons",
-        "empty": "Vous n'avez pas encore fait de don.",
-        "loadFailed": "Impossible de charger votre historique de dons.",
-        "checkStatus": "Vérifier le statut"
-      }
-    },
     "onPrem": {
       "title": "Demander un déploiement sur site",
       "description": "Discutez d'un déploiement payant sur une infrastructure gérée par votre organisation.",

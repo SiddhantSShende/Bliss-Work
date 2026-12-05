@@ -4,9 +4,8 @@
 //!
 //! * The order id is resolved to its purchase through `credit_purchase_attempts` (so a delayed event for a
 //!   superseded order still finds its purchase), then the purchase row is locked `FOR UPDATE` before any
-//!   transition. An order id unknown to purchases is looked up as a donation of the earlier direct-Razorpay flow
-//!   (`payment_provider = 'razorpay'` only): a donation owned by AEIV is settled solely by AEIV's events, so a
-//!   Razorpay event naming its order id is `ignored / unknown order`.
+//!   transition. An order id unknown to purchases is `ignored / unknown order` (the earlier donation flow was
+//!   removed; its historical rows are never touched).
 //! * Org is NEVER read from the payload: settlement uses the stored row (D-01 class S/I statements).
 //! * `payment.captured` is the only settlement signal (`order.paid` / `payment.authorized` are acknowledged);
 //!   `payment.failed` is an ATTEMPT failure and never makes the purchase terminal.
@@ -28,7 +27,6 @@ use crate::pyval::{paise_to_rupees_str, py_str, truthy};
 use crate::settlement::{is_final, record_payment_attempt_failure, settle_purchase_success};
 use crate::state::AppState;
 use crate::store::attempts as attempts_db;
-use crate::store::donations;
 use crate::store::purchases;
 use crate::store::{Purpose, Scope};
 
@@ -81,6 +79,9 @@ pub async fn razorpay_webhook(
     headers: HeaderMap,
     raw_body: Bytes,
 ) -> Res<Json<Value>> {
+    if !state.settings.razorpay_direct_webhook_enabled {
+        return Err(Fail::http(404, "not found"));
+    }
     let signature = headers
         .get("x-razorpay-signature")
         .and_then(|v| v.to_str().ok())
@@ -124,72 +125,10 @@ pub async fn razorpay_webhook(
     let purchase_id = attempts_db::resolve_purchase_id(&mut tx, &gateway_order_id).await?;
 
     let Some(purchase_id) = purchase_id else {
-        // Not a purchase order: maybe a donation.
-        let Some(donation) =
-            donations::lock_razorpay_by_gateway_order_id(&mut tx, &gateway_order_id).await?
-        else {
-            tx.commit().await?;
-            return Ok(status_json(&[
-                ("status", "ignored"),
-                ("reason", "unknown order"),
-            ]));
-        };
-        if captured {
-            let Some(payment_id) = payment_id else {
-                tx.commit().await?;
-                return Ok(status_json(&[
-                    ("status", "ignored"),
-                    ("reason", "missing payment id"),
-                ]));
-            };
-            let currency_ok = entity.get("currency") == Some(&Value::String("INR".to_owned()));
-            // Only direct-Razorpay rows reach here, and those always carry an INR amount; a NULL cannot match.
-            let amount_ok = donation
-                .amount_inr_paise
-                .is_some_and(|paise| json_eq_i64(entity.get("amount"), paise));
-            if !amount_ok || !currency_ok {
-                log_event!(
-                    error,
-                    "razorpay_donation_webhook_amount_mismatch",
-                    donation_id = donation.id
-                );
-                tx.commit().await?;
-                return Ok(status_json(&[
-                    ("status", "amount_mismatch"),
-                    ("donationStatus", donation.status.as_str()),
-                ]));
-            }
-            if donation.status == "completed" {
-                if donation.gateway_payment_id.as_deref() != Some(payment_id.as_str()) {
-                    log_event!(
-                        error,
-                        "razorpay_donation_double_capture",
-                        donation_id = donation.id,
-                        captured_payment_id = payment_id
-                    );
-                }
-                tx.commit().await?;
-                return Ok(status_json(&[
-                    ("status", "noop"),
-                    ("donationStatus", donation.status.as_str()),
-                ]));
-            }
-            donations::mark_completed(&mut tx, &donation.id, &payment_id).await?;
-            tx.commit().await?;
-            return Ok(status_json(&[("status", "completed")]));
-        }
-        if failed && donation.status != "completed" {
-            donations::mark_failed(&mut tx, &donation.id).await?;
-            tx.commit().await?;
-            return Ok(status_json(&[
-                ("status", "failed"),
-                ("donationStatus", "failed"),
-            ]));
-        }
         tx.commit().await?;
         return Ok(status_json(&[
-            ("status", "noop"),
-            ("donationStatus", donation.status.as_str()),
+            ("status", "ignored"),
+            ("reason", "unknown order"),
         ]));
     };
 

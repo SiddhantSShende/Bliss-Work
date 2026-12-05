@@ -7,18 +7,15 @@ package exttest
 import (
 	"context"
 	"os"
-	"sort"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/task-board/messaging-svc/internal/crypto"
 	"github.com/task-board/messaging-svc/internal/store"
-	"github.com/task-board/messaging-svc/migrations"
 )
 
-// OpenStore connects, refuses a privileged role, and applies every migration
-// (all are idempotent).
+// OpenStore connects, refuses a privileged role, and applies every migration through
+// the production ledger (Store.Migrate), so calling it repeatedly is safe.
 func OpenStore(t testing.TB) *store.Store {
 	t.Helper()
 	url := os.Getenv("MESSAGING_TEST_DATABASE_URL")
@@ -44,33 +41,12 @@ func OpenStore(t testing.TB) *store.Store {
 		t.Fatal("MESSAGING_TEST_DATABASE_URL connects as a SUPERUSER/BYPASSRLS role; RLS would not apply, so isolation tests would prove nothing")
 	}
 
-	entries, err := migrations.FS.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		body, _ := migrations.FS.ReadFile(n)
-		tx, err := s.Pool().Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls','on',true)`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, string(body)); err != nil {
-			_ = tx.Rollback(ctx)
-			t.Fatalf("apply %s: %v", n, err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
-		}
+	// Apply the migrations through the PRODUCTION path (ledger + checksums + advisory lock), not by replaying every file raw.
+	// Replaying is not safe: migrations such as 0049 deliberately omit IF NOT EXISTS (schema drift must fail), so the second
+	// OpenStore against the same database failed with "column already exists" and took every later extmail test with it.
+	// Migrate is idempotent through schema_migrations and safe when several test binaries share a database.
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 	return s
 }

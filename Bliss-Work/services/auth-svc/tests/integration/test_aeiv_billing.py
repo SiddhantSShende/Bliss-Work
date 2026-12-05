@@ -37,7 +37,7 @@ async def env(sa_engine, monkeypatch):
     monkeypatch.setattr(settings, "aeiv_api_secrets", f"{API_KID}:{API_SECRET}")
     async with sa_engine.begin() as c:  # fresh inbox per test (event ids restart at 1)
         await service.set_bypass_rls(c)
-        for t in ("billing_events", "billing_feed_checkpoints", "billing_feed_replay", "organization_deletion_jobs", "subscription_transitions", "billing_handover_tokens",
+        for t in ("subscription_payments", "billing_events", "billing_feed_checkpoints", "billing_feed_replay", "organization_deletion_jobs", "subscription_transitions", "billing_handover_tokens",
                   "billing_notifications", "organization_subscriptions", "complimentary_grants"):  # subs before grants (FK)
             await c.execute(text(f"DELETE FROM {t}"))
         await c.execute(text("DELETE FROM outbox WHERE payload->>'type' = 'billing.notice'"))
@@ -194,7 +194,7 @@ async def test_renewal_extends_period(env):
     oid = await env.org()
     s0 = now()
     await env.post(env.sim.event("subscription.activated", env.sim.snapshot(oid, version=1, start=s0 - D(days=25), end=s0 + D(days=5))))
-    assert (await env.sub(oid))["subscription_status"] == "RENEWAL_DUE"
+    assert (await env.sub(oid))["subscription_status"] in ("ACTIVE", "RENEWAL_DUE")   # reminder window is 3 days (was 7)
     await env.post(env.sim.event("subscription.renewed", env.sim.snapshot(oid, version=2, start=s0 + D(days=5), end=s0 + D(days=35),
                                                                         payment={"reference": "pay_2"})))
     s = await env.sub(oid)

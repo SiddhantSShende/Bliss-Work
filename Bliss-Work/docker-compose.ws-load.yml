@@ -1,0 +1,140 @@
+name: ws-load-test
+
+# Isolated WebSocket load test environment.
+# Bring up with: docker compose -f docker-compose.ws-load.yml up -d --build
+# Tear down: docker compose -f docker-compose.ws-load.yml down
+
+services:
+  # ── Infrastructure ──────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: taskboard
+      POSTGRES_PASSWORD: taskboard_dev_pw
+      POSTGRES_DB: taskboard
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - ws-test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskboard"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "no"]
+    restart: unless-stopped
+    networks:
+      - ws-test
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    networks:
+      - ws-test
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # ── Application services ──────────────────────────────────────────────────────
+  # Static JWKS for the throwaway test key (see rust-services/tools/ws-load/gen-test-keys.py).
+  # Replaces auth-svc: the gateway only needs a JWKS endpoint, and the old service mounted
+  # ./keys, which is the PRODUCTION Ed25519 signing key. Only the PUBLIC half is served.
+  jwks:
+    image: python:3.13-slim
+    command: ["python", "-I", "-m", "http.server", "8001", "--directory", "/srv/jwks"]
+    networks:
+      - ws-test
+    volumes:
+      - ${WS_LOAD_KEYS_DIR:?set WS_LOAD_KEYS_DIR (see .env.ws-load)}/jwks:/srv/jwks:ro
+    healthcheck:
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8001),timeout=4); s.sendall(b"GET /.well-known/jwks.json HTTP/1.0\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # TEST STUB standing in for messaging-svc's hydrate endpoint (reconnect replay of message.created needs it).
+  messaging-svc:
+    image: python:3.13-slim
+    command: ["python", "-I", "/stub/hydrate-stub.py"]
+    networks:
+      - ws-test
+    volumes:
+      - ./rust-services/tools/ws-load/hydrate-stub.py:/stub/hydrate-stub.py:ro
+
+  ws-gateway:
+    build:
+      context: .
+      dockerfile: services/ws-gateway/Dockerfile
+    ports: ["127.0.0.1:${WS_GATEWAY_PORT}:8080"]
+    environment:
+      WS_GATEWAY_INTERNAL_TOKEN: dev-internal-token-sticky
+      WS_FANOUT_PARK_TOPIC: ""
+      # Single-gateway topology => broadcast. `routed` needs delivery-svc + push verify keys
+      # and the gateway (correctly) refuses to start without them.
+      WS_FANOUT_MODE: broadcast
+      WS_BROADCAST_GROUP_ID: ws-gateway-load-1
+      JWKS_URL: http://jwks:8001/.well-known/jwks.json
+      JWT_ISSUER: task-board
+      WEB_ORIGIN: http://localhost:5173
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BROKERS: kafka:9092
+    networks:
+      - ws-test
+    depends_on:
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      jwks: { condition: service_healthy }
+      kafka-topic-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/readyz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ── Create the topics ws-gateway consumes (auto-create is disabled) ──────────
+  kafka-topic-init:
+    image: apache/kafka:3.9.0
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for t in messaging.events.v1 task.events.v1 notification.events.v1 integration.events.v1 auth.events; do
+          /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic "$$t" \
+            --partitions 6 --replication-factor 1 --bootstrap-server kafka:9092
+        done
+    networks:
+      - ws-test
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  pgdata:
+networks:
+  ws-test:
+    driver: bridge

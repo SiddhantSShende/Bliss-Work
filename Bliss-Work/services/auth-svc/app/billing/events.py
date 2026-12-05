@@ -14,8 +14,8 @@ Rules (Appendix A.4):
     worker). None of these ever turns into an HTTP 4xx for AEIV.
 
 Events that are NOT `subscription.*` are not subscription snapshots and never touch the subscription state machine.
-If they name Razorpay donation ids (BlissWork-owned donations; AEIV only relays the one Razorpay webhook) they are
-forwarded, stored-first, to billing-svc, which re-fetches the payment from Razorpay and settles; see `_apply_other`.
+They are kept (never discarded) and marked for a person; see `_apply_other`. In particular BlissWork has no donation
+feature: a `donation.*` event from AEIV is recorded and ignored, never applied, forwarded or acted on.
 """
 from __future__ import annotations
 
@@ -27,15 +27,18 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from ..config import settings
 from ..db import engine
 from ..logging_config import log
 from .. import service
-from . import billing_svc_client, donation_hints, entitlement, lifecycle, notify
+from . import entitlement, lifecycle, notify, snapshot_rules
 from .state_machine import ENDED_AEIV, Status
 
 RECEIVED, PROCESSED, STALE, CONFLICT, ORPHANED, FAILED = (
     "received", "processed", "stale", "conflict", "orphaned", "failed")
 _TERMINAL = {PROCESSED, STALE, CONFLICT, ORPHANED}
+_LAPSED = frozenset({Status.TRIAL_EXPIRED, Status.CANCELLED, Status.PAYMENT_PENDING, Status.PAST_DUE, Status.SUSPENDED,
+                    Status.DELETION_PENDING})
 
 
 @dataclass(frozen=True)
@@ -129,26 +132,13 @@ async def _is_subscription_event(event_id: str) -> bool:
     return t is None or str(t).startswith("subscription.")
 
 
-class DonationEventRetry(Exception):
-    """billing-svc could not conclude (e.g. Razorpay was unavailable): keep the event queued, never discard it."""
-
-
-# billing-svc's word -> the inbox status. `ignored` (it recognised nothing of ours in the event) and `duplicate`
-# (it already handled this event id) are done: re-sending would not change the answer.
-_FORWARD_OUTCOME = {"processed": PROCESSED, "duplicate": PROCESSED, "ignored": PROCESSED}
-_REJECTED_BY_BILLING = (400, 413, 422)  # a permanent refusal of THIS payload: park it for a person, do not loop
-
-
 async def _apply_other(event_id: str) -> Outcome:
     """A signed event that is not a subscription event.
 
-    * names Razorpay donation ids (see donation_hints) -> hand the STORED envelope to billing-svc, which records
-      it (idempotent on the event id), independently fetches the payment/refund/dispute from Razorpay and applies
-      the verified result. The event is marked done only AFTER billing-svc answers; an outage, a 5xx, an unknown
-      route during a rolling deploy or an answer of `retry` leaves it queued for the worker (never discarded);
-    * a retired AEIV-hosted-checkout `donation.*` event without any Razorpay id -> kept, status `stale`, with a
-      note that the hosted flow is retired (it is NOT applied to any donation);
-    * anything else -> kept, `conflict` "unsupported event type": a person should see it, nothing is guessed."""
+    * a `donation.*` event (a flow BlissWork does not support) -> kept, status `stale`: it is never settled, updated or
+      looked up, and nothing is sent anywhere;
+    * anything else -> kept, `conflict` "unsupported event type": a person should see it, nothing is guessed.
+    There is no network call on this path and no billing-svc involvement."""
     async with engine.begin() as conn:
         await service.set_bypass_rls(conn)
         row = (await conn.execute(
@@ -160,36 +150,146 @@ async def _apply_other(event_id: str) -> Outcome:
         return Outcome(row["processing_status"], detail="already_done")
     payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
     etype = str(payload.get("type", ""))
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else None
-    hints = donation_hints.harvest_hints(data) if data is not None else donation_hints.Hints()
-    if hints.empty():
-        if etype.startswith("donation."):
-            status, note = STALE, "retired: AEIV-hosted donation event recorded, not applied (donations are BlissWork-owned)"
-        else:
-            status, note = CONFLICT, f"unsupported event type: {etype[:60]}"
-        async with engine.begin() as conn:
-            await service.set_bypass_rls(conn)
-            await _mark(conn, event_id, status, note)
-        log.warning("billing_event_not_applicable", event_id=event_id, type=etype[:60], status=status)
-        return Outcome(status, etype, detail="no_donation_hints")
-    try:
-        out = await billing_svc_client.forward_donation_event(event_id=event_id, event_type=etype, data=data)
-    except billing_svc_client.BillingSvcError as exc:
-        if exc.status not in _REJECTED_BY_BILLING:
-            raise  # transient or skew: process_event records `failed` + back-off, the worker retries
-        async with engine.begin() as conn:
-            await service.set_bypass_rls(conn)
-            await _mark(conn, event_id, CONFLICT, f"billing-svc rejected the event: {exc.status}")
-        log.error("billing_donation_event_rejected", event_id=event_id, status=exc.status)
-        return Outcome(CONFLICT, etype, detail="rejected")
-    word = str(out["outcome"])
-    if word == "retry":
-        raise DonationEventRetry(f"billing-svc could not conclude {event_id}")
-    status = _FORWARD_OUTCOME[word]
+    if etype.startswith("donation."):
+        status, note = STALE, "ignored: BlissWork does not support donations; the AEIV donation event is recorded, never applied"
+    else:
+        status, note = CONFLICT, f"unsupported event type: {etype[:60]}"
     async with engine.begin() as conn:
         await service.set_bypass_rls(conn)
-        await _mark(conn, event_id, status, None if word == "processed" else f"billing-svc: {word}")
-    return Outcome(status, etype, detail=word)
+        await _mark(conn, event_id, status, note)
+    log.warning("billing_event_not_applicable", event_id=event_id, type=etype[:60], status=status)
+    return Outcome(status, etype, detail="not_a_subscription_event")
+
+
+# After BlissWork deletes an organisation it tells AEIV, and AEIV then sends `subscription.cancelled` and `subscription.deleted` for
+# the subscriptions it held (AEIV handoff 3/5/7, test 11). Those are EXPECTED. Everything else about a deleted or unknown organisation
+# (money arriving, an unknown id, an id that is not the one BlissWork recorded) stays loud.
+_EXPECTED_AFTER_DELETION = frozenset({"subscription.cancelled", "subscription.deleted"})
+
+
+async def _expected_after_deletion(conn: AsyncConnection, event_id: str, org_id: str, sub_id, version, etype: str) -> Outcome | None:
+    """If this authenticated event is the AEIV-side echo of an organisation BlissWork already deleted, record it quietly (audit row =
+    the inbox row) and return the Outcome; otherwise None and the caller treats it as the orphan / conflict it is.
+    Requires ALL of: an allowed event type; a deleted organisation (`orgs.deleted_at`); whose RECORDED AEIV subscription id is exactly
+    the event's; a valid version. A newer version advances the recorded version (ordering/idempotency); an old one is `stale`."""
+    if etype not in _EXPECTED_AFTER_DELETION or not isinstance(sub_id, str) or not sub_id \
+            or not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        return None
+    ok = (await conn.execute(
+        text("SELECT 1 FROM orgs o JOIN organization_subscriptions s ON s.org_id = o.id "
+             "WHERE o.id=:o AND o.deleted_at IS NOT NULL AND s.aeiv_subscription_id=:s"), {"o": org_id, "s": sub_id})).first()
+    if ok is None:
+        return None
+    await conn.execute(text("UPDATE billing_events SET org_id=:o WHERE event_id=:e"), {"o": org_id, "e": event_id})
+    moved = await conn.execute(
+        text("UPDATE organization_subscriptions SET last_event_id=:e, last_event_version=:v WHERE org_id=:o AND aeiv_subscription_id=:s "
+             "AND last_event_version < :v"), {"e": event_id, "v": version, "o": org_id, "s": sub_id})
+    if moved.rowcount == 0:
+        await _mark(conn, event_id, STALE, f"version {version} not above the recorded one (organization already deleted by BlissWork)")
+        return Outcome(STALE, etype, org_id, detail="post_deletion_stale")
+    await _mark(conn, event_id, PROCESSED, "expected after BlissWork deleted the organization: recorded, nothing applied")
+    log.info("billing_event_post_deletion_expected", event_id=event_id, org_id=org_id, type=etype, subscription=sub_id[:64])
+    return Outcome(PROCESSED, etype, org_id, detail="expected_post_deletion")
+
+
+async def _apply_deleted(conn: AsyncConnection, event_id: str, data: dict, now: datetime) -> Outcome:
+    """`subscription.deleted`: AEIV reports that this subscription no longer exists on ITS side.
+
+    Meaning (approved lifecycle; BLISSWORK_SUBSCRIPTION_LIFECYCLE_SPEC.md, section 6): BlissWork owns expiry, grace,
+    suspension and organisation deletion, so this event only RECORDS the AEIV state: the subscription is terminal (no
+    later snapshot of it can change or renew it) and AEIV no longer attests access. It does NOT cut the stored paid
+    period, suspend anything, schedule or run an organisation deletion. Access follows the stored period and the normal
+    expiry -> grace (2 days of access, then suspension) -> deletion clock. The contract does not say whether a deletion
+    can mean an IMMEDIATE termination (refund, fraud); BlissWork does not infer that (ambiguity register A-2).
+
+    The payload is ONLY {aeiv_subscription_id, version} (contract 5.9): it has no organization_ref, and nothing from the
+    request is trusted to name an organisation. The organisation is the one whose STORED row holds this id:
+      * exactly one row  -> that organisation; applied only if the version is newer than the stored one;
+      * no row           -> `orphaned` (durable, alerted, re-queued automatically if the subscription is attached later);
+      * several rows     -> `conflict` + platform alert: no organisation is guessed.
+    The matching rows are locked in the same statement (FOR UPDATE, org_id order). No network I/O in this transaction."""
+    etype = "subscription.deleted"
+    verdict = snapshot_rules.check(etype, data, stored_subscription_id=None, stored_verified=False,
+                                   stored_period_end=None, require_evidence=settings.aeiv_require_payment_evidence,
+                                   max_seats=settings.aeiv_max_seats)
+    if not verdict.valid:  # identity (subscription id, version) is all this event has: without it nothing is applied
+        await _mark(conn, event_id, CONFLICT, f"invalid snapshot: {verdict.reason}"[:300])
+        log.error("billing_event_invalid_snapshot", event_id=event_id, reason=verdict.reason[:120])
+        await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id,
+                                     storedSubscription=None, incomingSubscription=str(data.get("aeiv_subscription_id"))[:200],
+                                     reason=verdict.reason[:200])
+        return Outcome(CONFLICT, etype, detail="invalid_snapshot")
+    sub_id, version = data["aeiv_subscription_id"], data["version"]
+
+    holders = [str(r[0]) for r in (await conn.execute(
+        text("SELECT org_id FROM organization_subscriptions WHERE aeiv_subscription_id=:s ORDER BY org_id FOR UPDATE"),
+        {"s": sub_id})).all()]
+    if len(holders) > 1:
+        await _mark(conn, event_id, CONFLICT, f"integrity: {len(holders)} organizations hold subscription {sub_id}"[:300])
+        log.error("billing_deletion_ambiguous", event_id=event_id, subscription=sub_id[:64], organizations=len(holders))
+        await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, storedSubscription=f"orgs:{len(holders)}",
+                                     incomingSubscription=sub_id[:200], reason="deletion matches several organizations")
+        return Outcome(CONFLICT, etype, detail="ambiguous_subscription")
+    live = bool(holders) and (await conn.execute(
+        text("SELECT 1 FROM orgs WHERE id=:o AND deleted_at IS NULL"), {"o": holders[0]})).first()
+    if holders and not live:
+        expected = await _expected_after_deletion(conn, event_id, holders[0], sub_id, version, etype)
+        if expected is not None:
+            return expected
+    if not live:
+        why = "no organization holds this subscription" if not holders else "organization no longer exists"
+        await _mark(conn, event_id, ORPHANED, why)
+        log.error("billing_event_orphaned", event_id=event_id, ref=sub_id[:64], reason=why)
+        await notify.notify_platform(conn, notify.PLATFORM_ORPHAN, event_id, reference=sub_id[:64], eventType=etype)
+        return Outcome(ORPHANED, etype, detail="no_subscription_mapping")
+
+    org_id = holders[0]
+    await service.set_org_guc(conn, org_id)
+    sub = await entitlement.lock_row(conn, org_id, now)
+    # Tie the event to the organisation the STORED mapping named (never to anything the request claimed).
+    await conn.execute(text("UPDATE billing_events SET org_id=:o WHERE event_id=:e"), {"o": org_id, "e": event_id})
+    if _complimentary_live(sub, now):
+        await _mark(conn, event_id, CONFLICT, f"complimentary grant {sub['complimentary_grant_id']} is live")
+        log.error("billing_event_blocked_by_complimentary", org_id=org_id, event_id=event_id, incoming=sub_id)
+        await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id,
+                                     storedSubscription=f"complimentary:{sub['complimentary_grant_id']}", incomingSubscription=sub_id)
+        return Outcome(CONFLICT, etype, org_id)
+    last_version = sub["last_event_version"]
+    if version <= last_version:
+        await _mark(conn, event_id, STALE, f"version {version} <= {last_version}")
+        return Outcome(STALE, etype, org_id)
+    if sub["aeiv_status"] == "deleted":  # a second, newer notice of the same deletion: nothing destructive repeats
+        await conn.execute(
+            text("UPDATE organization_subscriptions SET last_event_id=:e, last_event_version=:v, updated_at=now() WHERE org_id=:o"),
+            {"e": event_id, "v": version, "o": org_id})
+        await _mark(conn, event_id, PROCESSED, "already deleted")
+        return Outcome(PROCESSED, etype, org_id, detail="already_deleted")
+
+    # Record AEIV's state only. The stored period (current_period_end) is deliberately NOT touched, and nothing here
+    # can create or extend access: BlissWork's own clock decides when the paid period ends.
+    await conn.execute(
+        text("UPDATE organization_subscriptions SET aeiv_status='deleted', grants_access=false, next_billing_date=NULL, "
+             "last_event_id=:e, last_event_version=:v, updated_at=now() "
+             "WHERE org_id=:o AND aeiv_subscription_id=:s"),
+        {"e": event_id, "v": version, "o": org_id, "s": sub_id})
+    tr = await lifecycle.recompute(conn, org_id, now, trigger=etype, event_id=event_id)
+    await _mark(conn, event_id, PROCESSED)
+    log.warning("billing_subscription_deleted", org_id=org_id, event_id=event_id, subscription=sub_id[:64],
+                old=tr.old, new=tr.new)
+    return Outcome(PROCESSED, etype, org_id, tr)
+
+
+async def _requeue_orphaned_deletions(conn: AsyncConnection, sub_id: str, applied_version: int) -> int:
+    """A deletion that arrived BEFORE the event that attaches its subscription (out-of-order delivery) was recorded
+    `orphaned`. Once the subscription is attached, put any such NEWER deletion back in the inbox: the worker applies
+    it (recording the deletion) instead of leaving the subscription un-terminated. Same transaction as the attaching event."""
+    r = await conn.execute(
+        text("UPDATE billing_events SET processing_status='received', error=NULL, next_retry_at=NULL, processed_at=NULL "
+             "WHERE aeiv_subscription_id=:s AND event_type='subscription.deleted' AND processing_status='orphaned' "
+             "AND version > :v"), {"s": sub_id, "v": applied_version})
+    if r.rowcount:
+        log.warning("billing_orphaned_deletion_requeued", subscription=sub_id[:64], count=r.rowcount)
+    return r.rowcount
 
 
 async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome:
@@ -204,10 +304,19 @@ async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome
     etype = str(payload.get("type", ""))
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
 
+    if etype == "subscription.deleted":
+        # The contract's deletion payload is ONLY {aeiv_subscription_id, version} (contract 5.9): it has no
+        # organization_ref, so the organisation can only come from BlissWork's own stored mapping.
+        return await _apply_deleted(conn, event_id, data, now)
+
     org_id = _uuid_or_none(data.get("organization_ref"))
     exists = org_id and (await conn.execute(
         text("SELECT 1 FROM orgs WHERE id=:o AND deleted_at IS NULL"), {"o": org_id})).first()
     if not exists:
+        if org_id:
+            expected = await _expected_after_deletion(conn, event_id, org_id, data.get("aeiv_subscription_id"), data.get("version"), etype)
+            if expected is not None:
+                return expected
         await _mark(conn, event_id, ORPHANED, "unknown organization")
         log.error("billing_event_orphaned", event_id=event_id, ref=str(data.get("organization_ref"))[:64])
         await notify.notify_platform(conn, notify.PLATFORM_ORPHAN, event_id,
@@ -232,6 +341,38 @@ async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome
 
     stored_sub = sub["aeiv_subscription_id"]
     last_version = sub["last_event_version"]
+    verified_stored = bool(stored_sub) and sub["payment_verified_subscription_id"] == stored_sub
+
+    verdict: snapshot_rules.Verdict | None = None
+    if etype != "subscription.refunded":
+        # Authentic is not the same as valid or paid for: see snapshot_rules. Nothing below runs for a snapshot that
+        # is inconsistent (a person looks at it) or not entitled (recorded, changes nothing).
+        verdict = snapshot_rules.check(
+            etype, data, stored_subscription_id=stored_sub, stored_verified=verified_stored,
+            stored_period_end=sub["current_period_end"], stored_period_start=sub["current_period_start"],
+            require_evidence=settings.aeiv_require_payment_evidence,
+            max_seats=settings.aeiv_max_seats, reference_pattern=settings.aeiv_payment_reference_pattern)
+        if not verdict.valid:
+            await _mark(conn, event_id, CONFLICT, f"invalid snapshot: {verdict.reason}"[:300])
+            log.error("billing_event_invalid_snapshot", org_id=org_id, event_id=event_id, reason=verdict.reason[:120])
+            await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id,
+                                         storedSubscription=stored_sub, incomingSubscription=sub_id, reason=verdict.reason[:200])
+            return Outcome(CONFLICT, etype, org_id, detail="invalid_snapshot")
+        if not (verdict.entitled or (stored_sub == sub_id and verified_stored)):
+            await _mark(conn, event_id, PROCESSED, (verdict.reason or "not applied: subscription is not verified as paid")[:300])
+            log.warning("billing_event_not_entitled", org_id=org_id, event_id=event_id, status=verdict.status, reason=verdict.reason[:120])
+            return Outcome(PROCESSED, etype, org_id, detail="not_entitled")
+
+    other = (await conn.execute(
+        text("SELECT org_id FROM organization_subscriptions WHERE aeiv_subscription_id=:s AND org_id<>:o LIMIT 1"),
+        {"s": sub_id, "o": org_id})).first()
+    if other is not None:  # one AEIV subscription pays for ONE organisation; a second claim is never applied
+        await _mark(conn, event_id, CONFLICT, "subscription is already attached to another organization")
+        log.error("billing_subscription_other_org", org_id=org_id, event_id=event_id, incoming=sub_id)
+        await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id,
+                                     storedSubscription=f"org:{other[0]}", incomingSubscription=sub_id)
+        return Outcome(CONFLICT, etype, org_id, detail="other_org")
+
     if stored_sub and stored_sub != sub_id:
         if _is_live(sub, now):
             await _mark(conn, event_id, CONFLICT, f"live subscription {stored_sub} != {sub_id}")
@@ -244,6 +385,38 @@ async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome
     elif version <= last_version:
         await _mark(conn, event_id, STALE, f"version {version} <= {last_version}")
         return Outcome(STALE, etype, org_id)
+
+    if stored_sub == sub_id and sub["aeiv_status"] == "deleted" and etype != "subscription.refunded" \
+            and not (verdict is not None and verdict.status == "deleted"):
+        # Deleted is terminal (contract 5.9): a later snapshot of the same subscription never brings it back.
+        await _mark(conn, event_id, CONFLICT, f"subscription {sub_id} was deleted; it cannot be changed or reactivated")
+        log.error("billing_event_for_deleted_subscription", org_id=org_id, event_id=event_id, subscription=sub_id[:64])
+        await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id,
+                                     storedSubscription=f"{stored_sub}:deleted", incomingSubscription=sub_id)
+        return Outcome(CONFLICT, etype, org_id, detail="deleted_is_terminal")
+
+    if verdict is not None and verified_stored and stored_sub == sub_id:
+        extends = verdict.period_end is not None and sub["current_period_end"] is not None \
+            and verdict.period_end > sub["current_period_end"]
+        more_seats = verdict.quantity is not None and verdict.quantity > sub["member_limit"] and verdict.status != "deleted"
+        if extends or more_seats:
+            # Time and seats are added only against a NEW payment (contract 5.2). A reference already on this
+            # subscription's ledger paid for something already granted: replaying it must not buy more.
+            used = verdict.evidence is not None and (await conn.execute(
+                text("SELECT 1 FROM subscription_payments WHERE aeiv_subscription_id=:s AND payment_reference=:r"),
+                {"s": sub_id, "r": verdict.evidence.reference})).first() is not None
+            why = None
+            if extends and used:
+                why = "period extended with a payment reference that was already used"
+            elif more_seats and (verdict.evidence is None or used):
+                why = (f"seats raised {sub['member_limit']} -> {verdict.quantity} without new payment evidence"
+                       if verdict.evidence is None else "seats raised with a payment reference that was already used")
+            if why:
+                await _mark(conn, event_id, CONFLICT, why)
+                log.error("billing_unpaid_entitlement_change", org_id=org_id, event_id=event_id, subscription=sub_id[:64], reason=why[:80])
+                await notify.notify_platform(conn, notify.PLATFORM_CONFLICT, event_id, org_id, storedSubscription=sub_id,
+                                             incomingSubscription=sub_id, reason=why[:200])
+                return Outcome(CONFLICT, etype, org_id, detail="unpaid_entitlement_change")
 
     if etype == "subscription.refunded":
         # Record only: a human decides what a refund means for access.
@@ -259,31 +432,55 @@ async def _apply(conn: AsyncConnection, event_id: str, now: datetime) -> Outcome
                                      refundedMinor=refund.get("refunded_minor"), currency=refund.get("currency"))
         return Outcome(PROCESSED, etype, org_id)
 
-    status_val = "deleted" if etype == "subscription.deleted" else data.get("status")
-    grants = False if etype == "subscription.deleted" else bool(data.get("grants_access"))
-    qty = data.get("quantity")
+    assert verdict is not None
+    before_status = entitlement._resolution(sub, now).status  # what the clock said BEFORE this payment
+    deleted = verdict.status == "deleted"  # a full snapshot reporting the subscription deleted (4.3): recorded like a deletion event, terminal
+    status_val = verdict.status
+    grants = False if deleted else bool(data.get("grants_access"))
     pay = data.get("payment") if isinstance(data.get("payment"), dict) else {}
     if sub["complimentary_grant_id"] is not None:
-        # A real subscription takes over from a grant that has ended: the grant is
-        # history, no longer the org's entitlement.
+        # A real, PAID subscription takes over from a grant that has ended: the grant is history, no longer the
+        # org's entitlement.
         await conn.execute(
             text("UPDATE complimentary_grants SET status='expired' WHERE id=:g AND status='active'"),
             {"g": str(sub["complimentary_grant_id"])})
+    verified_sub = sub_id if (verified_stored and stored_sub == sub_id) or (verdict.entitled and not deleted) else None
     await conn.execute(
         text("""UPDATE organization_subscriptions SET complimentary_grant_id=NULL,
-              aeiv_customer_id=:cus, aeiv_subscription_id=:sub, plan_type=:plan, aeiv_status=:st,
+              aeiv_customer_id=:cus, aeiv_subscription_id=:sub, plan_type=COALESCE(:plan, plan_type), aeiv_status=:st,
               grants_access=:g, member_limit=COALESCE(:qty, member_limit),
-              current_period_start=:ps, current_period_end=:pe, next_billing_date=:nb,
-              cancel_at_period_end=:cap, last_payment_reference=COALESCE(:pref, last_payment_reference),
-              last_event_id=:eid, last_event_version=:ver, updated_at=now()
+              current_period_start=COALESCE(:ps, current_period_start),
+              current_period_end=COALESCE(:pe, current_period_end),
+              next_billing_date=:nb, cancel_at_period_end=:cap,
+              last_payment_reference=COALESCE(:pref, last_payment_reference),
+              payment_verified_subscription_id=:ver,
+              last_event_id=:eid, last_event_version=:ver_n, updated_at=now()
             WHERE org_id=:o"""),
-        {"cus": data.get("aeiv_customer_id"), "sub": sub_id, "plan": data.get("plan_type"), "st": status_val,
-         "g": grants, "qty": qty if isinstance(qty, int) and qty >= 0 else None,
-         "ps": _dt(data.get("period_start")), "pe": _dt(data.get("period_end")),
+        {"cus": data.get("aeiv_customer_id"), "sub": sub_id, "plan": verdict.plan_type, "st": status_val,
+         "g": grants, "qty": verdict.quantity, "ps": verdict.period_start, "pe": verdict.period_end,
          "nb": _dt(data.get("next_billing_date")), "cap": bool(data.get("cancel_at_period_end")),
-         "pref": pay.get("reference"), "eid": event_id, "ver": version, "o": org_id})
+         "pref": verdict.evidence.reference if verdict.evidence else None, "ver": verified_sub,
+         "eid": event_id, "ver_n": version, "o": org_id})
+    if verdict.evidence and verdict.entitled and not deleted:
+        # The verified payment, once per (subscription, reference): a replay or a second pull records nothing new.
+        await conn.execute(
+            text("INSERT INTO subscription_payments (org_id, aeiv_subscription_id, payment_reference, event_id, event_type, "
+                 "plan_type, quantity, currency, amount_minor, invoice_number, period_start, period_end) "
+                 "VALUES (:o, :s, :r, :e, :t, :plan, :q, :cur, :amt, :inv, :ps, :pe) "
+                 "ON CONFLICT (aeiv_subscription_id, payment_reference) DO NOTHING"),
+            {"o": org_id, "s": sub_id, "r": verdict.evidence.reference, "e": event_id, "t": etype[:100],
+             "plan": verdict.plan_type, "q": verdict.quantity, "cur": verdict.currency, "amt": verdict.amount_minor,
+             "inv": verdict.evidence.invoice_number, "ps": verdict.period_start, "pe": verdict.period_end})
     tr = await lifecycle.recompute(conn, org_id, now, trigger=etype or "event", event_id=event_id)
+    if before_status in _LAPSED and Status(tr.new) in (Status.ACTIVE, Status.RENEWAL_DUE) and verdict.entitled:
+        # A verified payment brought an organisation back from expiry / grace / suspension: same organisation, access
+        # restored, any pending deletion cancelled by `recompute`. Recorded as its own audit row.
+        await conn.execute(
+            text("INSERT INTO subscription_transitions (org_id, from_status, to_status, trigger, event_id) "
+                 "VALUES (:o, :f, :t, 'payment_recovery', :e)"), {"o": org_id, "f": before_status.value, "t": tr.new, "e": event_id})
+        log.warning("billing_payment_recovery", org_id=org_id, event_id=event_id, was=before_status.value, now=tr.new)
     await _event_notices(conn, org_id, etype, event_id, data, sub, pay)
+    await _requeue_orphaned_deletions(conn, sub_id, version)  # a deletion that overtook this event is applied next
     await _mark(conn, event_id, PROCESSED)
     return Outcome(PROCESSED, etype, org_id, tr)
 

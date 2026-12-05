@@ -1,0 +1,76 @@
+# Snapshot of the main working tree's donation/AEIV-related state, 2026-12-04T07:45Z, taken read-only; none of it was modified by this work.
+ M Bliss-Work/infra/observability/prometheus/rules/donations.yml
+ M Bliss-Work/infra/observability/prometheus/rules/donations_razorpay.yml
+ M Bliss-Work/infra/observability/tests/rules/donations_razorpay_rules.test.yml
+ M Bliss-Work/infra/observability/tests/rules/donations_rules.test.yml
+ M Bliss-Work/packages/app/src/App.tsx
+ M Bliss-Work/packages/shared/src/api/billingClient.ts
+ M Bliss-Work/packages/shared/src/api/client.ts
+ M Bliss-Work/rust-services/auth-svc/tests/postgres/auth.rs
+ M Bliss-Work/rust-services/auth-svc/tests/postgres/billing.rs
+ M Bliss-Work/rust-services/auth-svc/tests/postgres/common.rs
+ M Bliss-Work/rust-services/auth-svc/tests/postgres/complimentary.rs
+ M Bliss-Work/rust-services/auth-svc/tests/postgres/outbox.rs
+ M Bliss-Work/rust-services/auth-svc/tests/postgres/rbac.rs
+ M Bliss-Work/rust-services/billing-svc/src/config.rs
+ M Bliss-Work/rust-services/billing-svc/src/routes/webhook.rs
+ D Bliss-Work/services/auth-svc/app/billing/billing_svc_client.py
+ M Bliss-Work/services/auth-svc/app/billing/donation.py
+ D Bliss-Work/services/auth-svc/app/billing/donation_hints.py
+ M Bliss-Work/services/auth-svc/app/billing/entitlement.py
+ M Bliss-Work/services/auth-svc/app/billing/events.py
+ M Bliss-Work/services/auth-svc/app/billing/reconcile.py
+ M Bliss-Work/services/auth-svc/app/billing/state_machine.py
+ M Bliss-Work/services/auth-svc/app/routes/auth.py
+ M Bliss-Work/services/auth-svc/tests/aeiv_sim.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_aeiv_billing.py
+ D Bliss-Work/services/auth-svc/tests/integration/test_aeiv_feed_donation_events.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_aeiv_feed_recovery.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_aeiv_feed_replay.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_aeiv_observability.py
+ D Bliss-Work/services/auth-svc/tests/integration/test_aeiv_vector_compat.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_billing_lifecycle.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_billing_notices.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_billing_sync_job.py
+ D Bliss-Work/services/auth-svc/tests/integration/test_donation_flow.py
+ M Bliss-Work/services/auth-svc/tests/integration/test_org_suspension.py
+ D Bliss-Work/services/auth-svc/tests/test_donation_hints.py
+ M Bliss-Work/services/auth-svc/tests/test_refresh_rejection.py
+ M Bliss-Work/services/billing-svc/app/config.py
+ M Bliss-Work/services/billing-svc/app/donation_contract.py
+ D Bliss-Work/services/billing-svc/app/donation_events.py
+ M Bliss-Work/services/billing-svc/app/donation_metrics.py
+ M Bliss-Work/services/billing-svc/app/donation_service.py
+ D Bliss-Work/services/billing-svc/app/donation_sync.py
+ M Bliss-Work/services/billing-svc/app/jobs/run_donation_reconciliation.py
+ M Bliss-Work/services/billing-svc/app/main.py
+ M Bliss-Work/services/billing-svc/app/outbox_poller.py
+ M Bliss-Work/services/billing-svc/app/razorpay.py
+ M Bliss-Work/services/billing-svc/app/routes/__init__.py
+ M Bliss-Work/services/billing-svc/app/routes/donation_confirmation.py
+ D Bliss-Work/services/billing-svc/app/routes/internal_donations.py
+ M Bliss-Work/services/billing-svc/app/routes/razorpay_webhook.py
+ M Bliss-Work/services/billing-svc/tests/integration/rzp_fake.py
+ D Bliss-Work/services/billing-svc/tests/integration/test_donation_events.py
+ M Bliss-Work/services/billing-svc/tests/integration/test_donation_payments.py
+ D Bliss-Work/services/billing-svc/tests/integration/test_donation_provider_events.py
+ M Bliss-Work/services/billing-svc/tests/integration/test_donation_reconciliation.py
+ M Bliss-Work/services/billing-svc/tests/integration/test_donations.py
+ M Bliss-Work/services/billing-svc/tests/integration/test_readiness.py
+ D Bliss-Work/services/billing-svc/tests/test_donation_contract_vectors.py
+ M Bliss-Work/services/billing-svc/tests/test_razorpay_client.py
+?? Bliss-Work/packages/app/src/lib/RouteTitle.tsx
+?? Bliss-Work/packages/app/src/lib/routeTitles.test.ts
+?? Bliss-Work/packages/app/src/lib/routeTitles.ts
+?? Bliss-Work/packages/shared/src/api/client.taskDiscussions.test.ts
+?? Bliss-Work/services/auth-svc/app/billing/snapshot_rules.py
+?? Bliss-Work/services/auth-svc/tests/integration/feed_support.py
+?? Bliss-Work/services/auth-svc/tests/integration/test_aeiv_non_subscription_events.py
+?? Bliss-Work/services/auth-svc/tests/integration/test_aeiv_payment_verification.py
+?? Bliss-Work/services/auth-svc/tests/test_snapshot_rules.py
+?? Bliss-Work/services/billing-svc/app/routes/admin_donations.py
+?? Bliss-Work/services/billing-svc/migrations/0013_outbox_publish_leases.sql
+?? Bliss-Work/services/billing-svc/tests/integration/test_donation_admin.py
+?? Bliss-Work/services/billing-svc/tests/integration/test_donation_migration_0012_deep.py
+?? Bliss-Work/services/billing-svc/tests/integration/test_donation_security_regressions.py
+?? Bliss-Work/services/billing-svc/tests/test_donation_independent_of_aeiv.py

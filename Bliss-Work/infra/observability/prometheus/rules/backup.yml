@@ -1,0 +1,142 @@
+# Database backups, signed backup manifests and restore verification (scripts/backup-db.sh, scripts/restore-test.sh).
+# Series are pushed to the Pushgateway (job `blisswork_backup` / `blisswork_restore_test`) at the end of every run, success or failure.
+# `*_last_success_timestamp_seconds` is pushed ONLY on success (POST keeps the previous value on failure), so `time() - ...` is "age of the
+# newest good result". No series carries an organisation or tenant identifier; nothing here has a free-form label.
+#
+# Why these exist: subscription deletion is only permitted against a backup that has a signed manifest AND a successful, signed restore test
+# that recovered the organisation (BLISSWORK_REMEDIATION/AEIV/BLISSWORK_BACKUP_RESTORE_VERIFICATION_RUNBOOK.md). Everything that makes that
+# evidence stale or absent is alerted here; the deletion side is in billing_deletion.yml.
+# Thresholds follow the existing policy: backups nightly (freshness 26 h, BILLING_BACKUP_MAX_AGE_HOURS) and a restore test nightly with
+# 8 days of tolerance (BILLING_BACKUP_RESTORE_TEST_MAX_AGE_HOURS=192). Nothing new is invented.
+# The *_absent alerts cover a host where nothing has ever been pushed (job not installed / Pushgateway empty): that is the state of
+# production today, so they are warnings.
+groups:
+  - name: backup
+    rules:
+      - alert: BackupFailed
+        expr: blisswork_backup_last_run_ok == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the last database backup run failed"
+          description: "scripts/backup-db.sh exited non-zero (a failed database, globals, media or manifest step; no partial set is left behind). Read `journalctl -u blisswork-backup`. Until a run succeeds, deletion verification sees only the previous set and goes stale."
+
+      - alert: BackupManifestNotWritten
+        expr: blisswork_backup_artifacts_ok == 1 and blisswork_backup_manifest_ok == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "backup artifacts were written but no signed manifest was produced"
+          description: "Typically the signing key (BACKUP_MANIFEST_SIGNING_KEY) is missing or unreadable on the backup host. Without a signed manifest the set is not usable as deletion evidence."
+
+      - alert: BackupStale
+        expr: time() - blisswork_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "no successful database backup for more than 26 hours"
+          description: "The newest good backup is older than the freshness window (26 h). Every deletion is blocked with backup_stale until a new backup succeeds."
+
+      - alert: BackupManifestStale
+        expr: time() - blisswork_backup_manifest_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "no signed backup manifest for more than 26 hours"
+          description: "Backups may be running but not producing signed evidence. Deletion verification will report backup_stale / backup_missing / backup_manifest_untrusted."
+
+      - alert: BackupNeverReported
+        expr: absent(blisswork_backup_last_success_timestamp_seconds)
+        for: 30h
+        labels:
+          severity: warning
+        annotations:
+          summary: "no backup success has ever been reported to the Pushgateway"
+          description: "The backup job is not installed, has never succeeded, or its metrics are not reaching the Pushgateway at 127.0.0.1:9099 (best-effort push). Deletion stays blocked (backup_verification_not_configured / backup_missing)."
+
+      - alert: BackupStorageLow
+        expr: blisswork_backup_dir_free_bytes < 10 * 1024 * 1024 * 1024 or (blisswork_backup_dir_free_bytes / blisswork_backup_dir_size_bytes) < 0.10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "the backup volume has under 10 GiB or 10% free"
+          description: "A full disk is the usual way backups silently stop (2026-11-20 incident). A write failure fails the run and removes the partial set, but frees nothing: prune, extend or move the backup volume. Retention is BACKUP_KEEP_DAYS (14)."
+
+      - alert: BackupRunSlow
+        expr: blisswork_backup_duration_seconds > 3 * 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "the last backup took more than 3 hours"
+          description: "The nightly window is closing in on the restore test (03:30 UTC). Check database growth and disk throughput."
+
+  - name: backup-restore-test
+    rules:
+      - alert: RestoreTestFailed
+        expr: blisswork_restore_test_last_run_ok == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the last backup restore test failed"
+          description: "The newest backup could not be restored into a scratch Postgres or failed an integrity check. A FAILED signed evidence file is written when possible: deletion is blocked with backup_restore_failed. The backup is NOT proven recoverable. Read `journalctl -u blisswork-restore-test` and docs 'BLISSWORK_BACKUP_RESTORE_VERIFICATION_RUNBOOK.md'."
+
+      - alert: RestoreTestEvidenceNotWritten
+        expr: blisswork_restore_test_last_run_ok == 1 and blisswork_restore_test_evidence_written == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a restore test passed but signed evidence was not written"
+          description: "Deletion needs the signed evidence file next to the manifest. Check the signing key and write access to the backup directory."
+
+      - alert: RestoreTestStale
+        expr: time() - blisswork_restore_test_last_success_timestamp_seconds > 192 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "no successful restore test for more than 8 days"
+          description: "Restore evidence older than BILLING_BACKUP_RESTORE_TEST_MAX_AGE_HOURS (192 h) is rejected: deletion is blocked with backup_restore_unverified."
+
+      - alert: RestoreTestNeverReported
+        expr: absent(blisswork_restore_test_last_success_timestamp_seconds)
+        for: 30h
+        labels:
+          severity: warning
+        annotations:
+          summary: "no restore-test success has ever been reported to the Pushgateway"
+          description: "The restore-test timer is not installed or has never passed. This is the state of production until the backup infrastructure is deployed: deletion stays blocked (backup_restore_unverified)."
+
+      - alert: OrganisationRecoveryFailing
+        expr: blisswork_restore_test_organisation_recovery_failures > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "an organisation could not be recovered from the restored backup"
+          description: "The extract or the merge rehearsal failed for one or more sampled/pending-deletion organisations (see `organisations.failed` in <backup_id>.restore-test.json; exit code 5 of restore-test.sh). Deletion of such an organisation stays blocked (backup_organisation_not_recovered) — investigate before anything else is restored from this backup."
+
+      - alert: RestoreTestRecoveredNoOrganisations
+        expr: blisswork_restore_test_last_run_ok == 1 and blisswork_restore_test_organisations_recovered == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "a restore test passed but recovered no organisation"
+          description: "Nothing proved organisation-level recovery: the database may be empty or the selection found no organisation. Deletion cannot pass (backup_organisation_not_recovered)."
+
+      - alert: RestoreTestSlow
+        expr: blisswork_restore_test_duration_seconds > 2 * 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "the last restore test took more than 2 hours"
+          description: "Restore time is the lower bound on recovery time. Review database size growth and the scratch container's 2 GiB limit."

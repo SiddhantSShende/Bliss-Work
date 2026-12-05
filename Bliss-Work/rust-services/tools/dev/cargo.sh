@@ -59,7 +59,7 @@ if [ -z "${BLISS_NO_MEMGUARD:-}" ] && [ -r /proc/meminfo ]; then
     sleep 15
   done
 fi
-[ -n "${BLISS_DOCKER_NET:-}" ] && args+=(--network "$BLISS_DOCKER_NET")
+[ -n "${BLISS_DOCKER_NET:-}" ] && args+=(--network "$BLISS_DOCKER_NET" --dns-search=.)
 for kv in ${BLISS_EXTRA_ENV:-}; do args+=(-e "$kv"); done
 
 if [ -n "${BLISS_RUN:-}" ]; then

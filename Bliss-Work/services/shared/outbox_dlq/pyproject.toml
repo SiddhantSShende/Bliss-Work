@@ -10,4 +10,4 @@ requires-python = ">=3.13"
 dependencies = ["sqlalchemy", "prometheus_client"]
 
 [tool.setuptools]
-py-modules = ["outbox_dlq"]
+py-modules = ["outbox_dlq", "worker_metrics"]

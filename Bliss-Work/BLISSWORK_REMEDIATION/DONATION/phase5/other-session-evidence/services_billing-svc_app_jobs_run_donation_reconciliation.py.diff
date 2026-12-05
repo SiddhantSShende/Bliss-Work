@@ -1,0 +1,83 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/jobs/run_donation_reconciliation.py	2026-12-04 06:58:19.468619901 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/jobs/run_donation_reconciliation.py	2026-12-04 07:29:07.043120436 +0000
+@@ -4,10 +4,11 @@
+     python -m app.jobs.run_donation_reconciliation --dry-run
+     python -m app.jobs.run_donation_reconciliation --limit 25
+ 
+-Independent of AEIV: it recovers a missed or never-forwarded event by asking Razorpay directly about every
+-donation that has a Razorpay order and is not final (processing / failed / cancelled / pending), re-checks recent
+-settlements for refund and dispute drift, closes donations abandoned before Checkout, resolves refund requests whose
+-outcome was never seen, and re-applies stored AEIV events that were never finished. All of it goes through
++BlissWork-only, no AEIV and no webhook: it recovers a payment whose donor closed the browser by asking Razorpay's
++authenticated API directly about every donation that has a Razorpay order and is not final (processing / failed /
++cancelled / pending), re-checks recent settlements for refund drift, sweeps Razorpay's dispute list for disputes on
++our payments, closes donations abandoned before Checkout and resolves refund requests whose outcome was never seen.
++All of it goes through
+ app/donation_service.sync_donation, which is idempotent, so it is safe beside live traffic and cannot settle a donation
+ twice. It selects ONLY payment_provider = 'razorpay_usd' rows, so credit purchases (run_reconciliation.py) and the
+ legacy pending donation rows (provider 'razorpay'/'aeiv', no Razorpay order) are never touched.
+@@ -22,29 +23,60 @@
+ import argparse
+ import asyncio
+ import sys
++import time
+ 
+ from ..config import settings
+ from ..db import dispose_engine, init_engine
+ from ..logging_setup import log
+ 
+ 
++PUSHGATEWAY_URL = "http://pushgateway:9091"  # in-network address, same as the prod compose file
++
++
++def _push_metrics(ok: bool, stats: dict | None, duration: float) -> None:
++    """Best-effort push to the Pushgateway Prometheus already scrapes (alert DonationReconcileStalled fires when this
++    stops arriving). Never raises: metrics must not be able to fail a run that did its job."""
++    import urllib.request
++
++    now = time.time()
++    lines = [f"blisswork_donation_reconcile_last_run_timestamp_seconds {now}",
++             f"blisswork_donation_reconcile_last_run_ok {1 if ok else 0}",
++             f"blisswork_donation_reconcile_duration_seconds {duration:.3f}"]
++    if ok:
++        lines.append(f"blisswork_donation_reconcile_last_success_timestamp_seconds {now}")
++    for k in ("checked", "applied", "anomalies", "unavailable", "failed", "abandoned", "disputes_applied"):
++        if stats and isinstance(stats.get(k), int):
++            lines.append(f"blisswork_donation_reconcile_{k} {stats[k]}")
++    try:
++        req = urllib.request.Request(f"{PUSHGATEWAY_URL}/metrics/job/blisswork_donation_reconcile",
++                                     data=("\n".join(lines) + "\n").encode(), method="PUT")
++        urllib.request.urlopen(req, timeout=3).close()
++    except Exception as exc:  # noqa: BLE001
++        log.warning("donation_reconcile_metrics_push_failed", error=type(exc).__name__)
++
++
+ async def main(dry_run: bool, limit: int | None) -> int:
+-    from .. import donation_events, donation_service
++    from .. import donation_service
+ 
+     if not settings.razorpay_api_ready:
+         log.info("donation_reconcile_skipped", reason="razorpay_not_configured")
+         return 0
+     init_engine()
++    started = time.monotonic()
+     try:
+-        events = await donation_events.reprocess_open_events(dry_run=dry_run)
+         stats = await donation_service.reconcile_donations(limit=limit, dry_run=dry_run)
+     except Exception as exc:  # noqa: BLE001
+         log.error("donation_reconcile_job_failed", error=type(exc).__name__)
++        if not dry_run:
++            _push_metrics(False, None, time.monotonic() - started)
+         return 1
+     finally:
+         await dispose_engine()
+-    log.info("donation_reconcile_job_complete", dry_run=dry_run, events=events, **stats)
+-    return 1 if stats["checked"] and stats["unavailable"] >= stats["checked"] else 0
++    log.info("donation_reconcile_job_complete", dry_run=dry_run, **stats)
++    ok = not (stats["checked"] and stats["unavailable"] >= stats["checked"])
++    if not dry_run:
++        _push_metrics(ok, stats, time.monotonic() - started)
++    return 0 if ok else 1
+ 
+ 
+ if __name__ == "__main__":

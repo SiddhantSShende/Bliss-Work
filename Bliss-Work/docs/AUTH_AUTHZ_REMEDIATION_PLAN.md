@@ -880,11 +880,11 @@ parameter is already one of those six hashed fields.
 
 Do this last, once Phases 0-9 have actually shipped.
 
-- `docs/THREAT_MODEL.md:178-186` says the Go internal-token check is
-  "Resolved" while `:333-336`'s own "top residual risks" list still calls it
+- `docs/SECURITY.md §10 (former THREAT_MODEL.md, old lines 178-186)` says the Go internal-token check is
+  "Resolved" while old lines 333-336's own "top residual risks" list still calls it
   broken — fix this self-contradiction regardless of when Phase 2 lands.
-- `docs/THREAT_MODEL.md:117-118,326-328` and
-  `docs/COMPLIANCE.md:32,101-104,151-152`: describe the new per-service-secret
+- `docs/SECURITY.md §10 (former THREAT_MODEL.md, old lines 117-118,326-328)` and
+  `docs/SECURITY.md §11 (former COMPLIANCE.md, old lines 32,101-104,151-152)`: describe the new per-service-secret
   model (Phase 2, including the corrected env-isolation approach) instead of
   the single shared `TB_INTERNAL_TOKEN`, and the new pull-based,
   never-on-Kafka token-delivery design (Phase 3).

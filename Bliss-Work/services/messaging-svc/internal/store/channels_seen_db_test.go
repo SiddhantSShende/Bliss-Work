@@ -67,7 +67,11 @@ func seedSeen(t *testing.T, s *Store, memberCount, msgCount int) seenFixture {
 				return err
 			}
 		}
-		return nil
+		// The messages above were inserted directly, so the channel's own sequence counter must be brought in line with them,
+		// exactly as AppendChannelMessage would have. MarkChannelRead clamps a cursor to this counter (read_ceiling.go: a cursor
+		// past the newest seq would mark FUTURE messages read), so a fixture that leaves it at 0 makes every cursor clamp to 0.
+		_, err := tx.Exec(ctx, `UPDATE channels SET seq_counter = $2 WHERE id = $1`, f.channel, msgCount)
+		return err
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

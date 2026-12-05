@@ -134,14 +134,6 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/billing/handover", post(billing::handover))
         .route("/auth/billing/refresh", post(billing::refresh))
         .route(
-            "/auth/billing/donations/availability",
-            get(billing::donation_availability),
-        )
-        .route(
-            "/auth/billing/donations/handover",
-            post(billing::donation_handover),
-        )
-        .route(
             "/v1/integrations/aeiv/billing/webhook",
             post(billing::aeiv_webhook),
         )

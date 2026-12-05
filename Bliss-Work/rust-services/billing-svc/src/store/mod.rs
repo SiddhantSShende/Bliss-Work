@@ -30,7 +30,6 @@ use uuid::Uuid;
 
 pub mod attempts;
 pub mod catalog;
-pub mod donations;
 pub mod ledger;
 pub mod membership;
 pub mod outbox;
@@ -49,8 +48,6 @@ pub enum Purpose {
     RenewalScan,
     /// `/readyz` `SELECT 1`.
     Readiness,
-    /// auth-svc's internal donation endpoints and AEIV snapshot application (by donation id, org unknown).
-    DonationSync,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +108,7 @@ pub(crate) fn parse_ts(text: Option<String>) -> StoreResult<Option<crate::timeut
     }
 }
 
-/// A held order-creation lock (`purchase_order:{id}`; donations no longer create gateway orders).
+/// A held order-creation lock (`purchase_order:{id}`).
 ///
 /// Legacy takes a SESSION-scoped `pg_try_advisory_lock(hashtext(key))` on a dedicated pooled connection and
 /// releases it explicitly. `bliss_db` offers no connection outside a [`Tx`], and a session lock taken inside

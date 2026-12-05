@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayBucket } from "@taskboard/shared";
-import { percentChange, previousRange, weekdayAverages } from "./memberAnalyticsData";
+import { activityBuckets, dayInTimeZone, percentChange, previousRange, weekdayAverages } from "./memberAnalyticsData";
 
 const day = (d: string, activeMs: number, idleMs = 0): DayBucket =>
   ({ day: d, activeMs, idleMs, onlineMs: 0, sessions: 0, events: 0 });
@@ -18,6 +18,25 @@ describe("percentChange", () => {
   it("rounds to a whole percent, up or down", () => {
     expect(percentChange(112, 100)).toBe(12);
     expect(percentChange(94, 100)).toBe(-6);
+  });
+
+  describe("dayInTimeZone", () => {
+    it("uses the supplied reporting timezone rather than the viewer's local timezone", () => {
+      const instant = new Date("2026-12-02T01:00:00.000Z");
+      expect(dayInTimeZone(instant, "America/Los_Angeles")).toBe("2026-12-01");
+      expect(dayInTimeZone(instant, "Asia/Tokyo")).toBe("2026-12-02");
+    });
+  });
+
+  describe("activityBuckets", () => {
+    it("preserves summary totals across date buckets", () => {
+      const days = [day("2026-10-05", 60_000, 10_000), day("2026-10-07", 30_000, 5_000)];
+      const buckets = activityBuckets(days, "2026-10-05", "2026-10-07");
+      expect(buckets.reduce((sum, bucket) => sum + bucket.active, 0)).toBe(90_000);
+      expect(buckets.reduce((sum, bucket) => sum + bucket.idle, 0)).toBe(15_000);
+      expect(buckets).toHaveLength(3);
+      expect(buckets[1]).toMatchObject({ active: 0, idle: 0 });
+    });
   });
   it("is null when there is no previous value to compare against", () => {
     expect(percentChange(50, 0)).toBeNull();

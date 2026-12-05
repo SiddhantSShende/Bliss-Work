@@ -196,7 +196,7 @@ async def internal_org_entitlement(
     return {
         "orgId": org_id,
         "plan": row.plan or "free",
-        "suspended": (row.subscription_status or "") in SUSPENDED_STATES,
+        "suspended": (row.subscription_status or "") in SUSPENDED_STATES or ent.status.value in SUSPENDED_STATES,  # stored OR clock-derived
         "subscriptionType": ent.subscription_type,
         "access": ent.access,
     }

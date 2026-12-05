@@ -7,68 +7,6 @@
     "title": "Fale conosco"
   },
   "support": {
-    "donate": {
-      "title": "Doe para o BlissWork",
-      "description": "Apoie o desenvolvimento contínuo do BlissWork.",
-      "form": {
-        "amountLabel": "Escolha um valor de doação (USD)",
-        "custom": "Personalizado",
-        "customAmountLabel": "Valor personalizado em USD",
-        "customAmountAriaLabel": "Valor de doação personalizado em USD",
-        "amountHelp": "Mínimo US$ {{min}}; máximo US$ {{max}}.",
-        "unavailable": "As doações on-line estão temporariamente indisponíveis.",
-        "invalidAmount": "Informe um valor válido em USD de US$ {{min}} a US$ {{max}}, com até duas casas decimais.",
-        "amountAboveLimit": "A maior doação que podemos aceitar online é de US$ {{max}}. Informe um valor menor.",
-        "startFailed": "Não foi possível iniciar sua doação. {{error}}",
-        "notPayable": "Esta doação não pode mais ser paga. Veja seu histórico de doações abaixo.",
-        "inProgress": "Você já tem uma doação em andamento. Conclua ou cancele-a primeiro, ou aguarde um pouco antes de iniciar outra.",
-        "refreshFailed": "Não foi possível atualizar o status da doação.",
-        "checkAgain": "Verificar novamente",
-        "thankYou": "Obrigado. Sua doação de {{amount}} está confirmada.",
-        "paymentFailed": "O pagamento não foi concluído. Você pode tentar novamente.",
-        "waitingConfirmation": "Aguardando o provedor de pagamento confirmar seu pagamento. Isso geralmente leva alguns segundos.",
-        "startingCheckout": "Abrindo o pagamento seguro…",
-        "donateButton": "Doar {{amount}}",
-        "checkoutNote": "As doações são em dólares americanos (USD) e pagas com segurança pelo Razorpay Checkout. UPI e internet banking não são oferecidos. Uma doação só é considerada confirmada depois que o provedor de pagamento a verifica.",
-        "rateLimited": "Você iniciou várias doações recentemente. Tente novamente mais tarde.",
-        "unavailableNotConfigured": "As doações online ainda não foram configuradas. Volte a verificar mais tarde.",
-        "unavailableDisabled": "As doações online estão desativadas no momento.",
-        "unavailableNotOpen": "As doações online ainda não estão abertas.",
-        "providerUnavailable": "O provedor de pagamento não está respondendo. Tente novamente em instantes.",
-        "verifyFailed": "Ainda não foi possível verificar esse pagamento. Continuamos consultando o provedor de pagamento.",
-        "checkoutLoadFailed": "Não foi possível carregar a janela de pagamento segura. Verifique sua conexão e tente novamente.",
-        "confirmingPayment": "Confirmando seu pagamento…",
-        "paymentInProgress": "Pagamento em andamento…",
-        "cancelled": "Pagamento cancelado. Nenhum valor foi cobrado.",
-        "confirmationDelayed": "Ainda aguardamos a confirmação do provedor de pagamento. Seu histórico de doações será atualizado assim que ela chegar.",
-        "paypalNote": "O PayPal também está disponível."
-      },
-      "status": {
-        "pending": "Pendente",
-        "completed": "Concluída com sucesso",
-        "failed": "Falhou",
-        "refunded": "Reembolsada",
-        "partially_refunded": "Parcialmente reembolsada",
-        "disputed": "Contestada",
-        "processing": "Em processamento",
-        "cancelled": "Cancelada"
-      },
-      "receipt": {
-        "amount": "Valor",
-        "status": "Status",
-        "refunded": "Valor reembolsado",
-        "reference": "Referência",
-        "date": "Data",
-        "download": "Baixar recibo",
-        "downloadFailed": "Não foi possível baixar o recibo. Tente novamente."
-      },
-      "history": {
-        "title": "Suas doações",
-        "empty": "Você ainda não fez nenhuma doação.",
-        "loadFailed": "Não foi possível carregar seu histórico de doações.",
-        "checkStatus": "Verificar status"
-      }
-    },
     "onPrem": {
       "title": "Solicitar implantação on-premise",
       "description": "Converse sobre uma implantação paga na infraestrutura gerenciada pela sua organização.",

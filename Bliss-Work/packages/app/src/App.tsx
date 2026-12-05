@@ -31,6 +31,7 @@ import { MeetingSessionProvider } from "./lib/MeetingSession";
 import { ScreenshotNotice } from "./features/ScreenshotNotice";
 import { MeetingWindowStatusBar } from "./features/MeetingWindowStatusBar";
 import { RequireAuth } from "./lib/RequireAuth";
+import { RouteTitle } from "./lib/RouteTitle";
 // ── Route loading: eager for signed-out, lazy for everything behind the login ─
 //
 // Every route used to be a static import, which put all thirty of them plus the
@@ -395,6 +396,8 @@ function ThemedTree({ children }: { children: React.ReactNode }) {
       onPrefsChange={(prefs) => publishThemePrefs(api, prefs, { notify: true })}
     >
       <ThemeSync />
+      {/* Web tab title per route — section names only, never private data (lib/routeTitles). */}
+      <RouteTitle />
       {children}
     </ThemeProvider>
   );

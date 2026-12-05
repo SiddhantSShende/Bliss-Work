@@ -1,0 +1,12 @@
+[Unit]
+Description=BlissWork donation watchdog (billing health, reconciliation freshness, database consistency)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/blisswork/donation-monitor.env
+ExecStart=/usr/local/lib/blisswork/donation-monitor/donation-watchdog.sh
+TimeoutStartSec=120
+StandardOutput=journal
+StandardError=journal

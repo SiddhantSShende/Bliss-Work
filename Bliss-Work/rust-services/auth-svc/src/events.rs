@@ -19,6 +19,7 @@
 //! STATUS: written without a compiler; never compiled or executed.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bliss_db::{Db, Tx};
@@ -177,7 +178,7 @@ pub trait Sink: Send + Sync {
 pub struct KafkaSink {
     brokers: Vec<String>,
     security: SecurityConfig,
-    producers: Mutex<std::collections::HashMap<String, Producer>>,
+    producers: Mutex<std::collections::HashMap<String, Arc<Producer>>>,
 }
 
 impl KafkaSink {
@@ -196,20 +197,24 @@ impl Sink for KafkaSink {
         if !producers.contains_key(topic) {
             producers.insert(
                 topic.to_owned(),
-                Producer::new(
-                    self.brokers.clone(),
-                    topic.to_owned(),
-                    self.security.clone(),
-                )
-                .client_id("auth-svc")
-                // The legacy producer is Python/aiokafka: its default partitioner is murmur2, and per-key order depends on
-                // a key keeping its partition across the Python -> Rust switch.
-                .partitioner(Partitioner::Murmur2),
+                Arc::new(
+                    Producer::new(
+                        self.brokers.clone(),
+                        topic.to_owned(),
+                        self.security.clone(),
+                    )
+                    .client_id("auth-svc")
+                    // The legacy producer is Python/aiokafka: its default partitioner is murmur2, and per-key order depends on
+                    // a key keeping its partition across the Python -> Rust switch.
+                    .partitioner(Partitioner::Murmur2),
+                ),
             );
         }
         let producer = producers
             .get(topic)
-            .ok_or_else(|| "producer construction failed".to_owned())?;
+            .ok_or_else(|| "producer construction failed".to_owned())?
+            .clone();
+        drop(producers);
         producer
             .publish(&[Message {
                 key: key.to_vec(),
@@ -274,6 +279,117 @@ impl<S: Sink + 'static> Poller<S> {
 
     /// `_drain_once`: the number of rows published.
     pub async fn drain_once(&self) -> Result<usize, DrainError> {
+        // One replica drains per cycle (B-AUTH-16, per-key publish order). The lock is session-level on a dedicated
+        // connection, so NO transaction is open across the Kafka publish; leases still recover a crashed drainer's rows.
+        let Some(lock) = self.db
+            .try_session_advisory_lock(DRAIN_LOCK_KEY)
+            .await
+            .map_err(db_err)?
+        else {
+            return Ok(0);
+        };
+        let result = self.drain_locked().await;
+        lock.release().await;
+        result
+    }
+
+    async fn drain_locked(&self) -> Result<usize, DrainError> {
+        let owner = format!(
+            "auth-svc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        );
+        let mut tx = self
+            .db
+            .begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(db_err)?;
+        let rows = OutboxTx::claim_with_lease_tx(tx.conn(), BATCH_LIMIT, &owner)
+            .await
+            .map_err(db_err)?;
+        if rows.is_empty() {
+            tx.commit().await.map_err(db_err)?;
+            return Ok(0);
+        }
+        let oversized: Vec<Uuid> = rows
+            .iter()
+            .filter(|r| r.payload.len() > MAX_PUBLISH_BYTES)
+            .filter_map(|r| Uuid::parse_str(&r.id).ok())
+            .collect();
+        if !oversized.is_empty() {
+            let n = OutboxTx::quarantine_oversize(tx.conn(), &oversized, MAX_PUBLISH_BYTES)
+                .await
+                .map_err(db_err)?;
+            metrics::counter!("outbox_dead_lettered_total", "service" => "auth-svc", "reason" => "oversize").increment(n);
+        }
+        let skip: HashSet<Uuid> = oversized.iter().copied().collect();
+        tx.commit().await.map_err(db_err)?;
+
+        let mut published: Vec<String> = Vec::new();
+        let mut failure: Option<(Uuid, String)> = None;
+        for row in rows {
+            let id = Uuid::parse_str(&row.id)
+                .map_err(|_| db_err("outbox row has an invalid UUID primary key"))?;
+            if skip.contains(&id) {
+                continue;
+            }
+            let payload: Value =
+                serde_json::from_str(&row.payload).unwrap_or(Value::String(row.payload.clone()));
+            let redacted = redact_for_publish(id, &payload);
+            let value = match &redacted {
+                Value::Object(_) | Value::Array(_) => pyjson::dumps_default(&redacted),
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let key = row.kafka_key.as_deref().unwrap_or_default();
+            match self
+                .sink
+                .send(&row.topic, key.as_bytes(), value.as_bytes())
+                .await
+            {
+                Ok(()) => published.push(row.id),
+                Err(error) => {
+                    failure = Some((id, error));
+                    break;
+                }
+            }
+        }
+        let mut completion = self
+            .db
+            .begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(db_err)?;
+        let published_ids: Vec<Uuid> = published
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        OutboxTx::mark_published_with_lease_tx(completion.conn(), &published_ids, &owner)
+            .await
+            .map_err(db_err)?;
+        if let Some((id, error)) = &failure {
+            let dead = OutboxTx::record_publish_failure_with_lease_tx(
+                completion.conn(),
+                *id,
+                &owner,
+                error,
+                MAX_PUBLISH_ATTEMPTS,
+            )
+            .await
+            .map_err(db_err)?;
+            if dead {
+                metrics::counter!("outbox_dead_lettered_total", "service" => "auth-svc", "reason" => "poison").increment(1);
+            }
+        }
+        completion.commit().await.map_err(db_err)?;
+        if let Some((_, error)) = failure {
+            return Err(DrainError::Broker(error));
+        }
+        Ok(published.len())
+    }
+
+    pub async fn drain_once_legacy(&self) -> Result<usize, DrainError> {
         let mut tx = self
             .db
             .begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker)

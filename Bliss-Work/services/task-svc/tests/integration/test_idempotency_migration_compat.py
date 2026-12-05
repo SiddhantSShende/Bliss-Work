@@ -223,11 +223,14 @@ async def test_migration_014_cleans_only_expired_orphans_and_keeps_old_writes_co
     # assert the three this test actually depends on ran, in order, and
     # tolerate any later ones (020_widen_org_keys_key_version.sql and
     # onward) riding along in the same `db.run_migrations()` call.
-    assert migration_order[:3] == [
+    # ...and not adjacent either: 014_task_reassignment.sql (a second "014") sorts between 014_idempotency… and 015…, which broke the old
+    # "first three after 014" slice. What this test depends on is that these three ran, in this relative order.
+    required = [
         "014_idempotency_actor_fingerprint.sql",
         "015_user_projection_event_order.sql",
         "016_projects.sql",
     ]
+    assert [m for m in migration_order if m in required] == required
     assert project_table is True
     assert projection_column is True
 

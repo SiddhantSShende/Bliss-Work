@@ -1,0 +1,34 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/infra/observability/prometheus/rules/donations_razorpay.yml	2026-12-04 06:58:19.010403046 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/infra/observability/prometheus/rules/donations_razorpay.yml	2026-12-04 07:29:07.043815562 +0000
+@@ -1,5 +1,5 @@
+-# BlissWork-owned Razorpay donations (billing-svc app/donation_service.py, donation_events.py). Metrics are emitted by
+-# billing-svc; AEIV's own alerts are log lines on the AEIV host. An "anomaly" means Razorpay reported something that
++# BlissWork-owned Razorpay donations (billing-svc app/donation_service.py). Metrics are emitted by billing-svc; no AEIV
++# component is involved. An "anomaly" means Razorpay reported something that
+ # disagrees with the stored donation (amount, currency, order, duplicate capture, missing capture): the donation was NOT
+ # settled on it, but a person must look. Find it: grep donation_anomaly in billing-svc logs.
+ groups:
+@@ -13,23 +13,6 @@
+           summary: "A donation disagrees with what Razorpay reports"
+           description: "{{ $value | printf \"%.0f\" }} anomaly(ies) in 15 minutes (kind={{ $labels.kind }}). Money may be involved. grep donation_anomaly in billing-svc logs, compare with the Razorpay dashboard, refund or correct by hand."
+ 
+-      # Razorpay could not be asked for a forwarded event, repeatedly: events are kept and retried, but donors wait.
+-      - alert: DonationEventsRetrying
+-        expr: increase(billing_donation_provider_events_total{outcome="retry"}[30m]) > 5
+-        labels:
+-          severity: warning
+-        annotations:
+-          summary: "Forwarded donation events keep failing to verify with Razorpay"
+-          description: "{{ $value | printf \"%.0f\" }} retry outcomes in 30 minutes. Check Razorpay API availability and credentials; stored events are re-applied by the reconciliation job."
+-
+-      - alert: DonationEventsParked
+-        expr: increase(billing_donation_provider_events_total{outcome="failed"}[1h]) > 0
+-        labels:
+-          severity: critical
+-        annotations:
+-          summary: "A donation event was parked after repeated internal failures"
+-          description: "It is kept in support_donation_provider_events (status 'failed') and was never discarded. Investigate donation_event_failed in billing-svc logs."
+-
+       - alert: DonationProviderUnavailable
+         expr: sum(increase(billing_donation_syncs_total{outcome="provider_unavailable"}[15m])) > 10
+         labels:

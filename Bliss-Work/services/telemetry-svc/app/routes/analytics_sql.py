@@ -19,13 +19,13 @@ from .analytics_dto import _day_bounds, _summary_from_rollup, _today
 # consumer of a day sees the reconciled figures when they exist.
 _REC_COLS = (
     "rec_active_ms, rec_idle_ms, rec_away_ms, rec_meeting_ms, rec_task_active_ms, "
-    "rec_unknown_ms, rec_online_ms, rec_by_source, rec_by_hour, rec_by_task, rec_anomalies, reconciled_at"
+    "rec_unknown_ms, rec_online_ms, rec_by_source, rec_by_hour, rec_by_task, rec_anomalies, rec_by_slot, reconciled_at"
 )
 
 # The org-wide read serves member TOTALS; per-member source and task breakdowns belong to the
 # member view, so they are not fetched (or parsed) for every person (Phase 7: ~40% of the
 # 90-day, 1,000-member org summary).
-_REC_COLS_ORG = _REC_COLS.replace("rec_by_source, rec_by_hour, rec_by_task", "NULL::jsonb AS rec_by_source, rec_by_hour, NULL::jsonb AS rec_by_task")
+_REC_COLS_ORG = _REC_COLS.replace("rec_by_source, rec_by_hour, rec_by_task", "NULL::jsonb AS rec_by_source, rec_by_hour, NULL::jsonb AS rec_by_task").replace("rec_by_slot,", "NULL::jsonb AS rec_by_slot,")
 
 _LIVE_SESSION_TOTALS = text(
     """
@@ -82,7 +82,7 @@ async def _summary_for(
         rows, live = await _reconciled_today(db, org_id, user_id, today, list(rows), live)
     apps = await _top_apps(db, org_id, user_id, start, end)
 
-    return _summary_from_rollup(user_id, start, end, rows, live, apps=apps)
+    return _summary_from_rollup(user_id, start, end, rows, live, apps=apps, with_slots=True)
 
 
 async def _reconciled_today(db, org_id: str, user_id: str, today: date, rows: list, live):
@@ -113,6 +113,7 @@ async def _reconciled_today(db, org_id: str, user_id: str, today: date, rows: li
         rec_unknown_ms=t.unknown_ms, rec_online_ms=online_ms(t),
         rec_by_source=t.by_source,
         rec_by_hour={str(h): ms for h, ms in enumerate(t.by_hour) if ms},
+        rec_by_slot={str(i): ms for i, ms in enumerate(t.by_slot) if ms},
         rec_by_task=t.by_task, rec_anomalies=t.anomalies,
         reconciled_at=datetime.now(timezone.utc),
     )

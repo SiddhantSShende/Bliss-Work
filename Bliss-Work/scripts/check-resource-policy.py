@@ -222,10 +222,10 @@ def main() -> int:
                           and bool(kenv.get("CLUSTER_ID")),
                           "kafka: KAFKA_LOG_DIRS on the kafkadata volume and CLUSTER_ID pinned (persistence)")
                     rcmd = " ".join(map(str, svc.get("redis", {}).get("command", [])))
-                    check(re.search(r"--maxmemory\s+2gb\b", rcmd) is not None and "noeviction" in rcmd,
-                          "redis: --maxmemory 2gb with noeviction (admission control)")
+                    check("--maxmemory" not in rcmd,
+                          "redis: no --maxmemory (limits removed 2026-12-05)")
                     pcmd = " ".join(map(str, svc.get("postgres", {}).get("command", [])))
-                    check("max_connections=200" in pcmd, "postgres: max_connections=200 (connection budget)")
+                    check("max_connections=1000" in pcmd, "postgres: max_connections=1000 (raised 2026-12-05)")
         except (RuntimeError, FileNotFoundError, json.JSONDecodeError) as e:
             print(f"  ERROR  could not evaluate compose: {e}")
             return 2
@@ -234,7 +234,7 @@ def main() -> int:
                 os.unlink(envfile)
 
     ex = (ROOT / ".env.prod.example").read_text() if (ROOT / ".env.prod.example").is_file() else ""
-    check(re.search(r"^WS_MAX_CONNECTIONS=12000\s*$", ex, re.M) is not None, "ws-gateway: WS_MAX_CONNECTIONS=12000 (admission control)")
+    check(re.search(r"^WS_MAX_CONNECTIONS=0\s*$", ex, re.M) is not None, "ws-gateway: WS_MAX_CONNECTIONS=0 (unlimited, removed 2026-12-05)")
     otel = ROOT / "infra" / "observability" / "otel-collector.yaml"
     ot = otel.read_text() if otel.is_file() else ""
     check(re.search(r"memory_limiter:\s*\n(?:\s*#.*\n|\s*check_interval:.*\n)*\s*limit_mib:\s*\d+", ot) is not None,

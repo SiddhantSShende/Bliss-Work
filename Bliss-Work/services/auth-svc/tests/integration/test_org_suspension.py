@@ -134,7 +134,7 @@ async def test_members_cannot_mint_a_session_in_a_suspended_org_but_admins_can(e
     assert await blocked(admin) is False                                    # owners/admins can still sign in to renew
     async with env.engine.begin() as c:
         await service.set_bypass_rls(c)
-        await c.execute(text("UPDATE organization_subscriptions SET aeiv_subscription_id='sub_A', aeiv_status='active', grants_access=true, "
+        await c.execute(text("UPDATE organization_subscriptions SET aeiv_subscription_id='sub_A', payment_verified_subscription_id='sub_A', aeiv_status='active', grants_access=true, "
                              "current_period_end = now() + interval '20 days', last_event_version=1 WHERE org_id=:o"), {"o": oid})
     assert await blocked(member) is False                                   # renewed: members straight back in
 

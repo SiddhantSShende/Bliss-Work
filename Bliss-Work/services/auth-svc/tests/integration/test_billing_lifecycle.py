@@ -20,6 +20,8 @@ D = timedelta
 
 
 async def facts(env, oid, **cols):
+    if cols.get("aeiv_subscription_id") and "payment_verified_subscription_id" not in cols:
+        cols = cols | {"payment_verified_subscription_id": cols["aeiv_subscription_id"]}  # a paid-for subscription
     sets = ", ".join(f"{k}=:{k}" for k in cols)
     async with env.engine.begin() as c:
         await service.set_bypass_rls(c)
@@ -55,7 +57,7 @@ async def test_trial_runs_out_then_recovery_then_suspension_then_deletion_warnin
 async def test_worked_example_monthly_date_for_date(env):
     oid = await env.org()
     await paid(env, oid, U(2026, 12, 1))
-    for when, want in [(U(2026, 11, 23, 23), "ACTIVE"), (U(2026, 11, 24), "RENEWAL_DUE"),
+    for when, want in [(U(2026, 11, 27, 23), "ACTIVE"), (U(2026, 11, 28), "RENEWAL_DUE"),
                        (U(2026, 12, 1), "PAYMENT_PENDING"), (U(2026, 12, 2, 23), "PAYMENT_PENDING"),
                        (U(2026, 12, 3), "SUSPENDED"), (U(2026, 12, 6, 23), "SUSPENDED"),
                        (U(2026, 12, 7), "DELETION_PENDING")]:

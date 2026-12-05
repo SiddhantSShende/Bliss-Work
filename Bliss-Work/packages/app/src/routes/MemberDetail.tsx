@@ -256,7 +256,7 @@ export function MemberDetail() {
         )}
 
         {tab === "analytics" && canSeeActivity && (
-          <MemberAnalytics userId={isSelf ? "me" : member.id} onViewAllActivity={() => setTab("timeline")} />
+          <MemberAnalytics userId={isSelf ? "me" : member.id} />
         )}
 
         {tab === "sessions" && canSeeActivity && (

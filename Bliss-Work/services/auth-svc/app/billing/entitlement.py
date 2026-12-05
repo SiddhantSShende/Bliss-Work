@@ -27,7 +27,7 @@ SELECT org_id, aeiv_subscription_id, aeiv_status, grants_access, member_limit, p
        trial_started_at, trial_ends_at, current_period_start, current_period_end,
        next_billing_date, cancel_at_period_end, suspend_at, delete_at, over_limit,
        subscription_status, last_event_version, last_event_id, last_payment_reference,
-       complimentary_grant_id
+       complimentary_grant_id, payment_verified_subscription_id
 FROM organization_subscriptions WHERE org_id = :o"""
 
 
@@ -113,6 +113,9 @@ def _resolution(row, now: datetime) -> Resolution:
         cancel_at_period_end=row["cancel_at_period_end"],
         deleted=row["subscription_status"] == Status.DELETED.value,
         complimentary=row["complimentary_grant_id"] is not None,
+        verified_payment=bool(row["aeiv_subscription_id"])
+        and row["payment_verified_subscription_id"] == row["aeiv_subscription_id"],
+        aeiv_grants_access=bool(row["grants_access"]),
     ), now, current_policy())
 
 
@@ -134,7 +137,7 @@ async def get_entitlement(conn: AsyncConnection, org_id: str, now: datetime | No
         current_period_end=row["current_period_end"], next_billing_date=row["next_billing_date"],
         cancel_at_period_end=row["cancel_at_period_end"], suspend_at=r.suspend_at, delete_at=r.delete_at,
         resolution=r, complimentary=row["complimentary_grant_id"] is not None,
-        paid=bool(row["aeiv_subscription_id"]),
+        paid=bool(row["aeiv_subscription_id"]) and row["payment_verified_subscription_id"] == row["aeiv_subscription_id"],
     )
 
 

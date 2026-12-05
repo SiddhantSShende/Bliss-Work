@@ -1,0 +1,116 @@
+rule_files:
+- ../../prometheus/rules/billing_deletion.yml
+evaluation_interval: 1m
+tests:
+- name: a backup-verification block pages as a warning after 30 minutes and clears
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_deletion_backup_verification_failures{job="blisswork_billing_deletion"}
+    values: 1x60 0x20
+  alert_rule_test:
+  - alertname: BillingDeletionBackupVerificationFailing
+    eval_time: 20m
+    exp_alerts: []
+  - alertname: BillingDeletionBackupVerificationFailing
+    eval_time: 45m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_deletion
+      exp_annotations:
+        summary: "organisation deletion is blocked: backup verification is failing"
+        description: "Jobs are blocked with a backup_* reason (see blisswork_billing_deletion_jobs_blocked{reason=...} and steps.block on the job). Nothing was deleted. Fix the backup or the backup manifest publication; the next run retries by itself."
+  - alertname: BillingDeletionBackupVerificationFailing
+    eval_time: 75m
+    exp_alerts: []
+- name: stuck jobs are critical, and failures this run fire at once
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_deletion_jobs_stuck{job="blisswork_billing_deletion"}
+    values: 0x10 2x60
+  - series: blisswork_billing_deletion_failed_this_run{job="blisswork_billing_deletion"}
+    values: 0x10 1x60
+  alert_rule_test:
+  - alertname: BillingDeletionJobsStuck
+    eval_time: 20m
+    exp_alerts: []
+  - alertname: BillingDeletionJobsStuck
+    eval_time: 50m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: blisswork_billing_deletion
+      exp_annotations:
+        summary: "organisation deletion jobs are stuck"
+        description: "At least one job has been blocked 3+ consecutive runs or failed 3+ attempts (logs billing_deletion_blocked_repeated / billing_deletion_stuck). Read organization_deletion_jobs.last_error and steps.block."
+  - alertname: BillingDeletionFailed
+    eval_time: 12m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: blisswork_billing_deletion
+      exp_annotations:
+        summary: "a permanent organisation deletion failed and was rolled back"
+        description: "The deletion transaction raised (log billing_deletion_failed). The organisation is intact and the job is `failed`, retried next run. Repeated failures raise BillingDeletionJobsStuck."
+- name: overdue only alerts when the executor is enabled
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_deletion_jobs_overdue{job="blisswork_billing_deletion"}
+    values: 3x190
+  - series: blisswork_billing_deletion_executor_enabled{job="blisswork_billing_deletion"}
+    values: 0x60 1x130
+  alert_rule_test:
+  - alertname: BillingDeletionOverdue
+    eval_time: 50m
+    exp_alerts: []
+  - alertname: BillingDeletionOverdue
+    eval_time: 125m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: blisswork_billing_deletion
+      exp_annotations:
+        summary: "organisations are awaiting deletion beyond their deadline"
+        description: "Jobs due more than 24 hours ago are still pending although the executor is enabled. They are blocked or failing: check the other BillingDeletion* alerts."
+- name: a permanently failed AEIV deletion notice pages at once and a short backlog does not
+  interval: 1m
+  input_series:
+  - series: blisswork_billing_sync_deletion_notices_failed_permanent{job="blisswork_billing_sync"}
+    values: 0x5 1x30
+  - series: blisswork_billing_sync_deletion_notices_oldest_pending_seconds{job="blisswork_billing_sync"}
+    values: 600x5 7200x60
+  alert_rule_test:
+  - alertname: AeivDeletionNoticeFailed
+    eval_time: 3m
+    exp_alerts: []
+  - alertname: AeivDeletionNoticeFailed
+    eval_time: 10m
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: "AEIV was not told that an organisation was deleted"
+        description: "Rows in aeiv_deletion_notices have status failed_permanent (log aeiv_deletion_notice_failed_permanently). Check AEIV reachability/credentials, then tell AEIV by hand or reset the row to pending."
+  - alertname: AeivDeletionNoticeBacklog
+    eval_time: 20m
+    exp_alerts: []
+  - alertname: AeivDeletionNoticeBacklog
+    eval_time: 50m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: blisswork_billing_sync
+      exp_annotations:
+        summary: "an AEIV deletion notice has been pending for over an hour"
+        description: "Notices are retried with back-off by billing-sync; a backlog means AEIV is unreachable, credentials are missing, or billing-sync is not running."
+- name: nothing fires when the executor has never run
+  interval: 1m
+  input_series: []
+  alert_rule_test:
+  - alertname: BillingDeletionNotRunning
+    eval_time: 60m
+    exp_alerts: []
+  - alertname: BillingDeletionOverdue
+    eval_time: 60m
+    exp_alerts: []

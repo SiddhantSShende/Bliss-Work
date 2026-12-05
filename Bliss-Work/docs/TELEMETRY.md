@@ -188,6 +188,147 @@ report success otherwise.
   requires recomputing every rollup, so decide while the history is short.
 - **`telemetrydb` is in the nightly backup** (`scripts/backup-db.sh`).
 
+### 6a. Heatmap time zones and half-hour slots (2026-12-05)
+
+**The rule.** UTC is the only canonical storage and bucketing basis. The server never decides what hour "9 AM" is for a
+viewer; every viewer sees activity in their own zone, converted in the client with the zone database.
+
+**What is stored.** `activity_daily.rec_by_slot` (migration `0015_rec_by_slot.sql`, additive, nullable): sparse jsonb
+`{"<slot index>": active_ms}` of the *reconciled* day. Slot `i` covers the real instants
+`[window_start + i*30min, window_start + (i+1)*30min)`; `window_start` is the stored day's start in `ROLLUP_TIMEZONE`
+(00:00 UTC in production, so 48 UTC half-hours; a 25-hour local day in a non-UTC rollup zone has 50). Values are
+millisecond overlap durations of the reconciled timeline, so the slots of a day sum to exactly `rec_active_ms`. Written by
+`reconcile::summarize` (Rust) / `reconcile.summarize` (Python) and refreshed by the same idempotent roller as every other
+`rec_*` column. **NULL means not measured**: every row reconciled before 0015 and every legacy row. It is never derived from
+`rec_by_hour` and never padded.
+
+**What the API returns** (member summary only; the org-wide summary omits it): `timeZone` (the rollup zone that keys
+`days`), `bucketSizeMinutes: 30`, `bucketBasis: "UTC"`, and `dailySlots: [{date, startsAt, activeSlots, measurement}]`.
+`activeSlots` is a dense array (48 on an ordinary day) or `null` for a day that was not measured in half-hours.
+`hourly` is unchanged (UTC-hour-of-day by UTC weekday) and is **not viewer-local**; no client may label it as clock hours.
+
+**What the client does** (`packages/app/src/features/member/heatmapSlots.ts`): for each measured slot, take the instant
+`startsAt + i*30min`, resolve its weekday and local half-hour with `Intl.DateTimeFormat({timeZone})` (so IST +5:30, DST
+and other offsets use the real rules, never `hour + offset`), and add the slot to that cell. A slot is placed by its
+midpoint: exact for any zone whose offset is a multiple of 30 minutes; in a quarter-hour zone (Nepal +5:45) a slot goes to the local
+half-hour holding its midpoint (≤ 15 minutes of display displacement, total preserved). The default working window is the named
+`DEFAULT_WORKING_WINDOW` (09:00–19:00 local, 20 columns); "outside these hours" is `total − inside` computed on the same
+converted grid. Days with `activeSlots: null` are counted and named in the caption, never filled in.
+
+**Backfill.** Days that still have raw `activity_intervals` get slots by re-running the idempotent rollup
+(`python -m app.jobs.rollup --from=YYYY-MM-DD --to=YYYY-MM-DD` / the Rust `rollup` subcommand); repeated runs overwrite, never
+add. Days whose raw intervals are gone, and legacy days (whose `by_hour` is a start-hour allocation that mixes span kinds),
+stay NULL and the dashboard says so. A backfill is a production write and needs explicit authorisation.
+
+**Why this was built (investigation, 2026-12-05).** Status: the investigation was read-only analysis (production DB read through a
+session forced to `default_transaction_read_only=on`; SELECTs only); the fix below is **Implemented/unverified in production —
+uncommitted source, not deployed, migration 0015 not applied in production** (as of 2026-12-05; re-check before relying on it).
+- *Root cause (confirmed in code and data).* Capture and the reconciled rollup were correct. Production runs
+  `ROLLUP_TIMEZONE=UTC`, so `activity_daily.rec_by_hour` is keyed by **UTC hour of day**, and the summary API returned a 7×24
+  grid with no time zone. The deployed web bundle (built 2026-11-25 11:10 UTC, from the `WorkHeatmap` in
+  `MemberAnalyticsCharts.tsx` at HEAD) drew `grid[weekday][9..18]` — ten hourly columns — under "9 AM … 6 PM" labels, i.e. **UTC
+  hours labelled as the viewer's clock hours**. There was no double conversion; the conversion was missing at the last hop.
+- *Reproduction.* For the affected member (identified by numeric match against the screenshot totals, not by viewing it) over
+  2026-11-30 → 2026-12-05: independent recomputation from 4,439 raw `activity_intervals` rows gave 34.06 h active, **all inside
+  09:00–19:00 IST and 0.00 h outside**, ~16.3 h at or after 14:00 IST; stored `rec_*` rows gave 33.85 h active / 3.68 h idle (the
+  0.21 h gap is the still-open Saturday row). The "19 h more active outside these hours" caption is `total − shown` on the UTC grid:
+  33.847 h − 14.894 h (UTC hours 9–18) = 18.953 h. Stored active time sat in UTC hours 3–13 (IST afternoon 14:30–19:00 = UTC
+  9:00–13:30, drawn under the morning labels; nothing in UTC 14–18, so the right half of the grid looked empty).
+- *Ten vs twenty columns.* Not a cache artefact (`index.html` is no-cache, assets are content-hashed): the served bundle simply
+  predated the half-hour edit, and the API then carried only 24 hourly slots, so half-hour slots could not exist.
+- *Do not "fix" it with `ROLLUP_TIMEZONE=Asia/Kolkata`.* The Rust service refuses any non-UTC value at startup
+  (`config.rs`, owner decision D-T1), the setting is org-wide, it re-keys all history, and one org has viewers in many zones.
+  Half-hour slots (not hours) are required because IST is +5:30.
+- *Invalid assumptions in the earlier uncommitted "20-slot / rollup / queue" edits* (all discarded or superseded; none was ever
+  built or deployed): (1) the heatmap indexed `grid[d][hour − 9]`, so it read UTC hours 0–9, copied each hourly value into two
+  half-hour slots (45.4 h shown from a 33.85 h dataset, "outside" caption vanishing) and mis-ordered the labels; (2) the Python
+  `rollup.py` `hours` CTE referenced a select-list alias in the same list (`column "bucket_hour" does not exist`), and once
+  repaired was 60× wrong in units, dropped all but the last event per hour (`jsonb_object_agg` over per-event rows), created a
+  spurious empty bucket for events ending on the hour and lost midnight-crossing events; (3) the `telemetryQueue.ts` flush change
+  removed sent events/counters only after a successful send but kept the failed payload as `pendingRetry`, so legacy
+  `activeMs/idleMs` were re-sent (double-counted) after any failed flush. `rollup.py` is back at HEAD (verified: no diff, 2026-12-05).
+- *Allocation behaviour that stays.* The reconciled path is overlap-based and correct for the zone it is given (checked with
+  IST test intervals: 9:30–10:30 IST → 30 min in each of two IST hours, but 60 min in a single UTC hour). The production Rust
+  legacy rollup (`rust-services/telemetry-svc/src/workers.rs`, `EXTRACT(HOUR FROM occurred_at AT TIME ZONE $2)` + `SUM`)
+  still assigns a span's **whole duration to its start hour** and mixes span kinds (a 2.5 h span starting 11:45 became
+  `{"11": 9000000}`); that is why legacy `by_hour` is never drawn on the heatmap.
+
+**Data-quality limits** (state of the member week above; other members and orgs were not recomputed, but the UTC-axis defect
+applied to every viewer outside UTC).
+- Source disagreement is real: the same week reads `cursor_primary` ACTIVE 33.81 h, `legacy_os` 34.31 h, `legacy_renderer`
+  15.35 h; legacy `activity_daily.active_ms` for the week was 15.27 h because it counts only time inside the BlissWork window.
+  A "live counter vs report" difference is therefore a different quantity, not a reconciled-report bug. 3 of 151 daily rows since
+  2026-11-05 were still legacy; a range mixing legacy and reconciled days sums incompatible bases (the heatmap now counts and names
+  unmeasured days instead).
+- `days`, `weekdayAverages` and `activityBuckets` remain keyed by **UTC date**, while the client sends viewer-local `from/to`
+  dates; harmless unless a viewer is active across the UTC midnight (05:30 IST). Only the heatmap and the peak-hours label
+  are viewer-local. The Rust `time_zone` field is hard-coded `"UTC"`; Python echoes `settings.rollup_timezone`.
+- Capture gaps seen (hypotheses, cause not established): one 54-minute unobserved hole and three short ones on Monday 2026-11-30,
+  one 29-minute hole on Friday; the last legacy span at app quit lives only in the desktop main-process in-memory outbox.
+  AWAY time (21.1 h, lock/suspend/quit) is excluded from active and idle by design.
+- Quarter-hour zones (Nepal +05:45) displace a slot by up to 15 minutes in the display; DST fall-back folds the repeated hour
+  into one cell, spring-forward leaves the skipped hour empty.
+- Queue gaps not closed by this work: `telemetryQueue.ts` is in-memory only (a crash loses pending data), has no retry cap or
+  backoff, and gives no flush guarantee at shutdown. The freeze-before-await correction was applied to the working tree by a
+  concurrent session (not by this work; it, and the proposed diff `BLISSWORK_PHASE6B_TELEMETRY_PROPOSED_FIX.diff`, are
+  that session's to commit); 48 tests (`telemetryQueue.test.ts`, `telemetry.test.tsx`) were reported passing. The queue feeds the
+  legacy counters only, not the interval path behind the heatmap.
+
+**Verification status** (figures are the remediation session's own report of 2026-12-05; **not re-run when this section was
+written**). Rust `cargo test -p telemetry-svc --lib` 113 passed / 1 ignored; Rust Postgres integration (`--ignored`) all passed
+including two new slot tests; Python telemetry-svc suite 216 passed plus a real-Postgres `rec_by_slot` integration test (1 passed,
+rolled twice, identical); vitest `features/member` + i18n 193 passed (34 new), shared `activitySummary` 6 passed; `tsc --noEmit`,
+eslint, `check-locales`, `check-migrations` clean; a production `vite build` with placeholder `VITE_*` succeeded and the bundle
+no longer contains the 10-column heatmap. The regression fixture
+(`packages/app/src/features/member/__fixtures__/memberWeekSlots.json`, sanitised, no ids) asserts 34.061 h raw, 0 h outside
+09–19 IST and ~16.3 h after 14:00 IST. **Not run:** browser/visual check, multi-time-zone browser matrix, Windows/Electron run,
+a live Rust↔Python differential, large-org load test (client conversion cost is O(days × 48) cached `Intl` calls; unmeasured), and
+`check-migration-backcompat` (it cannot see an untracked file; additivity was checked by reading and by applying to throwaway
+Postgres twice). The live API JSON for the investigated request was never captured; the `hourly` grid was reproduced from stored rows.
+
+**Tree check, 2026-12-05.** Present and consistent with the above: `services/telemetry-svc/migrations/0015_rec_by_slot.sql`
+(single `ADD COLUMN IF NOT EXISTS rec_by_slot jsonb`), Rust `reconcile.rs` (`Totals.by_slot`), `reconcile_store.rs` and
+`analytics.rs` (`rec_by_slot::text`; org-wide reads select `NULL`), Python `reconcile.py`/`reconcile_store.py`/`analytics_sql.py`/
+`analytics_dto.py`, `heatmapSlots.ts` (`DEFAULT_WORKING_WINDOW` = 09:00–19:00, `toLocalSlotGrid`, `windowSlotRange`,
+`windowSplit`, `peakLocalHours`, `slotLabel`) and `WorkHeatmap` using it; strings added to the `members.json` locales. All of
+it is uncommitted/untracked in the working tree.
+
+**Deploy order and authorisation** (all steps are production writes — **[AUTH]**; nothing here has been run). Remaining before
+deploying: a browser check in IST and one other zone; rebuild of the `telemetry-svc-rust` image and the web bundle; a decision on
+committing the concurrent-session queue changes; an agreed rollout window. Do not push to `Prod-Sid` casually: a push triggers
+auto-deploy.
+1. **[AUTH]** Apply migration 0015 (additive; safe before any code; old code ignores the column).
+2. **[AUTH]** Deploy the Rust telemetry-svc (the image running on 2026-12-05 was built from `3d28c0ce`, which has none of this).
+3. **[AUTH]** Deploy the web bundle.
+4. **[AUTH]** Backfill: re-run the idempotent rollup for each day with surviving raw intervals (e.g. from 2026-11-30), then
+   confirm the sample member shows 0 h outside 09–19 IST. Until then reconciled days written before 0015 render as "not measured".
+5. Rollback: redeploy the previous image and bundle; the column may stay.
+
+**Open items / owner decisions.** (a) Authorise steps 1–4 and the commit/push path. (b) Decide whether quarter-hour zones
+need 15-minute slots. (c) Decide whether the legacy start-hour rollup in `workers.rs` should be ported to overlap clipping or
+retired, and whether a range mixing `measurement: "mixed"` days should warn. (d) The telemetry developer's accounting
+contract for the 24 h split in `telemetryQueue.ts` (see the queue gaps above). (e) A per-org reporting zone is deliberately not
+offered; revisit only together with D-T1. (f) Which client the user was running (web vs installed desktop; the `/downloads`
+feed was empty) is unknown.
+
+**Evidence artefacts kept outside this document** (git root `BLISSWORK_TELEMETRY_HEATMAP_EVIDENCE/` and one sibling diff;
+not Markdown; they may reference production data and must be reviewed before being shared):
+- `recon.py` — independent per-instant reconciliation of one member's `activity_intervals` (source tier, then state; never
+  sums overlaps) with per-UTC-day and IST-window totals; reproduces the figures above.
+- `gaps.py` — checks overlap within each source+state and lists capture holes.
+- `alloc_test.py` — runs the real Python `reconcile.summarize` over IST test intervals for bucket zone UTC vs `Asia/Kolkata`.
+- `legacy_head.sql`, `legacy_new.sql`, `legacy_new_fixedalias.sql` — literal-row `SELECT`s (no table access) demonstrating the
+  HEAD start-hour allocation and the defective/repaired uncommitted rollup CTE.
+- `superseded/uncommitted-before-remediation.diff` — the discarded uncommitted edits to `MemberAnalyticsCharts.tsx`, `rollup.py`
+  and `analytics_dto.py`; `superseded/telemetryQueue.ts.before` — a copy of the defective uncommitted `telemetryQueue.ts`
+  (it still contains the `pendingRetryWasSet` double-count logic) taken before the concurrent session replaced it.
+- The scripts read `ivs.csv`, a raw interval dump deliberately **not** kept in the repository; regenerate it with a read-only
+  `SELECT source,state,reason,started_at,ended_at,device_id,clock_offset_ms FROM activity_intervals WHERE user_id=…` converted to
+  epoch ms. (Absent from the directory as of 2026-12-05.)
+- `BLISSWORK_PHASE6B_TELEMETRY_PROPOSED_FIX.diff` (git root) — a separate session's candidate patch for `telemetryQueue.ts`
+  (freeze at build time; failed piece = `pendingRetry`), written against the older working-tree file; superseded in part by
+  that session's own later edit and not applied as a replacement.
+
 ## 7. Desktop app and idle tracking (Windows only)
 
 *Verified in code 2026-11-05; not observed on a running desktop.*
@@ -280,7 +421,7 @@ Every client runs one shared engine (`packages/shared/src/activity/`) that turns
 **Phase 7 validation** ([CURSOR_PRIMARY_TELEMETRY_VALIDATION_REPORT.md](#merged-record-cursor-primary-telemetry--validation-report-phase-7)) found and fixed four accuracy defects in this implementation and recorded the open ones; its verdict is **NO-GO** until real Windows/macOS/Firefox/Safari runs exist. Read it before relying on any claim below.
 **Last verified:** 2026-11-05 against the working tree, on a scratch Postgres 17 and Node/jsdom. **Not deployed. Not run on Windows, macOS or a real Linux desktop session.** Nothing here has touched production.
 
-> Written to the path the task named. The repo's [documentation standards](DOCUMENTATION_STANDARDS.md) would place a long-lived subsystem description under `docs/architecture/`; move it there if that is preferred, and keep the link in `TELEMETRY.md` §10 pointing at it.
+> Written to the path the task named. The repo's [documentation standards](README.md#documentation-standards) would place a long-lived subsystem description under `docs/architecture/`; move it there if that is preferred, and keep the link in `TELEMETRY.md` §10 pointing at it.
 
 ---
 
@@ -526,7 +667,7 @@ TELEMETRY_DATABASE_URL=… .venv/bin/python -m pytest tests/integration/test_cur
 
 ### 13. Related documentation
 
-[TELEMETRY.md](TELEMETRY.md) (the record as a whole), [SECURITY.md](SECURITY.md), [THREAT_MODEL.md](THREAT_MODEL.md), [I18N.md](I18N.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md).
+[TELEMETRY.md](TELEMETRY.md) (the record as a whole), [SECURITY.md](SECURITY.md), [SECURITY.md §10 (threat model)](SECURITY.md#10-threat-model), [I18N.md](I18N.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md).
 
 **Last verified:** 2026-11-05 against the working tree; not against a live system.
 

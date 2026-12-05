@@ -7,8 +7,8 @@
 //! Behaviour intended to match legacy:
 //! * wake on Postgres `NOTIFY outbox_wake` (a hint) AND every `OUTBOX_POLL_INTERVAL_MS` (default 500 ms);
 //! * claim up to 500 rows `ORDER BY created_at` where `published_at IS NULL AND dead_lettered_at IS NULL AND
-//!   (next_attempt_at IS NULL OR next_attempt_at <= now())`, `FOR UPDATE SKIP LOCKED`, in ONE transaction held
-//!   across the produce; keep draining while batches come back full (at most 20 per wake);
+//!   (next_attempt_at IS NULL OR next_attempt_at <= now())`, then commit a bounded lease before producing;
+//!   keep draining while batches come back full (at most 20 per wake);
 //! * rows over `MAX_PAYLOAD_BYTES` are quarantined BEFORE producing (`dead_lettered_at`, `publish_error`);
 //! * mark `published_at = now()` only after the broker acknowledged the batch (ack precedes mark);
 //! * a whole-batch failure rolls the claim back and records `publish_attempts + 1` / `publish_error` in a SEPARATE
@@ -44,6 +44,9 @@ use crate::slog;
 pub const BATCH_SIZE: i64 = 500;
 pub const MAX_DRAINS_PER_WAKE: usize = 20;
 pub const PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Rows are leased only long enough to cover a bounded broker operation. A crashed worker's
+/// rows become claimable again without retaining a PostgreSQL transaction or row locks.
+pub const PUBLISH_LEASE: Duration = Duration::from_secs(30);
 pub const WAKE_CHANNEL: &str = "outbox_wake";
 
 #[derive(Debug)]
@@ -135,6 +138,7 @@ impl OutboxPoller {
         &self,
         producers: &mut HashMap<String, Producer>,
     ) -> Result<usize, String> {
+        let lease_owner = uuid::Uuid::now_v7().to_string();
         let mut tx = self
             .db
             .begin_system(SystemPurpose::CrossOrgWorker)
@@ -144,6 +148,7 @@ impl OutboxPoller {
             "SELECT id, topic, kafka_key, payload::text AS payload FROM outbox \
              WHERE published_at IS NULL AND dead_lettered_at IS NULL \
                AND (next_attempt_at IS NULL OR next_attempt_at <= now()) \
+               AND (lease_until IS NULL OR lease_until <= now()) \
              ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
         .bind(BATCH_SIZE)
@@ -190,6 +195,28 @@ impl OutboxPoller {
             return Ok(0);
         }
 
+        // Commit the claim before any Kafka operation. `next_attempt_at` is the lease: a worker
+        // crash leaves the row recoverable, while concurrent drainers skip it during the bounded
+        // publish window. Delivery remains at-least-once; consumers deduplicate eventId.
+        let batch_ids: Vec<Uuid> = batch.iter().map(|row| row.id).collect();
+        sqlx::query("UPDATE outbox SET next_attempt_at = now() + $2::interval WHERE id = ANY($1)")
+            .bind(&batch_ids)
+            .bind(format!("{} seconds", PUBLISH_LEASE.as_secs()))
+            .execute(tx.conn())
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query(
+            "UPDATE outbox SET lease_owner = $2, lease_until = now() + $3::interval \
+             WHERE id = ANY($1) AND published_at IS NULL AND dead_lettered_at IS NULL",
+        )
+        .bind(&batch_ids)
+        .bind(&lease_owner)
+        .bind(format!("{} seconds", PUBLISH_LEASE.as_secs()))
+        .execute(tx.conn())
+        .await
+        .map_err(|e| e.to_string())?;
+        tx.commit().await.map_err(|e| e.to_string())?;
+
         // Produce per topic, in claim order (per-key order survives: one producer, hashed by key).
         let mut topics: Vec<String> = Vec::new();
         for row in &batch {
@@ -224,9 +251,8 @@ impl OutboxPoller {
             }
         }
         if let Some(error) = failure {
-            // Roll back the claim (release the locks, rows stay unpublished), then record the attempt in its OWN
-            // transaction so the counter survives the rollback.
-            let _ = tx.rollback().await;
+            // The claim is already committed. Record the failure separately so it survives the
+            // network failure and make the row immediately retryable.
             metrics::counter!(OUTBOX_PUBLISH_FAILURES_TOTAL, "kind" => "batch").increment(1);
             slog::error(
                 "outbox publish failed",
@@ -235,22 +261,32 @@ impl OutboxPoller {
                     ("err", serde_json::json!(error)),
                 ],
             );
-            self.record_failure(&batch.iter().map(|row| row.id).collect::<Vec<_>>(), &error)
-                .await;
+            self.record_failure(
+                &batch.iter().map(|row| row.id).collect::<Vec<_>>(),
+                &lease_owner,
+                &error,
+            )
+            .await;
             return Err(error);
         }
         let ids: Vec<Uuid> = batch.iter().map(|row| row.id).collect();
+        let mut completion = self
+            .db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(|e| e.to_string())?;
         let latencies: Vec<f64> = sqlx::query_scalar(
-            "UPDATE outbox SET published_at = now(), next_attempt_at = NULL WHERE id = ANY($1) \
+            "UPDATE outbox SET published_at = now(), next_attempt_at = NULL, lease_owner = NULL, lease_until = NULL WHERE id = ANY($1) AND lease_owner = $2 \
              RETURNING EXTRACT(EPOCH FROM (now() - created_at))::float8",
         )
         .bind(&ids)
-        .fetch_all(tx.conn())
+        .bind(&lease_owner)
+        .fetch_all(completion.conn())
         .await
         .map_err(|e| e.to_string())?;
         // If commit fails the rows are already on the wire and stay unpublished: a later tick re-produces them
         // (at-least-once; every consumer dedups on eventId).
-        tx.commit().await.map_err(|e| e.to_string())?;
+        completion.commit().await.map_err(|e| e.to_string())?;
         metrics::counter!(OUTBOX_PUBLISHED_TOTAL).increment(batch.len() as u64);
         for seconds in latencies {
             metrics::histogram!(OUTBOX_PUBLISH_LATENCY).record(seconds);
@@ -258,14 +294,15 @@ impl OutboxPoller {
         Ok(batch.len())
     }
 
-    async fn record_failure(&self, ids: &[Uuid], error: &str) {
+    async fn record_failure(&self, ids: &[Uuid], owner: &str, error: &str) {
         let result = async {
             let mut tx = self.db.begin_system(SystemPurpose::CrossOrgWorker).await.map_err(|e| e.to_string())?;
             sqlx::query(
-                "UPDATE outbox SET publish_attempts = publish_attempts + 1, publish_error = left($2, 500) \
-                 WHERE id = ANY($1) AND published_at IS NULL",
+                "UPDATE outbox SET publish_attempts = publish_attempts + 1, publish_error = left($3, 500), next_attempt_at = now(), lease_owner = NULL, lease_until = NULL \
+                 WHERE id = ANY($1) AND lease_owner = $2 AND published_at IS NULL",
             )
             .bind(ids)
+            .bind(owner)
             .bind(error)
             .execute(tx.conn())
             .await
@@ -338,6 +375,7 @@ mod tests {
         assert_eq!(BATCH_SIZE, 500);
         assert_eq!(MAX_DRAINS_PER_WAKE, 20);
         assert_eq!(PUBLISH_TIMEOUT, Duration::from_secs(10));
+        assert!(PUBLISH_LEASE > PUBLISH_TIMEOUT);
         assert_eq!(WAKE_CHANNEL, "outbox_wake");
     }
 }

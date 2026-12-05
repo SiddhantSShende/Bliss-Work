@@ -1,0 +1,1 @@
+BENCHMARK: Redis MGET ops: 138077 ops/s (72.42 ms per 10k)

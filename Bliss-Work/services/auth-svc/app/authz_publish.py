@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from datetime import datetime, timezone
 
 from prometheus_client import Counter, Gauge
 from sqlalchemy import text
@@ -125,10 +126,18 @@ class AuthzPublisher:
             return 0, 0
         async with engine.connect() as conn:
             await service.set_bypass_rls(conn)
+            now = datetime.now(timezone.utc)
+            # The flag follows the AUTHORITATIVE state (stored facts + the clock), not only the stored status column:
+            # an organisation whose grace window has run out is suspended even if the lifecycle job has not run yet.
             rows = (await conn.execute(
-                text("SELECT org_id FROM organization_subscriptions WHERE subscription_status = ANY(:s)"),
-                {"s": list(SUSPENDED_STATES)})).all()
-        current = {str(r.org_id) for r in rows}
+                text("SELECT * FROM organization_subscriptions s WHERE subscription_status = ANY(:s) "
+                     "OR (subscription_status <> 'DELETED' AND COALESCE(CASE WHEN aeiv_subscription_id IS NOT NULL "
+                     "THEN current_period_end END, trial_ends_at) <= :now)"),
+                {"s": list(SUSPENDED_STATES), "now": now})).mappings().all()
+        from .billing import entitlement  # late: the billing package imports this module's neighbours
+        # Union: whatever the lifecycle job already stored as blocked, PLUS whatever the clock says is blocked now.
+        current = {str(r["org_id"]) for r in rows
+                   if r["subscription_status"] in SUSPENDED_STATES or entitlement._resolution(r, now).status.value in SUSPENDED_STATES}
         pipe = self._redis.pipeline(transaction=False)
         for org in current:
             pipe.set(ORG_KEY_PREFIX + org, "1", ex=ORG_FLAG_TTL_SECONDS)

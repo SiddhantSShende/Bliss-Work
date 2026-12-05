@@ -1,0 +1,1 @@
+BENCHMARK: Redis Memory: used=4.75M, peak=4.75M, keys=20000

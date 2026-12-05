@@ -13,7 +13,7 @@ from ..db import session, set_org_context
 from ..logging_setup import log
 from ..projects import sync_assignees_to_project_channel
 from ..schemas import MAX_ASSIGNEES, AddTaskAssigneesRequest
-from .helpers import enqueue_outbox, resolve_username
+from .helpers import enqueue_outbox, enqueue_outbox_batch, resolve_username
 from .tasks_write import _insert_task_channels, _resolve_channel_members
 
 router = APIRouter()
@@ -155,23 +155,23 @@ async def add_participants(
         sender_username = await resolve_username(db, org_id, str(task.sender_id)) or principal.username
         title = await cryptor().decrypt(db, org_id, task.title_enc) or ""
         description = await cryptor().decrypt(db, org_id, task.description_enc) or ""
-        added_ids: list[str] = []
-        for user_id in add_ids:
-            origin = channel_origin.get(user_id)
-            inserted = await db.execute(
-                text(
-                    "INSERT INTO task_assignees (task_id, org_id, assignee_id, status, status_version) "
-                    "VALUES (:tid, :org, :uid, 'SENT', 0) "
-                    "ON CONFLICT (task_id, assignee_id) DO NOTHING "
-                    "RETURNING assignee_id"
-                ),
-                {"tid": task_id, "org": org_id, "uid": user_id},
-            )
-            if inserted.first() is None:
-                continue
-            added_ids.append(user_id)
-            await enqueue_outbox(
-                db,
+        inserted = await db.execute(
+            text(
+                "INSERT INTO task_assignees (task_id, org_id, assignee_id, status, status_version) "
+                "SELECT :tid, :org, assignee_id, 'SENT', 0 "
+                "FROM unnest(CAST(:ids AS uuid[])) AS requested(assignee_id) "
+                "ON CONFLICT (task_id, assignee_id) DO NOTHING "
+                "RETURNING assignee_id"
+            ),
+            {"tid": task_id, "org": org_id, "ids": add_ids},
+        )
+        inserted_ids = {str(row.assignee_id) for row in inserted.all()}
+        # PostgreSQL does not promise RETURNING order. Keep the existing API and
+        # event order defined by the request's canonical add_ids order.
+        added_ids = [user_id for user_id in add_ids if user_id in inserted_ids]
+        members = list(dict.fromkeys([str(task.sender_id), *member_ids, *add_ids]))
+        outbox_entries = [
+            (
                 events.TASK_TOPIC,
                 task_id,
                 events.task_assigned(
@@ -183,11 +183,14 @@ async def add_participants(
                     sender_username=sender_username,
                     title=title,
                     description=description,
-                    members=list(dict.fromkeys([str(task.sender_id), *member_ids, *add_ids])),
-                    channel_id=origin[0] if origin else None,
-                    channel_name=origin[1] if origin else None,
+                    members=members,
+                    channel_id=channel_origin[user_id][0] if user_id in channel_origin else None,
+                    channel_name=channel_origin[user_id][1] if user_id in channel_origin else None,
                 ),
             )
+            for user_id in added_ids
+        ]
+        await enqueue_outbox_batch(db, outbox_entries)
         await db.commit()
         sync_failed = False
         if task.project_channel_id is not None and added_ids:

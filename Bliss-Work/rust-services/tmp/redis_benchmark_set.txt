@@ -1,0 +1,1 @@
+BENCHMARK: Redis SET ops: 6951 ops/s (1438.70 ms per 10k)

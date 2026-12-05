@@ -638,7 +638,7 @@ pub async fn rotate_refresh_token(
 ) -> ApiResult<Result<(SessionDto, String), RefreshError>> {
     let hash = tokens::sha256_bytes(raw_token).to_vec();
     let row = sqlx::query(
-        "SELECT id, user_id::text AS user_id, family_id::text AS family_id, rotated_to, revoked, (expires_at <= now()) AS expired \
+        "SELECT id, user_id::text AS user_id, family_id::text AS family_id, rotated_to, revoked, replay_granted_at IS NULL AS replay_unclaimed, (expires_at <= now()) AS expired \
            FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE",
     )
     .bind(hash)
@@ -657,6 +657,7 @@ pub async fn rotate_refresh_token(
     let family_id: String = row.try_get("family_id")?;
     let rotated_to: Option<Uuid> = row.try_get("rotated_to")?;
     let revoked: bool = row.try_get("revoked")?;
+    let replay_unclaimed: bool = row.try_get("replay_unclaimed")?;
     let expired: bool = row.try_get("expired")?;
 
     if revoked || rotated_to.is_some() {
@@ -672,9 +673,15 @@ pub async fn rotate_refresh_token(
             .bind(REFRESH_REPLAY_GRACE_SECONDS as f64)
             .fetch_optional(tx.conn())
             .await?;
-            if let Some(s) = successor {
+            if replay_unclaimed && let Some(s) = successor {
                 fresh_replay =
                     s.try_get::<bool, _>("is_latest")? && s.try_get::<bool, _>("within_grace")?;
+            }
+            if fresh_replay {
+                sqlx::query("UPDATE refresh_tokens SET replay_granted_at = now() WHERE id = $1 AND replay_granted_at IS NULL")
+                    .bind(id)
+                    .execute(tx.conn())
+                    .await?;
             }
         }
         if !fresh_replay {
@@ -686,7 +693,11 @@ pub async fn rotate_refresh_token(
                 Some(&family_id),
             )
             // No successor was ever issued from this row = revoked, not rotated; a rotated token coming back is the replay.
-            .with_reason(if rotated_to.is_some() { "replayed" } else { "revoked" })));
+            .with_reason(if rotated_to.is_some() {
+                "replayed"
+            } else {
+                "revoked"
+            })));
         }
     }
     if expired {

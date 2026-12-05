@@ -1,0 +1,1 @@
+BENCHMARK: Batch size 1: 80.32 ms (12 msg/s)

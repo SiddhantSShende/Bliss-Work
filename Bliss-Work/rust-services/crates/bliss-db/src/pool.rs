@@ -19,9 +19,12 @@ pub const ACQUIRE_BUCKETS: [f64; 17] = [
     5.0, 10.0, 30.0,
 ];
 
+pub const TRANSACTION_DURATION: &str = "db_transaction_duration_seconds";
+pub const TRANSACTIONS_TOTAL: &str = "db_transactions_total";
+
 #[derive(Clone)]
 pub struct Db {
-    pool: PgPool,
+    pub(crate) pool: PgPool, // crate-internal only: lock.rs needs a dedicated connection; there is still no public accessor
     service: &'static str,
     pool_label: &'static str,
     max_connections: u32,
@@ -57,6 +60,15 @@ pub fn describe_metrics() {
     metrics::describe_counter!(
         "db_pool_acquire_timeouts_total",
         "Checkout attempts that exhausted the pool and timed out."
+    );
+    metrics::describe_histogram!(
+        TRANSACTION_DURATION,
+        metrics::Unit::Seconds,
+        "Time from transaction scope initialization until commit, rollback, or drop."
+    );
+    metrics::describe_counter!(
+        TRANSACTIONS_TOTAL,
+        "Completed database transactions by outcome."
     );
 }
 
@@ -129,7 +141,22 @@ impl Db {
             }
         };
         metrics::histogram!("db_pool_acquire_duration_seconds", "service" => self.service, "pool" => self.pool_label).record(start.elapsed().as_secs_f64());
-        Tx::begin(tx, scope).await
+        let mut tx = Tx::begin(tx, scope).await?;
+        let started = Instant::now();
+        let service = self.service;
+        let pool = self.pool_label;
+        tx.on_settle(Box::new(move |committed| {
+            metrics::histogram!(TRANSACTION_DURATION, "service" => service, "pool" => pool)
+                .record(started.elapsed().as_secs_f64());
+            metrics::counter!(
+                TRANSACTIONS_TOTAL,
+                "service" => service,
+                "pool" => pool,
+                "outcome" => if committed { "commit" } else { "rollback" }
+            )
+            .increment(1);
+        }));
+        Ok(tx)
     }
 
     /// Run `f` in a tenant transaction: commit if it returns `Ok`, roll back if it

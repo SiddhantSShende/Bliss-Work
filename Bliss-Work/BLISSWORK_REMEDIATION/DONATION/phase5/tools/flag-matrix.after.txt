@@ -1,0 +1,15 @@
+billing config: razorpay_enabled is not a recognised boolean; treated as false
+1  nothing set                                         donations=off(disabled)  purchases_INR=off
+2  master only (live key + webhook secret present)     donations=off(disabled)  purchases_INR=off
+3  master=false                                        donations=off(disabled)  purchases_INR=off
+4  master + DONATIONS flag (test key)                  donations=ON  purchases_INR=off
+5  master + DONATIONS flag + live key, no ALLOW_LIVE   donations=off(live_not_authorised)  purchases_INR=off
+6  master + DONATIONS flag + live key + ALLOW_LIVE     donations=ON  purchases_INR=off
+7  master + PURCHASES flag                             donations=off(disabled)  purchases_INR=ON
+8  master + both flags                                 donations=ON  purchases_INR=ON
+9  feature flags WITHOUT master                        donations=off(not_configured)  purchases_INR=off
+10 RAZORPAY_ENABLED=''  (blank)                        donations=off(disabled)  purchases_INR=off
+11 RAZORPAY_ENABLED=' false ' (spaces)                 donations=off(disabled)  purchases_INR=off
+12 RAZORPAY_ENABLED='garbage'                          donations=off(disabled)  purchases_INR=off
+13 RAZORPAY_DONATIONS_ENABLED='' with master on        donations=off(disabled)  purchases_INR=off
+14 direct webhook flag on, master on, no feature flag  donations=off(disabled)  purchases_INR=off

@@ -1,0 +1,31 @@
+case                                                                             parse | donations | purchases_INR | api_ready | direct_wh | readyz_errors
+A0 key+secret+webhook present, RAZORPAY_ENABLED UNSET (the post-recreate state)  ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='false'                                                      ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='False'                                                      ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='FALSE'                                                      ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='0'                                                          ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='no'                                                         ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='off'                                                        ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='n'                                                          ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED='f'                                                          ok | off(not_configured) | off | False | False | []
+A  RAZORPAY_ENABLED=''                                                           ERROR:ValidationError  (service would not start)
+A  RAZORPAY_ENABLED=' false '                                                    ERROR:ValidationError  (service would not start)
+A  RAZORPAY_ENABLED='disabled'                                                   ERROR:ValidationError  (service would not start)
+A  RAZORPAY_ENABLED='garbage'                                                    ERROR:ValidationError  (service would not start)
+B  RAZORPAY_ENABLED='true' (live key, no ALLOW_LIVE)                             ok | off(live_not_authorised) | ON | True | False | []
+B  RAZORPAY_ENABLED='TRUE' (live key, no ALLOW_LIVE)                             ok | off(live_not_authorised) | ON | True | False | []
+B  RAZORPAY_ENABLED='1' (live key, no ALLOW_LIVE)                                ok | off(live_not_authorised) | ON | True | False | []
+B  RAZORPAY_ENABLED='yes' (live key, no ALLOW_LIVE)                              ok | off(live_not_authorised) | ON | True | False | []
+B  RAZORPAY_ENABLED='on' (live key, no ALLOW_LIVE)                               ok | off(live_not_authorised) | ON | True | False | []
+B  RAZORPAY_ENABLED='y' (live key, no ALLOW_LIVE)                                ok | off(live_not_authorised) | ON | True | False | []
+B  RAZORPAY_ENABLED='t' (live key, no ALLOW_LIVE)                                ok | off(live_not_authorised) | ON | True | False | []
+C1 enabled, live key, ALLOW_LIVE=true                                            ok | ENABLED | ON | True | False | []
+C2 enabled, TEST key, no ALLOW_LIVE                                              ok | ENABLED | ON | True | False | []
+C3 enabled, live key, ALLOW_LIVE=true, DONATIONS_ENABLED=false                   ok | off(disabled) | ON | True | False | []
+C4 enabled, live key, ALLOW_LIVE=true, NO webhook secret                         ok | ENABLED | off | True | False | []
+C5 enabled but key id empty                                                      ok | off(not_configured) | off | False | False | ['RAZORPAY_KEY_ID']
+C6 enabled, key id with an unknown prefix                                        ok | off(not_configured) | ON | True | False | []
+D1 DONATIONS_ENABLED=true / ALLOW_LIVE=true but RAZORPAY_ENABLED=false           ok | off(not_configured) | off | False | False | []
+D2 lower-case variable name razorpay_enabled=true (name is case-insensitive)     ok | ENABLED | ON | True | False | []
+E1 direct webhook flag on, disabled gateway                                      ok | off(not_configured) | off | False | True | []
+E2 nothing set at all                                                            ok | off(not_configured) | off | False | False | []

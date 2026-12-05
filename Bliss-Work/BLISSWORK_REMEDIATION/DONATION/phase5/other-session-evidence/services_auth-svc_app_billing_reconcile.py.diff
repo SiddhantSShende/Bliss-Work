@@ -1,0 +1,11 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/auth-svc/app/billing/reconcile.py	2026-12-04 06:58:19.439217934 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/auth-svc/app/billing/reconcile.py	2026-12-04 07:28:21.159919357 +0000
+@@ -61,7 +61,7 @@
+ 
+ 
+ async def pull_feed() -> FeedResult:
+-    """Read the shared events feed (subscription events AND events about BlissWork donations, which `events.process_event` forwards to billing-svc) in two passes.
++    """Read the events feed (subscription events; anything else is kept for a person, never applied) in two passes.
+ 
+     FORWARD: resume after the checkpoint, i.e. the last event id a previous PULL recorded. The checkpoint
+     lives in `billing_feed_checkpoints`, written in the same transaction as the page it names, and is

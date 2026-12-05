@@ -10,11 +10,6 @@ Every 15 minutes (systemd timer, see infra/systemd/README.md). One run:
   4. GET /subscriptions/{org} for organizations that look like they should have
      renewed (period ended, still PAYMENT_PENDING / PAST_DUE) — AEIV may already
      know they paid;
-  4b. DONATIONS: RETIRED here. BlissWork owns donations (billing-svc creates the Razorpay order and runs its own
-     reconciliation against Razorpay, app/donation_service.reconcile_donations); this job no longer asks AEIV about
-     donations. Events AEIV relays for them still arrive through step 3 (the shared feed) and step 2 (retry of an
-     event billing-svc could not conclude yet), both via events.process_event, which forwards them to billing-svc.
-     Only the count of such events that need a person is still reported (`donation_events_attention`);
   5. THE LIFECYCLE TICK: recomputes every organization whose status may have changed
      from its stored facts + the clock (billing/scheduler.py -> lifecycle.recompute,
      the one place stored status is written) and queues the existing notices and
@@ -49,7 +44,7 @@ from sqlalchemy import text
 
 from .. import service
 from ..authz_publish import publisher as authz_publisher
-from ..billing import aeiv_client, events, reconcile, scheduler
+from ..billing import aeiv_client, aeiv_deletion_notice, events, reconcile, scheduler
 from ..db import engine
 from ..logging_config import log
 
@@ -119,7 +114,6 @@ async def _aeiv_steps(stats: dict) -> int:
         except aeiv_client.AeivError as exc:
             log.error("billing_sync_snapshot_failed", org_id=org_id, status=exc.status)
             stats["aeiv"], failures = "unreachable", failures + 1
-    failures += await _donation_steps(stats)
     return failures
 
 
@@ -127,7 +121,7 @@ EVENTS_ATTENTION_DAYS = 7  # an old orphan (a deleted organisation) must not ale
 
 
 async def _events_attention() -> int:
-    """AEIV events of ANY kind (subscription or donation) stored in the last week that a person has to look at:
+    """AEIV events of ANY kind stored in the last week that a person has to look at:
     `conflict` (e.g. a second subscription id: AEIV may have charged twice), `orphaned`, or `failed` and still retrying."""
     async with engine.begin() as conn:
         await service.set_bypass_rls(conn)
@@ -136,26 +130,22 @@ async def _events_attention() -> int:
             "AND received_at > now() - make_interval(days => :d)"), {"d": EVENTS_ATTENTION_DAYS})).scalar() or 0)
 
 
-async def _donation_steps(stats: dict) -> int:
-    """Donation RECONCILIATION moved to billing-svc (against Razorpay). Here: report only. Never raises, never
-    fails the run on its own. `donations` is a string, so no `blisswork_billing_sync_donations_*` series is emitted
-    any more (their alerts have nothing to fire on); events a person must look at are still counted."""
-    async with engine.begin() as conn:  # events about donations (any non-subscription type) that need a person
-        await service.set_bypass_rls(conn)
-        stats["donation_events_attention"] = int((await conn.execute(text(
-            "SELECT count(*) FROM billing_events WHERE event_type NOT LIKE 'subscription.%' "
-            "AND processing_status IN ('conflict', 'orphaned', 'failed') AND received_at > now() - make_interval(days => :d)"),
-            {"d": EVENTS_ATTENTION_DAYS})).scalar() or 0)
-    stats["donations"] = "retired_moved_to_billing_svc"
-    return 0
-
-
 async def _execute(run_id: str, stats: dict) -> tuple[str, int]:
     """The work of one run. Returns (status, failures); raises only if the tick itself failed."""
     failures = await _aeiv_steps(stats)
     tick = await scheduler.tick()  # per-organization transactions; one bad org does not stop the rest
     stats.update(tick.counts())
     failures += tick.errors
+    try:  # tell AEIV about organisations BlissWork deleted (durable queue, bounded retries); never blocks the rest of the run
+        notice = await aeiv_deletion_notice.deliver_due()
+        nm = await aeiv_deletion_notice.collect_metrics()
+        stats.update(deletion_notices_delivered=notice.delivered, deletion_notices_retried=notice.retried,
+                     deletion_notices_pending=nm["pending"], deletion_notices_failed_permanent=nm["failed_permanent"],
+                     deletion_notices_oldest_pending_seconds=nm["oldest_pending_seconds"])
+        failures += notice.failures + (1 if notice.skipped_unconfigured and nm["pending"] else 0)
+    except Exception as exc:  # noqa: BLE001
+        log.error("billing_sync_deletion_notices_failed", error=type(exc).__name__)
+        failures += 1
     try:  # propagate suspensions/restorations now rather than at the next ~20 s reconcile
         flagged, cleared = await authz_publisher.sync_org_suspensions()
         stats["flags_set"], stats["flags_cleared"] = flagged, cleared
@@ -175,7 +165,8 @@ def _metric_lines(stats: dict, status: str, duration: float, now: float) -> list
     if status in ("ok", "degraded"):  # the tick completed
         lines.append(f"blisswork_billing_sync_last_tick_timestamp_seconds {now}")
     for k in ("inspected", "updated", "expirations", "suspensions", "deletions_scheduled", "reactivations",
-              "complimentary_protected", "errors", "events_attention"):
+              "complimentary_protected", "errors", "events_attention", "deletion_notices_delivered", "deletion_notices_retried",
+              "deletion_notices_pending", "deletion_notices_failed_permanent", "deletion_notices_oldest_pending_seconds"):
         if isinstance(stats.get(k), int):
             lines.append(f"blisswork_billing_sync_{k} {stats[k]}")
     feed = stats.get("feed")
@@ -183,12 +174,6 @@ def _metric_lines(stats: dict, status: str, duration: float, now: float) -> list
         lines.append(f"blisswork_billing_sync_feed_incomplete {int(bool(feed.get('incomplete')))}")
         for k in ("pages", "late", "cursor_resets", "forward_pages", "replay_pages"):
             lines.append(f"blisswork_billing_sync_feed_{k} {int(feed.get(k, 0))}")
-    don = stats.get("donations")
-    if isinstance(don, dict):
-        for k in ("checked", "applied", "errors", "unapplied"):
-            lines.append(f"blisswork_billing_sync_donations_{k} {int(don.get(k, 0))}")
-    if isinstance(stats.get("donation_events_attention"), int):
-        lines.append(f"blisswork_billing_sync_donation_events_attention {stats['donation_events_attention']}")
     return lines
 
 

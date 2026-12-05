@@ -28,7 +28,12 @@ async fn role_of(env: &Env, user: &str) -> Vec<String> {
 async fn team(env: &Env) -> (Account, Account, Account) {
     let owner = env.signup("Acme", "owner@acme.example.com").await;
     let admin = env
-        .invite_and_accept(&owner.access, "admin@acme.example.com", "org_admin", "admin")
+        .invite_and_accept(
+            &owner.access,
+            "admin@acme.example.com",
+            "org_admin",
+            "admin",
+        )
         .await;
     let member = env
         .invite_and_accept(&owner.access, "member@acme.example.com", "member", "member")
@@ -423,7 +428,12 @@ async fn the_last_admin_cannot_be_demoted_removed_or_suspended() {
     let env = Env::new().await;
     let owner = env.signup("Solo", "solo@acme.example.com").await;
     let admin = env
-        .invite_and_accept(&owner.access, "second@acme.example.com", "org_admin", "second")
+        .invite_and_accept(
+            &owner.access,
+            "second@acme.example.com",
+            "org_admin",
+            "second",
+        )
         .await;
     // with two admins the second may be demoted by the Owner...
     assert_eq!(
@@ -541,7 +551,10 @@ async fn cross_organisation_access_is_impossible_through_every_member_endpoint()
     );
     // invites of org A are invisible to B
     let inv = env.get("/auth/invites", Some(&b_owner.access)).await;
-    assert!(!inv.text().contains("admin@acme.example.com") && !inv.text().contains("member@acme.example.com"));
+    assert!(
+        !inv.text().contains("admin@acme.example.com")
+            && !inv.text().contains("member@acme.example.com")
+    );
     // a token minted for org B but claiming A's user id is rejected by the database membership checks
     let forged = env
         .token_for(

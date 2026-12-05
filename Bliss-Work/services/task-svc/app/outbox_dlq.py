@@ -12,6 +12,13 @@ from outbox_dlq import (
     payload_bytes,
     quarantine_oversize,
     record_publish_failure,
+    claim_rows,
+    complete_rows,
+    release_failed_rows,
+    release_claim,
+    start_lease_renewal,
+    renew_lease,
+    drain_lock,
 )
 
 __all__ = [
@@ -20,4 +27,11 @@ __all__ = [
     "payload_bytes",
     "quarantine_oversize",
     "record_publish_failure",
+    "claim_rows",
+    "complete_rows",
+    "release_failed_rows",
+    "release_claim",
+    "start_lease_renewal",
+    "renew_lease",
+    "drain_lock",
 ]

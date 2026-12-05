@@ -33,6 +33,8 @@ REDIS_URL = os.environ.get("AUTHZ_TEST_REDIS_URL", "redis://127.0.0.1:55445/0")
 async def job(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(billing_sync, "engine", env.engine)
     monkeypatch.setattr(authz_publish, "engine", env.engine)
+    from app.billing import aeiv_deletion_notice  # billing-sync also delivers the durable AEIV deletion notices
+    monkeypatch.setattr(aeiv_deletion_notice, "engine", env.engine)
     monkeypatch.setattr(billing_sync, "_push_metrics", lambda *a, **k: None)  # no Pushgateway in tests
     async with env.engine.begin() as c:
         await service.set_bypass_rls(c)
@@ -47,6 +49,8 @@ async def job(env, monkeypatch):  # noqa: F811
 
 
 async def facts(e, oid, **cols):
+    if cols.get("aeiv_subscription_id") and "payment_verified_subscription_id" not in cols:
+        cols = cols | {"payment_verified_subscription_id": cols["aeiv_subscription_id"]}  # a paid-for subscription
     sets = ", ".join(f"{k}=:{k}" for k in cols)
     await e.q(f"UPDATE organization_subscriptions SET {sets} WHERE org_id=:o RETURNING 1", **cols, o=oid)
 

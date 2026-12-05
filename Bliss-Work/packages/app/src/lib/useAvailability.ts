@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { UserDTO } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
@@ -41,31 +42,37 @@ export function useAvailability() {
     enabled: authed,
   });
 
-  const byUser = new Map((data?.counts ?? []).map((c) => [c.userId, c]));
-  const hiddenSet = new Set(data?.hiddenUserIds ?? []);
-  const ackedOf = (id: string) => byUser.get(id)?.acknowledged ?? 0;
-  const toPerson = (u: UserDTO): AvailablePerson => ({
-    user: u,
-    pending: byUser.get(u.id)?.pending ?? 0,
-    hidden: hiddenSet.has(u.id),
-  });
-
-  const free = users.filter((u) => ackedOf(u.id) === 0).map(toPerson);
+  const computed = useMemo(() => {
+    const byUser = new Map((data?.counts ?? []).map((c) => [c.userId, c]));
+    const hiddenSet = new Set(data?.hiddenUserIds ?? []);
+    const ackedOf = (id: string) => byUser.get(id)?.acknowledged ?? 0;
+    const toPerson = (u: UserDTO): AvailablePerson => ({
+      user: u,
+      pending: byUser.get(u.id)?.pending ?? 0,
+      hidden: hiddenSet.has(u.id),
+    });
+    const free = users.filter((u) => ackedOf(u.id) === 0).map(toPerson);
+    return {
+      free,
+      hiddenSet,
+      hiddenBusy: users
+        .filter((u) => hiddenSet.has(u.id) && ackedOf(u.id) > 0 && u.id !== me.id)
+        .map(toPerson),
+    };
+  }, [data?.counts, data?.hiddenUserIds, me.id, users]);
 
   return {
     /** The roster everyone sees: unhidden free people, PLUS your own card even
      *  when you're hidden — badged in the UI so you know why nobody is
      *  allocating to you. */
-    roster: free.filter((p) => !p.hidden || p.user.id === me.id),
+    roster: computed.free.filter((p) => !p.hidden || p.user.id === me.id),
     /** Hidden AND free — the admin-only section. */
-    hidden: free.filter((p) => p.hidden && p.user.id !== me.id),
+    hidden: computed.free.filter((p) => p.hidden && p.user.id !== me.id),
     /** Hidden AND busy. Without this an admin who hides someone who then picks
      *  up work could never un-hide them: they'd be absent from both lists. */
-    hiddenBusy: users
-      .filter((u) => hiddenSet.has(u.id) && ackedOf(u.id) > 0 && u.id !== me.id)
-      .map(toPerson),
+    hiddenBusy: computed.hiddenBusy,
     /** True when I'm free but an admin hid me — drives the self badge. */
-    hiddenSelf: hiddenSet.has(me.id),
+    hiddenSelf: computed.hiddenSet.has(me.id),
     canManage: data?.canManage ?? false,
     isLoading,
   };

@@ -18,8 +18,6 @@ pub mod auth;
 pub mod commitment;
 pub mod config;
 pub mod dec;
-pub mod donation_metrics;
-pub mod donation_sync;
 pub mod dto;
 pub mod error;
 pub mod exemptions;

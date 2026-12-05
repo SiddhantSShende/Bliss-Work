@@ -15,6 +15,16 @@ fail=0; err() { echo "FAIL: $*" >&2; fail=1; }
 
 defaults=" $(sed -n 's/^RUST_DEFAULT_SERVICES[[:space:]]*:=[[:space:]]*//p' Makefile | head -1) "
 [ "$defaults" != "  " ] || err "RUST_DEFAULT_SERVICES not found in Makefile"
+
+# Rust auth-svc guard: Python auth-svc is authoritative for the AEIV subscription lifecycle; Rust must not become an active target
+# until docs/migration/rust/RUST_AUTH_SVC_PARITY_APPROVAL.txt records independent parity approval (Approved-By + Parity-Report lines).
+approval=docs/migration/rust/RUST_AUTH_SVC_PARITY_APPROVAL.txt
+approved=0
+if [ -f "$approval" ] && grep -qE '^Approved-By:[[:space:]]*[^[:space:]]' "$approval" && grep -qE '^Parity-Report:[[:space:]]*[^[:space:]]' "$approval"; then approved=1; fi
+grep -qE '^RUST_BLOCKED_SERVICES[[:space:]]*:=.*auth-svc' Makefile || err "Makefile lost the Rust auth-svc guard: RUST_BLOCKED_SERVICES must name auth-svc"
+[ "$(grep -c 'RUST AUTH-SVC GUARD' Makefile)" -ge 2 ] || err "Makefile lost one of the two Rust auth-svc guard checks (parse-time \$(error) and deploy-time rust_apply_args)"
+if [ "$approved" = 0 ] && [[ "$defaults" == *" auth-svc "* ]]; then err "auth-svc is a Rust default but $approval records no parity approval"; fi
+
 mapfile -t dirs < <(grep -oE 'dockerfile:[[:space:]]*services/[a-z0-9-]+/Dockerfile' "$compose" | sed -E 's#.*services/([a-z0-9-]+)/Dockerfile#\1#' | sort -u)
 [ "${#dirs[@]}" -gt 0 ] || err "no services/<name>/Dockerfile build found in $compose"
 

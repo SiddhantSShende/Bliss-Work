@@ -1,0 +1,18 @@
+[package]
+name = "bliss-worker-metrics"
+description = "worker_queue_depth, worker_cpu_seconds_total and worker_rss_bytes for Rust workers, on the `metrics` facade the services already export through bliss-http-metrics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+metrics = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+metrics-exporter-prometheus = "0.16"
+tokio = { workspace = true }
+
+[lints]
+workspace = true

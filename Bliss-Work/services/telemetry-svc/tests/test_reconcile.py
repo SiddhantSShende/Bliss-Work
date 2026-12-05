@@ -259,3 +259,74 @@ def test_dst_days_have_23_and_25_hours():
     assert (e - s) == 25 * H
     s, e = day_window(date(2026, 6, 1), "UTC")
     assert (e - s) == 24 * H
+
+
+# ── 30-minute slots (rec_by_slot) ─────────────────────────────────────────────
+def _slots(t):
+    """Non-zero slots as (index, minutes)."""
+    return [(i, ms // M) for i, ms in enumerate(t.by_slot) if ms]
+
+
+def _seg(a_ms, b_ms):
+    return Segment(a_ms, b_ms, "ACTIVE", "cursor_primary", 90)
+
+
+def test_slots_follow_interval_overlap_not_start_time():
+    at = lambda h, m=0: h * H + m * M  # noqa: E731
+    assert _slots(summarize([_seg(at(9), at(10))])) == [(18, 30), (19, 30)]
+    assert _slots(summarize([_seg(at(9, 30), at(10, 30))])) == [(19, 30), (20, 30)]
+    # 11:45-14:15 = 15 + 4x30 + 15 minutes over SIX slots (the brief says five; the arithmetic says six)
+    assert _slots(summarize([_seg(at(11, 45), at(14, 15))])) == [(23, 15), (24, 30), (25, 30), (26, 30), (27, 30), (28, 15)]
+    assert _slots(summarize([_seg(at(18), at(19))])) == [(36, 30), (37, 30)]
+    assert _slots(summarize([_seg(at(8, 30), at(9, 30))])) == [(17, 30), (18, 30)]
+
+
+def test_slots_keep_millisecond_precision_and_sum_to_active():
+    segs = [
+        _seg(9 * H + 7, 9 * H + 1_001),
+        _seg(9 * H + 5_000, 9 * H + 29 * M + 59_999),  # overlaps nothing of the first
+        _seg(9 * H + 29 * M + 59_999, 9 * H + 30 * M + 3),
+    ]
+    t = summarize(segs)
+    assert sum(t.by_slot) == t.active_ms
+    assert t.by_slot[18] == (1_001 - 7) + (29 * M + 59_999 - 5_000) + 1  # +1 ms of the third before 09:30
+    assert t.by_slot[19] == 3
+
+
+def test_overlapping_sources_and_devices_count_a_minute_once():
+    ivs = [
+        iv("legacy_os", "ACTIVE", 9 * 60, 10 * 60, dev="d1"),
+        iv("cursor_primary", "ACTIVE", 9 * 60 + 15, 9 * 60 + 45, dev="d1"),
+        iv("cursor_primary", "ACTIVE", 9 * 60, 9 * 60 + 30, dev="d2"),
+    ]
+    _, t = totals(ivs)
+    assert t.active_ms == H and sum(t.by_slot) == H
+    assert (t.by_slot[18], t.by_slot[19]) == (30 * M, 30 * M)
+
+
+def test_reconciling_twice_gives_identical_slots():
+    ivs = [iv("cursor_primary", "ACTIVE", 100, 200), iv("legacy_os", "ACTIVE", 150, 260)]
+    a = summarize(reconcile(ivs, W0, W1))
+    b = summarize(reconcile(list(reversed(ivs)), W0, W1))
+    assert a.by_slot == b.by_slot and sum(a.by_slot) == a.active_ms
+
+
+def test_utc_midnight_crossing_splits_across_two_day_windows():
+    ivs = [Iv("cursor_primary", "ACTIVE", 24 * H - 15 * M, 24 * H + 15 * M, "A", None, 90)]
+    first = summarize(reconcile(ivs, 0, 24 * H), "UTC", 0)
+    second = summarize(reconcile(ivs, 24 * H, 48 * H), "UTC", 24 * H)
+    assert (first.by_slot[47], first.active_ms) == (15 * M, 15 * M)
+    assert (second.by_slot[0], second.active_ms) == (15 * M, 15 * M)
+
+
+def test_slots_are_counted_from_the_window_start_in_a_half_hour_zone():
+    w0, _ = day_window(date(2026, 12, 1), "Asia/Kolkata")  # 18:30 UTC the day before
+    t = summarize([_seg(w0 + 9 * H, w0 + 10 * H)], "Asia/Kolkata", w0)
+    assert (t.by_slot[18], t.by_slot[19]) == (30 * M, 30 * M)
+    assert t.by_hour[9] == H  # the hourly view of the same time is unchanged
+
+
+def test_a_dst_fall_back_day_gets_more_than_48_slots():
+    w0, w1 = day_window(date(2026, 11, 1), "America/New_York")  # 25-hour day
+    t = summarize([_seg(w1 - 30 * M, w1)], "America/New_York", w0)
+    assert len(t.by_slot) == 50 and t.by_slot[49] == 30 * M and sum(t.by_slot) == t.active_ms

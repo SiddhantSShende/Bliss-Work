@@ -263,10 +263,17 @@ func TestSendMail_MixedRecipients_SeparatesInternalFromExternal(t *testing.T) {
 	// otherwise the "blind" copy would out itself to its own recipient.
 	var bcc, to, cc []byte
 	ctx := context.Background()
+	// A mail is relayed as one mail.outbound event PER envelope address, all under the mail's Kafka key; ONLY the first carries
+	// providerCopy=true and the provider To/Cc/Bcc lists (mail_deliver.go). The old query took the first row of an UNORDERED result
+	// for the key, so which copy was inspected depended on heap order: the test passed or failed (empty providerBcc) at random.
+	// Select the provider copy explicitly and pin that there is exactly one.
+	if n := countRows(t, s, `SELECT count(*) FROM outbox WHERE kafka_key = $1 AND payload->>'type' = 'mail.outbound' AND payload->>'providerCopy' = 'true'`, res.MailID); n != 1 {
+		t.Fatalf("provider copies of the mail = %d, want exactly 1", n)
+	}
 	if err := s.withBypass(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT payload->'providerBcc', payload->'providerTo', payload->'providerCc'
-			FROM outbox WHERE kafka_key = $1 AND payload->>'type' = 'mail.outbound'`,
+			FROM outbox WHERE kafka_key = $1 AND payload->>'type' = 'mail.outbound' AND payload->>'providerCopy' = 'true'`,
 			res.MailID).Scan(&bcc, &to, &cc)
 	}); err != nil {
 		t.Fatalf("read outbound payload: %v", err)

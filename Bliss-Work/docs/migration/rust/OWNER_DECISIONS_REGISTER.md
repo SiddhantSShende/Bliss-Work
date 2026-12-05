@@ -109,9 +109,9 @@ See `OWNER_DECISIONS_REGISTER.md` (section below) (legacy vs Rust behaviour, con
 
 > **Former file:** `docs/migration/rust/owner-decisions.md` (last modified 2026-11-20, SHA-256 `bbe1710ec82a1db0…`). Merged into this document on 2026-11-26; the text below is the original, verbatim apart from heading levels (+1) and relative link targets. File names and statements inside it describe the state at its original date.
 
-Last updated 2026-11-19. These are decisions only a human owner can make (security posture, commercial behaviour, data model). Nothing below was decided by the migration work, and no production security contract was introduced in code to paper over a missing answer. Evidence-backed recommendations are now available in [D-01](#merged-record-d-01--billing-tenant-isolation-and-database-roles), [D-02](#merged-record-d-02--email-and-notification-data-isolation), [BW2-03](#merged-record-bw2-03--messaging-401-investigation-and-crypto-compatibility), and [region-bridge disposition](region-bridge-migration.md#merged-record-region-bridge--migrate-versus-retire); these do not close any decision without owner approval.
+Last updated 2026-11-19. These are decisions only a human owner can make (security posture, commercial behaviour, data model). Nothing below was decided by the migration work, and no production security contract was introduced in code to paper over a missing answer. Evidence-backed recommendations are now available in [D-01](#merged-record-d-01--billing-tenant-isolation-and-database-roles), [D-02](#merged-record-d-02--email-and-notification-data-isolation), [BW2-03](#merged-record-bw2-03--messaging-401-investigation-and-crypto-compatibility), and [region-bridge disposition](SERVICE_MIGRATIONS.md#region-bridge); these do not close any decision without owner approval.
 
-Source analyses (facts with `file:line` cites, no recommendations): [`analysis/d01-d02-security-model.md`](analysis/MASTER_MIGRATION_AUDIT.md#merged-record-d-01--d-02-security-model-facts-for-the-owner-decision) and [`analysis/redis-usage.md`](analysis/MASTER_MIGRATION_AUDIT.md#merged-record-redis-usage-inventory-spec-input-for-the-rust-bliss-redis-crate). I spot-checked the load-bearing claims of the first against the repository (zero RLS policies in all three services' migrations; the quoted "no RLS in phase 1" statements; no limiter in billing-svc; the notification cross-org test exists; the staging stack uses the Postgres bootstrap user).
+Source analyses (facts with `file:line` cites, no recommendations): the D-01/D-02 security-model fact sheet (retired in the 2026-12-04 consolidation; recoverable from git history at `docs/migration/rust/analysis/MASTER_MIGRATION_AUDIT.md`) and the condensed [Redis usage inventory](MIGRATION_STATUS.md#redis-usage-inventory-spec-input-for-bliss-redis-source-level-2026-11-17-legacy-code). I spot-checked the load-bearing claims of the first against the repository (zero RLS policies in all three services' migrations; the quoted "no RLS in phase 1" statements; no limiter in billing-svc; the notification cross-org test exists; the staging stack uses the Postgres bootstrap user).
 
 ### D-01 (billing-svc) and D-02 (email-worker, notification-svc): tenant isolation
 
@@ -222,7 +222,7 @@ implementation been dynamically verified against `bliss-crypto` in both directio
   ciphertext envelope, using per-org DEKs and Vault Transit in production.
   `bliss-crypto` documents the same legacy format
   ([crypto.go](../../../services/messaging-svc/internal/crypto/crypto.go),
-  [bliss-crypto README](../../../rust-services/crates/bliss-crypto/README.md)).
+  [bliss-crypto](../../../rust-services/README.md#bliss-crypto--at-rest-column-encryption-byte-compatible-with-python-and-go)).
 - The current migration status records dynamic Rust↔real-Python `Cryptor`
   compatibility with zero mismatches. It does **not** establish that the Go
   messaging interop test has run; that test source was marked unexecuted when
@@ -344,7 +344,7 @@ The complete owner questions remain in [owner-decisions.md](#merged-record-owner
   row ID, payment-provider webhook resolution, renewal/reconciliation scans, and
   outbox publication. Those system paths cannot be treated as ordinary tenant
   requests. The verified source analysis is
-  [d01-d02-security-model.md](analysis/MASTER_MIGRATION_AUDIT.md#merged-record-d-01--d-02-security-model-facts-for-the-owner-decision).
+  the D-01/D-02 security-model fact sheet (retired in the 2026-12-04 consolidation; recoverable from git history at `docs/migration/rust/analysis/MASTER_MIGRATION_AUDIT.md`).
 - `/internal/v1/billing/*` is not end-user JWT-authenticated. Its handlers accept a
   service-specific `X-Internal-Token` from auth-svc and take `org_id` from the URL
   ([internal.py](../../../services/billing-svc/app/routes/internal.py)). This is

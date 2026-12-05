@@ -1,19 +1,16 @@
 # Deployment and infrastructure — overview and map
 
-> **Consolidated 2026-11-26.** This document now also contains the former files below, each kept verbatim as a "Merged record" section at the end. Their original file names still appear inside the text; use this table to find them. Originals are recoverable from git history and from the quarantine manifest.
->
-> | Former file | Section | SHA-256 (first 16) |
-> |---|---|---|
-> | `docs/DOCKER_CONTAINER_OPTIMIZATION_REPORT.md` | [Docker & Container Optimization Report](#merged-record-docker--container-optimization-report) | `5a015998e260ec3f` |
-
+> **Consolidated 2026-11-26 and again 2026-12-04.** This document contains the former `docs/DOCKER_CONTAINER_OPTIMIZATION_REPORT.md` as a "Merged record" section at the end (original SHA-256 first 16 hex: `5a015998e260ec3f`), and, since 2026-12-04, the former `docs/deployment/` documents: the five dual-domain documents (cicd, audit, operations, rollback, verification) → [§8](#8-dual-domain-release-appblissworknetworkcom--communicationrnrtechscom); `jenkins-release-pipeline.md` → [§9](#9-jenkins-digest-based-immutable-release-pipeline); `rust-first.md` → [§10](#10-rust-first-deploy-per-service-rustlegacy-fallback). The meeting-participant-reconciliation and Rust messaging-svc deployment plans moved to [`../architecture/meeting-lifecycle.md`](../architecture/meeting-lifecycle.md).
 
 **Purpose.** One place that says *what is deployed how*: which thing ships through which path, what must be true before, how to verify it, and how to undo it.
 The step-by-step procedures live in the focused runbooks linked from each row; this document does not repeat them.
 **Scope.** Production host, backend + web app, marketing website, desktop and mobile clients, and the one-time/host-level provisioning they depend on.
-**Last verified:** 2026-11-04 against `Makefile` (help text and variables), `.github/workflows/*`, `docker-compose.prod.yml`, `Bliss-Website/scripts`, and the runbooks named below.
-Commands below are quoted from those sources; **none of the commands quoted here was executed** (the read-only checks recorded in §5.1 are the only production contact). Live deployment state is **not asserted** except in §5.1, which records one dated, read-only check of the production host (2026-11-05) — re-run it (§5) before relying on it.
+**Last verified:** §§1–6 on 2026-11-04 (§5.1–5.3 production observations 2026-11-05) against `Makefile` (help text and variables), `.github/workflows/*`, `docker-compose.prod.yml`, `Bliss-Website/scripts`, and the runbooks named below.
+Commands below are quoted from those sources; **none of the commands quoted here was executed** (the read-only checks recorded in §5.1 are the only production contact). Live deployment state is **not asserted** except in §5.1–5.3, which record dated, read-only checks of the production host (2026-11-05) — re-run them (§5) before relying on them. §§7–10 were consolidated on 2026-12-04 from source documents dated 2026-11-20 to 2026-11-28 and were **not re-verified against a live system** (what was re-checked in the tree is stated in each section and in *Last verified* at the end).
 
 ## 1. Four different things ship four different ways
+
+> The table below was verified 2026-11-04. Which host serves which public domain changed afterwards — read [§7](#7-which-domain-is-served-from-where-read-before-8) first.
 
 | Surface | What it is | Entry point (verified) | Logic lives in | Detailed runbook |
 |---|---|---|---|---|
@@ -38,7 +35,8 @@ The web app and the marketing site both build into a `dist/` that is bind-mounte
 **First deploy of a service that owns a new database:** the Postgres init SQL only runs on an empty volume, so create the database and role first (`scripts/create-<service>-db.sh`) and run `scripts/preflight-db-roles.sh`; otherwise the service crash-loops and the 420 s gate rolls the deploy back
 (incident record: [`../DEPLOY.md`](../DEPLOY.md), *Troubleshooting → Incident record*).
 **Core service lists** (Makefile `DEPLOY_CORE_SERVICES` / `DEPLOY_CORE_HEALTH_SERVICES`): the data tier, LiveKit/coturn, and every application service; ws-gateway and graph-gw are in the health list.
-**Jenkins:** a `Jenkinsfile` exists for registry-mode builds (`REGISTRY`); `scripts/check-jenkins-images.mjs` guards its image list.
+**Jenkins:** a `Jenkinsfile` builds, scans and publishes images and can deploy an immutable digest manifest — see [§9](#9-jenkins-digest-based-immutable-release-pipeline); `scripts/check-jenkins-images.mjs` guards its image list.
+**Several domains / Rust services:** one release onto many domains is [§8](#8-dual-domain-release-appblissworknetworkcom--communicationrnrtechscom); the per-service Rust/legacy selection inside `make prod-deploy` is [§10](#10-rust-first-deploy-per-service-rustlegacy-fallback); `RUST_SERVICES`, `.deploy/rust-active` and `RUST_DEFAULT_SERVICES` change what `prod-deploy` builds.
 
 ## 3. Desktop release
 
@@ -48,7 +46,7 @@ Manual, Makefile-driven, and **built from the working tree** (anything uncommitt
 Publishing order matters for the update feed: installers → checksums → **manifests (`latest*.yml`) last** (`DESKTOP_RELEASE.md` §E). The updater also performs a second-source integrity check against a mirrored manifest (`DEPLOY.md`, "The second-source integrity check").
 The known-good baseline (0.3.27) and the 0.3.26 black-screen regression are recorded in `DESKTOP_RELEASE.md`; `DEPLOY.md` notes that a locally-packaged `0.1.0` build is not a release.
 **macOS:** `make desktop-release-macos` / `-smoketest` / `desktop-publish-macos-testing` build and publish **unsigned testing zips from Linux** (never production). A signed, notarized release needs macOS/CI hardware
-(`release-macos.yml`, [macOS Apple Silicon release runbook](../macos/MACOS_RELEASE_DECISION.md#merged-record-macos-apple-silicon-release-runbook)); a Linux cross-built **arm64** package will not launch on Apple silicon.
+(`release-macos.yml`, [macOS Apple Silicon release runbook](../macos/MACOS_LINUX_APP_PACKAGING.md#1011-apple-silicon-release-runbook-workflow-path)); a Linux cross-built **arm64** package will not launch on Apple silicon.
 **Microsoft Store:** not covered by the update feed — `../DESKTOP_RELEASE.md` (section "Merged record: Microsoft Store submission — BlissWork desktop"), workflow `build-msix.yml` (manual dispatch). Signing: `../DESKTOP_RELEASE.md` (section "Merged record: Code-signing & notarization — BlissWork desktop").
 
 ## 4. Infrastructure and host provisioning
@@ -61,11 +59,11 @@ The known-good baseline (0.3.27) and the 0.3.26 black-screen regression are reco
 | JWT keypair / JWKS rotation | `OPERATIONS.md` §4, `KEY-ROTATION.md` | `scripts/gen-keys.ts`, `scripts/rewrap-crypto-keys.py` |
 | Kafka topics and security, Redis | `OPERATIONS.md` §5–6 | `infra/kafka/create-topics.sh`; Redis capacity: [`../architecture/REDIS_AND_SCALABILITY.md`](../architecture/REDIS_AND_SCALABILITY.md) |
 | Host hardening, firewall, Postgres 5432 exposure | `OPERATIONS.md` §7 | `infra/host/{harden-host.sh,db-allowlist.sh,nats-gateway-allowlist.sh}` |
-| Backups, PITR, restore tests | `BACKUPS.md`, `../../infra/postgres/PGBACKREST-SETUP.md` | `scripts/{backup-db,backup-offsite,restore-db,restore-test}.sh`, `infra/postgres/pgbackrest.conf`; **WAL archiving is "prepared, not yet active"** per `PGBACKREST-SETUP.md` |
+| Backups, PITR, restore tests | `BACKUPS.md` (includes the former `PGBACKREST-SETUP.md`: WAL archiving / PITR activation) | `scripts/{backup-db,backup-offsite,restore-db,restore-test}.sh`, `infra/postgres/pgbackrest.conf`; **WAL archiving is "prepared, not yet active"** per `BACKUPS.md` |
 | Scheduled jobs | `../../infra/systemd/README.md` | `infra/systemd/*.{service,timer}` (backup, retention/pruning, org purge, telemetry, restore test, media-disk check, …) |
 | Observability and alerting | `OBSERVABILITY-ALERTS.md` | `infra/observability/` (Prometheus rules, Alertmanager, OTel collector, Tempo, Grafana) |
 | Cross-region replication | `CROSS-REGION.md` | `docker-compose.crossregion.yml`, `infra/nats/` |
-| Call recording | `RECORDING.md` | `docker-compose.recording.yml`, `scripts/render-livekit-recording-config.sh` |
+| Call recording | `OPERATIONS.md` §11 | `docker-compose.recording.yml`, `scripts/render-livekit-recording-config.sh` |
 | Scale roadmap (what to shard/add and when) | `../../INFRASTRUCTURE.md` | — |
 | Docker data root, host quirks | `DEPLOY.md` ("Host-specific Docker data root") | — |
 
@@ -91,7 +89,7 @@ Read-only checks run **on the production host** (`docker inspect`/`ps`, `GET` re
 | **Alertmanager — delivery is NOT working as designed** | The running `alertmanager` container (up 5 weeks) mounts `infra/observability/alertmanager/alertmanager.yml` — the **dev sink**, routing every alert to an in-network webhook on the otel-collector — not `alertmanager.prod.yml` as `docker-compose.prod.yml` specifies; the webhook secret file `/etc/alertmanager/secrets/webhook_url` is **missing or empty inside the container**. The host side *is* provisioned: `.env.prod` sets `ALERTMANAGER_WEBHOOK_URL_FILE` and that host file exists and is non-empty (content not read), so the only missing step is the recreate. Prometheus lists it as its one active Alertmanager and has sent ≈2.3 million notifications with 0 errors, so alerts are accepted — and go to a log sink. Applying the prod config needs the container **recreated** (a plain `reload` will not remount a file) and a test alert to confirm the webhook receives it. Authorized operator action |
 | **Not checked** | The database ledger; the web bundle and desktop/mobile builds in users' hands; Windows/macOS client behaviour; staging history |
 
-### 5.2 Phase 8 additions — read-only, 2026-11-05 (full record: `PHASE_8_PRODUCTION_ALERTING_REMEDIATION_REPORT.md`)
+### 5.2 Phase 8 additions — read-only, 2026-11-05 (full record: `OBSERVABILITY-ALERTS.md`, Phase 8/9 outcomes)
 
 | Fact | Observed |
 |---|---|
@@ -105,7 +103,7 @@ Read-only checks run **on the production host** (`docker inspect`/`ps`, `GET` re
 | Tracing | collector and Tempo are up (5 weeks) and healthy; **no service exports to them** — `OTEL_EXPORTER_OTLP_ENDPOINT` is present in `.env` with an **empty** value (corrected in Phase 9; Phase 8 said "set") and absent from `.env.prod`; the running `auth-svc`, `task-svc`, `messaging-svc` and `ws-gateway` containers all have it unset/empty |
 | Disk | root volume 99 % used (191 G of 193 G) — also the reason not to enable tracing (Tempo writes to local disk) or pull further images before cleanup |
 
-### 5.3 Phase 9 additions — read-only, 2026-11-05 (full record: `PHASE_9_PRODUCTION_ALERTING_ACTIVATION_REPORT.md`)
+### 5.3 Phase 9 additions — read-only, 2026-11-05 (full record: `OBSERVABILITY-ALERTS.md`, Phase 8/9 outcomes)
 
 Observed 2026-11-05 ~08:50–09:20 UTC. **Prepared and validated offline only — nothing below was applied to production.**
 
@@ -128,12 +126,413 @@ Observed 2026-11-05 ~08:50–09:20 UTC. **Prepared and validated offline only �
 - **`make demo` is broken**: the target runs `npm run demo`, but the root `demo` script was removed in `3bcc7778`.
 - ~~`.env.example` points at `docs/INTEGRATIONS-SETUP.md`~~ — corrected 2026-11-05; it now points at `DEPLOY.md`.
 - The `INFRASTRUCTURE.md` "Status: what has actually landed" section is point-in-time (2026-10-08).
+- **Release tooling vs. topology:** `infra/deploy/targets.conf` still encodes the 2026-11-20 two-host layout (§8.3). **Open:** the `local` gate row names a path on the old VPS.
+- **Possible committed credential in `INFRASTRUCTURE.md`** (audit R7, §8.9): **not reproduced** — a 2026-12-04 re-check of the file (line 11 is ordinary prose; a scan for password/token assignments, URL credentials and high-entropy tokens found nothing) did not find it. The original finding may refer to an earlier revision; check `git log -p -S` on the file before declaring it closed, and rotate the credential regardless if the audit's original location is in git history.
 - Postgres `5432` is published and gated in `DOCKER-USER` (a `ufw` rule cannot filter a published Docker port) — see `OPERATIONS.md` §7.
+
+## 7. Which domain is served from where (read before §8)
+
+| Domain | Where it is served (as of the 2026-11-25/28 sources) | Evidence |
+|---|---|---|
+| `app.blissworknetwork.com` | **This VM**, through the shared edge proxy → Caddy `:8088`. `.env.prod` sets `DOMAIN`, `WEB_ORIGIN` and every `VITE_*` URL for it; packaged desktop builds target it and read the update feed from `/downloads` | §10 domain notes (Rust-first source, 2026-11-25); `.env.prod.example` re-checked 2026-12-04 (`DOMAIN=app.blissworknetwork.com`) |
+| `communication.rnrtechs.com` | The **old VPS**, not this VM; untouched by the move. Project notes add that it is an IPv6-only VPS unreachable from this VM | Rust-first source (2026-11-25); the IPv6-only/unreachable detail comes from project notes, not from the merged sources |
+
+**The 2026-11-20 dual-domain audit (§8.9) was written from the opposite viewpoint.** Run on the old VPS, it found that VPS serving
+`communication.rnrtechs.com` and *not* serving `app.blissworknetwork.com` (then HAProxy → a LAN VM at `192.168.30.200`, unreachable from there). The
+app domain has since been moved onto this VM, so the audit's per-host observations (Docker-daemon DNS, Caddy certificate for the old name,
+`.env.prod` mismatch) describe the *old* VPS and must not be read as the state of this VM. The release tooling of §8 was built for that older
+topology; see [§8.3](#83-targets-file) for the resulting stale configuration.
+
+## 8. Dual-domain release (`app.blissworknetwork.com` + `communication.rnrtechs.com`)
+
+**Purpose.** Keep both public domains on one release: build every image once, put the exact same images on each domain's host, deploy with the
+existing `make prod-deploy`, verify each domain over HTTPS and record the result. There is no second deployment system: `release-*` targets
+(`Makefile.release`, included by the `Makefile`) only choose *which images* `prod-deploy` uses (`PRELOADED=1`) and verify the outcome.
+**Status:** Implemented / rehearsed locally (2026-11-20) against a local HTTPS stand-in; **never run against production** and never against
+a real second host. The `ssh` transport and `prod-rollback ROLLBACK_TAG` path were not exercised for real (the latter was syntax-checked only).
+
+### 8.1 Pipeline
+
+```
+push to Prod-Sid ─► CI (ci.yml: lint, typecheck, tests, go -race, trivy, e2e)
+                        │ success only (workflow_run)
+                        ▼
+                deploy-prod.yml ─ ssh ─► builder host
+                        │   RELEASE_MODE unset: make prod-deploy            (this host only — the default)
+                        │   RELEASE_MODE=sync : make prod-fetch release-build release-sync
+                        ▼
+   release-build  build every image once ─► .deploy/releases/<tag>/manifest.txt (image IDs)
+   release-sync   per target in infra/deploy/targets.conf, in order:
+                    deploy ─► verify over HTTPS ─► record
+                        ▼
+   .deploy/releases/<tag>/status.json   synchronized | partial | failed
+```
+
+Nothing deploys from a feature branch or pull request: `deploy-prod.yml` runs only after CI succeeds on `Prod-Sid`; `prod-deploy` refuses other
+branches or a dirty tree; `release-sync` also refuses a commit not on `origin/Prod-Sid`.
+
+### 8.2 Image strategy
+
+- **Tag** = short commit (`RELEASE_TAG`, default `git rev-parse --short HEAD`). It must resolve to the checked-out commit, must not be `latest`,
+  and must not be the host's current known-good tag.
+- **Built once.** `release-build` builds the services and WAF edge (`compose build`) and the web image (`apps/web/Dockerfile`), recording every
+  image ID in the manifest. `RELEASE_IMAGES` defaults to `$(DEPLOY_SHA_IMAGES) web`.
+- **One web image for every domain.** Service URLs are origin-relative: a `VITE_*` value starting with `/` is resolved against the page origin at
+  startup (`apps/web/src/resolveBase.ts`; `.env.prod.example` ships `VITE_AUTH_BASE=/api/auth` etc.). The image also carries `/version.json`,
+  served by nginx (200, `application/json`, `no-store`; 404 when absent, never the SPA shell) and exposed as `GET /api/system/version` by Caddy
+  (both `Caddyfile` and `Caddyfile.waf`). Before this change the bundle baked the domain in at build time from `ARG WEB_DOMAIN`.
+- **Same bits everywhere, checked.** A target runs `prod-deploy PRELOADED=1`, which does not build or pull; it verifies each image exists and its
+  ID equals the manifest, and aborts otherwise.
+- **Distribution:** `local`, `ssh` (`docker save | ssh … docker load`, then verified remotely) or `manual` (`release-export` bundle +
+  `release-import` with SHA-256 check). The private registry (LAN address, port 5000) is not required and is not reachable from other networks.
+- **Rust interaction.** `DEPLOY_RUST_SERVICES` is empty whenever `REGISTRY` or `PRELOADED` is set, so **release-* and registry deploys are
+  legacy-only (Go/Python)**: they never start Rust services (§10).
+
+### 8.3 Targets file
+
+`infra/deploy/targets.conf`: `name|domain|transport|where|role`. `transport` = `local` (where = absolute repo dir), `ssh` (`user@host:/abs/repo/dir`;
+needs key auth, passwordless `sudo docker` and `make` there) or `manual` (where empty). `role`: `gate` (a failed gate stops the rollout) or
+`follower` (failure ⇒ release `partial`). Targets run top to bottom; the host that built the release goes first as the gate. No credentials belong
+in the file.
+
+**Current content (re-read 2026-12-04):** `communication|communication.rnrtechs.com|local|/home/ubuntu/BlissWork/Bliss-Work|gate` and
+`app|app.blissworknetwork.com|manual||follower`. This reflects the 2026-11-20 topology (§7): on this VM the `local` gate path does not exist and
+the gate would be the *old* VPS's domain. **Unresolved:** the file must be re-pointed (this VM's domain as the `local` gate; the old VPS as `manual`
+or `ssh`) before `release-sync` is usable here; no source records an owner decision on that.
+
+### 8.4 Triggers, secrets, concurrency
+
+| Trigger | What runs |
+|---|---|
+| Push to `Prod-Sid`, CI green | `deploy-prod.yml`. Default: single-host `prod-deploy`. With repository variable `RELEASE_MODE=sync`: `prod-fetch`, `release-build`, `release-sync`. |
+| Manual (`workflow_dispatch`) | the same, regardless of CI |
+| Jenkins `DEPLOY_TO_PROD` | builds/pushes to the registry, then deploys on this host (now by digest manifest, §9). Takes no `WEB_DOMAIN`. Not part of `release-sync`. |
+
+Secrets: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, optional `VPS_REPO_DIR`; variable `RELEASE_MODE` (`sync` enables); optional `RELEASE_ALERT_CMD`
+(invoked with the alert text on any failure or partial release). On the builder host, `ssh` targets need key auth to each target (and `make`,
+passwordless `sudo docker`, a clean `Prod-Sid` checkout there). No credentials in the repo or `targets.conf`.
+**GitHub-hosted automation is unreliable** (see §6); the Makefile commands below are the dependable path.
+
+`release-build` and `release-sync` share `.deploy/releases.lock` (`flock`, non-blocking: a second run fails immediately). `deploy-prod.yml` has
+`concurrency: deploy-prod`, `cancel-in-progress: false`. Each host's `prod-deploy` keeps its own lock.
+
+### 8.5 Order and failure handling
+
+1. Gate target: deploy, then verify. 2. Followers in file order: deploy (for `manual`: check and print commands), then verify.
+3. Per-target status `ok` | `failed` | `skipped` (gate failed) | `pending-manual`. 4. Overall `synchronized` only if every target is `ok`;
+otherwise `partial` (some ok) or `failed` (none ok); `release-sync` exits non-zero and the alert hook runs.
+5. A target whose deploy or verification fails is rolled back to the tag it ran before (`RELEASE_AUTO_ROLLBACK=1`, default) via
+`prod-rollback ROLLBACK_TAG=<prev>`.
+
+**Database migrations.** Each service applies its own migrations at startup inside `prod-deploy`'s core rollout (once per database, by the owning
+service); the health gate fails the deploy on a failed migration. Whether the two domains share a database was **never established** (the app
+host could not be inspected). If separate, each host migrates its own database. Keep schema changes additive so the previous image works during a
+rollback window (`DEPLOY.md`, task-svc migration 014). No tool here copies data between hosts.
+
+### 8.6 Operations (run from `Bliss-Work/` on the builder host)
+
+Commands (all `[WRITE]` except `DRY_RUN=1` and the two `release-status` calls):
+
+```bash
+git checkout Prod-Sid && git pull --ff-only     # clean tree on the approved commit
+make prod-fetch
+make release-build                              # builds every image once; writes the manifest
+make release-sync DRY_RUN=1                     # read-only: show the plan
+make release-sync                               # deploy + verify every target; writes status.json
+make release-status                             # read-only (HTTPS only): every domain must report the same release as the first
+make release-status RELEASE_TAG=<tag>           # read-only: every domain must report exactly <tag>
+```
+
+With `RELEASE_MODE=sync` the same sequence runs automatically after CI passes on `Prod-Sid`. `release-sync` exits non-zero unless **every**
+domain is verified. `release-status` ends with `SYNCHRONIZED` or `OUT OF SYNC` (exit non-zero on the latter) and needs only `make`, `curl`,
+`openssl`, `python3`, so it can be run from any machine that can reach the domains. Image digests: `.deploy/releases/<tag>/manifest.txt` (builder's
+IDs) and per host `docker ps --format '{{.Names}} {{.Image}}'`. No web dashboard exists.
+
+**A `manual` target** (a host the builder cannot reach, historically `app.blissworknetwork.com`): `release-sync` writes a bundle and prints:
+
+```bash
+# on the builder: bundle is .deploy/releases/<tag>/ (images.tar.gz, manifest.txt, SHA256SUMS)
+scp -r .deploy/releases/<tag> <user>@<host>:/tmp/bliss-release-<tag>
+# on the target, in its Bliss-Work checkout (branch Prod-Sid, clean):
+make release-import BUNDLE=/tmp/bliss-release-<tag>   # [WRITE] checks SHA-256, loads, checks image IDs vs manifest
+make prod-fetch                                       # [WRITE]
+make prod-deploy PRELOADED=1 IMAGE_TAG=<tag>          # [WRITE]
+```
+
+Then `make release-sync` (or `release-status RELEASE_TAG=<tag>`) on the builder **verifies** and records it. When a route exists, change the target
+line to `app|app.blissworknetwork.com|ssh|<user>@<host>:/path/to/Bliss-Work|follower`.
+
+**When one domain is behind.** `release-status` shows which and which check fails. MISMATCH on `/api/system/version` only ⇒ the web image differs;
+MISMATCH on `/api/<svc>` ⇒ that backend runs another tag. Re-run `release-sync` for the same tag: it **resumes** (a target already verified on the
+release is left alone; laggards are deployed or, for `manual`, the commands are re-printed). If it cannot be brought forward, roll the other domain
+back (§8.8).
+
+**Environment.** Images are identical; environment is per host and separate: `.env`, `.env.prod`, certificates, signing keys, Postgres TLS files.
+Never copy `.env.prod` between hosts. Set `WEB_ORIGIN` and `PUBLIC_BASE_URL` to **that host's own** browser-facing domain (auth-svc's CSRF guard
+accepts exactly one origin) and every `VITE_*` to an origin-relative value. Cookies are `COOKIE_SECURE=true`, `SAMESITE=lax` (single-site; cross-domain
+use needs a deliberate review).
+**Not done by this tooling:** no database/customer-data sync, no DNS/HAProxy/OPNsense/firewall/TLS changes, no migrations of its own.
+
+### 8.7 Verification (`release-status`; per domain, HTTPS only, read-only)
+
+| Check | Request | Passes when |
+|---|---|---|
+| Edge | `GET /healthz` | body is exactly `ok` (served by Caddy) |
+| TLS | handshake to `<domain>:443` | certificate readable, ≥7 days left |
+| Web release | `GET /api/system/version` | JSON `version` equals the release tag (the baked `version.json`: `{"application":"BlissWork","version":"<tag>","commit":"<sha>"}`; public, no infrastructure detail) |
+| Backends | `GET /api/<svc>/healthz` for auth, tasks, messaging, notifications, integrations, telemetry, sticky | each reports `version` = tag |
+| Authentication | `GET /.well-known/jwks.json` | contains a key set |
+| WebSocket | unauthenticated upgrade to `/ws` | 101/400/401/403 (404/502 ⇒ not routed) |
+
+Not checked over the public edge: database/Redis/Kafka health, browser console errors, login with real credentials — use `make prod-smoke` and
+`docker compose ps` on each host. A domain is **synchronized** when all its checks pass and every domain reports the same release.
+Failure reading: `no version endpoint — old release?` = image predates this change; `MISMATCH <x> (want <tag>)` = that component runs another release;
+`edge /healthz FAIL (curl: (35) TLS connect error)` = the domain could not be reached over TLS from where you ran it.
+
+*Verified for real on 2026-11-20:* origin-relative URL resolution (9 unit tests, `tsc --noEmit` clean, a production Vite build to a scratch dir
+contains no `blissworknetwork.com`/`rnrtechs.com` URL); nginx serves `/version.json`; Caddy rewrites `/api/system/version` (tested with the real
+Caddy image) and both Caddyfiles and `nginx -t` validate; `release-status` against live `communication.rnrtechs.com` passed edge, TLS (76 days),
+all seven backend versions (`627ab5b2`), JWKS and websocket — and `/api/system/version` correctly **failed** because production did not yet run
+the change; release logic against a local HTTPS stand-in (synchronized, partial, failed gate, deploy-ok-verify-fails, alert hook, refusal of
+unknown tag/live rollback tag/dirty tree, `status.json`); export/import round trip (image ID identical; tampered bundle and wrong-ID image
+refused); compose config validates with the registry overlay.
+***Not* verified:** any real deploy in either mode, the on-host `docker build` of the web image, the `ssh` transport, `prod-rollback ROLLBACK_TAG`
+against production, anything on the app domain's host, a real browser against the new bundle, real login/websocket session, and whether the two
+domains share a database. Acceptance criteria still open: both domains on the same commit, both version endpoints equal, no critical console or
+backend errors, a tested rollback.
+
+### 8.8 Rollback
+
+| Situation | Behaviour |
+|---|---|
+| `prod-deploy` fails (build, health gate, smoke) on a host | pre-existing: that host rolls back to `.deploy/last-good` and re-checks health |
+| Deploy ok but `release-sync` verification fails | target rolled back to its pre-release tag (`prod-rollback ROLLBACK_TAG=<prev>`), `last-good` reset, alert raised; disable with `RELEASE_AUTO_ROLLBACK=0` |
+| Gate target fails | followers `skipped`; nothing after the gate touched; overall `failed` |
+| A follower fails | gate stays on the new release; overall `partial`; **the domains are on different releases** until resolved |
+| A `manual` follower not yet deployed | `pending-manual`, overall `partial` |
+
+Previous images stay available: `prod-deploy` keeps the current image plus one previous per service (`KEEP_IMAGE_TAGS`, default 2 =
+`MAX_TOTAL_IMAGE_VERSIONS`), and `last-good` advances only after health and smoke pass.
+
+```bash
+make release-rollback TARGET=<name> ROLLBACK_TAG=<previous tag>   # [WRITE] runs prod-rollback PRELOADED=1 ROLLBACK_TAG=<tag> locally or over ssh
+```
+
+For a `manual` target it prints the command to run there. `prod-rollback` redeploys the images of `<tag>` still on the host, waits for health, runs
+the smoke test and records `<tag>` as known-good; it does not touch git state. Find the previous tag via `cat .deploy/last-good` *before* the
+failed release, `docker images 'task-board/auth-svc'` (newest first), or an earlier release's `status.json`.
+**Resolving a partial release:** roll forward (fix the cause on the failed domain, repeat the deploy, `make release-status RELEASE_TAG=<tag>`) or
+roll back the other domain (`release-rollback TARGET=<gate> ROLLBACK_TAG=<prev>`, then `release-status RELEASE_TAG=<prev>`). Do not retry blindly:
+a failed deploy may have partially applied a migration; read the failing service's `docker compose logs` first. **Rolling back images does not
+roll back schema or data**; there is no automated database rollback. Take a backup before a risky migration (`../BACKUPS.md`) and treat destructive
+schema changes as a separately approved release.
+
+### 8.9 Audit of 2026-11-20 — findings and what is still open
+
+The audit ran read-only from the old VPS (the host then serving `communication.rnrtechs.com`). Re-read per §7: its host-level observations are about
+that VPS. Repository/design findings remain valid.
+
+*Architecture verified then:* monorepo deploy branch `Prod-Sid`; edge Caddy+Coraza WAF (`infra/caddy/Caddyfile.waf` mounted) → nginx static → services;
+LiveKit and coturn host-networked; two pre-existing deploy systems (`deploy-prod.yml` → SSH → `make prod-deploy` building on the host; `Jenkinsfile`
+→ LAN build VM → private registry → `prod-deploy` registry mode) that both end in the same `make prod-deploy` machinery (guard, flock lock, health
+gate, browser smoke, rollback to `.deploy/last-good`); migrations run by each service at startup, none from CI. (The audit also said there was no
+Rust in the repo; that is no longer true — §10.)
+
+| ID | Finding (2026-11-20) | Status per the sources / 2026-12-04 re-check |
+|---|---|---|
+| R1 | No mechanism deployed any release to `app.blissworknetwork.com` | Tooling now exists (§8.1–8.8) but its target config is stale (§8.3); **open** |
+| R2 | `.env.prod` declared the app domain as web/cookie/CORS origin while the deployed bundle called `communication.rnrtechs.com` | Bundle fix in repo (origin-relative). On this VM `.env.prod` and the served domain now agree (§7). **Resolved for this VM by the move; not verified live** |
+| R3 | Caddy container could not resolve DNS (ACME/ARI failures); old name's certificate expired 2027-02-04 | Observed on the old VPS only; **Unknown** for this VM (see §6 and the Caddy ACME correction doc) |
+| R4 | Web image was domain-specific | Fixed in repo (`resolveBase.ts`, relative Dockerfile defaults). **Deployed: Unknown** |
+| R5 | Registry is a private LAN address, unusable as distribution to a remote host | Still true; export/import and `ssh` transport exist instead |
+| R6 | Two deploy pipelines would double divergence | Still two (GitHub SSH build-on-host; Jenkins). Jenkins since redesigned (§9). **Open** |
+| R7 | A credential-like string was reported in `INFRASTRUCTURE.md` (line 11, mid-sentence) | **Not reproduced 2026-12-04** (no credential pattern or high-entropy token found in the current file; value never copied here). **Open: confirm against git history; if it was ever committed, rotate whatever it belonged to** |
+| R8 | TLS over IPv6 from the old VPS to itself failed (`curl` without `-4`); cause not investigated | **Unknown** |
+| R9 | The old VPS's snap-Docker daemon could not resolve DNS (`127.0.0.53` stub permission denied), so `prod-deploy`/`release-build` could fail at the build step (before any service is touched) | Old-VPS condition; **not re-checked** |
+
+*Other 2026-11-20 configuration facts:* LiveKit's webhook URL pointed at `https://app.blissworknetwork.com/api/messaging/livekit/webhook`
+(`infra/livekit/livekit.yaml`; prod LiveKit webhooks are on — now that the app domain is on this VM this is consistent, but confirm). Desktop and
+mobile clients had `PROD_ORIGIN=communication.rnrtechs.com` hard-coded and that origin had to stay live for shipped clients (newer desktop builds
+target the app domain, §10). Postgres 5432 is allow-listed to one company egress address (`infra/host/db-allowlist.sh`).
+
+*Decisions recorded 2026-11-20:* (1) the app domain was HAProxy → VM `192.168.30.200` (which `../DEPLOY.md` also names as the Windows desktop-build
+runner; whether the same VM was not verified); (2) that host is not reachable from the old VPS ⇒ `manual` target; (3) one image must serve both domains;
+(4) the builder host is the full app host for its domain, the other domain is a follower; (5) build/deploy stay Makefile-based.
+
+*Remaining actions from the audit (not done by that work):* (1) origin-relative `VITE_*` in each host's `.env.prod` (production env file; not edited);
+(2) per-host `WEB_ORIGIN`/`PUBLIC_BASE_URL`; (3) fix the Docker-daemon (R9) and Caddy-container (R3) resolvers where they still apply; (4) provide a
+path to the other host and change its row from `manual` to `ssh` (and fix the gate row, §8.3); (5) confirm R7 against git history and rotate the credential if it was ever committed;
+(6) set repository variable `RELEASE_MODE=sync` only after 1–4. All six remain **not confirmed done** in the sources.
+
+## 9. Jenkins digest-based immutable release pipeline
+
+**Status:** Implemented in the repo; **never run in a real Jenkins**. The tooling is tested only with stubs (`make check-ci-scripts` =
+`node --test scripts/ci/*.test.mjs`, 46 stub tests passing per project notes of 2026-11-26; also covers the Makefile's digest deploy/rollback logic).
+Not re-run in this consolidation. Per project notes, setup of the Jenkins controller/agents, credentials and the Build/Registry VMs is still to be done.
+
+The `Jenkinsfile` builds images on the **Build VM**, publishes them to the **Registry VM**, proves them, records an immutable release manifest and
+(optionally) deploys that exact manifest to the **production/Deployment VM** by image **digest**. Production never builds, never pushes, never reads `:latest`.
+
+```
+Git (Prod-Sid) → Jenkins controller (orchestrates only)
+  → build-vm:  validate → quality gate → change detection
+               → BuildKit builds (BUILD_PARALLELISM at a time, registry cache)
+               → push candidates (no --load) → Trivy scan of each @digest → SECURITY GATE
+               → registry verification (every digest, bytes re-hashed) → release manifest
+  → production: pull image@digest (read-only credential) → health → readiness → smoke
+               → digest check → SUCCESS     or     ROLLBACK to the previous release's digests
+```
+
+**Authoritative identity.** `image@sha256:<digest>` in the release manifest. `:<git-sha>`, `:b<build>`, `:latest` are convenience labels applied
+registry-side to verified digests (nothing in digest mode reads them; legacy tag-based `make prod-deploy` without `RELEASE_MANIFEST` still does).
+`:cand-b<build>` = candidate push before any gate; `<image>:buildcache` = BuildKit cache only. The manifest (`release-manifest.json`, archived on
+every build, never containing credentials) holds project, full git commit, Jenkins build, release id, timestamp, registry, namespace, environment,
+security result and **every** image's digest.
+
+**Unchanged images** keep the digest of the **previous release** (`previous_release_id`; the last release that passed every gate, kept on the Build VM in
+`$RELEASE_STATE_DIR`, default `~/.blisswork-ci/releases`) — not whatever `:latest` is. Changed files are measured from both the last successful build
+and the previous release's own commit (union). No usable previous release (first run, state lost, other registry, rewritten history) ⇒ everything is
+built (losing the state dir is safe); a carried digest gone from the registry (GC) ⇒ rebuilt; an image the previous release never contained ⇒ built.
+
+**Security gate.** `SCAN_IMAGES=true` (default) scans each pushed candidate by digest from the registry (`trivy image --image-src remote …@sha256:…`).
+Trivy missing, scanner error, missing/corrupt report, or a report for another digest ⇒ **fails**. HIGH/CRITICAL (`SECURITY_SEVERITY`,
+`SECURITY_IGNORE_UNFIXED`) ⇒ fails the build (`SECURITY_GATE=enforce`; no longer "unstable"). `SECURITY_GATE=report-only` or `SCAN_IMAGES=false` yields a
+release with `eligible_for_production: false`: publishable, **not deployable** (`DEPLOY_TO_PROD` is refused up front and re-validated in the deploy
+stage). Only changed images are scanned in a build; carried images inherit their release's result.
+
+**Build, cache, disk (`scripts/ci/`).** `build-image.sh` keeps per-image `--cache-from/--cache-to type=registry,…:buildcache,mode=max`; cache export
+failures are non-fatal (`ignore-error=true`), a missing cache is a cold build, an unusable cache causes one clean retry without `--cache-from`.
+Images go straight to the registry (`--push`, no `--load`). `disk-guard.sh` removes stopped containers and dangling images only, caps the BuildKit cache
+(`BUILDKIT_CACHE_KEEP_GB`, tightened when space is low) and **stops the pipeline** if free space on the Docker data dir or workspace is below
+`MIN_FREE_GB` (default 15 GB); never `prune -a`. Registry-VM disk is not visible to Jenkins: monitor it and garbage-collect `:buildcache`/`:cand-*` tags there.
+Other scripts in `scripts/ci/`: `deploy-release.sh`, `release-manifest.mjs`, `release-state.sh`, `scan-image.sh`, `remote-sync.sh`, `check-prod-csp.mjs`.
+
+**Deploy and rollback (production host).** `DEPLOY_TO_PROD=true` (needs scan on, gate enforced, commit = tip of `Prod-Sid`) runs
+`scripts/ci/deploy-release.sh`: fast-forward the production checkout to the release commit, copy the manifest, then
+`make prod-deploy … RELEASE_MANIFEST=… RELEASE_MANIFEST_SHA256=…`. With a manifest `prod-deploy` verifies checksum/commit/completeness/eligibility
+**before touching anything**, pins every service to `image@digest` through a generated compose override
+(`.deploy/releases/<id>/docker-compose.release.yml`), pulls, rolls, and declares success only after: container health → nginx bundle readiness → edge +
+real-browser smoke → public `/api/*/healthz` probes → **every running container's image equals its manifest digest**. Any failure ⇒ automatic rollback to
+the **previous release's manifest** by digest (pull + up + the same checks; no build, no tags, no `:latest`). The first digest release adopts the digests
+of the currently running images as its rollback target; if those cannot be read (images built locally on that host) rollback falls back to the previous tag
+and says so. The deploy's last line tells Jenkins the outcome: `DEPLOYED`, `ROLLED_BACK`, `ROLLBACK_FAILED` (page a human), `FAILED`, `NOT_DEPLOYED`.
+`.deploy/last-good-release` (`<release-id> <image-tag>`) is written just before `.deploy/last-good` and honoured only while its tag equals `last-good`.
+Make helper functions: `rel_mode`, `rel_init_tool`, `rel_field`, `rel_gen_override`, `rel_prepare`, `rel_resolve_prev`, `rel_baseline`, `rel_api_health`,
+`rel_verify_running`, `rel_prune` (Makefile). Because this is a registry/manifest deploy it is **legacy-only** (no Rust overlays, §8.2).
+
+Manual deploy of a manifest **[WRITE]**:
+`make prod-deploy IMAGE_TAG=<sha> REGISTRY=<host> NAMESPACE=blisswork RELEASE_MANIFEST=<file> RELEASE_MANIFEST_SHA256=$(sha256sum <file> | cut -d' ' -f1)`.
+
+| Credential | Held by | Permission |
+|---|---|---|
+| `docker-registry` | Jenkins → Build VM only | registry **push** (also cache and verification) |
+| `docker-registry-pull` | the production host's own `docker login`; Jenkins only for the probe | registry **pull** only; before each deploy Jenkins proves it can pull and is refused a blob upload (`VERIFY_DEPLOYER_READONLY`) |
+| `prod-ssh` | bound only in the deploy step | SSH to the production host |
+
+**Operating notes.** Agent label `build-vm` needs docker, buildx, node ≥ 20, git, make, trivy and the quality-gate tools. `Jenkinsfile` is in
+`GLOBAL_PATHS`, so the first run rebuilds every image. `scripts/check-jenkins-images.mjs` (`make check-jenkins-images`) requires the Jenkinsfile `IMAGES`
+map to include every deployed image (see the Docker record below: `billing-svc` was missing from it on 2026-11-04; not re-checked).
+
+**Image retention (1 current + 1 previous).** On the production host each service keeps at most two image versions: current and the immediately
+previous (the rollback target); older ones are removed after a deploy passed health and smoke. One `Makefile` setting drives both prune paths
+(`MAX_CURRENT_IMAGES := 1`, `MAX_PREVIOUS_IMAGES := 1`, `MAX_TOTAL_IMAGE_VERSIONS` = 2): `KEEP_IMAGE_TAGS` (SHA-tagged images; `prod-deploy` /
+`make prod-prune`) and `KEEP_RELEASES` (digest releases; `rel_prune`) default to it. The tag being deployed, the live `last-good` tag and the previous
+`last-good` tag are protected and counted **first**; only remaining slots go to the newest other tags, so a leftover tag/manifest from a failed deploy
+never evicts the real rollback image and the window is never exceeded; for digest releases the active and rollback releases are authoritative and a digest
+still used by a kept release is never removed. `latest`, untagged images and the build cache are untouched (see `disk-guard.sh`). Pruning is idempotent,
+`docker rmi` failures are ignored (retried next deploy/`prod-prune`), and nothing is removed before the new release is promoted to `last-good`.
+Consequence: rollback depth is one release; overriding `KEEP_IMAGE_TAGS`/`KEEP_RELEASES` on the command line widens it. Registry `:cand-*`/`:buildcache`
+tags still need Registry-VM garbage collection. **Status:** in the Makefile, uncommitted / not deployed as of the 2026-11-26 source.
+
+## 10. Rust-first deploy (per-service Rust/legacy fallback)
+
+**Audience:** whoever runs `make prod-deploy` on the production VM. **Status:** Implemented in the Makefile (uncommitted at last report, not claimed
+deployed as a whole); the **only** Rust services in production are the six in `.deploy/rust-active`. **Not parity validated** (see below).
+
+**What `make prod-deploy` does.** For each service in `RUST_SERVICES` it builds the Rust image (`rust-services/<svc>/Dockerfile`) and runs it from
+`docker-compose.rust.d/<svc>.yml`, layered over `docker-compose.prod.yml` under the **same compose service name** as the Go/Python service (same env,
+network, replicas, limits, Caddy upstream). Everything else deploys as before. Registry/`PRELOADED` deploys (release-*, Jenkins) never use Rust.
+
+| Item | Value (Makefile re-read 2026-12-04) |
+|---|---|
+| `RUST_DEFAULT_SERVICES` | `doc-converter integrations-svc telemetry-svc sticky-svc sticky-relay email-worker` — exactly the six already running Rust, equal to the contents of `.deploy/rust-active` on this host |
+| Overlays present in `docker-compose.rust.d/` | the six above **plus** `auth-svc`, `billing-svc`, `task-svc`, `notification-svc`, `ws-gateway` (not defaults) |
+| `messaging-svc` | no overlay; Rust refuses `EXTMAIL_ENABLED=true`, which `.env.prod` sets (external mail not ported). Plan and gates: [meeting-lifecycle](../architecture/meeting-lifecycle.md) |
+| `graph-gw` (Node) | the 2026-11-25 source said "retained by decision"; `docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt` (later) records an owner decision of 2026-11-27 to migrate it to Rust (async-graphql), port in progress, no Rust image yet. **The exceptions file wins.** |
+| `caddy` | not Rust |
+
+Services not in the default set, with the recorded reason (all are approved exceptions in `docs/migration/rust/RUST_APPROVED_EXCEPTIONS.txt`, review-by 2026-12-31):
+
+| Service | Why not default | Opt in |
+|---|---|---|
+| `auth-svc`, `billing-svc` | the Python auth-svc carries the AEIV payment-evidence, lifecycle, deletion and backup-verification rules that Rust auth-svc lacks (see [../billing/AEIV_SUBSCRIPTION_INTEGRATION.md](../billing/AEIV_SUBSCRIPTION_INTEGRATION.md#blockers-and-open-items): readiness verdict and the seven enablement prerequisites); the Rust donation code was removed on 2026-12-05 together with the donation feature, so donations no longer differ between the two | re-add only when the subscription rules are ported **and** compiled/tested |
+| `task-svc`, `notification-svc` | removed from the default 2026-11-28: no clean differential run yet, so a plain `make prod-deploy` can never switch a service to Rust by itself | `RUST_SERVICES="<default set> task-svc"`, one service at a time |
+| `ws-gateway` | overlay and `ws-gateway healthcheck` added 2026-11-27 but never compiled or run in a container; singleton holding live websockets | `RUST_SERVICES="<defaults> ws-gateway"` |
+| `messaging-svc` | see above | n/a (no overlay) |
+
+The 2026-11-25 reason list (legacy source moved on after the port: auth 51 files — complimentary subscriptions, billing sync, Aerion/donation handover,
+RBAC policy, migrations 0034-0038; billing 17 — donations via Aerion; messaging 38 — external mail, meeting limits, `call.ending_soon`; task 3 — analytics
+`allTime`; notification 4; ws-gateway 1 — `call.ending_soon`) was partly overtaken by commit `b2accc77`, which brought six Rust ports up to the then-current
+Go/Python behaviour; its warning that nothing is parity validated still stands. The other six services had byte-identical legacy source.
+
+| Service | Rust image | Fallback image |
+|---|---|---|
+| doc-converter, integrations-svc, telemetry-svc, sticky-svc, email-worker, auth-svc, billing-svc, task-svc | `task-board/<svc>-rust:<tag>` | `task-board/<svc>:<tag>` (Python) |
+| notification-svc | `task-board/notification-svc-rust:<tag>` | `task-board/notification-svc:<tag>` (Go) |
+| sticky-relay | `task-board/sticky-relay-rust:<tag>` | `task-board/sticky-relay:<tag>` (Go) |
+
+**Commands**
+
+```
+make prod-deploy                        # [WRITE] Rust for the default set
+make prod-deploy RUST_SERVICES="a b"    # [WRITE] exactly these, in this rollout order
+make prod-deploy RUST_SERVICES=none     # [WRITE] everything Go/Python (the old behaviour)
+make prod-rust-status                   # read-only: image + health of every service
+make prod-fallback service=integrations-svc    # [WRITE] back to Go/Python NOW, and stay there (records .deploy/rust-disabled)
+make prod-rust-enable service=integrations-svc # [WRITE] lift the pin; next prod-deploy rebuilds Rust
+scripts/ci/check-rust-first.sh          # policy check: every services/<name>/Dockerfile service is a default (with overlay + Rust Dockerfile) or an unexpired approved exception
+```
+
+While the public name is forwarded by the shared proxy the edge guard refuses a `DOMAIN` that does not resolve to an address on this host:
+`DEPLOY_PUBLIC_IPS=<shared-proxy public address> make prod-deploy` (the source names the office egress address, `183.82.156.92`).
+
+**How the fallback works**
+
+| Failure | What happens |
+|---|---|
+| A Rust image does not **build** | dropped from the Rust set; its Go/Python image is built instead; deploy continues (nothing running touched yet) |
+| A Rust container is not **healthy** after rollout | log tail printed; the Go/Python image is built and started in its place; deploy continues; other services unaffected |
+| The Go/Python image also fails, or any other service fails | the existing full rollback to `.deploy/last-good` |
+
+Rust services roll one at a time, in `RUST_SERVICES` order, with `--no-deps` (sticky-svc before sticky-relay, which depends on it). Rollback restores
+what the previous good deploy ran: its Rust services where `<svc>-rust:<prev-tag>` is still on the host, Go/Python for the rest. `prod-fallback` builds
+the Go/Python image at the live tag if absent (HEAD must then be that commit), swaps only that service, waits for health and records the pin.
+State files (git-ignored, `.deploy/`): `rust-active` (services left on Rust by the last fully healthy deploy; `make prod`, `prod-up`, `prod-restart` read it
+so they use the same definitions) and `rust-disabled` (operator pins to Go/Python; always skipped).
+
+**What a health check cannot tell you.** Fallback is triggered by build failure and failed health, **nothing else**: a Rust service that starts, is
+healthy and answers a request differently from Go/Python stays in service. Validation level on 2026-11-25
+(`docs/migration/rust/evidence/2026-11-25-remediation/FINAL_REMEDIATION_REPORT.md`): unit tests 1271 pass / 0 fail; `cargo deny` and `cargo audit`
+clean; **not done:** the 155 infrastructure tests (Postgres, Redis, Kafka), differential parity against the Go/Python services, real SMTP/Kafka TLS
+handshakes, the Redis-backed CAPTCHA store, OpenTelemetry export. Deliberate, documented behaviour changes (not regressions): DLQ records drop e-mail
+fields (SEC-1); SMTP with credentials requires STARTTLS (SEC-2); `/auth/captcha` and other Rust-only deviations are in the per-service migration reports.
+
+**Domains (as stated by the Rust-first source, 2026-11-25).** Web app `https://app.blissworknetwork.com` is served by this VM via the shared proxy →
+Caddy `:8088`; `.env.prod` already points `DOMAIN`, `WEB_ORIGIN` and every `VITE_*` URL at it. Packaged desktop builds target
+`https://app.blissworknetwork.com` (`apps/desktop/src/shared/endpoints.ts`, API + `wss://…/ws`) and read their update feed from
+`https://app.blissworknetwork.com/downloads` (`apps/desktop/package.json`); installers already in the field keep the old origin until they update.
+`communication.rnrtechs.com` resolves to the old VPS, not this VM, and is untouched by this change. (Project notes add that the `/downloads` feed on this
+VM was empty at the time of the topology check — see `../DESKTOP_RELEASE.md`.)
 
 ## Related documentation
 
-[`../DEPLOY.md`](../DEPLOY.md) · [`../OPERATIONS.md`](../OPERATIONS.md) · [`../DESKTOP_RELEASE.md`](../DESKTOP_RELEASE.md) · [`../BACKUPS.md`](../BACKUPS.md) · [`../KEY-ROTATION.md`](../KEY-ROTATION.md) · [`../OBSERVABILITY-ALERTS.md`](../OBSERVABILITY-ALERTS.md) · [`../CROSS-REGION.md`](../CROSS-REGION.md) · [`../../INFRASTRUCTURE.md`](../../INFRASTRUCTURE.md)
+[`../DEPLOY.md`](../DEPLOY.md) · [`../OPERATIONS.md`](../OPERATIONS.md) · [`../DESKTOP_RELEASE.md`](../DESKTOP_RELEASE.md) · [`../BACKUPS.md`](../BACKUPS.md) · [`../KEY-ROTATION.md`](../KEY-ROTATION.md) · [`../OBSERVABILITY-ALERTS.md`](../OBSERVABILITY-ALERTS.md) · [`../CROSS-REGION.md`](../CROSS-REGION.md) · [`../../INFRASTRUCTURE.md`](../../INFRASTRUCTURE.md) · [`../architecture/meeting-lifecycle.md`](../architecture/meeting-lifecycle.md) (messaging-svc migration 0049 rollout, Rust messaging-svc plan) · [`../migration/rust/SERVICE_MIGRATIONS.md`](../migration/rust/SERVICE_MIGRATIONS.md) · [`../migration/rust/MIGRATION_STATUS.md`](../migration/rust/MIGRATION_STATUS.md)
 
+(Merged from `docs/deployment/dual-domain-cicd.md`, `dual-domain-deployment-audit.md`, `dual-domain-operations.md`, `dual-domain-rollback.md`, `dual-domain-verification.md`, `jenkins-release-pipeline.md` and `rust-first.md`.)
+
+## Last verified
+
+§§1–6 and the merged Docker record: dates as stated in each section (2026-11-04/05, not repeated here). §§7–10: 2026-12-04 — consolidated from 8 source documents (2026-11-20 to 2026-11-28); not re-verified against a live system. Re-checked in the tree on 2026-12-04: `infra/deploy/targets.conf` content; `Makefile.release` targets; `RUST_DEFAULT_SERVICES` and `.deploy/rust-active`; the overlay list in `docker-compose.rust.d/`; `RUST_APPROVED_EXCEPTIONS.txt`; `resolveBase.ts`, the `/api/system/version` Caddy handlers and `VITE_*` defaults in `.env.prod.example`; `DEPLOY_RUST_SERVICES` being empty under `REGISTRY`/`PRELOADED`; `Jenkinsfile` `DEPLOY_TO_PROD` guards; `.env.prod.example` `DOMAIN`.
 
 ---
 

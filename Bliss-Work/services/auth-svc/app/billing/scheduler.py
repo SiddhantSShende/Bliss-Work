@@ -82,11 +82,32 @@ async def tick(now: datetime | None = None, *, limit: int = 1000) -> TickResult:
         result.checked += 1
         try:
             await _with_retry(lambda: _one(org_id, n, result))
+            await _with_retry(lambda: expiry_notice(org_id, n))
         except Exception as exc:  # noqa: BLE001 — one bad org must not stop the rest
             result.errors += 1  # its own transaction rolled back; the next run picks it up again
             log.error("billing_tick_org_failed", org_id=org_id, error=type(exc).__name__)
     result.trial_notices = await trial_notices(n)
     return result
+
+
+async def expiry_notice(org_id: str, n: datetime) -> bool:
+    """The administrator's three-days-before-expiry notice (BILLING_RENEWAL_REMINDER_DAYS).
+
+    Sent from the STORED, current period end, whatever status the organisation is in (an organisation set to stop at
+    period end, or one AEIV has deleted, is also ending). Never after expiry (late is obsolete), never for a renewed
+    organisation (its period end moved out of the window), and never twice: the ledger key is the expiry timestamp, so a
+    changed expiry re-arms the notice for the new date while a repeated tick sends nothing."""
+    async with engine.begin() as conn:
+        await service.set_bypass_rls(conn)
+        await service.set_org_guc(conn, org_id)
+        row = await entitlement.lock_row(conn, org_id, n)
+        end = row["current_period_end"]
+        paid = bool(row["aeiv_subscription_id"]) and row["payment_verified_subscription_id"] == row["aeiv_subscription_id"] \
+            and row["complimentary_grant_id"] is None
+        if not (paid and end is not None and end - timedelta(days=current_policy().renewal_reminder_days) <= n < end):
+            return False
+        return await notify.notify(conn, org_id, notify.RENEWAL_REMINDER, end.isoformat(), periodEnd=end,
+                                   memberLimit=row["member_limit"], planType=row["plan_type"])
 
 
 async def _with_retry(fn, attempts: int = 3):

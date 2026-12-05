@@ -83,7 +83,21 @@ export function Settings() {
       />
       <div className="min-h-0 flex-1 overflow-auto p-6">
         <div className="mx-auto grid max-w-4xl grid-cols-1 gap-4 lg:grid-cols-2">
-          <SettingsSupport api={api} billingConfigured={Boolean(config.billingBase)} />
+          <SettingsSupport api={api} />
+
+          <SettingRow
+            icon={<Mail size={18} />}
+            title={t("settings:contact.title")}
+            action={null}
+            description={
+              <a
+                href={CONTACT_EMAIL}
+                className="break-all text-accent hover:underline"
+              >
+                siddhant.shende@consultrnr.com
+              </a>
+            }
+          />
 
           <SettingRow
             icon={<Palette size={18} />}
@@ -173,20 +187,6 @@ export function Settings() {
               }
             />
           )}
-
-          <SettingRow
-            icon={<Mail size={18} />}
-            title={t("settings:contact.title")}
-            action={null}
-            description={
-              <a
-                href={CONTACT_EMAIL}
-                className="break-all text-accent hover:underline"
-              >
-                siddhant.shende@consultrnr.com
-              </a>
-            }
-          />
 
           <AboutRow />
         </div>

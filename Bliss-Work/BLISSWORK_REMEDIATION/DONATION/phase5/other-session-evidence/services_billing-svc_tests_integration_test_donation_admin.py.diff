@@ -1,0 +1,49 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/tests/integration/test_donation_admin.py	2026-12-04 06:06:51.372123937 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/tests/integration/test_donation_admin.py	2026-12-04 07:26:32.371560324 +0000
+@@ -26,7 +26,7 @@
+ async def test_every_admin_read_refuses_a_non_operator(db_app, rz):
+     async with _as() as c:
+         did, *_ = await _paid_donation(c, rz)
+-        for path in (A, f"{A}/reconciliation", f"{A}/provider-events", f"{A}/{did}"):
++        for path in (A, f"{A}/reconciliation", f"{A}/{did}"):
+             r = await c.get(path)
+             assert r.status_code == 403, path
+ 
+@@ -90,15 +90,13 @@
+         bad, *_ = await _paid_donation(c, rz, "6", "k-bad")
+     # Corrupt one row the way a bug or a manual edit could: "paid" with no payment id and a refund total no refund row backs.
+     await _x("UPDATE support_donations SET gateway_payment_id = NULL, amount_refunded_minor = 200 WHERE id = CAST(:i AS uuid)", i=bad)
+-    await _x("INSERT INTO support_donation_provider_events (event_id, event_type, status, received_at) "
+-             "VALUES ('evt_stuck', 'x', 'retry', now() - interval '1 hour')")
+     before = await _q("SELECT id, status, amount_refunded_minor, gateway_payment_id FROM support_donations ORDER BY id")
+     async with _as(OPERATOR) as op:
+         rep = (await op.get(f"{A}/reconciliation")).json()
+     assert rep["generatedFrom"] == "database" and rep["healthy"] is False
+     assert rep["checks"]["settledWithoutPayment"]["sample"] == [bad]
+     assert rep["checks"]["refundTotalMismatch"]["sample"] == [bad] and good not in rep["checks"]["refundTotalMismatch"]["sample"]
+-    assert rep["checks"]["eventsUnprocessed"]["sample"] == ["evt_stuck"]
++    assert "eventsUnprocessed" not in rep["checks"] and "eventsFailed" not in rep["checks"]  # no AEIV relay exists
+     assert any(s["status"] == "completed" and s["count"] == 2 for s in rep["byStatus"])
+     assert await _q("SELECT id, status, amount_refunded_minor, gateway_payment_id FROM support_donations ORDER BY id") == before
+     assert rz.called("create_refund") == 0
+@@ -115,16 +113,9 @@
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_provider_event_history_filters_by_status_and_donation(db_app, rz):
++async def test_there_is_no_relayed_event_history_because_aeiv_takes_no_part_in_donations(db_app, rz):
+     await _operator()
+-    async with _as() as c:
+-        did, *_ = await _paid_donation(c, rz)
+-    await _x("INSERT INTO support_donation_provider_events (event_id, event_type, status, donation_id) "
+-             "VALUES ('evt_a', 'payment.captured', 'processed', CAST(:d AS uuid)), ('evt_b', 'other', 'ignored', NULL)", d=did)
+     async with _as(OPERATOR) as op:
+-        assert {e["eventId"] for e in (await op.get(f"{A}/provider-events")).json()["items"]} == {"evt_a", "evt_b"}
+-        only = (await op.get(f"{A}/provider-events", params={"status": "ignored"})).json()["items"]
+-        assert [e["eventId"] for e in only] == ["evt_b"]
+-        mine = (await op.get(f"{A}/provider-events", params={"donationId": did})).json()["items"]
+-        assert [e["eventId"] for e in mine] == ["evt_a"]
+-        assert (await op.get(f"{A}/provider-events", params={"status": "nope"})).status_code == 422
++        assert (await op.get(f"{A}/provider-events")).status_code in (404, 422)  # not a route: parsed as a donation id
++
++

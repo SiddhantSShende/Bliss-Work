@@ -13,13 +13,11 @@ use std::sync::Arc;
 
 use billing_svc::commitment::{self, Commitment};
 use billing_svc::config::Settings;
-use billing_svc::donation_sync::{self, Trigger};
 use billing_svc::error::Fail;
 use billing_svc::exemptions::Exemptions;
 use billing_svc::ledger;
 use billing_svc::renewal;
 use billing_svc::settlement;
-use billing_svc::store::donations::{self, NewDonation};
 use billing_svc::store::purchases;
 use billing_svc::store::{Scope, Store, org_scope};
 use billing_svc::timeutil::UtcTime;
@@ -371,750 +369,524 @@ async fn renewal_walks_trial_grace_suspended_and_recovers_without_back_charging(
     let _ = &ex;
 }
 
-// ------------------------------------------------------------------------------------ donations via AEIV
-//
-// Store-level translation of the legacy `tests/integration/test_donations.py` and `test_donation_events.py`
-// (the HTTP layer needs a JWT and the internal token, so what is covered here is the SQL and the apply rules
-// those tests exercise; the HTTP status codes are NOT exercised by any test that can run without Postgres, and
-// these need Postgres too).
+// ── Worker metrics, live (Phase 6B criterion 8) ─────────────────────────────────────────────────────────────────
+// The REAL `bliss_outbox_worker::OutboxWorker` (real claim/lease SQL on PostgreSQL; only the broker is a stand-in via the
+// `Publish` seam) runs as a task; its metrics are read from a real `PrometheusHandle::render()` — the exposition text the
+// service's /metrics serves. CPU is whole-second resolution and refreshed every 15 s by the process sampler, so the test burns
+// CPU while it waits and reads the sampler's second sample.
+struct ToggleBroker(Arc<std::sync::atomic::AtomicBool>);
 
-const ORDER: &str = "ord_01J8Z3TESTVEC7R0000000000Q";
-
-/// One AEIV order id per donation. `support_donations.aeiv_order_id` is UNIQUE and every test here shares one database, so a
-/// single constant order id made all but the first donation-sync test fail with a unique violation (a test-isolation defect,
-/// not a billing-svc defect).
-fn order_of(donation_id: &str) -> String {
-    format!("{ORDER}-{donation_id}")
+impl bliss_outbox_worker::Publish for ToggleBroker {
+    async fn publish(&self, _topic: &str, _key: &[u8], _payload: &[u8]) -> Result<(), String> {
+        if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            Err("broker unavailable (injected)".to_owned())
+        } else {
+            Ok(())
+        }
+    }
 }
 
-async fn create_donation(store: &Store, org: &str, user: &str, amount: &str, key: &str) -> String {
-    let id = Uuid::now_v7();
-    let mut tx = store.begin(org_scope(org).unwrap()).await.unwrap();
-    let row = donations::insert_pending(
-        &mut tx,
-        &NewDonation {
-            id,
-            user_id: user.to_owned(),
-            org_id: org.to_owned(),
-            amount_usd: amount.to_owned(),
-            idempotency_key: key.to_owned(),
-            receipt: format!("donation_{id}"),
-        },
-    )
-    .await
-    .unwrap()
-    .expect("inserted");
-    tx.commit().await.unwrap();
-    assert_eq!(row.id, id.to_string());
-    row.id
-}
-
-async fn sql(store: &Store, statement: &str) {
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+/// Other tests in this file leave unpublished outbox rows behind: start from an empty queue (rows are marked, never deleted).
+async fn clear_outbox(db: &Db) {
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    sqlx::query("UPDATE outbox SET published_at = now(), lease_owner = NULL, lease_until = NULL WHERE published_at IS NULL")
+        .execute(tx.conn())
         .await
         .unwrap();
-    sqlx::query(statement).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
 }
 
-async fn scalar_text(store: &Store, statement: &str) -> String {
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
+fn series(text: &str, name: &str, worker: &str) -> Option<f64> {
+    text.lines()
+        .find(|l| l.starts_with(name) && l.contains(&format!("worker=\"{worker}\"")))
+        .and_then(|l| l.rsplit(' ').next())
+        .and_then(|v| v.parse().ok())
+}
+
+async fn outbox_worker_metrics_live_scrape() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let url = std::env::var("BLISS_TEST_BILLING_URL").expect("BLISS_TEST_BILLING_URL");
+    assert!(url.contains("billing-test"));
+    let mut config = DbConfig::new("billing-svc-metrics-test", url);
+    config.privileged_role = PrivilegedRolePolicy::Warn;
+    let db = Db::connect(&config).await.expect("test DB");
+    bliss_db::migrate::run_with_lock_key(&db, Path::new(MIGRATIONS), "billing-svc:migrations")
         .await
-        .unwrap();
-    let text: String = sqlx::query_scalar(statement)
+        .expect("migrations");
+    clear_outbox(&db).await;
+    let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
+        .install_recorder()
+        .expect("recorder");
+
+    let down = Arc::new(AtomicBool::new(false));
+    let worker = bliss_outbox_worker::OutboxWorker::new(
+        db.clone(),
+        ToggleBroker(down.clone()),
+        bliss_outbox_worker::WorkerConfig::new("billing-svc", "billing-svc:metrics-test:outbox"),
+    );
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let task = worker.spawn(stop_rx);
+    // keep a core busy so the 15 s process sampler has CPU to report
+    let burner = tokio::task::spawn_blocking(|| {
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut x = 0u64;
+        while Instant::now() < end {
+            x = x.wrapping_mul(31).wrapping_add(7);
+        }
+        x
+    });
+
+    async fn wait_depth(handle: &metrics_exporter_prometheus::PrometheusHandle, want: f64, secs: u64) -> String {
+        let end = Instant::now() + Duration::from_secs(secs);
+        loop {
+            let text = handle.render();
+            if series(&text, "worker_queue_depth", "outbox") == Some(want) {
+                return text;
+            }
+            assert!(Instant::now() < end, "worker_queue_depth never reached {want}; last scrape:\n{text}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    // 1. idle
+    let idle = wait_depth(&handle, 0.0, 10).await;
+    // 2. backlog: broker down, 30 events
+    down.store(true, Ordering::SeqCst);
+    for i in 0..30 {
+        let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+        sqlx::query("INSERT INTO outbox (id, topic, kafka_key, payload) VALUES ($1, 'billing.events.v1', 'k', $2)")
+            .bind(Uuid::now_v7())
+            .bind(json!({"i": i}))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let backlog = wait_depth(&handle, 30.0, 15).await;
+    // 3. recovery
+    down.store(false, Ordering::SeqCst);
+    let recovered = wait_depth(&handle, 0.0, 15).await;
+    let _ = burner.await;
+    // 4. wait for the process sampler's later sample (15 s interval) to include the burned CPU
+    let end = Instant::now() + Duration::from_secs(20);
+    let after = loop {
+        let text = handle.render();
+        if series(&text, "worker_cpu_seconds_total", "process").unwrap_or(0.0) >= 2.0 {
+            break text;
+        }
+        assert!(Instant::now() < end, "CPU counter never reflected the burned CPU:\n{text}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    stop_tx.send(true).unwrap();
+    task.await.unwrap();
+
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    let unpublished: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE published_at IS NULL")
         .fetch_one(tx.conn())
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    text
-}
+    assert_eq!(unpublished, 0, "every row must be published after recovery");
 
-fn snap(id: &str, org: &str, user: &str, status: &str, version: i64, refunded: i64) -> Value {
-    json!({
-        "donation_id": id, "aeiv_order_id": order_of(id), "status": status, "amount_minor": 2500, "currency": "USD",
-        "amount_refunded_minor": refunded, "payment_reference": "pay_TESTVECTOR0002",
-        "paid_at": "2027-01-15T08:00:05.000Z", "organization_ref": org, "user_ref": user, "version": version
-    })
-}
-
-/// `POST /internal/v1/billing/donations/apply`, minus HTTP: validation, then the transactional apply.
-async fn apply(
-    store: &Store,
-    data: &Value,
-    trigger: Trigger,
-    event_type: Option<&str>,
-    event_id: Option<&str>,
-) -> String {
-    let data = data.as_object().unwrap();
-    let Ok(snapshot) = donation_sync::validate(trigger, event_type, data) else {
-        return "invalid".to_owned();
-    };
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
-        .await
-        .unwrap();
-    let outcome = donation_sync::apply_snapshot(&mut tx, &snapshot, trigger, event_id)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    outcome.as_str().to_owned()
-}
-
-async fn donation(store: &Store, id: &str) -> donations::DonationRow {
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
-        .await
-        .unwrap();
-    let row = donations::fetch_by_id(&mut tx, id)
-        .await
-        .unwrap()
-        .expect("row");
-    tx.commit().await.unwrap();
-    row
-}
-
-async fn transitions(store: &Store, id: &str) -> Vec<(String, String, i64)> {
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
-        .await
-        .unwrap();
-    let rows: Vec<(Option<String>, String, i64)> = sqlx::query_as(
-        "SELECT from_status, to_status, aeiv_version::bigint FROM support_donation_transitions \
-         WHERE donation_id = $1::uuid ORDER BY id",
-    )
-    .bind(id)
-    .fetch_all(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    rows.into_iter()
-        .map(|(f, t, v)| (f.unwrap_or_default(), t, v))
-        .collect()
-}
-
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn a_paid_event_completes_the_donation_and_duplicates_and_older_events_change_nothing() {
-    let store = store().await;
-    let (org, user) = (org(), org());
-    let id = create_donation(&store, &org, &user, "25.00", "k").await;
-    let paid = snap(&id, &org, &user, "paid", 1, 0);
-    assert_eq!(
-        apply(
-            &store,
-            &paid,
-            Trigger::Event,
-            Some("donation.paid"),
-            Some("evt_1")
-        )
-        .await,
-        "applied"
-    );
-    let row = donation(&store, &id).await;
-    assert_eq!(
-        (
-            row.status.as_str(),
-            row.amount_minor,
-            row.amount_refunded_minor
-        ),
-        ("completed", 2500, 0)
-    );
-    assert_eq!(row.aeiv_order_id.as_deref(), Some(order_of(&id).as_str()));
-    assert_eq!(row.payment_reference.as_deref(), Some("pay_TESTVECTOR0002"));
-    assert_eq!(
-        row.completed_at.map(|t| t.isoformat()).as_deref(),
-        Some("2027-01-15T08:00:05+00:00")
-    );
-    assert_eq!(
-        transitions(&store, &id).await,
-        [("pending".to_owned(), "completed".to_owned(), 1)]
-    );
-
-    // duplicate: stale, no side effects
-    assert_eq!(
-        apply(
-            &store,
-            &paid,
-            Trigger::Event,
-            Some("donation.paid"),
-            Some("evt_1")
-        )
-        .await,
-        "stale"
-    );
-    assert_eq!(donation(&store, &id).await, row);
-    assert_eq!(transitions(&store, &id).await.len(), 1);
-}
-
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn refund_totals_replace_never_decrease_and_a_dispute_is_its_own_state() {
-    let store = store().await;
-    let (org, user) = (org(), org());
-    let id = create_donation(&store, &org, &user, "25.00", "k").await;
-    let go = |s: &'static str, v: i64, r: i64, t: &'static str| {
-        let (store, id, org, user) = (store.clone(), id.clone(), org.clone(), user.clone());
-        async move {
-            apply(
-                &store,
-                &snap(&id, &org, &user, s, v, r),
-                Trigger::Event,
-                Some(t),
-                Some("e"),
-            )
-            .await
+    let rss = series(&after, "worker_rss_bytes", "process").expect("rss series");
+    assert!(rss > 1_000_000.0, "rss implausible: {rss}");
+    for text in [&idle, &backlog, &recovered, &after] {
+        for l in text.lines().filter(|l| l.starts_with("worker_") && l.contains('{')) {
+            let labels = &l[l.find('{').unwrap() + 1..l.rfind('}').unwrap()];
+            for kv in labels.split(',') {
+                let k = kv.split('=').next().unwrap();
+                assert!(["service", "worker", "runtime"].contains(&k), "unexpected label {k} in {l}");
+            }
         }
-    };
-    assert_eq!(go("paid", 1, 0, "donation.paid").await, "applied");
-    assert_eq!(
-        go("partially_refunded", 2, 1000, "donation.partially_refunded").await,
-        "applied"
-    );
-    assert_eq!(
-        go("partially_refunded", 3, 1500, "donation.partially_refunded").await,
-        "applied"
-    );
-    assert_eq!(donation(&store, &id).await.amount_refunded_minor, 1500);
-    // a higher version that would LOWER the total is refused
-    assert_eq!(
-        go("partially_refunded", 4, 500, "donation.partially_refunded").await,
-        "mismatch"
-    );
-    let row = donation(&store, &id).await;
-    assert_eq!(
-        (row.amount_refunded_minor, row.status.as_str()),
-        (1500, "partially_refunded")
-    );
-    // dispute keeps the refund total; a won dispute is announced as donation.paid and returns to paid/partial
-    assert_eq!(
-        go("disputed", 5, 1500, "donation.disputed").await,
-        "applied"
-    );
-    assert_eq!(donation(&store, &id).await.status, "disputed");
-    assert_eq!(
-        go("refunded", 6, 2500, "donation.refunded").await,
-        "applied"
-    );
-    assert_eq!(donation(&store, &id).await.status, "refunded");
-    // an older event never overwrites the newer state
-    assert_eq!(go("paid", 1, 0, "donation.paid").await, "stale");
-    assert_eq!(donation(&store, &id).await.status, "refunded");
-}
-
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn disagreeing_orphaned_legacy_and_invalid_snapshots_change_nothing() {
-    let store = store().await;
-    let (org_id, user) = (org(), org());
-    let id = create_donation(&store, &org_id, &user, "25.00", "k").await;
-    assert_eq!(
-        apply(
-            &store,
-            &snap(&id, &org_id, &user, "paid", 1, 0),
-            Trigger::Event,
-            Some("donation.paid"),
-            Some("ok")
-        )
-        .await,
-        "applied"
-    );
-    let before = donation(&store, &id).await;
-    let mut wrong_amount = snap(&id, &org_id, &user, "refunded", 2, 2501);
-    wrong_amount["amount_minor"] = json!(2501);
-    let other = org();
-    let mut wrong_order = snap(&id, &org_id, &user, "refunded", 2, 2500);
-    wrong_order["aeiv_order_id"] = json!("ord_SOMETHINGELSE");
-    for bad in [
-        wrong_amount,
-        snap(&id, &other, &user, "refunded", 2, 2500),
-        snap(&id, &org_id, &other, "refunded", 2, 2500),
-        wrong_order,
-    ] {
-        assert_eq!(
-            apply(
-                &store,
-                &bad,
-                Trigger::Event,
-                Some("donation.refunded"),
-                Some("bad")
-            )
-            .await,
-            "mismatch"
-        );
     }
-    assert_eq!(donation(&store, &id).await, before);
-    assert_eq!(transitions(&store, &id).await.len(), 1);
-
-    // unknown donation: orphaned, creates nothing
-    let ghost = Uuid::now_v7().to_string();
-    assert_eq!(
-        apply(
-            &store,
-            &snap(&ghost, &org_id, &user, "paid", 1, 0),
-            Trigger::Event,
-            Some("donation.paid"),
-            None
-        )
-        .await,
-        "orphaned"
-    );
-
-    // a legacy direct-Razorpay donation is never touched by AEIV
-    let legacy = Uuid::now_v7();
-    sql(&store, &format!(
-        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, \
-         gateway_order_id, idempotency_key, receipt) VALUES ('{legacy}', '{org_id}', '{user}', 25, 225000, 90, \
-         'pending', 'order_LEGACY_{legacy}', 'lk', 'rcpt-{legacy}')")).await;
-    let legacy = legacy.to_string();
-    assert_eq!(
-        apply(
-            &store,
-            &snap(&legacy, &org_id, &user, "paid", 1, 0),
-            Trigger::Event,
-            Some("donation.paid"),
-            None
-        )
-        .await,
-        "mismatch"
-    );
-    let row = donation(&store, &legacy).await;
-    assert_eq!(
-        (row.status.as_str(), row.payment_provider.as_str()),
-        ("pending", "razorpay")
-    );
-
-    // invalid payloads
-    let fresh = create_donation(&store, &org(), &user, "25.00", "k2").await;
-    assert_eq!(
-        apply(
-            &store,
-            &json!({"donation_id": fresh}),
-            Trigger::Event,
-            Some("donation.paid"),
-            None
-        )
-        .await,
-        "invalid"
-    );
-    assert_eq!(donation(&store, &fresh).await.status, "pending");
-}
-
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn pending_pull_snapshots_remember_the_order_and_paid_pulls_are_audited_as_pulls() {
-    let store = store().await;
-    let (org, user) = (org(), org());
-    let id = create_donation(&store, &org, &user, "25.00", "k").await;
-    let mut pending = snap(&id, &org, &user, "pending", 0, 0);
-    pending["payment_reference"] = Value::Null;
-    pending["paid_at"] = Value::Null;
-    assert_eq!(
-        apply(
-            &store,
-            &pending,
-            Trigger::Event,
-            Some("donation.paid"),
-            None
-        )
-        .await,
-        "invalid"
-    );
-    assert_eq!(
-        apply(&store, &pending, Trigger::Pull, None, None).await,
-        "unchanged"
-    );
-    let row = donation(&store, &id).await;
-    assert_eq!(
-        (row.status.as_str(), row.aeiv_order_id.as_deref()),
-        ("pending", Some(order_of(&id).as_str()))
-    );
-    assert!(transitions(&store, &id).await.is_empty());
-
-    assert_eq!(
-        apply(
-            &store,
-            &snap(&id, &org, &user, "paid", 1, 0),
-            Trigger::Pull,
-            None,
-            None
-        )
-        .await,
-        "applied"
-    );
-    assert_eq!(
-        scalar_text(
-            &store,
-            &format!("SELECT trigger FROM support_donation_transitions WHERE donation_id = '{id}'")
-        )
-        .await,
-        "pull"
-    );
-    // a pending answer after a settled one cannot undo it; the missed event arriving later is a duplicate
-    assert_eq!(
-        apply(&store, &pending, Trigger::Pull, None, None).await,
-        "unchanged"
-    );
-    assert_eq!(donation(&store, &id).await.status, "completed");
-    assert_eq!(
-        apply(
-            &store,
-            &snap(&id, &org, &user, "paid", 1, 0),
-            Trigger::Event,
-            Some("donation.paid"),
-            Some("late")
-        )
-        .await,
-        "stale"
+    println!(
+        "LIVE SCRAPE (rust, billing-svc OutboxWorker): idle depth={:?} | broker down depth={:?} | recovered depth={:?} | cpu_s={:?} rss_MB={:.1}",
+        series(&idle, "worker_queue_depth", "outbox"),
+        series(&backlog, "worker_queue_depth", "outbox"),
+        series(&recovered, "worker_queue_depth", "outbox"),
+        series(&after, "worker_cpu_seconds_total", "process"),
+        rss / 1e6
     );
 }
 
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn concurrent_snapshots_in_any_order_converge_on_the_highest_version() {
-    let store = store().await;
-    let (org, user) = (org(), org());
-    let id = create_donation(&store, &org, &user, "25.00", "k").await;
-    let chain = [
-        ("paid", 1, 0, "donation.paid"),
-        ("partially_refunded", 2, 500, "donation.partially_refunded"),
-        ("partially_refunded", 3, 1000, "donation.partially_refunded"),
-        ("disputed", 4, 1000, "donation.disputed"),
-        ("refunded", 5, 2500, "donation.refunded"),
-    ];
-    for rotation in 0..chain.len() {
-        sql(
-            &store,
-            &format!("DELETE FROM support_donation_transitions WHERE donation_id = '{id}'"),
-        )
-        .await;
-        sql(&store, &format!(
-            "UPDATE support_donations SET status='pending', aeiv_version=0, aeiv_order_id=NULL, payment_reference=NULL, \
-             amount_refunded_minor=0, completed_at=NULL WHERE id = '{id}'")).await;
-        let mut order: Vec<_> = chain.iter().chain(chain.iter().take(2)).collect();
-        order.rotate_left(rotation);
-        order.reverse();
-        let mut tasks = Vec::new();
-        for (n, (status, version, refunded, event_type)) in order.into_iter().enumerate() {
-            let (store, id, org, user) = (store.clone(), id.clone(), org.clone(), user.clone());
-            let (status, version, refunded, event_type) =
-                (*status, *version, *refunded, *event_type);
-            tasks.push(tokio::spawn(async move {
-                apply(
-                    &store,
-                    &snap(&id, &org, &user, status, version, refunded),
-                    Trigger::Event,
-                    Some(event_type),
-                    Some(&format!("e{n}")),
-                )
-                .await
-            }));
+// ── Live-process failure injection for the Rust outbox worker (Phase 6B criterion 9) ─────────────────────────────
+// Real `OutboxWorker` tasks on real PostgreSQL, stand-in broker via the `Publish` seam.
+//  A. two replicas, one key: every event published exactly once and in insertion order.
+//  B. a worker whose publish is in flight (broker wrote the record, ack never returns) is aborted (crash/cancel): the rows stay
+//     leased; a replacement recovers them after lease expiry; nothing lost, first-occurrence order intact, the in-flight batch is
+//     republished (at-least-once duplicate).
+//  C. graceful shutdown while a publish never returns: the worker must exit and release its claim immediately.
+#[derive(Clone)]
+struct Recorder {
+    seen: Arc<std::sync::Mutex<Vec<i64>>>,
+    hang_after_record: bool,
+}
+
+impl bliss_outbox_worker::Publish for Recorder {
+    async fn publish(&self, _topic: &str, _key: &[u8], payload: &[u8]) -> Result<(), String> {
+        let i = serde_json::from_slice::<Value>(payload).unwrap()["i"].as_i64().unwrap();
+        self.seen.lock().unwrap().push(i);
+        if self.hang_after_record {
+            std::future::pending::<()>().await;
         }
-        for task in tasks {
-            let outcome = task.await.unwrap();
-            assert!(
-                ["applied", "stale", "mismatch"].contains(&outcome.as_str()),
-                "{outcome}"
-            );
-        }
-        let row = donation(&store, &id).await;
-        assert_eq!(
-            (row.status.as_str(), row.amount_refunded_minor),
-            ("refunded", 2500)
-        );
-        let versions: Vec<i64> = transitions(&store, &id)
-            .await
-            .into_iter()
-            .map(|t| t.2)
-            .collect();
-        let mut sorted = versions.clone();
-        sorted.sort_unstable();
-        assert_eq!(
-            versions, sorted,
-            "applied transitions are ordered by version"
-        );
+        Ok(())
     }
 }
 
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn creation_idempotency_history_paging_isolation_and_guards() {
-    let store = store().await;
-    let (org_a, user_a, user_b, org_b) = (org(), org(), org(), org());
-    let mut ids = Vec::new();
-    for n in 1..=5 {
-        let id = create_donation(&store, &org_a, &user_a, &n.to_string(), &format!("h{n}")).await;
-        sql(
-            &store,
-            &format!("UPDATE support_donations SET status = 'completed' WHERE id = '{id}'"),
-        )
-        .await;
-        ids.push(id);
-    }
-    create_donation(&store, &org_a, &user_b, "9", "theirs").await;
-    create_donation(&store, &org_b, &user_a, "8", "other-org").await;
-
-    // the same key finds the same donation; another key does not
-    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
-    let again = donations::existing_by_key(&mut tx, &org_a, &user_a, "h3")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(again.id, ids[2]);
-    assert_eq!(
-        (
-            again.amount_usd.as_str(),
-            again.amount_minor,
-            again.currency.as_str()
-        ),
-        ("3.00", 300, "USD")
-    );
-    assert!(
-        donations::existing_by_key(&mut tx, &org_a, &user_a, "nope")
-            .await
-            .unwrap()
-            .is_none()
-    );
-    // a second insert under the same key is the idempotency race: None
-    let dup = donations::insert_pending(
-        &mut tx,
-        &NewDonation {
-            id: Uuid::now_v7(),
-            user_id: user_a.clone(),
-            org_id: org_a.clone(),
-            amount_usd: "3".into(),
-            idempotency_key: "h3".into(),
-            receipt: format!("donation_{}", Uuid::now_v7()),
-        },
-    )
-    .await
-    .unwrap();
-    assert!(dup.is_none());
-
-    // newest first, keyset paging, only the caller's rows
-    let newest_first: Vec<String> = ids.iter().rev().cloned().collect();
-    let all = donations::list(&mut tx, &user_a, &org_a, 20, None)
-        .await
-        .unwrap();
-    assert_eq!(
-        all.iter().map(|d| d.id.clone()).collect::<Vec<_>>(),
-        newest_first
-    );
-    let first = donations::list(&mut tx, &user_a, &org_a, 2, None)
-        .await
-        .unwrap();
-    let second = donations::list(&mut tx, &user_a, &org_a, 2, Some(&first[1].id))
-        .await
-        .unwrap();
-    let third = donations::list(&mut tx, &user_a, &org_a, 2, Some(&second[1].id))
-        .await
-        .unwrap();
-    let paged: Vec<String> = first
-        .iter()
-        .chain(&second)
-        .chain(&third)
-        .map(|d| d.id.clone())
-        .collect();
-    assert_eq!(paged, newest_first);
-    assert!(
-        donations::list(&mut tx, &user_a, &org_a, 2, Some(&third[0].id))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    // someone else's id as a cursor yields nothing, and fetch is scoped to user and org
-    let theirs = donations::list(&mut tx, &user_b, &org_a, 1, None)
-        .await
-        .unwrap()[0]
-        .id
-        .clone();
-    assert!(
-        donations::list(&mut tx, &user_a, &org_a, 5, Some(&theirs))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        donations::fetch(&mut tx, &ids[0], &user_b, &org_a)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        donations::fetch(&mut tx, &ids[0], &user_a, &org_b)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        donations::fetch(&mut tx, &ids[0], &user_a, &org_a)
-            .await
-            .unwrap()
-            .is_some()
-    );
-
-    // rate-limit input: five rows in the last hour; Retry-After is within the hour
-    let recent = donations::recent_creations(&mut tx, &user_a, &org_a)
-        .await
-        .unwrap();
-    assert_eq!(recent.count, 5);
-    let retry = recent.seconds_until_oldest_expires.unwrap();
-    assert!((3500..=3600).contains(&retry), "{retry}");
-    tx.commit().await.unwrap();
-
-    // open-donation guard: completed rows do not count, a fresh AEIV pending one does, an old one does not, and
-    // a legacy Razorpay pending row never blocks
-    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
-    assert!(
-        !donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
-            .await
-            .unwrap()
-    );
-    tx.commit().await.unwrap();
-    let open = create_donation(&store, &org_a, &user_a, "5", "open").await;
-    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
-    assert!(
-        donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !donations::has_open_aeiv_donation(&mut tx, &user_b, &org_b, 30)
-            .await
-            .unwrap()
-    );
-    tx.commit().await.unwrap();
-    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 hours' WHERE id = '{open}'")).await;
-    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
-    assert!(
-        !donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
-            .await
-            .unwrap()
-    );
-    tx.commit().await.unwrap();
-    let legacy = Uuid::now_v7();
-    sql(&store, &format!(
-        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, \
-         gateway_order_id, idempotency_key, receipt) VALUES ('{legacy}', '{org_a}', '{user_a}', 5, 45000, 90, \
-         'pending', 'order_L_{legacy}', 'legacy', 'rcpt-{legacy}')")).await;
-    let mut tx = store.begin(org_scope(&org_a).unwrap()).await.unwrap();
-    assert!(
-        !donations::has_open_aeiv_donation(&mut tx, &user_a, &org_a, 30)
-            .await
-            .unwrap()
-    );
-    let listed = donations::list(&mut tx, &user_a, &org_a, 50, None)
-        .await
-        .unwrap();
-    let legacy_row = listed.iter().find(|d| d.id == legacy.to_string()).unwrap();
-    assert_eq!(
-        (
-            legacy_row.payment_provider.as_str(),
-            legacy_row.amount_minor,
-            legacy_row.currency.as_str()
-        ),
-        ("razorpay", 500, "USD")
-    );
-    tx.commit().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn the_pending_list_and_the_webhook_lookup_only_see_the_right_rows() {
-    let store = store().await;
-    let org = org();
-    let users: Vec<String> = (0..4).map(|_| Uuid::now_v7().to_string()).collect();
-    let mut ids = Vec::new();
-    for (n, u) in users.iter().enumerate() {
-        ids.push(create_donation(&store, &org, u, "5", &format!("p{n}")).await);
-    }
-    let (young, mid, old, paid) = (&ids[0], &ids[1], &ids[2], &ids[3]);
-    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 minutes' WHERE id = '{young}'")).await;
-    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 hours' WHERE id = '{mid}'")).await;
-    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '45 days' WHERE id = '{old}'")).await;
-    sql(&store, &format!("UPDATE support_donations SET created_at = now() - interval '2 hours', status = 'completed' WHERE id = '{paid}'")).await;
-    let legacy = Uuid::now_v7();
-    sql(&store, &format!(
-        "INSERT INTO support_donations (id, org_id, user_id, amount_usd, amount_inr_paise, fx_rate, status, created_at, \
-         gateway_order_id, idempotency_key, receipt) VALUES ('{legacy}', '{org}', '{}', 5, 45000, 90, 'pending', \
-         now() - interval '2 hours', 'order_LP_{legacy}', 'lk', 'rl-{legacy}')", users[0])).await;
-
-    let mine = |rows: Vec<donations::PendingRow>| -> Vec<String> {
-        rows.into_iter()
-            .filter(|r| r.org_id == org)
-            .map(|r| r.id)
-            .collect()
-    };
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
-        .await
-        .unwrap();
-    let default = mine(donations::list_pending(&mut tx, 5, 30, 500).await.unwrap());
-    assert_eq!(
-        default,
-        std::slice::from_ref(mid),
-        "not too young, not abandoned, not paid, not legacy"
-    );
-    let mut wide = mine(donations::list_pending(&mut tx, 1, 60, 500).await.unwrap());
-    wide.sort();
-    let mut want = vec![young.clone(), mid.clone(), old.clone()];
-    want.sort();
-    assert_eq!(wide, want);
-    tx.commit().await.unwrap();
-
-    // The Razorpay webhook resolves only direct-flow rows: an AEIV donation naming the same order id is unknown.
-    sql(&store, &format!("UPDATE support_donations SET gateway_order_id = 'order_AEIVOWNED_{mid}' WHERE id = '{mid}'")).await;
-    let mut tx = store
-        .begin(Scope::System(billing_svc::store::Purpose::Webhook))
-        .await
-        .unwrap();
-    assert!(
-        donations::lock_razorpay_by_gateway_order_id(&mut tx, &format!("order_AEIVOWNED_{mid}"))
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let found =
-        donations::lock_razorpay_by_gateway_order_id(&mut tx, &format!("order_LP_{legacy}"))
-            .await
-            .unwrap()
-            .unwrap();
-    assert_eq!(
-        (found.payment_provider.as_str(), found.amount_inr_paise),
-        ("razorpay", Some(45000))
-    );
-    donations::mark_completed(&mut tx, &found.id, "pay_WEBHOOK1")
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(
-        donation(&store, &legacy.to_string()).await.status,
-        "completed"
-    );
-}
-
-#[tokio::test]
-#[ignore = "needs PostgreSQL"]
-async fn the_database_itself_refuses_an_overlarge_refund_and_a_non_usd_aeiv_donation() {
-    let store = store().await;
-    let (org, user) = (org(), org());
-    let id = create_donation(&store, &org, &user, "25.00", "k").await;
-    for statement in [
-        "UPDATE support_donations SET amount_refunded_minor = amount_minor + 1",
-        "UPDATE support_donations SET amount_refunded_minor = -1",
-        "UPDATE support_donations SET currency = 'INR'",
-        "UPDATE support_donations SET payment_provider = 'stripe'",
-        "UPDATE support_donations SET status = 'weird'",
-    ] {
-        let mut tx = store
-            .begin(Scope::System(billing_svc::store::Purpose::DonationSync))
-            .await
-            .unwrap();
-        let result = sqlx::query(&format!("{statement} WHERE id = '{id}'"))
+async fn insert_rows(db: &Db, key: &str, range: std::ops::Range<i64>, pause_ms: u64) {
+    for i in range {
+        let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+        sqlx::query("INSERT INTO outbox (id, topic, kafka_key, payload) VALUES ($1, 'billing.events.v1', $2, $3)")
+            .bind(Uuid::now_v7())
+            .bind(key)
+            .bind(json!({"i": i}))
             .execute(tx.conn())
-            .await;
-        assert!(result.is_err(), "{statement}");
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        if pause_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(pause_ms)).await;
+        }
     }
-    assert_eq!(donation(&store, &id).await.status, "pending");
+}
+
+async fn outbox_counts(db: &Db) -> (i64, i64) {
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    let r: (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE published_at IS NULL), count(*) FILTER (WHERE lease_owner IS NOT NULL AND published_at IS NULL) FROM outbox",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    r
+}
+
+async fn outbox_worker_live_process_failure_injection() {
+    use std::time::{Duration, Instant};
+
+    let url = std::env::var("BLISS_TEST_BILLING_URL").expect("BLISS_TEST_BILLING_URL");
+    assert!(url.contains("billing-test"));
+    let mut config = DbConfig::new("billing-svc-fi-test", url);
+    config.privileged_role = PrivilegedRolePolicy::Warn;
+    config.max_connections = 12;
+    let db = Db::connect(&config).await.expect("test DB");
+    bliss_db::migrate::run_with_lock_key(&db, Path::new(MIGRATIONS), "billing-svc:migrations")
+        .await
+        .expect("migrations");
+    clear_outbox(&db).await;
+    let mk = |rec: &Recorder| {
+        bliss_outbox_worker::OutboxWorker::new(
+            db.clone(),
+            rec.clone(),
+            bliss_outbox_worker::WorkerConfig::new("billing-svc", "billing-svc:fi-test:outbox"),
+        )
+    };
+
+    // A. two replicas, one key
+    let rec = Recorder { seen: Arc::default(), hang_after_record: false };
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let (w1, w2) = (mk(&rec).spawn(stop_rx.clone()), mk(&rec).spawn(stop_rx.clone()));
+    insert_rows(&db, "ka", 0..150, 1).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    while outbox_counts(&db).await.0 > 0 && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stop_tx.send(true).unwrap();
+    w1.await.unwrap();
+    w2.await.unwrap();
+    let got = rec.seen.lock().unwrap().clone();
+    assert_eq!(got, (0..150).collect::<Vec<i64>>(), "two replicas must publish a key exactly once and in order");
+
+    // B. abort mid-publish, replacement recovers after lease expiry
+    let blocked = Recorder { seen: Arc::default(), hang_after_record: true };
+    let (_s1, r1) = tokio::sync::watch::channel(false);
+    let victim = mk(&blocked).spawn(r1);
+    insert_rows(&db, "kb", 1000..1020, 0).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while blocked.seen.lock().unwrap().is_empty() && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let written_before_abort = blocked.seen.lock().unwrap().len();
+    assert!(written_before_abort > 0, "publish never started");
+    victim.abort();
+    let _ = victim.await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (unpublished, leased) = outbox_counts(&db).await;
+    assert_eq!(unpublished, 20, "no row may be marked published by a worker that never got an ack");
+    assert!(leased > 0, "the aborted worker's claim stays leased until expiry (no release on abort)");
+    let rec2 = Recorder { seen: Arc::default(), hang_after_record: false };
+    let (s2, r2) = tokio::sync::watch::channel(false);
+    let t0 = Instant::now();
+    let replacement = mk(&rec2).spawn(r2);
+    let end = Instant::now() + Duration::from_secs(60);
+    while outbox_counts(&db).await.0 > 0 && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let recovered_after = t0.elapsed();
+    s2.send(true).unwrap();
+    replacement.await.unwrap();
+    assert_eq!(outbox_counts(&db).await.0, 0, "replacement must recover every row");
+    let second = rec2.seen.lock().unwrap().clone();
+    assert_eq!(second, (1000..1020).collect::<Vec<i64>>(), "replacement publishes all rows once, in order");
+    let first = blocked.seen.lock().unwrap().clone();
+    assert!(first.iter().all(|i| second.contains(i)), "rows written by the victim are republished (at-least-once duplicate)");
+
+    // C. graceful shutdown while a publish never returns
+    insert_rows(&db, "kc", 2000..2005, 0).await;
+    let stuck = Recorder { seen: Arc::default(), hang_after_record: true };
+    let (s3, r3) = tokio::sync::watch::channel(false);
+    let mut graceful = mk(&stuck).spawn(r3);
+    let end = Instant::now() + Duration::from_secs(10);
+    while stuck.seen.lock().unwrap().is_empty() && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    s3.send(true).unwrap();
+    let exited = tokio::time::timeout(Duration::from_secs(5), &mut graceful).await.is_ok();
+    if !exited {
+        graceful.abort();
+    }
+    assert!(exited, "the worker must honour the stop signal even though its publish never returns");
+    let (still_unpublished, still_leased) = outbox_counts(&db).await;
+    assert_eq!(still_unpublished, 5, "rows are not marked published without an acknowledgement");
+    assert_eq!(still_leased, 0, "a worker stopped mid-publish must hand its claim back at once (no wait for lease expiry)");
+    println!(
+        "LIVE INJECTION (rust, billing-svc OutboxWorker): A two-replica order OK (150/150, 0 dup) | B victim wrote {} of 20 before abort, rows left leased={}, replacement recovered all 20 in {:.1}s, victim's {} rows republished | C stop signal with a never-returning publish: worker exited within 5s = {}",
+        first.len(), leased, recovered_after.as_secs_f64(), first.len(), exited
+    );
+}
+
+
+// ── Lease renewal (Phase 6B criterion 3) ──────────────────────────────────────────────────────────────────────────
+// A publish that outlasts the 30 s lease must keep its claim: the renewal task extends `lease_until` (owner-fenced, own short
+// transaction, nothing held open across the broker call). Renewal interval is 1 s here; the broker "answers" after 4 s.
+struct SlowOk(Arc<std::sync::Mutex<Vec<i64>>>);
+
+impl bliss_outbox_worker::Publish for SlowOk {
+    async fn publish(&self, _topic: &str, _key: &[u8], payload: &[u8]) -> Result<(), String> {
+        let i = serde_json::from_slice::<Value>(payload).unwrap()["i"].as_i64().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        self.0.lock().unwrap().push(i);
+        Ok(())
+    }
+}
+
+async fn lease_left_secs(db: &Db) -> Option<f64> {
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    let v: Option<f64> = sqlx::query_scalar(
+        "SELECT max(extract(epoch FROM (lease_until - now())))::float8 FROM outbox WHERE lease_owner IS NOT NULL AND published_at IS NULL",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    v
+}
+
+async fn outbox_worker_lease_renewal(db: &Db) {
+    use std::time::{Duration, Instant};
+    clear_outbox(db).await;
+    insert_rows(db, "kr", 3000..3004, 0).await; // 4 rows x 1.5 s = ~6 s of publishing in ONE claim
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut cfg = bliss_outbox_worker::WorkerConfig::new("billing-svc", "billing-svc:renewal-test:outbox");
+    cfg.lease_renew_interval = Duration::from_secs(1);
+    let worker = bliss_outbox_worker::OutboxWorker::new(db.clone(), SlowOk(seen.clone()), cfg);
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let task = worker.spawn(stop_rx);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut first = None;
+    while first.is_none() && Instant::now() < end {
+        first = lease_left_secs(db).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let first = first.expect("claim never leased");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let later = lease_left_secs(db).await.expect("claim vanished mid-publish");
+    assert!(
+        later >= first - 1.0,
+        "lease must have been renewed while the publish was in flight: {first:.1}s left at claim, {later:.1}s left 4 s later (no renewal would leave ~{:.1})",
+        first - 4.0
+    );
+    let end = Instant::now() + Duration::from_secs(15);
+    while outbox_counts(db).await.0 > 0 && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    stop_tx.send(true).unwrap();
+    task.await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![3000, 3001, 3002, 3003], "published once, in order");
+    assert_eq!(outbox_counts(db).await, (0, 0), "nothing unpublished, no lease left behind");
+    println!("LEASE RENEWAL (rust): lease left {first:.1}s at claim, {later:.1}s 4 s later (renewed); 4/4 published in order, 0 leases left");
+}
+
+// One test function on purpose: the worker's process sampler is a once-per-process task spawned on the runtime of the first
+// worker, so the metrics scenario must run first, on the runtime that owns it, before the failure-injection scenario.
+#[tokio::test]
+#[ignore = "requires isolated throwaway PostgreSQL; use tests/run-postgres-tests.sh"]
+async fn outbox_worker_live_metrics_then_failure_injection() {
+    outbox_worker_metrics_live_scrape().await;
+    outbox_worker_live_process_failure_injection().await;
+    let url = std::env::var("BLISS_TEST_BILLING_URL").expect("BLISS_TEST_BILLING_URL");
+    let mut config = DbConfig::new("billing-svc-renewal-test", url);
+    config.privileged_role = PrivilegedRolePolicy::Warn;
+    let db = Db::connect(&config).await.expect("test DB");
+    outbox_worker_lease_renewal(&db).await;
+}
+
+// ── Rust OS-process kill during publishing (Phase 6B criterion 9) ───────────────────────────────────────────────────
+// The test binary re-executes itself (`--exact outbox_worker_oskill_child`, OSKILL_CHILD=1) as a REAL worker process whose publish
+// records the row it "wrote" to a file and then never returns (a frozen broker). The parent SIGKILLs that process — no destructor,
+// no release runs. Expected: rows stay leased and unpublished; an immediate replacement gets nothing (no stale/early reclaim);
+// after the lease expires the replacement recovers every row in per-key order; the dead worker's written row is republished
+// (at-least-once duplicate); no stuck leases.
+struct FileThenHang(std::path::PathBuf);
+
+impl bliss_outbox_worker::Publish for FileThenHang {
+    async fn publish(&self, _topic: &str, _key: &[u8], payload: &[u8]) -> Result<(), String> {
+        let i = serde_json::from_slice::<Value>(payload).unwrap()["i"].as_i64().unwrap();
+        std::fs::write(&self.0, format!("{i}\n")).unwrap();
+        std::future::pending::<()>().await;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "child half of outbox_worker_os_process_kill; does nothing unless OSKILL_CHILD=1"]
+async fn outbox_worker_oskill_child() {
+    if std::env::var("OSKILL_CHILD").is_err() {
+        return;
+    }
+    let url = std::env::var("BLISS_TEST_BILLING_URL").unwrap();
+    let mut config = DbConfig::new("billing-svc-oskill-child", url);
+    config.privileged_role = PrivilegedRolePolicy::Warn;
+    let db = Db::connect(&config).await.unwrap();
+    let mark = std::path::PathBuf::from(std::env::var("OSKILL_MARK").unwrap());
+    let worker = bliss_outbox_worker::OutboxWorker::new(
+        db,
+        FileThenHang(mark),
+        bliss_outbox_worker::WorkerConfig::new("billing-svc", "billing-svc:oskill-test:outbox"),
+    );
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let _ = worker.spawn(rx).await; // runs until the parent kills the process
+}
+
+#[tokio::test]
+#[ignore = "requires isolated throwaway PostgreSQL; use tests/run-postgres-tests.sh"]
+async fn outbox_worker_os_process_kill() {
+    use std::time::{Duration, Instant};
+    let url = std::env::var("BLISS_TEST_BILLING_URL").expect("BLISS_TEST_BILLING_URL");
+    assert!(url.contains("billing-test"));
+    let mut config = DbConfig::new("billing-svc-oskill-test", url);
+    config.privileged_role = PrivilegedRolePolicy::Warn;
+    let db = Db::connect(&config).await.expect("test DB");
+    bliss_db::migrate::run_with_lock_key(&db, Path::new(MIGRATIONS), "billing-svc:migrations").await.expect("migrations");
+    clear_outbox(&db).await;
+    insert_rows(&db, "ko", 4000..4005, 0).await;
+
+    let mark = std::env::temp_dir().join(format!("oskill-mark-{}", std::process::id()));
+    let _ = std::fs::remove_file(&mark);
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "outbox_worker_oskill_child", "--test-threads=1", "--nocapture"])
+        .env("OSKILL_CHILD", "1")
+        .env("OSKILL_MARK", &mark)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn child worker process");
+    let end = Instant::now() + Duration::from_secs(30);
+    while !mark.exists() && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(mark.exists(), "child worker never started publishing");
+    child.kill().expect("SIGKILL the worker process"); // std::process::Child::kill is SIGKILL on Unix
+    let _ = child.wait();
+    let killed_at = Instant::now();
+    let written: Vec<i64> = std::fs::read_to_string(&mark).unwrap().lines().map(|l| l.parse().unwrap()).collect();
+
+    let (unpublished, leased) = outbox_counts(&db).await;
+    assert_eq!((unpublished, leased), (5, 5), "after SIGKILL: nothing published, the whole claim still leased");
+
+    let rec = Recorder { seen: Arc::default(), hang_after_record: false };
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let replacement = bliss_outbox_worker::OutboxWorker::new(
+        db.clone(),
+        rec.clone(),
+        bliss_outbox_worker::WorkerConfig::new("billing-svc", "billing-svc:oskill-test:outbox"),
+    )
+    .spawn(stop_rx);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(rec.seen.lock().unwrap().is_empty(), "replacement must not take rows while the dead worker's lease is still live");
+    let end = Instant::now() + Duration::from_secs(45);
+    while outbox_counts(&db).await.0 > 0 && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let recovered_after = killed_at.elapsed();
+    stop_tx.send(true).unwrap();
+    replacement.await.unwrap();
+    assert_eq!(outbox_counts(&db).await, (0, 0), "every row recovered, no stuck lease");
+    assert_eq!(*rec.seen.lock().unwrap(), (4000..4005).collect::<Vec<i64>>(), "per-key order, nothing lost");
+    println!(
+        "OS-PROCESS KILL (rust): child process wrote {written:?} then was SIGKILLed; replacement got 0 for 3 s, recovered all 5 in order {:.1}s after the kill (lease expiry); the child's written row(s) republished (at-least-once duplicate); 0 stuck leases",
+        recovered_after.as_secs_f64()
+    );
+}
+
+// ── Stale-worker renewal / fencing (Phase 6B criterion 9) ─────────────────────────────────────────────────────────
+// Worker A (the real `OutboxWorker`, publish in flight, renewal every 1 s) loses its claim: another owner (B) reclaims the rows.
+// A's live renewal task keeps running with A's OLD token: it must affect ZERO rows, never extend B's lease, and end by itself;
+// B keeps ownership and completes; A's late completion is fenced. Exercised on real PostgreSQL through the real worker.
+#[tokio::test]
+#[ignore = "requires isolated throwaway PostgreSQL; use tests/run-postgres-tests.sh"]
+async fn outbox_worker_stale_renewal_cannot_extend_a_reclaimed_claim() {
+    use std::time::{Duration, Instant};
+    let url = std::env::var("BLISS_TEST_BILLING_URL").expect("BLISS_TEST_BILLING_URL");
+    assert!(url.contains("billing-test"));
+    let mut config = DbConfig::new("billing-svc-stale-test", url);
+    config.privileged_role = PrivilegedRolePolicy::Warn;
+    let db = Db::connect(&config).await.expect("test DB");
+    bliss_db::migrate::run_with_lock_key(&db, Path::new(MIGRATIONS), "billing-svc:migrations").await.expect("migrations");
+    clear_outbox(&db).await;
+    insert_rows(&db, "kz", 5000..5003, 0).await;
+
+    let a = Recorder { seen: Arc::default(), hang_after_record: true };
+    let mut cfg = bliss_outbox_worker::WorkerConfig::new("billing-svc", "billing-svc:stale-test:outbox");
+    cfg.lease_renew_interval = Duration::from_secs(1);
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let worker_a = bliss_outbox_worker::OutboxWorker::new(db.clone(), a.clone(), cfg).spawn(rx);
+    let end = Instant::now() + Duration::from_secs(10);
+    while a.seen.lock().unwrap().is_empty() && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!a.seen.lock().unwrap().is_empty(), "A never started publishing");
+
+    // B reclaims A's rows (a different claim token, lease 4 s from now)
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    let reclaimed = sqlx::query("UPDATE outbox SET lease_owner = 'worker-B', lease_until = now() + interval '4 seconds' WHERE published_at IS NULL")
+        .execute(tx.conn()).await.unwrap().rows_affected();
+    tx.commit().await.unwrap();
+    assert_eq!(reclaimed, 3);
+
+    // several of A's renewal ticks pass with A's stale token: B's lease must NOT be extended
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    let (owners, max_left): (i64, f64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE lease_owner = 'worker-B'), max(extract(epoch FROM (lease_until - now())))::float8 FROM outbox WHERE published_at IS NULL",
+    )
+    .fetch_one(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(owners, 3, "B keeps ownership of all three rows");
+    assert!(max_left < 1.0, "A's stale renewal extended B's lease ({max_left:.1}s left; B's 4 s lease should be nearly gone)");
+
+    // B completes; A is gone (its publish never returned)
+    let mut tx = db.begin_system(bliss_db::system::SystemPurpose::CrossOrgWorker).await.unwrap();
+    let done = sqlx::query("UPDATE outbox SET published_at = now(), lease_owner = NULL, lease_until = NULL WHERE lease_owner = 'worker-B' AND published_at IS NULL")
+        .execute(tx.conn()).await.unwrap().rows_affected();
+    tx.commit().await.unwrap();
+    assert_eq!(done, 3);
+    worker_a.abort();
+    let _ = worker_a.await;
+    tokio::time::sleep(Duration::from_millis(1500)).await; // a leaked renewal task would re-lease something now
+    assert_eq!(outbox_counts(&db).await, (0, 0), "everything published, no lease left or re-created");
+    println!("STALE RENEWAL (rust): A's old-token renewal ticks changed nothing; B kept 3/3 rows, lease not extended; B completed; 0 leases left");
 }

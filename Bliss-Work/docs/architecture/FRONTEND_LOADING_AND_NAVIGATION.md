@@ -2,9 +2,9 @@
 
 **Purpose.** How the BlissWork client (web, desktop, mobile-shared code) loads a module, fetches its data, survives slow or failing
 requests, and reports how long that took; plus the measured evidence and the **still-open macOS validation**.
-**Scope.** `packages/app` (routes, query client, retry policy, connection state), `packages/shared/src/api/client.ts` (request layer), the
+**Scope.** `packages/app` (routes, query client, retry policy, connection state, startup/on-demand request audit §7), `packages/shared/src/api/client.ts` (request layer), the
 desktop renderer's `file://` loading. Authentication/refresh behaviour is in [`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](AUTHENTICATION_AND_SESSION_MANAGEMENT.md).
-**Last verified:** 2026-11-04. Measurements were taken on **Linux** (headless Chromium 1243 and real Electron 42.11.18 under Xvfb) against a fake API that answers
+**Last verified:** 2026-11-04 (§1–§6); §7 merged 2026-12-04 and its statuses re-checked by grep in the tree (no tests or app run). Measurements were taken on **Linux** (headless Chromium 1243 and real Electron 42.11.18 under Xvfb) against a fake API that answers
 only `/auth/refresh`. **No macOS measurement exists.** The original ~15 s macOS module-switch delay is **not shown to be resolved**: two ~15 s code paths were found
 and fixed, but whether the Mac was taking either one is unconfirmed (§5).
 
@@ -387,11 +387,65 @@ that 30 s edge, so it is a safety net for honest replays, not a contract to buil
 - Non-English strings for the connection notice and bootstrap screens are unreviewed.
 - Full `packages/app` suite: 28 failures in 6 files (`CallRoom*`, `CallTile`, `CallSpeakerFilmstrip`, `telemetryQueue`, `useWhatsAppMediaForward`) predate and are unrelated to this work.
 
+## 7. API lazy-loading audit (merged from API-LAZY-LOADING-AUDIT.md)
+
+**Purpose.** Which API data the client fetches at startup, on navigation and on demand, and which of those fetches are unnecessary. The audit was written as **audit-only** (code read, nothing changed, no traffic data); three of its recommendations were implemented afterwards. Statuses below were **re-checked by grep in the tree on 2026-12-04** (no tests or app run). Code comments cite "docs/API-LAZY-LOADING-AUDIT.md D1/S3" — in this document that means **audit finding D1** and **plan item S3** below.
+
+**ID collision warning.** The audit's finding IDs **D1–D3** and plan IDs **S1–S4** are unrelated to the macOS-investigation defects **D1–D6** in §5.6/§5.7 above. In this section "audit D1" means the AppShell badge queries; §5.6's D1 is the hung-connection notice.
+
+### 7.1 Findings and status
+
+| ID | Endpoint / screen | Issue | Status (checked 2026-12-04) |
+|---|---|---|---|
+| **D1** | `AppShell` (`packages/app/src/routes/AppShell.tsx`), every `/app/*` mount: `notifications()`, `conversations()`, `channels()`, `useInboxPeers()` | Four **full-list** queries fired on every shell mount only to sum `.unread` for the rail badges; no counts-only endpoint existed. Tasks users paid for Chats/Channels/Mail lists they never opened | **Implemented / unverified (source).** `AppShell` now calls `api.unreadCounts()` (`GET /api/v1/unread-counts`, messaging-svc: `{conversations, channels, inboxPeers}`) and `api.notificationsUnreadCount()` (`GET /api/v1/notifications/unread-count`, notification-svc: `{unreadCount, tasksUnreadCount}`). Handlers exist in Go (`services/messaging-svc/internal/api/api.go:427`, `store/unread_counts.go` + `unread_counts_db_test.go`; `services/notification-svc/internal/httpapi/httpapi.go:83`) and in the Rust ports (`rust-services/messaging-svc`, `notification-svc`: source, not deployed). Whether the current production build serves them was not checked |
+| **S3** (plan for D1) | the three list-badge sources | Replace the full-list badge fetches with lightweight count endpoints; the full lists then fetch once, when `ChatsList`/`ChannelsList`/`MailFolders` first mount | **Implemented / unverified** — same evidence as D1. Accepted trade-off: the first open of a section is now a real fetch rather than a cache hit (the old cache-priming benefit is gone). Parity risk (badge vs list mismatch) is covered only by the Go DB test; no before/after parity run on real accounts is recorded. `queryBridge.tsx` invalidates `qk.unreadCounts` (and the notification-count key) on the same WS events that used to refresh the list-based badges, so real-time badge updates are intended to be unchanged |
+| **S4** (notifications badge) | AppShell `notifications()` | Defer or replace the bell's full list | **Implemented** by the same change: the bell list (`useNotificationPages`, unread and read feeds) loads only when the panel is opened (`notifOpen`); the badge uses the count endpoint. The Tasks rail badge uses the server-computed `tasksUnreadCount` (TASK_* kinds only). The count is every unread notification, not just the ≤ 200 most recent the list endpoint returns (so it is more accurate for deep backlogs) |
+| **S1 / Q2** | `features/AvailablePeople.tsx` (Tasks "Available" bucket) | Called the deprecated org-wide `api.presence()` every 20 s — the endpoint `usePresence.ts` documents as replaced by chunked `POST /presence/query` because polling a whole org does not scale | **Implemented / unverified.** `AvailablePeople.tsx` now uses `usePresence(roster.map(p => p.user.id))`; `grep` finds no remaining caller of `.presence()` (the `presence()` method still exists in `packages/shared/src/api/client.ts`). Not browser-tested |
+| **D2 / S2** | `routes/Search.tsx` | `directory()`, `taskAssigned()`, `tasksSent()` fire on Search mount, not gated on a non-empty query (instant client-side filtering, no round trip per keystroke) | **Not implemented — open product decision.** The queries are still ungated. Side-effect found by grep: `channels()` and `conversations()` are also queried unconditionally in `Search.tsx`; the audit called these cache hits off AppShell, but since D1/S3 AppShell no longer primes them, opening Search first now costs five fetches. Proposed fix: `enabled: query.length > 0` or a short debounce, at the cost of first-keystroke latency (needs product sign-off) |
+| **D3** | `lib/userLabel.ts` `useUserLabels` (Meetings calendar/detail/list) | When `config.graphBase` is not configured, resolving a few names fetches the full `directory()` (no batched resolve endpoint) | **Deployment-dependent; not settled.** The tree's `useUserLabels(ids)` takes the scoped GraphQL path only when `config.graphBase` is set **and** the caller passes `ids`; otherwise it fetches the whole directory. `VITE_GRAPH_BASE` is a build arg in `apps/web/Dockerfile`; the audit noted a prod env that set it — not re-verified (do not read `.env.prod`). Related known limitation: `auth/directory` is refetched by four modules (§6) |
+| **Q3 / O** | Electron auto-start | Packaged builds default to `openAtLogin: true, openAsHidden: true`; the hidden window runs the full renderer, so (once a valid refresh token silently succeeds) AppShell's startup queries fire at every OS boot with no user action | **Mitigated as a consequence of D1/S3/S4** (the startup queries are now two counts, not four lists); no Electron-specific change was or is planned. Not re-checked in `main/index.ts` |
+| **R (org switch)** | AppShell query keys across an org switch | The audit could not tell whether a stale cross-org cache entry could show briefly (**UNKNOWN**) | **Largely superseded.** §1.3 states the single `QueryClient` is cleared on user/org change and `appQueryClient.test.ts` covers "org-switch stale response". Not re-traced for the new `unreadCounts` keys |
+| E1–E4 | Global by design | Auth/session bootstrap (`SessionBootstrap`, `refreshSession()`); the post-auth WebSocket (`WsEventBridge`, `queryBridge.tsx`); Electron sticky task-note delivery (`ws-process.ts` `tasksSticky()`/`stickyPins()`, token-gated); Electron auto-updater (`updater.ts`, launch + 3 min re-check, `app.isPackaged`) | **Kept global, no action** — deferring any of them would break a cross-cutting need |
+
+**Items the audit found correct (no action):** every authenticated route is `React.lazy` and only one matched route mounts at a time (layout routes `MailLayout`/`MeetingsLayout` hold zero queries); feature queries are gated on route params (`enabled: !!channelId`, `!!conversationId`, `!!callId`), so deep links, refresh and logout/login behave like click-through; `BrowserStickies` (`enabled = authed && !isElectron && inApp`) and `MeetingHost` (`enabled: !!callId && !dismissed && sessionStatus==="authed"`) render outside `RequireAuth` but are correctly gated; `CallProvider`, `TelemetryBridge`, `RoomHandoff` fetch nothing eagerly; `WsEventBridge` only `invalidate()`s, which refetches **active** queries and merely marks inactive ones stale, so the socket does not cause eager list fetches; Electron `ws-process.ts` connects and fetches stickies only inside `case "token"` (token forwarded over IPC from the renderer's `refreshSession()`) — not eager regardless of login; sticky/chat-sticky/meeting-invite windows contain no network code; the Electron meeting window opens its own second `WsClient` (`CallWindow.tsx` → `useConnectEventBridge()`), correctly scoped to the call. No blind prefetch was found: every prefetch has a stated consumer. Nothing in the audited fetch paths goes through Kafka/NATS.
+
+### 7.2 Request inventory (audit, with the post-D1 delta)
+
+| Section | Requests when the section is opened | Notes |
+|---|---|---|
+| Shell (every `/app/*` mount) | **now:** `unread-counts`, `notifications/unread-count` (**was:** `notifications()`, `conversations()`, `channels()`, `inboxPeers`) | the old four were the audit's single high-impact finding |
+| Tasks | `taskAssigned()` (`Tasks.tsx`), `tasksSent()` ("mine" view), `directory()` and `taskAvailability()` with a 30 s poll (`TasksList` via `useAvailability`) | zero overlap with the shell's queries; poll runs while any Tasks sub-view is open |
+| Channels | `channels()` (list pane; was a cache hit, now first-open fetch), `channelMessages(id)`, `channelReadReceipts(id)` 30 s poll while the channel is open; "browse" tab: `openChannels` infinite query on explicit tab choice | |
+| Chats | `conversations()` (list pane, now first-open fetch); `messages(id)`/`reactions(id)` only once a chat is selected (`DMView` mounts on `selectedId`) | `/app/chats` is one route |
+| Mail | `useInboxPeers()` (`MailFolders`), unified inbox feed (`MailList`), `thread(id)`/`mail(id)` on open | |
+| Meetings | `myCallsInRange()` (calendar), `myCalls()`/`callHistory` (list; past bucket) | name resolution via `useUserLabels` (D3) |
+| Members | `directory()` (`MembersList`), `memberActivity()` 60 s poll (admin-only), `listMembers()`/`directory()` on profile | no overlap with the shell |
+| Presence | chunked `presenceOf(batch)`, 20 s per batch, only while a consuming list (ChatsList/MembersList/DMView/AvailablePeople) is mounted; `onCallUserIds()` 20 s | org-wide `presence()` no longer called (S1) |
+
+**Cache overrides found repo-wide (audit §M)**, global default `staleTime: 10_000`, `refetchOnWindowFocus: false`: `BrowserStickies` focus refetch + `staleTime` 5 s (gated); `Tasks`/`MailList`/`MailTask` `qk.taskPins` focus refetch (desktop-only; repeated pattern, code-quality note); `MailCompose` `staleTime: Infinity` (composer is the only writer); `MeetingHost`/`CallWindow` `staleTime: 0` (gated); `MemberDetail`/`MembersList` `memberActivity` 60 s (shared key); `useAttachmentLinks` 8 min (matches a 10 min signed-URL TTL); `ChannelView` read receipts 30 s; `useStaticMap` `Infinity`; `useAvailability` 30 s + focus refetch; `usePresence` 20 s. No "leave → return → needless refetch" case was found.
+
+### 7.3 Measurements and method
+
+- **Request count at startup** — *counted from code paths, not measured*: for a Tasks-only user the audit listed 8 startup-adjacent requests of which 4 (the old AppShell lists) belonged to services never opened. No request-volume, analytics, query-plan or production-traffic data was used; the DB/Redis impact of the count endpoints is an **ESTIMATE** (a `COUNT()`/aggregate instead of a full row scan with joins), not a measurement. No before/after network-log comparison of the implemented change is recorded (audit validation test 10, §7.4 item 5).
+- The only *measured* navigation/request evidence is in §3 (Linux, fake API). The audit itself recorded no timings.
+- Same-count/different-cost note: the post-S3 startup has the same number of shell requests but each returns a number, so the saving is bytes and DB work, not call count.
+
+### 7.4 Open work and decisions
+
+1. **S2 (Search gating)** — product decision; unchanged. If taken, also decide whether `channels()`/`conversations()` in `Search.tsx` should be gated too (see D2 side-effect).
+2. **Parity verification of S3** — compare each count with summing `.unread` over the old full-list response across real accounts (zero unread, some, org-wide edge cases); the audit called this a hard requirement before shipping.
+3. **Deployment check** — confirm which build production serves for `unread-counts` / `unread-count` (frontend and Go or Rust backend); the Rust handlers are source-only.
+4. **D3** — re-verify `VITE_GRAPH_BASE` in the production build and consider passing `ids` from remaining name-resolving callers.
+5. Validation plan not run (audit §T): startup (only the two counts fire), Channels/Tasks/Mail open, direct-route load, refresh, tab-switch inside 10 s `staleTime`, cache reopen of Members within `staleTime`, logout/login (extended to check org-switch cache keying), and a fresh-login network-log before/after comparison.
+6. **Rollback** (audit): revert `AppShell` to the full-list `queryFn`s; the new endpoints can stay deployed unused. For S1 revert `AvailablePeople.tsx`; for S2 revert the `enabled` condition.
+
+**Risks recorded by the audit:** badge/list count mismatch after the S3 swap (visible to every user; mitigated by parity testing); one extra round trip on first section open (accepted); Search feels slower on first keystroke if S2 ships; none of S1–S4 touches auth, WS lifecycle or delivery guarantees. Making every AppShell query lazy *without* count endpoints was explicitly rejected (it would trade a load reduction for loss of accurate unopened-section badges).
+
 ## Related documentation
 
-[`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](AUTHENTICATION_AND_SESSION_MANAGEMENT.md) · [`../API-LAZY-LOADING-AUDIT.md`](../API-LAZY-LOADING-AUDIT.md) (backend-side lazy loading: the unread-counts endpoints, kept because code cites it) ·
-[`../PERFORMANCE_REMEDIATION_STATUS.md`](../PERFORMANCE_REMEDIATION_STATUS.md) · [macOS Apple Silicon release runbook](../macos/MACOS_RELEASE_DECISION.md#merged-record-macos-apple-silicon-release-runbook). Harness scripts (outside the repo): `~/scratch-nav-perf/`
-(`e2e-nav.mjs`, `e2e-desktop.mjs`, `chunk-cold.mjs`, `mac-capture.js`). Three earlier reports were merged here; the previous `MODULE_NAVIGATION_PERFORMANCE.md` is the unabridged source (until this cleanup).
+[`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](AUTHENTICATION_AND_SESSION_MANAGEMENT.md) · 
+[`../PERFORMANCE_REMEDIATION_STATUS.md`](../PERFORMANCE_REMEDIATION_STATUS.md) · [macOS Apple Silicon release runbook](../macos/MACOS_LINUX_APP_PACKAGING.md#1011-apple-silicon-release-runbook-workflow-path). Harness scripts (outside the repo): `~/scratch-nav-perf/`
+(`e2e-nav.mjs`, `e2e-desktop.mjs`, `chunk-cold.mjs`, `mac-capture.js`). Three earlier reports were merged here; the previous `MODULE_NAVIGATION_PERFORMANCE.md` is the unabridged source (until this cleanup). §7 was merged on 2026-12-04 from `API-LAZY-LOADING-AUDIT.md`; code comments that cite that file with "D1/S3" now mean §7 (audit finding D1 / plan item S3).
 
 ## Appendix A — Mac capture script
 Paste into DevTools → Console on a signed-in window. It only clicks rail buttons, reads timings and `__bwNavPerf`, and

@@ -213,7 +213,12 @@
       "hint": "Carte thermique de l'activité — plus la couleur est foncée, plus l'activité est forte",
       "less": "Moins",
       "more": "Plus",
-      "outsideHours": "{{time}} d'activité en plus en dehors de ces horaires"
+      "outsideHours": "{{time}} d'activité en plus en dehors de ces horaires",
+      "timeZone": "Heures affichées en {{zone}}",
+      "noSlots": "L'activité par demi-heure n'a pas été mesurée pour cette période : il n'y a donc pas de carte thermique. Les jours plus anciens ne sont enregistrés qu'en totaux quotidiens.",
+      "unmeasuredDays_one": "{{count}} jour sans données par demi-heure n'est pas affiché",
+      "unmeasuredDays_many": "{{count}} de jours sans données par demi-heure ne sont pas affichés",
+      "unmeasuredDays_other": "{{count}} jours sans données par demi-heure ne sont pas affichés"
     },
     "trend": {
       "title": "Tendance de l'activité",

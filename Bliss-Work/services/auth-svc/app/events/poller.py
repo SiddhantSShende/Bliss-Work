@@ -23,6 +23,12 @@ from .outbox_dlq import (
     payload_bytes,
     quarantine_oversize,
     record_publish_failure,
+    claim_rows,
+    complete_rows,
+    release_failed_rows,
+    release_on_cancel,
+    start_lease_renewal,
+    drain_lock,
 )
 
 _tracer = trace.get_tracer(__name__)
@@ -61,6 +67,10 @@ BACKOFF_CAP_SECONDS = 60.0
 FAILURE_LOG_EVERY = 10
 
 
+async def _bypass_rls(conn) -> None:
+    await conn.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
+
+
 class OutboxPoller:
     def __init__(self) -> None:
         self._lazy_producer = LazyKafkaProducer(
@@ -96,7 +106,11 @@ class OutboxPoller:
                 await asyncio.wait_for(self._task, timeout=5)
             except asyncio.TimeoutError:
                 self._task.cancel()
-        await self._lazy_producer.stop()
+        try:
+            # A frozen broker must not hold the process past its stop grace period: the producer flush is bounded.
+            await asyncio.wait_for(self._lazy_producer.stop(), timeout=5.0)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+            log.warning("outbox_producer_stop_timed_out")
         log.info("outbox_poller_stopped")
 
     async def _run(self) -> None:
@@ -128,6 +142,55 @@ class OutboxPoller:
                 pass
 
     async def _drain_once(self) -> None:
+        # One replica drains per cycle (per-key order); leases handle a crashed drainer's rows.
+        async with drain_lock(lambda: engine.connect(), DRAIN_LOCK_KEY) as got:
+            if not got:
+                return
+            await self._drain_locked()
+
+    async def _drain_locked(self) -> None:
+        producer = await self._ensure_producer()
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
+            owner, rows = await claim_rows(conn, BATCH_LIMIT, service="auth-svc")
+            if not rows:
+                return
+            oversize = [r for r in rows if payload_bytes(r.payload) > MAX_PUBLISH_BYTES]
+            if oversize:
+                await quarantine_oversize(conn, [str(r.id) for r in oversize], service="auth-svc")
+            oversize_ids = {r.id for r in oversize}
+            rows = [r for r in rows if r.id not in oversize_ids]
+        published_ids: list[str] = []
+        failure: BaseException | None = None
+        failed_ids: list[str] = []
+        renewer = start_lease_renewal(engine.begin, owner, prepare=_bypass_rls, commit=False)  # keeps the lease alive if the publish outlasts it
+
+        for row in rows:
+            payload = _redact_for_publish(row.id, row.payload)
+            value = json.dumps(payload).encode("utf-8") if isinstance(payload, (dict, list)) else str(payload).encode("utf-8")
+            try:
+                with _tracer.start_as_current_span(f"{row.topic} send", kind=SpanKind.PRODUCER):
+                    await producer.send_and_wait(topic=row.topic, key=row.kafka_key.encode("utf-8"), value=value, headers=inject_headers())
+            except asyncio.CancelledError:
+                renewer.cancel()
+                await asyncio.shield(release_on_cancel(engine.begin, owner, published_ids, commit=False, prepare=_bypass_rls))
+                raise
+            except Exception as exc:  # noqa: BLE001
+                failure = exc
+                failed_ids = [str(row.id)]
+                break
+            published_ids.append(str(row.id))
+        renewer.cancel()
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
+            if published_ids:
+                await complete_rows(conn, published_ids, owner)
+            if failure is not None:
+                await release_failed_rows(conn, failed_ids, owner, failure, service="auth-svc")
+        if failure is not None:
+            raise failure
+
+    async def _drain_once_legacy(self) -> None:
         """Publish one batch.
 
         ── Why a publish failure is now classified ──────────────────────────

@@ -11,10 +11,6 @@
 import { z } from "zod";
 import {
   BillingBalanceDTO,
-  BillingDonationCheckoutDTO,
-  BillingDonationConfigDTO,
-  BillingDonationDTO,
-  BillingDonationReceiptDTO,
   BillingLedgerEntryDTO,
   BillingPackageDTO,
   BillingPricingEntryDTO,
@@ -198,104 +194,6 @@ export class BillingClient {
       `/api/v1/billing/purchases/${encodeURIComponent(purchaseId)}/confirm`,
       { method: "POST", body: JSON.stringify(body) },
       BillingPurchaseDTO,
-    );
-  }
-  /** Whether donating is possible right now, plus the USD limits/presets and the publishable Razorpay key id.
-   *  `enabled` is the only thing that may switch the Donate button on. */
-  billingDonationConfig() {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.core.req(this.cfg.billingBase, "/api/v1/billing/donations/config", {}, BillingDonationConfigDTO);
-  }
-  /** Records a pending one-time USD donation (any authenticated user may donate; no org credits are
-   *  granted). Nothing is paid here: the donor pays in Razorpay Checkout (`billingCheckoutDonation`), and the
-   *  donation becomes `completed` only when the backend has verified the payment with Razorpay. The same
-   *  idempotency key returns the same donation. */
-  billingInitiateDonation(amountUsd: number, idempotencyKey: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.core.req(
-      this.cfg.billingBase,
-      "/api/v1/billing/donations",
-      {
-        method: "POST",
-        body: JSON.stringify({ amountUsd }),
-        headers: { "idempotency-key": idempotencyKey },
-      },
-      BillingDonationDTO,
-    );
-  }
-  /** Creates (or re-returns) the Razorpay order for a payable donation: 503 when donations are not configured,
-   *  409 when the donation is not payable. */
-  billingCheckoutDonation(donationId: string) {
-    return this.donationPost(donationId, "checkout", BillingDonationCheckoutDTO);
-  }
-  /** Reports Checkout's success callback. This never settles anything by itself: the backend verifies the
-   *  signature and the payment with Razorpay and answers with the authoritative donation. 400 on a bad signature. */
-  billingVerifyDonation(
-    donationId: string,
-    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
-  ) {
-    return this.donationPost(donationId, "verify", BillingDonationDTO, body);
-  }
-  /** Asks the backend to re-sync this donation from Razorpay (used to poll while it is not yet final). */
-  billingRefreshDonation(donationId: string) {
-    return this.donationPost(donationId, "refresh", BillingDonationDTO);
-  }
-  /** Tells the backend the Checkout modal was dismissed without a payment. The server decides whether the
-   *  donation is really cancelled and returns its authoritative state. */
-  billingCancelDonation(donationId: string) {
-    return this.donationPost(donationId, "cancel", BillingDonationDTO);
-  }
-  /** The caller's own donations, newest first. `before` is a donation id (keyset pagination). */
-  billingListDonations(limit = 10, before?: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    const q = new URLSearchParams({ limit: String(limit) });
-    if (before) q.set("before", before);
-    return this.core.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations?${q.toString()}`,
-      {},
-      z.array(BillingDonationDTO),
-    );
-  }
-  billingGetDonation(donationId: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.core.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations/${encodeURIComponent(donationId)}`,
-      {},
-      BillingDonationDTO,
-    );
-  }
-  /** Receipt data for a paid donation (409 until it is paid). */
-  billingDonationReceipt(donationId: string) {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.core.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations/${encodeURIComponent(donationId)}/receipt`,
-      {},
-      BillingDonationReceiptDTO,
-    );
-  }
-
-  private donationPost<T>(donationId: string, action: string, schema: z.ZodType<T, unknown>, body?: unknown): Promise<T> {
-    if (!this.cfg.billingBase) {
-      return Promise.reject(new Error("billing service is not configured"));
-    }
-    return this.core.req(
-      this.cfg.billingBase,
-      `/api/v1/billing/donations/${encodeURIComponent(donationId)}/${action}`,
-      body === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify(body) },
-      schema,
     );
   }
 }

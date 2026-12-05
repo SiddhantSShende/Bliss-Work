@@ -1,0 +1,1 @@
+BENCHMARK: Batch size 50: 186.21 ms (269 msg/s)

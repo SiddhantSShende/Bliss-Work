@@ -1,0 +1,37 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/donation_metrics.py	2026-12-04 06:58:19.466486975 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/donation_metrics.py	2026-12-04 07:25:00.817159757 +0000
+@@ -2,22 +2,10 @@
+ infra/observability/prometheus/rules/donations.yml). Labels are never donor- or
+ donation-specific: ids belong in logs, not in metric series.
+ 
+-Reconciliation itself runs in auth-svc's billing-sync job and is reported there
+-(`blisswork_billing_sync_donations_*`); these are what billing-svc can see."""
++Donations are BlissWork-only: reconciliation (app/jobs/run_donation_reconciliation.py) runs in billing-svc against
++Razorpay's own API and is counted here; no AEIV metric exists because AEIV takes no part in donations."""
+ from prometheus_client import Counter
+ 
+-SNAPSHOT_MISMATCH = Counter(
+-    "billing_donation_snapshot_mismatch_total",
+-    "AEIV state refused because its amount, organisation, user or order disagreed with what "
+-    "billing-svc stored, or a refund total would have decreased. Money or a state nobody can explain: "
+-    "a person must look (grep aeiv_donation_snapshot_mismatch).",
+-)
+-SNAPSHOTS = Counter(
+-    "billing_donation_snapshots_total",
+-    "AEIV donation snapshots handled, by outcome (applied, unchanged, stale, mismatch, orphaned, invalid) "
+-    "and trigger (event, pull).",
+-    ["outcome", "trigger"],
+-)
+ RATE_LIMITED = Counter(
+     "billing_donation_rate_limited_total",
+     "Donation creations refused because the user exceeded DONATION_MAX_PER_HOUR.",
+@@ -37,9 +25,6 @@
+     "billing_donation_anomalies_total",
+     "Provider data that disagreed with the stored donation (amount, currency, order, duplicate capture, missing capture): "
+     "a person must look (grep donation_anomaly).", ["kind"])
+-PROVIDER_EVENTS = Counter(
+-    "billing_donation_provider_events_total",
+-    "AEIV-forwarded events handled, by outcome (processed, duplicate, ignored, retry, failed).", ["outcome"])
+ SIGNATURE_REJECTED = Counter("billing_donation_checkout_signature_rejected_total", "Checkout callbacks whose Razorpay signature did not verify.")
+ REFUNDS = Counter("billing_donation_refunds_total", "Donation refund requests, by result (requested, processed, pending, failed, ambiguous).", ["result"])
+ RECONCILED = Counter("billing_donation_reconciled_total", "Donations visited by reconciliation, by outcome.", ["outcome"])

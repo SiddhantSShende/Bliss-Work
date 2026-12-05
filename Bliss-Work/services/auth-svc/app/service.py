@@ -804,7 +804,7 @@ async def rotate_refresh_token(
         await conn.execute(
             text(
                 """
-                SELECT id, user_id, family_id, rotated_to, revoked, expires_at
+                SELECT id, user_id, family_id, rotated_to, revoked, replay_granted_at, expires_at
                 FROM refresh_tokens
                 WHERE token_hash = :hash
                 FOR UPDATE
@@ -853,10 +853,21 @@ async def rotate_refresh_token(
                 )
             ).first()
         fresh_replay = (
+            row.replay_granted_at is None
+            and
             successor is not None
             and successor.is_latest_in_family
             and (now - successor.issued_at) <= REFRESH_REPLAY_GRACE
         )
+        if fresh_replay:
+            await conn.execute(
+                text(
+                    """UPDATE refresh_tokens
+                       SET replay_granted_at = now()
+                       WHERE id = :id AND replay_granted_at IS NULL"""
+                ),
+                {"id": str(row.id)},
+            )
         if not fresh_replay:
             await conn.execute(
                 text("UPDATE refresh_tokens SET revoked = true WHERE family_id = :fam"),

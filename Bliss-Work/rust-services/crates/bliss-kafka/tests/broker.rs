@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bliss_config::Env;
 use bliss_kafka::partitioner::hash_partition;
@@ -285,4 +285,93 @@ async fn plaintext_client_against_the_sasl_listener_is_refused() {
         .await
         .expect("must not hang");
     assert!(r.is_err());
+}
+
+#[tokio::test]
+#[ignore = "benchmark - needs throwaway broker"]
+async fn benchmark_concurrent_publish() {
+    let topic = var("BLISS_TEST_TOPIC");
+    let brokers = brokers("BLISS_TEST_KAFKA");
+    
+    // Test batch sizes
+    let batch_sizes = [1, 10, 50, 100, 500];
+    
+    for &size in &batch_sizes {
+        let messages = batch("bench", size);
+        
+        // Benchmark: Current batch publish (already concurrent across partitions)
+        let producer = Producer::new(
+            brokers.clone(),
+            topic.clone(),
+            SecurityConfig::plaintext(),
+        );
+        
+        let start = Instant::now();
+        producer.publish(&messages).await.unwrap();
+        let elapsed = start.elapsed();
+        
+        let result = format!("BENCHMARK: Batch size {}: {:.2} ms ({:.0} msg/s)", 
+            size, 
+            elapsed.as_secs_f64() * 1000.0,
+            size as f64 / elapsed.as_secs_f64()
+        );
+        eprintln!("{}", result);
+        std::fs::write(format!("/work/tmp/kafka_benchmark_results_{}.txt", size), &result).ok();
+        
+        // Verify messages were published
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "benchmark - needs throwaway broker"]
+async fn benchmark_sequential_vs_batch() {
+    let topic = var("BLISS_TEST_TOPIC");
+    let brokers = brokers("BLISS_TEST_KAFKA");
+    let size = 100;
+    let messages = batch("bench", size);
+    
+    // Sequential: publish one at a time (simulating old send_and_wait)
+    let producer_seq = Producer::new(
+        brokers.clone(),
+        topic.clone(),
+        SecurityConfig::plaintext(),
+    );
+    
+    let start = Instant::now();
+    for msg in &messages {
+        producer_seq.publish(&[msg.clone()]).await.unwrap();
+    }
+    let seq_elapsed = start.elapsed();
+    
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    
+    // Batch: publish all at once (new send_batch_and_wait equivalent)
+    let producer_batch = Producer::new(
+        brokers.clone(),
+        topic.clone(),
+        SecurityConfig::plaintext(),
+    );
+    
+    let start = Instant::now();
+    producer_batch.publish(&messages).await.unwrap();
+    let batch_elapsed = start.elapsed();
+    
+    let seq_result = format!("BENCHMARK: Sequential ({} msgs): {:.2} ms ({:.0} msg/s)", 
+        size, 
+        seq_elapsed.as_secs_f64() * 1000.0,
+        size as f64 / seq_elapsed.as_secs_f64()
+    );
+    let batch_result = format!("BENCHMARK: Batch ({} msgs): {:.2} ms ({:.0} msg/s)", 
+        size, 
+        batch_elapsed.as_secs_f64() * 1000.0,
+        size as f64 / batch_elapsed.as_secs_f64()
+    );
+    let speedup_result = format!("BENCHMARK: Speedup: {:.2}x", seq_elapsed.as_secs_f64() / batch_elapsed.as_secs_f64());
+    eprintln!("{}", seq_result);
+    eprintln!("{}", batch_result);
+    eprintln!("{}", speedup_result);
+    std::fs::write("/work/tmp/kafka_benchmark_seq.txt", &seq_result).ok();
+    std::fs::write("/work/tmp/kafka_benchmark_batch.txt", &batch_result).ok();
+    std::fs::write("/work/tmp/kafka_benchmark_speedup.txt", &speedup_result).ok();
 }

@@ -422,7 +422,7 @@ pub fn compute(
     let mut out = HashMap::new();
     for (key, ivs) in rows_to_intervals(loaded, settings.meeting_stint_max_hours) {
         let segments = reconcile(&ivs, w0, w1);
-        let mut totals = summarize(&segments, zone);
+        let mut totals = summarize(&segments, zone, w0);
         let cursor: Vec<(i64, i64)> = segments
             .iter()
             .filter(|s| {
@@ -542,6 +542,20 @@ pub fn totals_json(totals: &Totals) -> (Value, Value, Value, Value) {
     )
 }
 
+/// `rec_by_slot`: the sparse `{"<slot index>": ms}` of ACTIVE time per 30-minute slot of the day window,
+/// the same convention as `rec_by_hour`. Slot 0 starts at the window start (00:00 UTC in production).
+pub fn slots_json(totals: &Totals) -> Value {
+    Value::Object(
+        totals
+            .by_slot
+            .iter()
+            .enumerate()
+            .filter(|(_, ms)| **ms != 0)
+            .map(|(slot, ms)| (slot.to_string(), json!(ms)))
+            .collect(),
+    )
+}
+
 async fn write(
     tx: &mut Tx,
     org: Uuid,
@@ -554,16 +568,18 @@ async fn write(
         "INSERT INTO activity_daily ( \
              org_id, user_id, day, rec_active_ms, rec_idle_ms, rec_away_ms, rec_meeting_ms, \
              rec_task_active_ms, rec_unknown_ms, rec_online_ms, rec_by_source, rec_by_hour, \
-             rec_by_task, rec_anomalies, reconciled_at, computed_at) \
+             rec_by_task, rec_anomalies, rec_by_slot, reconciled_at, computed_at) \
          VALUES ($1, $2, CAST($3 AS date), $4, $5, $6, $7, $8, $9, $10, CAST($11 AS jsonb), \
-                 CAST($12 AS jsonb), CAST($13 AS jsonb), CAST($14 AS jsonb), now(), now()) \
+                 CAST($12 AS jsonb), CAST($13 AS jsonb), CAST($14 AS jsonb), CAST($15 AS jsonb), \
+                 now(), now()) \
          ON CONFLICT (org_id, user_id, day) DO UPDATE SET \
              rec_active_ms = EXCLUDED.rec_active_ms, rec_idle_ms = EXCLUDED.rec_idle_ms, \
              rec_away_ms = EXCLUDED.rec_away_ms, rec_meeting_ms = EXCLUDED.rec_meeting_ms, \
              rec_task_active_ms = EXCLUDED.rec_task_active_ms, rec_unknown_ms = EXCLUDED.rec_unknown_ms, \
              rec_online_ms = EXCLUDED.rec_online_ms, rec_by_source = EXCLUDED.rec_by_source, \
              rec_by_hour = EXCLUDED.rec_by_hour, rec_by_task = EXCLUDED.rec_by_task, \
-             rec_anomalies = EXCLUDED.rec_anomalies, reconciled_at = now()",
+             rec_anomalies = EXCLUDED.rec_anomalies, rec_by_slot = EXCLUDED.rec_by_slot, \
+             reconciled_at = now()",
     )
     .bind(org)
     .bind(user)
@@ -579,6 +595,7 @@ async fn write(
     .bind(by_hour.to_string())
     .bind(by_task.to_string())
     .bind(anomalies.to_string())
+    .bind(slots_json(totals).to_string())
     .execute(tx.conn())
     .await
     .map(|_| ())
@@ -840,6 +857,14 @@ mod tests {
             "only non-zero hours, keyed by hour number"
         );
         assert_eq!(by_task.as_object().unwrap().len(), 20, "the top 20 tasks");
+        totals.by_slot = vec![0; 48];
+        totals.by_slot[18] = 1_800_000;
+        totals.by_slot[19] = 7;
+        assert_eq!(
+            slots_json(&totals),
+            json!({"18": 1_800_000, "19": 7}),
+            "sparse, keyed by slot index like rec_by_hour"
+        );
         assert!(by_task.get("t24").is_some() && by_task.get("t04").is_none());
         assert_eq!(anomalies, json!([]));
     }

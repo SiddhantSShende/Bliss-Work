@@ -7,7 +7,7 @@ Two defects, both reproduced before the fix (see the report):
      delivered event 3 hid a missed event 2 for good.
 
 Real Postgres at the RLS-scoped role, the real inbox / state machine, the in-repo AEIV simulator.
-billing-svc is the in-memory fake from test_donation_flow (its own version rules have their own tests).
+The events are the feed_support vehicle (orphan subscription events), so the feed mechanics are tested without any donation involvement.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from app.config import settings
 from app.jobs import billing_sync
 from tests.integration.test_aeiv_billing import env  # noqa: F401  (shared fixtures)
 from tests.integration.test_billing_sync_job import job  # noqa: F401
-from tests.integration.test_donation_flow import _status, bsvc, dsnap  # noqa: F401
+from tests.integration.feed_support import VEHICLE_DONE, _status, bsvc, vehicle  # noqa: F401
 
 pytestmark = pytest.mark.integration
 D = timedelta
@@ -33,11 +33,9 @@ D = timedelta
 
 # ── helpers ─────────────────────────────────────────────────────────────────────
 
-def paid(e, oid, *, version=1, status="paid", **kw):
-    """A donation event for a fresh donation; returns the issued envelope."""
-    did = str(uuid.uuid4())
-    typ = {"paid": "donation.paid", "refunded": "donation.refunded"}.get(status, "donation.paid")
-    return e.sim.event(typ, dsnap(did, org=oid, status=status, version=version, **kw))
+def paid(e, oid, *, version=1, **kw):
+    """A fresh event the inbox settles exactly once (see feed_support.vehicle); `oid` is accepted for readability."""
+    return vehicle(e, version=version)
 
 
 async def checkpoints(e) -> list[str]:
@@ -49,7 +47,7 @@ async def age_checkpoints(e, hours: int) -> None:
 
 
 def forwarded(e) -> list[str]:
-    """event ids billing-svc was handed, in order (one entry per forwarding)."""
+    """event ids the inbox settled, in order (one entry per settlement)."""
     return [a["eventId"] for a in e.bsvc.applied if a.get("eventId")]
 
 
@@ -73,7 +71,7 @@ async def test_a_cursor_AEIV_refuses_is_recovered_by_reading_the_feed_again_from
     await bsvc.q("INSERT INTO billing_feed_checkpoints (cursor) VALUES ('evt_AEIV_never_heard_of_this') RETURNING 1")
     stats = await run_ok(bsvc)                       # NOT degraded
     assert stats["aeiv"] == "ok" and stats["feed"]["cursor_resets"] == 1
-    assert [await _status(bsvc, i["id"]) for i in (e1, e2)] == ["processed", "processed"]
+    assert [await _status(bsvc, i["id"]) for i in (e1, e2)] == [VEHICLE_DONE, VEHICLE_DONE]
     assert await checkpoints(bsvc) == [e2["id"]], "the refused cursor is gone; the checkpoint is a real AEIV id"
     bsvc.sim.feed_afters.clear()
     stats = await run_ok(bsvc)
@@ -162,7 +160,7 @@ async def test_auth_rate_limit_and_server_failures_leave_the_checkpoint_alone_an
     assert ei.value.status == answer.status_code
     assert await checkpoints(bsvc) == [first["id"]], "no reset, no deleted checkpoint"
     bsvc.sim.feed_forced = None
-    assert await reconcile.pull_events() == 1 and await _status(bsvc, second["id"]) == "processed"
+    assert await reconcile.pull_events() == 1 and await _status(bsvc, second["id"]) == VEHICLE_DONE
     assert forwarded(bsvc).count(second["id"]) == 1
 
 
@@ -194,7 +192,7 @@ async def test_A_a_missed_middle_event_is_recovered_and_the_delivered_one_is_not
     assert (await bsvc.post(e3)).status_code == 200
     assert forwarded(bsvc) == [e1["id"], e3["id"]]
     assert await reconcile.pull_events() == 1            # only e2 is new
-    assert await _status(bsvc, e2["id"]) == "processed"
+    assert await _status(bsvc, e2["id"]) == VEHICLE_DONE
     assert sorted(forwarded(bsvc)) == sorted([e1["id"], e2["id"], e3["id"]]) and len(forwarded(bsvc)) == 3, \
         "every event reached billing-svc exactly once"
     assert await checkpoints(bsvc) == [e3["id"]]
@@ -220,7 +218,7 @@ async def test_B2_webhooks_and_pulls_racing_each_other_apply_every_event_once(bs
     await asyncio.gather(reconcile.pull_feed(), *(bsvc.post(ev) for ev in evs), reconcile.pull_feed())
     await events.process_pending(limit=50)               # anything the race left for the worker
     assert sorted(forwarded(bsvc)) == sorted(e["id"] for e in evs)
-    assert {r["s"] for r in await bsvc.q("SELECT processing_status AS s FROM billing_events")} == {"processed"}
+    assert {r["s"] for r in await bsvc.q("SELECT processing_status AS s FROM billing_events")} == {VEHICLE_DONE}
 
 
 async def test_a_late_subscription_event_never_rolls_back_a_newer_version(bsvc):
@@ -238,7 +236,7 @@ async def test_a_late_subscription_event_never_rolls_back_a_newer_version(bsvc):
     assert (await bsvc.sub(oid))["member_limit"] == 20 and (await bsvc.sub(oid))["last_event_version"] == 2
 
 
-async def test_C_after_recovery_subscription_and_donation_replay_both_keep_working_in_the_same_run(bsvc):
+async def test_C_after_recovery_subscription_and_plain_event_replay_both_keep_working_in_the_same_run(bsvc):
     oid = await bsvc.org()
     s0 = datetime.now(timezone.utc)
     bsvc.sim.cursor_code = "invalid_cursor"
@@ -259,7 +257,7 @@ async def test_D_an_event_committed_after_a_higher_one_was_served_is_found_by_th
     assert await reconcile.pull_events() == 2            # e1, e3 served
     bsvc.sim.commit(e2["id"])
     stats = await run_ok(bsvc)
-    assert stats["feed"]["late"] == 1 and await _status(bsvc, e2["id"]) == "processed"
+    assert stats["feed"]["late"] == 1 and await _status(bsvc, e2["id"]) == VEHICLE_DONE
     assert sorted(forwarded(bsvc)) == sorted(i["id"] for i in (e1, e2, e3)) and len(forwarded(bsvc)) == 3
     await run_ok(bsvc)
     assert len(forwarded(bsvc)) == 3, "repeating the replay changes nothing"
@@ -277,7 +275,7 @@ async def test_D2_the_replay_starts_at_the_checkpoint_from_the_lookback_ago_not_
     bsvc.sim.commit(e3["id"])
     bsvc.sim.feed_afters.clear()
     res = await reconcile.pull_feed()
-    assert res.late == 1 and await _status(bsvc, e3["id"]) == "processed"
+    assert res.late == 1 and await _status(bsvc, e3["id"]) == VEHICLE_DONE
     assert bsvc.sim.feed_afters == [e4["id"], old2["id"]], "forward from the head, replay from the aged anchor"
     assert old1["id"] not in forwarded(bsvc) or forwarded(bsvc).count(old1["id"]) == 1
 
@@ -340,7 +338,7 @@ async def test_E_a_crash_midway_through_applying_a_replayed_batch_resumes_withou
         await reconcile.pull_feed()
     monkeypatch.setattr(events, "process_event", real)   # "the service restarts"
     st = {r["event_id"]: r["processing_status"] for r in await bsvc.q("SELECT event_id, processing_status FROM billing_events")}
-    assert st == {evs[0]["id"]: "processed", evs[1]["id"]: "received", evs[2]["id"]: "received"}, "all stored, one applied"
+    assert st == {evs[0]["id"]: VEHICLE_DONE, evs[1]["id"]: "received", evs[2]["id"]: "received"}, "all stored, one applied"
     assert await checkpoints(bsvc) == [evs[2]["id"]], "the page and its checkpoint committed together"
     stats = await run_ok(bsvc)
     assert stats["retried"] == 2 and stats["pulled"] == 0

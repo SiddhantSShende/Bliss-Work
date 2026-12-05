@@ -50,6 +50,10 @@ export function registerAuthIpc(deps: AuthIpcDeps): void {
   // tracker, so the renderer needs no platform check of its own.
   ipcMain.handle("activity:drain", (e) => {
     if (!deps.fromMainWindow(e)) return [];
+    // Stop the foreground tracker first so the final open span is closed
+    // and included in the outbox drain — preventing the last span from being
+    // lost to the memory-only outbox after sign-out (see signOut.ts ordering).
+    deps.activityTracker?.stop();
     return deps.activityOutbox.drain(deps.getSessionUserId());
   });
 

@@ -1,0 +1,11 @@
+# app.blissworknetwork.com is the signed-in BlissWork application. It has no
+# public, indexable pages (the public site is blissworknetwork.com), so every
+# response carries "X-Robots-Tag: noindex, nofollow" and index.html carries a
+# matching robots meta tag.
+#
+# The app's pages are NOT disallowed here on purpose: a crawler that is blocked
+# from fetching a URL can never read its noindex, and may still list the bare URL.
+# Only the machine surface is kept out of the crawl.
+User-agent: *
+Disallow: /api/
+Disallow: /downloads/

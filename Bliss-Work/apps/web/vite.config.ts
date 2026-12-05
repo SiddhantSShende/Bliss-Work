@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
+import { envTargetsLoopback, loopbackSourcesInHtml, stripLoopbackFromHtml } from "./src/prodCsp";
 
 /**
  * The service URLs a PRODUCTION bundle cannot be built without.
@@ -79,6 +80,44 @@ function requireServiceUrls(mode: string): Plugin {
   };
 }
 
+/**
+ * Strip loopback (`http://localhost:*`, `ws://localhost:*`) sources from the
+ * <meta> CSP of a PRODUCTION build. The source index.html keeps them because
+ * the dev server needs them; a production page is same-origin (`/api/...`,
+ * `/ws`) and must not allow script-initiated requests to the visitor's
+ * loopback. See src/prodCsp.ts for the full rationale and the exception.
+ *
+ * `apply: "build"` + `mode === "production"`, exactly like requireServiceUrls:
+ * `npm run web` (dev) is untouched. Fails the build if any loopback source is
+ * still present afterwards, so a malformed meta tag cannot slip through.
+ */
+function productionCsp(mode: string): Plugin {
+  return {
+    name: "blisswork:production-csp",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        if (mode !== "production") return html;
+        const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
+        if (envTargetsLoopback(env)) {
+          console.warn(
+            "[blisswork:production-csp] a VITE_*_BASE/VITE_WS_URL points at a loopback host; " +
+              "leaving localhost in the CSP. Do not deploy this bundle to a public origin.",
+          );
+          return html;
+        }
+        const out = stripLoopbackFromHtml(html);
+        const left = loopbackSourcesInHtml(out);
+        if (left.length > 0) {
+          throw new Error(`Production CSP still allows loopback sources after stripping: ${left.join(", ")}`);
+        }
+        return out;
+      },
+    },
+  };
+}
+
 // Web shell. Service base URLs are injected via Vite env (VITE_*) with
 // localhost defaults matching docker-compose port mappings.
 
@@ -95,7 +134,7 @@ function svc(target: string) {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), watchWorkspacePackages(), requireServiceUrls(mode)],
+  plugins: [react(), tailwindcss(), watchWorkspacePackages(), requireServiceUrls(mode), productionCsp(mode)],
   server: {
     port: 5173,
     strictPort: true,

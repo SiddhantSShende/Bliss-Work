@@ -1,4 +1,4 @@
-import { ipcMain } from "electron";
+import { trustedOn } from "./ipc-sender";
 import type { MeetingInviteManager } from "./meeting-invite-manager";
 import type { MeetingWindowManager } from "./meeting-window-manager";
 import { focusMain } from "./main-window-lifecycle";
@@ -19,7 +19,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // the MAIN window ever announces an invite (it is the one running the query
   // bridge that hears call.started/call.waiting/call.ring), so this is guarded
   // by fromMainWindow the same way the auth channels are.
-  ipcMain.on("meeting-invite:show", (e, payload: unknown) => {
+  trustedOn("meeting-invite:show", (e, payload: unknown) => {
     if (!deps.fromMainWindow(e)) return;
     if (!payload || typeof payload !== "object") return;
     const { callId, title, organizer, adhoc, media, ringing } = payload as Record<string, unknown>;
@@ -39,7 +39,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // handling and IncomingMeetingNotice's onIncomingMeetingDismissed). Same
   // sender as meeting-invite:show — only the main window's query bridge hears
   // those events.
-  ipcMain.on("meeting-invite:dismiss", (e, callId: unknown) => {
+  trustedOn("meeting-invite:dismiss", (e, callId: unknown) => {
     if (!deps.fromMainWindow(e)) return;
     if (typeof callId !== "string" || !callId) return;
     deps.meetingInvite.dismiss(callId);
@@ -55,7 +55,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // uses against MeetingWindowManager.all(). Not exploitable today (only the
   // popup's own hardened preload exposes this channel), but nothing stops a
   // future window/preload from picking up the same channel name by accident.
-  ipcMain.on("meeting-invite:act", (e, payload: unknown) => {
+  trustedOn("meeting-invite:act", (e, payload: unknown) => {
     if (!payload || typeof payload !== "object") return;
     const { callId, action } = payload as Record<string, unknown>;
     if (typeof callId !== "string" || !callId) return;
@@ -79,7 +79,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // ahead of it (IncomingMeetingNotice's second call, once the organizer
   // resolves) can't be silently lost. Same handshake as sticky:ready, same
   // sender check as meeting-invite:act above.
-  ipcMain.on("meeting-invite:ready", (e, callId: unknown) => {
+  trustedOn("meeting-invite:ready", (e, callId: unknown) => {
     if (typeof callId !== "string" || !callId) return;
     if (deps.meetingInvite.currentWindow()?.webContents !== e.sender) return;
     try {
@@ -94,7 +94,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // and lib/MeetingSession.tsx's `enter()`, which calls this instead of rendering
   // the room as an overlay when the bridge is present. Ungated: no credentials
   // cross this channel, same trust level as sticky:pin-chat/task:pin.
-  ipcMain.on("meeting-window:open", (_e, payload: unknown) => {
+  trustedOn("meeting-window:open", (_e, payload: unknown) => {
     if (!payload || typeof payload !== "object") return;
     const { callId, media } = payload as Record<string, unknown>;
     if (typeof callId !== "string" || !callId) return;
@@ -108,7 +108,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // manager actually opened — informational only (no credentials), same light
   // shape-check as rtc:send's frame, but worth confirming the sender is who it
   // claims to be rather than trusting an arbitrary payload's own callId.
-  ipcMain.on("meeting-window:status", (e, status: unknown) => {
+  trustedOn("meeting-window:status", (e, status: unknown) => {
     if (!status || typeof status !== "object") return;
     if (typeof (status as Record<string, unknown>).callId !== "string") return;
     if (!deps.meetingWindows.all().some((w) => w.webContents === e.sender)) return;
@@ -118,7 +118,7 @@ export function registerMeetingIpc(deps: MeetingIpcDeps): void {
   // The status pill's hang-up button. Round-trips to the window that actually
   // owns the live LiveKit room — see MeetingWindowManager.requestClose, which
   // reaches the exact same graceful-close handshake the OS close button uses.
-  ipcMain.on("meeting-window:hangup", (_e, callId: unknown) => {
+  trustedOn("meeting-window:hangup", (_e, callId: unknown) => {
     if (typeof callId !== "string" || !callId) return;
     deps.meetingWindows.requestClose(callId);
   });

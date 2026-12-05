@@ -1,0 +1,1 @@
+BENCHMARK: Redis ZSET Memory: used=1.19M, keys=1

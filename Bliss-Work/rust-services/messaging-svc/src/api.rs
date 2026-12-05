@@ -1446,6 +1446,9 @@ pub async fn bulk_task_discussions(
         }
         let mut tasks = Vec::new();
         for part in raw.split(',') {
+            if tasks.len() >= 200 {
+                return Err(ApiError::bad_request("too many taskIds; maximum is 200"));
+            }
             tasks.push(
                 valid_uuid(part.trim()).ok_or_else(|| ApiError::bad_request("invalid taskIds"))?,
             );

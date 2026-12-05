@@ -149,7 +149,33 @@ pub struct SummaryDto {
     pub by_surface: Vec<NamedCount>,
     pub by_action: Vec<NamedCount>,
     pub top_apps: Vec<NamedCount>,
+    /// UTC-hour-of-day by weekday of the stored day. NOT viewer-local; kept for existing consumers. A viewer
+    /// that shows clock hours must use `daily_slots` and convert.
     pub hourly: Vec<Vec<i64>>,
+    /// The timezone whose calendar days key `days` / `daily_slots` (`ROLLUP_TIMEZONE`; UTC in production).
+    pub time_zone: String,
+    /// Width of one `daily_slots` slot.
+    pub bucket_size_minutes: i64,
+    /// What a slot's instants are measured in: always "UTC" (slot `i` of a day covers
+    /// `[starts_at + i*30min, starts_at + (i+1)*30min)` as real instants).
+    pub bucket_basis: String,
+    /// Real 30-minute ACTIVE-time slots per stored day. Empty for the org-wide summary.
+    pub daily_slots: Vec<DaySlots>,
+}
+
+/// One stored day's active time in 30-minute slots.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaySlots {
+    /// The stored day (`YYYY-MM-DD`, in `SummaryDto::time_zone`).
+    pub date: String,
+    /// The UTC instant (ISO-8601, `Z`) at which slot 0 begins.
+    pub starts_at: String,
+    /// Active milliseconds per slot (48 on an ordinary UTC day); `null` when this day has no measured slots:
+    /// a legacy day, or a reconciled day written before slot support. Never a copy of an hourly value.
+    pub active_slots: Option<Vec<i64>>,
+    /// "reconciled" or "legacy" — the quality of the day's other figures.
+    pub measurement: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -187,6 +213,8 @@ pub struct RecColumns {
     pub online_ms: i64,
     pub by_source: Map<String, Value>,
     pub by_hour: Map<String, Value>,
+    /// `rec_by_slot`; `None` when the column is NULL (reconciled before slot support) or was not selected.
+    pub by_slot: Option<Map<String, Value>>,
     pub by_task: Map<String, Value>,
     pub anomalies: Vec<Value>,
 }
@@ -304,6 +332,20 @@ pub fn summary_from_rollup(
     rows: &[DailyRow],
     live: Option<DayBucket>,
     apps: Vec<NamedCount>,
+) -> SummaryDto {
+    summary_with_slots(user_id, start, end, rows, live, apps, false)
+}
+
+/// `summary_from_rollup`, optionally carrying each day's real 30-minute slots (`daily_slots`). Only the
+/// single-member summary asks for them; the org-wide summary needs totals only.
+pub fn summary_with_slots(
+    user_id: &str,
+    start: NaiveDate,
+    end: NaiveDate,
+    rows: &[DailyRow],
+    live: Option<DayBucket>,
+    apps: Vec<NamedCount>,
+    with_slots: bool,
 ) -> SummaryDto {
     let mut days: Vec<DayBucket> = rows.iter().map(bucket_from_row).collect();
     let (mut by_surface, mut by_action, mut by_task) =
@@ -461,7 +503,68 @@ pub fn summary_from_rollup(
         by_action: named(by_action),
         top_apps: apps,
         hourly,
+        time_zone: "UTC".to_owned(),
+        bucket_size_minutes: SLOT_MINUTES,
+        bucket_basis: "UTC".to_owned(),
+        daily_slots: if with_slots {
+            daily_slots(rows)
+        } else {
+            Vec::new()
+        },
     }
+}
+
+const SLOT_MINUTES: i64 = 30;
+/// The most slots a stored day can hold (a 25-hour local day in a non-UTC rollup zone).
+const MAX_SLOTS: usize = 50;
+
+/// The sparse `{"<slot>": ms}` map as a dense vector, at least a day long. Keys that are not slot numbers
+/// and negative values are ignored; a slot past `MAX_SLOTS` is dropped.
+fn dense_slots(sparse: &Map<String, Value>) -> Vec<i64> {
+    let mut dense = vec![0_i64; crate::reconcile::SLOTS_PER_DAY];
+    for (key, ms) in sparse {
+        if !key.is_empty()
+            && key.chars().all(|c| c.is_ascii_digit())
+            && let Ok(index) = key.parse::<usize>()
+            && index < MAX_SLOTS
+        {
+            if dense.len() <= index {
+                dense.resize(index + 1, 0);
+            }
+            dense[index] += int_of(ms).max(0);
+        }
+    }
+    dense
+}
+
+/// One entry per stored day, in day order. `active_slots` is `None` — never a guess — for a legacy day and
+/// for a reconciled day whose `rec_by_slot` is NULL (written before slot support).
+fn daily_slots(rows: &[DailyRow]) -> Vec<DaySlots> {
+    let mut out: Vec<DaySlots> = rows
+        .iter()
+        .map(|row| {
+            let (window_start, _) = day_window(row.day, &UtcZone);
+            DaySlots {
+                date: day_string(row.day),
+                starts_at: chrono::DateTime::from_timestamp_millis(window_start)
+                    .map(|instant| instant.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+                    .unwrap_or_default(),
+                active_slots: row
+                    .rec
+                    .as_ref()
+                    .and_then(|rec| rec.by_slot.as_ref())
+                    .map(dense_slots),
+                measurement: if row.rec.is_some() {
+                    "reconciled"
+                } else {
+                    "legacy"
+                }
+                .to_owned(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.date.cmp(&b.date));
+    out
 }
 
 const SUMMED: usize = 9;
@@ -634,7 +737,7 @@ const DAILY_COLUMNS: &str = "to_char(day, 'YYYY-MM-DD') AS day_text, active_ms::
     by_hour::text AS by_hour, rec_active_ms::bigint AS rec_active_ms, rec_idle_ms::bigint AS rec_idle_ms, \
     rec_away_ms::bigint AS rec_away_ms, rec_meeting_ms::bigint AS rec_meeting_ms, \
     rec_task_active_ms::bigint AS rec_task_active_ms, rec_unknown_ms::bigint AS rec_unknown_ms, \
-    rec_online_ms::bigint AS rec_online_ms, {REC_JSON} rec_by_hour::text AS rec_by_hour, \
+    rec_online_ms::bigint AS rec_online_ms, {REC_JSON} rec_by_hour::text AS rec_by_hour, {REC_SLOT} \
     rec_anomalies::text AS rec_anomalies, (reconciled_at IS NOT NULL) AS reconciled";
 
 fn daily_columns(org_level: bool) -> String {
@@ -645,7 +748,15 @@ fn daily_columns(org_level: bool) -> String {
     } else {
         "rec_by_source::text AS rec_by_source, rec_by_task::text AS rec_by_task,"
     };
-    DAILY_COLUMNS.replace("{REC_JSON}", rec_json)
+    // Only the single-member view draws a heatmap; the org-wide read never fetches the slots.
+    let rec_slot = if org_level {
+        "NULL::text AS rec_by_slot,"
+    } else {
+        "rec_by_slot::text AS rec_by_slot,"
+    };
+    DAILY_COLUMNS
+        .replace("{REC_JSON}", rec_json)
+        .replace("{REC_SLOT}", rec_slot)
 }
 
 fn daily_from_row(row: &sqlx::postgres::PgRow, with_user: bool) -> Result<DailyRow, ApiError> {
@@ -672,6 +783,14 @@ fn daily_from_row(row: &sqlx::postgres::PgRow, with_user: bool) -> Result<DailyR
             online_ms: opt("rec_online_ms")?,
             by_source: json_map(row.try_get("rec_by_source").map_err(read)?),
             by_hour: json_map(row.try_get("rec_by_hour").map_err(read)?),
+            by_slot: row
+                .try_get::<Option<String>, _>("rec_by_slot")
+                .map_err(read)?
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|value| match value {
+                    Value::Object(map) => Some(map),
+                    _ => None,
+                }),
             by_task: json_map(row.try_get("rec_by_task").map_err(read)?),
             anomalies: anomalies
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -925,8 +1044,8 @@ pub async fn member_summary_for(
     tx.commit()
         .await
         .map_err(|error| db_error("commit member summary", error))?;
-    Ok(summary_from_rollup(
-        user_text, start, end, &rows, live, apps,
+    Ok(summary_with_slots(
+        user_text, start, end, &rows, live, apps, true,
     ))
 }
 
@@ -951,6 +1070,9 @@ fn rec_from_totals(totals: &Totals) -> RecColumns {
             .cloned()
             .unwrap_or_default(),
         by_hour,
+        by_slot: crate::reconcile_store::slots_json(totals)
+            .as_object()
+            .cloned(),
         by_task: totals
             .by_task
             .iter()
@@ -1294,6 +1416,7 @@ mod tests {
                 by_source: json!({"cursor_primary": {"ACTIVE": active, "IDLE": 20, "AWAY": 30, "MEETING": 5, "DISCONNECTED": 7}})
                     .as_object().cloned().unwrap(),
                 by_hour: json!({"14": active}).as_object().cloned().unwrap(),
+                by_slot: None,
                 by_task: json!({"task-a": 50, "task-b": 70}).as_object().cloned().unwrap(),
                 anomalies: vec![json!({"code": "many_devices", "level": "info", "value": 6})],
             }),
@@ -1591,5 +1714,101 @@ mod tests {
             .unwrap();
         assert_eq!(top_key(&blob).as_deref(), Some("b"));
         assert_eq!(top_key(&Map::new()), None);
+    }
+    // ── real half-hour slots in the member summary ──────────────────────────────────────────────
+    fn reconciled_with_slots(day: &str, slots: serde_json::Value) -> DailyRow {
+        let mut row = reconciled(day, 3_600_000);
+        if let Some(rec) = row.rec.as_mut() {
+            rec.by_slot = slots.as_object().cloned();
+        }
+        row
+    }
+
+    #[test]
+    fn member_summary_carries_dense_utc_slots_and_the_timezone_contract() {
+        let rows = [reconciled_with_slots(
+            "2026-12-01",
+            json!({"18": 1_800_000, "19": 1_800_000, "x": 5, "99": 5, "-1": 5}),
+        )];
+        let summary = summary_with_slots(
+            "u1",
+            d("2026-12-01"),
+            d("2026-12-01"),
+            &rows,
+            None,
+            vec![],
+            true,
+        );
+        assert_eq!(
+            (
+                summary.time_zone.as_str(),
+                summary.bucket_size_minutes,
+                summary.bucket_basis.as_str()
+            ),
+            ("UTC", 30, "UTC")
+        );
+        let day = &summary.daily_slots[0];
+        assert_eq!(
+            (
+                day.date.as_str(),
+                day.starts_at.as_str(),
+                day.measurement.as_str()
+            ),
+            ("2026-12-01", "2026-12-01T00:00:00.000Z", "reconciled")
+        );
+        let slots = day.active_slots.as_ref().unwrap();
+        assert_eq!(slots.len(), 48);
+        assert_eq!(
+            (slots[18], slots[19], slots.iter().sum::<i64>()),
+            (1_800_000, 1_800_000, 3_600_000),
+            "junk keys are ignored, nothing is invented"
+        );
+        assert_eq!(
+            summary.hourly[1][14], 3_600_000,
+            "the legacy hourly grid keeps its meaning"
+        );
+    }
+
+    #[test]
+    fn legacy_and_slotless_days_are_null_not_fabricated() {
+        let rows = [
+            legacy("2026-11-30", 5_000),
+            reconciled("2026-12-01", 3_600_000),
+        ];
+        let summary = summary_with_slots(
+            "u1",
+            d("2026-11-30"),
+            d("2026-12-01"),
+            &rows,
+            None,
+            vec![],
+            true,
+        );
+        let measured: Vec<(&str, bool, &str)> = summary
+            .daily_slots
+            .iter()
+            .map(|day| {
+                (
+                    day.date.as_str(),
+                    day.active_slots.is_some(),
+                    day.measurement.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            measured,
+            [
+                ("2026-11-30", false, "legacy"),
+                ("2026-12-01", false, "reconciled")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_org_wide_summary_does_not_carry_slots() {
+        let rows = [reconciled_with_slots("2026-12-01", json!({"18": 1}))];
+        let summary =
+            summary_from_rollup("u1", d("2026-12-01"), d("2026-12-01"), &rows, None, vec![]);
+        assert!(summary.daily_slots.is_empty());
     }
 }

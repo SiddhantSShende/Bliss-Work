@@ -16,7 +16,7 @@ and worked, it was simply never scheduled.
 
 > **Host-specific:** these templates target the original host (`/home/ubuntu` checkout, snap Docker, key at
 > `/home/ubuntu/bliss-backup-key.txt`). On any other host use `infra/systemd/install-backup-timers.sh` (dry run
-> by default) which renders correct paths and checks the key file. See `docs/operations/backup-and-restore-audit-2026-11-26.md`.
+> by default) which renders correct paths and checks the key file. See `docs/operations/INCIDENTS_AND_HARDENING.md` (backup and restore audit).
 
 ```sh
 sudo cp infra/systemd/blisswork-backup.* /etc/systemd/system/
@@ -45,6 +45,20 @@ break every scheduled run:
 
 The passphrase is read from `/home/ubuntu/bliss-backup-key.txt` (0600) at run
 time and never written into the unit file, which is world-readable.
+
+### Signed manifests and restore evidence (subscription deletion gate)
+
+`backup-db.sh` also writes `bk-<ts>-<id>.manifest.json` + `.sig`, and `blisswork-restore-test.service` (timer 03:30 UTC, after the 02:30 backup)
+restores the newest set into a throw-away Postgres and writes `<backup_id>.restore-test.json` + `.sig`. Both are signed with an Ed25519 key that
+exists **only on the backup host**; auth-svc holds the public key. Nothing here enables deletion.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `BACKUP_MANIFEST_SIGNING_KEY` | `/etc/blisswork/backup-signing/manifest-ed25519.pem` | Private key (root, 0600). Create once with `scripts/backup-keygen.sh`; never copy it into a container. Without it a backup still runs but writes **no manifest** (exit 3) and deletion stays blocked. |
+| `BACKUP_READ_GID` | `10099` | Group given read access (files 0640, directory 0750) so auth-svc (uid 10001, `group_add`) can read the set through a **read-only** mount. |
+
+Full procedure, field reference, exit codes and the limitations: [`docs/BACKUPS.md`](../../docs/BACKUPS.md#backup-and-restore-verification-runbook-subscription-deletion-gate).
+Not installed or enabled by this repository change; the restore-test timer must be enabled by an operator.
 
 ## blisswork-gc-attachments.{service,timer}
 
@@ -100,7 +114,7 @@ Alerts to journald (`journalctl -t blisswork-vm-memory`) and writes Prometheus t
 metrics. Thresholds (warn <16 GiB, critical <8 GiB, emergency = OOM kill / sustained
 pressure) live in `/etc/default/blisswork-vm-memory`. Unlike the units above it does not
 depend on a `/home/ubuntu` checkout: the script is installed to `/usr/local/sbin`.
-Full detail, install and rollback: `docs/operations/vm-memory-monitoring.md`.
+Full detail, install and rollback: `docs/operations/memory-reservations.md` (VM memory monitor).
 
 ## blisswork-media-disk.{service,timer}
 

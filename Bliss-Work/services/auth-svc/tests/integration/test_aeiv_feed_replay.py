@@ -18,7 +18,7 @@ from tests.aeiv_sim import API_KID
 from tests.integration.test_aeiv_billing import env  # noqa: F401  (shared fixtures)
 from tests.integration.test_aeiv_feed_recovery import age_checkpoints, checkpoints, forwarded, paid, respond
 from tests.integration.test_billing_sync_job import job  # noqa: F401
-from tests.integration.test_donation_flow import _status, bsvc  # noqa: F401
+from tests.integration.feed_support import VEHICLE_DONE, _status, bsvc  # noqa: F401
 
 pytestmark = pytest.mark.integration
 
@@ -160,7 +160,7 @@ async def test_a_late_committing_event_is_found_by_the_forward_read_alone_on_a_c
     await reconcile.pull_feed()
     feed.commit(ids[1])
     res = await reconcile.pull_feed()
-    assert res.applied == 1 and await _status(bsvc, ids[1]) == "processed"
+    assert res.applied == 1 and await _status(bsvc, ids[1]) == VEHICLE_DONE
     assert feed.afters == [None, ids[2]] and (await checkpoints(bsvc))[-1] == ids[1]
     assert sorted(forwarded(bsvc)) == sorted(ids) and len(forwarded(bsvc)) == 3
 
@@ -177,7 +177,7 @@ async def test_a_replay_pass_that_spends_its_budget_resumes_next_run_and_finds_t
     r2 = await reconcile.pull_feed()                        # resumes AFTER x10, does not go back to the anchor
     assert bsvc.sim.feed_afters[1] == xs[9]["id"], "forward read first, then the pass continues where it stopped"
     assert (r2.late, r2.replay_complete, r2.replay_passes_finished) == (1, True, 1)
-    assert await replay_row(bsvc) is None and await _status(bsvc, late["id"]) == "processed"
+    assert await replay_row(bsvc) is None and await _status(bsvc, late["id"]) == VEHICLE_DONE
     assert len(forwarded(bsvc)) == 15 and len(set(forwarded(bsvc))) == 15, "every event applied exactly once"
 
 
@@ -199,7 +199,7 @@ async def test_replay_progress_and_its_page_commit_together_a_failure_inside_the
     assert row["position"] == xs[10]["id"] and row["pages_read"] == 11, "the failed page moved nothing"
     assert not await stored(bsvc, late["id"]), "and its event was rolled back with its progress"
     res = await reconcile.pull_feed()                       # "the service restarts": the same page is read again
-    assert res.late == 1 and res.replay_complete and await _status(bsvc, late["id"]) == "processed"
+    assert res.late == 1 and res.replay_complete and await _status(bsvc, late["id"]) == VEHICLE_DONE
 
 
 async def test_a_finished_pass_is_not_restarted_in_the_same_run_and_the_next_run_starts_a_new_one(bsvc, monkeypatch):
@@ -241,7 +241,7 @@ async def test_a_cursor_AEIV_refuses_mid_pass_restarts_the_pass_from_the_beginni
     assert res.cursor_resets == 1 and res.forward_complete
     for _ in range(3):
         await reconcile.pull_feed()
-    assert await _status(bsvc, late["id"]) == "processed" and len(set(forwarded(bsvc))) == 15
+    assert await _status(bsvc, late["id"]) == VEHICLE_DONE and len(set(forwarded(bsvc))) == 15
 
 
 async def test_a_complete_reread_after_a_refused_forward_cursor_clears_a_pass_in_progress(bsvc):

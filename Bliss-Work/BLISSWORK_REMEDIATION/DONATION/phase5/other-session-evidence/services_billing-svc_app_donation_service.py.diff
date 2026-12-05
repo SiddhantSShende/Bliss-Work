@@ -1,0 +1,111 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/donation_service.py	2026-12-04 06:31:27.597694010 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/donation_service.py	2026-12-04 07:26:09.843528605 +0000
+@@ -4,8 +4,10 @@
+   * billing-svc creates the Razorpay order from the amount IT recorded (integer cents, generated column
+     `amount_minor`); the browser never supplies an amount, currency or status;
+   * a donation changes state ONLY from what Razorpay itself reports for ITS order (`sync_donation`). The browser
+-    callback, an AEIV event and the reconciliation job are all just *triggers* for that one function, so the
+-    rules cannot drift between the paths and a forged or stale trigger cannot settle anything;
++    callback, the donor's status refresh and the scheduled reconciliation job are all just *triggers* for that one
++    function, so the rules cannot drift between the paths and a forged or stale trigger cannot settle anything;
++  * donations are BlissWork-ONLY: no donation record, event or status is ever sent to or accepted from AEIV, and
++    recovery of a payment whose donor closed the browser is the reconciliation job's work, against Razorpay's API;
+   * no network call is made while a row lock is held, except order creation (one row, serialised on purpose so a
+     donation can never own two orders);
+   * every status or refund change writes an audit row (support_donation_transitions).
+@@ -301,7 +303,7 @@
+                 {"rid": r.id, "s": status, "d": str(row.id), "k": key})).first()
+             if matched:
+                 continue
+-        # A refund nobody here requested (made in the Razorpay dashboard, or by AEIV): record it, never ignore it.
++        # A refund nobody here requested (made in the Razorpay dashboard): record it, never ignore it.
+         await db.execute(
+             text("INSERT INTO support_donation_refunds (donation_id, razorpay_refund_id, razorpay_payment_id, amount_minor, "
+                  "status, source, processed_at) VALUES (:d, :rid, :p, :a, :s, 'provider', "
+@@ -468,7 +470,7 @@
+     try:
+         await sync_donation(str(row.id), trigger="verify", actor=principal.user_id)
+     except ProviderUnavailable:
+-        log.warning("donation_verify_deferred", donation_id=str(row.id))  # reconciliation / the AEIV event will finish it
++        log.warning("donation_verify_deferred", donation_id=str(row.id))  # the scheduled reconciliation will finish it
+     async with session() as db:
+         return await _owned(db, donation_id, principal)
+ 
+@@ -502,7 +504,7 @@
+     if row.gateway_order_id:
+         age = (datetime.now(timezone.utc) - row.last_synced_at).total_seconds() if row.last_synced_at else 1e9
+         if age < 2:
+-            return row  # just re-read from Razorpay: a cancel loop must not drain the API quota shared with AEIV
++            return row  # just re-read from Razorpay: a cancel loop must not drain the Razorpay API quota of the (shared) merchant account
+         try:
+             await sync_donation(str(row.id), trigger="cancel", actor=principal.user_id)
+         except ProviderUnavailable:
+@@ -684,10 +686,68 @@
+         stats["refunds_resolved"] = await resolve_ambiguous_refunds(dry_run=dry_run)
+     except ProviderUnavailable:
+         pass
++    try:
++        stats.update(await sweep_disputes(dry_run=dry_run))
++    except ProviderUnavailable:
++        pass
+     log.info("donation_reconcile_done", **stats)
+     return stats
+ 
+ 
++async def sweep_disputes(*, dry_run: bool = False) -> dict:
++    """Provider-side dispute discovery (BlissWork receives no webhook, so nothing announces a new dispute):
++    page through Razorpay's dispute list for the last DONATION_DISPUTE_SWEEP_DAYS days (at most
++    DONATION_DISPUTE_SWEEP_PAGES pages of 100), keep the disputes whose payment is one of OUR donations, and
++    re-derive those donations through sync_donation, which stores the dispute and moves the donation to `disputed`.
++    A dispute already stored in the same provider status costs nothing. Razorpay refusing the call (4xx: e.g. the
++    disputes API is not enabled for the merchant) is logged and skipped, never a failure of the run."""
++    out = {"disputes_seen": 0, "disputes_ours": 0, "disputes_applied": 0}
++    pages = settings.donation_dispute_sweep_pages
++    if pages <= 0:
++        return out
++    now = int(datetime.now(timezone.utc).timestamp())
++    from_ts = now - settings.donation_dispute_sweep_days * 86400
++    views: list[ds.DisputeView] = []
++    try:
++        for page in range(pages):
++            raw = await _provider(rz.list_disputes(from_ts=from_ts, to_ts=now, count=100, skip=page * 100))
++            views += [v for v in (_dispute_view(x) for x in raw) if v is not None]
++            out["disputes_seen"] += len(raw)
++            if len(raw) < 100:
++                break
++            await asyncio.sleep(settings.donation_reconcile_pause_ms / 1000)
++    except ProviderRejected as exc:
++        log.warning("donation_dispute_sweep_rejected", status=exc.status)
++        return out
++    if not views or dry_run:
++        return out
++    async with session() as db:
++        mine = (await db.execute(
++            text("SELECT id, gateway_payment_id FROM support_donations WHERE payment_provider = 'razorpay_usd' "
++                 "AND gateway_payment_id = ANY(CAST(:v AS text[]))"), {"v": sorted({v.payment_id for v in views})})).all()
++        known = {r.razorpay_dispute_id: r.provider_status for r in (await db.execute(
++            text("SELECT razorpay_dispute_id, provider_status FROM support_donation_disputes WHERE razorpay_dispute_id = ANY(CAST(:v AS text[]))"),
++            {"v": [v.id for v in views]})).all()}
++    by_payment = {r.gateway_payment_id: str(r.id) for r in mine}
++    grouped: dict[str, list[ds.DisputeView]] = {}
++    for v in views:
++        did = by_payment.get(v.payment_id)
++        if did is None:
++            continue
++        out["disputes_ours"] += 1
++        if known.get(v.id) == v.provider_status:
++            continue
++        grouped.setdefault(did, []).append(v)
++    for did, ds_list in list(grouped.items())[:20]:
++        try:
++            if await sync_donation(did, trigger="reconcile", note="dispute sweep", extra_disputes=ds_list) == "applied":
++                out["disputes_applied"] += 1
++        except ProviderUnavailable:
++            break
++        await asyncio.sleep(settings.donation_reconcile_pause_ms / 1000)
++    return out
++
++
+ async def resolve_ambiguous_refunds(*, dry_run: bool = False) -> int:
+     """A refund request whose outcome we never saw ('requested' for > 5 minutes) is matched to Razorpay's refund
+     list by the key we put in its notes; if Razorpay has none it never happened, so it is marked failed."""

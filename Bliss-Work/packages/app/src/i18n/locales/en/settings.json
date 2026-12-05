@@ -7,68 +7,6 @@
     "title": "Contact us"
   },
   "support": {
-    "donate": {
-      "title": "Donate to BlissWork",
-      "description": "Support the continued development of BlissWork.",
-      "form": {
-        "amountLabel": "Choose a donation amount (USD)",
-        "custom": "Custom",
-        "customAmountLabel": "Custom amount in USD",
-        "customAmountAriaLabel": "Custom donation amount in USD",
-        "amountHelp": "Minimum ${{min}}; maximum ${{max}}.",
-        "unavailable": "Online donations are temporarily unavailable.",
-        "invalidAmount": "Enter a valid USD amount from ${{min}} to ${{max}}, using up to two decimal places.",
-        "amountAboveLimit": "The largest donation we can accept online is ${{max}}. Please enter a smaller amount.",
-        "startFailed": "Could not start your donation. {{error}}",
-        "notPayable": "This donation can no longer be paid. See your donation history below.",
-        "inProgress": "You already have a donation in progress. Finish or cancel it first, or wait a little before starting another.",
-        "refreshFailed": "Unable to refresh donation status.",
-        "checkAgain": "Check again",
-        "thankYou": "Thank you. Your {{amount}} donation is confirmed.",
-        "paymentFailed": "The payment was not completed. You can try again.",
-        "waitingConfirmation": "Waiting for the payment provider to confirm your payment. This usually takes a few seconds.",
-        "startingCheckout": "Opening secure checkout…",
-        "donateButton": "Donate {{amount}}",
-        "checkoutNote": "Donations are in US dollars (USD) and paid securely with Razorpay Checkout. UPI and net banking are not offered. A donation counts as confirmed only once the payment provider has verified it.",
-        "rateLimited": "You've started several donations recently. Please try again in a while.",
-        "unavailableNotConfigured": "Online donations are not set up yet. Please check back later.",
-        "unavailableDisabled": "Online donations are switched off at the moment.",
-        "unavailableNotOpen": "Online donations are not open yet.",
-        "providerUnavailable": "The payment provider is not responding. Please try again in a moment.",
-        "verifyFailed": "We couldn't verify that payment yet. We're still checking with the payment provider.",
-        "checkoutLoadFailed": "The secure payment window couldn't be loaded. Check your connection and try again.",
-        "confirmingPayment": "Confirming your payment…",
-        "paymentInProgress": "Payment in progress…",
-        "cancelled": "Payment cancelled. No payment was taken.",
-        "confirmationDelayed": "We're still waiting for the payment provider to confirm. Your donation history will update once it does.",
-        "paypalNote": "PayPal is also available."
-      },
-      "status": {
-        "pending": "Pending",
-        "completed": "Successful",
-        "failed": "Failed",
-        "refunded": "Refunded",
-        "partially_refunded": "Partially refunded",
-        "disputed": "Disputed",
-        "processing": "Processing",
-        "cancelled": "Cancelled"
-      },
-      "receipt": {
-        "amount": "Amount",
-        "status": "Status",
-        "refunded": "Amount refunded",
-        "reference": "Reference",
-        "date": "Date",
-        "download": "Download receipt",
-        "downloadFailed": "The receipt couldn't be downloaded. Please try again."
-      },
-      "history": {
-        "title": "Your donations",
-        "empty": "You haven't made any donations yet.",
-        "loadFailed": "Could not load your donation history.",
-        "checkStatus": "Check status"
-      }
-    },
     "onPrem": {
       "title": "Request On-Prem Deployment",
       "description": "Discuss a paid deployment on infrastructure managed by your organization.",

@@ -30,6 +30,7 @@ import (
 	rtcsignal "github.com/task-board/ws-gateway/internal/signal"
 	"github.com/task-board/ws-gateway/internal/store"
 	"github.com/task-board/ws-gateway/internal/tracing"
+	"github.com/task-board/ws-gateway/internal/wsticket"
 )
 
 func main() {
@@ -257,7 +258,39 @@ func main() {
 		})
 	})
 
+	// WebSocket tickets (WS_TICKET_FINAL_DESIGN.md). Invalid configuration is a
+	// startup failure: a typo must never silently disable or weaken the feature.
+	// No WS_TICKET_KEYS = tickets disabled (/ws-ticket answers 404).
+	ticketCfg, err := wsticket.LoadConfig(os.Getenv)
+	if err != nil {
+		log.Error("ws ticket configuration invalid", "err", err)
+		os.Exit(1)
+	}
+	ticketStore := wsticket.NewRedisStore(st.Client())
+	if ticketCfg.Keys == nil {
+		log.Error("ws tickets DISABLED: WS_TICKET_KEYS is not set; POST /ws-ticket answers 404 and clients fall back to the legacy ?token= form")
+	} else {
+		log.Info("ws tickets enabled",
+			"active_kid", ticketCfg.Keys.ActiveKID(),
+			"ttl_s", int(ticketCfg.TTL.Seconds()),
+			"allow_query_token", ticketCfg.AllowQueryToken,
+			"trusted_proxy_hops", ticketCfg.TrustedProxyHops)
+	}
+
 	revokeConsumer := revoke.New(cfg.KafkaBrokers, nodeID, h, log)
+	if ticketCfg.Keys != nil {
+		revokeConsumer.SetOnRevoke(func(_, sessionID string) {
+			ctx, cancel := context.WithTimeout(rootCtx, 2*time.Second)
+			defer cancel()
+			if sessionID == "" {
+				return
+			}
+			if err := ticketStore.MarkRevoked(ctx, wsticket.SIDHash(sessionID)); err != nil {
+				wsmetrics.WSTicketRedisErrors.WithLabelValues("revoke_mark").Inc()
+				log.Warn("ws ticket: could not mark revoked session", "err", err)
+			}
+		})
+	}
 	safego.Go(log, "ws-gateway.session-revoke-consumer", func() { revokeConsumer.Run(rootCtx) })
 
 	// Phase 5: delivery-ack dispatcher. Batches client message.ack frames
@@ -303,6 +336,8 @@ func main() {
 		PushAllowLegacy:          cfg.PushAllowLegacy,
 		PresenceOfflineGrace:     cfg.PresenceOfflineGrace,
 	}, verifier, h, st, dispatcher, hydrator, signalDispatcher, presenceBroadcaster, nodeID, log, rootCtx)
+
+	srv.EnableTickets(ticketCfg, ticketStore)
 
 	handler := tracedHandler(srv)
 

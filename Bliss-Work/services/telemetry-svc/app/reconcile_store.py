@@ -223,7 +223,7 @@ def _compute(intervals, sessions, stints, open_until, counters, shared, w0: int,
     out: dict[tuple[str, str], Totals] = {}
     for key, ivs in _rows_to_intervals(intervals, sessions, stints, open_until).items():
         segs = reconcile(ivs, w0, w1)
-        t = summarize(segs, settings.rollup_timezone)
+        t = summarize(segs, settings.rollup_timezone, w0)
         cur = [(s.start, s.end) for s in segs if s.source == "cursor_primary" and s.state in ("ACTIVE", "FOCUS")]
         conn = [(i.start, i.end) for i in ivs if i.source == "server_derived"]
         m = meta.get(key, {"late_ms": 0, "devices": set()})
@@ -283,11 +283,12 @@ _UPSERT_REC = text(
         org_id, user_id, day,
         rec_active_ms, rec_idle_ms, rec_away_ms, rec_meeting_ms, rec_task_active_ms,
         rec_unknown_ms, rec_online_ms, rec_by_source, rec_by_hour, rec_by_task, rec_anomalies,
-        reconciled_at, computed_at)
+        rec_by_slot, reconciled_at, computed_at)
     VALUES (
         :org, :uid, :day,
         :active, :idle, :away, :meeting, :task_active,
         :unknown, :online, CAST(:by_source AS jsonb), CAST(:by_hour AS jsonb), CAST(:by_task AS jsonb), CAST(:anomalies AS jsonb),
+        CAST(:by_slot AS jsonb),
         now(), now())
     ON CONFLICT (org_id, user_id, day) DO UPDATE SET
         rec_active_ms      = EXCLUDED.rec_active_ms,
@@ -301,9 +302,15 @@ _UPSERT_REC = text(
         rec_by_hour        = EXCLUDED.rec_by_hour,
         rec_by_task        = EXCLUDED.rec_by_task,
         rec_anomalies      = EXCLUDED.rec_anomalies,
+        rec_by_slot        = EXCLUDED.rec_by_slot,
         reconciled_at      = now()
     """
 )
+
+
+def slots_json(t: Totals) -> str:
+    """rec_by_slot: sparse {"<slot index>": active ms}, the same convention as rec_by_hour."""
+    return json.dumps({str(i): ms for i, ms in enumerate(t.by_slot) if ms})
 
 
 def online_ms(t: Totals) -> int:
@@ -323,6 +330,7 @@ async def _write(db: AsyncSession, org: str, user: str, day: date, t: Totals) ->
             "by_hour": json.dumps({str(h): ms for h, ms in enumerate(t.by_hour) if ms}),
             "by_task": json.dumps(dict(sorted(t.by_task.items(), key=lambda kv: -kv[1])[:20])),
             "anomalies": json.dumps(t.anomalies),
+            "by_slot": slots_json(t),
         },
     )
 

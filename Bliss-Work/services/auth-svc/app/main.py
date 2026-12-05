@@ -32,7 +32,6 @@ from .rate_limit import SensitiveRateLimitMiddleware, limiter, rate_limit_handle
 from .routes import aeiv_webhook as aeiv_webhook_routes
 from .routes import auth as auth_routes
 from .routes import billing as billing_routes
-from .routes import billing_donation as billing_donation_routes
 from .routes import captcha as captcha_routes
 from .routes import email_verify as email_verify_routes
 from .routes import internal as internal_routes
@@ -196,7 +195,6 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(captcha_routes.router)
     app.include_router(auth_routes.router)
     app.include_router(billing_routes.router)
-    app.include_router(billing_donation_routes.router)
     app.include_router(aeiv_webhook_routes.router)
     app.include_router(invite_routes.router)
     app.include_router(invite_batch_routes.router)

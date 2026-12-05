@@ -64,6 +64,6 @@ def test_reason_is_additive_and_defaults_to_the_code() -> None:
     resp = auth._refresh_rejected("reused", reason="revoked")
     assert b'"code":"reused"' in resp.body
     assert b'"reason":"revoked"' in resp.body
-    assert b"reason" not in auth._refresh_rejected("expired").body
+    assert b'"reason":"expired"' in auth._refresh_rejected("expired").body
     assert service.RefreshError("expired", "x").reason == "expired"
     assert service.RefreshError("reused", "x", reason="replayed").reason == "replayed"

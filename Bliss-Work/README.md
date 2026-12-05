@@ -121,18 +121,21 @@ and publish with `bash scripts/publish-desktop.sh <dir>`.
 
 ## Docs
 
-The full index — deploy/operate, architecture, security, performance, macOS, user manual and per-component notes — is
-[`docs/README.md`](docs/README.md). The ones you will reach for first:
+The full index — architecture, deploy/operate, security, performance, Rust migration, billing, macOS, user manual and
+per-component notes — is [`docs/README.md`](docs/README.md), which also holds the documentation standards. The ones you will reach for first:
 
 | Doc | What it covers |
 |---|---|
-| [`docs/DEPLOY.md`](docs/DEPLOY.md) | The CI/CD pipeline, required secrets, manual deploy + rollback |
-| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Backups, key rotation, WAF rollout |
-| [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Security and data protection; threat model |
-| [`docs/architecture/SERVICE_ARCHITECTURE.md`](docs/architecture/SERVICE_ARCHITECTURE.md) §5 | Service communication and request paths; the GraphQL gateway (what it fronts, what it must never front, trusted documents) |
+| [`docs/architecture/SERVICE_ARCHITECTURE.md`](docs/architecture/SERVICE_ARCHITECTURE.md) | Service inventory, communication and request paths; the GraphQL gateway (what it fronts, what it must never front, trusted documents) |
+| [`docs/DEPLOY.md`](docs/DEPLOY.md) · [`docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md`](docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md) | The CI/CD pipeline, required secrets, manual deploy + rollback; the map of every deploy/release surface |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) · [`docs/BACKUPS.md`](docs/BACKUPS.md) · [`docs/KEY-ROTATION.md`](docs/KEY-ROTATION.md) | Secrets, TLS, WAF rollout, call recording; backups and point-in-time recovery; key rotation |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Security architecture and data protection, threat model (§10), compliance (§11) |
+| [`docs/ENGINEERING_STATUS.md`](docs/ENGINEERING_STATUS.md) | What is verified, blocked or unresolved right now; technical debt |
 | [`docs/TELEMETRY.md`](docs/TELEMETRY.md) | What the activity record collects, retention, the nightly jobs |
-| [`docs/DESKTOP_RELEASE.md`](docs/DESKTOP_RELEASE.md) · [Microsoft Store submission — BlissWork desktop](docs/DESKTOP_RELEASE.md#merged-record-microsoft-store-submission--blisswork-desktop) | Desktop release; Microsoft Store submission |
-| [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) · [`docs/FEATURE_INVENTORY.md`](docs/FEATURE_INVENTORY.md) | User manual; feature inventory, open questions, screenshot checklist |
+| [`docs/migration/rust/MIGRATION_STATUS.md`](docs/migration/rust/MIGRATION_STATUS.md) · [`rust-services/README.md`](rust-services/README.md) | Rust backend migration status (per service); Rust workspace build/test and shared crates |
+| [`docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md`](docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md) | AEIV subscription/payment integration contract (donations are not supported: [`docs/billing/DONATIONS.md`](docs/billing/DONATIONS.md)) |
+| [`docs/DESKTOP_RELEASE.md`](docs/DESKTOP_RELEASE.md) · [`docs/macos/MACOS_LINUX_APP_PACKAGING.md`](docs/macos/MACOS_LINUX_APP_PACKAGING.md) | Desktop release (Windows/Linux, signing, Microsoft Store); macOS packaging and release decision |
+| [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) · [`docs/FEATURE_INVENTORY.md`](docs/FEATURE_INVENTORY.md) | User manual; feature inventory, FAQ, glossary, screenshot checklist |
 
 ## Layout
 
@@ -140,6 +143,8 @@ The full index — deploy/operate, architecture, security, performance, macOS, u
 packages/{shared,ui,app}          apps/{web,desktop}
 services/{auth-svc,email-worker,task-svc,notification-svc,messaging-svc,integrations-svc,telemetry-svc,ws-gateway,graph-gw,sticky-svc,sticky-relay,billing-svc,region-bridge,doc-converter,shared}
 infra/{postgres,kafka,nginx,caddy}
+rust-services/                    Rust port of the backend, service by service (legacy Go/Python in services/ stays the reference) — see rust-services/README.md
+apps/mobile/                      React Native mobile app — see apps/mobile/README.md
 scripts/   (seed.ts, gen-keys.ts, wait-for.sh, smoke-web.mjs, security-authz.ts)
 Makefile   (make prod-deploy — production deployment, see `make help`)
 ```

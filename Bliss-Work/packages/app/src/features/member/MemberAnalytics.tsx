@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -23,26 +23,26 @@ import { activityRanges, computeRange, type RangeKey } from "../../lib/dateRange
 import { ActivityTrendChart, MiniSparkline, WorkHeatmap } from "./MemberAnalyticsCharts";
 import {
   ActivityOverviewBody,
-  RecentActivityBody,
+  ActivityDistributionBody,
+  PatternsWorthLookBody,
   SectionCard,
   SummaryCard,
+  TodayWorkBody,
   TopAppsBody,
+  WorkRhythmBody,
 } from "./MemberAnalyticsParts";
-import { percentChange, previousRange, weekdayAverages } from "./memberAnalyticsData";
-import { MeasurementBasisCard } from "./MeasurementBasis";
+import { dayInTimeZone, percentChange, previousRange, weekdayAverages } from "./memberAnalyticsData";
 
-/** Analytics for one member. `userId` may be "me" — the server resolves it.
- *  `onViewAllActivity` lets the host switch to its Activity tab. */
-export function MemberAnalytics({
-  userId,
-  onViewAllActivity,
-}: {
-  userId: string;
-  onViewAllActivity?: () => void;
-}) {
+/** Analytics for one member. `userId` may be "me" — the server resolves it. */
+export function MemberAnalytics({ userId }: { userId: string }) {
   const { t } = useTranslation("members");
   const { api } = useRuntime();
   const [range, setRange] = useState<RangeKey>("30d");
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const { from, to } = computeRange(range);
   const prev = previousRange(from, to);
 
@@ -56,11 +56,50 @@ export function MemberAnalytics({
     queryKey: qk.activitySummary(userId, prev.from, prev.to),
     queryFn: () => api.activitySummary(userId, prev),
   });
-  // Newest rows of the Activity tab's own timeline: they feed both the Recent
-  // Activity list and the Last Active card.
-  const { data: recent } = useQuery({
-    queryKey: [...qk.activityTimeline(userId), "analytics-recent"],
-    queryFn: () => api.activityTimeline(userId, { limit: 5 }),
+  const reportTimeZone = data?.timeZone ?? "UTC";
+  const todayDay = dayInTimeZone(clock, reportTimeZone);
+  // The summary carries the telemetry rollup timezone. It is the available
+  // reporting-day authority; no member-specific timezone is stored today.
+  const { data: recent, isLoading: isTimelineLoading, isError: isTimelineError } = useQuery({
+    queryKey: [...qk.activityTimeline(userId), "analytics-today", todayDay],
+    enabled: !!data,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      let cursor: string | undefined;
+      let latestActivityAt: string | null = null;
+      let firstActivityAt: string | null = null;
+      let lastActivityAt: string | null = null;
+      let hasMore = true;
+      while (hasMore) {
+        const page = await api.activityTimeline(userId, { cursor, limit: 200 });
+        if (latestActivityAt == null) latestActivityAt = page.entries[0]?.occurredAt ?? null;
+        let reachedPreviousDay = false;
+        for (const entry of page.entries) {
+          const entryDay = dayInTimeZone(new Date(entry.occurredAt), reportTimeZone);
+          if (entryDay < todayDay) {
+            reachedPreviousDay = true;
+            continue;
+          }
+          if (entryDay === todayDay) {
+            if (firstActivityAt == null || entry.occurredAt < firstActivityAt) firstActivityAt = entry.occurredAt;
+            if (lastActivityAt == null || entry.occurredAt > lastActivityAt) lastActivityAt = entry.occurredAt;
+          }
+        }
+        hasMore = !reachedPreviousDay && page.nextCursor != null;
+        cursor = page.nextCursor ?? undefined;
+      }
+      return { latestActivityAt, firstActivityAt, lastActivityAt };
+    },
+  });
+  const {
+    data: todaySummary,
+    isLoading: isTodaySummaryLoading,
+    isError: isTodaySummaryError,
+  } = useQuery({
+    queryKey: qk.activitySummary(userId, todayDay, todayDay),
+    queryFn: () => api.activitySummary(userId, { from: todayDay, to: todayDay }),
+    enabled: !!data,
+    refetchInterval: 60_000,
   });
 
   const rangePicker = (
@@ -76,7 +115,7 @@ export function MemberAnalytics({
         <div className="flex justify-center p-8"><Spinner /></div>
       </div>
     );
-  if (!data || data.days.length === 0)
+  if (!data)
     return (
       <div className="space-y-6">
         {rangePicker}
@@ -89,8 +128,12 @@ export function MemberAnalytics({
     );
 
   const activeDays = data.days.filter((d) => d.activeMs > 0).length;
-  const entries = recent?.entries ?? [];
-  const lastActiveAt = entries[0]?.occurredAt;
+  const latestRecordedAt = recent?.latestActivityAt;
+  const lastActiveAt = latestRecordedAt &&
+    dayInTimeZone(new Date(latestRecordedAt), reportTimeZone) >= from &&
+    dayInTimeZone(new Date(latestRecordedAt), reportTimeZone) <= to
+    ? latestRecordedAt
+    : null;
   const change = (cur: number, before: number | undefined) =>
     previous ? percentChange(cur, before ?? 0) : null;
   // Chronological per-day series for the KPI cards' sparklines — real rollup
@@ -105,9 +148,15 @@ export function MemberAnalytics({
   // the frequency pattern behind the "N minutes ago" headline.
   const activeDaySeries = sortedDays.map((d) => (d.activeMs > 0 ? 1 : 0));
 
+
   return (
     <div className="space-y-5">
       {rangePicker}
+      {data.days.length === 0 && (
+        <p className="rounded-xl border border-border/60 bg-surface px-4 py-3 text-sm text-muted">
+          {t("members:analytics.empty.title")} — {t("members:analytics.empty.hint")}
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <SummaryCard
@@ -137,19 +186,38 @@ export function MemberAnalytics({
         <SummaryCard
           icon={<History size={16} />}
           label={t("members:analytics.summary.lastActive")}
-          value={lastActiveAt ? relativeTime(lastActiveAt) : "—"}
+          value={!isTimelineError && lastActiveAt ? relativeTime(lastActiveAt) : "—"}
           hint={
-            lastActiveAt
-              ? new Date(lastActiveAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+            isTimelineError
+              ? "Activity could not be loaded"
+              : lastActiveAt
+              ? new Date(lastActiveAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: reportTimeZone })
               : t("members:analytics.summary.lastActiveNone")
           }
           sparkline={<MiniSparkline values={activeDaySeries} color="var(--color-chart-context)" title={t("members:analytics.summary.lastActive")} />}
         />
       </div>
 
-      <MeasurementBasisCard data={data} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <SectionCard
+          icon={<Activity size={17} />}
+          title="Activity Distribution"
+          hint="Recorded time by activity category"
+        >
+          <ActivityDistributionBody data={data} />
+        </SectionCard>
+        <SectionCard
+          icon={<CalendarClock size={17} />}
+          title="Work Rhythm Insights"
+          hint="Patterns in the selected period"
+        >
+          <WorkRhythmBody data={data} from={from} to={to} />
+        </SectionCard>
+      </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+      <PatternsWorthLookBody anomalies={data.anomalies ?? []} />
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]">
         <SectionCard
           className="lg:col-span-2 xl:col-span-1"
           icon={<Activity size={17} />}
@@ -167,10 +235,19 @@ export function MemberAnalytics({
         </SectionCard>
         <SectionCard
           icon={<Layers size={17} />}
-          title={t("members:analytics.recent.title")}
-          hint={t("members:analytics.recent.hint")}
+          title="Today's Work"
+          hint={`Reporting timezone: ${reportTimeZone}`}
         >
-          <RecentActivityBody entries={entries} onViewAll={onViewAllActivity} />
+          <TodayWorkBody
+            data={todaySummary}
+            firstActivityAt={recent?.firstActivityAt}
+            lastActivityAt={recent?.lastActivityAt}
+            timeZone={reportTimeZone}
+            isLoading={isTodaySummaryLoading}
+            hasError={isTodaySummaryError}
+            timelineLoading={isTimelineLoading}
+            timelineError={isTimelineError}
+          />
         </SectionCard>
       </div>
 
@@ -180,7 +257,7 @@ export function MemberAnalytics({
           title={t("members:analytics.work.title")}
           hint={t("members:analytics.work.hint")}
         >
-          <WorkHeatmap grid={data.hourly} />
+          <WorkHeatmap slots={data.dailySlots} />
         </SectionCard>
         <SectionCard
           icon={<TrendingUp size={17} />}

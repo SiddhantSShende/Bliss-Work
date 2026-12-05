@@ -3,7 +3,7 @@
 //! `to_integral_value(ROUND_HALF_UP)`, comparison, and `str()`.
 //!
 //! Ports the arithmetic in `app/pricing_quote.py`, `app/purchase_settlement.py`
-//! (`validate_paid_amount`) and `app/routes/donations.py`. The value is `coef * 10^exp` with the
+//! (`validate_paid_amount`). The value is `coef * 10^exp` with the
 //! exponent kept (Python keeps it too, and `str()` and pydantic's `as_tuple().exponent` depend on
 //! it).
 //!

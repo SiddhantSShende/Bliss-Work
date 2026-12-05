@@ -1,0 +1,169 @@
+ M ../.github/workflows/rust-services.yml
+ M Makefile
+ M apps/desktop/package.json
+ M apps/desktop/src/main/ipc-auth.ts
+ M apps/desktop/src/main/main-window-lifecycle.test.ts
+ M eslint.config.mjs
+ M package-lock.json
+ M package.json
+ M packages/app/src/features/InviteImportDialog.test.tsx
+ M packages/app/src/features/member/MemberAnalytics.test.tsx
+ M packages/app/src/features/member/MemberAnalytics.tsx
+ M packages/app/src/features/member/MemberAnalyticsCharts.tsx
+ M packages/app/src/features/member/MemberAnalyticsParts.tsx
+ M packages/app/src/features/member/memberAnalyticsData.test.ts
+ M packages/app/src/features/member/memberAnalyticsData.ts
+ M packages/app/src/lib/telemetryQueue.ts
+ M packages/app/src/lib/useAvailability.ts
+ M packages/app/src/routes/MemberDetail.tsx
+ M packages/app/src/routes/Settings.tsx
+ M packages/shared/src/api/client.ts
+ M packages/shared/src/types/activitySummary.test.ts
+ M packages/shared/src/types/domain.ts
+ M rust-services/Cargo.lock
+ M rust-services/Cargo.toml
+ M rust-services/auth-svc/src/authz_publish.rs
+ M rust-services/auth-svc/src/events.rs
+ M rust-services/auth-svc/src/password.rs
+ M rust-services/auth-svc/src/routes/auth.rs
+ M rust-services/auth-svc/src/service.rs
+ M rust-services/auth-svc/tests/postgres/auth.rs
+ M rust-services/auth-svc/tests/postgres/billing.rs
+ M rust-services/auth-svc/tests/postgres/common.rs
+ M rust-services/auth-svc/tests/postgres/complimentary.rs
+ M rust-services/auth-svc/tests/postgres/rbac.rs
+ M rust-services/billing-svc/src/config.rs
+ M rust-services/billing-svc/src/routes/webhook.rs
+ M rust-services/crates/bliss-db/src/pool.rs
+ M rust-services/crates/bliss-db/tests/data/py_migration_checksums.json
+ M rust-services/crates/bliss-kafka/src/producer.rs
+ M rust-services/crates/bliss-kafka/tests/broker.rs
+ M rust-services/crates/bliss-outbox-worker/src/lib.rs
+ M rust-services/crates/bliss-outbox/src/lib.rs
+ M rust-services/crates/bliss-redis/tests/live.rs
+ M rust-services/integrations-svc/src/workers.rs
+ M rust-services/messaging-svc/src/api.rs
+ M rust-services/messaging-svc/src/outbox_poller.rs
+ M rust-services/sticky-svc/src/workers.rs
+ M rust-services/task-svc/src/schedule_worker.rs
+ M rust-services/tools/dev/cargo.sh
+ M rust-services/tools/dev/itest-infra.sh
+ M services/auth-svc/app/events/outbox_dlq.py
+ M services/auth-svc/app/events/poller.py
+ M services/auth-svc/app/routes/auth.py
+ M services/auth-svc/app/service.py
+ M services/auth-svc/migrations/0032_invite_batches.sql
+ M services/auth-svc/tests/test_refresh_rejection.py
+ M services/billing-svc/app/outbox_poller.py
+ M services/integrations-svc/app/outbox_dlq.py
+ M services/integrations-svc/app/outbox_drain.py
+ M services/messaging-svc/internal/api/task_discussions.go
+ M services/messaging-svc/internal/extmail/syncer/worker.go
+ M services/messaging-svc/internal/store/channels.go
+ M services/messaging-svc/internal/store/outbox_drain.go
+ M services/messaging-svc/migrations/0046_ext_mail.sql
+ M services/messaging-svc/migrations/0047_ext_mail_hardening.sql
+ M services/notification-svc/internal/outbox/outbox.go
+ M services/shared/kafka_lazy_producer/kafka_lazy_producer.py
+ M services/shared/outbox_dlq/outbox_dlq.py
+ M services/sticky-svc/app/outbox.py
+ M services/task-svc/app/deadlines.py
+ M services/task-svc/app/outbox.py
+ M services/task-svc/app/outbox_dlq.py
+ M services/task-svc/app/routes/helpers.py
+ M services/task-svc/app/routes/participants.py
+ M services/task-svc/app/schedule_worker.py
+ M services/task-svc/tests/test_client_route_contract.py
+ M services/task-svc/tests/test_outbox_lock_release.py
+ M services/telemetry-svc/app/jobs/rollup.py
+ M services/telemetry-svc/app/routes/analytics_dto.py
+ M services/telemetry-svc/app/schemas.py
+?? ../BLISSWORK_AUTONOMOUS_BLOCKERS.md
+?? ../BLISSWORK_AUTONOMOUS_DECISION_LOG.md
+?? ../BLISSWORK_AUTONOMOUS_EXECUTION_STATE.md
+?? ../BLISSWORK_AUTONOMOUS_PROGRAMME_ROADMAP.md
+?? ../BLISSWORK_AUTONOMOUS_VERIFICATION_MATRIX.md
+?? ../BLISSWORK_BEFORE_AFTER_BENCHMARKS.md
+?? ../BLISSWORK_BLOCKER_RESOLUTION.md
+?? ../BLISSWORK_BOTTLENECKS_REMAINING.md
+?? ../BLISSWORK_BOTTLENECK_REMEDIATION_FINAL.md
+?? ../BLISSWORK_BOTTLENECK_REMEDIATION_REPORT.md
+?? ../BLISSWORK_CHANNEL_CREATION_BENCHMARKS.md
+?? ../BLISSWORK_CI_ALIGNMENT.md
+?? ../BLISSWORK_CI_VERIFICATION.md
+?? ../BLISSWORK_CODE_CLEANUP_READINESS.md
+?? ../BLISSWORK_CONCURRENCY_TEST_REPORT.md
+?? ../BLISSWORK_CONCURRENCY_VERIFICATION.md
+?? ../BLISSWORK_DATABASE_PERFORMANCE_REPORT.md
+?? ../BLISSWORK_DEPLOYMENT_PATH_MATRIX.md
+?? ../BLISSWORK_DISTRIBUTED_SYSTEMS_PROFILING_REPORT.md
+?? ../BLISSWORK_ENVIRONMENT_BLOCKERS.md
+?? ../BLISSWORK_ENVIRONMENT_READINESS.md
+?? ../BLISSWORK_FINAL_ENGINEERING_ASSESSMENT.md
+?? ../BLISSWORK_FRONTEND_DESKTOP_PERFORMANCE_REPORT.md
+?? ../BLISSWORK_FRONTEND_DESKTOP_PROFILING_REPORT.md
+?? ../BLISSWORK_FULL_REGRESSION_REPORT.md
+?? ../BLISSWORK_INSTRUMENTATION_GAP_REPORT.md
+?? ../BLISSWORK_INTEGRATION_READINESS.md
+?? ../BLISSWORK_KAFKA_OUTBOX_REPORT.md
+?? ../BLISSWORK_MASTER_CODE_CLEANUP_BACKLOG.md
+?? ../BLISSWORK_MASTER_CODE_CLEANUP_ROADMAP.md
+?? ../BLISSWORK_MASTER_OPTIMIZATION_BACKLOG.md
+?? ../BLISSWORK_MASTER_OPTIMIZATION_ROADMAP.md
+?? ../BLISSWORK_NEXT_PHASE_READINESS.md
+?? ../BLISSWORK_OUTBOX_CRASH_RECOVERY_REPORT.md
+?? ../BLISSWORK_OUTBOX_CRASH_RECOVERY_VERIFICATION.md
+?? ../BLISSWORK_OUTBOX_FINAL_MIGRATION_REPORT.md
+?? ../BLISSWORK_OUTBOX_FINAL_READINESS.md
+?? ../BLISSWORK_OUTBOX_IMPLEMENTATION_MATRIX.md
+?? ../BLISSWORK_OUTBOX_LEASE_PROTOCOL.md
+?? ../BLISSWORK_OUTBOX_MIGRATION_REPORT.md
+?? ../BLISSWORK_OUTBOX_POSTGRESQL_VERIFICATION.md
+?? ../BLISSWORK_PERFORMANCE_BASELINE.md
+?? ../BLISSWORK_PERFORMANCE_BENCHMARKS.md
+?? ../BLISSWORK_PERFORMANCE_OPTIMIZATION_REPORT.md
+?? ../BLISSWORK_PERFORMANCE_REGRESSION_TESTS.md
+?? ../BLISSWORK_PERFORMANCE_REMAINING.md
+?? ../BLISSWORK_PERFORMANCE_ROOT_CAUSE_REPORT.md
+?? ../BLISSWORK_PHASE3_OBSERVABILITY_REPORT.md
+?? ../BLISSWORK_PHASE5_POSTGRESQL_VERIFICATION_REPORT.md
+?? ../BLISSWORK_PHASE6_BEFORE_AFTER_BENCHMARKS.md
+?? ../BLISSWORK_PHASE6_COMPLETION_REPORT.md
+?? ../BLISSWORK_PHASE6_DISTRIBUTED_SYSTEMS_REPORT.md
+?? ../BLISSWORK_POSTGRESQL_PROFILING_REPORT.md
+?? ../BLISSWORK_POST_REMEDIATION_VERIFICATION.md
+?? ../BLISSWORK_PRE_OPTIMIZATION_EXECUTION_REPORT.md
+?? ../BLISSWORK_PRE_OPTIMIZATION_READINESS.md
+?? ../BLISSWORK_REDIS_PROFILING_REPORT.md
+?? ../BLISSWORK_REMEDIATION_REPORT.md
+?? ../BLISSWORK_REMEDIATION_TEST_RESULTS.md
+?? ../BLISSWORK_REMEDIATION_UNRESOLVED.md
+?? ../BLISSWORK_REMEDIATION_VERIFICATION_MATRIX.md
+?? ../BLISSWORK_RESOURCE_CONSUMPTION_REPORT.md
+?? ../BLISSWORK_RESOURCE_OPTIMIZATION_PLAN.md
+?? ../BLISSWORK_TASK_PARTICIPANT_BENCHMARKS.md
+?? ../BLISSWORK_TOOLCHAIN_RESTORATION.md
+?? ../BLISSWORK_VERIFICATION_BLOCKERS.md
+?? ../BLISSWORK_VERIFICATION_MATRIX.md
+?? ../BLISSWORK_WEBSOCKET_PROFILING_REPORT.md
+?? ../BLISSWORK_WORKER_RESOURCE_REPORT.md
+?? .env.ws-load
+?? BLISSWORK_REMEDIATION/
+?? REMediation_Report.md
+?? docker-compose.ws-load.yml
+?? packages/shared/src/api/client.taskDiscussions.test.ts
+?? rust-services/task-svc/src/schedule_worker.rs.bak
+?? rust-services/tmp/
+?? rust-services/tools/ws-load/
+?? rust-services/tools/ws-loadgen/
+?? services/auth-svc/migrations/0039_refresh_replay_grant.sql
+?? services/auth-svc/migrations/0040_outbox_publish_leases.sql
+?? services/billing-svc/migrations/0013_outbox_publish_leases.sql
+?? services/integrations-svc/migrations/0023_outbox_publish_leases.sql
+?? services/messaging-svc/internal/extmail/syncer/worker.go.bak
+?? services/messaging-svc/internal/extmail/syncer/worker.go.bak2
+?? services/messaging-svc/migrations/0050_outbox_publish_leases.sql
+?? services/notification-svc/internal/db/migrations/008_outbox_publish_leases.sql
+?? services/sticky-svc/migrations/006_outbox_publish_leases.sql
+?? services/task-svc/migrations/021_outbox_publish_leases.sql
+?? tools/

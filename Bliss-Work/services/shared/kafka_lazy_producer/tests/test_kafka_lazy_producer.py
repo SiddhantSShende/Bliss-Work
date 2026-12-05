@@ -139,3 +139,77 @@ async def test_serializers_are_omitted_when_not_provided(monkeypatch):
     producer = await lazy.ensure()
     assert "value_serializer" not in producer.kwargs
     assert "key_serializer" not in producer.kwargs
+
+
+# ── send_batch_and_wait: concurrency across keys, strict order within a key ──────────────────────────────────
+
+import asyncio  # noqa: E402
+
+from kafka_lazy_producer import NotAttempted, send_batch_and_wait, send_batch_stop_on_failure  # noqa: E402
+
+
+class _Prod:
+    def __init__(self, fail_values=(), delay=0.0):
+        self.sent, self.fail_values, self.delay = [], set(fail_values), delay
+        self.in_flight = self.max_in_flight = 0
+
+    async def send_and_wait(self, topic, *, value, key, headers=None):
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        await asyncio.sleep(self.delay)
+        self.in_flight -= 1
+        if value in self.fail_values:
+            raise RuntimeError(f"broker refused {value}")
+        self.sent.append((key, value))
+
+
+def _recs(spec):
+    return [{"topic": "t", "value": v, "key": k} for k, v in spec]
+
+
+async def test_all_succeed_returns_none_per_record_in_input_order():
+    p = _Prod()
+    out = await send_batch_and_wait(p, _recs([("a", 1), ("b", 2), ("a", 3)]))
+    assert out == [None, None, None]
+    assert [v for k, v in p.sent if k == "a"] == [1, 3]          # per-key order preserved
+
+
+async def test_a_failure_stops_that_keys_later_records_but_not_other_keys():
+    p = _Prod(fail_values={1})
+    out = await send_batch_and_wait(p, _recs([("a", 1), ("a", 2), ("b", 3)]))
+    assert isinstance(out[0], RuntimeError)
+    assert isinstance(out[1], NotAttempted)                       # a's tail is NOT sent: no inversion
+    assert out[2] is None
+    assert p.sent == [("b", 3)]
+
+
+async def test_different_keys_are_sent_concurrently_same_key_serially():
+    p = _Prod(delay=0.02)
+    await send_batch_and_wait(p, _recs([(f"k{i}", i) for i in range(10)]))
+    assert p.max_in_flight == 10
+    p2 = _Prod(delay=0.02)
+    await send_batch_and_wait(p2, _recs([("same", i) for i in range(10)]))
+    assert p2.max_in_flight == 1
+
+
+async def test_keyless_records_are_independent():
+    p = _Prod(fail_values={1})
+    out = await send_batch_and_wait(p, _recs([(None, 1), (None, 2)]))
+    assert isinstance(out[0], RuntimeError) and out[1] is None
+
+
+async def test_cancellation_is_not_swallowed():
+    p = _Prod(delay=5)
+    task = asyncio.ensure_future(send_batch_and_wait(p, _recs([("a", 1)])))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_stop_on_failure_never_offers_anything_behind_the_failure():
+    p = _Prod(fail_values={2})
+    out = await send_batch_stop_on_failure(p, _recs([("a", 1), ("b", 2), ("c", 3), ("d", 4)]))
+    assert out[0] is None and isinstance(out[1], RuntimeError)
+    assert isinstance(out[2], NotAttempted) and isinstance(out[3], NotAttempted)
+    assert p.sent == [("a", 1)]

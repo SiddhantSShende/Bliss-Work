@@ -41,6 +41,12 @@ func TestInternalCallStints_RealFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	// This test reads the schema (calls, call_participant_stints and their trigger) but never created it: it only worked when another
+	// package's tests had already migrated the same database, and failed with "relation ... does not exist" on a clean one. Migrate through
+	// the production ledger (idempotent; safe if the schema is already there) instead of assuming test order.
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
 
 	conn, err := pgx.Connect(ctx, url)
 	if err != nil {

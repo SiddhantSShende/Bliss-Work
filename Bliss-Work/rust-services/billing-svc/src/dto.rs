@@ -10,11 +10,9 @@ use bliss_error::{FieldError, Loc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::dec::Dec;
 use crate::timeutil::{civil_from_days, days_from_civil, days_in_month};
 use crate::validate::{
-    IntBounds, RawBody, body_object, opt_bool, opt_int, opt_string, req_any, req_decimal, req_int,
-    req_string, value_error,
+    IntBounds, RawBody, body_object, opt_bool, opt_int, opt_string, req_any, req_int, req_string,
 };
 
 // ---------------------------------------------------------------------------------------------- responses
@@ -99,26 +97,6 @@ pub struct PurchaseResponse {
     pub idempotency_key: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DonationResponse {
-    pub id: String,
-    /// pending | completed | refunded | partially_refunded | disputed (| failed: rows of the earlier
-    /// direct-Razorpay flow only; AEIV announces no failure).
-    pub status: String,
-    pub amount_usd: String,
-    pub amount_minor: i64,
-    pub currency: String,
-    pub amount_refunded_minor: i64,
-    pub aeiv_reference: Option<String>,
-    pub transaction_reference: Option<String>,
-    pub created_at: String,
-    pub completed_at: Option<String>,
-    pub updated_at: String,
-    /// `aeiv` for donations paid on AEIV's hosted checkout; `razorpay` for the earlier direct flow.
-    pub provider: String,
-}
-
 // ----------------------------------------------------------------------------------------------- requests
 
 /// `QuoteRequest` and `InitiatePurchaseRequest` (identical fields).
@@ -149,7 +127,7 @@ impl CreditsRequest {
     }
 }
 
-/// `ConfirmPurchaseRequest` (purchases only; donations have no confirm route any more).
+/// `ConfirmPurchaseRequest`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfirmRequest {
     pub razorpay_order_id: String,
@@ -285,29 +263,6 @@ impl UpdatePricingRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DonationRequest {
-    pub amount_usd: Dec,
-}
-
-impl DonationRequest {
-    pub fn parse(raw: &RawBody) -> Result<Self, Vec<FieldError>> {
-        let map = body_object(raw).map_err(|e| vec![e])?;
-        let amount = req_decimal("body", map, "amountUsd", 1, 1_000_000).map_err(|e| vec![e])?;
-        // `validate_cent_precision`: `value.as_tuple().exponent < -2`.
-        if amount.exponent() < -2 {
-            let input = map.get("amountUsd").cloned().unwrap_or(Value::Null);
-            return Err(vec![value_error(
-                "body",
-                "amountUsd",
-                "donation amount must be in whole cents",
-                &input,
-            )]);
-        }
-        Ok(Self { amount_usd: amount })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MembershipRoleRequest {
     pub role: String,
@@ -319,81 +274,6 @@ impl MembershipRoleRequest {
         req_string("body", map, "role", None, None)
             .map(|role| Self { role })
             .map_err(|e| vec![e])
-    }
-}
-
-/// `internal_donations.ApplyRequest`: `trigger: Literal["event", "pull"]`, `data: dict`, `eventId: str | None`,
-/// `eventType: str | None`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ApplyRequest {
-    pub trigger: crate::donation_sync::Trigger,
-    pub data: Map<String, Value>,
-    pub event_id: Option<String>,
-    pub event_type: Option<String>,
-}
-
-impl ApplyRequest {
-    pub fn parse(raw: &RawBody) -> Result<Self, Vec<FieldError>> {
-        use crate::donation_sync::Trigger;
-        let map = body_object(raw).map_err(|e| vec![e])?;
-        let mut errors = Vec::new();
-        let at = |field: &str| vec![Loc::from("body"), Loc::from(field)];
-
-        let trigger = match req_any("body", map, "trigger") {
-            Err(e) => {
-                errors.push(e);
-                None
-            }
-            Ok(Value::String(s)) if s == "event" => Some(Trigger::Event),
-            Ok(Value::String(s)) if s == "pull" => Some(Trigger::Pull),
-            Ok(other) => {
-                let mut ctx = Map::new();
-                ctx.insert("expected".to_owned(), json!("'event' or 'pull'"));
-                errors.push(
-                    FieldError::new(
-                        "literal_error",
-                        at("trigger"),
-                        "Input should be 'event' or 'pull'",
-                        other.clone(),
-                    )
-                    .with_ctx(ctx),
-                );
-                None
-            }
-        };
-        let data = match req_any("body", map, "data") {
-            Err(e) => {
-                errors.push(e);
-                None
-            }
-            Ok(Value::Object(m)) => Some(m.clone()),
-            Ok(other) => {
-                errors.push(FieldError::new(
-                    "dict_type",
-                    at("data"),
-                    "Input should be a valid dictionary",
-                    other.clone(),
-                ));
-                None
-            }
-        };
-        let event_id = opt_string("body", map, "eventId", None, None)
-            .map_err(|e| errors.push(e))
-            .ok()
-            .flatten();
-        let event_type = opt_string("body", map, "eventType", None, None)
-            .map_err(|e| errors.push(e))
-            .ok()
-            .flatten();
-        match (trigger, data, errors.is_empty()) {
-            (Some(trigger), Some(data), true) => Ok(Self {
-                trigger,
-                data,
-                event_id,
-                event_type,
-            }),
-            _ => Err(errors),
-        }
     }
 }
 
@@ -594,19 +474,6 @@ mod tests {
     }
 
     #[test]
-    fn donation_amount_must_be_whole_cents() {
-        assert!(DonationRequest::parse(&RawBody::Json(json!({"amountUsd": "5.50"}))).is_ok());
-        let e = DonationRequest::parse(&RawBody::Json(json!({"amountUsd": "5.505"}))).unwrap_err();
-        assert_eq!(e[0].kind, "value_error");
-        assert_eq!(
-            e[0].msg,
-            "Value error, donation amount must be in whole cents"
-        );
-        let e = DonationRequest::parse(&RawBody::Json(json!({"amountUsd": 0}))).unwrap_err();
-        assert_eq!(e[0].kind, "greater_than_equal");
-    }
-
-    #[test]
     fn package_currency_defaults_to_usd() {
         let p = CreatePackageRequest::parse(&RawBody::Json(
             json!({"name":"a","credits":5,"priceCents":0}),
@@ -634,68 +501,5 @@ mod tests {
             parse_datetime_local_date(&json!([1])).unwrap_err().kind,
             "datetime_type"
         );
-    }
-
-    #[test]
-    fn apply_request_follows_the_pydantic_model() {
-        use crate::donation_sync::Trigger;
-        let ok = ApplyRequest::parse(&RawBody::Json(json!({
-            "trigger": "event", "data": {"a": 1}, "eventId": "evt_1", "eventType": "donation.paid"
-        })))
-        .unwrap();
-        assert_eq!(ok.trigger, Trigger::Event);
-        assert_eq!(ok.event_id.as_deref(), Some("evt_1"));
-        let pull =
-            ApplyRequest::parse(&RawBody::Json(json!({"trigger": "pull", "data": {}}))).unwrap();
-        assert_eq!(
-            (pull.trigger, pull.event_id, pull.event_type),
-            (Trigger::Pull, None, None)
-        );
-        // every failing field is reported, in declaration order
-        let e = ApplyRequest::parse(&RawBody::Json(
-            json!({"trigger": "push", "data": [], "eventId": 5}),
-        ))
-        .unwrap_err();
-        let kinds: Vec<_> = e.iter().map(|f| f.kind.as_str()).collect();
-        assert_eq!(kinds, ["literal_error", "dict_type", "string_type"]);
-        assert_eq!(e[0].msg, "Input should be 'event' or 'pull'");
-        assert_eq!(e[0].ctx.as_ref().unwrap()["expected"], "'event' or 'pull'");
-        let missing = ApplyRequest::parse(&RawBody::Json(json!({}))).unwrap_err();
-        assert_eq!(missing.len(), 2);
-        assert!(ApplyRequest::parse(&RawBody::Empty).is_err());
-        // a null eventId / eventType is None
-        assert!(
-            ApplyRequest::parse(&RawBody::Json(
-                json!({"trigger": "pull", "data": {}, "eventId": null})
-            ))
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn donation_request_ignores_unknown_fields_and_keeps_the_amount() {
-        // `test_the_client_cannot_claim_a_status_or_extra_fields`: nothing but amountUsd is read.
-        let r = DonationRequest::parse(&RawBody::Json(json!({
-            "amountUsd": "5", "status": "completed", "aeivVersion": 9, "donorEmail": "x@y.z",
-            "amountRefundedMinor": 500, "paymentProvider": "razorpay"
-        })))
-        .unwrap();
-        assert_eq!(r.amount_usd.to_python_string(), "5");
-        for bad in [
-            json!(0),
-            json!(-1),
-            json!(0.99),
-            json!(1.001),
-            json!(1_000_000.01),
-            json!("abc"),
-            Value::Null,
-        ] {
-            assert!(
-                DonationRequest::parse(&RawBody::Json(json!({"amountUsd": bad}))).is_err(),
-                "{bad}"
-            );
-        }
-        assert!(DonationRequest::parse(&RawBody::Json(json!({}))).is_err());
-        assert!(DonationRequest::parse(&RawBody::Json(json!({"amountUsd": 1_000_000}))).is_ok());
     }
 }

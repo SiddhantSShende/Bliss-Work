@@ -1,0 +1,24 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/billing-svc/app/razorpay.py	2026-12-04 06:58:19.469218440 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/billing-svc/app/razorpay.py	2026-12-04 07:26:09.842478200 +0000
+@@ -279,6 +279,21 @@
+     return resp.json()
+ 
+ 
++async def list_disputes(*, from_ts: int, to_ts: int, count: int = 100, skip: int = 0, api_only: bool = True) -> list[dict]:
++    """GET /v1/disputes?from&to&count&skip -- Razorpay's "fetch all disputes" (unix-second window, newest first, at
++    most 100 per page). On a merchant account shared with another product the list also holds disputes that are not
++    ours; the caller keeps only those whose payment id is one of its own donations. NOT independently re-verified
++    against a live account in this change (staging gate, see the remediation report)."""
++    _require_ready(api_only=api_only)
++    count = max(1, min(100, int(count)))
++    async with httpx.AsyncClient(base_url=_BASE_URL, timeout=_TIMEOUT) as client:
++        resp = await client.get("/disputes", params={"from": int(from_ts), "to": int(to_ts), "count": count,
++                                                     "skip": max(0, int(skip))}, auth=_auth())
++    if resp.status_code >= 400:
++        raise RazorpayApiError(resp.status_code, resp.text)
++    return resp.json().get("items") or []
++
++
+ def verify_checkout_signature(*, order_id: str, payment_id: str, signature: str) -> bool:
+     """razorpay_signature = HMAC-SHA256(order_id + "|" + payment_id, key_secret),
+     hex digest. `order_id` MUST be the one THIS SERVER created for the

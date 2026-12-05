@@ -56,6 +56,34 @@ def enqueue_outbox(db: AsyncSession, topic: str, key: str, payload: dict):
     )
 
 
+async def enqueue_outbox_batch(
+    db: AsyncSession, entries: list[tuple[str, str, dict]]
+) -> None:
+    """Insert several outbox rows with one database round trip.
+
+    Payloads remain individual rows/events; batching only changes how the rows
+    reach PostgreSQL. The caller owns the transaction, so a failure still rolls
+    back the business writes and every corresponding event together.
+    """
+    if not entries:
+        return
+    await db.execute(
+        text(
+            "INSERT INTO outbox (id, topic, kafka_key, payload) "
+            "VALUES (:id, :topic, :key, CAST(:payload AS jsonb))"
+        ),
+        [
+            {
+                "id": str(uuid6.uuid7()),
+                "topic": topic,
+                "key": key,
+                "payload": json.dumps(payload),
+            }
+            for topic, key, payload in entries
+        ],
+    )
+
+
 async def current_assignee(db: AsyncSession, org_id: str, task_id: str, me: str):
     return (
         await db.execute(

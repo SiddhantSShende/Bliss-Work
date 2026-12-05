@@ -1,7 +1,11 @@
 # Task-Board — Operations Runbook
 
-Production operations for the Task-Board stack. This complements the deployment
-manifests:
+## Purpose and scope
+
+Production operations for the Task-Board stack: secret injection, edge TLS and scaling, database roles, JWKS rotation,
+Kafka/Redis hardening, host firewall/SSH, WAF, mail, quick checks (§1–§10), and call recording (§11, merged from
+RECORDING.md). **Section numbers §1–§10 are cited from code and compose comments; do not renumber** (see "Citation
+check" at the end). This complements the deployment manifests:
 
 - **`docker-compose.prod.yml`** — single prod host / small scale.
 - **Helm chart** — real horizontal scale, HA, rolling deploys on Kubernetes.
@@ -74,7 +78,7 @@ spread with `least_conn`.
 
 `docker-compose.prod.yml` runs **two replicas** of each stateless HTTP service
 (`auth-svc`, `task-svc`, `notification-svc`, `messaging-svc`,
-`integrations-svc`, `telemetry-svc`). To add capacity for a busy period:
+`integrations-svc`, `telemetry-svc`). To add capacity for a busy period ([WRITE] — changes the running fleet):
 
 ```bash
 docker compose -f docker-compose.prod.yml up -d --scale task-svc=4
@@ -118,8 +122,11 @@ credentials or row/message data:
 | --------------------------- | ------------------------------------------ | ------- |
 | Browser/desktop → Caddy     | ACME TLS (Let's Encrypt) + HSTS            | this §  |
 | App services → Postgres     | `ssl=on` + client `sslmode=verify-full`    | §3      |
-| ws-gateway/worker → Redis   | `requirepass` (+ `rediss://` TLS, caveats) | §7      |
-| Producers/consumers → Kafka | PLAINTEXT (dev parity); SASL_SSL for prod  | §6      |
+| ws-gateway/worker → Redis   | `requirepass` (+ `rediss://` TLS, caveats) | §6      |
+| Producers/consumers → Kafka | PLAINTEXT (dev parity); SASL_SSL for prod  | §5      |
+
+*(The Section column previously said §7 for Redis and §6 for Kafka; those were stale and are corrected to the real
+section numbers, Redis = §6, Kafka = §5.)*
 
 **Dev parity note:** the dev `docker-compose.yml` intentionally stays plaintext
 (`sslmode=disable`, no Redis password, Kafka PLAINTEXT). Every hardening below is
@@ -132,7 +139,9 @@ dev stack is untouched.
 
 `infra/postgres/init/02-create-roles.sh` creates one login role per database
 (`auth_user`→`authdb`, `task_user`→`taskdb`, `messaging_user`→`messagingdb`,
-`notification_user`→`notificationdb`, `email_user`→`emaildb`). Each can connect
+`notification_user`→`notificationdb`, `email_user`→`emaildb`; the script also creates `integrations_user`,
+`telemetry_user`, `sticky_user` and `billing_user` — added after this runbook was written, checked 2026-12-04 against
+the script; passwords come from the matching `*_DB_PASSWORD` variables). Each can connect
 to **only its own database**; `CONNECT` is revoked from `PUBLIC`. Passwords come
 from `*_DB_PASSWORD` env vars (psql variables) — not hardcoded.
 
@@ -168,7 +177,7 @@ the server cert's CN/SAN MUST be `postgres` (the helper script sets this).
 #### Generating the certs
 
 ```bash
-# Self-signed CA + Postgres server cert (CN/SAN = postgres). dev/staging:
+# [WRITE] Self-signed CA + Postgres server cert (CN/SAN = postgres). dev/staging:
 scripts/gen-db-certs.sh
 # verify:
 openssl verify -CAfile infra/postgres/certs/ca.crt infra/postgres/certs/server.crt
@@ -196,7 +205,7 @@ Keep `ca.key` offline (or delete it) — it can mint trusted server certs.
 >
 > ```bash
 > ls -ln infra/postgres/certs/server.key   # want: -rw------- 1 70 70
-> sudo chown 70:70 infra/postgres/certs/server.key && sudo chmod 600 $_
+> sudo chown 70:70 infra/postgres/certs/server.key && sudo chmod 600 $_   # [WRITE]
 > ```
 
 **Real production:** do NOT ship a self-signed CA. Use a **managed Postgres**
@@ -227,6 +236,7 @@ from the trusted backup or secret manager; do not generate a replacement:
 
 ```bash
 # private (PKCS#8) + public (SubjectPublicKeyInfo) PEM
+# [WRITE] — new environments only
 openssl genpkey -algorithm ed25519 -out keys/ed25519_private.pem
 openssl pkey -in keys/ed25519_private.pem -pubout -out keys/ed25519_public.pem
 chown 10001:10001 keys/ed25519_private.pem
@@ -245,23 +255,25 @@ Access tokens are short-lived (`JWT_ACCESS_TTL_SECONDS`, default 300s / 5
 minutes), so a full rotation is bounded by one access-token TTL plus the JWKS
 cache TTL (~5 min).
 
-> The shipped `auth-svc` serves a **single** active `kid` from its JWKS (one
-> signing key in `keys/`). To overlap two `kid`s during a rotation window, run a
-> short-lived **second `auth-svc` instance** that serves the *old* key while the
-> primary serves the new one, OR extend `keys.py::jwks()` to emit both public
-> keys. Steps below assume one of these so both `kid`s are published together.
+> **Updated 2026-12-04 from the tree** (`services/auth-svc/app/security/keys.py`): `jwks()` now publishes the current
+> key **plus an optional previous key** when both `JWT_PUBLIC_KEY_PATH_PREVIOUS` (path to the OLD Ed25519 *public*
+> PEM) and `JWT_KID_PREVIOUS` (its `kid`) are set — so no second `auth-svc` instance or code change is needed. The
+> earlier version of this note said the shipped service served a single `kid` and that overlap required a second
+> instance or a `keys.py::jwks()` change; that is no longer accurate. Not exercised in this consolidation.
 
 1. **Generate** a new keypair with a NEW `kid` (e.g. `prod-ed25519-2`). Do not
    delete the old key yet.
-2. **Publish both** public keys in the JWKS (new + old `kid`). Roll out the
-   JWKS-serving change first and confirm `/.well-known/jwks.json` lists both.
+2. **Publish both** public keys in the JWKS (new + old `kid`): deploy the new private key as
+   `JWT_PRIVATE_KEY_PATH` / `JWT_KID` and set `JWT_PUBLIC_KEY_PATH_PREVIOUS` + `JWT_KID_PREVIOUS` to the old public
+   key. Confirm `/.well-known/jwks.json` lists both.
 3. **Bump `JWT_KID`** on `auth-svc` to the new `kid` and restart it. From now on
    new tokens are signed with the new key; tokens already issued under the old
    `kid` still verify because the old public key is still published.
 4. **Wait out the overlap**: at least `JWT_ACCESS_TTL_SECONDS` + JWKS cache TTL
-   (≈ 15 + 5 min) so every old-`kid` token has expired and every verifier has
+   (default 300 s + ~5 min ≈ 10 min; the original text said "≈ 15 + 5 min", which does not match the 300 s default —
+   scale it if `JWT_ACCESS_TTL_SECONDS` is changed) so every old-`kid` token has expired and every verifier has
    refreshed its JWKS.
-5. **Retire the old key**: remove the old `kid` from the JWKS and delete the old
+5. **Retire the old key**: remove the old `kid` from the JWKS (unset the two `*_PREVIOUS` variables) and delete the old
    private key from `keys/` / the secret manager.
 
 Same procedure for an emergency revocation (suspected key compromise), but skip
@@ -375,6 +387,7 @@ testing so you can recover if a rule is wrong.
 ### Firewall baseline
 
 ```bash
+# [WRITE] — changes host firewall state
 sudo ufw allow 22/tcp
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
@@ -422,6 +435,7 @@ Install it **before** the container is created, and re-run it whenever your ISP
 rotates your address:
 
 ```bash
+# [WRITE] — edits /etc/ufw/after.rules
 sudo bash infra/host/db-allowlist.sh                    # current default allowlist
 sudo bash infra/host/db-allowlist.sh 203.0.113.7/32     # after an IP change
 ```
@@ -663,6 +677,7 @@ Members who joined before their auth-svc release carried the address on the
 event have no value. Re-emit the directory for an org to fill them in:
 
 ```
+# [WRITE] — re-emits user.created for every active member of the org
 curl -fsS -X POST -H "X-Internal-Token: $AUTH_INTERNAL_TOKEN" \
   http://auth-svc:8001/internal/users/reproject/<orgId>
 ```
@@ -723,7 +738,7 @@ Notes for whoever wires this up:
 # interpolation if .env.prod isn't on this box yet).
 docker compose -f docker-compose.prod.yml --env-file .env.prod.example config -q
 
-# Generate dev/staging DB TLS certs (and verify the chain).
+# [WRITE] Generate dev/staging DB TLS certs (and verify the chain).
 scripts/gen-db-certs.sh
 openssl verify -CAfile infra/postgres/certs/ca.crt infra/postgres/certs/server.crt
 
@@ -731,7 +746,7 @@ openssl verify -CAfile infra/postgres/certs/ca.crt infra/postgres/certs/server.c
 #   psql "postgresql://auth_user:***@postgres:5432/authdb?sslmode=verify-full&sslrootcert=/etc/ssl/db/ca.crt" -c '\conninfo'
 # → should report "SSL connection (protocol: TLSv1.3, …)".
 
-# Confirm the WAF is compiled into the edge image:
+# Confirm the WAF is compiled into the edge image ([WRITE]: builds an image — do not build on the prod host):
 docker compose -f docker-compose.prod.yml build caddy
 docker compose -f docker-compose.prod.yml run --rm --no-deps caddy caddy list-modules | grep coraza
 
@@ -746,3 +761,167 @@ docker compose -f docker-compose.prod.yml exec caddy nslookup task-svc
 # JWKS sanity (should list the active kid, and during rotation both kids).
 curl -fsS https://$DOMAIN/.well-known/jwks.json | jq '.keys[].kid'
 ```
+
+---
+
+## 11. Call recording (merged from RECORDING.md)
+
+Recording is **off** by default (`RECORDINGS_ENABLED=false` in `.env.prod.example`; checked 2026-12-04). This section
+is what it does when on, what it costs to turn on, and what you owe the people in the room. Status of the feature:
+Implemented per source; whether it has ever been enabled in production is **Unknown** here (the generated
+`infra/livekit/livekit.recording.yaml` is absent from the tree, consistent with it being off).
+
+### 11.1 What it records, and what it never records
+
+| Call kind | Recorded |
+| --- | --- |
+| Meeting (`/meetings`) | yes |
+| Channel call | yes |
+| 1:1 call in a chat | **never** |
+
+A one-to-one call is the closest thing this product has to a phone call between two people, and a deployment-wide
+switch is the wrong place to decide that those are taped. The rule lives in `api.startRecording` in messaging-svc, not
+in configuration, so it cannot be turned off by an environment variable. (Code check: `startRecording` /
+`startRecordingAndReflect` exist in `services/messaging-svc/internal/api/calls.go`; the 1:1 exclusion itself was not
+re-read.)
+
+Everyone in a recorded call is told, on the call itself: `CallDTO` carries `recordingStatus: "RECORDING"` while it
+runs, and the Meetings card says *"This call is being recorded"*. In two-party-consent jurisdictions that notice is a
+legal requirement rather than a courtesy — check what your own users are owed before enabling this, and remember that
+a meeting link can be redeemed by someone in another organisation entirely.
+
+Recordings are one MP4 per call, stored beside chat attachments — same volume or bucket, same per-org prefix — so
+deleting an organisation (`blob.Store.RemoveOrg`) takes its recordings with it. Nothing expires them automatically:
+that is a retention policy you have to add.
+
+### 11.2 Why it is not just a flag
+
+Recording is done by **LiveKit Egress**, a separate process that joins the room as a hidden participant, composites it
+and writes the file. It takes its work from the SFU **over Redis**.
+
+This deployment's SFU deliberately has no Redis. It runs with host networking (it needs a 200-port contiguous UDP
+range), so it cannot resolve `redis` on the compose bridge, and `infra/livekit/livekit.yaml` says so at length.
+Enabling recording is therefore a topology change:
+
+```
+livekit-server (host net) ──┐
+                            ├── Redis ── livekit-egress (bridge) ── media volume / bucket
+messaging-svc (bridge) ─────┘                    │
+        ▲                                        │
+        └──────── webhook: egress_ended ─────────┘
+```
+
+### 11.3 Turning it on
+
+All steps below are [WRITE] (they change deployment state). Do not run them on production without the owner's go-ahead.
+
+1. **Storage.** Nothing to do on `MEDIA_BACKEND=s3` — egress uploads to the same bucket and prefix. On `fs`, egress
+   writes into the `media_blobs` volume, and `RECORDINGS_EGRESS_ROOT` must be the path **the egress container** has it
+   mounted at (`docker-compose.recording.yml` uses `/var/lib/blisswork/media`, the same as `MEDIA_ROOT`).
+
+2. **Render the recording LiveKit config** — the overlay mounts the generated, git-ignored
+   `infra/livekit/livekit.recording.yaml` (`.gitignore` has the entry), not the tracked `livekit.yaml`; do not paste the
+   Redis password into a tracked file. Run
+   `set -a; . ./.env; . ./.env.prod; set +a; bash scripts/render-livekit-recording-config.sh` (see the header of that
+   script; it appends the Redis block to a gitignored copy). The `webhook:` block is already unconditional in the
+   tracked `infra/livekit/livekit.yaml` (its `api_key` comes from `LIVEKIT_WEBHOOK_API_KEY`), so recording is not what
+   enables room-lifecycle callbacks. The webhook URL it uses is `https://<host>/api/messaging/livekit/webhook` —
+   **not** `/livekit/webhook`, which the edge proxies to the SFU itself, so the callback would arrive back at LiveKit
+   and the recording would sit in `RECORDING` for ever. (As checked 2026-12-04 the tracked file hard-codes the host
+   `app.blissworknetwork.com` in that URL; `webhook.urls` is a list with no environment equivalent, so edit it for any
+   other host.) **Warning:** this file is a single-file bind mount: `docker compose restart livekit` is not enough, the
+   container must be **recreated**.
+
+3. **`.env.prod`** — `RECORDINGS_ENABLED=true` (plus `RECORDINGS_EGRESS_ROOT` on `fs`). messaging-svc refuses to boot
+   if recording is on and it has nowhere to write, which is deliberate: a recording that silently goes nowhere is worse
+   than one that never starts.
+
+4. **Bring it up with the overlay**, and with BOTH env files:
+
+   ```
+   docker compose --env-file .env --env-file .env.prod \
+     -f docker-compose.prod.yml -f docker-compose.recording.yml up -d \
+     redis livekit-egress messaging-svc
+   ```
+
+   The overlay also publishes Redis on `127.0.0.1:6379` — loopback only, because a published Docker port bypasses ufw
+   (§7).
+
+5. **Recreate the SFU** so it picks up the new config: `docker compose ... up -d --force-recreate livekit`.
+
+### 11.4 Checking it works
+
+```
+docker compose logs livekit-egress | tail        # "starting egress service"
+docker compose logs messaging-svc | grep -i record
+```
+
+Start a meeting, then:
+
+```sql
+SELECT call_id, status, size_bytes, duration_ms, error
+FROM call_recordings ORDER BY started_at DESC LIMIT 5;
+```
+
+* `RECORDING` and staying that way after the call ended → the webhook is not arriving. Check the URL in `livekit.yaml`
+  first (see the trap above), then whether the WAF ate it — the callback goes through Coraza (§8) like any other small
+  JSON POST, and a 403 in the Caddy log is the tell. The route is deliberately outside `/api/v1` and outside the JWT
+  middleware; the signature over the body is what authenticates it, and messaging-svc logs `livekit webhook rejected`
+  when that check fails.
+* `FAILED` with an error → read `error`. `disk full`, a missing `SYS_ADMIN` capability (Chrome cannot start) and a wrong
+  bucket all land here.
+* `READY` but playback 404s → the key and the storage disagree. On `fs` that is almost always `RECORDINGS_EGRESS_ROOT`
+  pointing somewhere egress does not actually have the volume; on `s3`, a `MEDIA_S3_PREFIX` mismatch.
+
+### 11.5 Turning it off
+
+[WRITE] Set `RECORDINGS_ENABLED=false`, recreate messaging-svc, and drop the overlay. Existing recordings stay playable
+— playback reads the blob store directly and needs no egress. Re-comment the `redis:` block in `livekit.yaml` if you
+also stop publishing Redis, or livekit-server will fail at startup looking for it. (As of the 2026-12-04 tree, the
+Redis block is appended only to the generated `livekit.recording.yaml`, per `scripts/render-livekit-recording-config.sh`
+and `docker-compose.recording.yml`; the tracked `livekit.yaml` carries it only as comments — so the re-comment step
+applies to anyone who pasted it into the tracked file by hand, which the script header says the old runbook asked for.)
+
+### 11.6 Cost
+
+Room composite runs a headless browser plus an encoder per recording — the most CPU-hungry thing in the stack per unit
+of work, on the same host as the SFU. The overlay sets no CPU ceiling (the VM is the boundary), so concurrency is
+limited by what the host can sustain — recordings slow down or queue beyond that; size the host before turning this on
+somewhere busy.
+
+---
+
+## Known limitations and stale items flagged (checked 2026-12-04)
+
+- **Citation check.** Code and compose comments cite this file: `docs/OPERATIONS.md §6` (compose Kafka comments at
+  `docker-compose.prod.yml` ~735/750/787) — but the Kafka recipe is §5 and Redis is §6; `§7` for Redis TLS
+  (`docker-compose.prod.yml` ~632, `scripts/gen-db-certs.sh` ~116) — Redis TLS is §6, while §7 is host hardening (the
+  `db-allowlist.sh` §7 citation is correct); `§9` for mail (`services/email-worker/app/mailer.py`,
+  `infra/caddy/Caddyfile.waf`) is correct; §4 (key rotation) is cited by name only. These are stale numbers **in the
+  code comments**, not renumbering requests; they are left for the code owners to fix.
+- **Stale compose comment.** `docker-compose.prod.yml` (~745) still says the in-tree Kafka clients read only
+  `KAFKA_BROKERS` and do not wire SASL/TLS. §5 above ("STATUS: wired") matches the tree (shared `kafka_security` /
+  `kafkaauth` packages exist and are used across Python and Go services); the compose comment is out of date.
+- **Recording runbook cited by code.** `services/messaging-svc/internal/api/errors.go` (~212),
+  `scripts/render-livekit-recording-config.sh` (header) and `docker-compose.prod.yml` (~102) cite `docs/RECORDING.md`
+  by name; that content is now §11 here, so those citations still name the removed `RECORDING.md` and need repointing when the citing files are next edited.
+- `NOTIFICATION_PARTITIONS` is still not passed by the prod `kafka-init` service (§5): configuration gap, unchanged.
+- `SecRuleEngine` is `On` in `infra/caddy/coraza/coraza.conf` and the prod compose mounts `infra/caddy/Caddyfile.internal`,
+  not `Caddyfile.waf` (§8), both re-confirmed 2026-12-04.
+- §1 lists the base env for the original six services; additional services (integrations, telemetry, sticky, billing,
+  delivery, doc-converter, LiveKit/coturn) have their own variables documented in `.env.prod.example` and the
+  deployment docs.
+
+## Related documentation
+
+[`DEPLOY.md`](./DEPLOY.md), [`KEY-ROTATION.md`](./KEY-ROTATION.md), [`SECURITY.md`](./SECURITY.md),
+[`BACKUPS.md`](./BACKUPS.md), [`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md`](./operations/DEPLOYMENT_AND_INFRASTRUCTURE.md),
+[`../INFRASTRUCTURE.md`](../INFRASTRUCTURE.md) (Helm/PgBouncer path). Merged from RECORDING.md.
+
+## Last verified
+
+2026-12-04 — consolidated from 2 source documents (OPERATIONS, RECORDING); not re-verified against a live system.
+Cheap tree checks done on 2026-12-04: referenced scripts/compose files exist; env var names occur in the tree; `jwks()`
+previous-key support, `02-create-roles.sh` role list, `coraza.conf` `SecRuleEngine On`, Caddyfile.internal mount, the
+webhook URL in `livekit.yaml` and the `RECORDINGS_ENABLED=false` default were read. Corrections applied to §2, §3, §4
+(marked inline).

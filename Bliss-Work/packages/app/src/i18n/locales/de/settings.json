@@ -7,68 +7,6 @@
     "title": "Kontakt"
   },
   "support": {
-    "donate": {
-      "title": "An BlissWork spenden",
-      "description": "Unterstützen Sie die kontinuierliche Weiterentwicklung von BlissWork.",
-      "form": {
-        "amountLabel": "Spendenbetrag wählen (USD)",
-        "custom": "Benutzerdefiniert",
-        "customAmountLabel": "Benutzerdefinierter Betrag in USD",
-        "customAmountAriaLabel": "Benutzerdefinierter Spendenbetrag in USD",
-        "amountHelp": "Mindestbetrag {{min}} $; Höchstbetrag {{max}} $.",
-        "unavailable": "Online-Spenden sind vorübergehend nicht verfügbar.",
-        "invalidAmount": "Geben Sie einen gültigen USD-Betrag von {{min}} $ bis {{max}} $ mit höchstens zwei Dezimalstellen ein.",
-        "amountAboveLimit": "Die höchste Spende, die wir online annehmen können, beträgt {{max}} $. Bitte geben Sie einen kleineren Betrag ein.",
-        "startFailed": "Ihre Spende konnte nicht gestartet werden. {{error}}",
-        "notPayable": "Diese Spende kann nicht mehr bezahlt werden. Siehe Ihren Spendenverlauf unten.",
-        "inProgress": "Es läuft bereits eine Spende. Schließen Sie sie ab oder brechen Sie sie ab, oder warten Sie kurz, bevor Sie eine neue starten.",
-        "refreshFailed": "Der Spendenstatus konnte nicht aktualisiert werden.",
-        "checkAgain": "Erneut prüfen",
-        "thankYou": "Danke. Ihre Spende über {{amount}} ist bestätigt.",
-        "paymentFailed": "Die Zahlung wurde nicht abgeschlossen. Sie können es erneut versuchen.",
-        "waitingConfirmation": "Warte auf die Bestätigung Ihrer Zahlung durch den Zahlungsanbieter. Das dauert meist nur wenige Sekunden.",
-        "startingCheckout": "Sichere Zahlung wird geöffnet …",
-        "donateButton": "{{amount}} spenden",
-        "checkoutNote": "Spenden erfolgen in US-Dollar (USD) und werden sicher über Razorpay Checkout bezahlt. UPI und Online-Banking werden nicht angeboten. Eine Spende gilt erst als bestätigt, wenn der Zahlungsanbieter sie verifiziert hat.",
-        "rateLimited": "Sie haben in letzter Zeit mehrere Spenden gestartet. Bitte versuchen Sie es später erneut.",
-        "unavailableNotConfigured": "Online-Spenden sind noch nicht eingerichtet. Bitte schauen Sie später wieder vorbei.",
-        "unavailableDisabled": "Online-Spenden sind derzeit deaktiviert.",
-        "unavailableNotOpen": "Online-Spenden sind noch nicht geöffnet.",
-        "providerUnavailable": "Der Zahlungsanbieter antwortet nicht. Bitte versuchen Sie es gleich noch einmal.",
-        "verifyFailed": "Diese Zahlung konnte noch nicht verifiziert werden. Wir fragen weiter beim Zahlungsanbieter nach.",
-        "checkoutLoadFailed": "Das sichere Zahlungsfenster konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
-        "confirmingPayment": "Ihre Zahlung wird bestätigt …",
-        "paymentInProgress": "Zahlung läuft …",
-        "cancelled": "Zahlung abgebrochen. Es wurde keine Zahlung abgebucht.",
-        "confirmationDelayed": "Wir warten noch auf die Bestätigung des Zahlungsanbieters. Ihr Spendenverlauf wird aktualisiert, sobald sie vorliegt.",
-        "paypalNote": "PayPal ist ebenfalls verfügbar."
-      },
-      "status": {
-        "pending": "Ausstehend",
-        "completed": "Erfolgreich",
-        "failed": "Fehlgeschlagen",
-        "refunded": "Erstattet",
-        "partially_refunded": "Teilweise erstattet",
-        "disputed": "Angefochten",
-        "processing": "In Bearbeitung",
-        "cancelled": "Abgebrochen"
-      },
-      "receipt": {
-        "amount": "Betrag",
-        "status": "Status",
-        "refunded": "Erstatteter Betrag",
-        "reference": "Referenz",
-        "date": "Datum",
-        "download": "Beleg herunterladen",
-        "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden. Bitte versuchen Sie es erneut."
-      },
-      "history": {
-        "title": "Ihre Spenden",
-        "empty": "Sie haben noch keine Spenden getätigt.",
-        "loadFailed": "Ihr Spendenverlauf konnte nicht geladen werden.",
-        "checkStatus": "Status prüfen"
-      }
-    },
     "onPrem": {
       "title": "On-Premises-Bereitstellung anfragen",
       "description": "Besprechen Sie eine kostenpflichtige Bereitstellung auf von Ihrer Organisation verwalteter Infrastruktur.",

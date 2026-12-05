@@ -1,4 +1,5 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { BrowserWindow } from "electron";
+import { trustedOn } from "./ipc-sender";
 import { syncMainTitleBarZoom } from "./windows";
 import { getMainWindow } from "./main-window-lifecycle";
 
@@ -8,7 +9,7 @@ export function registerWindowThemeIpc(): void {
   // Only the main window has an overlay — the meeting window shares the
   // preload but keeps its OS frame — and macOS has none either (its traffic
   // lights are not recolourable this way).
-  ipcMain.on("window:title-bar-theme", (e, p: unknown) => {
+  trustedOn("window:title-bar-theme", (e, p: unknown) => {
     if (process.platform === "darwin" || !p || typeof p !== "object") return;
     const { color, symbolColor } = p as { color?: unknown; symbolColor?: unknown };
     if (typeof color !== "string" || typeof symbolColor !== "string") return;
@@ -27,7 +28,7 @@ export function registerWindowThemeIpc(): void {
   // from the last session): the native controls are sized in window pixels, so
   // they have to be re-fitted to the zoomed bar. The factor is read here from the
   // sender, not taken from the renderer.
-  ipcMain.on("window:title-bar-zoom", (e) => {
+  trustedOn("window:title-bar-zoom", (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || win !== getMainWindow() || win.isDestroyed()) return;
     try {

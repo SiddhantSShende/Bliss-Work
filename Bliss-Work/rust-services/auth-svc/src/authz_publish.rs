@@ -206,8 +206,8 @@ impl Publisher {
             .into_iter()
             .filter(|k| !current.contains(&k[ORG_KEY_PREFIX.len()..]))
             .collect();
-        let mut inner = self.inner.lock().await;
-        let newly: Vec<&String> = current.difference(&inner.known_suspended).collect();
+        let known_suspended = self.inner.lock().await.known_suspended.clone();
+        let newly: Vec<&String> = current.difference(&known_suspended).collect();
         let cleared: Vec<(String, String, String)> = stale
             .iter()
             .map(|k| {
@@ -224,7 +224,7 @@ impl Publisher {
             .map(|o| (ORG_CHANNEL.to_owned(), format!("{o}:1")))
             .collect();
         redis.publish_many(&announced).await?;
-        inner.known_suspended = current.clone();
+        self.inner.lock().await.known_suspended = current.clone();
         Ok((current.len(), stale.len()))
     }
 
@@ -233,14 +233,16 @@ impl Publisher {
         if !self.enabled() {
             return Ok(());
         }
-        let mut inner = self.inner.lock().await;
-        let since = inner
+        let since = self
+            .inner
+            .lock()
+            .await
             .watermark
             .unwrap_or_else(|| unix_now() - RECONCILE_WINDOW_SECONDS)
             - SCAN_OVERLAP_SECONDS;
         let (versions, now) = self.scan(since).await?;
         self.publish(&versions).await?;
-        inner.watermark = Some(now);
+        self.inner.lock().await.watermark = Some(now);
         Ok(())
     }
 
@@ -249,11 +251,8 @@ impl Publisher {
         let Some(redis) = &self.redis else {
             return Ok(());
         };
-        let mut inner_guard = self.inner.lock().await;
         let (versions, now) = self.scan(unix_now() - RECONCILE_WINDOW_SECONDS).await?;
         self.publish(&versions).await?;
-        // Release the lock around the org sync: it takes the same lock for `known_suspended`.
-        drop(inner_guard);
         self.sync_org_suspensions().await?;
         redis
             .set_ex(
@@ -262,9 +261,7 @@ impl Publisher {
                 SENTINEL_TTL_SECONDS,
             )
             .await?;
-        inner_guard = self.inner.lock().await;
-        inner_guard.watermark = Some(now);
-        drop(inner_guard);
+        self.inner.lock().await.watermark = Some(now);
         metrics::gauge!("authz_publisher_last_success_timestamp_seconds").set(unix_now());
         Ok(())
     }

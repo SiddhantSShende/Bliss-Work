@@ -1,144 +1,109 @@
 # BlissWork documentation index
 
-Start with [`../README.md`](../README.md) (what BlissWork is, repository layout, local development). This index lists the
-rest, grouped by what you are trying to do. Documents here are **point-in-time** unless noted: before acting on a
-"not deployed" or "not applied" statement, check the real state (`docker ps`, `git log`, the live `.env.prod`).
-One authoritative document per subject; rules for adding, updating and retiring documents are in [DOCUMENTATION_STANDARDS.md](DOCUMENTATION_STANDARDS.md).
+**Audience:** engineers and operators. Start with [`../README.md`](../README.md) (what BlissWork is, repository layout, local development), then use this index. Documents are **point-in-time** unless stated: before acting on a "not deployed" / "not applied" statement, check the real state (`docker ps`, `git log`, the live `.env.prod`). Every deployment statement in these documents carries a date and says what it was checked against; where nothing says so, treat it as **Unknown**.
 
-Documentation also lives beside the code it describes — see [Per-component docs](#per-component-docs).
+Documentation was consolidated on 2026-12-04 (317 Markdown files → 53) and again on 2026-12-05 (45 reports written by later sessions folded into their owning documents → 54 files in total; see [cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md](cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md), §13 for the second pass). Documents that no longer exist, and where their content went, are listed in [cleanup/MARKDOWN_CLEANUP_FILE_MAPPING.md](cleanup/MARKDOWN_CLEANUP_FILE_MAPPING.md) (including a table of former paths that source code and config still cite in comments). Tracked files are recoverable with `git show <commit>:<path>`; untracked files from the cleanups are in the two backup archives named in the final report (`~/markdown-cleanup-backup-20261204.tar.gz`, `~/markdown-cleanup-backup-20261205-pass2.tar.gz`).
 
 ## By subject — the authoritative document
 
 | Subject | Document |
 |---|---|
 | Project overview, local development | [`../README.md`](../README.md) |
-| User manual · feature inventory | [USER_MANUAL.md](USER_MANUAL.md) · [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) |
-| System / service architecture | [architecture/SERVICE_ARCHITECTURE.md](architecture/SERVICE_ARCHITECTURE.md) (+ [`../INFRASTRUCTURE.md`](../INFRASTRUCTURE.md) for the scaling roadmap) |
-| Authentication, authorization, sessions | [architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md](architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md) |
-| WebSocket / real-time | [architecture/WEBSOCKET_ARCHITECTURE.md](architecture/WEBSOCKET_ARCHITECTURE.md) · rollout: [WEBSOCKET_DEPLOYMENT_RUNBOOK.md](WEBSOCKET_DEPLOYMENT_RUNBOOK.md) |
-| Redis and scalability | [architecture/REDIS_AND_SCALABILITY.md](architecture/REDIS_AND_SCALABILITY.md) |
-| Frontend loading and navigation | [architecture/FRONTEND_LOADING_AND_NAVIGATION.md](architecture/FRONTEND_LOADING_AND_NAVIGATION.md) |
-| Security · threat model · compliance | [SECURITY.md](SECURITY.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [COMPLIANCE.md](COMPLIANCE.md) |
-| Privacy / telemetry | [TELEMETRY.md](TELEMETRY.md) (the former `CURSOR_PRIMARY_TELEMETRY_*` reports are merged into it as [Merged record sections](TELEMETRY.md#merged-record-cursor-primary-activity-measurement)) |
+| System and service architecture | [architecture/SERVICE_ARCHITECTURE.md](architecture/SERVICE_ARCHITECTURE.md) (+ [`../INFRASTRUCTURE.md`](../INFRASTRUCTURE.md) scaling roadmap) |
+| Authentication, authorization, sessions | [architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md](architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md) · remediation plan cited from code: [AUTH_AUTHZ_REMEDIATION_PLAN.md](AUTH_AUTHZ_REMEDIATION_PLAN.md) |
+| WebSocket / real-time (incl. rollout runbook §6) | [architecture/WEBSOCKET_ARCHITECTURE.md](architecture/WEBSOCKET_ARCHITECTURE.md) · ticket-auth design (SEC-01): [`../BLISSWORK_REMEDIATION/WS_TICKET_FINAL_DESIGN.md`](../BLISSWORK_REMEDIATION/WS_TICKET_FINAL_DESIGN.md) |
+| Redis, scalability, replay record (§6) | [architecture/REDIS_AND_SCALABILITY.md](architecture/REDIS_AND_SCALABILITY.md) |
+| Transactional outbox, Kafka publishing, Phase 6/6B verification | [architecture/OUTBOX_AND_EVENT_PUBLISHING.md](architecture/OUTBOX_AND_EVENT_PUBLISHING.md) |
+| Frontend loading, navigation, API lazy-loading audit (§7) | [architecture/FRONTEND_LOADING_AND_NAVIGATION.md](architecture/FRONTEND_LOADING_AND_NAVIGATION.md) |
+| Meeting lifecycle (incl. migration 0049 rollout, validation) | [architecture/meeting-lifecycle.md](architecture/meeting-lifecycle.md) |
+| Security, threat model (§10), compliance (§11) | [SECURITY.md](SECURITY.md) |
+| Privacy / member-activity telemetry (incl. §6a heatmap time zones and half-hour slots, with its evidence artefacts) | [TELEMETRY.md](TELEMETRY.md) |
 | Cryptographic keys and secrets | [KEY-ROTATION.md](KEY-ROTATION.md) |
-| Deployment and infrastructure | [operations/DEPLOYMENT_AND_INFRASTRUCTURE.md](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md) → [DEPLOY.md](DEPLOY.md), [OPERATIONS.md](OPERATIONS.md) |
-| Backup and recovery | [BACKUPS.md](BACKUPS.md) |
-| Monitoring and alerting | [OBSERVABILITY-ALERTS.md](OBSERVABILITY-ALERTS.md) |
-| Troubleshooting | *Troubleshooting* sections of [DEPLOY.md](DEPLOY.md) and [OPERATIONS.md](OPERATIONS.md); user-facing: [USER_MANUAL.md](USER_MANUAL.md) §7 |
-| Desktop release | [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) (+ [Code-signing & notarization — BlissWork desktop](DESKTOP_RELEASE.md#merged-record-code-signing--notarization--blisswork-desktop)) |
-| Mobile build and run | [`../apps/mobile/README.md`](../apps/mobile/README.md) |
-| macOS release decision | [macos/MACOS_RELEASE_DECISION.md](macos/MACOS_RELEASE_DECISION.md) |
-| Performance remediation status | [PERFORMANCE_REMEDIATION_STATUS.md](PERFORMANCE_REMEDIATION_STATUS.md) |
+| Deployment and infrastructure map (dual-domain, Jenkins, Rust-first) | [operations/DEPLOYMENT_AND_INFRASTRUCTURE.md](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md) → [DEPLOY.md](DEPLOY.md), [OPERATIONS.md](OPERATIONS.md) |
+| Backup and recovery (incl. the subscription-deletion backup-verification runbook and organisation-level recovery) | [BACKUPS.md](BACKUPS.md) |
+| Monitoring, alert rules, worker metrics | [OBSERVABILITY-ALERTS.md](OBSERVABILITY-ALERTS.md) |
+| Incidents, hardening, credential/backup audits | [operations/INCIDENTS_AND_HARDENING.md](operations/INCIDENTS_AND_HARDENING.md) |
+| VM / container memory policy | [operations/memory-reservations.md](operations/memory-reservations.md) |
+| Owner governance, recovery, analytics/meeting visibility governance | [operations/OWNER_GOVERNANCE.md](operations/OWNER_GOVERNANCE.md) |
+| Donations (**removed 2026-12-05; not supported**): removal record, retained data, archive and schema-removal procedure, owner decisions | [billing/DONATIONS.md](billing/DONATIONS.md) · tool: [`../tools/donation-archive/README.md`](../tools/donation-archive/README.md) (history only, never to be applied: `../BLISSWORK_REMEDIATION/DONATION/`) |
+| AEIV subscription/payment integration: contract, AEIV-side reconciliation, subscription lifecycle state machine, deletion safety, readiness and gap register | [billing/AEIV_SUBSCRIPTION_INTEGRATION.md](billing/AEIV_SUBSCRIPTION_INTEGRATION.md) |
+| External mail | [external-mail/ARCHITECTURE.md](external-mail/ARCHITECTURE.md) · [external-mail/DEPLOYMENT.md](external-mail/DEPLOYMENT.md) |
+| Cross-region replication (incl. region-bridge code layout §12) | [CROSS-REGION.md](CROSS-REGION.md) |
+| Desktop release (Windows/Linux, signing, Store) | [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
+| macOS packaging and release decision | [macos/MACOS_LINUX_APP_PACKAGING.md](macos/MACOS_LINUX_APP_PACKAGING.md) |
+| Mobile build and run; in-app calling | [`../apps/mobile/README.md`](../apps/mobile/README.md) · [`../apps/mobile/src/calls/CALLING.md`](../apps/mobile/src/calls/CALLING.md) |
 | Internationalization | [I18N.md](I18N.md) |
-| Documentation standards | [DOCUMENTATION_STANDARDS.md](DOCUMENTATION_STANDARDS.md) |
+| Performance: status, profiling, benchmarks, remaining bottlenecks | [PERFORMANCE_REMEDIATION_STATUS.md](PERFORMANCE_REMEDIATION_STATUS.md) · [performance/PERFORMANCE_PROFILING_AND_BENCHMARKS.md](performance/PERFORMANCE_PROFILING_AND_BENCHMARKS.md) |
+| Engineering status: blockers, verification state, Phase 6B programme state and decision log, technical debt, significant changes | [ENGINEERING_STATUS.md](ENGINEERING_STATUS.md) |
+| Technical audit findings, remediation programme, CSP, IPC inventory, SEO, search decision | [TECHNICAL_AUDIT_AND_REMEDIATION.md](TECHNICAL_AUDIT_AND_REMEDIATION.md) |
+| Product: user manual · feature inventory (product overview, FAQ, glossary, screenshot checklist) | [USER_MANUAL.md](USER_MANUAL.md) · [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) |
+| Rust migration: status, per-service details, owner decisions | [migration/rust/MIGRATION_STATUS.md](migration/rust/MIGRATION_STATUS.md) · [migration/rust/SERVICE_MIGRATIONS.md](migration/rust/SERVICE_MIGRATIONS.md) · [migration/rust/OWNER_DECISIONS_REGISTER.md](migration/rust/OWNER_DECISIONS_REGISTER.md) · deployment guard (Rust auth-svc may not be deployed): [migration/rust/RUST_AUTH_SVC_GUARD.md](migration/rust/RUST_AUTH_SVC_GUARD.md) |
+| Rust target architecture, mixed-fleet and rollback | [architecture/rust-target/README.md](architecture/rust-target/README.md) · [architecture/rust-target/mixed_fleet_and_rollback_strategy.md](architecture/rust-target/mixed_fleet_and_rollback_strategy.md) |
+| Rust workspace: build, test, shared crates | [`../rust-services/README.md`](../rust-services/README.md) |
+| systemd units on the production host | [`../infra/systemd/README.md`](../infra/systemd/README.md) |
+| Documentation standards, link maintenance, retiring documents; cleanup records | [Documentation standards](#documentation-standards) (below) · [cleanup/](cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md) |
 
-*No document exists, deliberately, for database architecture, cryptography design or desktop-application architecture: there is no verified material to consolidate (the relevant facts are in the authentication, security, key-rotation and desktop-release documents).*
+Per-component documents beside the code: [`../tools/donation-archive/README.md`](../tools/donation-archive/README.md) (donation data archive tool), [`../services/doc-converter/README.md`](../services/doc-converter/README.md) (Office-document sandbox), `../services/messaging-svc/internal/extmail/NOTICE.md` (third-party licence notice — legal, do not remove), [`../rust-services/README.md`](../rust-services/README.md) (shared crates). The marketing website (`Bliss-Website/`) is not part of this checkout.
 
-## Deploy and operate
+*No document exists, deliberately, for database architecture, cryptography design or desktop-application architecture: there is no verified material to consolidate; the relevant facts are in the authentication, security, key-rotation, Rust-target and desktop-release documents.*
 
-| Doc | Covers |
+## Reading order by task
+
+- **Deploying or releasing:** [operations/DEPLOYMENT_AND_INFRASTRUCTURE.md](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md) → [DEPLOY.md](DEPLOY.md) → [OPERATIONS.md](OPERATIONS.md).
+- **Responding to an incident:** [operations/INCIDENTS_AND_HARDENING.md](operations/INCIDENTS_AND_HARDENING.md), [BACKUPS.md](BACKUPS.md), [OBSERVABILITY-ALERTS.md](OBSERVABILITY-ALERTS.md), owner recovery in [operations/OWNER_GOVERNANCE.md](operations/OWNER_GOVERNANCE.md).
+- **Understanding what is true right now:** [ENGINEERING_STATUS.md](ENGINEERING_STATUS.md) (blockers, verification matrix), then the subject document. Tree facts (source in the working tree) and deployed facts (what runs in production) are kept apart in every document.
+
+## Documentation standards
+
+*(Condensed from the former `DOCUMENTATION_STANDARDS.md`; authoritative for this repository.)*
+
+> **Do not create a new Markdown report for every completed task or investigation. Update the existing authoritative document whenever practical.**
+
+1. **One authoritative document per technical subject.** If two documents answer the same question, one is wrong or redundant: merge them.
+2. **Findings go into the owning document, not into a report.** When an audit, investigation or remediation finishes, put its conclusions, decisions, measurements (with method) and *unresolved* findings into the document that owns the subject.
+3. **Every document states its audience and purpose** in the first lines.
+4. **History is kept only for continuing value** (technical, operational, legal, compliance). Git is the archive; there is no `docs/archive/`.
+5. **Do not move documents to look smaller.** A cleanup is measured by documents merged or removed.
+6. **No duplicate documents on one subject.** A second document on an existing subject is merged into the first or not created.
+7. **A new document needs a written justification** in the change that adds it: the subject, why no existing document can own it, the audience, and the retirement trigger if it is temporary.
+8. **Changing an authoritative document keeps its neighbours true:** update this index, inbound links, *Last verified*.
+
+**Where things belong.** How a subsystem works now → `docs/architecture/<TOPIC>.md`. How to deploy, release, back up, rotate or recover → `docs/operations/<TOPIC>.md` (focused runbooks stay at `docs/` when code, config or workflows cite their path). Security/compliance → `SECURITY.md`. A platform with its own release chain → `docs/<platform>/`. One package/app/service → beside the code. Decisions that explain *why* → a section of the architecture document the decision shapes. Naming: `UPPER_SNAKE_CASE.md` by **subject**, never by event/phase/date (`REDIS_AND_SCALABILITY.md`, not `REDIS_PHASE_3_REPORT.md`); older hyphenated runbooks are not renamed because code cites them.
+
+**Standard structure** for architecture and operations documents, in this order, omitting a heading only when it truly does not apply: Purpose · Scope · Current implementation (mark each claim's evidence: *measured* with how/when, *verified in code* with file, *documented only*, or *unverified*) · Technical details · Operational instructions (mark state-changing commands **[WRITE]**; owner-authorization steps **[AUTH]**) · Known limitations (including what has not been tested or deployed) · Related documentation · Last verified (absolute date and what it was verified against).
+
+**Status vocabulary** — use these words only for what they mean:
+
+| Word | Meaning |
 |---|---|
-| [operations/DEPLOYMENT_AND_INFRASTRUCTURE.md](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md) | **Start here:** map of every deploy/release surface (backend+web, web only, marketing site, desktop, mobile), prerequisites, verification, rollback, and the discrepancies found |
-| [deployment/meeting-reconciliation-deploy.md](deployment/meeting-reconciliation-deploy.md) | Go messaging-svc meeting participant reconciliation and migration 0049 rollout, snapshot gate, verification, and rollback |
-| [deployment/dual-domain-cicd.md](deployment/dual-domain-cicd.md) | One release on both domains (`app.blissworknetwork.com`, `communication.rnrtechs.com`): `release-build` / `release-sync`, targets file, image strategy. Siblings: `-operations`, `-rollback`, `-verification`; start with `-deployment-audit` (facts, risks, open actions) |
-| [DEPLOY.md](DEPLOY.md) | CI/CD pipeline, required secrets, manual deploy and rollback (`make prod-deploy`), troubleshooting and the 2026-11-02 rollback incident record |
-| [OPERATIONS.md](OPERATIONS.md) | Operations runbook (secrets, TLS, WAF rollout, Kafka/Redis in-transit encryption) |
-| [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) | Manual, Makefile-driven desktop release (build, publish, verify); user install steps; branding assets; desktop main-process follow-ups |
-| [BACKUPS.md](BACKUPS.md) | Backups and point-in-time recovery; see also [Activating WAL archiving / PITR (A7) — prepared, not yet applied](BACKUPS.md#merged-record-activating-wal-archiving--pitr-a7--prepared-not-yet-applied) |
-| [KEY-ROTATION.md](KEY-ROTATION.md) | Key and secret rotation runbook, including generating the ws-gateway push signing keys |
-| [OBSERVABILITY-ALERTS.md](OBSERVABILITY-ALERTS.md) | Security and reliability alert rules (the 67 in tracked rule files documented; only 32 rules are loaded in production — see the activation status in that document) |
-| [WEBSOCKET_DEPLOYMENT_RUNBOOK.md](WEBSOCKET_DEPLOYMENT_RUNBOOK.md) | WebSocket rollout procedure (written 2026-10-23; the code has been in production since 2026-11-03 but there is no record the runbook was followed, and the new alerts are not loaded — see the observed state in the deployment map §5.1) |
-| [CROSS-REGION.md](CROSS-REGION.md) | Cross-region event replication |
-| [RECORDING.md](RECORDING.md) | Call recording |
-| [`../INFRASTRUCTURE.md`](../INFRASTRUCTURE.md) | Infrastructure roadmap for running at scale (point-in-time) |
-| [`../infra/systemd/README.md`](../infra/systemd/README.md) | systemd units on the production host |
+| **Implemented / verified** | in the tree, and a test or measurement the document cites exercised it |
+| **Implemented / unverified** | in the tree, no test or measurement cited |
+| **Deployed** | running in production — state how and when this was checked; otherwise "deployment unknown" |
+| **Proposed** | a design nobody has built |
+| **Rejected** | considered and decided against; keep the reason |
+| **Deferred** | wanted, not scheduled; keep the trigger that would revive it |
+| **Blocked / Not implemented / Unknown** | as stated; never upgrade silently |
 
-## Architecture
+Never present a modelled capacity as measured, and never write "fixed" for something that is only in the working tree without saying so. Date every statement about what is deployed, undeployed or open.
 
-Authoritative, current-state documents live in [`architecture/`](architecture/). Each separates implemented/verified from proposed, rejected and deferred, and says what was *not* measured.
+**Retiring a document.** (1) Search the whole repository (source, config, workflows, alert rules, compose, scripts, every Markdown file) for the file name and path — source and config comments cite many documents by path and may not be edited by a documentation change. (2) Move anything unique into the owning document first (decisions, measurements with method, runbook steps, evidence of fixes); do not carry over executive summaries, change lists, per-run logs or finished "next steps". (3) Repoint every inbound Markdown link and verify none remain. (4) Delete the file and record the old path and recovery command (`git show <commit>:<path>`) in the owning document's *Related documentation*; untracked files have no recovery path — commit or copy them first. (5) Never delete a file another contributor or session created and has not committed — flag it for its owner. When the citing code is next edited for another reason, repoint its comment.
 
-| Doc | Covers |
-|---|---|
-| [architecture/SERVICE_ARCHITECTURE.md](architecture/SERVICE_ARCHITECTURE.md) | Service inventory, communication, request lifecycle and critical paths; the GraphQL gateway (`graph-gw`) |
-| [architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md](architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md) | Tokens, origin guard, session rotation/reuse, client refresh behaviour, authorization and RLS, TOTP MFA |
-| [architecture/FRONTEND_LOADING_AND_NAVIGATION.md](architecture/FRONTEND_LOADING_AND_NAVIGATION.md) | Route loading, chunk failures, API retry policy, connection state, the ~15 s module-switch investigation and the **pending macOS validation** |
-| [architecture/WEBSOCKET_ARCHITECTURE.md](architecture/WEBSOCKET_ARCHITECTURE.md) | Real-time path, delivery semantics, finding register F-01…F-26 with status, SLOs, deployment conditions, residual risks |
-| [architecture/REDIS_AND_SCALABILITY.md](architecture/REDIS_AND_SCALABILITY.md) | Redis today (config, consumers, fail-open/closed), the 40K-user capacity model (modelled, not measured end to end), replay record, alerts, the `RedisRejectingWrites` defect |
-| [REDIS-REPLAY-RECORD-OPTIMIZATION.md](REDIS-REPLAY-RECORD-OPTIMIZATION.md) | Replay record design — implemented; sections H/R/S are cited from source and normative |
-| [API-LAZY-LOADING-AUDIT.md](API-LAZY-LOADING-AUDIT.md) | Which API data loads lazily/on demand, per service (cited from code) |
-| [SEARCH-DECISION.md](SEARCH-DECISION.md) | Why search and per-org envelope encryption trade off the way they do |
-| [I18N.md](I18N.md) | UI localization: catalogs, gates, how to add text; per-language term glossaries |
+**Documents cited from code.** Some documents are cited from source, alert rules, workflows or tests (comments such as "see docs/…§H"). Their **path and section numbers are an interface**: grep for the file name before renaming, and keep cited sections stable (WebSocket runbook §0–§11 inside `WEBSOCKET_ARCHITECTURE.md` §6, `OPERATIONS.md` §1–§10, `macos/MACOS_LINUX_APP_PACKAGING.md` §9.1, `AUTH_AUTHZ_REMEDIATION_PLAN.md` phases).
 
-### WebSocket remediation phases 1–4 (retired)
+**Link maintenance.** Use relative links. A link to a file that is renamed or removed is a defect of the change that renamed it. Verify with a Markdown link check **and** a repository-wide search; the two answer different questions (broken links vs. references from non-Markdown files).
 
-The remediation phases 1–4 are retired. The design, replay protocol, parking/redrive lifecycle, control-frame limits, residual risks and procedures live in [architecture/WEBSOCKET_ARCHITECTURE.md](architecture/WEBSOCKET_ARCHITECTURE.md) (§1.7–§1.9, §5) and [WEBSOCKET_DEPLOYMENT_RUNBOOK.md](WEBSOCKET_DEPLOYMENT_RUNBOOK.md) (§10). The staging checklist is the runbook §8. The retired reports are recoverable with `git show 8e2fe50a:Bliss-Work/docs/<FILE>`.
+**Time-sensitive statements and secrets.** Prefer a pointer to the check (`docker inspect …`, `git log -1 <path>`) over a recorded answer. Do not state numbers from another document without checking code, config or a live source; if you cannot check, say so in the sentence. Never put secrets, tokens, credentials or customer data in documentation: show variable **names**, never values.
 
-## Security, privacy and compliance
+**Proposals vs implemented.** A design that is not built lives in the architecture document under a heading that says **Proposed**, with its evidence and the pending decision; when built, the section is rewritten as implementation and the *Proposed* text deleted. A separate plan document is acceptable only while the work is in flight.
 
-| Doc | Covers |
-|---|---|
-| [SECURITY.md](SECURITY.md) | Security architecture and data protection |
-| [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model per trust boundary |
-| [TELEMETRY.md](TELEMETRY.md) | Privacy and data handling for the member activity record: what is collected, retention, nightly jobs |
-| [Cursor-primary activity measurement](TELEMETRY.md#merged-record-cursor-primary-activity-measurement) | Cursor-primary activity measurement — implementation, Phase 8 report and validation report, merged into `TELEMETRY.md` on 2026-11-26 (the files were tracked in git at `3d28c0ce`) |
-| [COMPLIANCE.md](COMPLIANCE.md) | SOC 2 / ISO 27001 control matrix |
-| [KEY-ROTATION.md](KEY-ROTATION.md) | Cryptographic key and secret management runbook (also listed under operations) |
-| [AUTH_AUTHZ_REMEDIATION_PLAN.md](AUTH_AUTHZ_REMEDIATION_PLAN.md) | Auth/authorization remediation plan — cited from code and config; current-state summary in [architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md](architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md) |
-| [Owner Governance — Phase 2 Security Audit](OWNER_GOVERNANCE_PHASE_3_IMPLEMENTATION_REPORT.md#merged-record-owner-governance--phase-2-security-audit) · [PHASE_3_REMEDIATION_PLAN](OWNER_GOVERNANCE_PHASE_3_IMPLEMENTATION_REPORT.md#merged-record-owner-governance--phase-3-remediation-plan) · [PHASE_3_SECURITY_VALIDATION](OWNER_GOVERNANCE_PHASE_3_IMPLEMENTATION_REPORT.md#merged-record-owner-governance--phase-3-security-validation) · [PHASE_3_IMPLEMENTATION_REPORT](OWNER_GOVERNANCE_PHASE_3_IMPLEMENTATION_REPORT.md) (also holds Phase 4) · runbooks: [operations/OWNER_GOVERNANCE.md](operations/OWNER_GOVERNANCE.md), [operations/OWNER_RECOVERY.md](operations/OWNER_RECOVERY.md) | Org Owner governance audit, plan, validation and implementation record — the three phase documents were merged into the implementation report on 2026-11-26 (all were tracked in git at `3d28c0ce`) |
+**Temporary agent and analysis reports** are working papers: write them to a scratch location outside the repository or into the owning document as a section. If one must be committed it needs an owner, a retirement trigger at the top and an entry in this index. After consolidation it is removed: unresolved findings move into the owning document first. Cleanup records follow the same rule — one record, updated in place ([cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md](cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md); retire it when the dangling code citations it lists have been repointed).
 
-## Performance
+**Before merging a documentation change:** the owning document was updated rather than a new file added · *Last verified* is today's date and states what was checked · every command exists (Makefile target, script, workflow) · inbound links and this index updated · source-cited sections not renumbered · status words follow the vocabulary.
 
-| Doc | Covers |
-|---|---|
-| [PERFORMANCE_REMEDIATION_STATUS.md](PERFORMANCE_REMEDIATION_STATUS.md) | **Authoritative status** of the Nov-2026 backend performance work: what is fixed, undeployed, open; activation gates; Appendix A holds the facts from the retired phase and baseline reports |
-| [architecture/FRONTEND_LOADING_AND_NAVIGATION.md](architecture/FRONTEND_LOADING_AND_NAVIGATION.md) | Frontend performance (listed under architecture) |
-| [Docker & Container Optimization Report](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md#merged-record-docker--container-optimization-report) | Container optimisation report (2026-11-04), merged into `operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` on 2026-11-26; its per-container resource-limit findings predate the later removal of most limits |
+## Facts carried over from the retired Phase 5 cleanup record (2026-11-05; still useful, dated)
 
-## macOS desktop
-
-Work in progress; not released. Start with [macos/MACOS_RELEASE_DECISION.md](macos/MACOS_RELEASE_DECISION.md).
-
-| Doc | Covers |
-|---|---|
-| [MACOS_RELEASE_DECISION.md](macos/MACOS_RELEASE_DECISION.md) | Decision, readiness matrix, parity table, risk register, remaining plan; **Appendix A** architecture audit, **B** readiness audit, **C** Apple signing/notarization action plan |
-| [macOS Release Security Hardening — 2026-11-03](macos/MACOS_RELEASE_DECISION.md#merged-record-macos-release-security-hardening--2026-11-03) | The fail-closed notarization change (cited from tests) |
-| [macOS Apple Silicon release runbook](macos/MACOS_RELEASE_DECISION.md#merged-record-macos-apple-silicon-release-runbook) · [macOS Real-Hardware Validation Runbook](macos/MACOS_RELEASE_DECISION.md#merged-record-macos-real-hardware-validation-runbook) | Apple-silicon release procedure, with the real-hardware validation checks merged in on 2026-11-26 |
-| [MACOS_LINUX_APP_PACKAGING.md](macos/MACOS_LINUX_APP_PACKAGING.md) | Unsigned test builds from Linux (how, platform constraints §9, the DMG-on-Linux experiment record §9.1; cited from build scripts) |
-
-## Product documentation
-
-| Doc | Covers |
-|---|---|
-| [USER_MANUAL.md](USER_MANUAL.md) | The user manual (source-reviewed draft): overview, getting started, navigation, modules, workflows, reports, troubleshooting, FAQs |
-| [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) | Code-level feature inventory, the open product questions, and the screenshot checklist |
-
-## Migration, deployment, integration and incident records
-
-Added to the index on 2026-11-26 (they existed but were not listed). All are point-in-time unless they say otherwise.
-
-| Area | Start here |
-|---|---|
-| Rust migration | [migration/rust/MIGRATION_STATUS.md](migration/rust/MIGRATION_STATUS.md) (current-state summary first; merged tracker, completion report, gaps, validation plan and host-gate report after it) · [OWNER_DECISIONS_REGISTER.md](migration/rust/OWNER_DECISIONS_REGISTER.md) · [Inventory completion matrix (16 entries)](migration/rust/MIGRATION_STATUS.md#merged-record-inventory-completion-matrix-16-entries) · [Cross-service contract audit (source level)](migration/rust/analysis/MASTER_MIGRATION_AUDIT.md#merged-record-cross-service-contract-audit-source-level) · one `*-migration.md` per service in [migration/rust/](migration/rust/) · audit: [analysis/MASTER_MIGRATION_AUDIT.md](migration/rust/analysis/MASTER_MIGRATION_AUDIT.md), [analysis/SERVICE_BY_SERVICE_FINDINGS.md](migration/rust/analysis/SERVICE_BY_SERVICE_FINDINGS.md) · validation evidence: [evidence/2026-11-25-remediation/FINAL_REMEDIATION_REPORT.md](migration/rust/evidence/2026-11-25-remediation/FINAL_REMEDIATION_REPORT.md), [Integration test runbook (isolated host only)](migration/rust/evidence/2026-11-25-remediation/FINAL_REMEDIATION_REPORT.md#merged-record-integration-test-runbook-isolated-host-only) |
-| Rust target architecture | [architecture/rust-target/README.md](architecture/rust-target/README.md) (design record; its topic documents were merged into ten files on 2026-11-26) |
-| Rust-first deploy, dual-domain release | [deployment/rust-first.md](deployment/rust-first.md), [deployment/dual-domain-operations.md](deployment/dual-domain-operations.md), [dual-domain-cicd.md](deployment/dual-domain-cicd.md), [dual-domain-rollback.md](deployment/dual-domain-rollback.md), [dual-domain-verification.md](deployment/dual-domain-verification.md), [dual-domain-deployment-audit.md](deployment/dual-domain-deployment-audit.md) |
-| External mail | [external-mail/ARCHITECTURE.md](external-mail/ARCHITECTURE.md), [DEPLOYMENT.md](external-mail/DEPLOYMENT.md), [TESTING.md](external-mail/TESTING.md), [External mail — implementation report (final verification, 2026-11-24)](external-mail/ARCHITECTURE.md#merged-record-external-mail--implementation-report-final-verification-2026-11-24), [PROVIDER_REQUIREMENTS.md](external-mail/PROVIDER_REQUIREMENTS.md) |
-| Donations (AEIV) | [operations/DONATIONS_AEIV_DEPLOYMENT.md](operations/DONATIONS_AEIV_DEPLOYMENT.md) (staging release report merged in) · the contract copy [`../../donations.md`](../../donations.md) |
-| Analytics and meeting governance | [ANALYTICS_PROJECT_VISIBILITY_MEETING_GOVERNANCE_2026-11-25.md](ANALYTICS_PROJECT_VISIBILITY_MEETING_GOVERNANCE_2026-11-25.md) |
-| Incident record | [operations/production-kafka-consumer-incident-2026-11-20.md](operations/production-kafka-consumer-incident-2026-11-20.md) |
-
-## Per-component docs
-
-| Doc | Covers |
-|---|---|
-| [Code-signing & notarization — BlissWork desktop](DESKTOP_RELEASE.md#merged-record-code-signing--notarization--blisswork-desktop) · [Microsoft Store submission — BlissWork desktop](DESKTOP_RELEASE.md#merged-record-microsoft-store-submission--blisswork-desktop) | Desktop code signing; Microsoft Store packaging and listing assets |
-| [`../apps/mobile/README.md`](../apps/mobile/README.md) · [`src/calls/CALLING.md`](../apps/mobile/src/calls/CALLING.md) | Mobile app: run, push notifications, iOS build notes, meetings; in-app calling |
-| [`../services/doc-converter/README.md`](../services/doc-converter/README.md) · [`../services/region-bridge/README.md`](../services/region-bridge/README.md) | Office-document sandbox; cross-region bridge |
-| `Bliss-Website/` | The marketing website: **not part of this checkout** — the directory was removed in commit `ccc75ab8` (recoverable from git history); see `VM_DOCUMENTATION_REVIEW_REQUIRED.md` item A1 |
-
-## Governance and history
-
-[DOCUMENTATION_STANDARDS.md](DOCUMENTATION_STANDARDS.md) — one authoritative document per subject, where documents belong, when to create vs update, how to retire one, the compatibility-pointer template.
-[PHASE_5_DOCUMENTATION_DEPENDENCY_RETIREMENT_REPORT.md](PHASE_5_DOCUMENTATION_DEPENDENCY_RETIREMENT_REPORT.md) — the single cleanup record (110 → 61 Markdown files): the dependency register for every source-cited document, the exact source edits awaiting authorization, the telemetry merge proposal, the user-manual audit, the open engineering findings (S1–S11), and the consolidation and deletion registers of all rounds. It replaces the earlier per-round reports; retire it into this index once its open items land. [Documentation finalization — compatibility pointer retirement (Phase 6)](PHASE_5_DOCUMENTATION_DEPENDENCY_RETIREMENT_REPORT.md#merged-record-documentation-finalization--compatibility-pointer-retirement-phase-6) records the last step (ten reference edits, eight pointers deleted, 61 → 53); retire the two together. [Documentation closure — dependencies, findings and final consistency audit (Phase 7)](PHASE_5_DOCUMENTATION_DEPENDENCY_RETIREMENT_REPORT.md#merged-record-documentation-closure--dependencies-findings-and-final-consistency-audit-phase-7) holds the current disposition of every open finding (S1–S12), the ownership-sensitive dependencies (telemetry merge, the missing owner-governance runbook, the Prometheus reload) and the observed production state; retire all three together.
-[PHASE_8_PRODUCTION_ALERTING_REMEDIATION_REPORT.md](PHASE_8_PRODUCTION_ALERTING_REMEDIATION_REPORT.md) — Stage A record (2026-11-05, nothing changed in production): why no alert reaches a human (S12 root cause), all 79 alert rules classified, the corrected Redis rule, WebSocket alert coverage, exporter/tracing/retention assessments, the gated production execution and rollback plans, and the outstanding authorizations.
-[PHASE_9_PRODUCTION_ALERTING_ACTIVATION_REPORT.md](PHASE_9_PRODUCTION_ALERTING_ACTIVATION_REPORT.md) — Stage A record (2026-11-05, nothing changed in production, verdict BLOCKED): updated baseline, the 58 firing alerts classified (57 false, 1 real), `ContainerMemoryNearLimit` split into three accurate alerts, all 81 rules with activation decisions, the `authorization.yml` decision, disk-capacity analysis (root disk 98.6 %), the isolated HTTPS Alertmanager test, rollback baseline, and the step-by-step Stage B runbook that waits for a real webhook URL and explicit authorization.
-Removed tracked files remain in git history: `git show 8e2fe50a:Bliss-Work/<path>`.
+- No script, test, workflow or build step **reads** any Markdown (verified again on 2026-12-04: the single exception is `scripts/check-meeting-lifecycle-contract.py`, whose docstring says it reads `architecture/meeting-lifecycle.md` but which currently fails earlier on a Rust-source regex — see [architecture/meeting-lifecycle.md](architecture/meeting-lifecycle.md)). The path-form `docs/…md` citations in non-Markdown files are comments, echo/help text, error/log text or alert annotations: the path matters operationally only for text shown to operators (alert annotations, error messages).
+- Open-finding IDs **S1–S12** from that record (S1 `RedisRejectingWrites` cannot fire on `noeviction` OOM; S2 `.env.prod.example` `TELEMETRY_RAW_RETENTION_DAYS` ignored by the service; S3 stale Makefile "no native workspace" text and a `make demo` target running a removed script; S4 desktop-activity consent / org interval measurement default true (owner decision); S5 no image provenance/signing (owner decision); S6 dangling loadtest/ws-gateway comments; S7 dead leftovers; S8 postgres-exporter pin vs running version; S9 `scripts/preflight-db-roles.sh` not wired into `make prod-deploy`; S10 production verification gaps; S11 graph-gw no end-to-end N+1 test; S12 alerts not reaching a human, since addressed by the Phase 8/9 work recorded in [OBSERVABILITY-ALERTS.md](OBSERVABILITY-ALERTS.md)) were **not re-verified** on 2026-12-04; check each against the tree before restating it as current.
+- Section anchors that code or alert text cites and that must survive: `PERFORMANCE_REMEDIATION_STATUS.md` Appendix A ("/auth/me batching experiment", "Gate D (cAdvisor)"); `architecture/WEBSOCKET_ARCHITECTURE.md` §1.7, §1.9 and the runbook (§6 there; alert `WSGatewayRecipientsParked` cites "ARCH 1.7 + RUNBOOK 10"); `macos/MACOS_LINUX_APP_PACKAGING.md` §9.1.
+- Stale references to documents that never existed in this form (comment-only): `BRANDING.md` (`apps/desktop/src/main/assets.ts`), `security-review.md` / `batch-2-push-auth-fix.md` (`services/ws-gateway/internal/push/`), `loadtest/README.md` (deleted on purpose 2026-09-10; `loadtest/ci-gate.sh` prints it), `QUICK_START_OPTIMIZATION.md` (`loadtest/k6/blisswork.js`).
+- The deployment state recorded in that cleanup (build `99244974` live; owner-governance migrations 0026–0031 not in that build) is a 2026-11-05 snapshot: **current state Unknown**.

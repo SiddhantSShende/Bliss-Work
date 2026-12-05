@@ -78,6 +78,10 @@ func (s *Server) bulkTaskDiscussions(w http.ResponseWriter, r *http.Request) {
 	}
 	var taskIDs []string
 	for _, part := range strings.Split(raw, ",") {
+		if len(taskIDs) >= 200 {
+			writeErr(w, http.StatusBadRequest, "too many taskIds; maximum is 200")
+			return
+		}
 		id := strings.TrimSpace(part)
 		if !validUUID(id) {
 			writeErr(w, http.StatusBadRequest, "invalid taskIds")

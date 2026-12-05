@@ -358,7 +358,7 @@ async fn concurrent_grant_requests_create_exactly_one_subscription() {
         grant(&env, org, 10),
         grant(&env, org, 10)
     );
-    let results = vec![a, b, c, d, e, f];
+    let results = [a, b, c, d, e, f];
     let created = results
         .iter()
         .filter(|r| matches!(r, Ok((_, true))))

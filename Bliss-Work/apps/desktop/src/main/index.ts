@@ -33,6 +33,7 @@ import { installDisplayMediaHandler, installGpuSafeModeGuard } from "./startup";
 import { createTrayController } from "./tray-controller";
 import { clearWsRestartTimer, postToWsProcess, startWsProcess, type WsSupervisorDeps } from "./ws-supervisor";
 import { bootstrapApp } from "./bootstrap";
+import { isMainSender, isTrustedSender, trustedOn } from "./ipc-sender";
 
 // Service endpoints for the ws-process (single WS + task REST client). A
 // PACKAGED build (app.isPackaged) targets the hosted BlissWork backend on
@@ -306,7 +307,11 @@ function quitApp() {
 // main window ever holds a session; the sticky windows load different preloads
 // and have no business touching tokens.
 function fromMainWindow(e: { sender: Electron.WebContents }): boolean {
-  return e.sender === getMainWindow()?.webContents;
+  // Same webContents as before, AND now also: registered as role "main", alive,
+  // the top-level frame, and loaded from our own renderer content
+  // (ipc-sender-core.ts). Callers pass the real IpcMain event, which carries
+  // `senderFrame`; the narrow parameter type is only what they declare.
+  return e.sender === getMainWindow()?.webContents && isMainSender("main-window-only", e);
 }
 
 registerSystemIpc();
@@ -332,7 +337,7 @@ registerStickyTaskIpc({ sticky, updateTray: () => trayController.update(), comme
 registerStickyChatIpc({ chatSticky });
 registerWindowThemeIpc();
 // Phase 10: renderer → ws-process WebRTC signaling (rtc.offer/answer/ice/cancel).
-ipcMain.on("rtc:send", (_e, frame: unknown) => {
+trustedOn("rtc:send", (_e, frame: unknown) => {
   // Only forward a well-formed frame ({ type: string, ... }); never relay an
   // arbitrary object into the ws-process / out over the socket.
   if (!frame || typeof frame !== "object" || typeof (frame as { type?: unknown }).type !== "string") {
@@ -432,6 +437,9 @@ app.on("before-quit", (e) => {
   };
   const onReady = (ev: Electron.IpcMainEvent) => {
     if (!targets.includes(ev.sender)) return;
+    // Kept as a removable ipcMain.on listener (one per quit attempt), so the
+    // shared trustedOn wrapper does not fit; same validation, called directly.
+    if (!isTrustedSender("app:quit-ready", ev)) return;
     remaining--;
     if (remaining <= 0) finish();
   };

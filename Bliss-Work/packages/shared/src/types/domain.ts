@@ -299,10 +299,26 @@ export const AnomalyIndicator = z.object({
 });
 export type AnomalyIndicator = z.infer<typeof AnomalyIndicator>;
 
+/** One stored day's ACTIVE time in real 30-minute slots. Slot `i` covers the instants
+ *  [`startsAt` + i*30min, `startsAt` + (i+1)*30min): a viewer converts those instants to ITS zone. */
+export const ActivityDaySlots = z.object({
+  /** The stored day (`YYYY-MM-DD`, in the summary's `timeZone`). */
+  date: z.string(),
+  /** UTC instant (ISO-8601) at which slot 0 begins. */
+  startsAt: z.string(),
+  /** Active ms per slot (48 on an ordinary UTC day). `null` = NOT MEASURED (a legacy day, or one reconciled
+   *  before slot support) — never a copy of an hourly value. */
+  activeSlots: z.array(z.number()).nullable().default(null),
+  measurement: z.enum(["reconciled", "legacy"]).catch("legacy").default("legacy"),
+});
+export type ActivityDaySlots = z.infer<typeof ActivityDaySlots>;
+
 export const ActivitySummaryDTO = z.object({
   userId: z.string(),
   from: z.string(),
   to: z.string(),
+  /** Telemetry service's configured rollup/reporting timezone, not member-specific. */
+  timeZone: z.string().optional(),
   totalActiveMs: z.number().default(0),
   totalIdleMs: z.number().default(0),
   totalOnlineMs: z.number().default(0),
@@ -313,8 +329,15 @@ export const ActivitySummaryDTO = z.object({
   byAction: z.array(NamedCount).default([]),
   topApps: z.array(NamedCount).default([]),
   topSites: z.array(NamedCount).default([]),
-  /** 7 x 24 grid of active ms, Monday-first, in the server's rollup timezone. */
+  /** 7 x 24 grid of active ms, Monday-first, in the server's rollup timezone (UTC in production). NOT the
+   *  viewer's clock: do not label it as local hours. Draw clock hours from `dailySlots` instead. */
   hourly: z.array(z.array(z.number())).default([]),
+  /** Width of one `dailySlots` slot. Absent from a server without slot support. */
+  bucketSizeMinutes: z.number().optional(),
+  /** What the slot instants are measured in ("UTC"). */
+  bucketBasis: z.string().optional(),
+  /** Real half-hour slots per stored day (member summary only). Absent/empty from an older server. */
+  dailySlots: z.array(ActivityDaySlots).optional(),
   // Cursor-primary measurement. Additive and optional: a server without it omits
   // them, and anything that builds a summary by hand stays valid.
   totalAwayMs: z.number().optional(),
@@ -2144,90 +2167,3 @@ export const BillingPurchaseDTO = z.object({
   idempotencyKey: z.string().nullable().default(null),
 });
 export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;
-
-/** Donation lifecycle as billing-svc reports it. `completed` is the only "paid" state and is shown to donors as
- *  "Successful". The browser's Checkout callback never sets any of these -- only the backend does. */
-export const BillingDonationStatus = z.enum([
-  "pending",
-  "processing",
-  "completed",
-  "failed",
-  "cancelled",
-  "partially_refunded",
-  "refunded",
-  "disputed",
-]);
-export type BillingDonationStatus = z.infer<typeof BillingDonationStatus>;
-
-export const BillingDonationDTO = z.object({
-  id: z.string(),
-  status: BillingDonationStatus,
-  amountUsd: z.string(),
-  // Integer minor units (cents) of `currency` (always USD).
-  amountMinor: z.number().int().positive(),
-  currency: z.string(),
-  amountRefundedMinor: z.number().int().default(0),
-  // Razorpay's payment id once paid. Optional/nullable so an older backend still parses.
-  transactionReference: z.string().nullable().default(null),
-  createdAt: z.string(),
-  completedAt: z.string().nullable().default(null),
-  updatedAt: z.string(),
-  // Free-form so a backend that adds a provider does not crash the page; nothing branches on it.
-  provider: z.string().default("razorpay"),
-  // Added with in-modal Razorpay Checkout. All optional: an older backend omits them.
-  failureReason: z.string().nullable().default(null),
-  disputeStatus: z.string().nullable().default(null),
-  receiptAvailable: z.boolean().default(false),
-  hasOrder: z.boolean().default(false),
-});
-export type BillingDonationDTO = z.infer<typeof BillingDonationDTO>;
-
-/** GET /donations/config: whether donating is possible right now, and the limits to validate against.
- *  Every field except `enabled` has a safe default so a partial/older response degrades to "disabled". */
-export const BillingDonationConfigDTO = z.object({
-  enabled: z.boolean(),
-  reason: z.string().nullable().default(null),
-  currency: z.string().default("USD"),
-  minUsd: z.number().default(1),
-  maxUsd: z.number().default(1_000_000),
-  presetsUsd: z.array(z.number()).default([1, 5, 10, 25]),
-  razorpayKeyId: z.string().nullable().default(null),
-  mode: z.string().nullable().default(null),
-  paypalEnabled: z.boolean().default(false),
-});
-export type BillingDonationConfigDTO = z.infer<typeof BillingDonationConfigDTO>;
-
-/** POST /donations/{id}/checkout: everything Razorpay Checkout needs for the order the server created.
- *  The key id is the publishable one; no secret ever reaches the browser. */
-export const BillingDonationCheckoutDTO = z.object({
-  donationId: z.string(),
-  orderId: z.string(),
-  keyId: z.string(),
-  amountMinor: z.number().int().positive(),
-  currency: z.string(),
-  name: z.string().default("BlissWork"),
-  description: z.string().default(""),
-  prefill: z
-    .object({ name: z.string().nullish(), email: z.string().nullish() })
-    .default({}),
-  status: z.string().optional(),
-});
-export type BillingDonationCheckoutDTO = z.infer<typeof BillingDonationCheckoutDTO>;
-
-/** GET /donations/{id}/receipt (409 until the donation is paid). */
-export const BillingDonationReceiptDTO = z.object({
-  receiptNumber: z.string(),
-  donationId: z.string(),
-  status: z.string(),
-  amountMinor: z.number().int(),
-  amountRefundedMinor: z.number().int().default(0),
-  currency: z.string(),
-  paidAt: z.string().nullable().default(null),
-  transactionReference: z.string().nullable().default(null),
-  issuer: z.string().default(""),
-  donor: z
-    .object({ name: z.string().nullish(), email: z.string().nullish() })
-    .default({}),
-  organizationName: z.string().nullish(),
-});
-export type BillingDonationReceiptDTO = z.infer<typeof BillingDonationReceiptDTO>;

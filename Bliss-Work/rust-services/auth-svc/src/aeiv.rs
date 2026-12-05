@@ -13,11 +13,11 @@
 //!   recorded in `subscription_transitions`; the deletion job row is scheduled/cancelled; the over-limit flag refreshed.
 //! * **notices** ([`notify`], [`notify_platform`]): one `billing.notice` per active admin on `auth.events`, exactly-once via `billing_notifications`
 //!   (org, kind, dedup key) inserted in the SAME transaction; the recipient email rides the outbox row only (stripped before Kafka).
-//! * **reconcile / scheduler / sync**: [`pull_snapshot`] here; the feed pull (own checkpoints, persistent late replay) and donation reconciliation are in
+//! * **reconcile / scheduler / sync**: [`pull_snapshot`] here; the feed pull (own checkpoints, persistent late replay) are in
 //!   `feed.rs`; [`tick`] (never moves an org INTO `SUSPENDED` without asking AEIV first when AEIV is configured and the org is not on a
 //!   complimentary grant; an unreachable AEIV holds the suspension back); the 15-minute job (advisory lock, run ledger, health check) is `billing_sync.rs`.
-//! * **donations**: a stored `donation.*` event never touches the subscription state machine; the envelope is handed to billing-svc (`billing_svc.rs`)
-//!   and the inbox status is whatever billing-svc answered (see [`apply_donation`]).
+//! * **non-subscription events**: BlissWork has no donation feature. A stored `donation.*` event is kept, marked `stale` and never applied, looked up or
+//!   forwarded; any other non-`subscription.*` type is kept as `conflict` (see [`apply_other`]). No network call and no billing-svc involvement.
 //!
 //! Timestamps are epoch seconds for the pure resolver and PostgreSQL-rendered strings for payloads (D-C1).
 //!
@@ -318,50 +318,6 @@ pub async fn get_events_with(
         });
     }
     Ok(page)
-}
-
-/// `get_donation`: AEIV's whole current state of a donation (the shape of a `donation.*` event's `data`), or `None` if AEIV has never seen it.
-/// An unavailable or malformed API is NEVER read as "paid" (or as "not paid"): 400/401/429/5xx/unreachable/not-a-snapshot are errors.
-pub async fn get_donation(state: &AppState, donation_id: &str) -> Result<Option<Value>, AeivError> {
-    get_donation_with(&state.settings, donation_id).await
-}
-
-pub async fn get_donation_with(
-    settings: &crate::config::Settings,
-    donation_id: &str,
-) -> Result<Option<Value>, AeivError> {
-    let canonical = crate::donation::canonical_uuid(donation_id).ok_or_else(|| AeivError {
-        status: 400,
-        code: "invalid_donation_id".into(),
-    })?;
-    let body = match call_with(
-        settings,
-        "GET",
-        &format!("/donations/{canonical}"),
-        &[],
-        b"",
-    )
-    .await
-    {
-        Ok(b) => b,
-        Err(e) if e.status == 404 => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    donation_snapshot(&body).map(Some)
-}
-
-/// The `donation` object of a `{"object": "donation", "donation": {...}}` answer; anything else is `502 bad_response`.
-pub fn donation_snapshot(body: &Value) -> Result<Value, AeivError> {
-    match (
-        body.get("object").and_then(Value::as_str),
-        body.get("donation"),
-    ) {
-        (Some("donation"), Some(d)) if d.is_object() => Ok(d.clone()),
-        _ => Err(AeivError {
-            status: 502,
-            code: "bad_response".into(),
-        }),
-    }
 }
 
 /// `notify_deleted`: tell AEIV an organization was deleted (used by the purge flow).
@@ -789,8 +745,8 @@ async fn mark(tx: &mut Tx, event_id: &str, status: &str, error: Option<&str>) ->
 /// `process_event`: the inbox absorbs any bug (marks `failed` with a back-off) and reports it as an outcome.
 pub async fn process_event(state: &AppState, event_id: &str) -> Outcome {
     let attempt: ApiResult<Outcome> = async {
-        if is_donation_event(state, event_id).await? {
-            return apply_donation(state, event_id).await;
+        if !is_subscription_event(state, event_id).await? {
+            return apply_other(state, event_id).await;
         }
         let mut tx = dbx::begin_bypass(&state.db).await?;
         let out = apply(state, &mut tx, event_id).await?;
@@ -827,8 +783,9 @@ pub async fn process_event(state: &AppState, event_id: &str) -> Outcome {
     }
 }
 
-/// `_is_donation_event`: the stored `event_type` starts with `donation.`.
-async fn is_donation_event(state: &AppState, event_id: &str) -> ApiResult<bool> {
+/// `_is_subscription_event`: everything AEIV has ever sent for subscriptions is `subscription.*`; those keep their original path. A row that is missing is
+/// left to [`apply`], which reports it.
+async fn is_subscription_event(state: &AppState, event_id: &str) -> ApiResult<bool> {
     let mut tx = dbx::begin_bypass(&state.db).await?;
     let t: Option<String> =
         sqlx::query_scalar("SELECT event_type FROM billing_events WHERE event_id = $1")
@@ -836,25 +793,17 @@ async fn is_donation_event(state: &AppState, event_id: &str) -> ApiResult<bool> 
             .fetch_optional(tx.conn())
             .await?;
     tx.commit().await?;
-    Ok(t.is_some_and(|t| t.starts_with("donation.")))
+    Ok(t.is_none_or(|t| t.starts_with("subscription.")))
 }
 
-/// billing-svc's word for what it did with a snapshot -> the inbox status. A snapshot it cannot apply for a reason that retrying will not change is
-/// parked as `conflict` for a person to read; only "billing-svc could not be reached or erred" stays retryable (it errors instead).
-pub fn donation_outcome_status(outcome: &str) -> Option<&'static str> {
-    Some(match outcome {
-        "applied" | "unchanged" => PROCESSED,
-        "stale" => STALE,
-        "orphaned" => ORPHANED,
-        "mismatch" | "invalid" => CONFLICT,
-        _ => return None,
-    })
-}
-
-/// A `donation.*` event: donations are a separate business process from subscriptions, so the event never touches the subscription state machine.
-/// The stored envelope is handed to billing-svc, which owns the donation rows and applies the snapshot by version. The event is marked done only
-/// AFTER billing-svc answers, so a billing-svc outage leaves it `received`/`failed` and the worker retries it ([`process_event`] records the failure).
-async fn apply_donation(state: &AppState, event_id: &str) -> ApiResult<Outcome> {
+/// `_apply_other`: a signed event that is not a subscription event.
+///
+/// * a `donation.*` event (a flow BlissWork does not support) is kept with status `stale`: it is never settled, updated or looked up, and nothing is sent
+///   anywhere;
+/// * anything else is kept as `conflict` ("unsupported event type"): a person should see it, nothing is guessed.
+///
+/// There is no network call on this path and no billing-svc involvement.
+async fn apply_other(state: &AppState, event_id: &str) -> ApiResult<Outcome> {
     let row = {
         let mut tx = dbx::begin_bypass(&state.db).await?;
         let r = sqlx::query("SELECT payload::text AS payload, processing_status FROM billing_events WHERE event_id = $1")
@@ -892,57 +841,22 @@ async fn apply_donation(state: &AppState, event_id: &str) -> ApiResult<Outcome> 
             }
         })
         .unwrap_or_default();
-    let data = payload.get("data").filter(|d| d.is_object());
-    let (true, Some(data)) = (crate::donation::EVENT_TYPES.contains(&etype.as_str()), data) else {
-        // AEIV does not emit donation.failed (a failed attempt is not final) and we implement exactly the four contract types;
-        // anything else is recorded and left alone, never guessed at.
-        let short: String = etype.chars().take(60).collect();
-        let mut tx = dbx::begin_bypass(&state.db).await?;
-        mark(
-            &mut tx,
-            event_id,
-            CONFLICT,
-            Some(&format!("unsupported donation event: {short}")),
+    let short: String = etype.chars().take(60).collect();
+    let (new_status, note) = if etype.starts_with("donation.") {
+        (
+            STALE,
+            "ignored: BlissWork does not support donations; the AEIV donation event is recorded, never applied".to_owned(),
         )
-        .await?;
-        tx.commit().await?;
-        tracing::error!(event_id = event_id, r#type = %short, "billing_donation_event_unsupported");
-        return Ok(Outcome {
-            event_type: Some(etype),
-            detail: Some("unsupported".into()),
-            ..Outcome::of(CONFLICT)
-        });
+    } else {
+        (CONFLICT, format!("unsupported event type: {short}"))
     };
-    let outcome = crate::billing_svc::apply_snapshot(
-        &state.settings,
-        "event",
-        data,
-        Some(event_id),
-        Some(&etype),
-    )
-    .await
-    .map_err(|e| ApiErr::new(502, e.to_string()))?;
-    // A word we do not know is a billing-svc/auth-svc version skew: retry, do not guess.
-    let Some(new_status) = donation_outcome_status(&outcome) else {
-        let short: String = outcome.chars().take(40).collect();
-        return Err(ApiErr::new(
-            500,
-            format!(
-                "unknown billing-svc outcome {}",
-                bliss_authz::py_repr(&json!(short))
-            ),
-        ));
-    };
-    let note = (new_status != PROCESSED).then(|| format!("billing-svc: {outcome}"));
     let mut tx = dbx::begin_bypass(&state.db).await?;
-    mark(&mut tx, event_id, new_status, note.as_deref()).await?;
+    mark(&mut tx, event_id, new_status, Some(&note)).await?;
     tx.commit().await?;
-    if new_status == CONFLICT || new_status == ORPHANED {
-        tracing::error!(event_id = event_id, outcome = %outcome, "billing_donation_event_unapplied");
-    }
+    tracing::warn!(event_id = event_id, r#type = %short, status = new_status, "billing_event_not_applicable");
     Ok(Outcome {
         event_type: Some(etype),
-        detail: Some(outcome),
+        detail: Some("not_a_subscription_event".into()),
         ..Outcome::of(new_status)
     })
 }
@@ -1750,7 +1664,7 @@ mod tests {
         );
     }
 
-    // ── complimentary / donation / feed additions ──────────────────────────────
+    // ── complimentary / feed additions ──────────────────────────────
 
     fn settings_with(base: &str, secrets: &str) -> crate::config::Settings {
         crate::config::Settings::from_env(&bliss_config::Env::from_pairs([
@@ -1764,7 +1678,7 @@ mod tests {
     /// A local AEIV that VERIFIES the pull signature over the exact method, path+query and sha256(body), as the legacy simulator does.
     async fn fake_aeiv() -> String {
         use axum::Router;
-        use axum::extract::{OriginalUri, Path};
+        use axum::extract::OriginalUri;
         use axum::http::{HeaderMap, StatusCode};
         use axum::routing::get;
         fn signed(h: &HeaderMap, uri: &axum::http::Uri) -> bool {
@@ -1800,22 +1714,6 @@ mod tests {
                     }
                     (StatusCode::OK, axum::Json(json!({"events": [{"id": "evt_01J8Z3TESTVEC7R0000000000Q"}], "next_cursor": "evt_01J8Z3TESTVEC7R0000000000Q", "has_more": false})))
                 }),
-            )
-            .route(
-                "/api/donations/{id}",
-                get(|h: HeaderMap, OriginalUri(uri): OriginalUri, Path(id): Path<String>| async move {
-                    if !signed(&h, &uri) {
-                        return (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "unauthorized"})));
-                    }
-                    match id.as_str() {
-                        "018f3b1e-7c3a-7b3e-8a11-0123456789ab" => (StatusCode::OK, axum::Json(json!({"object": "donation", "as_of": "x", "donation": {"donation_id": id, "status": "paid", "version": 1}}))),
-                        "018f3b1e-7c3a-7b3e-8a11-000000000401" => (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "forced"}))),
-                        "018f3b1e-7c3a-7b3e-8a11-000000000429" => (StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"error": "forced"}))),
-                        "018f3b1e-7c3a-7b3e-8a11-000000000503" => (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"error": "forced"}))),
-                        "018f3b1e-7c3a-7b3e-8a11-000000000502" => (StatusCode::OK, axum::Json(json!({"object": "subscription", "donation": null}))),
-                        _ => (StatusCode::NOT_FOUND, axum::Json(json!({"error": "not_found"}))),
-                    }
-                }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -1828,80 +1726,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_pull_request_is_signed_over_method_path_and_empty_body_and_returns_the_snapshot() {
+    async fn the_pull_request_is_signed_over_method_path_and_empty_body() {
         let base = fake_aeiv().await;
         let s = settings_with(&base, &format!("k1:{SECRET}"));
-        let snap = get_donation_with(&s, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
-            .await
-            .expect("ok")
-            .expect("snapshot");
-        assert_eq!(
-            (snap["status"].clone(), snap["version"].clone()),
-            (json!("paid"), json!(1))
-        );
-        // The id is canonicalised before it reaches the network (upper case and braces become the hyphenated lower-case form).
-        let again = get_donation_with(&s, "{018F3B1E-7C3A-7B3E-8A11-0123456789AB}")
-            .await
-            .expect("ok");
-        assert!(again.is_some());
+        let page = get_events_with(&s, None, None, 100).await.expect("page");
+        assert_eq!(page["events"].as_array().map(Vec::len), Some(1));
         // Unsigned / wrongly keyed: the fake answers 401, which is an error, never an empty answer.
         let bad = settings_with(&base, &format!("k1:{}", "z".repeat(32)));
         assert_eq!(
-            get_donation_with(&bad, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
+            get_events_with(&bad, None, None, 100)
                 .await
                 .unwrap_err()
                 .status,
             401
         );
-    }
-
-    #[tokio::test]
-    async fn an_unknown_donation_is_none_and_unavailable_apis_are_errors_never_a_payment_state() {
-        let base = fake_aeiv().await;
-        let s = settings_with(&base, &format!("k1:{SECRET}"));
-        assert_eq!(
-            get_donation_with(&s, "018f3b1e-7c3a-7b3e-8a11-0000000000ff")
-                .await
-                .expect("404 is None"),
-            None
-        );
-        for (id, status) in [("401", 401), ("429", 429), ("503", 503)] {
-            let e = get_donation_with(&s, &format!("018f3b1e-7c3a-7b3e-8a11-000000000{id}"))
-                .await
-                .unwrap_err();
-            assert_eq!(e.status, status, "{id}");
-        }
-        let e = get_donation_with(&s, "018f3b1e-7c3a-7b3e-8a11-000000000502")
-            .await
-            .unwrap_err();
-        assert_eq!(
-            (e.status, e.code.as_str()),
-            (502, "bad_response"),
-            "not a donation snapshot"
-        );
         // Unreachable, unconfigured.
         let down = settings_with("http://127.0.0.1:9/api", &format!("k1:{SECRET}"));
-        let e = get_donation_with(&down, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
-            .await
-            .unwrap_err();
+        let e = get_events_with(&down, None, None, 100).await.unwrap_err();
         assert_eq!((e.status, e.code.as_str()), (503, "unreachable"));
         let none = settings_with(&base, "");
         assert_eq!(
-            get_donation_with(&none, "018f3b1e-7c3a-7b3e-8a11-0123456789ab")
+            get_events_with(&none, None, None, 100)
                 .await
                 .unwrap_err()
                 .code,
             "not_configured"
         );
-    }
-
-    #[tokio::test]
-    async fn a_bad_donation_id_never_reaches_the_network() {
-        let s = settings_with("http://127.0.0.1:9/api", &format!("k1:{SECRET}"));
-        let e = get_donation_with(&s, "../subscriptions/x")
-            .await
-            .unwrap_err();
-        assert_eq!((e.status, e.code.as_str()), (400, "invalid_donation_id"));
     }
 
     #[tokio::test]
@@ -1918,36 +1768,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!((e.status, e.code.as_str()), (400, "invalid_cursor"));
-    }
-
-    #[test]
-    fn a_donation_snapshot_answer_must_say_it_is_one() {
-        let ok = json!({"object": "donation", "donation": {"status": "paid"}});
-        assert_eq!(donation_snapshot(&ok).unwrap()["status"], "paid");
-        for bad in [
-            json!({"object": "subscription", "donation": {"status": "paid"}}),
-            json!({"object": "donation", "donation": null}),
-            json!({"object": "donation", "donation": "x"}),
-            json!({"donation": {"status": "paid"}}),
-        ] {
-            assert_eq!(donation_snapshot(&bad).unwrap_err().status, 502);
-        }
-    }
-
-    #[test]
-    fn billing_svcs_answer_decides_the_inbox_status() {
-        for (outcome, expected) in [
-            ("applied", Some(PROCESSED)),
-            ("unchanged", Some(PROCESSED)),
-            ("stale", Some(STALE)),
-            ("orphaned", Some(ORPHANED)),
-            ("mismatch", Some(CONFLICT)),
-            ("invalid", Some(CONFLICT)),
-            ("something-new", None), // retried, not guessed
-            ("", None),
-        ] {
-            assert_eq!(donation_outcome_status(outcome), expected, "{outcome}");
-        }
     }
 
     fn tr(old: &str, new: &str) -> Transition {

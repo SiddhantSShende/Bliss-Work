@@ -233,10 +233,22 @@ async fn real_postgres_migrations_rls_projection_dedup_and_outbox_transactions()
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
+    assert_eq!(
+        bliss_outbox::OutboxTx::pending_count(second.conn(), 10)
+            .await
+            .unwrap(),
+        1
+    );
     let published = bliss_outbox::OutboxTx::mark_published(second.conn(), &[outbox_id])
         .await
         .unwrap();
     assert_eq!(published, 1);
+    assert_eq!(
+        bliss_outbox::OutboxTx::pending_count(second.conn(), 10)
+            .await
+            .unwrap(),
+        0
+    );
     second.commit().await.unwrap();
 
     let old_outbox_id = Uuid::now_v7();

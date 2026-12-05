@@ -97,25 +97,38 @@ class Settings(BaseSettings):
     aeiv_api_base: str = "https://aeivinternational.com/billing/api/integrations/blisswork"
     aeiv_event_secrets: str = ""
     aeiv_api_secrets: str = ""
+    # A subscription confers paid access only after payment evidence (`payment.reference`) from a signed AEIV event or
+    # signed pull was recorded for it (billing/snapshot_rules.py). Turn this off ONLY if AEIV's real payloads do not
+    # carry a payment reference and the owner accepts relying on `grants_access` + status alone.
+    aeiv_require_payment_evidence: bool = Field(default=True, validation_alias="AEIV_REQUIRE_PAYMENT_EVIDENCE")
+    aeiv_max_seats: int = Field(default=10000, ge=1, le=100000, validation_alias="AEIV_MAX_SEATS")
+    # What a payment reference must look like to count as payment evidence. The contract (4.2) says it is the Razorpay
+    # payment_id; Razorpay's own ids are `pay_...` (orders are `order_...`, invoices `inv_...`), so an AEIV order id, a
+    # checkout-session id or an invoice id never qualifies. Override only once AEIV documents its exact reference format.
+    aeiv_payment_reference_pattern: str = Field(default=r"^pay_[A-Za-z0-9]{1,60}$", validation_alias="AEIV_PAYMENT_REFERENCE_PATTERN")
+    # ── Permanent-deletion safeguards (app/billing/deletion.py, backup_verification.py) ──────────────────────────────
+    # Directory holding backup MANIFESTS (see backup_verification.py for the schema). EMPTY = no verification facility is
+    # configured, and permanent deletion stays blocked: there is no "assume a backup exists" mode.
+    billing_backup_manifest_dir: str = Field(default="", validation_alias="BILLING_BACKUP_MANIFEST_DIR")
+    billing_backup_max_age_hours: int = Field(default=26, ge=1, le=24 * 30, validation_alias="BILLING_BACKUP_MAX_AGE_HOURS")
+    billing_backup_verify_timeout_seconds: int = Field(default=600, ge=1, le=3600, validation_alias="BILLING_BACKUP_VERIFY_TIMEOUT_SECONDS")
+    # The verified evidence must still be this fresh when the irreversible purge runs (a lock wait must not stretch it).
+    billing_backup_evidence_ttl_seconds: int = Field(default=300, ge=1, le=3600, validation_alias="BILLING_BACKUP_EVIDENCE_TTL_SECONDS")
+    # Ed25519 PUBLIC key (PEM) that signs backup manifests and restore evidence (the private key stays on the backup host). Without it nothing is
+    # trusted and deletion stays blocked. Restore evidence is MANDATORY: there is no setting that turns it off.
+    billing_backup_manifest_pubkey_file: str = Field(default="", validation_alias="BILLING_BACKUP_MANIFEST_PUBKEY_FILE")
+    billing_backup_restore_test_max_age_hours: int = Field(default=24 * 8, ge=1, le=24 * 90, validation_alias="BILLING_BACKUP_RESTORE_TEST_MAX_AGE_HOURS")
+    # AEIV deletion notices (app/billing/aeiv_deletion_notice.py)
+    billing_aeiv_notice_max_attempts: int = Field(default=12, ge=1, le=100, validation_alias="BILLING_AEIV_NOTICE_MAX_ATTEMPTS")
     # Public app URL AEIV validates `return_url` against (BLISSWORK_APP_URL).
     blisswork_app_url: str = ""
-    # Legacy switch from the AEIV-hosted flow; it no longer gates anything in auth-svc (the hand-over is retired).
-    # billing-svc owns the donation switch (DONATIONS_ENABLED there, plus the RAZORPAY_* credentials).
-    donations_enabled: bool = Field(default=True, validation_alias="DONATIONS_ENABLED")
-    # RETIRED (AEIV-hosted donations; nothing reads these any more, kept so existing env files still load).
-    # Reconciliation asked AEIV about donations
-    # that are still pending after this many minutes (the donor may still be paying), and stops
-    # asking about ones older than the max age (an abandoned checkout is not worth a call every run).
-    donation_reconcile_min_age_minutes: int = Field(default=5, ge=1, validation_alias="DONATION_RECONCILE_MIN_AGE_MINUTES")
-    donation_reconcile_max_age_days: int = Field(default=30, ge=1, validation_alias="DONATION_RECONCILE_MAX_AGE_DAYS")
-    donation_reconcile_batch: int = Field(default=200, ge=1, le=500, validation_alias="DONATION_RECONCILE_BATCH")
     # How far behind the feed's head the replay starts: AEIV can commit an event with a LOWER id after a
     # higher one was already served, so every run re-reads this much already-read feed (deduplicated).
     aeiv_feed_lookback_minutes: int = Field(default=120, ge=5, le=10080, validation_alias="AEIV_FEED_LOOKBACK_MINUTES")
     # Policy (configuration, not code).
     billing_trial_days: int = 7
     billing_trial_member_limit: int = 9
-    billing_renewal_reminder_days: int = 7
+    billing_renewal_reminder_days: int = 3
     billing_recovery_hours: int = 48
     billing_deletion_days: int = 7
     billing_deletion_warning_hours: int = 24

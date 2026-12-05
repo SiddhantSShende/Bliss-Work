@@ -1,0 +1,14 @@
+--- /home/blisswork/projects/bliss-donation-candidate/Bliss-Work/services/auth-svc/app/billing/donation.py	2026-12-04 06:58:19.438691008 +0000
++++ /home/blisswork/projects/Bliss-Work/Bliss-Work/services/auth-svc/app/billing/donation.py	2026-12-04 07:28:28.320887679 +0000
+@@ -1,8 +1,8 @@
+ """RETIRED: the AEIV-hosted donation hand-over token ("Design 1").
+ 
+-Donations are now owned end to end by BlissWork (billing-svc creates the Razorpay USD order; AEIV only relays the one
+-Razorpay webhook as signed events, which auth-svc forwards: see events._apply_other and donation_hints). Nothing signs a
+-donation token or builds an AEIV donation URL any more. This module only remembers the retired event names so historical
++Donations are owned end to end by BlissWork (billing-svc creates the Razorpay USD order and verifies it with Razorpay).
++AEIV takes no part: auth-svc forwards nothing to billing-svc and applies no AEIV donation event (see
++events._apply_other). Nothing signs a donation token or builds an AEIV donation URL. This module only remembers the retired event names so historical
+ `donation.*` rows in billing_events stay recognisable; the `billing_handover_tokens` rows of purpose 'donation'
+ (migration 0036) are history and are left untouched.
+ """

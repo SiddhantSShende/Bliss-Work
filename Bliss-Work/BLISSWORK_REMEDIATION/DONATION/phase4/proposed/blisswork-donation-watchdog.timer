@@ -1,0 +1,11 @@
+[Unit]
+Description=BlissWork donation watchdog every 5 minutes (PROPOSED; independent of the reconciliation timer so it also catches "the job never ran")
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=20
+Persistent=true
+Unit=blisswork-donation-watchdog.service
+
+[Install]
+WantedBy=timers.target

@@ -1,13 +1,14 @@
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowRight, ArrowUp } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronDown, ChevronUp, Clock3, Info, Moon, Sun, Timer } from "lucide-react";
 import { Card } from "@taskboard/ui";
 import { formatMs } from "../../i18n/format";
-import type { ActivitySummaryDTO, NamedCount, TimelineEntry } from "@taskboard/shared";
-import { actionLabel, formatDuration } from "./activityLabels";
+import type { ActivitySummaryDTO, AnomalyIndicator, NamedCount } from "@taskboard/shared";
 import { resolveAppName } from "./appNames";
 import { getAppIcon } from "./appIcons";
 import { ActivityStackedChart } from "./MemberAnalyticsCharts";
-import { activityBuckets } from "./memberAnalyticsData";
+import { activityBuckets, workRhythm } from "./memberAnalyticsData";
+import { peakLocalHours, toLocalSlotGrid } from "./heatmapSlots";
 
 /** One headline number: icon, label, value and a line of small supporting text,
  *  with an optional compact chart vertically centered to its right. `change` is
@@ -53,7 +54,6 @@ export function SummaryCard({
     </Card>
   );
 }
-
 /** A titled white card for one section of the dashboard. */
 export function SectionCard({
   icon,
@@ -112,6 +112,151 @@ export function ActivityOverviewBody({ data, from, to }: { data: ActivitySummary
   );
 }
 
+const DISTRIBUTION_COLORS = [
+  ["Active", "var(--color-chart-ink)"],
+  ["Idle", "var(--color-chart-blue, #4f78ff)"],
+  ["Away", "#f59e0b"],
+  ["In Meetings", "#a78bfa"],
+  ["Not Observed", "var(--color-chart-context)"],
+] as const;
+
+export function ActivityDistributionBody({ data }: { data: ActivitySummaryDTO }) {
+  const rows = [
+    { label: "Active", ms: data.totalActiveMs },
+    { label: "Idle", ms: data.totalIdleMs },
+    { label: "Away", ms: data.totalAwayMs ?? 0 },
+    { label: "In Meetings", ms: data.totalMeetingMs ?? 0 },
+    { label: "Not Observed", ms: data.totalUnknownMs ?? 0 },
+  ];
+  const total = rows.reduce((sum, row) => sum + row.ms, 0);
+  let offset = 0;
+  const radius = 54;
+  const circumference = 2 * Math.PI * radius;
+
+  return (
+    <div className="grid items-center gap-5 sm:grid-cols-[12rem_1fr]">
+      <svg viewBox="0 0 140 140" className="mx-auto h-36 w-36" role="img" aria-label="Activity distribution">
+        <circle cx="70" cy="70" r={radius} fill="none" stroke="var(--color-chart-grid)" strokeWidth="14" />
+        {rows.map((row, index) => {
+          const length = total > 0 ? (row.ms / total) * circumference : 0;
+          const dashOffset = -offset;
+          offset += length;
+          return row.ms > 0 ? (
+            <circle
+              key={row.label}
+              cx="70"
+              cy="70"
+              r={radius}
+              fill="none"
+              stroke={DISTRIBUTION_COLORS[index]![1]}
+              strokeWidth="14"
+              strokeDasharray={`${length} ${circumference - length}`}
+              strokeDashoffset={dashOffset}
+              transform="rotate(-90 70 70)"
+            >
+              <title>{`${row.label}: ${formatMs(row.ms)}`}</title>
+            </circle>
+          ) : null;
+        })}
+        <text x="70" y="67" textAnchor="middle" className="fill-fg text-lg font-semibold">{formatMs(total)}</text>
+        <text x="70" y="84" textAnchor="middle" className="fill-muted text-[9px]">total recorded</text>
+      </svg>
+      <dl className="space-y-2">
+        {rows.map((row, index) => (
+          <div key={row.label} className="flex items-center gap-2 text-xs">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DISTRIBUTION_COLORS[index]![1] }} />
+            <dt className="min-w-0 flex-1 text-fg">{row.label}</dt>
+            <dd className="tabular-nums text-muted">{formatMs(row.ms)}</dd>
+            <dd className="w-10 text-right tabular-nums text-muted">{total > 0 ? `${Math.round((row.ms / total) * 100)}%` : "0%"}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function formatHour(hour: number) {
+  const normalized = ((hour % 24) + 24) % 24;
+  const suffix = normalized >= 12 ? "PM" : "AM";
+  const value = normalized % 12 || 12;
+  return `${value} ${suffix}`;
+}
+
+export function WorkRhythmBody({ data, from, to }: { data: ActivitySummaryDTO; from: string; to: string }) {
+  // `data.hourly` is the server's UTC-hour grid, not the viewer's clock, so the peak is taken from the real
+  // half-hour slots converted to the viewer's zone. Without measured slots there is no peak to show.
+  const local = toLocalSlotGrid(data.dailySlots);
+  const rhythm = { ...workRhythm(data.days, [], from, to), peakHours: peakLocalHours(local.grid) };
+  const activeDays = data.days.filter((d) => d.activeMs > 0).length;
+  if (!rhythm.sufficientData) {
+    return <p className="text-sm text-muted">Not enough activity history to identify a work rhythm.</p>;
+  }
+  const blocks = [
+    { icon: <Sun size={15} />, label: "Most Active Day", value: rhythm.mostActiveDay ?? "—" },
+    {
+      icon: <Clock3 size={15} />,
+      label: "Peak Activity Hours",
+      value: rhythm.peakHours ? `${formatHour(rhythm.peakHours.start)} – ${formatHour(rhythm.peakHours.end)}` : "—",
+    },
+    { icon: <Timer size={15} />, label: "Average Daily Active Time", value: rhythm.averageDailyMs == null ? "—" : formatMs(rhythm.averageDailyMs) },
+    { icon: <Moon size={15} />, label: "Activity Consistency", value: rhythm.consistency == null ? "—" : `${rhythm.consistency}%` },
+  ];
+  return (
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" title={`${activeDays} active day(s) with recorded activity`}>
+      {blocks.map((block) => (
+        <div key={block.label} className="rounded-xl bg-accent-soft/60 p-3">
+          <div className="mb-2 flex items-center gap-2 text-accent">{block.icon}<span className="text-[11px] font-medium text-muted">{block.label}</span></div>
+          <div className="text-base font-semibold tabular-nums text-fg">{block.value}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PatternsWorthLookBody({ anomalies }: { anomalies: AnomalyIndicator[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <SectionCard icon={<Info size={17} />} title="Patterns Worth a Second Look" hint="Data-quality patterns, not findings about a person">
+      {anomalies.length === 0 && (
+        <p className="text-sm text-muted">No patterns require a second look in this period.</p>
+      )}
+      <div className="divide-y divide-border/60">
+        {anomalies.map((a) => {
+          const expanded = open === a.code;
+          const title = a.code === "active_without_connection"
+            ? "Activity reported while no connection was recorded"
+            : a.code === "late_bulk_delivery"
+              ? "A large share of activity arrived more than a day late"
+              : a.code.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+          return (
+            <div key={a.code} className="py-2 first:pt-0 last:pb-0">
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setOpen(expanded ? null : a.code)}
+                className="flex w-full items-center gap-3 rounded-lg text-left"
+              >
+                {a.level === "review" ? <AlertTriangle size={16} className="shrink-0 text-warning" /> : <Info size={16} className="shrink-0 text-accent" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-fg">{title}</span>
+                  <span className="block text-xs text-muted">{a.level === "review" ? "Review required" : "For information"} · {a.days} affected day(s)</span>
+                </span>
+                {a.value > 0 && <span className="text-xs tabular-nums text-muted">{formatMs(a.value)}</span>}
+                {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {expanded && (
+                <p className="ml-7 mt-2 text-xs text-muted">
+                  This pattern was generated from the existing activity rollups. It describes the report and not an individual's behavior or verified presence.
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </SectionCard>
+  );
+}
+
 function Legend({ color, label, value, hint }: { color: string; label: string; value: string; hint?: string }) {
   return (
     <div>
@@ -121,6 +266,80 @@ function Legend({ color, label, value, hint }: { color: string; label: string; v
       </dt>
       <dd className="mt-1 text-xl font-semibold tabular-nums text-fg">{value}</dd>
       {hint && <p className="text-[11px] text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+export function TodayWorkBody({
+  data,
+  firstActivityAt,
+  lastActivityAt,
+  timeZone,
+  isLoading,
+  hasError,
+  timelineLoading,
+  timelineError,
+}: {
+  data?: ActivitySummaryDTO;
+  firstActivityAt?: string | null;
+  lastActivityAt?: string | null;
+  timeZone: string;
+  isLoading: boolean;
+  hasError: boolean;
+  timelineLoading: boolean;
+  timelineError: boolean;
+}) {
+  if (isLoading) return <p role="status" className="text-sm text-muted">Loading today's activity…</p>;
+  if (hasError) return <p role="alert" className="text-sm text-danger">Today's activity could not be loaded. Check your connection and try again.</p>;
+  const rows = [
+    { label: "Active", ms: data?.totalActiveMs ?? 0, color: "var(--color-chart-ink)" },
+    { label: "Idle", ms: data?.totalIdleMs ?? 0, color: "var(--color-chart-blue, #4f78ff)" },
+    { label: "Away", ms: data?.totalAwayMs ?? 0, color: "#f59e0b" },
+    { label: "In Meetings", ms: data?.totalMeetingMs ?? 0, color: "#a78bfa" },
+  ];
+  const total = rows.reduce((sum, row) => sum + row.ms, 0);
+  let offset = 0;
+  const radius = 48;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="grid items-center gap-4 sm:grid-cols-[8rem_1fr]">
+        <svg viewBox="0 0 120 120" className="mx-auto h-28 w-28" role="img" aria-label="Today's activity distribution">
+          <circle cx="60" cy="60" r={radius} fill="none" stroke="var(--color-chart-grid)" strokeWidth="12" />
+          {rows.map((row) => {
+            const length = total > 0 ? (row.ms / total) * circumference : 0;
+            const dashOffset = -offset;
+            offset += length;
+            return row.ms > 0 ? (
+              <circle key={row.label} cx="60" cy="60" r={radius} fill="none" stroke={row.color} strokeWidth="12"
+                strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={dashOffset} transform="rotate(-90 60 60)">
+                <title>{`${row.label}: ${formatMs(row.ms)}`}</title>
+              </circle>
+            ) : null;
+          })}
+        </svg>
+        <dl className="space-y-1.5">
+          {rows.map((row) => (
+            <div key={row.label} className="flex items-center gap-2 text-xs">
+              <span className="h-2 w-2 rounded-full" style={{ background: row.color }} />
+              <dt className="flex-1 text-fg">{row.label}</dt>
+              <dd className="tabular-nums text-muted">{formatMs(row.ms)}</dd>
+              <dd className="w-9 text-right tabular-nums text-muted">{total > 0 ? `${Math.round((row.ms / total) * 100)}%` : "0%"}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <dl className="mt-auto grid grid-cols-3 gap-2 border-t border-border/60 pt-4">
+        <div><dt className="text-[11px] text-muted">Sessions</dt><dd className="mt-1 text-sm font-semibold tabular-nums text-fg">{data?.sessions ?? 0}</dd></div>
+        <div><dt className="text-[11px] text-muted">First Activity</dt><dd className="mt-1 text-sm font-semibold text-fg">{timelineError ? "Unavailable" : timelineLoading ? "…" : firstActivityAt ? new Date(firstActivityAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone }) : "—"}</dd></div>
+        <div><dt className="text-[11px] text-muted">Last Activity</dt><dd className="mt-1 text-sm font-semibold text-fg">{timelineError ? "Unavailable" : timelineLoading ? "…" : lastActivityAt ? new Date(lastActivityAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone }) : "—"}</dd></div>
+      </dl>
+      <p className="mt-3 text-[10px] text-muted">
+        Uses telemetry reporting timezone ({timeZone}); member-specific timezone is unavailable.
+      </p>
+      {timelineError && (
+        <p role="alert" className="mt-2 text-xs text-danger">Activity timestamps could not be loaded.</p>
+      )}
     </div>
   );
 }
@@ -165,51 +384,5 @@ export function TopAppsBody({ apps }: { apps: NamedCount[] }) {
         );
       })}
     </ul>
-  );
-}
-
-/** The latest rows of the member's activity timeline: time, what, how long. */
-export function RecentActivityBody({
-  entries,
-  onViewAll,
-}: {
-  entries: TimelineEntry[];
-  onViewAll?: () => void;
-}) {
-  const { t, i18n } = useTranslation("members");
-  return (
-    <div className="flex flex-1 flex-col justify-between gap-4">
-      {entries.length === 0 ? (
-        <p className="text-sm text-muted">{t("members:analytics.recent.empty")}</p>
-      ) : (
-        <ul className="m-0 list-none divide-y divide-border/50 p-0">
-          {entries.map((e) => (
-            <li key={e.id} className="flex items-center gap-3 py-2 text-sm first:pt-0">
-              <time
-                className="w-16 shrink-0 whitespace-nowrap text-xs tabular-nums text-muted"
-                dateTime={e.occurredAt}
-                title={new Date(e.occurredAt).toLocaleString(i18n.language)}
-              >
-                {new Date(e.occurredAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}
-              </time>
-              <span className="min-w-0 flex-1 truncate text-fg">
-                {e.action === "app.focus" && e.targetId ? resolveAppName(e.targetId) : actionLabel(e, t)}
-              </span>
-              <span className="shrink-0 text-xs tabular-nums text-muted">{formatDuration(e.durationMs)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {onViewAll && (
-        <button
-          type="button"
-          onClick={onViewAll}
-          className="inline-flex items-center gap-1 self-start text-sm font-medium text-accent hover:underline"
-        >
-          {t("members:analytics.recent.viewAll")}
-          <ArrowRight size={14} />
-        </button>
-      )}
-    </div>
   );
 }

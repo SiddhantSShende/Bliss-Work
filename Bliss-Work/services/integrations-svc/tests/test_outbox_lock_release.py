@@ -11,10 +11,13 @@ comment at the SELECT). Two ways to get the quarantine wrong:
     on the row locks the claiming session holds, until statement_timeout, so the
     row is never quarantined and every tick errors.
 
-The fix quarantines on the claiming session itself and commits once, after the
-send loop.
+The fix quarantines on the claiming session and commits the claim before
+publishing. The whole-cycle advisory lock remains held while the publish loop
+runs, without keeping a transaction or row locks open across Kafka.
 """
 from __future__ import annotations
+
+from contextlib import asynccontextmanager
 
 import pytest
 
@@ -25,6 +28,7 @@ from app.outbox_drain import drain_once
 class _FakeResult:
     def __init__(self, rows: list) -> None:
         self._rows = rows
+        self.rowcount = 0
 
     def all(self):
         return self._rows
@@ -52,7 +56,7 @@ class _FakeDb:
         self.executed.append((sql, params))
         if "pg_try_advisory_xact_lock" in sql:
             return _FakeResult([True])  # the drain lock is free
-        if sql.strip().upper().startswith("SELECT"):
+        if sql.strip().upper().startswith(("SELECT", "WITH")):
             return _FakeResult(self._select_rows)
         return _FakeResult([])
 
@@ -90,19 +94,33 @@ async def _noop(*_a, **_kw) -> None:
 def _bypass_rls(monkeypatch):
     monkeypatch.setattr(outbox_module, "set_bypass_rls", _noop)
 
+    @asynccontextmanager
+    async def _drain_lock(_connect, _key):
+        yield True
+
+    monkeypatch.setattr(outbox_module, "drain_lock", _drain_lock)
+
 
 async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_sends(monkeypatch):
     good = _Row("good-1", "topic.a", "k1", {"small": True})
     bad = _Row("bad-1", "topic.a", "k2", {"huge": True})
 
     main_db = _FakeDb(select_rows=[bad, good])
+    completion_db = _FakeDb()
     sessions_created: list[_FakeDb] = []
     events: list[str] = []
 
     def _session_factory():
-        db = main_db if not sessions_created else _FakeDb()
+        db = main_db if not sessions_created else completion_db
         sessions_created.append(db)
         return _FakeSessionCtx(db)
+
+    async def _complete(conn, ids, owner):
+        assert conn is completion_db
+        assert ids == ["good-1"]
+        assert main_db.committed
+        events.append("complete")
+        return 1
 
     async def _quarantine(conn, ids, *, service):
         assert conn is main_db  # the connection that holds the row locks
@@ -110,19 +128,26 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
         events.append(f"quarantine:{ids}")
 
     async def _commit() -> None:
-        events.append("commit")
+        events.append("claim_commit")
         main_db.committed = True
 
+    async def _complete_commit() -> None:
+        events.append("completion_commit")
+        completion_db.committed = True
+
     main_db.commit = _commit
+    completion_db.commit = _complete_commit
     producer = _FakeProducer()
     orig_send = producer.send_and_wait
 
     async def _send(*a, **kw):
+        assert main_db.committed
         events.append("send")
         await orig_send(*a, **kw)
 
     producer.send_and_wait = _send
     monkeypatch.setattr(outbox_module, "session", _session_factory)
+    monkeypatch.setattr(outbox_module, "complete_rows", _complete)
     monkeypatch.setattr(outbox_module, "payload_bytes", lambda p: 10**9 if p.get("huge") else 10)
     monkeypatch.setattr(outbox_module, "quarantine_oversize", _quarantine)
 
@@ -132,10 +157,14 @@ async def test_oversize_quarantine_rides_the_claiming_session_and_commits_after_
     published, _failed_ids, _send_failed = await drain_once(_ensure_producer)
 
     assert published == 1  # only the non-oversized row
-    assert len(sessions_created) == 1  # no second session: it would wait on our row locks
-    # Exactly one commit, AFTER the healthy row was sent: committing earlier
-    # would release the SKIP LOCKED / advisory locks on rows still to be sent.
-    assert events == ["quarantine:['bad-1']", "send", "commit"]
+    assert len(sessions_created) == 2  # claim/quarantine, then publish completion
+    assert events == [
+        "quarantine:['bad-1']",
+        "claim_commit",
+        "send",
+        "complete",
+        "completion_commit",
+    ]
     assert producer.sent == ["k1"]
 
 
@@ -143,12 +172,17 @@ async def test_a_batch_that_is_only_oversize_still_commits_the_quarantine(monkey
     bad = _Row("bad-1", "topic.a", "k2", {"huge": True})
     main_db = _FakeDb(select_rows=[bad])
     quarantined: list = []
+    sessions_created = []
+
+    def _session_factory():
+        sessions_created.append(main_db)
+        return _FakeSessionCtx(main_db)
 
     async def _quarantine(conn, ids, *, service):
         assert service == "integrations-svc"
         quarantined.append((conn, ids))
 
-    monkeypatch.setattr(outbox_module, "session", lambda: _FakeSessionCtx(main_db))
+    monkeypatch.setattr(outbox_module, "session", _session_factory)
     monkeypatch.setattr(outbox_module, "payload_bytes", lambda p: 10**9)
     monkeypatch.setattr(outbox_module, "quarantine_oversize", _quarantine)
 
@@ -158,6 +192,6 @@ async def test_a_batch_that_is_only_oversize_still_commits_the_quarantine(monkey
     published, _failed_ids, _send_failed = await drain_once(_ensure_producer)
     assert published == 0
     assert quarantined == [(main_db, ["bad-1"])]
-    # Nothing was published, but the session must still commit or it rolls the
-    # quarantine back on close and the row blocks the queue forever.
+    # No completion transaction is needed when every claimed row was quarantined.
     assert main_db.committed is True
+    assert len(sessions_created) == 1

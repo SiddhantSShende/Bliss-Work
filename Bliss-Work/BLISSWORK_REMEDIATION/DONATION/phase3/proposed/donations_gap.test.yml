@@ -1,0 +1,32 @@
+rule_files: [donations_gap.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'billing_donation_orders_total{result="failed"}'
+        values: '0+0x5 0+2x15'
+      - series: 'billing_donation_anomalies_total{kind="settled_without_provider_capture"}'
+        values: '0x10 1x10'
+      - series: 'billing_donation_anomalies_total{kind="amount_mismatch"}'
+        values: '0x10 3x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DonationOrderCreationFailing
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: DonationOrderCreationFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, service: billing-svc, result: failed}
+            exp_annotations:
+              summary: "Razorpay order creation is failing for donations"
+              description: "More than 3 donation orders failed in 15 minutes. Check Razorpay status, credentials and the DONATION_ORDER_FAILED errors in billing-svc logs. Donors are told the payment could not be started."
+      - eval_time: 5m
+        alertname: DonationMoneyStateInconsistent
+        exp_alerts: []
+      - eval_time: 12m   # only the money-state kinds page; amount_mismatch alone is covered by the existing DonationAnomaly
+        alertname: DonationMoneyStateInconsistent
+        exp_alerts:
+          - exp_labels: {severity: critical, service: billing-svc, kind: settled_without_provider_capture}
+            exp_annotations:
+              summary: "A donation recorded as paid is not paid at Razorpay, or Razorpay moved backwards"
+              description: "Review /operator/donations (anomalies filter) and the Razorpay dashboard. Do not edit rows by hand; reconcile through the audited path."

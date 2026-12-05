@@ -1,0 +1,1 @@
+BENCHMARK: Batch size 10: 77.59 ms (129 msg/s)

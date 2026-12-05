@@ -47,6 +47,7 @@ async def test_ready_fails_when_webhook_secret_missing(db_app, monkeypatch):
 @pytest.mark.asyncio
 async def test_ready_when_all_razorpay_config_present(db_app, monkeypatch):
     monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
+    monkeypatch.setattr("app.config.settings.razorpay_purchases_enabled", True)
     monkeypatch.setattr("app.config.settings.razorpay_key_id", "key")
     monkeypatch.setattr("app.config.settings.razorpay_key_secret", "secret")
     monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "webhook")
@@ -57,8 +58,8 @@ async def test_ready_when_all_razorpay_config_present(db_app, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_donations_only_config_is_ready_without_a_webhook_secret_and_keeps_credit_purchases_off(db_app, monkeypatch):
-    """AEIV holds the webhook signing secret: API credentials alone must not take billing-svc out of rotation."""
+async def test_api_credentials_alone_are_ready_without_a_webhook_secret_and_keep_credit_purchases_off(db_app, monkeypatch):
+    """API credentials alone must not take billing-svc out of rotation, and must not open the credit-purchase gateway."""
     from app.config import settings
 
     monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
@@ -69,5 +70,20 @@ async def test_donations_only_config_is_ready_without_a_webhook_secret_and_keeps
 
     r = await _get_ready()
     assert r.status_code == 200 and r.json()["status"] == "ready"
-    assert settings.razorpay_api_ready is True      # donations can create orders
     assert settings.razorpay_ready is False         # credit purchases (webhook-verified INR flow) stay off
+
+
+@pytest.mark.asyncio
+async def test_a_webhook_secret_in_the_environment_does_not_switch_on_credit_purchases(db_app, monkeypatch):
+    """The merchant account is shared and its one webhook is AEIV's. Enabling Razorpay while the (AEIV) webhook
+    secret happens to be present must not open the legacy credit-purchase gateway."""
+    from app.config import settings
+
+    monkeypatch.setattr("app.config.settings.razorpay_enabled", True)
+    monkeypatch.setattr("app.config.settings.razorpay_key_id", "rzp_test_key")
+    monkeypatch.setattr("app.config.settings.razorpay_key_secret", "secret")
+    monkeypatch.setattr("app.config.settings.razorpay_webhook_secret", "present-in-env")
+    monkeypatch.setattr("app.config.settings.razorpay_direct_webhook_enabled", True)   # not even the receiver flag does
+    assert settings.razorpay_ready is False
+    monkeypatch.setattr("app.config.settings.razorpay_purchases_enabled", True)        # only the explicit feature switch does
+    assert settings.razorpay_ready is True

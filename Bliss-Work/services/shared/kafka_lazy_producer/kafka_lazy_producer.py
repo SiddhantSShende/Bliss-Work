@@ -18,7 +18,9 @@ builds a fresh one instead of retrying a producer stuck in a bad state.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
+from collections.abc import Iterable, Mapping
 from typing import Any, Callable
 
 from aiokafka import AIOKafkaProducer
@@ -81,3 +83,75 @@ class LazyKafkaProducer:
         if self._producer is not None:
             await self._producer.stop()
             self._producer = None
+
+
+class NotAttempted(Exception):
+    """A record that was deliberately NOT sent because an earlier record with the same key failed.
+
+    Sending it would publish it ahead of the failed record, inverting per-key order (B-AUTH-16)."""
+
+
+async def send_batch_and_wait(
+    producer: AIOKafkaProducer,
+    records: Iterable[Mapping[str, Any]],
+) -> list[BaseException | None]:
+    """Send a bounded batch and return one outcome per record, in input order.
+
+    Records with DIFFERENT keys are sent concurrently (that is the speed-up). Records with the SAME key are sent one
+    at a time, in order, and stop at the first failure: the failed record gets its exception and every later record of
+    that key gets :class:`NotAttempted`. Keyless records have no ordering requirement and are each their own group.
+
+    The caller keeps its stop-at-first-failure contract: it scans outcomes in order, marks the successful prefix
+    published and leaves the failed row plus the tail pending. Records of OTHER keys that were already sent beyond that
+    point will be re-sent on the next drain — at-least-once, deduplicated by event id downstream — but a key's own
+    records are never published out of order.
+    """
+    records = list(records)
+    outcomes: list[BaseException | None] = [None] * len(records)
+    send_and_wait = getattr(producer, "send_and_wait", None)
+    send = getattr(producer, "send", None)
+
+    groups: dict[Any, list[int]] = {}
+    for index, record in enumerate(records):
+        key = record.get("key")
+        groups.setdefault(("keyless", index) if key is None else ("key", key), []).append(index)
+
+    async def _one(record: Mapping[str, Any]) -> None:
+        if callable(send_and_wait):
+            await send_and_wait(**record)
+        else:
+            await (await send(**record))
+
+    async def _run(indexes: list[int]) -> None:
+        for position, index in enumerate(indexes):
+            try:
+                await _one(records[index])
+            except Exception as exc:  # noqa: BLE001 - CancelledError is deliberately NOT swallowed
+                outcomes[index] = exc
+                for later in indexes[position + 1 :]:
+                    outcomes[later] = NotAttempted(f"earlier record with the same key failed: {exc!r}")
+                return
+
+    await asyncio.gather(*(_run(indexes) for indexes in groups.values()))
+    return outcomes
+
+
+async def send_batch_stop_on_failure(
+    producer: AIOKafkaProducer,
+    records: Iterable[Mapping[str, Any]],
+) -> list[BaseException | None]:
+    """Strict serial publish: stop at the first failure, in input order.
+
+    Records after the failed one are never offered to the broker and get :class:`NotAttempted`, so a batch never
+    publishes anything behind a failure (the original outbox contract; no duplicates, no reordering)."""
+    records = list(records)
+    outcomes: list[BaseException | None] = [None] * len(records)
+    for index, record in enumerate(records):
+        try:
+            await producer.send_and_wait(**record)
+        except Exception as exc:  # noqa: BLE001 - CancelledError is deliberately NOT swallowed
+            outcomes[index] = exc
+            for later in range(index + 1, len(records)):
+                outcomes[later] = NotAttempted(f"earlier record failed: {exc!r}")
+            break
+    return outcomes

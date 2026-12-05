@@ -7,7 +7,7 @@ Events cross region boundaries over **NATS JetStream**. Kafka remains the
 in-region bus and no service knows the bridge exists: it is one more consumer of
 the local log and one more producer into it.
 
-Implementation: `services/region-bridge/`. Server config: `infra/nats/`.
+Implementation: `services/region-bridge/` (code layout and invariants: §12). Server config: `infra/nats/`.
 
 ---
 
@@ -550,3 +550,30 @@ network partition and whether reconnect behavior (unlimited retries,
 jittered backoff — see `cmd/bridge/main.go`'s `connectNATS`) recovers cleanly
 once the link returns, and TLS certificate validation against a real hostname
 rather than a container name.
+
+---
+
+## 12. region-bridge code layout and invariants
+
+*(Merged 2026-12-04 from `services/region-bridge/README.md`; this is the short version for someone changing the code. Tests: `go test ./...` and `go test -race ./...` under `services/region-bridge/` — they deliberately cover the decisions, not the plumbing: a mesh that loops is caught by a WAN egress bill, not by a staging integration test.)*
+
+```
+local Kafka ──(export)──► EVENTS_OUT_<region> ──JetStream──► peer regions
+local Kafka ◄──(import)── EVENTS_IN_<region>  ◄──sources──── peer regions
+```
+
+| Package | What it owns |
+|---|---|
+| `internal/loop` | Which events may cross a boundary. Pure — the cycle guard. |
+| `internal/streams` | The JetStream topology, and the assertion that it cannot loop. |
+| `internal/bridge` | The two directions: Kafka→JetStream, JetStream→Kafka. |
+| `internal/config` | The deployment contract; every invalid combination fails at startup. |
+| `internal/health` | `/healthz` `/readyz` `/status` `/metrics`. |
+| `services/shared/backoff` | Capped exponential backoff with full jitter. |
+
+Invariants this code exists to keep:
+
+1. **An event is exported by exactly one region — the one that produced it.** All loop prevention follows from that sentence.
+2. **Nothing is acknowledged before it has landed on the other side.** Both directions are at-least-once and rely on downstream dedupe (JetStream's message-id window outbound, the platform's `consumed_events` inbound).
+3. **Nothing blocks forever.** Every wait has a deadline or a `ctx.Done()`; no lock is held across I/O.
+4. **A poison event never stalls a healthy one indefinitely.** After the retry budget it is dead-lettered with a reason and the topic moves on.

@@ -11,6 +11,7 @@ vi.mock("../../lib/runtime", () => ({
 
 import { computeRange } from "../../lib/dateRange";
 import { MemberAnalytics } from "./MemberAnalytics";
+import { TodayWorkBody } from "./MemberAnalyticsParts";
 
 const hourly = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
 hourly[0]![10] = 3_600_000; // Monday 10:00
@@ -18,6 +19,7 @@ hourly[0]![10] = 3_600_000; // Monday 10:00
 function summary(over: Partial<ActivitySummaryDTO> = {}): ActivitySummaryDTO {
   return {
     userId: "u1", from: "2026-09-08", to: "2026-10-07",
+    timeZone: "UTC",
     totalActiveMs: 16 * 3_600_000, totalIdleMs: 4 * 3_600_000, totalOnlineMs: 0,
     sessions: 217, events: 3702,
     days: [{ day: "2026-10-05", activeMs: 3_600_000, idleMs: 600_000, onlineMs: 0, sessions: 3, events: 40 }],
@@ -32,11 +34,11 @@ const focus: TimelineEntry = {
   durationMs: 3_000, detail: null,
 };
 
-function mount(onViewAllActivity?: () => void) {
+function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemberAnalytics userId="me" onViewAllActivity={onViewAllActivity} />
+      <MemberAnalytics userId="me" />
     </QueryClientProvider>,
   );
 }
@@ -49,12 +51,12 @@ beforeEach(() => {
 describe("Analytics tab", () => {
   it("renders the four summary cards and every section from the existing summary", async () => {
     mount();
-    await screen.findByText("217");
+    await screen.findAllByText("217");
     for (const label of ["Active Time", "Sessions", "Events", "Last Active"]) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
     expect(screen.getByText("3702")).toBeInTheDocument();
-    for (const title of ["Activity Overview", "Top Applications", "Recent Activity", "When They Work", "Activity Trend"]) {
+    for (const title of ["Activity Distribution", "Work Rhythm Insights", "Patterns Worth a Second Look", "Activity Overview", "Top Applications", "Today's Work", "When They Work", "Activity Trend"]) {
       expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
     }
     expect(screen.getByText("Activity heatmap — darker means more activity")).toBeInTheDocument();
@@ -63,7 +65,7 @@ describe("Analytics tab", () => {
   it("keeps the three range controls and re-queries the summary when one is chosen", async () => {
     const user = userEvent.setup();
     mount();
-    await screen.findByText("217");
+    await screen.findAllByText("217");
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Last 7 days", "Last 30 days", "Last 90 days"]);
 
     mocks.activitySummary.mockClear();
@@ -90,21 +92,8 @@ describe("Analytics tab", () => {
     mocks.activitySummary.mockImplementation(async (_u: string, r: { to: string }) =>
       r.to < computeRange("30d").to ? summary({ totalActiveMs: 0, sessions: 0, events: 0 }) : summary());
     mount();
-    await screen.findByText("217");
+    await screen.findAllByText("217");
     expect(screen.queryByText(/vs previous period/)).toBeNull();
-  });
-
-  it("lists recent activity with the application's proper name and links to the Activity tab", async () => {
-    const user = userEvent.setup();
-    const onViewAll = vi.fn();
-    mount(onViewAll);
-    const card = (await screen.findByRole("heading", { name: "Recent Activity" })).closest("div.flex-col") as HTMLElement;
-    expect(await within(card).findByText("Google Chrome")).toBeInTheDocument();
-    expect(within(card).getByText("3s")).toBeInTheDocument();
-    expect(mocks.activityTimeline).toHaveBeenCalledWith("me", { limit: 5 });
-
-    await user.click(within(card).getByRole("button", { name: /View all activity/ }));
-    expect(onViewAll).toHaveBeenCalledTimes(1);
   });
 
   it("says so, instead of inventing rows, when the summary carries no application data", async () => {
@@ -126,7 +115,69 @@ describe("Analytics tab", () => {
   it("shows the empty state, with the range controls still present, when there are no days", async () => {
     mocks.activitySummary.mockResolvedValue(summary({ days: [] }));
     mount();
-    expect(await screen.findByText("No activity in this period")).toBeInTheDocument();
+    expect(await screen.findByText(/No activity in this period/)).toBeInTheDocument();
     expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.getByRole("heading", { name: "Today's Work" })).toBeInTheDocument();
+  });
+});
+
+describe("Today's Work", () => {
+  it("uses the daily summary's measured durations and actual session count", () => {
+    render(
+      <TodayWorkBody
+        data={summary({
+          totalActiveMs: 60 * 60_000,
+          totalIdleMs: 30 * 60_000,
+          totalAwayMs: 10 * 60_000,
+          totalMeetingMs: 0,
+          sessions: 4,
+        })}
+        firstActivityAt="2026-12-02T08:15:00.000Z"
+        lastActivityAt="2026-12-02T11:15:00.000Z"
+        timeZone="UTC"
+        isLoading={false}
+        hasError={false}
+        timelineLoading={false}
+        timelineError={false}
+      />,
+    );
+    expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(screen.getByText("30m")).toBeInTheDocument();
+    expect(screen.getByText("10m")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText("8:15 AM")).toBeInTheDocument();
+    expect(screen.getByText("11:15 AM")).toBeInTheDocument();
+    expect(screen.getByText(/member-specific timezone is unavailable/i)).toBeInTheDocument();
+  });
+
+  it("pages all of the reporting day to find its first/last event and uses summary session counts", async () => {
+    const now = new Date();
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const at = (hours: number, minutes = 0) => {
+      const value = new Date(today);
+      value.setUTCHours(hours, minutes);
+      return value.toISOString();
+    };
+    const yesterday = new Date(today);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    mocks.activityTimeline.mockImplementation(async (_user: string, opts: { cursor?: string }) => {
+      if (!opts.cursor) {
+        return { entries: [{ ...focus, occurredAt: at(10) }], nextCursor: "older-page" };
+      }
+      return {
+        entries: [
+          { ...focus, id: "earlier", occurredAt: at(8) },
+          { ...focus, id: "yesterday", occurredAt: yesterday.toISOString() },
+        ],
+        nextCursor: null,
+      };
+    });
+
+    mount();
+    expect(await screen.findByText("8:00 AM")).toBeInTheDocument();
+    expect(screen.getByText("10:00 AM")).toBeInTheDocument();
+    expect(await screen.findAllByText("217")).toHaveLength(2);
+    expect(mocks.activityTimeline).toHaveBeenNthCalledWith(1, "me", { cursor: undefined, limit: 200 });
+    expect(mocks.activityTimeline).toHaveBeenNthCalledWith(2, "me", { cursor: "older-page", limit: 200 });
   });
 });
