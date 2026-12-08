@@ -84,6 +84,48 @@ def _previous_public_jwk() -> dict[str, Any] | None:
     return _jwk_from_public(pub, kid)
 
 
+@lru_cache(maxsize=1)
+def _previous_public_key() -> tuple[str, Ed25519PublicKey] | None:
+    """The previous public key and its kid, mid-rotation only (see
+    ``_previous_public_jwk`` for the rollover procedure)."""
+    path = os.getenv("JWT_PUBLIC_KEY_PATH_PREVIOUS")
+    kid = os.getenv("JWT_KID_PREVIOUS")
+    if not path or not kid:
+        return None
+    with open(path, "rb") as f:
+        pub = serialization.load_pem_public_key(f.read())
+    if not isinstance(pub, Ed25519PublicKey):
+        raise RuntimeError("JWT_PUBLIC_KEY_PATH_PREVIOUS is not an Ed25519 public key")
+    return kid, pub
+
+
+def local_verification_key(kid: str | None) -> Ed25519PublicKey | None:
+    """The public key for ``kid`` IF this process itself publishes it, else None.
+
+    auth-svc is the issuer: the keys its own JWKS endpoint serves are exactly the
+    ones it holds on disk. Verifying its own access tokens through an HTTP fetch
+    of that endpoint (``http://auth-svc:8001/.well-known/jwks.json`` — a compose
+    service name, so Docker DNS and a round-robin to some replica) bought nothing
+    and made every authenticated auth-svc route (``/auth/me`` included) a 503
+    whenever that self-call failed after the 5-minute cache expired. Nothing is
+    relaxed: same keys, same kid match, same signature/issuer/expiry checks.
+
+    Returns None — letting the caller fall back to the JWKS cache — for an
+    unknown kid, or when the key files cannot be read (a test or tool process).
+    """
+    if not kid:
+        return None
+    try:
+        if kid == settings.jwt_kid:
+            return _public_key()
+        prev = _previous_public_key()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if prev is not None and prev[0] == kid:
+        return prev[1]
+    return None
+
+
 def jwks() -> dict[str, Any]:
     """OKP/Ed25519 JWK set served at /.well-known/jwks.json. Publishes the current
     signing key, plus the previous key during an overlapping rotation window."""

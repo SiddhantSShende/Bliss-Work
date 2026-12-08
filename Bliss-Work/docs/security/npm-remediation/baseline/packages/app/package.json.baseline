@@ -1,0 +1,63 @@
+{
+  "name": "@taskboard/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./chatEnvelope": "./src/lib/chatEnvelope.ts",
+    "./lib/notificationDestination": "./src/lib/notificationDestination.ts",
+    "./platform": "./src/platform.ts",
+    "./lib/runtime": "./src/lib/runtime.tsx",
+    "./lib/refresh": "./src/lib/refresh.ts",
+    "./lib/clearCacheOnIdentityChange": "./src/lib/clearCacheOnIdentityChange.ts",
+    "./lib/retryPolicy": "./src/lib/retryPolicy.ts",
+    "./lib/matchUser": "./src/lib/matchUser.ts",
+    "./lib/userLabel": "./src/lib/userLabel.ts",
+    "./lib/mapsLink": "./src/lib/mapsLink.ts",
+    "./lib/useAttachmentLinks": "./src/lib/useAttachmentLinks.ts",
+    "./store/session": "./src/store/session.ts",
+    "./i18n/core": "./src/i18n/core.ts",
+    "./i18n/locales": "./src/i18n/locales.ts",
+    "./i18n/windowLocale": "./src/i18n/windowLocale.ts",
+    "./features/member/activityLabels": "./src/features/member/activityLabels.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.62.0",
+    "@taskboard/shared": "*",
+    "@taskboard/ui": "*",
+    "emoji-picker-react": "^4.19.1",
+    "exceljs": "^4.4.0",
+    "framer-motion": "^11.15.0",
+    "i18next": "^24.2.0",
+    "livekit-client": "^2.21.0",
+    "lucide-react": "^0.468.0",
+    "qrcode": "^1.5.4",
+    "react-i18next": "^15.4.0",
+    "react-router-dom": "^7.18.4",
+    "sonner": "^1.7.1",
+    "zod": "^4.6.7",
+    "zustand": "^5.0.2"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^7.0.0",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/dom-mediacapture-record": "^1.0.22",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "jsdom": "^29.1.1",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12"
+  }
+}

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
-import { refreshSession, refreshSessionDetailed } from "./refresh";
+import { isSessionDead, refreshSession, refreshSessionDetailed, resetRefreshCooldown } from "./refresh";
+import { getAuthPhase, resetAuthPhase, markBootstrapped } from "./authPhase";
 
 const AUTH = "https://auth.example.test";
 const USER: SessionDTO["user"] = {
@@ -32,6 +33,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   setOnline(true);
   freshStore();
+  resetRefreshCooldown();
+  resetAuthPhase();
+  markBootstrapped();
 });
 afterEach(() => {
   useSession.getState().clear();
@@ -161,5 +165,106 @@ describe("refreshSessionDetailed — rejection diagnostics", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(SESSION), { status: 200 })));
     await refreshSessionDetailed(AUTH);
     expect(warn.mock.calls.flat().join(" ")).not.toContain("refresh rejected");
+  });
+});
+
+describe("refreshSessionDetailed — 503 is an outage, not a verdict on the session", () => {
+  const unavailable = () =>
+    vi.fn(async () => new Response("no upstreams available", { status: 503, headers: { "retry-after": "2" } }));
+
+  it("unavailable: a 503 keeps the signed-in session, persists nothing, and is never terminal", async () => {
+    useSession.getState().setSession({ user: USER, accessToken: "live", expiresIn: 900 });
+    vi.stubGlobal("fetch", unavailable());
+    const persist = vi.fn();
+    const r = await refreshSessionDetailed(AUTH, persist);
+    expect(r).toEqual({ session: null, outcome: "unavailable" });
+    expect(persist).not.toHaveBeenCalled();
+    expect(useSession.getState().status).toBe("authed");
+    expect(useSession.getState().accessToken).toBe("live");
+    expect(isSessionDead()).toBe(false);
+  });
+
+  it("every other 5xx stays ambiguous (the gateway may have answered AFTER the rotation committed)", async () => {
+    for (const status of [500, 502, 504]) {
+      resetRefreshCooldown();
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status })));
+      expect((await refreshSessionDetailed(AUTH)).outcome, String(status)).toBe("ambiguous");
+    }
+  });
+
+  it("a 401 and a 503 take different paths: 401 'missing' is a refusal, 503 is an outage", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "missing" }), { status: 401 })));
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("rejected");
+    resetRefreshCooldown();
+    vi.stubGlobal("fetch", unavailable());
+    expect((await refreshSessionDetailed(AUTH)).outcome).toBe("unavailable");
+  });
+
+  it("backs off: 3 s, then 6 s, then 12 s — a burst inside the window makes ONE request, not one each", async () => {
+    const fetchMock = unavailable();
+    vi.stubGlobal("fetch", fetchMock);
+    await refreshSessionDetailed(AUTH);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await Promise.all([refreshSessionDetailed(AUTH), refreshSessionDetailed(AUTH), refreshSessionDetailed(AUTH)]);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // answered locally
+
+    vi.setSystemTime(Date.now() + 3_100);
+    await refreshSessionDetailed(AUTH); // 2nd real attempt → cooldown now 6 s
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 3_100);
+    await refreshSessionDetailed(AUTH);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // still inside 6 s
+    vi.setSystemTime(Date.now() + 3_100);
+    await refreshSessionDetailed(AUTH);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("recovers on its own, a bounded number of times, while signed in — then stops asking", async () => {
+    useSession.getState().setSession({ user: USER, accessToken: "live", expiresIn: 900 });
+    const fetchMock = unavailable();
+    vi.stubGlobal("fetch", fetchMock);
+    await refreshSessionDetailed(AUTH);
+    expect(getAuthPhase()).toBe("TEMPORARILY_UNAVAILABLE");
+    await vi.advanceTimersByTimeAsync(10 * 60_000); // ten minutes of an outage with nobody asking
+    expect(fetchMock.mock.calls.length).toBe(1 + 3); // the first attempt + MAX_AUTO_PROBES, never an endless loop
+  });
+
+  it("a probe that gets an answer clears the notice and the session is untouched", async () => {
+    useSession.getState().setSession({ user: USER, accessToken: "live", expiresIn: 900 });
+    let up = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => (up ? new Response(JSON.stringify(SESSION), { status: 200 }) : new Response("", { status: 503 }))),
+    );
+    await refreshSessionDetailed(AUTH);
+    expect(getAuthPhase()).toBe("TEMPORARILY_UNAVAILABLE");
+    up = true;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(getAuthPhase()).toBe("AUTHENTICATED");
+    expect(useSession.getState().accessToken).toBe("fresh");
+  });
+
+  it("does not probe when nobody is signed in (the bootstrap runs its own bounded retry)", async () => {
+    const fetchMock = unavailable();
+    vi.stubGlobal("fetch", fetchMock);
+    await refreshSessionDetailed(AUTH);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("refreshSessionDetailed — timing never records secrets", () => {
+  it("auth:refresh is recorded as OK for any answer (a 401 is a healthy answer), FAILED only when nothing came back", async () => {
+    const { summarize } = await import("./navPerf");
+    const row = () => summarize().find((s) => s.name === "auth:refresh");
+    const before = { count: row()?.count ?? 0, failed: row()?.failed ?? 0 };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "missing" }), { status: 401 })));
+    await refreshSessionDetailed(AUTH);
+    expect(row()!.count).toBe(before.count + 1);
+    expect(row()!.failed).toBe(before.failed);
+    resetRefreshCooldown();
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
+    await refreshSessionDetailed(AUTH);
+    expect(row()!.failed).toBe(before.failed + 1);
   });
 });

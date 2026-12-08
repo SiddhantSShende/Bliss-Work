@@ -102,6 +102,9 @@
     "unconfirmedTitle": "无法确认您的会话",
     "unconfirmedHint": "我们没有从服务器收到可用的响应。为保护您的账户安全，我们不会自动重试——请重新登录以继续。",
     "signInAgain": "重新登录",
-    "tryAgain": "重试"
+    "tryAgain": "重试",
+    "unavailableTitle": "服务暂时不可用",
+    "unavailableHint": "您的会话是安全的，并未被退出登录。我们会再尝试片刻，您也可以自行重试。",
+    "unavailableRetrying": "正在重试…"
   }
 }

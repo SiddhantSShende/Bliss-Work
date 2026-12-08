@@ -18,7 +18,8 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, DBAPIError, InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from .logging_config import log
 
@@ -142,9 +143,62 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     return response
 
 
+# SQLSTATEs that mean "the database cannot take this request right now" rather
+# than "this request is wrong": class 08 (connection exception), 53300
+# (too_many_connections), 57P01/02/03 (admin shutdown / crash shutdown /
+# cannot_connect_now). asyncpg raises most of these as PostgresError subclasses,
+# which SQLAlchemy surfaces as a bare DBAPIError — not OperationalError — so the
+# exception TYPE alone cannot recognise them.
+_UNAVAILABLE_SQLSTATES = frozenset({"53300", "57P01", "57P02", "57P03"})
+
+# How long a client should wait before asking again. Short: these are blips.
+_RETRY_AFTER_SECONDS = "2"
+
+
+def _db_unavailable(exc: BaseException) -> bool:
+    """True when ``exc`` is the database being unreachable or saturated.
+
+    Deliberately NOT true for IntegrityError, ProgrammingError, DataError and the
+    like: those are about the request or the code, and calling them "unavailable"
+    would invite clients to retry something that will never succeed.
+    """
+    if isinstance(exc, (PoolTimeoutError, ConnectionError, OperationalError, InterfaceError)):
+        return True
+    if isinstance(exc, DBAPIError):
+        if exc.connection_invalidated:
+            return True
+        orig = exc.orig
+        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        return isinstance(code, str) and (code.startswith("08") or code in _UNAVAILABLE_SQLSTATES)
+    return False
+
+
+async def _db_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Database unreachable / pool exhausted -> an honest 503, not a 500.
+
+    A 503 with Retry-After is what the clients' retry policy and their
+    "temporarily unavailable" handling are keyed on (a 500 reads as a bug and is
+    never retried). It is NOT a 401: nothing here says the caller's credentials
+    were wrong. Any other database error is passed on as the 500 it always was.
+    """
+    if not _db_unavailable(exc):
+        return await _unhandled_exception_handler(request, exc)
+    rid = _request_id(request)
+    log.warning("db_unavailable", path=request.url.path, request_id=rid, error_type=type(exc).__name__)
+    body = _error_body("service_unavailable", "service temporarily unavailable", rid)
+    response = JSONResponse(status_code=503, content=body)
+    response.headers["X-Request-Id"] = rid
+    response.headers["Retry-After"] = _RETRY_AFTER_SECONDS
+    return response
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Wire the canonical handlers on the FastAPI app."""
     app.add_exception_handler(HTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
     app.add_exception_handler(DataError, _data_error_handler)
+    # Registered by type; _db_error_handler re-checks and hands anything that is not
+    # an availability problem straight back to the 500 handler.
+    for exc_type in (DBAPIError, PoolTimeoutError, ConnectionError):
+        app.add_exception_handler(exc_type, _db_error_handler)
     app.add_exception_handler(Exception, _unhandled_exception_handler)

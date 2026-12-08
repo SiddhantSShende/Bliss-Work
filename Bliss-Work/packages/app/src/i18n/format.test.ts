@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import i18n from "./index";
-import { formatDurationCompact, formatMs } from "./format";
+import { formatDurationCompact, formatMs, formatTotalDuration } from "./format";
 
 afterEach(async () => {
   await i18n.changeLanguage("en");
@@ -31,5 +31,26 @@ describe("formatMs (chart/stat durations)", () => {
     expect(formatMs(45 * 60_000)).not.toBe("45m".replace("m", "x"));
     await i18n.changeLanguage("zh");
     expect(formatMs(90 * 60_000)).toBe("1.5小时");
+  });
+});
+
+describe("formatTotalDuration", () => {
+  it("formats hours and minutes without decimals", () => {
+    expect(formatTotalDuration(120 * 60_000)).toBe("2h");
+    expect(formatTotalDuration(90 * 60_000)).toBe("1h 30m");
+    expect(formatTotalDuration(45 * 60_000)).toBe("45m");
+    expect(formatTotalDuration(60_000)).toBe("1m");
+    expect(formatTotalDuration(0)).toBe("0m");
+  });
+  it("rounds to the nearest minute and does not cap hours", () => {
+    expect(formatTotalDuration(29_000)).toBe("0m");
+    expect(formatTotalDuration(31_000)).toBe("1m");
+    expect(formatTotalDuration(59 * 60_000 + 40_000)).toBe("1h");
+    expect(formatTotalDuration(1000 * 3_600_000 + 5 * 60_000)).toBe("1,000h 5m");
+  });
+  it("never renders NaN/Infinity/undefined for bad input", () => {
+    for (const bad of [null, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -5_000]) {
+      expect(formatTotalDuration(bad)).toBe("0m");
+    }
   });
 });

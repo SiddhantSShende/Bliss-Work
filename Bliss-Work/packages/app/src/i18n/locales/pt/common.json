@@ -108,6 +108,9 @@
     "unconfirmedTitle": "Não foi possível confirmar sua sessão",
     "unconfirmedHint": "Não recebemos uma resposta utilizável do servidor. Para proteger sua conta, não tentaremos novamente de forma automática — entre novamente para continuar.",
     "signInAgain": "Entrar novamente",
-    "tryAgain": "Tentar novamente"
+    "tryAgain": "Tentar novamente",
+    "unavailableTitle": "O serviço está temporariamente indisponível",
+    "unavailableHint": "A sua sessão está segura e você não foi desconectado. Vamos continuar tentando por um momento, ou você pode tentar novamente.",
+    "unavailableRetrying": "Tentando novamente…"
   }
 }

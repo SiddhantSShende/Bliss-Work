@@ -3,6 +3,8 @@ import { SessionDTO, logger } from "@taskboard/shared"; // SessionDTO is a value
 import { useSession } from "../store/session";
 import { broadcastSession, getRecentSession } from "./authChannel";
 import i18n from "../i18n";
+import { setAuthUnavailable, setRefreshing } from "./authPhase";
+import { startTiming } from "./navPerf";
 
 /**
  * Session refresh, deduped at THREE levels so a rotating refresh token is never
@@ -46,9 +48,29 @@ let inFlight: Promise<RefreshResult> | null = null;
  *               second or a later one. There is no idempotency key, and our own
  *               abort fires at that 30 s edge, so no automatic or manual replay is
  *               offered: the safe way forward is a fresh sign-in.
+ *   unavailable the auth service answered 503: it (or the edge in front of it) is
+ *               not serving right now. Says NOTHING about the session — it is not a
+ *               rejection and must never end one. Unlike the other 5xx it is safe to
+ *               ask again, BY CONSTRUCTION ON THE SERVER: /auth/refresh does its whole
+ *               rotation in ONE database transaction, so a 503 raised before COMMIT
+ *               (pool exhausted, connection refused, any failure mid-transaction) leaves
+ *               the old token exactly as it was; the edge returns 503 only when it never
+ *               reached an upstream. A failure OF the commit itself — where Postgres may
+ *               have applied it before the connection died — is deliberately answered 500
+ *               `refresh_outcome_unknown`, i.e. `ambiguous` here, never 503 (both
+ *               auth-svc implementations; see docs/AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md).
+ *               The retry is still bounded, because that guarantee is the server's, not
+ *               the protocol's.
  *   superseded  the user signed in/out while it was in flight; the result was dropped.
  */
-export type RefreshOutcome = "ok" | "terminal" | "rejected" | "offline" | "ambiguous" | "superseded";
+export type RefreshOutcome =
+  | "ok"
+  | "terminal"
+  | "rejected"
+  | "offline"
+  | "ambiguous"
+  | "unavailable"
+  | "superseded";
 export interface RefreshResult {
   session: SessionDTO | null;
   outcome: RefreshOutcome;
@@ -197,6 +219,10 @@ async function performRefresh(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     const startedAt = Date.now();
+    // `auth:refresh`: the round trip alone (not the lock wait, not the body read).
+    // "ok" means the server ANSWERED, whatever the status — a 401 for a signed-out
+    // visitor is a healthy answer and must not log as FAILED on every page load.
+    const timing = startTiming("auth:refresh");
     let res: Response;
     try {
       res = await fetch(`${authBase}/auth/refresh`, {
@@ -212,6 +238,10 @@ async function performRefresh(
             }
           : {}),
       });
+      timing(true);
+    } catch (e) {
+      timing(false);
+      throw e;
     } finally {
       clearTimeout(timer);
     }
@@ -265,8 +295,12 @@ async function performRefresh(
       logger.warn(
         `[auth] refresh rejected status=${res.status} code=${code ?? "none"} source=${bodyToken ? "body" : "cookie"} ms=${Date.now() - startedAt} terminal=${terminal}`,
       );
-      // A 5xx may have come from a gateway AFTER the rotation committed.
-      return done(null, terminal ? "terminal" : res.status >= 500 ? "ambiguous" : "rejected");
+        // 503 is the one 5xx that provably rotated nothing (see RefreshOutcome); every
+      // other 5xx may have come from a gateway AFTER the rotation committed.
+      return done(
+        null,
+        terminal ? "terminal" : res.status === 503 ? "unavailable" : res.status >= 500 ? "ambiguous" : "rejected",
+      );
     }
     // Validate the session payload at the trust boundary rather than trusting a
     // bare cast — a malformed body fails the refresh cleanly (→ login) instead of
@@ -305,7 +339,32 @@ async function performRefresh(
  * session) invalidates it via `epoch`, and a success clears it.
  */
 const FAILURE_COOLDOWN_MS = 3_000;
-let lastFailure: { at: number; epoch: number; result: RefreshResult } | null = null;
+/** An outage backs off: 3 s, 6 s, 12 s, … capped, so a service that is down is
+ *  asked less and less often instead of once per burst forever. */
+const UNAVAILABLE_COOLDOWN_MAX_MS = 30_000;
+/** Automatic recovery probes per outage episode. Past this the app waits for a
+ *  request-driven refresh (itself paced by the cooldown) or the user's Retry. */
+const MAX_AUTO_PROBES = 3;
+let lastFailure: { at: number; epoch: number; result: RefreshResult; cooldownMs: number } | null = null;
+let unavailableStreak = 0;
+let probeTimer: ReturnType<typeof setTimeout> | null = null;
+
+const cooldownAfter = (outcome: RefreshOutcome): number =>
+  outcome === "unavailable"
+    ? Math.min(FAILURE_COOLDOWN_MS * 2 ** Math.max(0, unavailableStreak - 1), UNAVAILABLE_COOLDOWN_MAX_MS)
+    : FAILURE_COOLDOWN_MS;
+
+/**
+ * Forget the failure cooldown and the outage backoff. For a retry somebody
+ * DECIDED on (the bootstrap's bounded retry, the "Retry now" button) — never for
+ * a request that merely happens to need a token.
+ */
+export function resetRefreshCooldown(): void {
+  lastFailure = null;
+  unavailableStreak = 0;
+  if (probeTimer) clearTimeout(probeTimer);
+  probeTimer = null;
+}
 
 export function refreshSessionDetailed(
   authBase: string,
@@ -320,10 +379,11 @@ export function refreshSessionDetailed(
   // also what makes "offline" the one outcome where trying again is provably safe.
   if (isOffline()) return Promise.resolve(done(null, "offline"));
   if (inFlight) return inFlight;
-  if (lastFailure && lastFailure.epoch === epoch && Date.now() - lastFailure.at < FAILURE_COOLDOWN_MS) {
+  if (lastFailure && lastFailure.epoch === epoch && Date.now() - lastFailure.at < lastFailure.cooldownMs) {
     return Promise.resolve(lastFailure.result);
   }
   inFlight = (async () => {
+    setRefreshing(true);
     try {
       const locks = (
         globalThis as unknown as {
@@ -336,19 +396,50 @@ export function refreshSessionDetailed(
         ? // Exclusive lock across all same-origin tabs; held for the whole refresh.
           await locks.request("tb-auth-refresh", () => performRefresh(authBase, persist, getRefreshToken))
         : await performRefresh(authBase, persist, getRefreshToken);
+      unavailableStreak = result.outcome === "unavailable" ? unavailableStreak + 1 : 0;
       lastFailure =
-        result.outcome === "rejected" || result.outcome === "ambiguous"
-          ? { at: Date.now(), epoch, result }
+        result.outcome === "rejected" || result.outcome === "ambiguous" || result.outcome === "unavailable"
+          ? { at: Date.now(), epoch, result, cooldownMs: cooldownAfter(result.outcome) }
           : null;
+      // The 503 flag follows the latest answered refresh: set by a 503, cleared by
+      // anything else the server said. A superseded result says nothing either way.
+      if (result.outcome !== "superseded") setAuthUnavailable(result.outcome === "unavailable");
+      if (result.outcome === "unavailable") scheduleProbe(authBase, persist, getRefreshToken);
+      else if (probeTimer) {
+        clearTimeout(probeTimer);
+        probeTimer = null;
+      }
       return result;
     } finally {
       // Release the in-flight slot the moment this refresh settles so the next
       // refresh (the following token expiry) starts fresh. Concurrent callers
       // during the request already share THIS promise via the guard above.
       inFlight = null;
+      setRefreshing(false);
     }
   })();
   return inFlight;
+}
+
+/**
+ * After a 503 on a refresh that happened while SIGNED IN, look again once the
+ * backoff has elapsed — otherwise recovery waits for the next request that needs a
+ * token (up to a minute on a healthy token), and the "temporarily unavailable"
+ * notice outlives the outage. Bounded by MAX_AUTO_PROBES; the bootstrap, which has
+ * no session yet, runs its own bounded retry instead.
+ */
+function scheduleProbe(
+  authBase: string,
+  persist?: (token: string | null) => void,
+  getRefreshToken?: () => Promise<string | null>,
+): void {
+  if (probeTimer || unavailableStreak > MAX_AUTO_PROBES) return;
+  if (useSession.getState().status !== "authed") return;
+  probeTimer = setTimeout(() => {
+    probeTimer = null;
+    if (useSession.getState().status !== "authed") return;
+    void refreshSessionDetailed(authBase, persist, getRefreshToken);
+  }, cooldownAfter("unavailable") + 250);
 }
 
 /** The session, or null. Callers that only need that (the API client's 401 replay,

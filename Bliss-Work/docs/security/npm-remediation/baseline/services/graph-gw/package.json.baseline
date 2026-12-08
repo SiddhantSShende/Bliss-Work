@@ -1,0 +1,36 @@
+{
+  "name": "@taskboard/graph-gw",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-composition GraphQL gateway in front of the REST services",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@graphql-tools/schema": "^10.0.6",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/exporter-trace-otlp-grpc": "^0.222.0",
+    "@opentelemetry/instrumentation-http": "^0.222.0",
+    "@opentelemetry/resources": "^2.11.0",
+    "@opentelemetry/sdk-node": "^0.222.0",
+    "@opentelemetry/semantic-conventions": "^1.43.0",
+    "@prometheus-io/client": "^0.16.1",
+    "@taskboard/shared": "*",
+    "dataloader": "^2.2.3",
+    "esbuild": "0.28.2",
+    "graphql": "^16.9.0",
+    "graphql-yoga": "^5.10.0",
+    "tsx": "^4.19.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12"
+  }
+}

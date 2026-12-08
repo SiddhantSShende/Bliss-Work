@@ -10,6 +10,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from ..config import settings
 from ..logging_config import log
+from .keys import local_verification_key
 from jwks_auth import JwksCache
 from authz_version import AuthzError, guard_from_env
 from resilience import CircuitOpenError
@@ -82,6 +83,11 @@ async def _get_jwks_key(kid: str):
     degrades to fast 503s, not a pile of requests each waiting out the
     timeout (the cascade).
     """
+    # The issuer holds its own public keys; no network round-trip, no 503 from a
+    # self-call (see keys.local_verification_key).
+    local = local_verification_key(kid)
+    if local is not None:
+        return local
     try:
         return await _jwks_cache.get_key(kid)
     except CircuitOpenError as exc:

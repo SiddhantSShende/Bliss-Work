@@ -265,7 +265,22 @@ pub async fn refresh(
     let mut tx = dbx::begin_bypass(&state.db).await?;
     let outcome = service::rotate_refresh_token(&state, &mut tx, &raw).await?;
     // Commit in BOTH cases: a reuse/deactivation rejection revoked the family first, and that must persist.
-    tx.commit().await?;
+    //
+    // Everything above ran in ONE transaction: a failure before this line drops `tx` (rollback), so the old
+    // token is untouched and a 503 from it is safe to retry with the same token. A failure of COMMIT itself
+    // is different: Postgres may have applied it before the connection died, so the rotation can be durable
+    // while the new cookie is lost with this response. That must NOT surface as a 503 ("nothing happened");
+    // it is a 500 with its own code, which clients treat as "outcome unknown" and never replay automatically.
+    // Mirrors the Python handler's `body_done` split.
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, "refresh_commit_outcome_unknown");
+        return Err(ApiErr::domain(
+            500,
+            "refresh_outcome_unknown",
+            "refresh outcome unknown",
+            None,
+        ));
+    }
     match outcome {
         Err(rejected) => {
             tracing::info!(

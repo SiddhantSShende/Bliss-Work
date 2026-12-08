@@ -105,6 +105,9 @@
     "unconfirmedTitle": "Wir konnten Ihre Sitzung nicht bestätigen",
     "unconfirmedHint": "Wir haben keine verwertbare Antwort vom Server erhalten. Zum Schutz Ihres Kontos wiederholen wir dies nicht automatisch – melden Sie sich erneut an, um fortzufahren.",
     "signInAgain": "Erneut anmelden",
-    "tryAgain": "Erneut versuchen"
+    "tryAgain": "Erneut versuchen",
+    "unavailableTitle": "Der Dienst ist vorübergehend nicht verfügbar",
+    "unavailableHint": "Ihre Sitzung ist sicher, Sie wurden nicht abgemeldet. Wir versuchen es noch einen Moment weiter, oder Sie versuchen es selbst erneut.",
+    "unavailableRetrying": "Neuer Versuch…"
   }
 }

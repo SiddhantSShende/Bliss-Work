@@ -105,6 +105,9 @@
     "unconfirmedTitle": "We couldn't confirm your session",
     "unconfirmedHint": "We didn't get a usable answer from the server. To keep your account safe we won't retry this automatically — sign in again to continue.",
     "signInAgain": "Sign in again",
-    "tryAgain": "Try again"
+    "tryAgain": "Try again",
+    "unavailableTitle": "The service is temporarily unavailable",
+    "unavailableHint": "Your session is safe and you have not been signed out. We'll keep trying for a moment, or you can try again yourself.",
+    "unavailableRetrying": "Retrying…"
   }
 }

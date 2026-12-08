@@ -1,0 +1,130 @@
+task-board@0.1.0 /home/blisswork/npm-remediation-verify/Bliss-Work
+├─┬ @taskboard/app@0.1.0 -> ./packages/app
+│ ├─┬ exceljs@4.4.0
+│ │ └─┬ archiver@5.3.2
+│ │   ├─┬ archiver-utils@2.1.0 overridden
+│ │   │ └── glob@14.0.8 deduped
+│ │   ├─┬ readdir-glob@1.1.3 overridden
+│ │   │ └── minimatch@11.0.11 deduped
+│ │   └─┬ zip-stream@4.1.1
+│ │     └─┬ archiver-utils@3.0.4 overridden
+│ │       └── glob@14.0.8 deduped
+│ ├── i18next@26.7.2 overridden
+│ ├─┬ react-i18next@15.7.4
+│ │ └── i18next@26.7.2 deduped
+│ └─┬ react-router-dom@7.18.7
+│   └── react-router@7.18.7
+├─┬ @taskboard/desktop@0.1.0 -> ./apps/desktop
+│ ├─┬ electron-builder@26.18.0
+│ │ ├─┬ app-builder-lib@26.18.0 overridden
+│ │ │ ├─┬ @electron/asar@4.3.4 overridden
+│ │ │ │ ├── glob@14.0.8 deduped
+│ │ │ │ └── minimatch@11.0.11 deduped
+│ │ │ ├─┬ @electron/rebuild@4.2.1
+│ │ │ │ ├─┬ @malept/cross-spawn-promise@2.0.0
+│ │ │ │ │ └── cross-spawn@7.1.2 deduped
+│ │ │ │ └─┬ node-gyp@12.4.0
+│ │ │ │   └── tar@8.1.5 deduped
+│ │ │ ├─┬ @electron/universal@2.0.3 overridden
+│ │ │ │ ├─┬ dir-compare@4.2.0
+│ │ │ │ │ └── minimatch@11.0.11 deduped
+│ │ │ │ └── minimatch@11.0.11 deduped
+│ │ │ ├─┬ ejs@3.1.10
+│ │ │ │ └─┬ jake@10.9.4
+│ │ │ │   └─┬ filelist@1.0.6 overridden
+│ │ │ │     └── minimatch@11.0.11 deduped
+│ │ │ ├─┬ electron-builder-squirrel-windows@26.18.0
+│ │ │ │ └─┬ electron-winstaller@5.4.0
+│ │ │ │   └─┬ temp@0.9.4
+│ │ │ │     └─┬ rimraf@6.1.4 overridden
+│ │ │ │       └── glob@14.0.8 deduped
+│ │ │ ├── minimatch@11.0.11 deduped
+│ │ │ └── tar@8.1.5 overridden
+│ │ └─┬ builder-util@26.16.0
+│ │   └── cross-spawn@7.1.2 deduped
+│ ├─┬ vite@6.4.5 overridden
+│ │ └── terser@5.51.4
+│ └── ws@8.23.1
+├─┬ @taskboard/mobile@0.1.0 -> ./apps/mobile
+│ ├─┬ @react-native-community/cli-platform-android@20.2.0
+│ │ ├─┬ @react-native-community/cli-config-android@20.2.0
+│ │ │ └── fast-xml-parser@5.12.1
+│ │ └─┬ execa@5.1.1
+│ │   └── cross-spawn@7.1.2 deduped
+│ ├─┬ @react-native-community/cli-platform-ios@20.2.0
+│ │ └─┬ @react-native-community/cli-platform-apple@20.2.0
+│ │   └── fast-xml-parser@5.12.1 deduped
+│ ├─┬ @react-native-community/cli@20.2.0
+│ │ └─┬ @react-native-community/cli-server-api@20.2.0
+│ │   └── ws@6.2.7
+│ ├─┬ @react-native/jest-preset@0.86.3
+│ │ └─┬ babel-jest@29.7.0
+│ │   └─┬ babel-plugin-istanbul@6.1.1
+│ │     └─┬ test-exclude@8.0.0 overridden
+│ │       ├── glob@14.0.8 deduped
+│ │       └── minimatch@11.0.11 deduped
+│ ├─┬ @react-native/metro-config@0.86.3
+│ │ └─┬ metro-config@0.84.6
+│ │   └─┬ metro@0.84.6
+│ │     ├─┬ metro-transform-worker@0.84.6
+│ │     │ └─┬ metro-minify-terser@0.84.6
+│ │     │   └── terser@5.51.4 deduped
+│ │     └── ws@7.5.14
+│ ├─┬ expo-updates@57.0.29
+│ │ ├─┬ @expo/code-signing-certificates@0.0.6
+│ │ │ └── node-forge@1.4.4
+│ │ ├─┬ @expo/spawn-async@1.8.0
+│ │ │ └── cross-spawn@7.1.2 deduped
+│ │ └─┬ glob@14.0.8
+│ │   └── minimatch@11.0.11 deduped
+│ ├─┬ expo@57.0.31 overridden
+│ │ ├─┬ @expo/cli@57.0.35 overridden
+│ │ │ ├─┬ @expo/ws-tunnel@2.0.1
+│ │ │ │ └── ws@8.23.1 deduped
+│ │ │ ├─┬ @react-native/dev-middleware@0.86.3
+│ │ │ │ ├─┬ @react-native/debugger-shell@0.86.3
+│ │ │ │ │ └── cross-spawn@7.1.2 deduped
+│ │ │ │ └── ws@7.5.14
+│ │ │ ├── glob@14.0.8 deduped
+│ │ │ ├── node-forge@1.4.4 deduped
+│ │ │ └── ws@8.23.1 deduped
+│ │ ├─┬ @expo/config-plugins@57.0.13
+│ │ │ └── glob@14.0.8 deduped
+│ │ ├─┬ @expo/config@57.0.12
+│ │ │ └── glob@14.0.8 deduped
+│ │ ├─┬ @expo/fingerprint@0.20.17 overridden
+│ │ │ └── minimatch@11.0.11 deduped
+│ │ ├─┬ @expo/metro-config@57.0.14
+│ │ │ └── glob@14.0.8 deduped
+│ │ └─┬ @expo/metro@56.0.2
+│ │   ├─┬ metro-minify-terser@0.84.5
+│ │   │ └── terser@5.51.4 deduped
+│ │   └─┬ metro@0.84.5
+│ │     └── ws@7.5.14
+│ ├─┬ jest@29.7.0
+│ │ └─┬ @jest/core@29.7.0
+│ │   ├─┬ @jest/reporters@29.7.0 overridden
+│ │   │ └── glob@14.0.8 deduped
+│ │   ├─┬ jest-config@29.7.0 overridden
+│ │   │ └── glob@14.0.8 deduped
+│ │   └─┬ jest-runtime@29.7.0 overridden
+│ │     └── glob@14.0.8 deduped
+│ └─┬ react-native@0.86.3
+│   ├─┬ react-devtools-core@6.1.5
+│   │ └── ws@7.5.14
+│   └── ws@7.5.14
+├─┬ eslint-plugin-react@7.37.5
+│ └── minimatch@11.0.11 overridden
+├─┬ eslint@9.39.5
+│ ├─┬ @eslint/config-array@0.21.2
+│ │ └── minimatch@11.0.11 deduped
+│ ├─┬ @eslint/eslintrc@3.3.7
+│ │ └── minimatch@11.0.11 deduped
+│ ├── cross-spawn@7.1.2
+│ └── minimatch@11.0.11 deduped
+├─┬ patch-package@8.0.1
+│ └── cross-spawn@7.1.2 deduped
+└─┬ typescript-eslint@8.72.1
+  └─┬ @typescript-eslint/typescript-estree@8.72.1
+    └── minimatch@11.0.11 deduped
+

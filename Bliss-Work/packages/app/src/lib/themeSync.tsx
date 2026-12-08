@@ -21,6 +21,7 @@ import { ApiError, type ApiClient } from "@taskboard/shared";
 import i18n from "../i18n";
 import { useSession } from "../store/session";
 import { useRuntime } from "./runtime";
+import { startTiming } from "./navPerf";
 
 /** Focus and visibilitychange usually fire together; one read per burst. A
  *  server push (see notifyRemoteThemePrefsChanged) always bypasses this — it
@@ -181,7 +182,18 @@ async function pullThemePrefs(
 ): Promise<void> {
   const startedAt = localVersion;
   const thisPull = ++pullVersion;
-  const { themePrefs, customThemeRevision } = await api.me();
+  // `auth:me`: the profile round trip (GET /auth/me), the one profile request the
+  // app makes after sign-in. Timed whether it succeeds or throws.
+  const meTiming = startTiming("auth:me");
+  let me: Awaited<ReturnType<ApiClient["me"]>>;
+  try {
+    me = await api.me();
+    meTiming(true);
+  } catch (e) {
+    meTiming(false);
+    throw e;
+  }
+  const { themePrefs, customThemeRevision } = me;
   // A change made while this read was in flight (or still on its way up) makes
   // what came back stale; adopting it would snap every field back.
   if (localVersion !== startedAt || thisPull !== pullVersion || sending || queued) return;

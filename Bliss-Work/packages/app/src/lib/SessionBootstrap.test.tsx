@@ -5,11 +5,11 @@ import type { SessionDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 import type { RefreshResult } from "./refresh";
 
-const h = vi.hoisted(() => ({ refresh: vi.fn(), requestSession: vi.fn() }));
-vi.mock("./refresh", () => ({ refreshSessionDetailed: h.refresh }));
+const h = vi.hoisted(() => ({ refresh: vi.fn(), requestSession: vi.fn(), resetCooldown: vi.fn() }));
+vi.mock("./refresh", () => ({ refreshSessionDetailed: h.refresh, resetRefreshCooldown: h.resetCooldown }));
 vi.mock("./authChannel", () => ({ requestSession: h.requestSession }));
 
-import { SLOW_AFTER_MS, SessionBootstrap } from "./SessionBootstrap";
+import { SLOW_AFTER_MS, SessionBootstrap, UNAVAILABLE_RETRY_DELAYS_MS } from "./SessionBootstrap";
 
 const USER = { id: "u", orgId: "o", username: "sam", displayName: "Sam", email: "s@e.co", roles: ["member"] } as unknown as SessionDTO["user"];
 const CONFIG = { authBase: "https://auth.test", persistToken: undefined, getRefreshToken: undefined } as never;
@@ -118,6 +118,87 @@ describe("SessionBootstrap", () => {
     await act(async () => { fail(); await vi.advanceTimersByTimeAsync(10); });
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
     expect(screen.getByText("Sign in again")).toBeInTheDocument();
+  });
+
+  describe("auth service unavailable (503)", () => {
+    const unavailable: RefreshResult = { session: null, outcome: "unavailable" };
+
+    it("does NOT sign the user out or send them to sign-in: stays put, says why, retries by itself", async () => {
+      useSession.setState({ status: "loading", user: USER, accessToken: "kept", expiresAt: null });
+      settle(unavailable);
+      mount("/app/settings");
+      await act(() => vi.advanceTimersByTimeAsync(10));
+
+      expect(screen.getByText("The service is temporarily unavailable")).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Retrying…");
+      expect(screen.queryByText("Sign in again")).not.toBeInTheDocument();
+      expect(screen.queryByText("the app")).not.toBeInTheDocument();
+      // nothing in the session store was touched
+      expect(useSession.getState().status).toBe("loading");
+      expect(useSession.getState().accessToken).toBe("kept");
+    });
+
+    it("recovers by itself when the service comes back, and the app renders at the same route", async () => {
+      settle(unavailable);
+      mount("/app/settings");
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(screen.getByText("The service is temporarily unavailable")).toBeInTheDocument();
+
+      h.refresh.mockResolvedValue({ session: { accessToken: "t", user: USER, expiresIn: 900 }, outcome: "ok" } satisfies RefreshResult);
+      useSession.setState({ status: "authed", user: USER, accessToken: "t", expiresAt: Date.now() + 9e5 });
+      await act(() => vi.advanceTimersByTimeAsync(UNAVAILABLE_RETRY_DELAYS_MS[0] + 10));
+      expect(screen.getByText("the app")).toBeInTheDocument();
+      expect(h.refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it("retries a BOUNDED number of times (no infinite loop), then offers a button instead", async () => {
+      settle(unavailable);
+      mount();
+      const total = UNAVAILABLE_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
+      await act(() => vi.advanceTimersByTimeAsync(total + 1_000));
+      expect(h.refresh).toHaveBeenCalledTimes(1 + UNAVAILABLE_RETRY_DELAYS_MS.length);
+      await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+      expect(h.refresh).toHaveBeenCalledTimes(1 + UNAVAILABLE_RETRY_DELAYS_MS.length); // stopped
+
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Try again"]);
+      expect(screen.queryByText("Sign in again")).not.toBeInTheDocument();
+      expect(screen.queryByText("the app")).not.toBeInTheDocument();
+    });
+
+    it("Try again makes a fresh attempt that bypasses the burst cooldown, and can succeed", async () => {
+      settle(unavailable);
+      mount();
+      await act(() => vi.advanceTimersByTimeAsync(UNAVAILABLE_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) + 1_000));
+      const calls = h.refresh.mock.calls.length;
+      const resets = h.resetCooldown.mock.calls.length;
+
+      h.refresh.mockResolvedValue({ session: null, outcome: "rejected" } satisfies RefreshResult);
+      fireEvent.click(screen.getByText("Try again"));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(h.refresh).toHaveBeenCalledTimes(calls + 1);
+      expect(h.resetCooldown.mock.calls.length).toBeGreaterThan(resets);
+      expect(screen.getByText("the app")).toBeInTheDocument(); // answered: no session -> RequireAuth decides
+    });
+
+    it("unmounting during the wait cancels the pending retry", async () => {
+      settle(unavailable);
+      const { unmount } = mount();
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      unmount();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(h.refresh).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("missing cookie (401 'missing' -> rejected): a controlled unauthenticated state, straight to the app's own sign-in gate, no retry", async () => {
+    settle({ session: null, outcome: "rejected" });
+    mount("/app/settings");
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByText("the app")).toBeInTheDocument();
+    expect(useSession.getState().status).toBe("anon");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(h.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("admin routes never touch the refresh endpoint", async () => {

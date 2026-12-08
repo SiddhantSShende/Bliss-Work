@@ -3,13 +3,20 @@ import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { PlatformConfig } from "../platform";
 import { useSession } from "../store/session";
-import { refreshSessionDetailed } from "./refresh";
+import { refreshSessionDetailed, resetRefreshCooldown } from "./refresh";
 import { requestSession } from "./authChannel";
+import { markBootstrapped } from "./authPhase";
+import { startTiming } from "./navPerf";
 
 /** How long the bare "Loading…" may stand alone before it says what it is waiting for. */
 export const SLOW_AFTER_MS = 5_000;
 
-type Stage = "loading" | "slow" | "offline" | "unconfirmed";
+/** Pauses before the bootstrap's own automatic retries after a 503 — one retry per
+ *  entry, then it stops and offers [Try again]. Each is longer than the refresh
+ *  module's 3 s burst cooldown so the retry really reaches the network. */
+export const UNAVAILABLE_RETRY_DELAYS_MS = [3_500, 7_000, 14_000] as const;
+
+type Stage = "loading" | "slow" | "offline" | "unconfirmed" | "unavailable";
 
 /**
  * On load, try to restore a session via the refresh cookie — and say so if that
@@ -33,6 +40,12 @@ type Stage = "loading" | "slow" | "offline" | "unconfirmed";
  *               and no automatic replay — only [Sign in again], a fresh credential
  *               check that starts a new session family. This is what used to happen
  *               silently; it now says why.
+ *   unavailable The auth service answered 503 — it is down or restarting, and nothing
+ *               was rotated (see RefreshOutcome). The session is NOT in question, so
+ *               this is neither the sign-in screen nor "Sign in again": the page stays
+ *               exactly where it is (the URL is untouched; the app simply is not shown
+ *               yet), the app retries on its own a bounded number of times
+ *               (UNAVAILABLE_RETRY_DELAYS_MS), and then offers [Try again].
  *   anything else (signed out, session ended, refused) → straight to the app / sign-in
  *               exactly as before.
  */
@@ -53,12 +66,22 @@ export function SessionBootstrap({ config, children }: { config: PlatformConfig;
   const [stage, setStage] = useState<Stage>("loading");
   // Bumped only by the user, only from the "offline" screen (nothing was sent).
   const [attempt, setAttempt] = useState(0);
+  // True while the automatic 503 retries are still pending (the screen says
+  // "Retrying…"); false once they are spent and only the button is left.
+  const [autoRetrying, setAutoRetrying] = useState(false);
 
   useEffect(() => {
     if (isAdminRoute) return;
     let alive = true;
+    let sleepTimer: ReturnType<typeof setTimeout> | undefined;
     setStage("loading");
+    setAutoRetrying(false);
+    // A button press is a decision to ask again now, not a burst to be damped.
+    if (attempt > 0) resetRefreshCooldown();
     const slowTimer = setTimeout(() => alive && setStage((s) => (s === "loading" ? "slow" : s)), SLOW_AFTER_MS);
+    // `auth:bootstrap`: mount → the app is allowed to render (or a recovery screen
+    // is shown). Includes the peer-session wait, the lock wait and the refresh.
+    const timing = startTiming("auth:bootstrap");
     (async () => {
       // The Electron meeting window's own credential IPC is deliberately
       // gated to the main window only (see fromMainWindow in
@@ -71,29 +94,72 @@ export function SessionBootstrap({ config, children }: { config: PlatformConfig;
       if (config.bootstrapFromPeerSession) await requestSession();
       // Single-flight: dedupes the StrictMode double-invoke so the rotating
       // refresh token isn't consumed twice (which would revoke the session).
-      const { session, outcome } = await refreshSessionDetailed(
-        config.authBase,
-        config.persistToken,
-        config.getRefreshToken,
-      );
+      const ask = () => refreshSessionDetailed(config.authBase, config.persistToken, config.getRefreshToken);
+      let { session, outcome } = await ask();
       clearTimeout(slowTimer);
+      // 503: wait it out, a bounded number of times. Nothing here touches the
+      // session store or the route.
+      for (const delay of UNAVAILABLE_RETRY_DELAYS_MS) {
+        if (!alive || outcome !== "unavailable") break;
+        setStage("unavailable");
+        setAutoRetrying(true);
+        await new Promise<void>((resolve) => {
+          sleepTimer = setTimeout(resolve, delay);
+        });
+        if (!alive) return;
+        resetRefreshCooldown();
+        ({ session, outcome } = await ask());
+      }
+      if (outcome === "unavailable") {
+        timing(false);
+        if (alive) {
+          setStage("unavailable");
+          setAutoRetrying(false);
+        }
+        return;
+      }
+      timing(true);
       if (outcome === "offline" || outcome === "ambiguous") {
         // Decided by the user, not by us: leave the session store untouched.
         if (alive) setStage(outcome === "offline" ? "offline" : "unconfirmed");
         return;
       }
       if (!session) useSession.getState().clear();
+      markBootstrapped();
       if (alive) setReady(true);
     })();
     return () => {
       alive = false;
       clearTimeout(slowTimer);
+      clearTimeout(sleepTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
   if (isAdminRoute) return <>{children}</>;
   if (ready && status !== "loading") return <>{children}</>;
+
+  if (stage === "unavailable") {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="text-base font-semibold">{t("connection.unavailableTitle")}</div>
+        <div className="max-w-sm text-sm text-muted">{t("connection.unavailableHint")}</div>
+        {autoRetrying ? (
+          <div role="status" className="text-xs text-muted">
+            {t("connection.unavailableRetrying")}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setAttempt((n) => n + 1)}
+            className="mt-1 rounded-md bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface-3"
+          >
+            {t("connection.tryAgain")}
+          </button>
+        )}
+      </div>
+    );
+  }
 
   if (stage === "offline" || stage === "unconfirmed") {
     const offline = stage === "offline";
@@ -106,6 +172,7 @@ export function SessionBootstrap({ config, children }: { config: PlatformConfig;
           onClick={() => {
             if (offline) return setAttempt((n) => n + 1);
             useSession.getState().clear();
+            markBootstrapped();
             setReady(true);
           }}
           className="mt-1 rounded-md bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface-3"

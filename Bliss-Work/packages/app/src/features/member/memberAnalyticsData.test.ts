@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayBucket } from "@taskboard/shared";
-import { activityBuckets, dayInTimeZone, percentChange, previousRange, weekdayAverages } from "./memberAnalyticsData";
+import { activityBuckets, dayInTimeZone, percentChange, previousRange, safeDurationMs, todayWorkDurations, weekdayAverages } from "./memberAnalyticsData";
 
 const day = (d: string, activeMs: number, idleMs = 0): DayBucket =>
   ({ day: d, activeMs, idleMs, onlineMs: 0, sessions: 0, events: 0 });
@@ -58,5 +58,18 @@ describe("weekdayAverages", () => {
     // Two Mondays in range, only one has a row.
     const out = weekdayAverages([day("2026-10-05", 120_000)], "2026-10-05", "2026-10-12");
     expect(out[0]!.active).toBe(60_000);
+  });
+});
+
+describe("todayWorkDurations", () => {
+  it("sums the four categories from the summary's own values", () => {
+    expect(todayWorkDurations({ totalActiveMs: 60, totalIdleMs: 30, totalAwayMs: 10, totalMeetingMs: 5 }))
+      .toEqual({ activeMs: 60, idleMs: 30, awayMs: 10, meetingMs: 5, totalMs: 105 });
+  });
+  it("treats missing, null, NaN, infinite and negative values as 0", () => {
+    expect(todayWorkDurations(undefined).totalMs).toBe(0);
+    expect(todayWorkDurations({ totalActiveMs: 7 })).toMatchObject({ activeMs: 7, awayMs: 0, meetingMs: 0, totalMs: 7 });
+    expect(todayWorkDurations({ totalActiveMs: null, totalIdleMs: Number.NaN, totalAwayMs: Infinity, totalMeetingMs: -9 }).totalMs).toBe(0);
+    expect(safeDurationMs(undefined)).toBe(0);
   });
 });

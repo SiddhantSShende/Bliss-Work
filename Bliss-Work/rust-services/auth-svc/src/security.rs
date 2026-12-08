@@ -73,12 +73,20 @@ pub async fn verify_bearer(
     if kid.is_none() {
         return Err(ApiErr::unauthorized("missing kid"));
     }
-    let key = match state.jwks.get_key(kid, request_id).await {
-        Ok(Some(key)) => key,
-        Ok(None) => return Err(ApiErr::unauthorized("unknown signing key")),
-        Err(e @ (KeyError::CircuitOpen(_) | KeyError::Fetch(_))) => {
-            tracing::warn!(error = %e, "jwks_unavailable");
-            return Err(ApiErr::new(503, "auth keys unavailable"));
+    // The issuer holds its own public keys: no network round trip, no 503 from a failing self-call.
+    let local = kid
+        .and_then(Value::as_str)
+        .and_then(|k| state.keys.verification_key(k));
+    let key = if let Some(local) = local {
+        local
+    } else {
+        match state.jwks.get_key(kid, request_id).await {
+            Ok(Some(key)) => key,
+            Ok(None) => return Err(ApiErr::unauthorized("unknown signing key")),
+            Err(e @ (KeyError::CircuitOpen(_) | KeyError::Fetch(_))) => {
+                tracing::warn!(error = %e, "jwks_unavailable");
+                return Err(ApiErr::new(503, "auth keys unavailable"));
+            }
         }
     };
     let now = std::time::SystemTime::now()

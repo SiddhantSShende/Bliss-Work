@@ -40,6 +40,18 @@ const SLOW_MS = 1_000;
 /** A click that never committed (stalled, then errored) is forgotten after this,
  *  so it cannot be paired with an unrelated commit minutes later. */
 const STALE_NAV_MS = 60_000;
+/**
+ * A query that starts this long after the module's page committed is not what the
+ * click cost. Mount-time queries start in the commit's own effect phase (single-digit
+ * ms later); a page that waterfalls (needs one answer before it can ask the next)
+ * still starts the second query within a round trip. Anything later is a poll, a
+ * refetch, a socket-driven invalidation or the user doing something else — and
+ * attributing it produced "nav:settings:firstRequest slow after 21262ms" for a
+ * Settings page that makes NO request on mount: the "first request" was simply the
+ * first unrelated query that happened to start in the next half minute. The query's
+ * own `query:<m>:<key>` sample is unaffected.
+ */
+const ATTRIBUTION_WINDOW_MS = 3_000;
 
 export interface NavPerfSample {
   name: string;
@@ -83,6 +95,8 @@ interface NavRun {
   module: string;
   start: number;
   committed: boolean;
+  /** `performance.now()` of the commit (0 until then). */
+  committedAt: number;
   firstRequest: boolean;
   firstData: boolean;
   settled: boolean;
@@ -101,7 +115,7 @@ export function setActiveModule(module: string): void {
 export function beginNav(section: string): void {
   const start = now();
   pendingNav.set(section, start);
-  run = { module: section, start, committed: false, firstRequest: false, firstData: false, settled: false, inflight: new Set() };
+  run = { module: section, start, committed: false, committedAt: 0, firstRequest: false, firstData: false, settled: false, inflight: new Set() };
 }
 
 /** The section's content committed. A no-op if no click began it (deep link, back button). */
@@ -113,6 +127,7 @@ export function endNav(section: string): void {
   push(`nav:${section}`, start, true);
   if (run?.module === section) {
     run.committed = true;
+    run.committedAt = now();
     maybeSettled(run);
   }
 }
@@ -136,6 +151,7 @@ export function queryStarted(id: string): void {
     run = null;
     return;
   }
+  if (run.committed && now() - run.committedAt > ATTRIBUTION_WINDOW_MS) return; // not this navigation's
   run.inflight.add(id);
   if (!run.firstRequest) {
     run.firstRequest = true;

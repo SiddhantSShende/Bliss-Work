@@ -222,6 +222,25 @@ impl IntoResponse for ApiErr {
     }
 }
 
+/// Seconds a client should wait before asking again after a database outage. Short: these are blips.
+const DB_UNAVAILABLE_RETRY_AFTER_SECONDS: &str = "2";
+
+/// The database being unreachable or saturated (pool timeout, I/O failure, SQLSTATE class 08 / 57P)
+/// is an honest `503 service_unavailable` + `Retry-After`, not a 500: clients retry a 503 and show a
+/// "temporarily unavailable" state, and a 500 reads as a bug. Everything else stays the generic 500.
+/// Mirrors `app/errors.py::_db_error_handler`.
+fn db_error(context: &str, error: bliss_db::DbError) -> ApiErr {
+    if matches!(
+        error,
+        bliss_db::DbError::Unavailable | bliss_db::DbError::PoolExhausted
+    ) {
+        tracing::warn!(context = context, error = %error, "db_unavailable");
+        return ApiErr::new(503, "service temporarily unavailable")
+            .with_header("Retry-After", DB_UNAVAILABLE_RETRY_AFTER_SECONDS);
+    }
+    ApiErr::internal_logged(context, error)
+}
+
 impl From<sqlx::Error> for ApiErr {
     fn from(error: sqlx::Error) -> Self {
         if let sqlx::Error::Database(db) = &error
@@ -230,13 +249,13 @@ impl From<sqlx::Error> for ApiErr {
             tracing::warn!("malformed_value_reached_db");
             return ApiErr::new(400, "invalid request");
         }
-        ApiErr::internal_logged("sqlx", bliss_db::DbError::from(error))
+        db_error("sqlx", bliss_db::DbError::from(error))
     }
 }
 
 impl From<bliss_db::DbError> for ApiErr {
     fn from(error: bliss_db::DbError) -> Self {
-        ApiErr::internal_logged("db", error)
+        db_error("db", error)
     }
 }
 
@@ -266,6 +285,27 @@ pub async fn method_not_allowed() -> ApiErr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_outage_is_a_503_with_retry_after_and_nothing_else_is() {
+        for outage in [
+            bliss_db::DbError::Unavailable,
+            bliss_db::DbError::PoolExhausted,
+        ] {
+            let e = ApiErr::from(outage);
+            assert_eq!(e.status, 503);
+            assert!(e.headers.contains(&("Retry-After".to_owned(), "2".to_owned())));
+            assert_eq!(e.body("rid")["error"]["code"], "service_unavailable");
+        }
+        // pool timeout / io through the sqlx conversion
+        assert_eq!(ApiErr::from(sqlx::Error::PoolTimedOut).status, 503);
+        assert_eq!(ApiErr::from(sqlx::Error::PoolClosed).status, 503);
+        // anything that is about the request or the code keeps its 500
+        let other = ApiErr::from(bliss_db::DbError::UniqueViolation(None));
+        assert_eq!(other.status, 500);
+        assert!(other.headers.is_empty());
+        assert_eq!(ApiErr::from(sqlx::Error::RowNotFound).status, 500);
+    }
 
     #[test]
     fn domain_error_carries_its_code_and_extras() {

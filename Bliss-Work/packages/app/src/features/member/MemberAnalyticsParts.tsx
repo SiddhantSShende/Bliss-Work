@@ -2,12 +2,12 @@ import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronDown, ChevronUp, Clock3, Info, Moon, Sun, Timer } from "lucide-react";
 import { Card } from "@taskboard/ui";
-import { formatMs } from "../../i18n/format";
+import { formatMs, formatTotalDuration } from "../../i18n/format";
 import type { ActivitySummaryDTO, AnomalyIndicator, NamedCount } from "@taskboard/shared";
 import { resolveAppName } from "./appNames";
 import { getAppIcon } from "./appIcons";
 import { ActivityStackedChart } from "./MemberAnalyticsCharts";
-import { activityBuckets, workRhythm } from "./memberAnalyticsData";
+import { activityBuckets, todayWorkDurations, workRhythm } from "./memberAnalyticsData";
 import { peakLocalHours, toLocalSlotGrid } from "./heatmapSlots";
 
 /** One headline number: icon, label, value and a line of small supporting text,
@@ -291,48 +291,59 @@ export function TodayWorkBody({
 }) {
   if (isLoading) return <p role="status" className="text-sm text-muted">Loading today's activity…</p>;
   if (hasError) return <p role="alert" className="text-sm text-danger">Today's activity could not be loaded. Check your connection and try again.</p>;
+  // One source for segments, legend and centre total (all ms from the summary).
+  const { activeMs, idleMs, awayMs, meetingMs, totalMs: total } = todayWorkDurations(data);
   const rows = [
-    { label: "Active", ms: data?.totalActiveMs ?? 0, color: "var(--color-chart-ink)" },
-    { label: "Idle", ms: data?.totalIdleMs ?? 0, color: "var(--color-chart-blue, #4f78ff)" },
-    { label: "Away", ms: data?.totalAwayMs ?? 0, color: "#f59e0b" },
-    { label: "In Meetings", ms: data?.totalMeetingMs ?? 0, color: "#a78bfa" },
+    { label: "Active", ms: activeMs, color: "var(--color-chart-ink)" },
+    { label: "Idle", ms: idleMs, color: "var(--color-chart-blue, #4f78ff)" },
+    { label: "Away", ms: awayMs, color: "#f59e0b" },
+    { label: "In Meetings", ms: meetingMs, color: "#a78bfa" },
   ];
-  const total = rows.reduce((sum, row) => sum + row.ms, 0);
+  const totalLabel = formatTotalDuration(total);
+  // Keep the total on one line inside the ring's ~90px inner circle; only an
+  // extreme value (>10 chars) steps down to a small size and may wrap in two.
+  const n = totalLabel.length;
+  const totalClass = n <= 4 ? "text-xl whitespace-nowrap" : n <= 6 ? "text-lg whitespace-nowrap" : n <= 8 ? "text-base whitespace-nowrap" : n <= 10 ? "text-sm whitespace-nowrap" : "max-w-[4.5rem] text-xs [overflow-wrap:anywhere]";
   let offset = 0;
   const radius = 48;
   const circumference = 2 * Math.PI * radius;
   return (
     <div className="flex h-full flex-col">
-      <div className="grid items-center gap-4 sm:grid-cols-[8rem_1fr]">
-        <svg viewBox="0 0 120 120" className="mx-auto h-28 w-28" role="img" aria-label="Today's activity distribution">
-          <circle cx="60" cy="60" r={radius} fill="none" stroke="var(--color-chart-grid)" strokeWidth="12" />
-          {rows.map((row) => {
-            const length = total > 0 ? (row.ms / total) * circumference : 0;
-            const dashOffset = -offset;
-            offset += length;
-            return row.ms > 0 ? (
-              <circle key={row.label} cx="60" cy="60" r={radius} fill="none" stroke={row.color} strokeWidth="12"
-                strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={dashOffset} transform="rotate(-90 60 60)">
-                <title>{`${row.label}: ${formatMs(row.ms)}`}</title>
-              </circle>
-            ) : null;
-          })}
-        </svg>
-        <dl className="space-y-1.5">
+      <div className="flex min-w-0 max-w-full flex-wrap items-center justify-center gap-x-6 gap-y-4 pb-5">
+        <div className="relative h-32 w-32 shrink-0">
+          <svg viewBox="0 0 120 120" className="block h-full w-full" role="img" aria-label={`Today's activity distribution, total ${totalLabel}`}>
+            <circle cx="60" cy="60" r={radius} fill="none" stroke="var(--color-chart-grid)" strokeWidth="12" />
+            {rows.map((row) => {
+              const length = total > 0 ? (row.ms / total) * circumference : 0;
+              const dashOffset = -offset;
+              offset += length;
+              return row.ms > 0 ? (
+                <circle key={row.label} cx="60" cy="60" r={radius} fill="none" stroke={row.color} strokeWidth="12"
+                  strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={dashOffset} transform="rotate(-90 60 60)">
+                  <title>{`${row.label}: ${formatMs(row.ms)}${total > 0 ? ` (${Math.round((row.ms / total) * 100)}%)` : ""}`}</title>
+                </circle>
+              ) : null;
+            })}
+          </svg>
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+            <span data-testid="today-work-total" className={`text-center font-semibold leading-tight tabular-nums text-fg ${totalClass}`}>{totalLabel}</span>
+            <span className="text-[10px] text-muted">Total</span>
+          </div>
+        </div>
+        <dl className="m-0 box-border w-full min-w-[min(10rem,100%)] max-w-[14rem] flex-1 space-y-2.5">
           {rows.map((row) => (
-            <div key={row.label} className="flex items-center gap-2 text-xs">
-              <span className="h-2 w-2 rounded-full" style={{ background: row.color }} />
-              <dt className="flex-1 text-fg">{row.label}</dt>
-              <dd className="tabular-nums text-muted">{formatMs(row.ms)}</dd>
-              <dd className="w-9 text-right tabular-nums text-muted">{total > 0 ? `${Math.round((row.ms / total) * 100)}%` : "0%"}</dd>
+            <div key={row.label} className="flex min-w-0 items-center gap-2 text-xs">
+              <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: row.color }} />
+              <dt className="min-w-0 flex-1 text-fg [overflow-wrap:anywhere]">{row.label}</dt>
+              <dd className="m-0 shrink-0 whitespace-nowrap text-right tabular-nums text-muted">{formatMs(row.ms)}</dd>
             </div>
           ))}
         </dl>
       </div>
-      <dl className="mt-auto grid grid-cols-3 gap-2 border-t border-border/60 pt-4">
-        <div><dt className="text-[11px] text-muted">Sessions</dt><dd className="mt-1 text-sm font-semibold tabular-nums text-fg">{data?.sessions ?? 0}</dd></div>
-        <div><dt className="text-[11px] text-muted">First Activity</dt><dd className="mt-1 text-sm font-semibold text-fg">{timelineError ? "Unavailable" : timelineLoading ? "…" : firstActivityAt ? new Date(firstActivityAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone }) : "—"}</dd></div>
-        <div><dt className="text-[11px] text-muted">Last Activity</dt><dd className="mt-1 text-sm font-semibold text-fg">{timelineError ? "Unavailable" : timelineLoading ? "…" : lastActivityAt ? new Date(lastActivityAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone }) : "—"}</dd></div>
+      <dl className="mt-auto grid grid-cols-3 gap-3 border-t border-border/60 pt-4">
+        <div className="min-w-0"><dt className="text-[11px] text-muted">Sessions</dt><dd className="mt-1 text-sm font-semibold tabular-nums text-fg">{Number.isFinite(data?.sessions) ? data?.sessions : 0}</dd></div>
+        <div className="min-w-0"><dt className="text-[11px] text-muted">First Activity</dt><dd className="mt-1 break-words text-sm font-semibold text-fg">{timelineError ? "Unavailable" : timelineLoading ? "…" : firstActivityAt ? new Date(firstActivityAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone }) : "—"}</dd></div>
+        <div className="min-w-0"><dt className="text-[11px] text-muted">Last Activity</dt><dd className="mt-1 break-words text-sm font-semibold text-fg">{timelineError ? "Unavailable" : timelineLoading ? "…" : lastActivityAt ? new Date(lastActivityAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone }) : "—"}</dd></div>
       </dl>
       <p className="mt-3 text-[10px] text-muted">
         Uses telemetry reporting timezone ({timeZone}); member-specific timezone is unavailable.

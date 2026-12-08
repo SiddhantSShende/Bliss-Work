@@ -1,13 +1,12 @@
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
-import { Button, PageHeader } from "@taskboard/ui";
+import { useParams } from "react-router-dom";
+import { PageHeader } from "@taskboard/ui";
 import { ChannelAnalyticsPanel } from "../features/ChannelAnalyticsPanel";
 import { ProjectAnalyticsSection } from "../features/ProjectAnalyticsSection";
 import { WorkspaceOverview } from "../features/WorkspaceOverview";
 
 export function Analytics() {
   const { t } = useTranslation(["tasks", "chatList"]);
-  const navigate = useNavigate();
   const { channelId, projectId } = useParams<{ channelId?: string; projectId?: string }>();
 
   // The channel-wise dashboard selection was removed (2026-10-20); a
@@ -30,12 +29,6 @@ export function Analytics() {
         ) : (
           <WorkspaceOverview />
         )}
-        <section className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/60 bg-surface-1 p-4">
-          <p className="text-sm text-muted">{t("tasks:analyticsHub.taskHint")}</p>
-          <Button variant="subtle" size="sm" onClick={() => navigate("/app/mail")}>
-            {t("tasks:analyticsHub.openMail")}
-          </Button>
-        </section>
       </main>
     </div>
   );

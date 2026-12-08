@@ -181,3 +181,56 @@ describe("Today's Work", () => {
     expect(mocks.activityTimeline).toHaveBeenNthCalledWith(2, "me", { cursor: "older-page", limit: 200 });
   });
 });
+
+describe("Today's Work donut", () => {
+  const props = {
+    firstActivityAt: null, lastActivityAt: null, timeZone: "UTC",
+    isLoading: false, hasError: false, timelineLoading: false, timelineError: false,
+  };
+
+  it("shows the summed duration in the centre and the same values in the legend and segments", () => {
+    const { container } = render(
+      <TodayWorkBody
+        {...props}
+        data={summary({ totalActiveMs: 84 * 60_000, totalIdleMs: 6 * 60_000, totalAwayMs: 0, totalMeetingMs: 30 * 60_000 })}
+      />,
+    );
+    expect(screen.getByTestId("today-work-total")).toHaveTextContent("2h");
+    const rows = Array.from(container.querySelectorAll("dl")[0]!.children).map((r) => r.textContent);
+    expect(rows).toEqual(["Active1.4h", "Idle6m", "Away0", "In Meetings30m"]);
+    // Zero-length categories draw no segment; the rest sum to the full ring.
+    const segments = Array.from(container.querySelectorAll("svg circle[stroke-dasharray]"));
+    expect(segments).toHaveLength(3);
+    const sum = segments.reduce((acc, c) => acc + Number(c.getAttribute("stroke-dasharray")!.split(" ")[0]), 0);
+    expect(sum).toBeCloseTo(2 * Math.PI * 48, 3);
+  });
+
+  it("shows 0m and no segments when every duration is zero or missing", () => {
+    const { container } = render(<TodayWorkBody {...props} data={summary({ totalActiveMs: 0, totalIdleMs: 0 })} />);
+    expect(screen.getByTestId("today-work-total")).toHaveTextContent("0m");
+    expect(container.querySelectorAll("svg circle[stroke-dasharray]")).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/NaN|Infinity|undefined/);
+  });
+
+  it("copes with a missing summary and null optional fields", () => {
+    const { container } = render(<TodayWorkBody {...props} data={undefined} />);
+    expect(screen.getByTestId("today-work-total")).toHaveTextContent("0m");
+    expect(screen.getByText(/member-specific timezone is unavailable/i)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/NaN|Infinity|undefined/);
+  });
+
+  it("draws a single full ring when only Active exists, and handles very large totals", () => {
+    const { container } = render(<TodayWorkBody {...props} data={summary({ totalActiveMs: 5000 * 3_600_000, totalIdleMs: 0 })} />);
+    expect(screen.getByTestId("today-work-total")).toHaveTextContent("5,000h");
+    const segments = container.querySelectorAll("svg circle[stroke-dasharray]");
+    expect(segments).toHaveLength(1);
+  });
+
+  it("keeps Sessions / First / Last Activity and the timezone note", () => {
+    render(<TodayWorkBody {...props} firstActivityAt="2026-12-02T08:15:00.000Z" lastActivityAt="2026-12-02T11:15:00.000Z" data={summary({ sessions: 4 })} />);
+    for (const label of ["Sessions", "First Activity", "Last Activity"]) expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText("8:15 AM")).toBeInTheDocument();
+    expect(screen.getByText(/Uses telemetry reporting timezone \(UTC\)/)).toBeInTheDocument();
+  });
+});
+

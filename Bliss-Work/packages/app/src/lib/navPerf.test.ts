@@ -66,6 +66,47 @@ describe("navPerf", () => {
     expect(summarize().some((s) => s.name === "nav:prompt:firstRequest")).toBe(true);
   });
 
+  it("Settings case: a page that makes no request on mount does not adopt an unrelated query 21 s later", () => {
+    // Reproduces the reported "nav:settings:firstRequest slow after 21262ms /
+    // firstData slow after 21360ms" (98 ms apart: a healthy query that merely
+    // started late). Settings commits, asks for nothing; 21 s later something else
+    // in the shell (a poll, a socket-driven refetch) starts a query.
+    let t = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => t);
+    setActiveModule("settings-case");
+    beginNav("settings-case");
+    t += 40; // chunk + mount
+    endNav("settings-case");
+    t += 21_222; // …nothing happens…
+    queryStarted("unrelated");
+    t += 98;
+    queryFinished("unrelated", "directory", t - 98, true, 0);
+
+    const names = summarize().map((s) => s.name);
+    expect(names).toContain("nav:settings-case"); // the shell was visible after 40 ms
+    expect(names).toContain("nav:settings-case:settled"); // and nothing was left loading
+    expect(names).not.toContain("nav:settings-case:firstRequest");
+    expect(names).not.toContain("nav:settings-case:firstData");
+    expect(summarize().find((s) => s.name === "nav:settings-case:settled")!.max).toBeLessThan(100);
+    // The query is still visible on its own, with its real 98 ms.
+    expect(summarize().find((s) => s.name === "query:settings-case:directory")).toMatchObject({ count: 1, max: 98 });
+  });
+
+  it("a query started within the window of the commit still counts as the navigation's firstRequest/firstData", () => {
+    let t = 5_000;
+    vi.spyOn(performance, "now").mockImplementation(() => t);
+    setActiveModule("within-window");
+    beginNav("within-window");
+    t += 50;
+    endNav("within-window");
+    t += 2_500; // late, but inside the 3 s attribution window (a page that had to wait for something first)
+    queryStarted("q");
+    t += 300;
+    queryFinished("q", "projects", t - 300, true, 0);
+    expect(summarize().find((s) => s.name === "nav:within-window:firstRequest")).toBeDefined();
+    expect(summarize().find((s) => s.name === "nav:within-window:firstData")?.max).toBeGreaterThanOrEqual(2_800);
+  });
+
   it("exposes the console accessor the packaged app is diagnosed with", () => {
     const api = (window as unknown as { __bwNavPerf: { summary: () => unknown[]; entries: () => unknown[] } }).__bwNavPerf;
     expect(typeof api.summary).toBe("function");

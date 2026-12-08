@@ -170,3 +170,22 @@ export function weekdayAverages(days: DayBucket[], from: string, to: string): We
     return { active: s.active / n, idle: s.idle / n };
   });
 }
+
+/** A duration in ms that is safe to draw: null/undefined/NaN/∞/negative → 0. */
+export function safeDurationMs(value: number | null | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Today's Work durations (all milliseconds, straight from the existing summary
+ *  rollup) and their sum. The donut segments, legend rows and centre total all
+ *  read these same values, so they cannot disagree. No re-aggregation happens
+ *  here — missing optional fields simply count as 0. */
+export function todayWorkDurations(
+  data: { totalActiveMs?: number | null; totalIdleMs?: number | null; totalAwayMs?: number | null; totalMeetingMs?: number | null } | undefined,
+) {
+  const activeMs = safeDurationMs(data?.totalActiveMs);
+  const idleMs = safeDurationMs(data?.totalIdleMs);
+  const awayMs = safeDurationMs(data?.totalAwayMs);
+  const meetingMs = safeDurationMs(data?.totalMeetingMs);
+  return { activeMs, idleMs, awayMs, meetingMs, totalMs: activeMs + idleMs + awayMs + meetingMs };
+}

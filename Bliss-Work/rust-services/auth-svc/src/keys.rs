@@ -54,6 +54,9 @@ pub struct SigningKeys {
     issuer: String,
     default_ttl: i64,
     previous: Option<Value>,
+    /// The previous public key, raw, with its kid — what `previous` publishes, kept in a form
+    /// that can verify a signature (see [`SigningKeys::verification_key`]).
+    previous_raw: Option<([u8; 32], String)>,
 }
 
 /// Everything `mint_access_token` takes.
@@ -155,7 +158,10 @@ impl SigningKeys {
             kid: kid.into(),
             issuer: issuer.into(),
             default_ttl,
-            previous: previous.map(|(raw, kid)| jwk_from_public(&raw, &kid)),
+            previous: previous
+                .as_ref()
+                .map(|(raw, kid)| jwk_from_public(raw, kid)),
+            previous_raw: previous,
         }
     }
 
@@ -190,6 +196,26 @@ impl SigningKeys {
 
     pub fn public_raw(&self) -> &[u8] {
         self.pair.public_key().as_ref()
+    }
+
+    /// The public key for `kid` IF this process itself publishes it (the current key, or the
+    /// previous one while its kid differs), else `None` so the caller falls back to the JWKS cache.
+    ///
+    /// auth-svc is the issuer: verifying its own access tokens through an HTTP fetch of its own
+    /// `/.well-known/jwks.json` (a compose service name, so DNS and a round-robin to some replica)
+    /// made every authenticated route a 503 whenever that self-call failed after the cache expired.
+    /// Same keys, same kid match; the signature/issuer/expiry checks are unchanged.
+    pub fn verification_key(&self, kid: &str) -> Option<[u8; 32]> {
+        if kid.is_empty() {
+            return None;
+        }
+        if kid == self.kid {
+            return <[u8; 32]>::try_from(self.public_raw()).ok();
+        }
+        self.previous_raw
+            .as_ref()
+            .filter(|(_, previous_kid)| previous_kid == kid)
+            .map(|(raw, _)| *raw)
     }
 
     /// `jwks()`: current key, plus the previous one while its kid differs.
@@ -349,6 +375,66 @@ mod tests {
             Some(([9u8; 32], "same".to_owned())),
         );
         assert_eq!(same.jwks()["keys"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn verification_key_resolves_every_published_key_and_nothing_else() {
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[3u8; 32]).expect("seed");
+        let current_pub: [u8; 32] = pair.public_key().as_ref().try_into().expect("32 bytes");
+        let previous_pub = [9u8; 32];
+        let k = SigningKeys::new(
+            pair,
+            "new",
+            "iss",
+            300,
+            Some((previous_pub, "old".to_owned())),
+        );
+        // Two ACTIVE verification keys: both resolve, each to its own bytes.
+        assert_eq!(k.verification_key("new"), Some(current_pub));
+        assert_eq!(k.verification_key("old"), Some(previous_pub));
+        // Parity with what the JWKS endpoint serves.
+        for jwk in k.jwks()["keys"].as_array().expect("keys") {
+            let kid = jwk["kid"].as_str().expect("kid");
+            let raw = k.verification_key(kid).expect("published => resolvable");
+            assert_eq!(&jwk_from_public(&raw, kid), jwk);
+        }
+        // Not published => not resolved locally (falls back to the JWKS cache).
+        assert_eq!(k.verification_key("retired"), None);
+        assert_eq!(k.verification_key(""), None);
+        // No previous key configured.
+        let alone = keys();
+        assert!(alone.verification_key("kid-1").is_some());
+        assert_eq!(alone.verification_key("old"), None);
+    }
+
+    #[test]
+    fn rotation_old_tokens_verify_until_the_previous_key_is_retired() {
+        let old_pair = Ed25519KeyPair::from_seed_unchecked(&[1u8; 32]).expect("seed");
+        let old_pub: [u8; 32] = old_pair.public_key().as_ref().try_into().expect("32");
+        let roles = vec!["member".to_owned()];
+        let req = MintRequest::new("u1", "o1", &roles, "alice");
+        // 1. A signs.
+        let a = SigningKeys::new(old_pair, "A", "iss", 300, None);
+        let (old_token, _) = a.mint_at(&req, 1_700_000_000, "j1").expect("mint");
+        // 2. Rollover: B signs, A is published as the previous key.
+        let b_pair = Ed25519KeyPair::from_seed_unchecked(&[2u8; 32]).expect("seed");
+        let b = SigningKeys::new(b_pair, "B", "iss", 300, Some((old_pub, "A".to_owned())));
+        let key_for = |k: &SigningKeys, token: &str| {
+            let kid = jwt::unverified_header(token).expect("header")["kid"]
+                .as_str()
+                .expect("kid")
+                .to_owned();
+            k.verification_key(&kid)
+        };
+        let key = key_for(&b, &old_token).expect("old kid still resolves during the overlap");
+        assert!(jwt::decode(&old_token, &key, "iss", 30.0, 1_700_000_010.0).is_ok());
+        // 3. A is retired: its tokens no longer resolve locally (=> JWKS cache => 401 unknown key).
+        let b_pair = Ed25519KeyPair::from_seed_unchecked(&[2u8; 32]).expect("seed");
+        let b_alone = SigningKeys::new(b_pair, "B", "iss", 300, None);
+        assert_eq!(key_for(&b_alone, &old_token), None);
+        // A token signed by A never verifies under B's key (a wrong key under a published kid is rejected).
+        let b_key = b.verification_key("B").expect("B");
+        assert!(jwt::decode(&old_token, &b_key, "iss", 30.0, 1_700_000_010.0).is_err());
     }
 
     #[test]

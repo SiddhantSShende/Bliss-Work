@@ -108,6 +108,9 @@
     "unconfirmedTitle": "Nous n'avons pas pu confirmer votre session",
     "unconfirmedHint": "Nous n'avons pas reçu de réponse exploitable du serveur. Pour protéger votre compte, nous ne réessaierons pas automatiquement : reconnectez-vous pour continuer.",
     "signInAgain": "Se reconnecter",
-    "tryAgain": "Réessayer"
+    "tryAgain": "Réessayer",
+    "unavailableTitle": "Le service est temporairement indisponible",
+    "unavailableHint": "Votre session est en sécurité et vous n'avez pas été déconnecté. Nous réessayons encore un instant, ou vous pouvez réessayer vous-même.",
+    "unavailableRetrying": "Nouvelle tentative…"
   }
 }

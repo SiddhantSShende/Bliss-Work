@@ -433,21 +433,45 @@ async def refresh(
         # request that simply arrived without the cookie must not log anyone out.
         return _refresh_rejected("missing", clear_cookie=False)
     rejected: service.RefreshError | None = None
-    async with engine.begin() as conn:
-        # Pre-org-context: the token is looked up by hash in refresh_tokens
-        # (no RLS) before the org is known; build_session then reads
-        # users/org_keys (RLS) cross-org, so this trusted flow uses bypass.
-        await service.set_bypass_rls(conn)
-        try:
-            session, new_raw = await service.rotate_refresh_token(conn, raw)
-        except service.RefreshError as exc:
-            # Caught INSIDE the transaction, and answered after it. On 'reused' and
-            # 'deactivated', rotate_refresh_token revokes the whole family BEFORE it
-            # raises, and an exception leaving engine.begin() rolls that revocation
-            # back: a stolen token's family kept rotating for its full lifetime
-            # because theft detection never took effect. (login raises after its
-            # block for the same reason.) Nothing else is written on any rejection.
-            rejected = exc
+    # Set as the LAST statement of the transaction body. An exception after that
+    # point can only have come from COMMIT itself (engine.begin()'s __aexit__), the
+    # one place where "the database may have applied it but we never heard back" is
+    # possible — see the handler below and docs/AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md.
+    body_done = False
+    try:
+        async with engine.begin() as conn:
+            # Pre-org-context: the token is looked up by hash in refresh_tokens
+            # (no RLS) before the org is known; build_session then reads
+            # users/org_keys (RLS) cross-org, so this trusted flow uses bypass.
+            await service.set_bypass_rls(conn)
+            try:
+                session, new_raw = await service.rotate_refresh_token(conn, raw)
+            except service.RefreshError as exc:
+                # Caught INSIDE the transaction, and answered after it. On 'reused' and
+                # 'deactivated', rotate_refresh_token revokes the whole family BEFORE it
+                # raises, and an exception leaving engine.begin() rolls that revocation
+                # back: a stolen token's family kept rotating for its full lifetime
+                # because theft detection never took effect. (login raises after its
+                # block for the same reason.) Nothing else is written on any rejection.
+                rejected = exc
+            body_done = True
+    except Exception as exc:
+        if not body_done:
+            # Everything up to and including the last statement ran inside ONE
+            # transaction that has now been rolled back (or never started): the old
+            # token is exactly as it was, nothing was rotated. A 503 from here is
+            # provably safe to retry with the same token.
+            raise
+        # COMMIT failed. If the connection died after the server applied it, the
+        # rotation IS durable and the cookie we would have set is lost with this
+        # response. That is NOT retry-safe and must not look like a 503: answer 500
+        # with its own code, which clients treat as "outcome unknown" (never an
+        # automatic replay of the old token).
+        log.error("refresh_commit_outcome_unknown", error_type=type(exc).__name__)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            {"code": "refresh_outcome_unknown", "message": "refresh outcome unknown"},
+        ) from exc
     if rejected is not None:
         # Log WHO and WHICH family, and whether the token came from the cookie
         # (browser) or the request body (desktop — see the `raw` line above).

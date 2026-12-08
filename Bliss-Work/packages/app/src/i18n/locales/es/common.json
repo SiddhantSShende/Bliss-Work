@@ -108,6 +108,9 @@
     "unconfirmedTitle": "No pudimos confirmar tu sesión",
     "unconfirmedHint": "No recibimos una respuesta utilizable del servidor. Para proteger tu cuenta no lo reintentaremos automáticamente: inicia sesión de nuevo para continuar.",
     "signInAgain": "Iniciar sesión de nuevo",
-    "tryAgain": "Reintentar"
+    "tryAgain": "Reintentar",
+    "unavailableTitle": "El servicio no está disponible temporalmente",
+    "unavailableHint": "Tu sesión está a salvo y no se ha cerrado. Seguiremos intentándolo un momento, o puedes volver a intentarlo tú.",
+    "unavailableRetrying": "Reintentando…"
   }
 }

@@ -464,9 +464,35 @@ describe("WorkspaceOverview — lifecycle accounting (completed vs ignored)", ()
     // 5 completed + 3 ignored = 8 closed of 10 → 80% (not 5/10 = 50%).
     expect(within(card).getByText("8/10 (80%)")).toBeInTheDocument();
     expect(within(card).getByText("5 completed · 3 ignored · 2 remaining")).toBeInTheDocument();
-    // Two bar segments: completed work first, ignored work second, each its own share of the total.
-    const widths = Array.from(card.querySelectorAll<HTMLElement>("li .flex.h-full > div")).map((d) => d.style.width);
-    expect(widths).toEqual(["50%", "30%"]);
+    // One purple fill sized by the backend lifecycle rate (80%), not a two-segment grey/ink split.
+    const fills = card.querySelectorAll<HTMLElement>("li [role=progressbar] > div");
+    expect(fills).toHaveLength(1);
+    expect(fills[0]!.style.width).toBe("80%");
+    expect(fills[0]!.style.background).toContain("--color-chart-ink");
+  });
+
+  // Progress-bar regression matrix: bar width follows the server's completionRate; the breakdown stays visible beneath it.
+  it.each([
+    { c: 2, i: 0, r: 1, total: 3, rate: 66.666, width: "66.666%", label: "67%", text: "2/3 (67%)", br: "2 completed · 0 ignored · 1 remaining" },
+    { c: 0, i: 2, r: 0, total: 2, rate: 100, width: "100%", label: "100%", text: "2/2 (100%)", br: "0 completed · 2 ignored · 0 remaining" },
+    { c: 1, i: 1, r: 2, total: 4, rate: 50, width: "50%", label: "50%", text: "2/4 (50%)", br: "1 completed · 1 ignored · 2 remaining" },
+    { c: 0, i: 0, r: 1, total: 1, rate: 0, width: "0%", label: "0%", text: "0/1 (0%)", br: "0 completed · 0 ignored · 1 remaining" },
+    { c: 5, i: 2, r: 3, total: 10, rate: 70, width: "70%", label: "70%", text: "7/10 (70%)", br: "5 completed · 2 ignored · 3 remaining" },
+  ])("progress bar shows $label for $br", async ({ c, i, r, total, rate, width, label, text, br }) => {
+    const dto: WorkspaceOverviewDTO = {
+      ...LIFECYCLE,
+      projectPerformance: [
+        { ...LIFECYCLE.projectPerformance[0]!, totalUniqueTasks: total, completedUniqueTasks: c, ignoredUniqueTasks: i, remainingUniqueTasks: r, completionRate: rate },
+      ],
+    };
+    const title = await show(dto);
+    const card = title.parentElement as HTMLElement;
+    const bar = card.querySelector<HTMLElement>("li [role=progressbar]")!;
+    expect(bar.getAttribute("aria-valuenow")).toBe(String(Math.round(rate)));
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe(width);
+    expect(within(card).getByText(text)).toBeInTheDocument();
+    expect(within(card).getByText(br)).toBeInTheDocument();
+    expect(text).toContain(label);
   });
 
   it("an ignored task reassigned back to active work drops the project to 70% and the ignored count to 2", async () => {

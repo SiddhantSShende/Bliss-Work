@@ -28,6 +28,20 @@ export function formatDurationCompact(ms: number): string {
   return parts.join(" ");
 }
 
+/** Exact-ish total for a donut centre: "2h", "1h 30m", "45m", "0m". Rounds to the
+ *  nearest whole minute, never shows decimals, and treats null/NaN/negative/∞ as 0.
+ *  Hours are not capped (1000h stays "1000h"). Units follow the in-app language. */
+export function formatTotalDuration(ms: number | null | undefined): string {
+  const safe = typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : 0;
+  const totalMinutes = Math.round(safe / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return unitFormatter("minute").format(minutes);
+  const parts = [unitFormatter("hour").format(hours)];
+  if (minutes > 0) parts.push(unitFormatter("minute").format(minutes));
+  return parts.join(" ");
+}
+
 /** Chart/stat duration ("45m", "1.5h"), units in the in-app language. */
 export function formatMs(ms: number): string {
   return formatMsIn(ms, i18n.language);
