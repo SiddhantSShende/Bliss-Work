@@ -133,7 +133,7 @@ func (s *Server) fetchStaticMap(ctx context.Context, key, lat, lng string, zoom 
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := providerHTTPClient.Do(req)
 	if err != nil {
 		// See geocode.go's stripRequestURL: http.Client wraps a transport
 		// failure in a *url.Error whose Error() string embeds the full

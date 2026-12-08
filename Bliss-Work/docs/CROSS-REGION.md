@@ -1,5 +1,7 @@
 # Cross-region event replication
 
+> **Update 2026-12-07.** `docker-compose.crossregion.yml` was merged into `docker-compose.prod.yml` as the opt-in `crossregion` profile; every earlier mention of that file below means that profile (`--profile crossregion`).
+>
 > **Update 2026-11-26 (verified against the repository).** `docker-compose.crossregion.yml` refers to a separate `docker-compose.crossregion-gateway.yml` (and a `-b` copy) for publishing the gateway port 7222; neither file exists in the repository, so publishing 7222 currently has to be done by hand after the allowlist step. Treat the gateway-publish steps below as a procedure whose compose file still has to be created.
 
 
@@ -211,7 +213,7 @@ so. That is enough to watch events land on `EVENTS_OUT_<REGION>`.
 
 - A NATS **cluster** — three nodes minimum, or JetStream cannot hold `R=3` and
   one disk failure loses the region's replication log
-  (`docker-compose.crossregion.yml`).
+  (the `crossregion` profile of `docker-compose.prod.yml`).
 - A **gateway** to each peer region (`infra/nats/region-a.conf`).
 - `BRIDGE_STREAM_REPLICAS=3`.
 - TLS + a shared password on both the cluster routes and the gateway
@@ -261,7 +263,7 @@ rediscovered:
   so it has to come from the environment, not be edited into a tracked file.
 
 Both are filled in by `scripts/render-nats-conf.sh`, which writes a gitignored
-`infra/nats/<region>.rendered.conf` — the file `docker-compose.crossregion.yml`
+`infra/nats/<region>.rendered.conf` — the file the `crossregion` profile of `docker-compose.prod.yml`
 actually mounts. Provision certs first:
 
 ```bash
@@ -272,7 +274,7 @@ bash scripts/render-nats-conf.sh region-a
 
 `region-bridge`'s own connection to its local cluster is a separate TLS leg —
 `NATS_TLS_CA` / `NATS_TLS_CERT` / `NATS_TLS_KEY`, already wired in
-`docker-compose.crossregion.yml` from the same cert set (`bridge.crt` /
+`docker-compose.prod.yml` (`crossregion` profile) from the same cert set (`bridge.crt` /
 `bridge.key`, client-only usage, signed by the region's own CA).
 
 When a real second region exists, exchange **CA public certs** out-of-band
@@ -525,8 +527,8 @@ is what turns it into two real regions when a second VPS/VM exists.
    ```bash
    set -a; . ./.env; . ./.env.prod; set +a
    PEER_REGION_GATEWAY_URL=<peer-host>:7222 bash scripts/render-nats-conf.sh region-a   # region-b on the other host
-   docker compose --env-file .env --env-file .env.prod \
-     -f docker-compose.prod.yml -f docker-compose.crossregion.yml up -d
+   docker compose --env-file .env --env-file .env.prod --profile crossregion \
+     -f docker-compose.prod.yml up -d
    ```
 7. **Verify connectivity BEFORE trusting it with data** — on each side's
    `nats-a-1` (or `nats-b-1`) logs, confirm BOTH an inbound and an outbound

@@ -42,19 +42,22 @@ class _FakeResponse:
 
 
 class _FakeAsyncClient:
-    """Stands in for ``httpx.AsyncClient`` as an async context manager."""
+    """Stands in for the shared ``httpx.AsyncClient`` (``app.http_clients``).
+
+    The production code no longer opens a client per call, so there is no
+    context manager to fake: it asks ``messaging_client()`` for the shared one
+    and passes the per-call timeout on the request itself.
+    """
 
     def __init__(self, response: _FakeResponse | Exception, record: list) -> None:
         self._response = response
         self._record = record
 
-    async def __aenter__(self) -> "_FakeAsyncClient":
-        return self
-
-    async def __aexit__(self, *exc_info: object) -> bool:
-        return False
-
-    async def post(self, url: str, headers: dict | None = None, json: dict | None = None):
+    async def post(
+        self, url: str, headers: dict | None = None, json: dict | None = None, timeout=None
+    ):
+        # The write budget (10 s read / 2 s connect) must still ride on the call.
+        assert timeout == httpx.Timeout(10.0, connect=2.0)
         self._record.append((url, headers, json))
         if isinstance(self._response, Exception):
             raise self._response
@@ -63,11 +66,8 @@ class _FakeAsyncClient:
 
 def _stub_client(monkeypatch, response: _FakeResponse | Exception) -> list:
     calls: list = []
-
-    def factory(**_kwargs):
-        return _FakeAsyncClient(response, calls)
-
-    monkeypatch.setattr(projects.httpx, "AsyncClient", factory)
+    fake = _FakeAsyncClient(response, calls)
+    monkeypatch.setattr(projects, "messaging_client", lambda: fake)
     return calls
 
 

@@ -21,6 +21,9 @@ import { MobileNavDrawer } from "../features/MobileNavDrawer";
 import { TopNavbar } from "../features/TopNavbar";
 import { RouteOutlet } from "../features/RouteOutlet";
 import { ConnectionNotice } from "../features/ConnectionNotice";
+import { NAV_MODULE } from "../lib/featureControl/catalogue";
+import { ConfigBanner } from "../lib/featureControl/ConfigBanner";
+import { useFeatureControl } from "../lib/featureControl/FeatureControlProvider";
 import { prefetchRoutes } from "../lib/lazyRoute";
 import { Rail } from "./Rail";
 import { ChatsList } from "./ChatsList";
@@ -92,7 +95,7 @@ export function AppShell() {
 
   // Per-section alert counts for the left rail, from two lightweight
   // server-computed endpoints instead of the full conversations/channels/
-  // inbox-peers/notifications lists — see docs/API-LAZY-LOADING-AUDIT.md
+  // inbox-peers/notifications lists — see docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7
   // D1/S3. Each section's own list pane (ChatsList/ChannelsList/MailFolders
   // below) still fetches its full data itself, the first time that section
   // is actually opened; before this change AppShell primed that same cache
@@ -143,7 +146,11 @@ export function AppShell() {
   // key. Both live in lib/section.ts, which telemetry shares — three copies
   // of this prefix chain is three chances for a new route to be classified
   // inconsistently.
-  const section = listSectionOf(loc.pathname);
+  // A section whose module has been switched off remotely gets no list pane: the route itself renders the
+  // "unavailable" screen (lib/featureControl FeatureRoute), and a mail/chat list beside it would defeat the point.
+  const { features } = useFeatureControl();
+  const rawSection = listSectionOf(loc.pathname);
+  const section = rawSection && features[NAV_MODULE[rawSection]!] ? rawSection : null;
   const railSection = railSectionOf(loc.pathname);
   const paneWidths = config.kind === "web" ? PANE_WIDTHS.web : PANE_WIDTHS.desktop;
 
@@ -178,6 +185,7 @@ export function AppShell() {
       <VerifyEmailBanner />
       <MfaRequiredBanner />
       <ConnectionNotice />
+      <ConfigBanner />
       <TopNavbar unread={unread} onOpenNotifs={() => setNotifOpen(true)} onOpenDrawer={() => setDrawerOpen(true)} />
 
       <div className="flex min-h-0 flex-1 gap-2 overflow-hidden p-2">

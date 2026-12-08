@@ -45,6 +45,8 @@ function analytics(overrides: Partial<ProjectAnalyticsDTO["completion"]> = {}): 
       abandonedUniqueTasks: 0,
       remainingUniqueTasks: 0,
       uniqueTaskCompletionRate: 100,
+      ignoredUniqueTasks: 0,
+      workCompletionRate: 100,
       ...overrides,
     },
     workload: [],
@@ -81,6 +83,23 @@ describe("visibility", () => {
     mount(ACTIVE);
     expect(await screen.findByRole("button", { name: "Complete Project" })).toBeInTheDocument();
     expect(h.api.projectAnalytics).toHaveBeenCalledWith("proj-1", { limit: 1, offset: 0 });
+  });
+
+  it("shown when every task is completed OR ignored — an ignored task is closed", async () => {
+    h.api.projectAnalytics.mockResolvedValue(
+      analytics({ totalUniqueTasks: 3, completedUniqueTasks: 1, ignoredUniqueTasks: 2, remainingUniqueTasks: 0 }),
+    );
+    mount(ACTIVE);
+    expect(await screen.findByRole("button", { name: "Complete Project" })).toBeInTheDocument();
+  });
+
+  it("hidden once an ignored task is reassigned — it is active again, so completed + ignored no longer covers the total", async () => {
+    h.api.projectAnalytics.mockResolvedValue(
+      analytics({ totalUniqueTasks: 3, completedUniqueTasks: 1, ignoredUniqueTasks: 1, remainingUniqueTasks: 1 }),
+    );
+    mount(ACTIVE);
+    await waitFor(() => expect(h.api.projectAnalytics).toHaveBeenCalled());
+    expect(triggerBtn()).not.toBeInTheDocument();
   });
 
   it("hidden while any task remains incomplete", async () => {

@@ -163,6 +163,7 @@ export function WorkloadBars({
   workload: AssigneeWorkloadDTO[];
   nameOf?: (id: string, fallback?: string) => string;
 }) {
+  const { t } = useTranslation("tasks");
   if (workload.length === 0) return null;
   const max = Math.max(1, ...workload.map((w) => w.assignedCount));
   return (
@@ -194,6 +195,7 @@ export function WorkloadBars({
           <span className="shrink-0 text-xs tabular-nums text-muted">
             {w.completedCount}/{w.assignedCount} ({Math.round(w.completionRate)}
             %)
+            {w.ignoredCount > 0 && <> · {t("tasks:analytics.workload.ignored", { count: w.ignoredCount })}</>}
           </span>
         </li>
         );

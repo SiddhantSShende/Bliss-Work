@@ -1,0 +1,23 @@
+{
+  "unavailable": {
+    "title": "Esta seção está temporariamente indisponível",
+    "hint": "Ela foi desativada por enquanto. Todo o resto continua funcionando.",
+    "home": "Voltar ao início"
+  },
+  "update": {
+    "requiredTitle": "Atualize o BlissWork para continuar",
+    "requiredBody": "Esta versão do BlissWork não é mais compatível e precisa ser atualizada para que você possa continuar usando.",
+    "steps": "Se você instalou o BlissWork pela Microsoft Store, abra a Store, vá para Biblioteca e escolha Obter atualizações; depois reinicie o BlissWork. Caso contrário, instale a versão mais recente pelo site do BlissWork.",
+    "versionLine": "Você está usando a versão {{version}}.",
+    "openStore": "Abrir a página da Store",
+    "checkAgain": "Já atualizei, verificar novamente",
+    "checking": "Verificando…",
+    "stillRequired": "Esta versão ainda não é compatível.",
+    "signOut": "Sair",
+    "availableTitle": "Uma versão mais recente do BlissWork está disponível.",
+    "availableHint": "Atualize pela Microsoft Store (Biblioteca e depois Obter atualizações) ou instale a versão mais recente pelo site do BlissWork."
+  },
+  "notice": {
+    "label": "Aviso"
+  }
+}

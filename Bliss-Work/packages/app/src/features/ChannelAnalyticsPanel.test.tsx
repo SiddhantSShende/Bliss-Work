@@ -10,7 +10,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChannelAnalyticsDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 
-const h = vi.hoisted(() => ({ channelAnalytics: vi.fn(), directory: vi.fn() }));
+const h = vi.hoisted(() => ({ channelAnalytics: vi.fn(), directory: vi.fn(), usersByIds: vi.fn() }));
+// useUserLabels(ids) looks the named people up with `GET /auth/users?ids=` (no gateway configured in this
+// harness) instead of downloading the whole directory, so the fake answers from the same fixture the test
+// already sets on `directory`, narrowed to the ids asked for — the real endpoint's contract.
+h.usersByIds.mockImplementation(async (ids: string[]) =>
+  ((await h.directory()) as { id: string }[] | undefined ?? []).filter((u) => ids.includes(u.id)),
+);
+
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
 
 import { ChannelAnalyticsPanel } from "./ChannelAnalyticsPanel";
@@ -44,10 +51,12 @@ const FIXTURE: ChannelAnalyticsDTO = {
     abandonedUniqueTasks: 5,
     remainingUniqueTasks: 65,
     uniqueTaskCompletionRate: 30,
+    ignoredUniqueTasks: 0,
+    workCompletionRate: 30,
   },
   workload: [
-    { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 10, completedCount: 8, completionRate: 80 },
-    { assigneeId: "u2", assigneeUsername: "bob", assignedCount: 5, completedCount: 1, completionRate: 20 },
+    { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 10, completedCount: 8, ignoredCount: 0, completionRate: 80, resolutionRate: 80 },
+    { assigneeId: "u2", assigneeUsername: "bob", assignedCount: 5, completedCount: 1, ignoredCount: 0, completionRate: 20, resolutionRate: 20 },
   ],
 };
 
@@ -63,6 +72,8 @@ const EMPTY_FIXTURE: ChannelAnalyticsDTO = {
     abandonedUniqueTasks: 0,
     remainingUniqueTasks: 0,
     uniqueTaskCompletionRate: 0,
+    ignoredUniqueTasks: 0,
+    workCompletionRate: 0,
   },
   workload: [],
 };
@@ -112,6 +123,7 @@ describe("ChannelAnalyticsPanel", () => {
   it("resolves a workload row's directory display name instead of its raw username", async () => {
     h.directory.mockResolvedValue([
       { id: "u1", username: "alice", displayName: "Alice Okafor", email: "alice@example.com" },
+      { id: "u9", username: "zed", displayName: "Zed Unrelated", email: "z@example.com" },
     ]);
     h.channelAnalytics.mockResolvedValue(FIXTURE);
     mount();
@@ -120,5 +132,11 @@ describe("ChannelAnalyticsPanel", () => {
     expect(screen.queryByText("alice")).not.toBeInTheDocument();
     // u2 has no directory entry — falls back to its own assigneeUsername.
     expect(screen.getByText("bob")).toBeInTheDocument();
+    // Scoped, not a directory download: only the people this screen names were asked for — never the unrelated
+    // member the fixture also holds (u9), who would have appeared had the whole directory been read.
+    const asked = h.usersByIds.mock.calls.flat(2);
+    expect(asked).toEqual(expect.arrayContaining(["u1", "u2"]));
+    expect(asked).not.toContain("u9");
+    expect(screen.queryByText("Zed Unrelated")).not.toBeInTheDocument();
   });
 });

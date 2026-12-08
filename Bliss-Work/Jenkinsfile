@@ -90,15 +90,8 @@ def IMAGES = [
         dockerfile: 'services/integrations-svc/Dockerfile',
         paths     : ['services/integrations-svc/', 'services/shared/kafka_security/', 'services/shared/crypto/', 'services/shared/tracing/', 'services/shared/internal_auth/', 'services/shared/prune_events/', 'services/shared/logging_setup/', 'services/shared/outbox_dlq/', 'services/shared/org_purge_tables/', 'services/shared/client_ip/', 'services/shared/resilience/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/db_pool_metrics/', 'services/shared/kafka_stuck_metrics/']
     ],
-    // Razorpay billing. Deployed (docker-compose.prod.yml, `billing-svc`) but it
-    // was missing from this map, so no pipeline build ever produced or pushed it
-    // and a registry-mode `compose pull` could not find it. `paths` mirrors the
-    // COPY lines of its Dockerfile exactly.
-    'billing-svc': [
-        context   : '.',
-        dockerfile: 'services/billing-svc/Dockerfile',
-        paths     : ['services/billing-svc/', 'services/shared/logging_setup/', 'services/shared/kafka_security/', 'services/shared/tracing/', 'services/shared/outbox_dlq/', 'services/shared/kafka_lazy_producer/', 'services/shared/jwks_auth/', 'services/shared/authz_version/', 'services/shared/resilience/', 'services/shared/internal_auth/', 'services/shared/db_pool_metrics/']
-    ],
+    // billing-svc (legacy prepaid credits) is DECOMMISSIONED: no image is built, scanned or released for it any more.
+    // See BILLING_SVC_DECOMMISSIONING_REPORT.md. The source stays in services/billing-svc, undeployed.
     'email-worker': [
         context   : '.',
         dockerfile: 'services/email-worker/Dockerfile',
@@ -111,7 +104,7 @@ def IMAGES = [
     'messaging-svc': [
         context   : '.',
         dockerfile: 'services/messaging-svc/Dockerfile',
-        paths     : ['services/messaging-svc/', 'services/shared/kafkaauth/', 'services/shared/internalauth/', 'services/shared/jwtauth/', 'services/shared/authzver/']
+        paths     : ['services/messaging-svc/', 'services/shared/kafkaauth/', 'services/shared/internalauth/', 'services/shared/jwtauth/', 'services/shared/authzver/', 'services/shared/workermetrics/']
     ],
     // Office Document Sandbox (LibreOffice headless). The only image that opens
     // Office files; compose runs it on an internal-only network. No sibling
@@ -124,7 +117,7 @@ def IMAGES = [
     'notification-svc': [
         context   : '.',
         dockerfile: 'services/notification-svc/Dockerfile',
-        paths     : ['services/notification-svc/', 'services/shared/kafkaauth/', 'services/shared/jwtauth/', 'services/shared/authzver/']
+        paths     : ['services/notification-svc/', 'services/shared/kafkaauth/', 'services/shared/jwtauth/', 'services/shared/authzver/', 'services/shared/workermetrics/']
     ],
     // Durable record of which task notes belong on which desktop.
     'sticky-svc': [
@@ -160,8 +153,8 @@ def IMAGES = [
     ],
     // Cross-region replication (docs/CROSS-REGION.md). Built here so CI keeps
     // the image current, but NOT part of docker-compose.prod.yml's default
-    // service set — it only runs via the opt-in docker-compose.crossregion.yml
-    // overlay, and only once a real peer region exists. Building it every
+    // service set — it only runs via the opt-in `crossregion` profile of
+    // docker-compose.prod.yml, and only once a real peer region exists. Building it every
     // relevant commit costs nothing and means it isn't stale the day it is
     // needed.
     'region-bridge': [

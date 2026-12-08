@@ -123,7 +123,10 @@ func (s *Server) recordPlan(r *http.Request, c *auth.Claims) {
 		return
 	}
 	s.planSeen.Store(c.OrgID, now)
-	_ = s.store.UpsertExtOrgState(r.Context(), store.ExtOrgState{OrgID: c.OrgID, Plan: c.Plan, Source: "jwt"})
+	// A failed hint is not fatal (auth-svc stays authoritative) but must be visible.
+	if err := s.store.UpsertExtOrgState(r.Context(), store.ExtOrgState{OrgID: c.OrgID, Plan: c.Plan, Source: "jwt"}); err != nil {
+		s.log.Warn("extmail: record jwt plan hint failed", "org", c.OrgID, "err", err)
+	}
 }
 
 func (s *Server) listExtAccounts(w http.ResponseWriter, r *http.Request) {

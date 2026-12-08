@@ -1,6 +1,6 @@
 // Package wsticket implements opaque, single-use WebSocket tickets: the
 // replacement for sending the access JWT in `/ws?token=`. See
-// BLISSWORK_REMEDIATION/WS_TICKET_FINAL_DESIGN.md — this package and
+// docs/architecture/WS_TICKET_FINAL_DESIGN.md — this package and
 // rust-services/ws-gateway's equivalent MUST implement that document
 // identically (key names, envelope bytes, AAD, error contract).
 //

@@ -1,0 +1,23 @@
+{
+  "unavailable": {
+    "title": "此部分暂时不可用",
+    "hint": "该功能目前已被关闭，其他功能仍可正常使用。",
+    "home": "返回主页"
+  },
+  "update": {
+    "requiredTitle": "请更新 BlissWork 以继续使用",
+    "requiredBody": "此版本的 BlissWork 已不再受支持，需要更新后才能继续使用。",
+    "steps": "如果您是通过 Microsoft Store 安装的 BlissWork，请打开 Store，进入“库”并选择“获取更新”，然后重新启动 BlissWork。否则，请从 BlissWork 网站安装最新版本。",
+    "versionLine": "您当前使用的版本：{{version}}",
+    "openStore": "打开 Store 页面",
+    "checkAgain": "我已更新，重新检查",
+    "checking": "正在检查…",
+    "stillRequired": "此版本仍不受支持。",
+    "signOut": "退出登录",
+    "availableTitle": "BlissWork 有新版本可用。",
+    "availableHint": "请通过 Microsoft Store（“库”，然后“获取更新”）更新，或从 BlissWork 网站安装最新版本。"
+  },
+  "notice": {
+    "label": "公告"
+  }
+}

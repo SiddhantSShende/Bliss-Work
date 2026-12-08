@@ -47,9 +47,6 @@ func NewService(cfg Config, st Store, v Verifier, originAllowed func(string) boo
 // Enabled reports whether tickets are available (keys configured).
 func (s *Service) Enabled() bool { return s != nil && s.cfg.Keys != nil }
 
-// Config returns the validated configuration.
-func (s *Service) Config() Config { return s.cfg }
-
 // MintInput is what the HTTP layer extracts from the request.
 type MintInput struct {
 	Bearer   string // from the Authorization header only, never a URL

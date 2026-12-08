@@ -9,7 +9,6 @@ import json
 
 import pytest
 
-from app.mailer import PermanentSMTPError
 from app.worker import _Claim
 from test_org_delete_notice import EVENT_ID, OUTBOX_ID, _worker
 

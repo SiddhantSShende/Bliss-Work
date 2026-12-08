@@ -3,7 +3,7 @@
 //! `BLISS_TEST_AUTH_*` variables at a real database).
 //!
 //! These are the Rust counterparts of the legacy `services/auth-svc/tests/integration/*` suite, run against the UNCHANGED legacy
-//! migrations: see `docs/migration/rust/auth-svc-integration-tests.md` for the mapping and what is not covered.
+//! migrations: see `docs/migration/rust/MIGRATION_STATUS.md §2 (auth-svc row)` for the mapping and what is not covered.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "postgres/auth.rs"]

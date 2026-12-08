@@ -20,9 +20,9 @@
  *      reached auth-svc or task-svc).
  *
  * Checks, all read-only (no docker, no npm, no network):
- *   A. every `image: ${REGISTRY_PREFIX...}/<name>:` in docker-compose.prod.yml /
- *      docker-compose.registry.yml, and every name in the Makefile's
- *      DEPLOY_SHA_IMAGES, is a key of IMAGES;
+ *   A. every `image: ${REGISTRY_PREFIX...}/<name>:` in docker-compose.prod.yml, the
+ *      web image the Makefile's compose() exports as NGINX_IMAGE for pull mode, and
+ *      every name in the Makefile's DEPLOY_SHA_IMAGES, is a key of IMAGES;
  *   B. for every image, each COPY/ADD source in its Dockerfile (resolved against
  *      the build context, `--from=` copies excluded) and the Dockerfile itself
  *      is covered by that image's `paths` or by GLOBAL_PATHS, using the same
@@ -103,11 +103,16 @@ const globals = parseGlobalPaths(jf);
 
 // ── A. every deployed image is built ────────────────────────────────────────
 const deployed = new Map(); // image name -> where it is referenced
-for (const f of ["docker-compose.prod.yml", "docker-compose.registry.yml"]) {
+for (const f of ["docker-compose.prod.yml"]) {
   if (!existsSync(join(ROOT, f))) continue;
   for (const m of read(f).matchAll(/^\s*image:\s*\$\{REGISTRY_PREFIX[^}]*\}\/([\w.-]+):/gm)) {
     deployed.set(m[1], f);
   }
+}
+// Pull mode: nginx serves the web bundle FROM the registry image. The Makefile's compose() exports it as
+// NGINX_IMAGE="$REGISTRY_PREFIX/<name>:<tag>" (formerly `image:` in docker-compose.registry.yml).
+for (const m of read("Makefile").matchAll(/NGINX_IMAGE="\$\$?\{?REGISTRY_PREFIX\}?\/([\w.-]+):/g)) {
+  deployed.set(m[1], "Makefile compose() NGINX_IMAGE");
 }
 const mk = /^DEPLOY_SHA_IMAGES\s*:?=\s*(.*)$/m.exec(read("Makefile"));
 for (const n of (mk?.[1] ?? "").split(/\s+/).filter(Boolean)) deployed.set(n, deployed.get(n) ?? "Makefile DEPLOY_SHA_IMAGES");

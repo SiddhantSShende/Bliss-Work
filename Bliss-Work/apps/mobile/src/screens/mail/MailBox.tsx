@@ -19,6 +19,7 @@ const FOLDER_EMPTY: Record<MailFolder, string> = {
   inbox: 'Your inbox is empty',
   sent: 'Nothing sent yet',
   drafts: 'No drafts',
+  archive: 'Nothing archived',
   deleted: 'Nothing deleted',
   favorites: 'No favourites yet — tap the star on a mail',
 };

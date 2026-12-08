@@ -1,5 +1,5 @@
 //! messaging-svc: Rust port (PARTIAL) of the Go service in `services/messaging-svc`. See
-//! `docs/migration/rust/messaging-svc-migration.md` for the legacy map and exactly what is implemented, blocked
+//! `docs/migration/rust/SERVICE_MIGRATIONS.md#messaging-svc` for the legacy map and exactly what is implemented, blocked
 //! (BW2-03: `auth`, `crypto_boundary`) and remaining.
 //!
 //! STATUS: written without a compiler; never compiled or executed.

@@ -13,6 +13,12 @@
     },
     "ios": {
       "bundleIdentifier": "com.mayank2109.blissworkmobile"
+    },
+    "runtimeVersion": "1",
+    "updates": {
+      "url": "https://u.expo.dev/d93cbbcf-ef6c-48cc-8b6b-bc990373ebe2",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }

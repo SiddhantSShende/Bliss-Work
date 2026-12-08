@@ -79,7 +79,9 @@ func (r *Revalidator) org(ctx context.Context, org string) {
 		case errors.Is(err, ErrOrgGone):
 			// The org no longer exists: treat as suspended so nothing is served while
 			// the (separate) org-deletion purge removes the data.
-			_ = r.Store.UpsertExtOrgState(ctx, store.ExtOrgState{OrgID: org, Plan: "free", Suspended: true, Source: "auth-svc"})
+			if err := r.Store.UpsertExtOrgState(ctx, store.ExtOrgState{OrgID: org, Plan: "free", Suspended: true, Source: "auth-svc"}); err != nil {
+				r.Log.Warn("entitlement: record failed", "org", org, "state", "org_gone")
+			}
 			metrics.EntitlementChecks.WithLabelValues("org_gone").Inc()
 		default:
 			// auth-svc unreachable: keep the LAST KNOWN state. It is trusted until

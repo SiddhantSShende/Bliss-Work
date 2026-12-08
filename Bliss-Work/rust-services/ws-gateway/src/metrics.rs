@@ -9,7 +9,7 @@
 //! `ws_metrics.rs`. Series that both files name (`ws_stage_errors_total`, `ws_redis_op_duration_seconds`, ...)
 //! are the same Prometheus series; there is one recorder. The gateway-side series (connections, frames,
 //! hello, replay, token renewal, TURN, presence) belong with the gateway port and are listed as missing in
-//! `docs/migration/rust/ws-gateway-migration.md`.
+//! `docs/migration/rust/SERVICE_MIGRATIONS.md#ws-gateway`.
 //!
 //! Label values are compile-time constants or the bounded sets Go uses; no user, org or event id is ever a
 //! label.

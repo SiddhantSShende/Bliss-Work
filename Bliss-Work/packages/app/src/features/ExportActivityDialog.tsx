@@ -54,7 +54,7 @@ export function ExportActivityDialog({
       // Admin-only flag; the server ignores it for a non-admin, and a member
       // exporting their own record needs only their own name.
       const directory = await qc.fetchQuery({
-        queryKey: qk.directory,
+        queryKey: qk.directoryAll,
         queryFn: () => api.directory(true),
       });
 

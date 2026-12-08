@@ -84,7 +84,7 @@ describe("envTargetsLoopback", () => {
   it.each([
     { VITE_AUTH_BASE: "http://localhost:8001" },
     { VITE_WS_URL: "ws://127.0.0.1:8090/ws" },
-    { VITE_BILLING_BASE: "http://[::1]:8010" },
+    { VITE_STICKY_BASE: "http://[::1]:8008" },
   ])("is true when a service is baked to loopback: %o", (env) => {
     expect(envTargetsLoopback(env)).toBe(true);
   });

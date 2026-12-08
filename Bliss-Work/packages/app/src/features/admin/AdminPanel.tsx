@@ -36,6 +36,7 @@ import { ExemptionsSection } from "./ExemptionsSection";
 import { DownloadsSection, SocialSection, VisitorsSection } from "./GrowthSections";
 import { AlertsSection, AuditSection, IntegrationsSection, SettingsSection } from "./OpsSections";
 import { MonitoringSection } from "./MonitoringSection";
+import { FeatureControlSection } from "./FeatureControlSection";
 
 export interface AdminPanelProps {
   api: AdminApi;
@@ -61,6 +62,7 @@ type SectionKey =
   | "monitoring"
   | "audit"
   | "integrations"
+  | "desktop"
   | "settings";
 
 const SECTIONS: Array<{
@@ -76,6 +78,7 @@ const SECTIONS: Array<{
   { key: "trials", label: "Free trials", group: "Customers", icon: BrainCircuit, description: "Trial lifecycle and conversion gaps." },
   { key: "platforms", label: "Platform analytics", group: "Product", icon: Monitor, description: "Website, desktop and mobile activity." },
   { key: "modules", label: "Modules & features", group: "Product", icon: BarChart3, description: "Surfaces and actions actually used." },
+  { key: "desktop", label: "App controls", group: "Product", icon: Monitor, description: "Feature flags, kill switches and version policy for the Desktop, Android and iOS apps." },
   { key: "geo", label: "Geographic", group: "Product", icon: Globe2, description: "Coarse network prefixes; no exact location." },
   { key: "visitors", label: "Visitors & acquisition", group: "Growth", icon: Activity, description: "Public-site traffic and funnel." },
   { key: "downloads", label: "Downloads", group: "Growth", icon: Download, description: "Installer attempts and installations." },
@@ -133,6 +136,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
       case "platforms": return <PlatformsSection api={api} filters={filters} />;
       case "modules": return <ModulesSection api={api} filters={filters} />;
       case "geo": return <GeoSection api={api} filters={filters} />;
+      case "desktop": return <FeatureControlSection api={api} />;
       case "visitors": return <VisitorsSection api={api} />;
       case "downloads": return <DownloadsSection api={api} />;
       case "trials": return <TrialsSection api={api} filters={filters} />;

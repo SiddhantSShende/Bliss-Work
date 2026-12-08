@@ -38,7 +38,7 @@ async def test_first_decrypt_for_a_new_org_is_a_real_cache_miss(sa_conn):
     from app.config import settings
 
     init_cryptor(settings)
-    org_id, user_id = str(uuid.uuid4()), str(uuid.uuid4())
+    org_id = str(uuid.uuid4())
     await service.set_bypass_rls(sa_conn)
     from sqlalchemy import text
 

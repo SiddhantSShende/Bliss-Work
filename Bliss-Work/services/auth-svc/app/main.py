@@ -19,6 +19,8 @@ from crypto import init_cryptor
 from .db import engine, run_migrations
 from .errors import register_exception_handlers
 from .events.poller import OutboxPoller
+from .feature_control import admin_routes as feature_control_admin_routes
+from .feature_control import client_routes as feature_control_client_routes
 from .routing.consumer import RoutingConsumer
 from .routing.reporter import CapacityReporter
 from .logging_config import configure_logging, log
@@ -209,6 +211,8 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(super_admin_routes.router)
     app.include_router(support_routes.router)
     app.include_router(admin_router)
+    app.include_router(feature_control_admin_routes.router)
+    app.include_router(feature_control_client_routes.router)
     app.include_router(admin_internal_router)
     app.include_router(internal_routes.router)
     app.include_router(internal_file_audit_routes.router)

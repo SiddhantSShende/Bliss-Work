@@ -600,8 +600,7 @@
     "completion": {
       "assignmentRate": "Tasa de finalización de asignaciones",
       "assignmentRateTooltip": "Asignaciones completadas dividido por todas las asignaciones del ámbito, incluidas las tareas con varios asignados.",
-      "uniqueRate": "Tasa de finalización de tareas",
-      "uniqueRateTooltip": "Proporción de tareas únicas en las que cada asignado restante la ha completado. Una tarea que todos abandonaron o ignoraron se considera abandonada, no completada."
+      "uniqueRate": "Tasa de finalización de tareas"
     }
   },
   "projectCreationDialog": {

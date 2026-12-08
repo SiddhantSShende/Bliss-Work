@@ -32,18 +32,22 @@ const UsersByIdsData = z.object({ users: z.array(LabelUser) });
  * its schema and its cache key. Two copies would be two places to forget that
  * unresolvable ids are omitted rather than nulled.
  */
-export function usersByIdsQuery(api: ApiClient, ids: readonly string[]) {
+export function usersByIdsQuery(api: ApiClient, ids: readonly string[], viaGateway = true) {
   const key = [...new Set(ids.filter(Boolean))].sort();
   return {
     queryKey: qk.usersByIds(key),
-    queryFn: () =>
-      api
-        .graphql("UsersByIds", { ids: key }, UsersByIdsData, {
-          maxBytes: MAX_GRAPHQL_USER_LOOKUP_RESPONSE_BYTES,
-          arrayPath: ["users"],
-          maxArrayLength: MAX_GRAPHQL_USER_LOOKUP_ROWS,
-        })
-        .then((d) => d.users),
+    queryFn: (): Promise<LabelUser[]> =>
+      viaGateway
+        ? api
+            .graphql("UsersByIds", { ids: key }, UsersByIdsData, {
+              maxBytes: MAX_GRAPHQL_USER_LOOKUP_RESPONSE_BYTES,
+              arrayPath: ["users"],
+              maxArrayLength: MAX_GRAPHQL_USER_LOOKUP_ROWS,
+            })
+            .then((d) => d.users)
+        // No gateway configured (desktop/dev builds): ask auth-svc for exactly these people instead of
+        // downloading the directory. Same org-scoped, status-agnostic answer the gateway relays.
+        : api.usersByIds(key),
   };
 }
 
@@ -91,7 +95,10 @@ export function useUserLabels(ids?: readonly string[]) {
     () => (ids ? [...new Set(ids.filter(Boolean))].sort() : []),
     [ids],
   );
-  const scoped = Boolean(config.graphBase) && ids !== undefined;
+  // Scoped whenever the caller names the people it needs — through the gateway when one is configured,
+  // straight to `GET /auth/users?ids=` when not. Only a caller that cannot know its set up front
+  // (a feed whose rows arrive over a socket) still takes the directory path.
+  const scoped = ids !== undefined;
   const authed = useSession((s) => s.status === "authed");
 
   const { data: directory = [] } = useQuery({
@@ -103,8 +110,10 @@ export function useUserLabels(ids?: readonly string[]) {
   });
 
   const { data: resolved = [] } = useQuery({
-    ...usersByIdsQuery(api, wanted),
-    enabled: scoped && wanted.length > 0,
+    ...usersByIdsQuery(api, wanted, Boolean(config.graphBase)),
+    // `ids` given but empty means "I have nobody to name right now" (a notice that is not showing, a
+    // roster still loading): nothing to look up, so no request in either transport.
+    enabled: scoped && authed && wanted.length > 0,
   });
 
   const byId = useMemo(

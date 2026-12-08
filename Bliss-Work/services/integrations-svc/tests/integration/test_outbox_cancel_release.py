@@ -13,9 +13,9 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-pytestmark = pytest.mark.integration
-
 from app.outbox import OutboxPoller
+
+pytestmark = pytest.mark.integration
 
 
 class _Hang:

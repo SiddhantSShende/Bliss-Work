@@ -12,6 +12,9 @@ import { radius, spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
 import type { ChatsStackParamList } from '../../navigation/types';
 import { NotificationsSheet } from './NotificationsSheet';
+import { useMobileFeatureControl } from '../../featureControl/context';
+import { FeatureUnavailable } from '../../featureControl/gates';
+import { effectiveChatSegment, enabledChatSegments } from '../../featureControl/segments';
 
 // The inner views
 import { ChatsTabView } from './ChatsTabView';
@@ -52,7 +55,11 @@ export function ChatsListScreen({ navigation, route }: Props) {
     if (searchOpen) setQuery('');
     setSearchOpen((v) => !v);
   };
-  const searchPlaceholder = `Search ${activeTab}...`;
+  // Remote configuration: a switched-off module loses its segment; if the shown one went off, fall to the first that is on.
+  const { features } = useMobileFeatureControl();
+  const enabledSegments = enabledChatSegments(features);
+  const tab = effectiveChatSegment(activeTab, enabledSegments);
+  const searchPlaceholder = `Search ${tab ?? 'chats'}...`;
   const notificationsUnread = notifications?.filter((n) => !n.read).length ?? 0;
 
   return (
@@ -75,8 +82,8 @@ export function ChatsListScreen({ navigation, route }: Props) {
             ) : null}
           </Pressable>
           <Pressable onPress={() => {
-            if (activeTab === 'chats') navigation.navigate('NewChat');
-            else if (activeTab === 'channels') navigation.navigate('CreateChannel');
+            if (tab === 'chats') navigation.navigate('NewChat');
+            else if (tab === 'channels') navigation.navigate('CreateChannel');
           }} style={styles.addButton} hitSlop={8}>
             <Plus size={20} color={colors.accentFg} />
           </Pressable>
@@ -91,22 +98,29 @@ export function ChatsListScreen({ navigation, route }: Props) {
 
       <View style={styles.segmentedControlWrap}>
         <View style={[styles.segmentedControl, { backgroundColor: colors.surface2 }]}>
-          <Pressable style={[styles.segmentBtn, activeTab === 'chats' && { backgroundColor: colors.accent }]} onPress={() => setActiveTab('chats')}>
-            <Text style={[styles.segmentText, activeTab === 'chats' && styles.segmentTextActive]}>Chats</Text>
-          </Pressable>
-          <Pressable style={[styles.segmentBtn, activeTab === 'channels' && { backgroundColor: colors.accent }]} onPress={() => setActiveTab('channels')}>
-            <Text style={[styles.segmentText, activeTab === 'channels' && styles.segmentTextActive]}>Channels</Text>
-          </Pressable>
-          <Pressable style={[styles.segmentBtn, activeTab === 'mail' && { backgroundColor: colors.accent }]} onPress={() => setActiveTab('mail')}>
-            <Text style={[styles.segmentText, activeTab === 'mail' && styles.segmentTextActive]}>Mail</Text>
-          </Pressable>
+          {enabledSegments.includes('chats') && (
+            <Pressable style={[styles.segmentBtn, tab === 'chats' && { backgroundColor: colors.accent }]} onPress={() => setActiveTab('chats')}>
+              <Text style={[styles.segmentText, tab === 'chats' && styles.segmentTextActive]}>Chats</Text>
+            </Pressable>
+          )}
+          {enabledSegments.includes('channels') && (
+            <Pressable style={[styles.segmentBtn, tab === 'channels' && { backgroundColor: colors.accent }]} onPress={() => setActiveTab('channels')}>
+              <Text style={[styles.segmentText, tab === 'channels' && styles.segmentTextActive]}>Channels</Text>
+            </Pressable>
+          )}
+          {enabledSegments.includes('mail') && (
+            <Pressable style={[styles.segmentBtn, tab === 'mail' && { backgroundColor: colors.accent }]} onPress={() => setActiveTab('mail')}>
+              <Text style={[styles.segmentText, tab === 'mail' && styles.segmentTextActive]}>Mail</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
       <View style={styles.content}>
-        {activeTab === 'chats' && <ChatsTabView navigation={navigation} query={query} />}
-        {activeTab === 'channels' && <ChannelsTabView navigation={navigation} query={query} />}
-        {activeTab === 'mail' && <MailTabView navigation={navigation} query={query} />}
+        {tab === null && <FeatureUnavailable />}
+        {tab === 'chats' && <ChatsTabView navigation={navigation} query={query} />}
+        {tab === 'channels' && <ChannelsTabView navigation={navigation} query={query} />}
+        {tab === 'mail' && <MailTabView navigation={navigation} query={query} />}
       </View>
 
       <NotificationsSheet visible={notificationsOpen} onClose={() => setNotificationsOpen(false)} />

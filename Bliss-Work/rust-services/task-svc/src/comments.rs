@@ -12,7 +12,7 @@
 //! on the `task.comment_created` event; the event carries ids and the member list only.
 //!
 //! STATUS: written without a compiler (no build is allowed on the production host). Nothing in
-//! this file has been compiled, linted or executed; see `docs/migration/rust/task-svc-migration.md`.
+//! this file has been compiled, linted or executed; see `docs/migration/rust/SERVICE_MIGRATIONS.md#task-svc`.
 
 use axum::Json;
 use axum::body::{Body, to_bytes};

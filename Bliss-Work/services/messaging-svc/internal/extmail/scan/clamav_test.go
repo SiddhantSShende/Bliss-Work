@@ -12,7 +12,7 @@ import (
 )
 
 // Against a REAL clamd. Opt-in: CLAMAV_TEST_ADDR=127.0.0.1:53310 (see
-// docs/external-mail/TESTING.md). The EICAR string is the industry-standard
+// docs/external-mail/DEPLOYMENT.md (Test plan and evidence)). The EICAR string is the industry-standard
 // harmless test file every AV engine detects by design.
 const eicar = `X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*`
 

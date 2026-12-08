@@ -6,7 +6,7 @@
 // customers do not register apps. Everything here is verified only against a
 // local fake token endpoint in tests: real Google/Microsoft logins need real
 // credentials and, for Gmail's restricted scope, Google's verification and CASA
-// assessment (docs/external-mail/PROVIDER_REQUIREMENTS.md).
+// assessment (docs/external-mail/ARCHITECTURE.md §12).
 package oauth
 
 import (

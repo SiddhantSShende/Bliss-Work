@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { BarChart3 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -18,6 +18,8 @@ import { activityRangesWithAllTime, computeRange, type RangeKey } from "../lib/d
 import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { useUserLabels } from "../lib/userLabel";
+import type { WidgetId } from "../lib/featureControl/catalogue";
+import { useDashboardLayout } from "../lib/featureControl/FeatureControlProvider";
 
 /** Workspace analytics: KPI totals (with trend + sparkline), project/person
  *  rankings, and distribution/activity charts. Open to every authenticated
@@ -53,10 +55,58 @@ export function WorkspaceOverview() {
   // already carries the real displayName for every id this table will ever
   // show (the ids are already in hand from `data.workload`), so resolve
   // through it instead of rendering the raw DTO field.
-  const workloadIds = useMemo(() => data?.workload.map((w) => w.assigneeId), [data?.workload]);
+  // `[]` (not undefined) until the report lands: undefined means "unknown set" and sent useUserLabels to the
+  // whole-directory download, on the landing screen, before there was anybody to name.
+  const workloadIds = useMemo(() => data?.workload.map((w) => w.assigneeId) ?? [], [data?.workload]);
   const { nameOf } = useUserLabels(workloadIds);
   const nameOfPerson = (id: string) =>
     nameOf(id, data?.workload.find((w) => w.assigneeId === id)?.assigneeUsername);
+
+  const layout = useDashboardLayout();
+  // `data` is only defined once the query resolves, so the card bodies are built lazily per render below.
+  const cards = data
+    ? ({
+        projectPerformance: (
+          <>
+            <h3 className="text-sm font-semibold text-fg">{t("tasks:analyticsHub.overview.sections.projectPerformance")}</h3>
+            <ProjectPerformanceList projects={data.projectPerformance} emptyHint={t("tasks:analyticsHub.overview.empty.hint")} />
+          </>
+        ),
+        personWorkload: (
+          <>
+            <h3 className="text-sm font-semibold text-fg">{t("tasks:analyticsHub.overview.sections.personWorkload")}</h3>
+            <WorkloadMatrixTable workload={data.workload} nameOf={nameOfPerson} emptyHint={t("tasks:analyticsHub.overview.empty.hint")} />
+          </>
+        ),
+        workloadVsCompletion: (
+          <>
+            <h3 className="text-sm font-semibold text-fg">{t("tasks:analyticsHub.overview.sections.workloadVsCompletion")}</h3>
+            <WorkloadScatterChart workload={data.workload} nameOf={nameOfPerson} emptyHint={t("tasks:analyticsHub.overview.empty.hint")} />
+          </>
+        ),
+        statusDistribution: (
+          <>
+            <h3 className="text-sm font-semibold text-fg">{t("tasks:analyticsHub.overview.sections.statusDistribution")}</h3>
+            <StatusDonut breakdown={data.statusBreakdown} />
+          </>
+        ),
+        statusFlow: (
+          <>
+            <h3 className="text-sm font-semibold text-fg">{t("tasks:analyticsHub.overview.sections.statusFlow")}</h3>
+            <p className="text-xs text-muted">{t("tasks:analyticsHub.overview.statusFlowHint")}</p>
+            <StatusFlowChart points={data.statusFlow} />
+          </>
+        ),
+        activityPulse: (
+          <>
+            <h3 className="text-sm font-semibold text-fg">{t("tasks:analyticsHub.overview.sections.activityPulse")}</h3>
+            <ActivityPulseChart points={data.dailyActivity} />
+          </>
+        ),
+      } satisfies Record<Exclude<WidgetId, "kpis">, ReactNode>)
+    : null;
+  const cardIds = layout.visible.filter((w): w is Exclude<WidgetId, "kpis"> => w !== "kpis");
+  const cardRows = Array.from({ length: Math.ceil(cardIds.length / 3) }, (_, i) => cardIds.slice(i * 3, i * 3 + 3));
 
   return (
     <section className="space-y-4">
@@ -102,70 +152,27 @@ export function WorkspaceOverview() {
         />
       ) : (
         <div className="space-y-6">
-          <OverviewKpiGrid
-            totalTasks={data.kpis.totalTasks}
-            completed={data.kpis.completed}
-            inProgress={data.kpis.inProgress}
-            overdue={data.kpis.overdue}
-          />
+          {/* Which widgets show, and in what order, is remote configuration (lib/featureControl, ui.dashboardWidgets).
+              The KPI strip always leads when visible; the cards follow in the configured order, three to a row. With
+              no configuration this renders exactly what it always did. */}
+          {layout.visible.includes("kpis") && (
+            <OverviewKpiGrid
+              totalTasks={data.kpis.totalTasks}
+              completed={data.kpis.completed}
+              inProgress={data.kpis.inProgress}
+              overdue={data.kpis.overdue}
+            />
+          )}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card className="flex min-w-0 flex-col gap-3 p-4">
-              <h3 className="text-sm font-semibold text-fg">
-                {t("tasks:analyticsHub.overview.sections.projectPerformance")}
-              </h3>
-              <ProjectPerformanceList
-                projects={data.projectPerformance}
-                emptyHint={t("tasks:analyticsHub.overview.empty.hint")}
-              />
-            </Card>
-
-            <Card className="flex min-w-0 flex-col gap-3 p-4">
-              <h3 className="text-sm font-semibold text-fg">
-                {t("tasks:analyticsHub.overview.sections.personWorkload")}
-              </h3>
-              <WorkloadMatrixTable
-                workload={data.workload}
-                nameOf={nameOfPerson}
-                emptyHint={t("tasks:analyticsHub.overview.empty.hint")}
-              />
-            </Card>
-
-            <Card className="flex min-w-0 flex-col gap-3 p-4">
-              <h3 className="text-sm font-semibold text-fg">
-                {t("tasks:analyticsHub.overview.sections.workloadVsCompletion")}
-              </h3>
-              <WorkloadScatterChart
-                workload={data.workload}
-                nameOf={nameOfPerson}
-                emptyHint={t("tasks:analyticsHub.overview.empty.hint")}
-              />
-            </Card>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card className="flex min-w-0 flex-col gap-3 p-4">
-              <h3 className="text-sm font-semibold text-fg">
-                {t("tasks:analyticsHub.overview.sections.statusDistribution")}
-              </h3>
-              <StatusDonut breakdown={data.statusBreakdown} />
-            </Card>
-
-            <Card className="flex min-w-0 flex-col gap-2 p-4">
-              <h3 className="text-sm font-semibold text-fg">
-                {t("tasks:analyticsHub.overview.sections.statusFlow")}
-              </h3>
-              <p className="text-xs text-muted">{t("tasks:analyticsHub.overview.statusFlowHint")}</p>
-              <StatusFlowChart points={data.statusFlow} />
-            </Card>
-
-            <Card className="flex min-w-0 flex-col gap-3 p-4">
-              <h3 className="text-sm font-semibold text-fg">
-                {t("tasks:analyticsHub.overview.sections.activityPulse")}
-              </h3>
-              <ActivityPulseChart points={data.dailyActivity} />
-            </Card>
-          </div>
+          {cardRows.map((row, i) => (
+            <div key={i} className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {row.map((id) => (
+                <Card key={id} className={`flex min-w-0 flex-col ${id === "statusFlow" ? "gap-2" : "gap-3"} p-4`}>
+                  {cards?.[id]}
+                </Card>
+              ))}
+            </div>
+          ))}
         </div>
       )}
     </section>

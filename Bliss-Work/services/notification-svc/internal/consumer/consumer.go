@@ -91,29 +91,7 @@ func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func(), au
 	// whole group with empty assignments and no error — see topics.go.
 	topics, missing := resolveSubscription(brokers,
 		[]string{events.TopicTask, events.TopicAuth, events.TopicMessaging, events.TopicBilling}, log)
-	r := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:        brokers,
-		GroupID:        "notification-svc",
-		GroupTopics:    topics,
-		MinBytes:       1,
-		MaxBytes:       10e6,
-		CommitInterval: 0, // commit synchronously after successful handling
-		MaxWait:        500 * time.Millisecond,
-		// Applies ONLY to a partition this group has never committed an offset
-		// for, which in practice means a newly-subscribed topic. The default is
-		// FirstOffset, and that default is wrong for a notification service:
-		// adding messaging.events.v1 to an existing group would have replayed
-		// the whole retained topic and told users they were added to channels
-		// days ago, as news. A notification is about what is happening now.
-		//
-		// It costs nothing on the topics already subscribed — their committed
-		// offsets win — and a genuine redelivery there is still caught by the
-		// durable consumed_events dedup rather than by this.
-		StartOffset: kafka.LastOffset,
-		// nil unless KAFKA_SECURITY_PROTOCOL asks for TLS/SASL, which is
-		// exactly what ReaderConfig wants for an unauthenticated broker.
-		Dialer: kafkaauth.Dialer(),
-	})
+	r := kafka.NewReader(readerConfig(brokers, topics))
 	// Dead-letter producer for poison (unparseable) messages.
 	dlq := &kafka.Writer{
 		Addr: kafka.TCP(brokers...),
@@ -133,6 +111,34 @@ func New(pool *pgxpool.Pool, brokers []string, log *slog.Logger, stop func(), au
 	}
 	return &Consumer{pool: pool, reader: r, dlq: dlq, log: log, stop: stop, orgAdmins: admins,
 		brokers: brokers, missingTopics: missing}
+}
+
+// readerConfig is the notification group's reader configuration, separate from
+// New so a test can assert the tuning (notably MaxWait) without a broker or DB.
+func readerConfig(brokers, topics []string) kafka.ReaderConfig {
+	return kafka.ReaderConfig{
+		Brokers:        brokers,
+		GroupID:        "notification-svc",
+		GroupTopics:    topics,
+		MinBytes:       1,
+		MaxBytes:       10e6,
+		CommitInterval: 0, // commit synchronously after successful handling
+		MaxWait:        kafkaauth.MaxWait(kafkaauth.DefaultMaxWait),
+		// Applies ONLY to a partition this group has never committed an offset
+		// for, which in practice means a newly-subscribed topic. The default is
+		// FirstOffset, and that default is wrong for a notification service:
+		// adding messaging.events.v1 to an existing group would have replayed
+		// the whole retained topic and told users they were added to channels
+		// days ago, as news. A notification is about what is happening now.
+		//
+		// It costs nothing on the topics already subscribed — their committed
+		// offsets win — and a genuine redelivery there is still caught by the
+		// durable consumed_events dedup rather than by this.
+		StartOffset: kafka.LastOffset,
+		// nil unless KAFKA_SECURITY_PROTOCOL asks for TLS/SASL, which is
+		// exactly what ReaderConfig wants for an unauthenticated broker.
+		Dialer: kafkaauth.Dialer(),
+	}
 }
 
 // Run consumes until ctx is cancelled. The loop body is wrapped so a panic in

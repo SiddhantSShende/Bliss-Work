@@ -3,8 +3,8 @@
 # nats-gateway-allowlist.sh — restrict the host-published NATS gateway port
 # (7222) to a source-IP allowlist: the peer region's address, and nothing else.
 #
-# WHY THIS EXISTS: docker-compose.crossregion.yml deliberately does NOT publish
-# any port by default — see that file's header. The moment a real peer region
+# WHY THIS EXISTS: the `crossregion` profile of docker-compose.prod.yml deliberately does
+# NOT publish any port by default — see the note above the nats-a-1 service. The moment a real peer region
 # exists and its gateway needs to reach THIS host, port 7222 has to be
 # published, and a published Docker port is NOT filtered by ufw — Docker's DNAT
 # and its FORWARD rules are evaluated BEFORE ufw's chains (see
@@ -83,7 +83,7 @@ ALLOW=("$@")
 
 BLOCK_COMMENT="$(cat <<'EOF'
 # The NATS cross-region gateway is host-published only once a real peer
-# region exists (docker-compose.crossregion.yml has no ports: by default).
+# region exists (the `crossregion` profile of docker-compose.prod.yml has no ports: by default).
 # ufw cannot filter a published Docker port, so the gate lives here in
 # DOCKER-USER. Edit via the script, not by hand — a 'ufw reload' rewrites
 # this block from it.
@@ -100,10 +100,10 @@ install_docker_user_allowlist \
 
 cat <<NOTE
 
-Now add the port publish itself — it is NOT in docker-compose.crossregion.yml
-by default (see that file's header). Either a small third overlay
-(-p "${GATEWAY_PORT}:${GATEWAY_PORT}" on whichever nats-a-N node the peer
-dials) or a documented one-line edit at deploy time. Do this AFTER the
+Now add the port publish itself — it is NOT in the `crossregion` profile of
+docker-compose.prod.yml by default (see the note above its nats-a-1 service). Make it a
+documented one-line `ports:` edit to whichever nats-a-N service the peer dials
+("${GATEWAY_PORT}:${GATEWAY_PORT}"), applied at deploy time. Do this AFTER the
 allowlist above is live, never before.
 
 Verify from OFF the box (Docker's chain is only in play for forwarded traffic):

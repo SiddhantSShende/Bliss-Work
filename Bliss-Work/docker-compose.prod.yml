@@ -97,10 +97,23 @@
 #   redis, kafka,  different project with its own failure modes — see
 #   livekit        INFRASTRUCTURE.md.
 #
-# NOT IN THIS FILE: call recording. It needs a LiveKit Egress worker and a Redis
-# the SFU can reach, which this topology deliberately does not have — so it lives
-# in docker-compose.recording.yml as an opt-in overlay. docs/RECORDING.md is the
-# procedure, including what your users must be told before you enable it.
+# OPT-IN PROFILES (nothing below starts unless its profile is named):
+#   recording    call recording. It needs a LiveKit Egress worker and a Redis the SFU
+#                can reach, which this topology deliberately does not have by default
+#                — see the `livekit-egress` service for the four things that must ALL
+#                be true. docs/RECORDING.md is the procedure, including what your
+#                users must be told before you enable it.
+#   crossregion  this host as ONE region of a multi-region mesh (3-node NATS
+#                JetStream + region-bridge). See the block at the end of `services:`.
+# `make prod-deploy` never names a profile, so neither is part of a normal deploy.
+#
+# CONSOLIDATED 2026-12-07: this file and docker-compose.yml are the only two
+# Compose files. The former overlays were folded in here as follows — extmail
+# (ClamAV + messaging-svc EXTMAIL_* env: always on, as `make prod-deploy` always
+# layered it), registry (nginx pull mode: NGINX_IMAGE / WEB_DIST_TARGET), recording
+# and crossregion (the profiles above). The dev-only stacks (ws-load, billing
+# staging) moved into docker-compose.yml as profiles. Production is still run from
+# THIS file alone (project task-board-prod).
 # ─────────────────────────────────────────────────────────────────────────────
 name: task-board-prod
 
@@ -185,6 +198,40 @@ x-svc-defaults: &svc-defaults
     - ./infra/postgres/certs/ca.crt:/etc/ssl/db/ca.crt:ro
   # No `ports:` — application services are internal-only and reached via Caddy.
 
+# Cross-region NATS nodes (profile `crossregion`; see the end of `services:`).
+x-nats-node-defaults: &nats-node-defaults
+  image: nats:2.10-alpine
+  profiles: [crossregion]
+  restart: unless-stopped
+  networks: [taskboard]
+  # No `ports:` — see the crossregion note. Reachable only from other containers on
+  # this compose network.
+  command: ["-c", "/etc/nats/region-a.rendered.conf"]
+  deploy:
+    resources:
+      reservations: { memory: 256M }   # UNMEASURED (service not running); the cpus reservation was inert and is removed
+  healthcheck:
+    # js-enabled-only=true additionally requires JetStream to report ready,
+    # which is the part a lone or mis-clustered node never reaches — see the
+    # crossregion note on why three nodes are required.
+    test: ["CMD-SHELL", "wget -q -O /dev/null 'http://localhost:8222/healthz?js-enabled-only=true' || exit 1"]
+    interval: 10s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+
+# Env vars shared by all three nodes. NOT an anchor merged via `<<:` at the
+# service level — that merge is shallow (same rule as the `volumes:` list note
+# elsewhere in this file), so overriding just NATS_SERVER_NAME per node through it
+# would silently drop every other var. Repeated per node below instead.
+#
+# NATS_CLUSTER_PASSWORD / NATS_GATEWAY_PASSWORD / PEER_REGION_GATEWAY_URL are
+# NOT here even though they still gate the region — they are consumed at
+# RENDER time (scripts/render-nats-conf.sh, run before `up`), not runtime, so
+# passing them to the container would do nothing.
+x-nats-node-env: &nats-node-env
+  PEER_REGION_NAME: ${PEER_REGION_NAME:-region-b}
+
 services:
   # ── Web build + static host ────────────────────────────────────────────────
   web-builder:
@@ -225,14 +272,37 @@ services:
       sh -lc "npm ci --ignore-scripts && npx --no-install patch-package && npm run build -w @taskboard/web && rm -rf /dist/* && cp -a apps/web/dist/. /dist/"
 
   nginx:
-    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    # TWO MODES, selected by two variables that default to the host-build mode:
+    #
+    #   host-build (default; every variable unset): the stock nginx image serves
+    #     the bundle that the one-shot `web-builder` above wrote into the
+    #     `web_dist` volume.
+    #
+    #   registry / pull mode (`make prod-deploy REGISTRY=… | PRELOADED=1`, which
+    #     exports both variables — Makefile `compose()`): nginx serves the web
+    #     bundle FROM AN IMAGE, ${REGISTRY_PREFIX}/web:${IMAGE_TAG}, built by the
+    #     Jenkins pipeline from apps/web/Dockerfile (bundle baked into
+    #     /usr/share/nginx/html, plus /version.json). That image is NOT
+    #     environment-specific: its service URLs are origin-relative
+    #     (apps/web/src/resolveBase.ts), so one image / one digest serves every
+    #     domain whose edge proxies /api/*, /ws and /graphql to this stack.
+    #     WEB_DIST_TARGET then moves the web_dist mount to a path nginx never
+    #     reads, because mounting the volume over /usr/share/nginx/html would
+    #     shadow the baked bundle with an empty or stale one.
+    #
+    # Replaces the former docker-compose.registry.yml, which expressed the same
+    # switch with `!reset` / `!override`. A single file cannot drop a list item
+    # conditionally, hence the relocated mount rather than an absent one.
+    # web-builder is not started in pull mode: the deploy always recreates nginx
+    # with --no-deps (Makefile deploy_web_publish) and never names web-builder.
+    image: ${NGINX_IMAGE:-nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10}
     restart: unless-stopped
     logging: *default-logging
     depends_on:
       web-builder:
         condition: service_completed_successfully
     volumes:
-      - web_dist:/usr/share/nginx/html:ro
+      - web_dist:${WEB_DIST_TARGET:-/usr/share/nginx/html}:ro
       - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       # Desktop app installers, served at communication.rnrtechs.com/downloads/*
       # AND blissworknetwork.com/downloads/* (both hosts proxy /downloads/* here
@@ -486,7 +556,11 @@ services:
       # meetings that never ended.
       LIVEKIT_WEBHOOK_API_KEY: "${LIVEKIT_API_KEY}"
     volumes:
-      - ./infra/livekit/livekit.yaml:/etc/livekit/livekit.yaml:ro
+      # LIVEKIT_CONFIG_FILE is unset in normal operation (the tracked config). Call
+      # recording switches it to the rendered, gitignored copy that carries the
+      # Redis block + password — see the `livekit-egress` service below
+      # (profile `recording`) for the full procedure.
+      - ${LIVEKIT_CONFIG_FILE:-./infra/livekit/livekit.yaml}:/etc/livekit/livekit.yaml:ro
     # GET / on the main port answers 200 "OK" without needing a valid token —
     # verified directly against this pinned image (v1.13.5), not assumed: it is
     # NOT a documented /healthz, just livekit-server's own root handler, and it
@@ -627,6 +701,17 @@ services:
   redis:
     image: redis:7.4-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     restart: unless-stopped
+    # CALL RECORDING ONLY (profile `recording`, see `livekit-egress`): the host-networked
+    # SFU cannot resolve `redis`, so it must reach the SAME instance egress uses at
+    # 127.0.0.1:6379. That needs the loopback-only publish below, which changes this
+    # RUNNING container (it is recreated) — so it is left commented rather than driven
+    # by a profile, and uncommented deliberately, in a maintenance window, only when
+    # recording is being enabled. 127.0.0.1 is load-bearing: a published Docker port
+    # BYPASSES ufw (it lands in DOCKER-USER ahead of it), so a bare "6379:6379" would put
+    # an authenticated-but-public Redis on the internet. See infra/host/db-allowlist.sh
+    # for the same trap on Postgres.
+    # ports:
+    #   - "127.0.0.1:6379:6379"
     # AUTH: requirepass is ALWAYS on in prod (no anonymous access on the shared
     # network). The matching password rides in REDIS_URL as
     #   rediss://:${REDIS_PASSWORD}@redis:6379/0   (see .env.prod.example).
@@ -840,9 +925,6 @@ services:
     image: ${REGISTRY_PREFIX:-task-board}/auth-svc:${IMAGE_TAG:-latest}
     environment:
       IMAGE_TAG: ${IMAGE_TAG:-dev}
-      # auth-svc -> billing-svc (X-Internal-Token = BILLING_INTERNAL_TOKEN from .env.prod): credit enforcement
-      # on membership/role changes. In-network service DNS (never the public Caddy route, which 404s /internal/ anyway).
-      BILLING_INTERNAL_BASE: http://billing-svc:8010
       # Subscription-deletion backup gate (docs: BLISSWORK_REMEDIATION/AEIV/BLISSWORK_BACKUP_RESTORE_VERIFICATION_RUNBOOK.md).
       # Read-only view of the signed backup manifests + restore evidence, and the PUBLIC half of the backup host's signing key
       # (./keys/backup-manifest-ed25519.pub.pem). Missing mount/key => the gate fails closed (backup_missing / backup_signing_key_*),
@@ -996,9 +1078,54 @@ services:
       IMAGE_TAG: ${IMAGE_TAG:-dev}
       # The Office Document Sandbox (service below). Empty would disable previews.
       CONVERTER_URL: http://doc-converter:9000
-    # Joins the sandbox's internal-only network IN ADDITION to taskboard. This
-    # replaces the anchor's `networks:`, so taskboard must be re-listed.
-    networks: [taskboard, converter]
+      # ── External mailboxes (Gmail / Outlook / IMAP) ─────────────────────────
+      # Folded in from the former docker-compose.extmail.yml (consolidated
+      # 2026-12-07). `make prod-deploy` always layered that overlay, so these
+      # values were already part of the running configuration. Every value
+      # defaults OFF/empty: the feature itself is switched by EXTMAIL_ENABLED in
+      # .env.prod. See docs/external-mail/DEPLOYMENT.md for the procedure, the
+      # secrets this needs, the order to do it in, and the rollback (set
+      # EXTMAIL_ENABLED=false and recreate messaging-svc; the ext_mail_* tables
+      # stay in place, inert).
+      EXTMAIL_ENABLED: ${EXTMAIL_ENABLED:-false}
+      EXTMAIL_WORKERS: ${EXTMAIL_WORKERS:-true}
+      EXTMAIL_SYNC_INTERVAL_SECONDS: ${EXTMAIL_SYNC_INTERVAL_SECONDS:-300}
+      EXTMAIL_SYNC_CONCURRENCY: ${EXTMAIL_SYNC_CONCURRENCY:-4}
+      EXTMAIL_PER_HOST_CONNECTIONS: ${EXTMAIL_PER_HOST_CONNECTIONS:-2}
+      EXTMAIL_FREE_PROVIDERS: ${EXTMAIL_FREE_PROVIDERS:-microsoft}
+      EXTMAIL_DEFAULT_RETENTION_DAYS: ${EXTMAIL_DEFAULT_RETENTION_DAYS:-90}
+      EXTMAIL_ATTACHMENT_MAX_BYTES: ${EXTMAIL_ATTACHMENT_MAX_BYTES:-26214400}
+      EXTMAIL_CLAMAV_ADDR: ${EXTMAIL_CLAMAV_ADDR:-clamav:3310}
+      EXTMAIL_OAUTH_REDIRECT_BASE: ${EXTMAIL_OAUTH_REDIRECT_BASE:-}
+      EXTMAIL_WEB_BASE: ${EXTMAIL_WEB_BASE:-}
+      EXTMAIL_MICROSOFT_TENANT: ${EXTMAIL_MICROSOFT_TENANT:-common}
+      # Plan / suspension enforcement. auth-svc is the AUTHORITY for an org's plan and
+      # suspension; messaging-svc polls its internal endpoint and fails closed on a
+      # stale record. In production EXTMAIL_AUTH_URL and the token are REQUIRED
+      # (startup refuses to enable the feature without them). The token is the same
+      # shared secret auth-svc already checks on /internal/*; it is a credential.
+      EXTMAIL_AUTH_URL: ${EXTMAIL_AUTH_URL:-http://auth-svc:8001}
+      EXTMAIL_AUTH_INTERNAL_TOKEN: ${AUTH_INTERNAL_TOKEN:-}
+      EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS: ${EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS:-300}
+      EXTMAIL_ENTITLEMENT_WATCH_SECONDS: ${EXTMAIL_ENTITLEMENT_WATCH_SECONDS:-30}
+      EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS: ${EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS:-86400}
+      # Org-level quotas (bytes of mirrored mail; 0 would mean "refuse everything").
+      EXTMAIL_ORG_MAX_BYTES: ${EXTMAIL_ORG_MAX_BYTES:-21474836480}
+      EXTMAIL_ACCOUNT_MAX_BYTES: ${EXTMAIL_ACCOUNT_MAX_BYTES:-5368709120}
+      EXTMAIL_MAX_RETENTION_DAYS: ${EXTMAIL_MAX_RETENTION_DAYS:-365}
+      EXTMAIL_ORG_STAGED_MAX_BYTES: ${EXTMAIL_ORG_STAGED_MAX_BYTES:-536870912}
+      EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES: ${EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES:-18874368}
+      EXTMAIL_SEND_PER_DAY: ${EXTMAIL_SEND_PER_DAY:-500}
+      # The OAuth client IDs/secrets are CREDENTIALS: they come from .env.prod (or
+      # the secret store that feeds it) and are deliberately not defaulted here.
+      EXTMAIL_GOOGLE_CLIENT_ID: ${EXTMAIL_GOOGLE_CLIENT_ID:-}
+      EXTMAIL_GOOGLE_CLIENT_SECRET: ${EXTMAIL_GOOGLE_CLIENT_SECRET:-}
+      EXTMAIL_MICROSOFT_CLIENT_ID: ${EXTMAIL_MICROSOFT_CLIENT_ID:-}
+      EXTMAIL_MICROSOFT_CLIENT_SECRET: ${EXTMAIL_MICROSOFT_CLIENT_SECRET:-}
+    # Joins the sandbox's internal-only network IN ADDITION to taskboard, and the
+    # ClamAV scan network (`extmail-scan`, shared ONLY with the clamav service
+    # below). This replaces the anchor's `networks:`, so taskboard must be re-listed.
+    networks: [taskboard, converter, extmail-scan]
     # env_file inherited from x-svc-defaults (.env.prod carries
     # MESSAGING_INTERNAL_TOKEN, which validates callers of its 5
     # /internal/* routes — see the Phase 2 addendum).
@@ -1035,6 +1162,41 @@ services:
         # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
         # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
         reservations: { memory: 32M }
+
+  # ── ClamAV (external-mail attachment scanner) ──────────────────────────────
+  # Folded in from the former docker-compose.extmail.yml. External attachments are
+  # NEVER served without a clean verdict from it (fail closed), so the external-mail
+  # feature is useless without it. It sits on its OWN network shared only with
+  # messaging-svc: clamd's protocol has no authentication, so nothing else may be
+  # able to reach port 3310. The network is NOT `internal` because freshclam must
+  # reach the signature mirrors. No published port.
+  #
+  # Sizing: clamd holds the signature database in memory (~1.2–1.5 GB resident).
+  # StreamMaxLength inside the image defaults to 25 MB; EXTMAIL_ATTACHMENT_MAX_BYTES
+  # must not exceed it. First boot downloads the signature database before clamd
+  # answers (start_period below); it is deliberately NOT in any deploy health gate.
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    networks: [extmail-scan]
+    volumes:
+      - clamav_db:/var/lib/clamav
+      # AlertEncrypted / AlertExceedsMax: see the comments in the file. Without them
+      # clamd calls archives it could not open "clean".
+      - ./infra/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot downloads the signature database before clamd answers.
+      start_period: 300s
+    deploy:
+      resources:
+        # memory.low floor = measured normal footprint (median 952 MiB, peak 1176 MiB, 2026-11-26): a
+        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
+        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
+        reservations: { memory: 960M }
 
   # ── Office Document Sandbox ────────────────────────────────────────────────
   # The ONLY place an Office file (DOC/DOCX/XLS/XLSX/PPT/PPTX) is opened. It
@@ -1121,43 +1283,11 @@ services:
         # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
         reservations: { memory: 32M }
 
-  # Credit balance / purchases (billing-svc). NOTE: billingdb is NOT created by the
-  # postgres init SQL on an existing volume. `make prod-deploy` runs
-  # scripts/create-billing-db.sh (idempotent) before rolling any service;
-  # outside that, run it by hand or this container crash-loops on a missing
-  # role/database. Razorpay stays disabled (RAZORPAY_ENABLED=false in .env.prod)
-  # until real gateway credentials are provisioned — see .env.prod.example.
-  billing-svc:
-    <<: *svc-defaults
-    build:
-      # Repository root, not services/billing-svc: the Dockerfile needs the
-      # sibling services/shared/* packages as local path dependencies.
-      context: .
-      dockerfile: services/billing-svc/Dockerfile
-    image: ${REGISTRY_PREFIX:-task-board}/billing-svc:${IMAGE_TAG:-latest}
-    environment:
-      IMAGE_TAG: ${IMAGE_TAG:-dev}
-      TB_ENV: production
-    # env_file inherited from x-svc-defaults (.env.prod carries
-    # BILLING_INTERNAL_TOKEN, BILLING_DATABASE_URL and the RAZORPAY_* vars).
-    depends_on:
-      postgres: { condition: service_healthy }
-      kafka-init: { condition: service_completed_successfully }
-      auth-svc: { condition: service_healthy }
-    healthcheck:
-      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8010),timeout=4); s.sendall(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
-      interval: 10s
-      timeout: 5s
-      retries: 20
-    deploy:
-      # Two replicas behind the Caddy load balancer (see the header note).
-      # Stateless — same reasoning as auth-svc.
-      replicas: 2
-      resources:
-        # memory.low floor = measured normal footprint (median 92 MiB, peak 138 MiB, 2026-11-26): a
-        # reservation, NOT a limit. Honoured only while system.slice has MemoryLow >= the sum of these
-        # (docs/operations/memory-reservations.md). Does not prevent an OOM kill.
-        reservations: { memory: 96M }
+  # billing-svc (legacy prepaid-credit ledger / INR credit purchases) was DECOMMISSIONED from this stack: no service
+  # calls it, it owns no AEIV subscription state (that is auth-svc, app/billing/*), and nothing had ever been
+  # written to its credit tables. Its database (billingdb) is deliberately KEPT, unmodified, for the historical
+  # donation rows and as a restore point. Source: services/billing-svc (retained, not deployed).
+  # See BILLING_SVC_DECOMMISSIONING_REPORT.md.
 
   telemetry-svc:
     <<: *svc-defaults
@@ -1636,6 +1766,289 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     networks: [taskboard]
 
+  # ══ OPT-IN: call recording (profile `recording`) ════════════════════════════
+  #   docker compose --env-file .env --env-file .env.prod --profile recording \
+  #     -f docker-compose.prod.yml up -d livekit-egress
+  # Folded in from the former docker-compose.recording.yml. Nothing here starts
+  # unless the profile is named, so a deployment that does not record behaves
+  # exactly as it does without it.
+  #
+  # Recording is the one feature that cannot be switched on inside messaging-svc
+  # alone. LiveKit Egress is a SEPARATE process that receives its work from the SFU
+  # over REDIS — and this deployment's SFU deliberately runs single-node with no
+  # Redis at all, because it uses host networking and cannot resolve the compose
+  # bridge (see the long note above the `livekit` service, and
+  # infra/livekit/livekit.yaml). So enabling recording is a topology change, not a
+  # flag, and it belongs somewhere an operator has to opt into on purpose.
+  #
+  # The FIVE things that must ALL be true:
+  #  1. `--profile recording` is in the `up` command (adds this egress worker).
+  #  2. Redis publishes a LOOPBACK-ONLY port: uncomment the `ports:` block on the
+  #     `redis` service (and recreate it). The SFU addresses Redis at 127.0.0.1:6379
+  #     and egress at redis:6379; both must reach the SAME instance.
+  #  3. The SFU's config gains, on the SFU side of the same Redis:
+  #         redis:
+  #           address: 127.0.0.1:6379
+  #           password: ${REDIS_PASSWORD}
+  #     which scripts/render-livekit-recording-config.sh appends to a gitignored copy,
+  #     because it carries a password:
+  #         set -a; . ./.env; . ./.env.prod; set +a
+  #         bash scripts/render-livekit-recording-config.sh
+  #     then set LIVEKIT_CONFIG_FILE=./infra/livekit/livekit.recording.yaml in
+  #     .env.prod so the `livekit` service mounts that copy. The block is commented out
+  #     in the tracked file rather than live, because turning it on without Redis
+  #     published makes livekit-server fail at startup. The `webhook:` block that
+  #     reports finished files back is NOT part of this: it is in the tracked base
+  #     config unconditionally, because the room lifecycle needs the same callback on
+  #     every deployment. REMEMBER: the config bind mount needs a container RECREATE,
+  #     not a reload.
+  #  4. .env.prod sets RECORDINGS_ENABLED=true (and, on MEDIA_BACKEND=fs,
+  #     RECORDINGS_EGRESS_ROOT — see below).
+  #  5. Everyone in a recorded call is told: the client shows "This call is being
+  #     recorded" from CallDTO.recordingStatus. That is a product requirement in
+  #     two-party-consent jurisdictions, not a nicety, and it is why 1:1 calls are
+  #     never recorded at all (see api.startRecording).
+  #
+  # Rollback is symmetrical: drop the profile, unset LIVEKIT_CONFIG_FILE, re-comment the
+  # redis `ports:`, set RECORDINGS_ENABLED=false, recreate. Recordings already written
+  # stay readable — playback needs no egress.
+  livekit-egress:
+    profiles: [recording]
+    # Pair this with the livekit-server version above (the `livekit` service).
+    # Egress and the SFU speak a versioned protocol over Redis; check LiveKit's
+    # release notes before moving either one alone.
+    image: livekit/egress:v1.14.1@sha256:bf2b648b947349c3e9ff7aa8c718f00378d5c06af7624652a3653318e00333ce
+    restart: unless-stopped
+    networks: [taskboard]
+    # The SFU has no DNS name on this bridge (host networking), exactly as for
+    # Caddy's /livekit route.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Inline YAML rather than a mounted file, so the API secret and the Redis
+      # password stay out of the repo and out of the image — the same reasoning
+      # as LIVEKIT_KEYS on the livekit service. Interpolated from `.env`, so the
+      # `--env-file .env --env-file .env.prod` pair is required here too.
+      EGRESS_CONFIG_BODY: |
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ws://host.docker.internal:7880
+        redis:
+          address: redis:6379
+          password: ${REDIS_PASSWORD}
+        health_port: 9091
+        # Room composite runs a headless browser per recording. Two at a time on
+        # the CPU limit below; raise both together or recordings queue.
+        cpu_cost:
+          room_composite_cpu_cost: 2
+    # Chrome's sandbox needs it. Without this the browser fails to start and
+    # every recording ends as EGRESS_FAILED with no file.
+    cap_add:
+      - SYS_ADMIN
+    # health_port above answers GET / with {"CpuLoad": N} — verified directly
+    # against this pinned image (v1.14.1). /metrics on the same port returns
+    # the identical JSON body, NOT Prometheus exposition format, so there is
+    # nothing here for infra/observability/prometheus.yml to scrape; this
+    # healthcheck is the only monitoring this service gets today.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9091/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    volumes:
+      # Only needed with MEDIA_BACKEND=fs: egress writes the finished file
+      # straight into the blob volume messaging-svc serves it from, at the SAME
+      # path, so RECORDINGS_EGRESS_ROOT=/var/lib/blisswork/media matches what
+      # blob.RecordingKey produces. On MEDIA_BACKEND=s3 egress uploads to the
+      # bucket instead and this mount is dead weight — remove it.
+      - media_blobs:/var/lib/blisswork/media
+    depends_on:
+      redis: { condition: service_started }
+    deploy:
+      resources:
+        # No ceiling (the VM is the boundary). A room composite is a headless
+        # Chrome plus an encoder: the most CPU-hungry container in the stack per
+        # unit of work, and it shares a host with the SFU. Check free VM RAM/CPU
+        # before enabling recording on a box that is already busy. The
+        # reservation is a floor, not a cap.
+        reservations: { memory: 512M }   # UNMEASURED (service not running); the cpus reservation was inert and is removed
+
+  # ══ OPT-IN: cross-region replication (profile `crossregion`) ════════════════
+  #   set -a; . ./.env; . ./.env.prod; set +a
+  #   bash scripts/render-nats-conf.sh region-a
+  #   docker compose --env-file .env --env-file .env.prod --profile crossregion \
+  #     -f docker-compose.prod.yml up -d
+  # Folded in from the former docker-compose.crossregion.yml. Brings THIS host up
+  # as ONE region (region-a by default) of a multi-region mesh. See
+  # docs/CROSS-REGION.md for the full picture; this block is the "how to actually
+  # run it" half.
+  #
+  # THE RENDER STEP IS NOT OPTIONAL. infra/nats/region-a.conf holds the cluster
+  # route password as a placeholder, not a nats-server $VAR — see
+  # scripts/render-nats-conf.sh's header for exactly why nats-server's own
+  # substitution does not work for this field. Skipping the render step mounts a
+  # config with the literal string "__NATS_CLUSTER_PASSWORD__" as every node's
+  # route password, which fails identically to a real password typo: every route
+  # connects and is immediately rejected, forever.
+  #
+  # Nothing here starts unless the profile is named, which is the point: the base
+  # stack must keep behaving exactly as it does now for a deployment that isn't
+  # part of a mesh. Bringing the profile up with NO peer configured (the default —
+  # see .env.prod.example) is also completely safe: the bridge runs export-only
+  # against its own 3-node cluster and there is nothing to import from or send to.
+  #
+  # ── Why THREE NATS nodes and not one ───────────────────────────────────────
+  # infra/nats/region-a.conf will not start on one node — JetStream clustering
+  # needs a quorum, and a "cluster" of one routed to itself starts and accepts
+  # connections but its JetStream meta-layer never becomes ready (verified
+  # directly: it sits in "Waiting for routing to be established" forever). Three
+  # is the minimum that gives R=3 replication a real quorum, which is what keeps
+  # one disk failure from losing this region's replication log. Each node gets
+  # its OWN jetstream volume — they are independent processes with independent
+  # storage, not a shared filesystem.
+  #
+  # ── Nothing here is reachable from the internet by default ─────────────────
+  # No `ports:` on any nats-a-* service. The client port (4222) and cluster route
+  # port (6222) never need to leave this compose network — only region-bridge and
+  # this region's own sibling nodes ever dial them. The GATEWAY port (7222) is
+  # what a real peer region would need to reach, and publishing it is a SEPARATE,
+  # explicit step (it needs a docker-compose.crossregion-gateway.yml that does not
+  # exist in this repo — see docs/CROSS-REGION.md) gated by
+  # infra/host/nats-gateway-allowlist.sh — never publish it until a real peer's
+  # address is known, because an open 7222 today has nobody legitimate on the
+  # other end and is pure attack surface.
+  #
+  # ── TLS and auth are not optional here ─────────────────────────────────────
+  # infra/nats/region-a.conf requires cert files at /etc/nats/certs/ and refuses
+  # to start without them — provisioned by scripts/gen-nats-certs.sh, gitignored,
+  # never committed. NATS_CLUSTER_PASSWORD and NATS_GATEWAY_PASSWORD are required
+  # by scripts/render-nats-conf.sh — a missing one fails THAT script loudly,
+  # before anything is ever brought up, rather than the cluster starting
+  # unauthenticated.
+  #
+  # ── Deploying a SECOND host as region-b ────────────────────────────────────
+  # This block, as checked in, is region-a shaped: it names services nats-a-1/2/3
+  # and mounts infra/nats/region-a.rendered.conf + infra/nats/certs/region-a. A
+  # second, independent host becoming region-b needs the twin shape — copy this
+  # block and: rename the three nats-a-* service keys to nats-b-*, swap
+  # NATS_SERVER_NAME's values to match, point the conf mount and `command:` at
+  # infra/nats/region-b.rendered.conf (render it with `scripts/render-nats-conf.sh
+  # region-b`), and NATS_CERTS_DIR at infra/nats/certs/region-b. Do not try to make
+  # one block serve both — the compose service *names* are also the DNS names
+  # region-b.conf's own cluster.routes list, so they cannot be templated away with
+  # an env var.
+  #
+  # Rollback is symmetrical: drop the profile (or set BRIDGE_PEER_REGIONS= empty and
+  # recreate region-bridge alone, if you want the cluster to keep running without
+  # importing). See docs/CROSS-REGION.md §5.
+  #
+  # The cert/conf mounts are identical across all three nodes; only the
+  # jetstream data volume differs (each node's own independent store). YAML
+  # merge keys (`<<:`) only merge MAPPINGS, not sequences — there is no way to
+  # splice a shared list into a longer one via an anchor, so `volumes:` is
+  # repeated in full per node rather than faked with one that silently nests
+  # instead of spreading.
+  nats-a-1:
+    <<: *nats-node-defaults
+    environment:
+      <<: *nats-node-env
+      NATS_SERVER_NAME: nats-a-1
+    volumes:
+      - ./infra/nats/region-a.rendered.conf:/etc/nats/region-a.rendered.conf:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/server.crt:/etc/nats/certs/server.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/server.key:/etc/nats/certs/server.key:ro
+      # The PEER region's CA — verifies the far side's gateway certificate. Not
+      # required to exist until a real peer is provisioned (see
+      # docs/CROSS-REGION.md §7); the gateway block simply never completes a
+      # handshake until it does, which fails safe rather than falling back to
+      # no verification.
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/gateway-peer-ca.crt:/etc/nats/certs/gateway-peer-ca.crt:ro
+      - jetstream_data_1:/data/jetstream
+
+  nats-a-2:
+    <<: *nats-node-defaults
+    environment:
+      <<: *nats-node-env
+      NATS_SERVER_NAME: nats-a-2
+    volumes:
+      - ./infra/nats/region-a.rendered.conf:/etc/nats/region-a.rendered.conf:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/server.crt:/etc/nats/certs/server.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/server.key:/etc/nats/certs/server.key:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/gateway-peer-ca.crt:/etc/nats/certs/gateway-peer-ca.crt:ro
+      - jetstream_data_2:/data/jetstream
+
+  nats-a-3:
+    <<: *nats-node-defaults
+    environment:
+      <<: *nats-node-env
+      NATS_SERVER_NAME: nats-a-3
+    volumes:
+      - ./infra/nats/region-a.rendered.conf:/etc/nats/region-a.rendered.conf:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/server.crt:/etc/nats/certs/server.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/server.key:/etc/nats/certs/server.key:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/gateway-peer-ca.crt:/etc/nats/certs/gateway-peer-ca.crt:ro
+      - jetstream_data_3:/data/jetstream
+
+  region-bridge:
+    profiles: [crossregion]
+    build:
+      # Repository root: go.mod replaces shared-backoff and shared-kafkaauth
+      # with the sibling modules services/shared/backoff and
+      # services/shared/kafkaauth.
+      context: .
+      dockerfile: services/region-bridge/Dockerfile
+    restart: unless-stopped
+    networks: [taskboard]
+    env_file:
+      - path: .env.prod
+        required: false
+    environment:
+      BRIDGE_REGION: ${BRIDGE_REGION:-region-a}
+      # Empty is the safe, correct default — see the crossregion note.
+      BRIDGE_PEER_REGIONS: ${BRIDGE_PEER_REGIONS:-}
+      # Empty defers to config.go's own default (the platform's real bridged
+      # topics). Override for a scoped test — see docs/CROSS-REGION.md's local
+      # simulation section — never for a real deployment, where the default is
+      # what keeps the routing directory (routing.events.v1) actually replicated.
+      BRIDGE_TOPICS: ${BRIDGE_TOPICS:-}
+      KAFKA_BROKERS: kafka:9092
+      NATS_URL: nats://nats-a-1:4222,nats://nats-a-2:4222,nats://nats-a-3:4222
+      NATS_TLS_CA: /etc/nats/certs/ca.crt
+      NATS_TLS_CERT: /etc/nats/certs/bridge.crt
+      NATS_TLS_KEY: /etc/nats/certs/bridge.key
+      BRIDGE_STREAM_REPLICAS: ${BRIDGE_STREAM_REPLICAS:-3}
+      BRIDGE_STREAM_MAX_GB: ${BRIDGE_STREAM_MAX_GB:-32}
+      BRIDGE_EXPORT_ENABLED: ${BRIDGE_EXPORT_ENABLED:-true}
+      BRIDGE_IMPORT_ENABLED: ${BRIDGE_IMPORT_ENABLED:-true}
+      # Only needed once regions are separate JetStream domains with a real
+      # peer — see docs/CROSS-REGION.md §7. Empty is correct with no peer.
+      BRIDGE_PEER_API_PREFIXES: ${BRIDGE_PEER_API_PREFIXES:-}
+    volumes:
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/bridge.crt:/etc/nats/certs/bridge.crt:ro
+      - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/bridge.key:/etc/nats/certs/bridge.key:ro
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    deploy:
+      resources:
+        reservations: { memory: 64M }   # UNMEASURED (service not running); the cpus reservation was inert and is removed
+    depends_on:
+      nats-a-1: { condition: service_healthy }
+      nats-a-2: { condition: service_healthy }
+      nats-a-3: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
 volumes:
   pgdata:
   redisdata:
@@ -1655,6 +2068,13 @@ volumes:
   tempodata:
   lokidata:
   grafanadata:
+  # ClamAV signature database (external-mail scanner; see the clamav service).
+  clamav_db: {}
+  # ── Opt-in profiles only (no service starts these unless its profile is on) ──
+  # `crossregion`: one independent JetStream store per NATS node.
+  jetstream_data_1:
+  jetstream_data_2:
+  jetstream_data_3:
 
 networks:
   taskboard:
@@ -1665,3 +2085,6 @@ networks:
   converter:
     driver: bridge
     internal: true
+  # ClamAV's own network, shared ONLY by clamav and messaging-svc (clamd's protocol
+  # has no authentication). Not `internal`: freshclam must reach the signature mirrors.
+  extmail-scan: {}

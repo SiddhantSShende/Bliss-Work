@@ -23,6 +23,9 @@ config.resolver.nodeModulesPaths = [
 // work. Resolve them by file path here so Metro doesn't warn per import.
 const appLib = path.resolve(workspaceRoot, 'packages/app/src/lib');
 const SHARED_APP_LIB = new Set(['errorText', 'mailView', 'mailActions', 'dateRange', 'relativeTime', 'taskDates', 'taskDeadline']);
+// Only the React-free modules of lib/featureControl: the Provider/Route/Gate files there use DOM + react-router
+// and must never be bundled into the app.
+const FEATURE_CONTROL_MODULES = new Set(['schema', 'cache', 'controller', 'effective', 'version', 'catalogue']);
 const upstreamResolve = config.resolver.resolveRequest;
 
 // The shared i18n module loads its catalogs with Vite's `import.meta.glob`, which Metro cannot
@@ -47,6 +50,11 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   const m = /^@taskboard\/app\/lib\/(\w+)$/.exec(moduleName);
   if (m && SHARED_APP_LIB.has(m[1])) {
     return { type: 'sourceFile', filePath: path.join(appLib, `${m[1]}.ts`) };
+  }
+  // Remote-configuration core (framework-free: schema, cache, controller, effective, version, catalogue).
+  const fc = /^@taskboard\/app\/lib\/featureControl\/(\w+)$/.exec(moduleName);
+  if (fc && FEATURE_CONTROL_MODULES.has(fc[1])) {
+    return { type: 'sourceFile', filePath: path.join(appLib, 'featureControl', `${fc[1]}.ts`) };
   }
   const resolved = (upstreamResolve ?? context.resolveRequest)(context, moduleName, platform);
   if (resolved.type === 'sourceFile' && resolved.filePath === sharedI18n) {

@@ -1,0 +1,23 @@
+{
+  "unavailable": {
+    "title": "このセクションは一時的にご利用いただけません",
+    "hint": "現在、このセクションは停止されています。その他の機能は引き続きご利用いただけます。",
+    "home": "ホームに戻る"
+  },
+  "update": {
+    "requiredTitle": "続行するには BlissWork を更新してください",
+    "requiredBody": "このバージョンの BlissWork はサポートが終了しており、引き続き使用するには更新が必要です。",
+    "steps": "Microsoft Store から BlissWork をインストールした場合は、Store を開き、[ライブラリ] で [更新プログラムを取得する] を選択してから BlissWork を再起動してください。それ以外の場合は、BlissWork の Web サイトから最新バージョンをインストールしてください。",
+    "versionLine": "現在のバージョン: {{version}}",
+    "openStore": "Store のページを開く",
+    "checkAgain": "更新しました。再確認する",
+    "checking": "確認中…",
+    "stillRequired": "このバージョンは引き続きサポートされていません。",
+    "signOut": "サインアウト",
+    "availableTitle": "BlissWork の新しいバージョンが利用可能です。",
+    "availableHint": "Microsoft Store の [ライブラリ] から [更新プログラムを取得する] で更新するか、BlissWork の Web サイトから最新バージョンをインストールしてください。"
+  },
+  "notice": {
+    "label": "お知らせ"
+  }
+}

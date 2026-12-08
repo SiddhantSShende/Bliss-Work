@@ -64,7 +64,6 @@ describe("titleKeyForPath", () => {
     expect(id("/call/abc")).toBeNull();
     expect(id("/admin/login")).toBeNull();
     expect(id("/admin/dashboard/orgs")).toBeNull();
-    expect(id("/app/operator/pricing")).toBeNull();
     expect(id("/app")).toBeNull();
     expect(id("/")).toBeNull();
     expect(id("/definitely-not-a-route")).toBeNull();

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, Pressable, RefreshControl } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import type { FeatureId } from '@taskboard/app/lib/featureControl/catalogue';
 import { Mail, Video, MessageCircle, ChevronRight, CheckSquare } from 'lucide-react-native';
 import type { UserDTO } from '@taskboard/shared';
 import { displayNameOf } from '@taskboard/app/lib/userLabel';
@@ -35,8 +36,15 @@ import { MemberPreviewSheet } from './MemberPreviewSheet';
 import { HomeHeader, OrgCard, OverviewCard, QuickActionsCard, type OverviewRow, type QuickAction } from './HomeSections';
 import { OrgSwitcherSheet } from '../../components/OrgSwitcherSheet';
 import { padForBar, useBarInset } from '../../navigation/barInset';
+import { ConfigBanner } from '../../featureControl/ConfigBanner';
+import { FeatureGate } from '../../featureControl/gates';
+import { useMobileFeatureControl } from '../../featureControl/context';
 
 const MEMBER_PREVIEW_LIMIT = 8;
+
+// Which remotely-controllable module each Home tile / quick action belongs to.
+const OVERVIEW_FEATURE: Record<string, FeatureId> = { mail: 'module.mail', meet: 'module.meetings', chat: 'module.chats', task: 'module.tasks' };
+const ACTION_FEATURE: Record<string, FeatureId> = { mail: 'module.mail', meeting: 'module.meetings', chat: 'module.chats', task: 'module.tasks' };
 
 /**
  * Home: a live snapshot of the signed-in user's workspace. Every figure comes
@@ -60,6 +68,8 @@ export function HomeDashboardScreen({ navigation }: any) {
     setPreviewMember(null);
   });
   const { startDirectCall } = useCalls();
+  // Remote configuration: a switched-off module's tile/action/section is not offered (screens are also guarded, see navigation/).
+  const { features } = useMobileFeatureControl();
 
   const orgs = useMyOrgs();
   const conversations = useConversations();
@@ -129,18 +139,20 @@ export function HomeDashboardScreen({ navigation }: any) {
   const firstName = user?.displayName?.split(' ')[0] ?? '';
 
   // Counts come straight from the queries above; until one has loaded it reads "–", never a made-up zero.
-  const overviewRows: OverviewRow[] = [
+  const allOverviewRows: OverviewRow[] = [
     { key: 'mail', icon: Mail, title: 'Unread Mails', subtitle: 'New emails in your inbox', count: countText(unreadMails, !!mail.data), spoken: `${unreadMails}`, onPress: go.mail },
     { key: 'meet', icon: Video, title: 'Meetings Today', subtitle: 'Your scheduled meetings', count: countText(meetingsToday, !!upcoming.data), spoken: `${meetingsToday}`, onPress: go.meetings },
     { key: 'chat', icon: MessageCircle, title: 'Unread Chats', subtitle: 'Messages across channels', count: countText(unreadChats, !!conversations.data), spoken: `${unreadChats}`, onPress: go.chats },
     { key: 'task', icon: CheckSquare, title: 'Pending Tasks', subtitle: 'Tasks that need your attention', count: countText(pendingTasks, !!assigned.data), spoken: `${pendingTasks}`, onPress: go.tasks },
   ];
-  const actions: QuickAction[] = [
+  const overviewRows = allOverviewRows.filter((r) => features[OVERVIEW_FEATURE[r.key]]);
+  const allActions: QuickAction[] = [
     { key: 'mail', icon: Mail, label: 'Mail', onPress: go.compose },
     { key: 'meeting', icon: Video, label: 'Meeting', onPress: go.schedule },
     { key: 'chat', icon: MessageCircle, label: 'Chat', onPress: go.newChat },
     { key: 'task', icon: CheckSquare, label: 'Task', onPress: go.assign },
   ];
+  const actions = allActions.filter((a) => features[ACTION_FEATURE[a.key]]);
 
   const tasksLoading = assigned.isLoading;
   const tasksFailed = assigned.isError && !assigned.data;
@@ -153,6 +165,8 @@ export function HomeDashboardScreen({ navigation }: any) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
       >
         <HomeHeader unread={notificationsUnread} onBell={() => setNotificationsOpen(true)} />
+
+        <ConfigBanner />
 
         {allFailed ? (
           <ErrorState title="Unable to load your workspace" error={mail.error} onRetry={refresh} />
@@ -179,70 +193,74 @@ export function HomeDashboardScreen({ navigation }: any) {
 
             <QuickActionsCard actions={actions} />
 
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Recent Tasks</Text>
-                {latestTasks.length > 0 ? (
-                  <Pressable onPress={go.tasks} hitSlop={8} accessibilityRole="button" accessibilityLabel="View all tasks">
-                    <Text style={styles.viewAll}>View all</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              {tasksLoading ? (
-                <GlassSurface blur={false} style={[styles.fullWidth, styles.taskPlaceholder]}>
-                  <LoadingState label="Loading tasks..." />
-                </GlassSurface>
-              ) : tasksFailed ? (
-                <GlassSurface blur={false} style={[styles.fullWidth, styles.taskPlaceholder]}>
-                  <ErrorState title="Unable to load tasks" error={assigned.error} onRetry={() => void assigned.refetch()} />
-                </GlassSurface>
-              ) : latestTasks.length === 0 ? (
-                <GlassSurface blur={false} style={[styles.fullWidth, styles.taskPlaceholder]}>
-                  <EmptyState icon={CheckSquare} title="No recent tasks" />
-                </GlassSurface>
-              ) : (
-                latestTasks.map((t) => <RecentTaskCard key={t.taskId} task={t} onPress={go.task} />)
-              )}
-            </View>
-
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Members</Text>
-                {members.length > MEMBER_PREVIEW_LIMIT ? (
-                  <Pressable onPress={() => tabs()?.navigate('More', { screen: 'Members' })} hitSlop={8}>
-                    <Text style={styles.viewAll}>See all ({members.length})</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              <GlassSurface style={[styles.fullWidth, styles.listCard]}>
-                {directory.isLoading ? (
-                  <LoadingState label="Loading members..." />
-                ) : directory.isError && members.length === 0 ? (
-                  <ErrorState title="Unable to load members" error={directory.error} onRetry={() => void directory.refetch()} />
-                ) : shownMembers.length === 0 ? (
-                  <Text style={styles.emptyText}>No other members in this workspace yet.</Text>
-                ) : (
-                  shownMembers.map((m, i) => (
-                    <Pressable
-                      key={m.id}
-                      onPress={() => setPreviewMember(m)}
-                      style={[styles.memberRow, i > 0 && styles.memberDivider]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${m.displayName}`}
-                    >
-                      <Avatar name={m.displayName} src={m.avatarUrl} size={40} online={online.has(m.id)} />
-                      <View style={styles.memberText}>
-                        <Text style={styles.memberName} numberOfLines={1}>{m.displayName}</Text>
-                        <Text style={styles.memberMeta} numberOfLines={1}>
-                          {m.roles.includes('org_admin') ? 'Admin' : 'Member'} · {online.has(m.id) ? 'Online' : 'Offline'}
-                        </Text>
-                      </View>
-                      <ChevronRight color={colors.muted} size={16} />
+            <FeatureGate feature="module.tasks">
+              <View style={styles.section}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>Recent Tasks</Text>
+                  {latestTasks.length > 0 ? (
+                    <Pressable onPress={go.tasks} hitSlop={8} accessibilityRole="button" accessibilityLabel="View all tasks">
+                      <Text style={styles.viewAll}>View all</Text>
                     </Pressable>
-                  ))
+                  ) : null}
+                </View>
+                {tasksLoading ? (
+                  <GlassSurface blur={false} style={[styles.fullWidth, styles.taskPlaceholder]}>
+                    <LoadingState label="Loading tasks..." />
+                  </GlassSurface>
+                ) : tasksFailed ? (
+                  <GlassSurface blur={false} style={[styles.fullWidth, styles.taskPlaceholder]}>
+                    <ErrorState title="Unable to load tasks" error={assigned.error} onRetry={() => void assigned.refetch()} />
+                  </GlassSurface>
+                ) : latestTasks.length === 0 ? (
+                  <GlassSurface blur={false} style={[styles.fullWidth, styles.taskPlaceholder]}>
+                    <EmptyState icon={CheckSquare} title="No recent tasks" />
+                  </GlassSurface>
+                ) : (
+                  latestTasks.map((t) => <RecentTaskCard key={t.taskId} task={t} onPress={go.task} />)
                 )}
-              </GlassSurface>
-            </View>
+              </View>
+            </FeatureGate>
+
+            <FeatureGate feature="module.members">
+              <View style={styles.section}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>Members</Text>
+                  {members.length > MEMBER_PREVIEW_LIMIT ? (
+                    <Pressable onPress={() => tabs()?.navigate('More', { screen: 'Members' })} hitSlop={8}>
+                      <Text style={styles.viewAll}>See all ({members.length})</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <GlassSurface style={[styles.fullWidth, styles.listCard]}>
+                  {directory.isLoading ? (
+                    <LoadingState label="Loading members..." />
+                  ) : directory.isError && members.length === 0 ? (
+                    <ErrorState title="Unable to load members" error={directory.error} onRetry={() => void directory.refetch()} />
+                  ) : shownMembers.length === 0 ? (
+                    <Text style={styles.emptyText}>No other members in this workspace yet.</Text>
+                  ) : (
+                    shownMembers.map((m, i) => (
+                      <Pressable
+                        key={m.id}
+                        onPress={() => setPreviewMember(m)}
+                        style={[styles.memberRow, i > 0 && styles.memberDivider]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${m.displayName}`}
+                      >
+                        <Avatar name={m.displayName} src={m.avatarUrl} size={40} online={online.has(m.id)} />
+                        <View style={styles.memberText}>
+                          <Text style={styles.memberName} numberOfLines={1}>{m.displayName}</Text>
+                          <Text style={styles.memberMeta} numberOfLines={1}>
+                            {m.roles.includes('org_admin') ? 'Admin' : 'Member'} · {online.has(m.id) ? 'Online' : 'Offline'}
+                          </Text>
+                        </View>
+                        <ChevronRight color={colors.muted} size={16} />
+                      </Pressable>
+                    ))
+                  )}
+                </GlassSurface>
+              </View>
+            </FeatureGate>
           </>
         )}
       </ScrollView>

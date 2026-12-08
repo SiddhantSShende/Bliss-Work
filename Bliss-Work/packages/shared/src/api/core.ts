@@ -2,7 +2,7 @@
  * Shared transport for the typed REST client (see client.ts): request
  * dispatch, auth-retry, response-size bounding, and error normalization.
  * Extracted from ApiClient (ARCH-01 remediation) — every domain client
- * (BillingClient, StickyClient, ...) and ApiClient itself hold one
+ * (SubscriptionClient, StickyClient, ...) and ApiClient itself hold one
  * CoreTransport instance rather than inheriting from a shared base class.
  */
 import { z } from "zod";
@@ -37,12 +37,6 @@ export interface ApiConfig {
    * as stickyBase above.
    */
   graphBase?: string;
-  /**
-   * billing-svc — org credit balance/ledger/catalog. OPTIONAL, same
-   * posture as stickyBase/integrationsBase: every billing method below
-   * rejects (rather than silently no-ops) when it is absent.
-   */
-  billingBase?: string;
   getToken: () => string | null | Promise<string | null>;
   /**
    * Mint a fresh access token when an authed request 401s (the short-lived

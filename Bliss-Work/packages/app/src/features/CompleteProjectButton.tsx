@@ -9,12 +9,14 @@ import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryKeys";
 
 /**
- * Marks a project COMPLETED once every task filed under it is COMPLETED.
+ * Marks a project COMPLETED once every task filed under it has reached the end of its
+ * lifecycle: COMPLETED, or IGNORED by every assignee (the server enforces the same rule).
  *
  * Shown only to the project's creator or an org_admin (ProjectDTO.canComplete
  * — the server re-checks regardless, see task-svc's projects_write.py), and
  * only once the project has at least one task and none of them are pending,
- * in progress, missed, ignored, left or abandoned.
+ * in progress, missed or abandoned (somebody left it). An ignored task counts as closed;
+ * if it is later reassigned it is active again and the button goes away.
  *
  * Eligibility is read from the same whole-project completion aggregate
  * ProjectAnalyticsPanel's dashboard renders (never just the tasks currently
@@ -52,7 +54,8 @@ export function CompleteProjectButton({ project }: { project: ProjectDTO }) {
 
   if (!canOffer) return null;
   const completion = eligibility.data?.completion;
-  const eligible = !!completion && completion.totalUniqueTasks > 0 && completion.completedUniqueTasks === completion.totalUniqueTasks;
+  const eligible = !!completion && completion.totalUniqueTasks > 0 &&
+    completion.completedUniqueTasks + completion.ignoredUniqueTasks === completion.totalUniqueTasks;
   if (!eligible) return null;
 
   return (

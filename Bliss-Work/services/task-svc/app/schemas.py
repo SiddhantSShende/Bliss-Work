@@ -628,12 +628,17 @@ def actions_for(status: str) -> list[TaskActionT]:
 #   assignmentCompletionRate  COMPLETED rows / ALL rows in scope. The raw rate
 #                             across every assignment, including a task with
 #                             five assignees where only one finished.
-#   uniqueTaskCompletionRate  A TASK counts complete when every one of its
-#                             assignee rows that is NOT LEFT and NOT IGNORED is
-#                             COMPLETED. A task where every assignee left or
-#                             ignored it (zero remaining rows) is reported
-#                             separately as "abandoned" — neither complete nor
-#                             incomplete.
+#   uniqueTaskCompletionRate  LIFECYCLE completion: (completed + ignored tasks) /
+#                             total tasks. A TASK is completed when every one of
+#                             its assignee rows that is NOT LEFT and NOT IGNORED
+#                             is COMPLETED; it is ignored when nobody remains and
+#                             every row was an Ignore. Both are terminal. A task
+#                             where somebody Left (and nobody remains) is
+#                             "abandoned" — not closed. See app/lifecycle.py,
+#                             the single definition every aggregate shares.
+#   workCompletionRate        completed tasks / total tasks — successfully
+#                             performed work only. Ignored tasks are closed but
+#                             are NOT productive output, so they are excluded.
 class StatusBreakdownDTO(BaseModel):
     sent: int = 0
     acknowledged: int = 0
@@ -648,11 +653,14 @@ class CompletionMetricsDTO(BaseModel):
     completedAssignments: int
     assignmentCompletionRate: float  # 0..100; 0 when totalAssignments == 0
 
+    # completed + ignored + abandoned + remaining == total, always.
     totalUniqueTasks: int
     completedUniqueTasks: int
-    abandonedUniqueTasks: int
-    remainingUniqueTasks: int
-    uniqueTaskCompletionRate: float  # 0..100; 0 when totalUniqueTasks == 0
+    ignoredUniqueTasks: int = 0  # terminal, but intentionally excluded work — never folded into completed
+    abandonedUniqueTasks: int  # nobody remains and somebody Left; NOT closed
+    remainingUniqueTasks: int  # still active (includes overdue)
+    uniqueTaskCompletionRate: float  # lifecycle: (completed + ignored) / total; 0..100; 0 when totalUniqueTasks == 0
+    workCompletionRate: float = 0.0  # completed / total only; 0..100
 
 
 class TaskAnalyticsAssigneeDTO(BaseModel):
@@ -683,7 +691,9 @@ class AssigneeWorkloadDTO(BaseModel):
     assigneeUsername: str
     assignedCount: int
     completedCount: int
-    completionRate: float  # 0..100; 0 when assignedCount == 0
+    ignoredCount: int = 0
+    completionRate: float  # completed / assigned (productive output); 0..100; 0 when assignedCount == 0
+    resolutionRate: float = 0.0  # (completed + ignored) / assigned (lifecycle closure); 0..100
 
 
 class ChannelAnalyticsDTO(BaseModel):
@@ -703,7 +713,7 @@ class ProjectTaskAssigneeDTO(BaseModel):
 # Per-task status in a project's breakdown list — the same completed/abandoned/
 # remaining rule the completion metrics above are built from (see the module
 # docstring), surfaced per task instead of only in aggregate.
-ProjectTaskStatus = Literal["COMPLETED", "ABANDONED", "IN_PROGRESS"]
+ProjectTaskStatus = Literal["COMPLETED", "IGNORED", "ABANDONED", "IN_PROGRESS"]
 
 
 class ProjectTaskSummaryDTO(BaseModel):
@@ -742,14 +752,17 @@ class WorkloadBreakdownDTO(BaseModel):
     assigneeUsername: str
     assignedCount: int
     completedCount: int
+    ignoredCount: int = 0
     inProgressCount: int
-    completionRate: float  # 0..100; 0 when assignedCount == 0
+    completionRate: float  # completed / assigned (productive output); 0..100; 0 when assignedCount == 0
+    resolutionRate: float = 0.0  # (completed + ignored) / assigned (lifecycle closure); 0..100
 
 
 class DailyActivityPointDTO(BaseModel):
     day: str  # YYYY-MM-DD, local to the org's rollup — see _parse_overview_range
     tasksCreated: int
-    tasksCompleted: int
+    tasksCompleted: int  # tasks with an assignee COMPLETED that day — successful work only
+    tasksIgnored: int = 0  # tasks with an assignee IGNORED that day — closed, not "done"
 
 
 class ProjectPerformanceDTO(BaseModel):
@@ -757,7 +770,11 @@ class ProjectPerformanceDTO(BaseModel):
     name: str
     totalUniqueTasks: int
     completedUniqueTasks: int
-    completionRate: float  # 0..100; 0 when totalUniqueTasks == 0
+    ignoredUniqueTasks: int = 0
+    # Tasks still open (not completed, not ignored — includes abandoned-by-Leave).
+    remainingUniqueTasks: int = 0
+    completionRate: float  # LIFECYCLE: (completed + ignored) / total; 0..100; 0 when totalUniqueTasks == 0
+    workCompletionRate: float = 0.0  # completed / total only
     # completionRate minus the same project's completionRate over the
     # immediately preceding, equal-length period. None when the project had
     # no tasks at all in that prior window (nothing to compare against —

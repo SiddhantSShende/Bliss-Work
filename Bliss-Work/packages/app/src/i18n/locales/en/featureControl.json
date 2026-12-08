@@ -1,0 +1,23 @@
+{
+  "unavailable": {
+    "title": "This section is temporarily unavailable",
+    "hint": "It has been switched off for now. Everything else keeps working.",
+    "home": "Back to home"
+  },
+  "update": {
+    "requiredTitle": "Update BlissWork to continue",
+    "requiredBody": "This version of BlissWork is no longer supported and needs to be updated before you can keep using it.",
+    "steps": "If you installed BlissWork from the Microsoft Store, open the Store, go to Library and choose Get updates, then restart BlissWork. Otherwise, install the latest version from the BlissWork website.",
+    "versionLine": "You are using version {{version}}.",
+    "openStore": "Open the Store page",
+    "checkAgain": "I've updated, check again",
+    "checking": "Checking…",
+    "stillRequired": "This version is still not supported.",
+    "signOut": "Sign out",
+    "availableTitle": "A newer version of BlissWork is available.",
+    "availableHint": "Update from the Microsoft Store (Library, then Get updates), or install the latest version from the BlissWork website."
+  },
+  "notice": {
+    "label": "Announcement"
+  }
+}

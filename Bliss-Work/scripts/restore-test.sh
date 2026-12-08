@@ -128,7 +128,7 @@ if [ "$media_mode" = "included" ]; then
 fi
 
 # ── 2. Scratch Postgres: no network, scratch password, no host mounts ────────────────────────────────────────────────
-$DOCKER run -d --rm --name "$CONTAINER" --network none --memory 2g -e "POSTGRES_PASSWORD=${SCRATCH_PASSWORD}" -e "POSTGRES_USER=${PG_USER}" "$PG_IMAGE" >/dev/null \
+$DOCKER run -d --rm --name "$CONTAINER" --network none -e "POSTGRES_PASSWORD=${SCRATCH_PASSWORD}" -e "POSTGRES_USER=${PG_USER}" "$PG_IMAGE" >/dev/null \
   || fail "scratch_postgres" "could not start the disposable Postgres container"
 # Probe over TCP (-h 127.0.0.1), NOT the unix socket: the image's temporary init server listens on the socket only (found 2026-11-26).
 for i in $(seq 1 90); do

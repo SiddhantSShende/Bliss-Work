@@ -13,10 +13,10 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-pytestmark = pytest.mark.integration
-
 from app.events import poller as poller_module
 from app.events.poller import OutboxPoller
+
+pytestmark = pytest.mark.integration
 
 
 class _Hang:

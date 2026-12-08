@@ -22,7 +22,7 @@ import { useRuntime } from "./runtime";
 import { decodeRoomMessage, encodeRoomMessage, type RoomMessage } from "./roomMessages";
 import { AUDIO_CAPTURE_DEFAULTS } from "./mediaConstraints";
 import { startQualitySampler } from "./rtcQuality";
-import { SCREEN_SHARE_PUBLISH_DEFAULTS, screenShareCaptureOptions } from "./rtcTuning";
+import { SCREEN_SHARE_PUBLISH_DEFAULTS, screenShareCaptureOptions } from "./rtcTuningLivekit";
 import { isGetUserMediaDenied } from "./callMediaErrors";
 import { watchLivekitMic } from "./micDiagnostics";
 import {

@@ -2,7 +2,8 @@
 Clients connect here (this container carries the broker's advertised name); bytes are forwarded to the real broker. While the file
 /tmp/drop exists, client->broker bytes are still forwarded (the broker receives and WRITES the produce request) but broker->client
 bytes are silently discarded: the client never sees the acknowledgement."""
-import asyncio, os
+import asyncio
+import os
 
 UPSTREAM = (os.environ.get("UPSTREAM_HOST", "kafka-real"), 9092)
 

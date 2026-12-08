@@ -13,7 +13,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectDTO, type WorkspaceOverviewDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 
-const h = vi.hoisted(() => ({ projects: vi.fn(), workspaceAnalyticsOverview: vi.fn(), directory: vi.fn() }));
+const h = vi.hoisted(() => ({ projects: vi.fn(), workspaceAnalyticsOverview: vi.fn(), directory: vi.fn(), usersByIds: vi.fn() }));
+// useUserLabels(ids) looks the named people up with `GET /auth/users?ids=` (no gateway configured in this
+// harness) instead of downloading the whole directory, so the fake answers from the same fixture the test
+// already sets on `directory`, narrowed to the ids asked for — the real endpoint's contract.
+h.usersByIds.mockImplementation(async (ids: string[]) =>
+  ((await h.directory()) as { id: string }[] | undefined ?? []).filter((u) => ids.includes(u.id)),
+);
+
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
 
 import { WorkspaceOverview } from "./WorkspaceOverview";
@@ -47,18 +54,20 @@ const OVERVIEW: WorkspaceOverviewDTO = {
     abandonedUniqueTasks: 0,
     remainingUniqueTasks: 2,
     uniqueTaskCompletionRate: 50,
+    ignoredUniqueTasks: 0,
+    workCompletionRate: 50,
   },
   overdueUniqueTasks: 1,
   inProgressUniqueTasks: 1,
   workload: [
-    { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 3, completedCount: 2, inProgressCount: 1, completionRate: 66.7 },
+    { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 3, completedCount: 2, ignoredCount: 0, inProgressCount: 1, completionRate: 66.7, resolutionRate: 66.7 },
   ],
   projectPerformance: [
-    { projectId: PROJECT_ID, name: "Design", totalUniqueTasks: 4, completedUniqueTasks: 2, completionRate: 50, trendPct: 10 },
+    { projectId: PROJECT_ID, name: "Design", totalUniqueTasks: 4, completedUniqueTasks: 2, ignoredUniqueTasks: 0, remainingUniqueTasks: 0, completionRate: 50, workCompletionRate: 50, trendPct: 10 },
   ],
   dailyActivity: [
-    { day: "2026-10-01", tasksCreated: 2, tasksCompleted: 1 },
-    { day: "2026-10-02", tasksCreated: 2, tasksCompleted: 1 },
+    { day: "2026-10-01", tasksCreated: 2, tasksCompleted: 1, tasksIgnored: 0 },
+    { day: "2026-10-02", tasksCreated: 2, tasksCompleted: 1, tasksIgnored: 0 },
   ],
   kpis: {
     totalTasks: kpi(4, 3, [2, 2]),
@@ -176,10 +185,10 @@ describe("WorkspaceOverview", () => {
     h.workspaceAnalyticsOverview.mockResolvedValue({
       ...OVERVIEW,
       workload: [
-        { assigneeId: "low-high", assigneeUsername: "one", assignedCount: 1, completedCount: 1, inProgressCount: 0, completionRate: 80 },
-        { assigneeId: "low-low", assigneeUsername: "two", assignedCount: 2, completedCount: 0, inProgressCount: 2, completionRate: 20 },
-        { assigneeId: "high-high", assigneeUsername: "three", assignedCount: 4, completedCount: 3, inProgressCount: 1, completionRate: 80 },
-        { assigneeId: "high-low", assigneeUsername: "four", assignedCount: 5, completedCount: 1, inProgressCount: 4, completionRate: 20 },
+        { assigneeId: "low-high", assigneeUsername: "one", assignedCount: 1, completedCount: 1, ignoredCount: 0, inProgressCount: 0, completionRate: 80, resolutionRate: 80 },
+        { assigneeId: "low-low", assigneeUsername: "two", assignedCount: 2, completedCount: 0, ignoredCount: 0, inProgressCount: 2, completionRate: 20, resolutionRate: 20 },
+        { assigneeId: "high-high", assigneeUsername: "three", assignedCount: 4, completedCount: 3, ignoredCount: 0, inProgressCount: 1, completionRate: 80, resolutionRate: 80 },
+        { assigneeId: "high-low", assigneeUsername: "four", assignedCount: 5, completedCount: 1, ignoredCount: 0, inProgressCount: 4, completionRate: 20, resolutionRate: 20 },
       ],
     });
     h.directory.mockResolvedValue([]);
@@ -221,7 +230,7 @@ describe("WorkspaceOverview", () => {
     h.workspaceAnalyticsOverview.mockResolvedValue({
       ...OVERVIEW,
       workload: [
-        { assigneeId: "a", assigneeUsername: "a", assignedCount: 4, completedCount: 3, inProgressCount: 1, completionRate: 80 },
+        { assigneeId: "a", assigneeUsername: "a", assignedCount: 4, completedCount: 3, ignoredCount: 0, inProgressCount: 1, completionRate: 80, resolutionRate: 80 },
       ],
     });
     h.directory.mockResolvedValue([]);
@@ -324,7 +333,7 @@ describe("WorkspaceOverview", () => {
     h.workspaceAnalyticsOverview.mockResolvedValue({
       ...EMPTY_OVERVIEW,
       projectPerformance: [
-        { projectId: PROJECT_ID, name: "Old but unfinished", totalUniqueTasks: 2, completedUniqueTasks: 1, completionRate: 50, trendPct: null },
+        { projectId: PROJECT_ID, name: "Old but unfinished", totalUniqueTasks: 2, completedUniqueTasks: 1, ignoredUniqueTasks: 0, remainingUniqueTasks: 0, completionRate: 50, workCompletionRate: 50, trendPct: null },
       ],
     });
     h.directory.mockResolvedValue([]);
@@ -377,12 +386,20 @@ describe("WorkspaceOverview", () => {
     h.workspaceAnalyticsOverview.mockResolvedValue(OVERVIEW);
     h.directory.mockResolvedValue([
       { id: "u1", username: "alice", displayName: "Alice Okafor", email: "alice@example.com" },
+      { id: "u9", username: "zed", displayName: "Zed Unrelated", email: "z@example.com" },
     ]);
     mount();
 
     const workloadSection = (await screen.findByText("Person Workload")).closest("div");
-    expect(within(workloadSection as HTMLElement).getByText("Alice Okafor")).toBeInTheDocument();
+    // The lookup needs the report's assignee ids, so the name lands one request after the table does.
+    expect(await within(workloadSection as HTMLElement).findByText("Alice Okafor")).toBeInTheDocument();
     expect(within(workloadSection as HTMLElement).queryByText("alice")).not.toBeInTheDocument();
+    // Scoped, not a directory download: only the people this screen names were asked for — never the unrelated
+    // member the fixture also holds (u9), who would have appeared had the whole directory been read.
+    const asked = h.usersByIds.mock.calls.flat(2);
+    expect(asked).toEqual(expect.arrayContaining(["u1"]));
+    expect(asked).not.toContain("u9");
+    expect(screen.queryByText("Zed Unrelated")).not.toBeInTheDocument();
   });
 
   it("falls back to the DTO's username when the directory has no entry for that person", async () => {
@@ -395,3 +412,118 @@ describe("WorkspaceOverview", () => {
     expect(within(workloadSection as HTMLElement).getByText("alice")).toBeInTheDocument();
   });
 });
+
+describe("WorkspaceOverview — lifecycle accounting (completed vs ignored)", () => {
+  // 10 tasks: 5 completed, 3 ignored, 2 still active — the brief's example, as the server would report it.
+  const LIFECYCLE: WorkspaceOverviewDTO = {
+    ...OVERVIEW,
+    completion: {
+      ...OVERVIEW.completion,
+      totalUniqueTasks: 10,
+      completedUniqueTasks: 5,
+      ignoredUniqueTasks: 3,
+      remainingUniqueTasks: 2,
+      uniqueTaskCompletionRate: 80,
+      workCompletionRate: 50,
+    },
+    statusBreakdown: { sent: 1, acknowledged: 1, completed: 5, ignored: 3, left: 0, missed: 0 },
+    workload: [
+      { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 10, completedCount: 5, ignoredCount: 3, inProgressCount: 2, completionRate: 50, resolutionRate: 80 },
+    ],
+    projectPerformance: [
+      {
+        projectId: PROJECT_ID,
+        name: "Design",
+        totalUniqueTasks: 10,
+        completedUniqueTasks: 5,
+        ignoredUniqueTasks: 3,
+        remainingUniqueTasks: 2,
+        completionRate: 80,
+        workCompletionRate: 50,
+        trendPct: null,
+      },
+    ],
+    dailyActivity: [
+      { day: "2026-10-01", tasksCreated: 4, tasksCompleted: 2, tasksIgnored: 1 },
+      { day: "2026-10-02", tasksCreated: 1, tasksCompleted: 3, tasksIgnored: 2 },
+    ],
+    statusFlow: [{ day: "2026-10-01", sent: 4, acknowledged: 1, completed: 2, missed: 0, ignored: 3, left: 0 }],
+  };
+
+  async function show(overview: WorkspaceOverviewDTO) {
+    h.projects.mockResolvedValue([PROJECT]);
+    h.workspaceAnalyticsOverview.mockResolvedValue(overview);
+    h.directory.mockResolvedValue([]);
+    mount();
+    return screen.findByText("Project Performance");
+  }
+
+  it("Project Performance shows lifecycle completion with completed, ignored and remaining kept apart", async () => {
+    const title = await show(LIFECYCLE);
+    const card = title.parentElement as HTMLElement;
+    // 5 completed + 3 ignored = 8 closed of 10 → 80% (not 5/10 = 50%).
+    expect(within(card).getByText("8/10 (80%)")).toBeInTheDocument();
+    expect(within(card).getByText("5 completed · 3 ignored · 2 remaining")).toBeInTheDocument();
+    // Two bar segments: completed work first, ignored work second, each its own share of the total.
+    const widths = Array.from(card.querySelectorAll<HTMLElement>("li .flex.h-full > div")).map((d) => d.style.width);
+    expect(widths).toEqual(["50%", "30%"]);
+  });
+
+  it("an ignored task reassigned back to active work drops the project to 70% and the ignored count to 2", async () => {
+    const reassigned: WorkspaceOverviewDTO = {
+      ...LIFECYCLE,
+      projectPerformance: [
+        { ...LIFECYCLE.projectPerformance[0]!, ignoredUniqueTasks: 2, remainingUniqueTasks: 3, completionRate: 70 },
+      ],
+    };
+    const title = await show(reassigned);
+    const card = title.parentElement as HTMLElement;
+    expect(within(card).getByText("7/10 (70%)")).toBeInTheDocument();
+    expect(within(card).getByText("5 completed · 2 ignored · 3 remaining")).toBeInTheDocument();
+  });
+
+  it("Person Workload has its own Ignored column; completed work is never inflated by ignored work", async () => {
+    await show(LIFECYCLE);
+    const table = screen.getByRole("table");
+    const headers = within(table).getAllByRole("columnheader").map((c) => c.textContent);
+    expect(headers).toEqual(["Person", "Assigned", "Completed", "Ignored", "In progress", "Progress"]);
+    const cells = within(within(table).getAllByRole("row")[1]!).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells.slice(1, 5)).toEqual(["10", "5", "3", "2"]);
+  });
+
+  it("Workload vs Completion plots PRODUCTIVE completion (50%), not lifecycle closure (80%), and lists ignored work in the tooltip", async () => {
+    await show(LIFECYCLE);
+    const chart = screen.getByRole("img", { name: /assigned workload against their completion rate/i });
+    const point = chart.querySelector("circle")!;
+    expect(point.querySelector("title")!.textContent).toMatch(/Completed: 5, Ignored: 3, .*50%/);
+  });
+
+  it("Status Distribution keeps Ignored a separate category from Completed", async () => {
+    await show(LIFECYCLE);
+    const card = screen.getByText("Status Distribution").parentElement as HTMLElement;
+    const legend = card.querySelector("dl") as HTMLElement;
+    expect(within(legend).getByText("Completed").closest("div")).toHaveTextContent("5 (50%)");
+    expect(within(legend).getByText("Ignored").closest("div")).toHaveTextContent("3 (30%)");
+  });
+
+  it("Activity Pulse draws Ignored as its own series and never folds it into Completed", async () => {
+    await show(LIFECYCLE);
+    const card = screen.getByText("Activity Pulse").parentElement as HTMLElement;
+    const legend = card.querySelector("figcaption") as HTMLElement;
+    expect(legend).toHaveTextContent("Created");
+    expect(legend).toHaveTextContent("Completed");
+    expect(legend).toHaveTextContent("Ignored");
+    const paths = card.querySelectorAll("svg path");
+    expect(paths).toHaveLength(3);
+    expect(paths[2]!.getAttribute("stroke-dasharray")).toBe("4 3");
+    expect(paths[1]!.getAttribute("stroke-dasharray")).toBeNull();
+  });
+
+  it("the Completed KPI counts completed tasks only", async () => {
+    await show({ ...LIFECYCLE, kpis: { ...LIFECYCLE.kpis, completed: kpi(5, 4, [2, 3]) } });
+    const kpiGrid = screen.getByText("Total Tasks").closest(".grid") as HTMLElement;
+    expect(within(kpiGrid).getByText("Completed").parentElement).toHaveTextContent("5");
+    expect(within(kpiGrid).queryByText("Ignored")).not.toBeInTheDocument(); // ignored work is not a KPI "completion"
+  });
+});
+

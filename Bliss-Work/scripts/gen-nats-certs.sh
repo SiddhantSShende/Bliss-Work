@@ -50,8 +50,8 @@ set -euo pipefail
 REGION="${1:?usage: scripts/gen-nats-certs.sh <region-id>   e.g. region-a}"
 # The three node hostnames this region's cluster routes name — see
 # infra/nats/region-a.conf's cluster.routes, which lists nats-a-1/2/3 (NOT
-# nats-region-a-1/2/3), and docker-compose.crossregion.yml's matching service
-# names. Strip a leading "region-" so the common case (region-a, region-b)
+# nats-region-a-1/2/3), and docker-compose.prod.yml's matching `crossregion`-profile
+# service names. Strip a leading "region-" so the common case (region-a, region-b)
 # derives the right prefix with no override; pass REGION_HOST_PREFIX explicitly
 # for any other naming scheme.
 HOST_PREFIX="${REGION_HOST_PREFIX:-nats-${REGION#region-}}"
@@ -139,7 +139,7 @@ cat <<EOF
 
 Next steps:
   1. Mount ca.crt/server.crt/server.key into the region's nats-* containers at
-     /etc/nats/certs/ — see docker-compose.crossregion.yml.
+     /etc/nats/certs/ — see the `crossregion` profile in docker-compose.prod.yml.
   2. Point the region-bridge service at bridge.crt/bridge.key/ca.crt via
      NATS_TLS_CERT / NATS_TLS_KEY / NATS_TLS_CA.
   3. Set NATS_CLUSTER_PASSWORD / NATS_GATEWAY_PASSWORD in .env.prod (openssl

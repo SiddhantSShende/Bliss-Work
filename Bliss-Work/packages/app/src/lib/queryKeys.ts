@@ -85,6 +85,14 @@ export const qk = {
   /** Calls scheduled or live in one channel. */
   channelCalls: (channelId: string) => ["channelCalls", channelId] as const,
   directory: ["directory"] as const,
+  /** The directory INCLUDING suspended/removed members (`api.directory(true)`, org-admin only).
+   *  A different dataset from `directory`, so it needs a different cache entry: sharing
+   *  ["directory"] let an admin screen's inactive rows be read as the active roster by the
+   *  pickers and mention lists for the 10 s stale window, and made the two views re-download
+   *  up to 5,000 rows each time the user alternated between them. It is nested UNDER
+   *  ["directory"] on purpose: a membership/profile change invalidates the ["directory"]
+   *  prefix and must refresh this entry too. Exact-key reads of `qk.directory` do not see it. */
+  directoryAll: ["directory", "all"] as const,
   /** Specific people, resolved by id through the GraphQL gateway. Deliberately
    *  NOT under ["directory"]: that key holds "everyone in the org" and a
    *  partial result written there would be read as the whole directory by the
@@ -185,13 +193,6 @@ export const qk = {
   /** The user's pin / explicit-unpin choice per task, from sticky-svc — the
    *  shared state Web and Desktop both follow (see lib/stickyPinState). */
   stickyPinStates: ["stickyPinStates"] as const,
-  /** billing-svc: org-scoped balance/ledger, plus the global catalog/pricing
-   *  that both the org billing view and the operator pricing page read. */
   /** The org's AEIV-billed subscription (auth-svc /auth/billing/status). */
   subscription: ["subscription"] as const,
-  billingBalance: ["billing", "balance"] as const,
-  billingLedger: ["billing", "ledger"] as const,
-  billingPackages: ["billing", "packages"] as const,
-  billingPricing: ["billing", "pricing"] as const,
-  billingPurchase: (purchaseId: string) => ["billing", "purchase", purchaseId] as const,
 };

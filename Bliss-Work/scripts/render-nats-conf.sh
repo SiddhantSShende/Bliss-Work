@@ -23,7 +23,7 @@
 #      it is genuinely unknown infrastructure until a peer exists, so it comes
 #      from the environment rather than being edited into a tracked file.
 #
-# Same reasoning as EGRESS_CONFIG_BODY in docker-compose.recording.yml and
+# Same reasoning as EGRESS_CONFIG_BODY in docker-compose.prod.yml's `livekit-egress` and
 # scripts/render-livekit-recording-config.sh's Redis password — the tracked
 # file stays reviewable, the secret only ever exists on the deployment host.
 #

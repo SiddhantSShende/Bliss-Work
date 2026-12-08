@@ -1,0 +1,33 @@
+{
+  "description": "Version-policy verdicts. Consumed by BOTH services/auth-svc/tests/test_feature_control_logic.py and packages/app/src/lib/featureControl/*.test.ts, so the server and the desktop client cannot disagree about who is restricted.",
+  "policy": { "recommendedVersion": "0.4.0", "minimumSupportedVersion": "0.3.0", "enforcement": "restrict" },
+  "cases": [
+    { "client": "0.4.0", "state": "ok" },
+    { "client": "0.4.1", "state": "ok" },
+    { "client": "1.0.0", "state": "ok" },
+    { "client": "0.4.0.0", "state": "ok" },
+    { "client": "0.3.27", "state": "update_available" },
+    { "client": "0.3.0", "state": "update_available" },
+    { "client": "0.2.9", "state": "update_required" },
+    { "client": "0.2.9.0", "state": "update_required" },
+    { "client": "0.10.0", "state": "ok" },
+    { "client": "0.3.100", "state": "update_available" },
+    { "client": null, "state": "unknown" },
+    { "client": "", "state": "unknown" },
+    { "client": "latest", "state": "unknown" },
+    { "client": "1.2", "state": "unknown" },
+    { "client": "v1.2.3", "state": "unknown" },
+    { "client": "1.2.3.4.5", "state": "unknown" }
+  ],
+  "notifyPolicy": { "recommendedVersion": "0.4.0", "minimumSupportedVersion": "0.3.0", "enforcement": "notify" },
+  "notifyCases": [
+    { "client": "0.1.0", "state": "update_available" },
+    { "client": "0.3.5", "state": "update_available" },
+    { "client": "0.4.0", "state": "ok" },
+    { "client": null, "state": "unknown" }
+  ],
+  "emptyPolicyCases": [
+    { "client": "0.0.1", "state": "ok" },
+    { "client": null, "state": "unknown" }
+  ]
+}

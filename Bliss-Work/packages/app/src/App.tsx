@@ -16,6 +16,7 @@ import { useSession } from "./store/session";
 import { installGlobalErrorHandlers } from "./lib/globalErrorHandlers";
 import { installAuthChannel } from "./lib/authChannel";
 import { SessionBootstrap } from "./lib/SessionBootstrap";
+import { DefaultLanding, FeatureControlProvider, FeatureRoute, UpdateRequiredGate } from "./lib/featureControl";
 import { clearCacheOnIdentityChange } from "./lib/clearCacheOnIdentityChange";
 import { lazyRoute } from "./lib/lazyRoute";
 import { legacyInboxTarget } from "./lib/mailView";
@@ -24,7 +25,7 @@ import { useTranslation } from "react-i18next";
 import { MessageSquare, Hash, Users } from "lucide-react";
 import { EmptyState } from "@taskboard/ui";
 import { ErrorBoundary, RouteErrorBoundary } from "./features/ErrorBoundary";
-import { BrowserStickies } from "./features/BrowserStickies";
+import { BrowserStickiesGate } from "./features/BrowserStickiesGate";
 import { DesktopDragStrip } from "./features/DesktopDragStrip";
 import { MeetingHost } from "./features/MeetingHost";
 import { MeetingSessionProvider } from "./lib/MeetingSession";
@@ -88,7 +89,6 @@ const ActiveSessions = lazyRoute(() => import("./routes/ActiveSessions"), "Activ
 const Org = lazyRoute(() => import("./routes/Org"), "Org");
 const Analytics = lazyRoute(() => import("./routes/Analytics"), "Analytics");
 const Subscription = lazyRoute(() => import("./routes/Subscription"), "Subscription");
-const OperatorPricing = lazyRoute(() => import("./routes/OperatorPricing"), "OperatorPricing");
 // The Mail layout owns the message column; the routes below it are what shows
 // in the reading pane beside it. Both named exports live in one module, so the
 // two wrappers resolve the same chunk.
@@ -145,6 +145,7 @@ export function App({ config }: { config: PlatformConfig }) {
               (nothing forces Login/Onboarding to a fixed language the way
               they force the default theme), so it wraps here rather than
               waiting for <Router>. */}
+          <FeatureControlProvider>
           <LanguageProvider>
           <FileTransferProvider>
             <Router>
@@ -232,13 +233,15 @@ export function App({ config }: { config: PlatformConfig }) {
                             phone layout show the conversation instead of the
                             list), and a component cannot consume a context it
                             is itself providing. */}
-                        <SelectedChatProvider>
-                          <AppShell />
-                        </SelectedChatProvider>
+                        <UpdateRequiredGate>
+                          <SelectedChatProvider>
+                            <AppShell />
+                          </SelectedChatProvider>
+                        </UpdateRequiredGate>
                       </RequireAuth>
                     }
                   >
-                    <Route index element={<Navigate to="/app/analytics" replace />} />
+                    <Route index element={<DefaultLanding />} />
                     {/* Mail is a LAYOUT, not a page: MailLayout renders the
                         message column itself and puts whatever was opened from
                         it in the pane beside it. Every route below is therefore
@@ -247,7 +250,7 @@ export function App({ config }: { config: PlatformConfig }) {
                         list is narrowed to ride in the query string (?box=, ?p=)
                         so both panes read the same filters; see lib/mailView.
                         The folder column itself is a level up, in AppShell. */}
-                    <Route path="mail" element={<MailLayout />}>
+                    <Route path="mail" element={<FeatureRoute feature="module.mail"><MailLayout /></FeatureRoute>}>
                       {/* Nothing opened yet — from xl up the pane holds an empty
                           state beside the list; below xl the list has it all. */}
                       <Route index element={<MailWelcome />} />
@@ -257,9 +260,9 @@ export function App({ config }: { config: PlatformConfig }) {
                       {/* External mail (connected Gmail/Outlook/IMAP mailboxes).
                           Same layout, same panes — only reachable when the
                           deployment has external mail enabled. */}
-                      <Route path="ext/:extId" element={<ExtMailDetail />} />
-                      <Route path="ext-compose" element={<ExtMailCompose />} />
-                      <Route path="accounts" element={<ExtMailAccounts />} />
+                      <Route path="ext/:extId" element={<FeatureRoute feature="feature.mail.external"><ExtMailDetail /></FeatureRoute>} />
+                      <Route path="ext-compose" element={<FeatureRoute feature="feature.mail.external"><ExtMailCompose /></FeatureRoute>} />
+                      <Route path="accounts" element={<FeatureRoute feature="feature.mail.external"><ExtMailAccounts /></FeatureRoute>} />
                       {/* The composer takes the SAME pane a mail is read in, so
                           New Mail and opening a mail are the same gesture. */}
                       <Route path="compose" element={<MailCompose />} />
@@ -274,7 +277,7 @@ export function App({ config }: { config: PlatformConfig }) {
                       <Route path="task/:taskId" element={<MailTask />} />
                     </Route>
                     {/* Everything this section was called before Mail. */}
-                    <Route path="inbox/*" element={<LegacyInboxRedirect />} />
+                    <Route path="inbox/*" element={<FeatureRoute feature="module.mail"><LegacyInboxRedirect /></FeatureRoute>} />
                     {/* Meetings is a LAYOUT holding two views that take turns in
                         one full-width pane: the calendar, and one meeting in
                         full. It no longer asks the shell for a list pane — the
@@ -285,7 +288,7 @@ export function App({ config }: { config: PlatformConfig }) {
                         search string (?d= ?scale= ?view=), so opening a meeting
                         and coming back returns to exactly the view it was picked
                         out of. See lib/meetingCalendar and lib/meetingView. */}
-                    <Route path="meetings" element={<MeetingsLayout />}>
+                    <Route path="meetings" element={<FeatureRoute feature="module.meetings"><MeetingsLayout /></FeatureRoute>}>
                       <Route index element={<MeetingsCalendar />} />
                       {/* The path every "back to the list" link has always
                           pointed at. Kept, so bookmarks and the detail's own way
@@ -297,21 +300,21 @@ export function App({ config }: { config: PlatformConfig }) {
                         open is held in memory (lib/selectedChat) rather than in
                         the path, so a private chat's UUID never reaches the
                         address bar, the history entry or the referrer. */}
-                    <Route path="chats" element={<ChatsPane />} />
+                    <Route path="chats" element={<FeatureRoute feature="module.chats"><ChatsPane /></FeatureRoute>} />
                     {/* Kept for links minted before that changed — bookmarks,
                         notification targets, a URL someone pasted to
                         themselves. It opens the chat and replaces itself, so
                         the id is gone from the bar and from history by the time
                         anything renders. */}
-                    <Route path="chats/:conversationId" element={<ChatDeepLink />} />
-                    <Route path="channels" element={<ChannelsEmpty />} />
-                    <Route path="channels/:channelId" element={<ChannelView />} />
-                    <Route path="members" element={<MembersEmpty />} />
-                    <Route path="members/activity" element={<OrgActivity />} />
-                    <Route path="members/:userId" element={<MemberDetail />} />
-                    <Route path="tasks" element={<Navigate to="/app/tasks/allocated" replace />} />
-                    <Route path="tasks/projects/:projectId" element={<ProjectWorkspacePage />} />
-                    <Route path="tasks/:view" element={<Tasks />} />
+                    <Route path="chats/:conversationId" element={<FeatureRoute feature="module.chats"><ChatDeepLink /></FeatureRoute>} />
+                    <Route path="channels" element={<FeatureRoute feature="module.channels"><ChannelsEmpty /></FeatureRoute>} />
+                    <Route path="channels/:channelId" element={<FeatureRoute feature="module.channels"><ChannelView /></FeatureRoute>} />
+                    <Route path="members" element={<FeatureRoute feature="module.members"><MembersEmpty /></FeatureRoute>} />
+                    <Route path="members/activity" element={<FeatureRoute feature="feature.members.activity"><OrgActivity /></FeatureRoute>} />
+                    <Route path="members/:userId" element={<FeatureRoute feature="module.members"><MemberDetail /></FeatureRoute>} />
+                    <Route path="tasks" element={<FeatureRoute feature="module.tasks"><Navigate to="/app/tasks/allocated" replace /></FeatureRoute>} />
+                    <Route path="tasks/projects/:projectId" element={<FeatureRoute feature="module.tasks"><ProjectWorkspacePage /></FeatureRoute>} />
+                    <Route path="tasks/:view" element={<FeatureRoute feature="module.tasks"><Tasks /></FeatureRoute>} />
                     <Route path="search" element={<Search />} />
                     <Route path="invite" element={<InvitePage />} />
                     <Route path="profile" element={<Profile />} />
@@ -320,14 +323,10 @@ export function App({ config }: { config: PlatformConfig }) {
                     <Route path="settings/security" element={<MfaSettings />} />
                     <Route path="settings/sessions" element={<ActiveSessions />} />
                     <Route path="settings/billing" element={<Subscription />} />
-                    {/* Platform-operator pricing management — deliberately NOT
-                        under settings/* and NOT linked from any nav; see
-                        OperatorPricing.tsx for why. */}
-                    <Route path="operator/pricing" element={<OperatorPricing />} />
                     <Route path="org" element={<Org />} />
-                    <Route path="analytics" element={<Analytics />} />
-                    <Route path="analytics/projects/:projectId" element={<Analytics />} />
-                    <Route path="analytics/:channelId" element={<Analytics />} />
+                    <Route path="analytics" element={<FeatureRoute feature="module.analytics"><Analytics /></FeatureRoute>} />
+                    <Route path="analytics/projects/:projectId" element={<FeatureRoute feature="module.analytics"><Analytics /></FeatureRoute>} />
+                    <Route path="analytics/:channelId" element={<FeatureRoute feature="module.analytics"><Analytics /></FeatureRoute>} />
                   </Route>
                   <Route path="*" element={<Navigate to="/app" replace />} />
                 </Routes>
@@ -339,7 +338,7 @@ export function App({ config }: { config: PlatformConfig }) {
                   newly-assigned task pops wherever the user is. Mounted inside
                   <Router> so it can read the current location. Electron uses real
                   desktop windows instead. */}
-              <BrowserStickies />
+              <BrowserStickiesGate />
               {/* Desktop only: drag handle for screens that have no app-shell header. */}
               <DesktopDragStrip />
               {/* The meeting, mounted ABOVE the routes so navigating cannot
@@ -352,6 +351,7 @@ export function App({ config }: { config: PlatformConfig }) {
             </Router>
             </FileTransferProvider>
             </LanguageProvider>
+          </FeatureControlProvider>
             <Toaster position="bottom-right" richColors closeButton />
             {/* Renders nothing; turns a main-process screenshot detection into
                 a toast. Inert on web. Must sit inside RuntimeProvider (it reads

@@ -270,7 +270,7 @@ applied to every viewer outside UTC).
   into one cell, spring-forward leaves the skipped hour empty.
 - Queue gaps not closed by this work: `telemetryQueue.ts` is in-memory only (a crash loses pending data), has no retry cap or
   backoff, and gives no flush guarantee at shutdown. The freeze-before-await correction was applied to the working tree by a
-  concurrent session (not by this work; it, and the proposed diff `BLISSWORK_PHASE6B_TELEMETRY_PROPOSED_FIX.diff`, are
+  concurrent session (not by this work; it, and the proposed diff `docs/telemetry/BLISSWORK_PHASE6B_TELEMETRY_PROPOSED_FIX.diff`, are
   that session's to commit); 48 tests (`telemetryQueue.test.ts`, `telemetry.test.tsx`) were reported passing. The queue feeds the
   legacy counters only, not the interval path behind the heatmap.
 
@@ -311,7 +311,7 @@ contract for the 24 h split in `telemetryQueue.ts` (see the queue gaps above). (
 offered; revisit only together with D-T1. (f) Which client the user was running (web vs installed desktop; the `/downloads`
 feed was empty) is unknown.
 
-**Evidence artefacts kept outside this document** (git root `BLISSWORK_TELEMETRY_HEATMAP_EVIDENCE/` and one sibling diff;
+**Evidence artefacts kept outside this document** (`docs/telemetry/BLISSWORK_TELEMETRY_HEATMAP_EVIDENCE/` and one sibling diff in `docs/telemetry/`;
 not Markdown; they may reference production data and must be reviewed before being shared):
 - `recon.py` — independent per-instant reconciliation of one member's `activity_intervals` (source tier, then state; never
   sums overlaps) with per-UTC-day and IST-window totals; reproduces the figures above.
@@ -325,7 +325,7 @@ not Markdown; they may reference production data and must be reviewed before bei
 - The scripts read `ivs.csv`, a raw interval dump deliberately **not** kept in the repository; regenerate it with a read-only
   `SELECT source,state,reason,started_at,ended_at,device_id,clock_offset_ms FROM activity_intervals WHERE user_id=…` converted to
   epoch ms. (Absent from the directory as of 2026-12-05.)
-- `BLISSWORK_PHASE6B_TELEMETRY_PROPOSED_FIX.diff` (git root) — a separate session's candidate patch for `telemetryQueue.ts`
+- `docs/telemetry/BLISSWORK_PHASE6B_TELEMETRY_PROPOSED_FIX.diff` — a separate session's candidate patch for `telemetryQueue.ts`
   (freeze at build time; failed piece = `pendingRetry`), written against the older working-tree file; superseded in part by
   that session's own later edit and not applied as a replacement.
 

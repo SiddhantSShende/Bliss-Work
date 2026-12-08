@@ -67,18 +67,23 @@ func (c *Consumer) SetOnRevoke(fn func(userID, sessionID string)) { c.onRevoke =
 // the tip on every boot. Callers pass nodeID for this reason rather than
 // config.BroadcastGroupID's hostname-derived, restart-stable identity.
 func New(brokers []string, nodeID string, h *hub.Hub, log *slog.Logger) *Consumer {
-	reader := kafka.NewReader(kafka.ReaderConfig{
+	return &Consumer{reader: kafka.NewReader(readerConfig(brokers, nodeID)), hub: h, log: log}
+}
+
+// readerConfig is the revocation reader's configuration, separate from New so
+// a test can assert the tuning without dialling a broker.
+func readerConfig(brokers []string, nodeID string) kafka.ReaderConfig {
+	return kafka.ReaderConfig{
 		Brokers:        brokers,
 		GroupID:        "ws-gateway-session-revoke-" + nodeID,
 		Topic:          Topic,
 		MinBytes:       1,
 		MaxBytes:       1e6,
-		MaxWait:        250 * time.Millisecond,
+		MaxWait:        kafkaauth.MaxWait(kafkaauth.DefaultMaxWait),
 		StartOffset:    kafka.LastOffset,
 		CommitInterval: time.Second,
 		Dialer:         kafkaauth.Dialer(),
-	})
-	return &Consumer{reader: reader, hub: h, log: log}
+	}
 }
 
 // Run consumes until ctx is cancelled. No tracing span, unlike fanout.Consumer

@@ -319,7 +319,7 @@ Evidence that it is unused by **this** production VM (2026-11-27):
 | `docker ps -a` / volumes | none named region-bridge or nats; no `nats` volume |
 | `.env.prod` | zero `BRIDGE_*` / `NATS_*` keys (names only, no values read) |
 | default dev stack | defined behind `profiles: ["crossregion"]`, not started by default |
-| overlay `docker-compose.crossregion.yml` | opt-in, "deliberately not part of the running production stack"; needs rendered NATS config, certs, passwords not present; `BRIDGE_PEER_REGIONS` empty = export-only |
+| `crossregion` profile of `docker-compose.prod.yml` (formerly the overlay `docker-compose.crossregion.yml`) | opt-in, "deliberately not part of the running production stack"; needs rendered NATS config, certs, passwords not present; `BRIDGE_PEER_REGIONS` empty = export-only |
 | other services | no HTTP/RPC dependency either way; "one more consumer of the local log and one more producer into it"; comments only in `messaging-svc/cmd/server/main.go`, `ws-gateway/cmd/delivery-svc/main.go`; `services/shared/backoff` is a shared library it imports and stays; `services/auth-svc/tests/test_routing_events.py:31` keeps a topic list in step with `defaultTopics` (test fixture) |
 | Kafka | `infra/kafka/create-topics.sh` creates topic `region-bridge-dlq` (harmless; never delete a topic on the production broker as part of this) |
 | validated checker | `scripts/ops/region-bridge-dependency-check.sh` (read-only; containers, volumes, networks, listeners 4222/6222/7222/8222/8009, systemd units/timers, cron, firewall, processes; `--kafka` and `--nats` metadata-only modes) found nothing on this VM; validated with a positive control (a fake `nats-server` process produced `FOUND 1 ... Do NOT retire`) |

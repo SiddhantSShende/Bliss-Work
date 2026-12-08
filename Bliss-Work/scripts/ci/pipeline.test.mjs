@@ -248,7 +248,7 @@ case "$*" in
   "images "*) [ -n "\${STUB_IMAGES:-}" ] && cat "$STUB_IMAGES" ;;
 esac
 exit 0`;
-const SERVICES = "postgres redis kafka auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw nginx caddy";
+const SERVICES = "postgres redis kafka auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw nginx caddy";
 const SVC_IMAGE = { caddy: "caddy-waf", nginx: "web" };
 
 function world(vars = {}) {
@@ -303,7 +303,7 @@ test("release deploy: a valid manifest is verified, stored under .deploy/release
   const y = readFileSync(join(w.wd, ".deploy/releases/r5-newtag1/docker-compose.release.yml"), "utf8");
   assert.match(y, new RegExp(`  caddy:\\n    image: reg\\.test:5000/blisswork/caddy-waf@${d("5")}`));
   assert.match(y, new RegExp(`  nginx:\\n    image: reg\\.test:5000/blisswork/web@${d("5")}`));
-  assert.match(y, new RegExp(`  billing-svc:\\n    image: reg\\.test:5000/blisswork/billing-svc@${d("5")}`));
+  assert.match(y, new RegExp(`  telemetry-svc:\\n    image: reg\\.test:5000/blisswork/telemetry-svc@${d("5")}`));
   assert.doesNotMatch(y, /latest/);
   assert.match(r.stdout, /FILE=.*docker-compose\.release\.yml/);
   // compose is now invoked with the digest override LAST
@@ -327,9 +327,9 @@ test("release deploy refuses: tampered manifest (checksum), ineligible release, 
   const wrong = write("wrong.json", w.manifest("r3-x", "1", { git_commit: "c".repeat(40) }));
   const b = attempt(wrong, sha256(wrong)); assert.notEqual(b.status, 0); assert.match(b.stderr, /expected/);
 
-  const partial = w.manifest("r4-x", "1"); delete partial.images["billing-svc"];
+  const partial = w.manifest("r4-x", "1"); delete partial.images["telemetry-svc"];
   const pf = write("partial.json", partial);
-  const c = attempt(pf, sha256(pf)); assert.notEqual(c.status, 0); assert.match(c.stderr, /must include 'billing-svc'/);
+  const c = attempt(pf, sha256(pf)); assert.notEqual(c.status, 0); assert.match(c.stderr, /must include 'telemetry-svc'/);
   assert.ok(!existsSync(join(w.wd, ".deploy/releases/r1-x")), "nothing is installed for a rejected manifest");
 });
 
@@ -340,8 +340,8 @@ test("digest check: passes when every running container is the manifest's image,
   const script = "RELEASE_ACTIVE_MANIFEST=.deploy/releases/r5-newtag1/manifest.json; rel_verify_running";
   w.running("5");
   const ok = w.sh(script); assert.equal(ok.status, 0, ok.stdout + ok.stderr); assert.match(ok.stdout, /match release r5-newtag1 exactly/);
-  w.running("5", { "billing-svc": d("6") });   // one container runs different bits
-  const bad = w.sh(script); assert.notEqual(bad.status, 0); assert.match(bad.stderr, /billing-svc container .* runs image id:sha256:6+/);
+  w.running("5", { "telemetry-svc": d("6") });   // one container runs different bits
+  const bad = w.sh(script); assert.notEqual(bad.status, 0); assert.match(bad.stderr, /telemetry-svc container .* runs image id:sha256:6+/);
 });
 
 test("SCENARIO D: automatic rollback restores the PREVIOUS release by digest — no build, no tag lookup, no :latest — and verifies it", () => {

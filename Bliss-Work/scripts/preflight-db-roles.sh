@@ -7,8 +7,8 @@
 # Why this exists: init/*.sql and init/*.sh run ONCE, only on a brand-new,
 # empty data volume (the postgres image's entrypoint behavior — see
 # 01-create-databases.sql's own header comment). Every database added after a
-# host's first init needs a companion one-shot script (create-billing-db.sh,
-# create-telemetry-db.sh, create-sticky-db.sh, ...) run manually, once, before
+# host's first init needs a companion one-shot script (create-telemetry-db.sh,
+# create-sticky-db.sh, ...) run manually, once, before
 # that service's first deploy. Forgetting that step is invisible until the
 # service container starts and fails — Postgres returns the SAME
 # "password authentication failed" error for a nonexistent role as for a
@@ -50,7 +50,9 @@ EXPECTED=(
   "integrationsdb integrations_user"
   "telemetrydb telemetry_user"
   "stickydb sticky_user"
-  "billingdb billing_user"
+  # billingdb / billing_user are deliberately NOT required any more: billing-svc is decommissioned and nothing
+  # deployed depends on them. The database is KEPT on existing hosts (2 historical donation rows, restore point);
+  # auth-svc's admin dashboard reads it opportunistically and reports "unavailable" if it is absent.
 )
 
 missing=0
@@ -76,8 +78,7 @@ done
 if [ "$missing" -ne 0 ]; then
   echo
   echo "One or more per-service databases/roles are missing on this Postgres." >&2
-  echo "Run the matching create-*-db.sh script (create-billing-db.sh is run by" >&2
-  echo "make prod-deploy automatically) before deploying the owning service." >&2
+  echo "Run the matching create-*-db.sh script before deploying the owning service." >&2
   exit 1
 fi
 

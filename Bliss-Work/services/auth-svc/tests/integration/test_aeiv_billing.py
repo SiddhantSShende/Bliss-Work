@@ -319,7 +319,8 @@ async def _fake_user():
 
 
 def _claims(url: str):
-    import base64, json
+    import base64
+    import json
 
     tok = url.split("session=")[1]
     v, payload, sig = tok.split(".")

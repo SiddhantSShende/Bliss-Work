@@ -12,6 +12,10 @@ const taskDates = path.resolve(__dirname, '../../packages/app/src/lib/taskDates.
 const errorText = path.resolve(__dirname, '../../packages/app/src/lib/errorText.ts');
 const taskDeadline = path.resolve(__dirname, '../../packages/app/src/lib/taskDeadline.ts');
 
+// Remote-configuration core (React-free modules of packages/app/src/lib/featureControl).
+const featureControl = path.resolve(__dirname, '../../packages/app/src/lib/featureControl');
+const featureControlMap = { '^@taskboard/app/lib/featureControl/(\\w+)$': `${featureControl}/$1.ts` };
+
 const rnReact = path.dirname(require.resolve('react/package.json', { paths: [require.resolve('react-native/package.json')] }));
 
 module.exports = {
@@ -20,7 +24,7 @@ module.exports = {
       // The existing pure-logic tests: plain node, as before.
       displayName: 'logic',
       testPathIgnorePatterns: ['/node_modules/', '\\.test\\.tsx$'],
-      moduleNameMapper: { '^(\\.\\./)+i18n$': i18nShim, '^@taskboard/app/lib/taskDates$': taskDates, '^@taskboard/app/lib/taskDeadline$': taskDeadline },
+      moduleNameMapper: { '^(\\.\\./)+i18n$': i18nShim, '^@taskboard/app/lib/taskDates$': taskDates, '^@taskboard/app/lib/taskDeadline$': taskDeadline, ...featureControlMap },
     },
     {
       // Component tests (*.test.tsx) render real React Native components.
@@ -29,7 +33,7 @@ module.exports = {
       testMatch: ['**/*.test.tsx'],
       // React Navigation and its native companions ship as ES modules: transform them like react-native itself.
       transformIgnorePatterns: ['node_modules/(?!((jest-)?react-native|@react-native(-community)?|@react-navigation|react-native-screens|react-native-safe-area-context)/)'],
-      moduleNameMapper: { '^(\\.\\./)+i18n$': i18nShim, '^@taskboard/app/lib/taskDates$': taskDates, '^@taskboard/app/lib/taskDeadline$': taskDeadline, '^@taskboard/app/lib/errorText$': errorText, '^react$': rnReact, '^react/(.*)$': `${rnReact}/$1` },
+      moduleNameMapper: { '^(\\.\\./)+i18n$': i18nShim, '^@taskboard/app/lib/taskDates$': taskDates, '^@taskboard/app/lib/taskDeadline$': taskDeadline, '^@taskboard/app/lib/errorText$': errorText, ...featureControlMap, '^react$': rnReact, '^react/(.*)$': `${rnReact}/$1` },
     },
   ],
 };

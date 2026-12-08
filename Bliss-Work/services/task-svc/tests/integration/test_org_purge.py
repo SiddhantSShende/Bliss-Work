@@ -50,7 +50,7 @@ async def test_purge_org_does_not_raise_and_removes_the_task(db_app):
     from app.org_purge import purge_org
     from app.db import session, set_bypass_rls
 
-    task_id = await _seed_task(db_app)
+    await _seed_task(db_app)
 
     await purge_org(ORG)  # must not raise — see consumed_events above
 

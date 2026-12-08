@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 
 from fastapi import APIRouter, HTTPException, Header

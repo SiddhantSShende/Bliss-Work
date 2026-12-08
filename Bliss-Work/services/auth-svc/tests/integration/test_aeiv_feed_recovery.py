@@ -12,13 +12,10 @@ The events are the feed_support vehicle (orphan subscription events), so the fee
 from __future__ import annotations
 
 import asyncio
-import json
-import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sqlalchemy import text
 
 from app.billing import aeiv_client, events, reconcile
 from app.config import settings

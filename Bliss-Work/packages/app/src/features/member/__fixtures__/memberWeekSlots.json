@@ -1,5 +1,5 @@
 {
-"_note": "Sanitised: active ms per UTC half-hour slot for one member, 2026-11-30..2026-12-05, recomputed independently from raw intervals (BLISSWORK_TELEMETRY_HEATMAP_EVIDENCE/recon.py). No ids.",
+"_note": "Sanitised: active ms per UTC half-hour slot for one member, 2026-11-30..2026-12-05, recomputed independently from raw intervals (docs/telemetry/BLISSWORK_TELEMETRY_HEATMAP_EVIDENCE/recon.py). No ids.",
 "dailySlots": [
 {
 "date": "2026-11-30",

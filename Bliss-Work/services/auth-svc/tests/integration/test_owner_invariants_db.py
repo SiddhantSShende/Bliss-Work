@@ -228,10 +228,12 @@ async def _blocked(task: "asyncio.Task", seconds: float = 0.4) -> bool:
 
 
 async def test_transfer_racing_a_role_delete_exactly_one_wins_transfer_first(pg_dsn):
-    a = await _connect(pg_dsn); b = await _connect(pg_dsn)
+    a = await _connect(pg_dsn)
+    b = await _connect(pg_dsn)
     try:
         org = await Org(a).build()
-        ta = a.transaction(); await ta.start()
+        ta = a.transaction()
+        await ta.start()
         await a.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", org.u["A"], org.id)  # T1: A becomes owner
         t2 = asyncio.create_task(b.execute("DELETE FROM user_roles WHERE user_id=$1", org.u["A"]))  # T2: strips A's admin role
         assert await _blocked(t2), "the role delete must wait for the transfer"
@@ -241,14 +243,17 @@ async def test_transfer_racing_a_role_delete_exactly_one_wins_transfer_first(pg_
         assert await org.owner() == org.u["A"]
         assert await a.fetchval("SELECT count(*) FROM user_roles WHERE user_id=$1", org.u["A"]) == 1
     finally:
-        await a.close(); await b.close()
+        await a.close()
+        await b.close()
 
 
 async def test_transfer_racing_a_role_delete_exactly_one_wins_delete_first(pg_dsn):
-    a = await _connect(pg_dsn); b = await _connect(pg_dsn)
+    a = await _connect(pg_dsn)
+    b = await _connect(pg_dsn)
     try:
         org = await Org(a).build()
-        tb = b.transaction(); await tb.start()
+        tb = b.transaction()
+        await tb.start()
         await b.execute("DELETE FROM user_roles WHERE user_id=$1", org.u["A"])  # T2 first: A loses admin (uncommitted)
         t1 = asyncio.create_task(a.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", org.u["A"], org.id))
         assert await _blocked(t1), "the transfer's eligibility check must wait on the role delete"
@@ -257,16 +262,19 @@ async def test_transfer_racing_a_role_delete_exactly_one_wins_delete_first(pg_ds
             await t1
         assert await org.owner() == org.u["O"]
     finally:
-        await a.close(); await b.close()
+        await a.close()
+        await b.close()
 
 
 @pytest.mark.parametrize("first", ["transfer", "suspend"])
 async def test_transfer_racing_a_suspension_exactly_one_wins(pg_dsn, first):
-    a = await _connect(pg_dsn); b = await _connect(pg_dsn)
+    a = await _connect(pg_dsn)
+    b = await _connect(pg_dsn)
     try:
         org = await Org(a).build()
         if first == "transfer":
-            ta = a.transaction(); await ta.start()
+            ta = a.transaction()
+            await ta.start()
             await a.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", org.u["A"], org.id)
             t2 = asyncio.create_task(b.execute("UPDATE users SET status='suspended' WHERE id=$1", org.u["A"]))
             assert await _blocked(t2)
@@ -275,7 +283,8 @@ async def test_transfer_racing_a_suspension_exactly_one_wins(pg_dsn, first):
                 await t2
             assert await org.owner() == org.u["A"]
         else:
-            tb = b.transaction(); await tb.start()
+            tb = b.transaction()
+            await tb.start()
             await b.execute("UPDATE users SET status='suspended' WHERE id=$1", org.u["A"])
             t1 = asyncio.create_task(a.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", org.u["A"], org.id))
             assert await _blocked(t1)
@@ -285,11 +294,13 @@ async def test_transfer_racing_a_suspension_exactly_one_wins(pg_dsn, first):
             assert await org.owner() == org.u["O"]
         assert await a.fetchval("SELECT status FROM users WHERE id=$1", org.u["A"]) in ("active", "suspended")
     finally:
-        await a.close(); await b.close()
+        await a.close()
+        await b.close()
 
 
 async def test_two_transfers_to_different_admins_serialize_to_one_owner(pg_dsn):
-    a = await _connect(pg_dsn); b = await _connect(pg_dsn)
+    a = await _connect(pg_dsn)
+    b = await _connect(pg_dsn)
     try:
         org = await Org(a).build()
         # a third eligible admin
@@ -299,7 +310,8 @@ async def test_two_transfers_to_different_admins_serialize_to_one_owner(pg_dsn):
             "VALUES ($1,$2,'E','x', true, '\\x01')", extra, org.id,
         )
         await a.execute("INSERT INTO user_roles (user_id, role_id, org_id) VALUES ($1,$2,$3)", extra, org.role["org_admin"], org.id)
-        ta = a.transaction(); await ta.start()
+        ta = a.transaction()
+        await ta.start()
         await a.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", org.u["A"], org.id)
         t2 = asyncio.create_task(b.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", extra, org.id))
         assert await _blocked(t2)  # same row: second waits for the first
@@ -308,7 +320,8 @@ async def test_two_transfers_to_different_admins_serialize_to_one_owner(pg_dsn):
         assert await org.owner() == extra
         assert await a.fetchval("SELECT count(*) FROM orgs WHERE id=$1 AND owner_user_id IS NOT NULL", org.id) == 1
     finally:
-        await a.close(); await b.close()
+        await a.close()
+        await b.close()
 
 
 # ── 0028: the new owner must have verified MFA ───────────────────────────────
@@ -380,10 +393,12 @@ async def test_disabling_mfa_waits_for_an_in_flight_owner_change_and_is_then_ref
     # The eligibility check holds FOR SHARE on the successor's row, so a concurrent
     # "disable MFA" UPDATE cannot slip in between check and commit. Once the change
     # commits the user IS the Owner, and the users trigger refuses the disable.
-    a = await _connect(pg_dsn); b = await _connect(pg_dsn)
+    a = await _connect(pg_dsn)
+    b = await _connect(pg_dsn)
     try:
         org = await Org(a).build()
-        ta = a.transaction(); await ta.start()
+        ta = a.transaction()
+        await ta.start()
         await a.execute("UPDATE orgs SET owner_user_id=$1 WHERE id=$2", org.u["A"], org.id)
         t = asyncio.create_task(_enrolment(b, org.u["A"], enrolled=False, secret=False))
         assert await _blocked(t)
@@ -392,4 +407,5 @@ async def test_disabling_mfa_waits_for_an_in_flight_owner_change_and_is_then_ref
             await t
         assert await org.owner() == org.u["A"] and await a.fetchval("SELECT user_has_verified_mfa($1)", org.u["A"]) is True
     finally:
-        await a.close(); await b.close()
+        await a.close()
+        await b.close()

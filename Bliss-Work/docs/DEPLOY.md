@@ -6,15 +6,30 @@ The standalone integrations setup guide (`INTEGRATIONS-SETUP.md`) no longer exis
 settings are documented inline in `.env.prod.example` (search for `outlook`).
 For backups, key rotation and the WAF see [`OPERATIONS.md`](OPERATIONS.md).
 
-**billing-svc's database and role are provisioned automatically.** The Postgres data volume only runs its init SQL when
-empty, so on an existing host `billingdb` / `billing_user` do not exist. `make prod-deploy` therefore runs
-`scripts/create-billing-db.sh` (idempotent; reads user, database and password from `BILLING_DATABASE_URL` in `.env.prod`,
-syncs the role password to it, never drops anything, and proves a real password login before returning) and then
-`scripts/preflight-db-roles.sh` *before any service is rolled*. A **new** DB-owning service still needs its own
-`create-<service>-db.sh` added to `deploy_provision_db` in the Makefile. Every health gate is capped at **60 s**
+**Database roles are checked before any service is rolled.** The Postgres data volume only runs its init SQL when empty, so a
+service added after a host's first boot finds no database/role and crash-loops with an auth error indistinguishable from a bad
+password. `make prod-deploy` therefore runs `scripts/preflight-db-roles.sh` (read-only existence check) *before any service is
+rolled*. A **new** DB-owning service still needs its own `scripts/create-<service>-db.sh` and a call to it in `deploy_provision_db`
+in the Makefile. **billing-svc is decommissioned** (see `BILLING_SVC_DECOMMISSIONING_REPORT.md`): the deploy no longer creates or
+requires `billingdb` / `billing_user`; the database is kept, untouched, on existing hosts. Every health gate is capped at **60 s**
 (`HEALTH_TIMEOUT` may lower it, never raise it); a crash-looping container fails the gate immediately and the report names
 the failing service, its health output, its logs and, for database auth failures, the likely cause. The incident that
 taught this is recorded under *Troubleshooting* below.
+
+## Compose files: canonical vs supporting
+
+**Canonical root files (exactly two):** `docker-compose.yml` (development; opt-in profiles `ws-load` and `billing-staging`) and
+`docker-compose.prod.yml` (production; opt-in profiles `recording` and `crossregion`). Everything that used to be a separate
+overlay (extmail, registry, recording, crossregion, ws-load, billing-staging) lives inside one of these two files. Production
+is deployed from `docker-compose.prod.yml` alone (`--env-file .env --env-file .env.prod`).
+
+**Supporting fragments (deliberately not merged):** they are part of the Rust-first deploy mechanism (`RUST_SERVICES`,
+`.deploy/rust-active`, per-service fallback in the Makefile, `scripts/ci/check-rust-first.sh`), not alternative stacks.
+- `docker-compose.rust.d/<service>.yml` — one per Rust-capable service, layered over `docker-compose.prod.yml` by `make prod-deploy`.
+- `rust-services/<service>/deploy/docker-compose.rust.yml`, `rust-services/ws-gateway/deploy/docker-compose.redrive.yml` and
+  `rust-services/doc-converter/tests/parity/docker-compose.parity.yml` — service-local build/parity/test files.
+Do not fold or delete these without changing that mechanism. Root env files are exactly `.env`, `.env.example`, `.env.prod`,
+`.env.prod.example`. Details: `COMPOSE_CONSOLIDATION_REPORT.md`.
 
 ## The pipeline
 

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from crypto import cryptor
 
 from .config import settings
+from .http_clients import messaging_client
 from .db import session, set_org_context
 from .logging_setup import log
 
@@ -46,8 +47,9 @@ async def _create_project_channel(org_id: str, creator_id: str, name: str) -> st
         "memberIds": [],
     }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=2.0)) as client:
-            response = await client.post(url, headers=headers, json=payload)
+        response = await messaging_client().post(
+            url, headers=headers, json=payload, timeout=httpx.Timeout(10.0, connect=2.0)
+        )
     except httpx.HTTPError as exc:
         log.warning("project_channel_create_unreachable", org_id=org_id, error=str(exc))
         raise HTTPException(status_code=503, detail="messaging service unavailable; retry project creation") from exc
@@ -82,8 +84,9 @@ async def fetch_channel_members(channel_id: str, org_id: str, caller_id: str) ->
     url = f"{settings.messaging_internal_base.rstrip('/')}/internal/channels/{channel_id}/members"
     params = {"orgId": org_id, "callerId": caller_id}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
-            resp = await client.get(url, headers=headers, params=params)
+        resp = await messaging_client().get(
+            url, headers=headers, params=params, timeout=httpx.Timeout(5.0, connect=2.0)
+        )
     except httpx.HTTPError as exc:
         log.warning("project_link_channel_members_unreachable", channel_id=channel_id, error=str(exc))
         raise HTTPException(status_code=503, detail="messaging service unreachable") from exc
@@ -232,12 +235,12 @@ async def sync_assignees_to_project_channel(
         f"{uuid.UUID(channel_id)}/members"
     )
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=2.0)) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                json={"orgId": org_id, "memberIds": member_ids, "actorId": actor_id},
-            )
+        response = await messaging_client().post(
+            url,
+            headers=headers,
+            json={"orgId": org_id, "memberIds": member_ids, "actorId": actor_id},
+            timeout=httpx.Timeout(10.0, connect=2.0),
+        )
     except httpx.HTTPError as exc:
         log.warning(
             "project_channel_member_sync_unreachable",

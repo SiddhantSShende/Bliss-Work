@@ -1,8 +1,12 @@
 from datetime import datetime, timedelta, timezone as tz
 from app.billing.state_machine import Facts, Status, resolve
 
-U = lambda *a: datetime(*a, tzinfo=tz.utc)
-H = lambda n: timedelta(hours=n)
+def U(*a):
+    return datetime(*a, tzinfo=tz.utc)
+
+
+def H(n):
+    return timedelta(hours=n)
 
 
 def paid(end, **kw):

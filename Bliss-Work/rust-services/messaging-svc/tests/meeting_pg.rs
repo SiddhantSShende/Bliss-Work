@@ -1425,7 +1425,7 @@ async fn an_unknown_sfu_state_changes_nothing() {
     assert_eq!(fx.open(&c).await, 2);
 }
 
-// ── migration 0049 against a production-like snapshot (opt-in; see docs/deployment/meeting-reconciliation-deploy.md §2) ──────────────
+// ── migration 0049 against a production-like snapshot (opt-in; see docs/architecture/meeting-lifecycle.md (Rollout of migration 0049 section)) ──────────────
 
 /// Go and Rust share ONE ledger (`schema_migrations(filename, checksum)`), so whichever runner meets 0049 first must leave a ledger the
 /// other accepts. The Go runner hashes the file's raw bytes; the Rust one hashes the text after CRLF normalisation (Python parity); for

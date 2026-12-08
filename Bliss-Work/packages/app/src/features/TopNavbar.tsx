@@ -9,6 +9,8 @@ import { OrgSwitcher } from "./OrgSwitcher";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher";
 import { unreadBadgeLabel } from "../lib/unreadNotificationCount";
 import { useRuntime } from "../lib/runtime";
+import { firstEnabledLanding } from "../lib/featureControl/FeatureRoute";
+import { useFeatureControl } from "../lib/featureControl/FeatureControlProvider";
 import { useTitleBarTheme } from "../lib/useTitleBarTheme";
 
 // Room the desktop app reserves for the native window controls. They occupy the
@@ -52,6 +54,7 @@ export function TopNavbar({
 }) {
   const { t } = useTranslation("appShell");
   const nav = useNavigate();
+  const { features } = useFeatureControl();
   const { config } = useRuntime();
   const controls = config.windowControls;
   const barRef = useRef<HTMLElement | null>(null);
@@ -103,7 +106,7 @@ export function TopNavbar({
         </IconButton>
 
         <button
-          onClick={() => nav("/app/analytics")}
+          onClick={() => nav(firstEnabledLanding(features))}
           title="BlissWork"
           className={`shrink-0 rounded-xl px-1 transition hover:opacity-80 ${noDrag}`}
         >
@@ -148,7 +151,7 @@ export function TopNavbar({
               type="button"
               onClick={() => {
                 setQ("");
-                nav("/app/mail");
+                nav(features["module.mail"] ? "/app/mail" : firstEnabledLanding(features));
               }}
               title={t("topNavbar.clearSearch")}
               aria-label={t("topNavbar.clearSearch")}

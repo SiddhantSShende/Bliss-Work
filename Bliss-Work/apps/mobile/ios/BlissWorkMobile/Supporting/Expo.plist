@@ -7,7 +7,11 @@
     <key>EXUpdatesEnableBsdiffPatchSupport</key>
     <true/>
     <key>EXUpdatesEnabled</key>
-    <false/>
+    <true/>
+    <key>EXUpdatesRuntimeVersion</key>
+    <string>1</string>
+    <key>EXUpdatesURL</key>
+    <string>https://u.expo.dev/d93cbbcf-ef6c-48cc-8b6b-bc990373ebe2</string>
     <key>EXUpdatesLaunchWaitMs</key>
     <integer>0</integer>
   </dict>

@@ -600,8 +600,7 @@
     "completion": {
       "assignmentRate": "Taux d'achèvement des attributions",
       "assignmentRateTooltip": "Attributions terminées divisées par toutes les attributions du périmètre, y compris les tâches ayant plusieurs assignés.",
-      "uniqueRate": "Taux d'achèvement des tâches",
-      "uniqueRateTooltip": "Part des tâches uniques où chaque assigné restant l'a terminée. Une tâche que tout le monde a abandonnée ou ignorée est comptée comme abandonnée, pas comme terminée."
+      "uniqueRate": "Taux d'achèvement des tâches"
     }
   },
   "projectCreationDialog": {

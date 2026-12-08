@@ -10,7 +10,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ProjectAnalyticsDTO, ProjectTaskSummaryDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 
-const h = vi.hoisted(() => ({ projectAnalytics: vi.fn(), directory: vi.fn() }));
+const h = vi.hoisted(() => ({ projectAnalytics: vi.fn(), directory: vi.fn(), usersByIds: vi.fn() }));
+// useUserLabels(ids) looks the named people up with `GET /auth/users?ids=` (no gateway configured in this
+// harness) instead of downloading the whole directory, so the fake answers from the same fixture the test
+// already sets on `directory`, narrowed to the ids asked for — the real endpoint's contract.
+h.usersByIds.mockImplementation(async (ids: string[]) =>
+  ((await h.directory()) as { id: string }[] | undefined ?? []).filter((u) => ids.includes(u.id)),
+);
+
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
 
 import { ProjectAnalyticsPanel } from "./ProjectAnalyticsPanel";
@@ -58,10 +65,12 @@ const FIXTURE: ProjectAnalyticsDTO = {
     abandonedUniqueTasks: 5,
     remainingUniqueTasks: 65,
     uniqueTaskCompletionRate: 30,
+    ignoredUniqueTasks: 0,
+    workCompletionRate: 30,
   },
   workload: [
-    { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 10, completedCount: 8, completionRate: 80 },
-    { assigneeId: "u2", assigneeUsername: "bob", assignedCount: 5, completedCount: 1, completionRate: 20 },
+    { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 10, completedCount: 8, ignoredCount: 0, completionRate: 80, resolutionRate: 80 },
+    { assigneeId: "u2", assigneeUsername: "bob", assignedCount: 5, completedCount: 1, ignoredCount: 0, completionRate: 20, resolutionRate: 20 },
   ],
   overdueUniqueTasks: 3,
   tasks: [
@@ -97,6 +106,8 @@ const EMPTY_FIXTURE: ProjectAnalyticsDTO = {
     abandonedUniqueTasks: 0,
     remainingUniqueTasks: 0,
     uniqueTaskCompletionRate: 0,
+    ignoredUniqueTasks: 0,
+    workCompletionRate: 0,
   },
   workload: [],
   overdueUniqueTasks: 0,
@@ -153,6 +164,7 @@ describe("ProjectAnalyticsPanel", () => {
   it("resolves workload and assignee names from the directory instead of the raw username", async () => {
     h.directory.mockResolvedValue([
       { id: "u1", username: "alice", displayName: "Alice Okafor", email: "alice@example.com" },
+      { id: "u9", username: "zed", displayName: "Zed Unrelated", email: "z@example.com" },
     ]);
     h.projectAnalytics.mockResolvedValue(FIXTURE);
     mount();
@@ -164,6 +176,12 @@ describe("ProjectAnalyticsPanel", () => {
     // u2 has no directory entry — falls back to its own assigneeUsername,
     // again in both the workload bars and the per-task assignee pill.
     expect(screen.getAllByText("bob")).toHaveLength(2);
+    // Scoped, not a directory download: only the people this screen names were asked for — never the unrelated
+    // member the fixture also holds (u9), who would have appeared had the whole directory been read.
+    const asked = h.usersByIds.mock.calls.flat(2);
+    expect(asked).toEqual(expect.arrayContaining(["u1", "u2"]));
+    expect(asked).not.toContain("u9");
+    expect(screen.queryByText("Zed Unrelated")).not.toBeInTheDocument();
   });
 
   it("renders the per-task breakdown with title, status, and the overdue badge only on the overdue task", async () => {
@@ -196,3 +214,50 @@ describe("ProjectAnalyticsPanel", () => {
     expect(screen.queryByRole("button", { name: /load more/i })).not.toBeInTheDocument();
   });
 });
+
+describe("ProjectAnalyticsPanel — ignored tasks", () => {
+  const IGNORED_FIXTURE: ProjectAnalyticsDTO = {
+    ...FIXTURE,
+    completion: {
+      ...FIXTURE.completion,
+      totalUniqueTasks: 10,
+      completedUniqueTasks: 5,
+      ignoredUniqueTasks: 3,
+      abandonedUniqueTasks: 0,
+      remainingUniqueTasks: 2,
+      uniqueTaskCompletionRate: 80,
+      workCompletionRate: 50,
+    },
+    tasks: [
+      task({
+        taskId: "t-9",
+        title: "Skipped chore",
+        taskStatus: "IGNORED",
+        assignees: [{ assigneeId: "u1", assigneeUsername: "alice", status: "IGNORED", assignedAt: "2026-10-01T00:00:00.000Z" }],
+      }),
+    ],
+    workload: [
+      { assigneeId: "u1", assigneeUsername: "alice", assignedCount: 10, completedCount: 5, ignoredCount: 3, completionRate: 50, resolutionRate: 80 },
+    ],
+  };
+
+  it("shows Completed and Ignored as separate counts and lifecycle completion as the ring", async () => {
+    h.projectAnalytics.mockResolvedValue(IGNORED_FIXTURE);
+    mount();
+    const completed = await screen.findByText("Completed tasks");
+    expect(completed.parentElement).toHaveTextContent("5");
+    expect(screen.getByText("Ignored tasks").parentElement).toHaveTextContent("3");
+    expect(screen.getByRole("img", { name: "Lifecycle completion: 80%" })).toBeInTheDocument();
+  });
+
+  it("marks an ignored task Ignored (not Completed, not Abandoned) and notes ignored work per person", async () => {
+    h.projectAnalytics.mockResolvedValue(IGNORED_FIXTURE);
+    mount();
+    const row = (await screen.findByText("Skipped chore")).closest("li") as HTMLElement;
+    expect(within(row).getAllByText("Ignored").length).toBeGreaterThan(0);
+    expect(within(row).queryByText("Completed")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/abandoned/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/5\/10 \(50%\) · 3 ignored/)).toBeInTheDocument();
+  });
+});
+

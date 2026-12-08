@@ -106,8 +106,10 @@ func (w *Worker) SyncAccount(ctx context.Context, a store.ExtAccountWork) (store
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 				return w.classify(a, err), counts
 			}
-			_ = w.store.SetExtFolderState(ctx, a.OrgID, f.ID, store.ExtFolderState{
-				UIDValidity: f.UIDValidity, HighestUID: f.HighestUID, HighestModSeq: f.HighestModSeq, Err: code})
+			if serr := w.store.SetExtFolderState(ctx, a.OrgID, f.ID, store.ExtFolderState{
+				UIDValidity: f.UIDValidity, HighestUID: f.HighestUID, HighestModSeq: f.HighestModSeq, Err: code}); serr != nil {
+				w.log.Error("folder state write failed", "account", a.ID, "folder", f.ID, "err", serr)
+			}
 			// Only a classified code is logged: the error text can carry strings the
 			// remote server chose (mailbox names, usernames, certificate subjects).
 			w.log.Warn("folder sync failed", "account", a.ID, "folder", f.ID, "class", errClass(err))

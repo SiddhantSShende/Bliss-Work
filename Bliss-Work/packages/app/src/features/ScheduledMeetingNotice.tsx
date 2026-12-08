@@ -145,7 +145,11 @@ export function ScheduledMeetingNotice() {
     retry: false,
   });
 
-  const { nameOf } = useUserLabels();
+  // Scoped to the host this card names, and to nobody while no card is showing. This component is
+  // mounted on every route (MeetingHost), so an unscoped call fetched the whole directory (up to
+  // 5,000 rows) on every page load.
+  const hostUserId = call?.participants.find((p) => p.role === "HOST")?.userId;
+  const { nameOf } = useUserLabels(hostUserId ? [hostUserId] : []);
 
   if (!notice) return null;
 

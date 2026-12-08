@@ -2,7 +2,6 @@ package durable
 
 import (
 	"context"
-	"sort"
 	"sync"
 	"time"
 
@@ -87,16 +86,6 @@ func (r *Retrier[T]) Stats() (int, time.Duration) {
 		}
 	}
 	return len(r.jobs), time.Since(oldest)
-}
-
-// Snapshot returns the queued jobs oldest first, for tests and diagnostics. The
-// jobs are live; callers must not mutate them.
-func (r *Retrier[T]) Snapshot() []*Job[T] {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := append([]*Job[T](nil), r.jobs...)
-	sort.Slice(out, func(i, j int) bool { return out[i].Enqueued.Before(out[j].Enqueued) })
-	return out
 }
 
 // take returns the due, idle job with the earliest due time, marking it busy; or

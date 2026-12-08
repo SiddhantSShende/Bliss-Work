@@ -574,8 +574,7 @@
     "completion": {
       "assignmentRate": "分配完成率",
       "assignmentRateTooltip": "该范围内已完成的分配数除以全部分配数，包括拥有多个受理人的任务。",
-      "uniqueRate": "任务完成率",
-      "uniqueRateTooltip": "在剩余的每个受理人都已完成的唯一任务中所占的比例。所有人都退出或忽略的任务计为已放弃，而非已完成。"
+      "uniqueRate": "任务完成率"
     }
   },
   "projectCreationDialog": {

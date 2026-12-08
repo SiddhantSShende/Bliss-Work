@@ -196,7 +196,8 @@ func (s *Store) ClaimExtOutgoing(ctx context.Context, n int, lease time.Duration
 			return e
 		})
 		if derr != nil {
-			_ = s.FinishExtOutgoing(ctx, w.OrgID, w.ID, ExtOutgoingResult{Status: "failed", ErrCode: "decrypt_failed"})
+			ferr := s.FinishExtOutgoing(ctx, w.OrgID, w.ID, ExtOutgoingResult{Status: "failed", ErrCode: "decrypt_failed"})
+			logClaimDecryptFailure("ext_mail_outgoing", w.ID, w.OrgID, derr, ferr)
 			continue
 		}
 		out = append(out, w)

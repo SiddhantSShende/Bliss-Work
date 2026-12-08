@@ -162,5 +162,7 @@ async def _record_failure(message: str) -> None:
             await set_bypass_rls(db)
             await db.execute(_RECORD_FAIL, {"e": message[:300]})
             await db.commit()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # The failure being recorded was already logged by the caller, and this path must never raise
+        # into the roller. A failed write is still made visible instead of vanishing.
+        log.warning("meeting_sync_failure_record_failed", error=type(exc).__name__)

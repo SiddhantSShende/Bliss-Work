@@ -33,7 +33,7 @@ export function OrgActivity() {
   const { from, to } = computeRange(range);
 
   const { data: directory = [] } = useQuery({
-    queryKey: qk.directory,
+    queryKey: qk.directoryAll,
     queryFn: () => api.directory(true),
     enabled: isAdmin,
   });

@@ -133,7 +133,7 @@ func (s *Server) getJSON(ctx context.Context, endpoint string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // G704: same fixed-host endpoint, see doc comment above
+	resp, err := providerHTTPClient.Do(req) //nolint:gosec // G704: same fixed-host endpoint, see doc comment above
 	if err != nil {
 		// http.Client wraps a transport failure (DNS, connect, TLS, timeout) in
 		// a *url.Error, whose Error() string embeds the full request URL —

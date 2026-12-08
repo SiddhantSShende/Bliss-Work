@@ -79,7 +79,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/notifications", s.handleList)
 		// The sidebar badge count — lightweight alternative to fetching the
 		// full (up to 200) notification list just to count unread ones. See
-		// docs/API-LAZY-LOADING-AUDIT.md D1/S3.
+		// docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7 D1/S3.
 		r.Get("/notifications/unread-count", s.handleUnreadCount)
 		r.Post("/notifications/read-all", s.handleReadAll)
 		r.Post("/notifications/read-by-tasks", s.handleReadByTasks)

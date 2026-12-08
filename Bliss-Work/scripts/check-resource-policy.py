@@ -33,15 +33,18 @@ REPO = ROOT.parent                                  # monorepo root (holds .gith
 SANDBOX = "doc-converter"
 SANDBOX_LIMITS = {"cpus": 2.0, "memory": 1280 * 1024 * 1024, "pids": 256}
 
-# Overlay sets, each laid over docker-compose.prod.yml (the deploy uses prod + extmail + rust.d/*).
+# Configurations to evaluate. docker-compose.yml (dev) and docker-compose.prod.yml are the only two Compose
+# files; everything opt-in is a PROFILE of one of them (consolidated 2026-12-07), and the Rust-first
+# fragments in docker-compose.rust.d/ are layered over prod exactly as `make prod-deploy` does.
+#   label -> dict(base=<compose file>, files=<extra -f>, profiles=<--profile>, env=<extra environment>)
+RUST_D = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "docker-compose.rust.d").glob("*.yml"))
 OVERLAY_SETS = {
-    "deploy (prod + extmail + rust.d/*)": ["docker-compose.extmail.yml"] + sorted(
-        str(p.relative_to(ROOT)) for p in (ROOT / "docker-compose.rust.d").glob("*.yml")
-    ),
-    "deploy + registry": ["docker-compose.extmail.yml", "docker-compose.registry.yml"],
-    "prod + recording": ["docker-compose.recording.yml"],
-    "prod + crossregion": ["docker-compose.crossregion.yml"],
-    "prod + billing-staging": ["docker-compose.billing-staging.yml"],
+    "deploy (prod + rust.d/*)": dict(files=RUST_D),
+    # Pull / preloaded mode: the Makefile's compose() exports these two for nginx (see the `nginx` service).
+    "deploy + registry pull mode": dict(env={"NGINX_IMAGE": "task-board/web:ci", "WEB_DIST_TARGET": "/srv/web_dist-unused"}),
+    "prod + recording": dict(profiles=["recording"]),
+    "prod + crossregion": dict(profiles=["crossregion"]),
+    "dev + billing-staging + ws-load": dict(base="docker-compose.yml", profiles=["billing-staging", "ws-load"]),
 }
 
 # Flags that impose a CPU/memory/pid ceiling when they appear in deploy tooling.
@@ -51,9 +54,9 @@ FORBIDDEN = re.compile(
     r"\bmem_limit\b|\bmemswap_limit\b|\bcpu_quota\b|\bMemoryMax\b|\bMemoryHigh\b|\bCPUQuota\b|"
     r"\bTasksMax\b|\bGOMEMLIMIT\b)"
 )
-SCAN_PATHS = [  # deploy/pipeline tooling (NOT test harnesses, which sandbox throwaway containers)
+SCAN_PATHS = [  # deploy/pipeline tooling and developer tooling: no directory is exempt (tools/ added 2026-12-07)
     ROOT / "Makefile", ROOT / "Makefile.release", ROOT / "Jenkinsfile",
-    ROOT / "scripts", ROOT / "infra" / "deploy", ROOT / "infra" / "systemd", ROOT / "infra" / "host",
+    ROOT / "scripts", ROOT / "tools", ROOT / "infra" / "deploy", ROOT / "infra" / "systemd", ROOT / "infra" / "host",
     REPO / ".github" / "workflows",
 ]
 SKIP_FILES = {"check-resource-policy.py"}
@@ -79,17 +82,21 @@ def dummy_env_file() -> str:
     return f.name
 
 
-def compose_config(files: list[str], envs: list[str]) -> dict:
+def compose_config(files: list[str], envs: list[str], base: str = "docker-compose.prod.yml",
+                   profiles: list[str] | None = None, env: dict[str, str] | None = None) -> dict:
     cmd = ["docker", "compose"]
     for e in envs:
         cmd += ["--env-file", e]
-    cmd += ["-f", "docker-compose.prod.yml"]
+    cmd += ["-f", base]
     for f in files:
         cmd += ["-f", f]
+    for pr in profiles or []:
+        cmd += ["--profile", pr]
     cmd += ["config", "--format", "json"]
     keep = {k: v for k, v in os.environ.items()
             if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME") or k.startswith("DOCKER_")}
     keep.update(IMAGE_TAG="ci", REGISTRY_PREFIX="task-board")
+    keep.update(env or {})
     p = subprocess.run(cmd, cwd=ROOT, env=keep, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError("compose config failed: " + p.stderr.strip().splitlines()[-1][:300])
@@ -159,18 +166,31 @@ def sandbox_ok(cfg: dict) -> list[str]:
     return problems
 
 
-def flag_scan(extra: list[str]) -> list[str]:
-    hits = []
+def _is_binary(p: Path) -> bool:
+    try:
+        with p.open("rb") as fh:
+            return b"\0" in fh.read(2048)
+    except OSError:
+        return True
+
+
+def scanned_files(extra: list[str]) -> list[Path]:
+    """Every file the flag scan reads (exposed so a test can prove a given script is covered)."""
     files: list[Path] = []
     for base in SCAN_PATHS:
         if base.is_file():
             files.append(base)
         elif base.is_dir():
-            files += [p for p in base.rglob("*") if p.is_file() and p.suffix in (".sh", ".yml", ".yaml", ".service", ".timer", ".py", ".mk", "")
-                      or p.name in ("Makefile", "Jenkinsfile")]
-    files += [Path(e) for e in extra]
-    for p in files:
-        if p.name in SKIP_FILES or "node_modules" in p.parts:
+            # EVERY text file under a scanned directory: a file-extension allow-list used to skip .conf systemd
+            # drop-ins, .default env files, .mjs/.ts/.sql scripts and .md runbooks, which is an exemption by file type.
+            files += [p for p in base.rglob("*") if p.is_file() and "__pycache__" not in p.parts and not _is_binary(p)]
+    return files + [Path(e) for e in extra]
+
+
+def flag_scan(extra: list[str]) -> list[str]:
+    hits = []
+    for p in scanned_files(extra):
+        if p.name in SKIP_FILES or "node_modules" in p.parts or "__pycache__" in p.parts:
             continue
         try:
             lines = p.read_text(errors="ignore").splitlines()
@@ -203,9 +223,10 @@ def main() -> int:
         envfile = dummy_env_file()
         envs.append(envfile)               # last, so it wins over the blank example values
         try:
-            for label, files in OVERLAY_SETS.items():
-                files = [f for f in files if (ROOT / f).is_file()] + a.extra_compose
-                cfg = compose_config(files, envs)
+            for label, spec in OVERLAY_SETS.items():
+                files = [f for f in spec.get("files", []) if (ROOT / f).is_file()] + a.extra_compose
+                cfg = compose_config(files, envs, spec.get("base", "docker-compose.prod.yml"),
+                                     spec.get("profiles"), spec.get("env"))
                 v = limit_violations(cfg)
                 check(not v, f"[{label}] no CPU/memory/pid caps outside {SANDBOX}" + ("" if not v else " -> " + "; ".join(v[:4])))
                 ri = reservation_issues(cfg)

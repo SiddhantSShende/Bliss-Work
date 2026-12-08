@@ -23,6 +23,7 @@ export const DEFAULT_LOCALE: Locale = 'en';
 
 const enResources: Record<string, object> = {
   account: require('../../../../packages/app/src/i18n/locales/en/account.json'),
+  activityMeasurement: require('../../../../packages/app/src/i18n/locales/en/activityMeasurement.json'),
   appShell: require('../../../../packages/app/src/i18n/locales/en/appShell.json'),
   auth: require('../../../../packages/app/src/i18n/locales/en/auth.json'),
   billing: require('../../../../packages/app/src/i18n/locales/en/billing.json'),
@@ -34,6 +35,8 @@ const enResources: Record<string, object> = {
   common: require('../../../../packages/app/src/i18n/locales/en/common.json'),
   composer: require('../../../../packages/app/src/i18n/locales/en/composer.json'),
   desktop: require('../../../../packages/app/src/i18n/locales/en/desktop.json'),
+  extmail: require('../../../../packages/app/src/i18n/locales/en/extmail.json'),
+  featureControl: require('../../../../packages/app/src/i18n/locales/en/featureControl.json'),
   mail: require('../../../../packages/app/src/i18n/locales/en/mail.json'),
   meetings: require('../../../../packages/app/src/i18n/locales/en/meetings.json'),
   members: require('../../../../packages/app/src/i18n/locales/en/members.json'),
@@ -41,6 +44,7 @@ const enResources: Record<string, object> = {
   settings: require('../../../../packages/app/src/i18n/locales/en/settings.json'),
   shell: require('../../../../packages/app/src/i18n/locales/en/shell.json'),
   stickies: require('../../../../packages/app/src/i18n/locales/en/stickies.json'),
+  subscription: require('../../../../packages/app/src/i18n/locales/en/subscription.json'),
   tasks: require('../../../../packages/app/src/i18n/locales/en/tasks.json'),
 };
 

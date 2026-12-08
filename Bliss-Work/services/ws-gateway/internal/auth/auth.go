@@ -123,9 +123,18 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 		jwt.WithValidate(true),
 		jwt.WithIssuer(v.issuer),
 		jwt.WithAcceptableSkew(30*time.Second),
+		jwt.WithRequiredClaim("exp"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("parse/verify token: %w", err)
+	}
+	// jwx treats a zero Unix expiration (exp: 0) like an absent one and skips its own expiry
+	// check, and WithRequiredClaim only checks presence. Without this guard a token with
+	// "exp": 0 would be accepted by every HTTP path (TURN, presence) indefinitely. Every
+	// platform issuer sets exp and the shared Go verifier and the Rust verifier already
+	// refuse such tokens; see services/shared/jwtauth.
+	if exp := parsed.Expiration(); exp.IsZero() || exp.Unix() == 0 {
+		return nil, errors.New("token missing exp claim")
 	}
 
 	claims := &Claims{

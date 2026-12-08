@@ -3,7 +3,7 @@
 //! command timeouts for the authz publisher; 250 ms for the rate limiter). Never connects at construction;
 //! any failure drops the connection so the next call reconnects.
 //!
-//! docs/migration/rust/auth-svc-migration.md (section "Merged record: auth-svc requests to the lead") asks for these commands to move into `bliss-redis`; until then this module is auth-svc's own.
+//! docs/migration/rust/SERVICE_MIGRATIONS.md (section "auth-svc") asks for these commands to move into `bliss-redis`; until then this module is auth-svc's own.
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 

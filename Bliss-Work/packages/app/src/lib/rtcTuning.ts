@@ -1,5 +1,3 @@
-import { ScreenSharePresets, type ScreenShareCaptureOptions, type TrackPublishDefaults } from "livekit-client";
-
 /**
  * Screen-share publish/capture tuning shared by the SFU room (useCallRoom.ts)
  * and the 1:1 peer connection (callManager.ts).
@@ -15,6 +13,17 @@ import { ScreenSharePresets, type ScreenShareCaptureOptions, type TrackPublishDe
  * fine. The fallback simulcast layer livekit derives on its own is half
  * resolution (960x540), which is not enough to read body text.
  *
+ * ── No `livekit-client` import in THIS file ─────────────────────────────────
+ * callManager.ts (1:1 calls) is part of the signed-in shell and imports this
+ * module for `tuneScreenSender`/`restoreCameraSender`. A value import of
+ * livekit-client here put the whole WebRTC SFU client (~155 kB gzip) in every
+ * signed-in user's shell download, defeating CallRoomLazy. The numbers the
+ * sender needs are therefore plain literals below, and everything that needs
+ * livekit's own preset OBJECTS (VideoPreset instances) lives in
+ * rtcTuningLivekit.ts, which only the lazy CallRoom chunk imports.
+ * rtcTuning.test.ts asserts the literals equal the library presets, so a
+ * livekit upgrade that changes them fails a test instead of drifting silently.
+ *
  * What is NOT changed, deliberately: `degradationPreference`. livekit-client
  * already sets `maintain-resolution` for screen shares (text stays readable and
  * frame rate yields under congestion), and the codec stays VP8 — VP9/AV1 screen
@@ -23,29 +32,9 @@ import { ScreenSharePresets, type ScreenShareCaptureOptions, type TrackPublishDe
  */
 
 /** 1080p at 30 fps. The bitrate is a CEILING, not a target: the sender's
- *  congestion control still ramps down on a constrained uplink. */
-export const SCREEN_SHARE_ENCODING = ScreenSharePresets.h1080fps30.encoding;
-
-/** One fallback layer for viewers who cannot take the full one (small tile,
- *  poor downlink): 720p keeps UI text legible where livekit's own derived
- *  layer (half of the source) does not. */
-export const SCREEN_SHARE_FALLBACK_LAYERS = [ScreenSharePresets.h720fps15];
-
-/** The room-level publish defaults for screen shares. Spread into
- *  `publishDefaults`; carries nothing for camera or microphone. */
-export const SCREEN_SHARE_PUBLISH_DEFAULTS: Pick<TrackPublishDefaults, "screenShareEncoding" | "screenShareSimulcastLayers"> = {
-  screenShareEncoding: SCREEN_SHARE_ENCODING,
-  screenShareSimulcastLayers: SCREEN_SHARE_FALLBACK_LAYERS,
-};
-
-/**
- * Capture options for a screen share. `contentHint: "detail"` tells the encoder
- * this is UI/text, to be kept sharp — browsers infer it for getDisplayMedia, but
- * Electron's desktopCapturer path is not guaranteed to, so it is stated.
- */
-export function screenShareCaptureOptions(extra?: ScreenShareCaptureOptions): ScreenShareCaptureOptions {
-  return { contentHint: "detail", resolution: ScreenSharePresets.h1080fps30.resolution, ...extra };
-}
+ *  congestion control still ramps down on a constrained uplink.
+ *  Equal to livekit's `ScreenSharePresets.h1080fps30.encoding` (asserted in tests). */
+export const SCREEN_SHARE_ENCODING = { maxBitrate: 5_000_000, maxFramerate: 30, priority: "medium" } as const;
 
 /**
  * 1:1 path: apply the same intent to a bare RTCRtpSender. Without it the browser

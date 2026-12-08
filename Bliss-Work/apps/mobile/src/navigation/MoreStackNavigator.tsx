@@ -21,6 +21,7 @@ import { ChannelMembersScreen } from '../screens/more/ChannelMembersScreen';
 import { ChannelFilesScreen } from '../screens/more/ChannelFilesScreen';
 import { StarHistoryScreen } from '../screens/more/StarHistoryScreen';
 import { ChannelSettingsScreen } from '../screens/more/ChannelSettingsScreen';
+import { gated } from '../featureControl/gates';
 import type { MoreStackParamList } from './types';
 import { aboveBar, behindBar, useBarInset } from './barInset';
 
@@ -40,19 +41,19 @@ export function MoreStackNavigator() {
       <Stack.Screen name="ActiveSessions" component={ActiveSessionsScreen} options={behindBar} />
       <Stack.Screen name="MyActivity" component={MyActivityScreen} options={behindBar} />
       <Stack.Screen name="About" component={AboutScreen} />
-      <Stack.Screen name="Members" component={MembersScreen} options={behindBar} />
-      <Stack.Screen name="MemberDetail" component={MemberDetailScreen} />
+      <Stack.Screen name="Members" component={gated(MembersScreen, 'module.members')} options={behindBar} />
+      <Stack.Screen name="MemberDetail" component={gated(MemberDetailScreen, 'module.members')} />
       <Stack.Screen name="Org" component={OrgScreen} options={behindBar} />
-      <Stack.Screen name="Mail" component={MailListScreen} options={behindBar} />
-      <Stack.Screen name="MailDetail" component={MailDetailScreen} />
-      <Stack.Screen name="MailCompose" component={MailComposeScreen} options={{ animation: 'slide_from_bottom' }} />
-      <Stack.Screen name="Channels" component={ChannelsListScreen} options={behindBar} />
-      <Stack.Screen name="CreateChannel" component={CreateChannelScreen} />
-      <Stack.Screen name="ChannelDetail" component={ChannelDetailScreen} />
-      <Stack.Screen name="ChannelConversation" component={ChannelConversationScreen} />
-      <Stack.Screen name="ChannelMembers" component={ChannelMembersScreen} />
-      <Stack.Screen name="ChannelFiles" component={ChannelFilesScreen} />
-      <Stack.Screen name="ChannelSettings" component={ChannelSettingsScreen} />
+      <Stack.Screen name="Mail" component={gated(MailListScreen, 'module.mail')} options={behindBar} />
+      <Stack.Screen name="MailDetail" component={gated(MailDetailScreen, 'module.mail')} />
+      <Stack.Screen name="MailCompose" component={gated(MailComposeScreen, 'module.mail')} options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="Channels" component={gated(ChannelsListScreen, 'module.channels')} options={behindBar} />
+      <Stack.Screen name="CreateChannel" component={gated(CreateChannelScreen, 'module.channels')} />
+      <Stack.Screen name="ChannelDetail" component={gated(ChannelDetailScreen, 'module.channels')} />
+      <Stack.Screen name="ChannelConversation" component={gated(ChannelConversationScreen, 'module.channels')} />
+      <Stack.Screen name="ChannelMembers" component={gated(ChannelMembersScreen, 'module.channels')} />
+      <Stack.Screen name="ChannelFiles" component={gated(ChannelFilesScreen, 'module.channels')} />
+      <Stack.Screen name="ChannelSettings" component={gated(ChannelSettingsScreen, 'module.channels')} />
     </Stack.Navigator>
   );
 }

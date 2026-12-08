@@ -25,6 +25,9 @@ const CAROL = person("u-carol", "carol");
 const api = {
   tasksSent: vi.fn(async (_params?: { limit?: number; offset?: number; includeIgnored?: boolean }) => [] as SentTaskDTO[]),
   directory: vi.fn(async (): Promise<UserDTO[]> => []),
+  // useUserLabels(ids) asks auth-svc for exactly the people it names (no gateway in this harness); answer from the
+  // same fixture as `directory`, narrowed to the ids asked for.
+  usersByIds: vi.fn(async (ids: string[]): Promise<UserDTO[]> => ((await api.directory()) ?? []).filter((u) => ids.includes(u.id))),
   directoryPage: vi.fn(pagedDirectory([ALICE, BOB, CAROL])),
   taskSchedules: vi.fn(async () => [] as ScheduledTaskDTO[]),
   channels: vi.fn(async () => CHANNELS as ChannelDTO[]),
@@ -472,10 +475,17 @@ describe("MyTasksBoard scheduled assignments", () => {
   it("resolves an assignee's directory display name instead of their raw username", async () => {
     api.directory.mockResolvedValueOnce([
       { ...ALICE, displayName: "Alice Okafor" },
+      { ...person("u-zed", "zed"), displayName: "Zed Unrelated" },
     ]);
     await showScheduled(scheduled({ assignees: people }));
 
     expect(screen.getByText("Alice Okafor, bob")).toBeInTheDocument();
+    // Scoped, not a directory download: only the schedule's assignees were asked for, never the unrelated
+    // member (Zed — in neither the board's people, its tasks' participants nor the schedule) the fixture also holds.
+    const asked = api.usersByIds.mock.calls.flat(2);
+    expect(asked).toEqual(expect.arrayContaining(["u-alice", "u-bob"]));
+    expect(asked).not.toContain("u-zed");
+    expect(screen.queryByText("Zed Unrelated")).not.toBeInTheDocument();
   });
 
   it("falls back to the schedule's own displayName when the directory has no entry for that person", async () => {

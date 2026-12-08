@@ -1,5 +1,5 @@
 """`POST /projects/{id}/complete` — mark a project COMPLETED once every task
-filed under it is done.
+filed under it has reached the end of its lifecycle (completed or ignored).
 
 Only the project's creator or an org_admin may complete it (see Principal.roles,
 minted into the JWT by auth-svc — the same role gate require_org_admin uses).
@@ -8,10 +8,13 @@ _AUTHORIZED_PROJECT (sender/assignee of a task or schedule in the project): an
 org_admin completing a project they are not personally working in is exactly
 the case that rule would wrongly exclude.
 
-"Every task done" reuses the same per-task completed/abandoned/remaining rule
-project_analytics (tasks_analytics.py) computes — a task counts only when it
-is COMPLETED, never ABANDONED (every assignee left/ignored it is not "done",
-it's unresolved work nobody is doing).
+"Every task closed" uses the same per-task lifecycle rule project_analytics
+(tasks_analytics.py) computes, defined once in ..lifecycle: a task counts when
+it is COMPLETED or IGNORED (nobody remains and every row was an Ignore — the
+work was intentionally excluded, so it no longer holds the project open). A task
+still in progress, or ABANDONED (somebody Left and nobody remains — unresolved
+work nobody is doing), keeps the project open. An ignored task that is later
+reassigned or reopened is SENT again and blocks completion again.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from crypto import cryptor
 from ..auth import Principal, PrincipalDep
 from ..db import session, set_org_context
 from ..db_errors import is_unique_violation
+from ..lifecycle import PER_TASK_COUNTS_SQL, tally
 from ..projects import fetch_channel_members, normalize_project_name, project_name_hash
 from ..schemas import CreateProjectRequest, ProjectDTO
 from .projects_read import _can_complete, _channel_ids
@@ -74,33 +78,24 @@ async def complete_project(project_id: str, principal: Principal = PrincipalDep)
         if project.status == "COMPLETED":
             raise HTTPException(status_code=409, detail="project is already completed")
 
-        # Per-task completion rule, computed in SQL — the same one
-        # project_analytics uses for its aggregate completion metrics, here
-        # collapsed to just the two booleans this route needs.
-        counts = (
+        # Per-task lifecycle counts, computed in SQL (lifecycle.PER_TASK_COUNTS_SQL) and
+        # classified by the shared rule — the same one project_analytics reports.
+        per_task = (
             await db.execute(
                 text(
-                    "SELECT COUNT(*) AS total, "
-                    "       COUNT(*) FILTER (WHERE remaining = 0) AS abandoned, "
-                    "       COUNT(*) FILTER (WHERE remaining > 0 AND remaining_incomplete > 0) AS incomplete "
-                    "FROM ("
-                    "    SELECT t.id, "
-                    "           COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
-                    "           COUNT(*) FILTER ("
-                    "               WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
-                    "           ) AS remaining_incomplete "
-                    "    FROM tasks t "
-                    "    JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
-                    "    WHERE t.org_id = :org AND t.project_id = :pid "
-                    "    GROUP BY t.id"
-                    ") per_task"
+                    "SELECT ta.task_id, " + PER_TASK_COUNTS_SQL + " "
+                    "FROM tasks t "
+                    "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
+                    "WHERE t.org_id = :org AND t.project_id = :pid "
+                    "GROUP BY ta.task_id"
                 ),
                 {"org": org_id, "pid": canonical_id},
             )
-        ).first()
-        if counts.total == 0:
+        ).all()
+        lifecycle = tally(per_task)
+        if lifecycle.total == 0:
             raise HTTPException(status_code=409, detail="project has no tasks")
-        if counts.abandoned > 0 or counts.incomplete > 0:
+        if lifecycle.closed != lifecycle.total:
             raise HTTPException(status_code=409, detail="project has tasks that are not completed")
 
         name = await cryptor().decrypt(db, org_id, project.name_enc)

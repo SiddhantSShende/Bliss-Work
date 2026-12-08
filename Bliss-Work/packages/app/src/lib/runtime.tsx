@@ -53,7 +53,6 @@ export function RuntimeProvider({
       graphBase: config.graphBase,
       stickyBase: config.stickyBase,
       integrationsBase: config.integrationsBase,
-      billingBase: config.billingBase,
       presenceBase,
       // Pre-flight: a token that has already expired (the machine slept, or a
       // background tab's throttled timer never fired the proactive refresh) is

@@ -130,6 +130,69 @@ describe("TelemetryBridge — web (renderer measures idle itself, unchanged)", (
   });
 });
 
+describe("TelemetryBridge — beacon cadence follows tab visibility", () => {
+  /** When each beacon left, on the fake clock. */
+  function stampBeacons(): number[] {
+    const at: number[] = [];
+    mocks.api.sendBeacon.mockImplementation(async (p: FlushPayload) => {
+      payloads.push(p);
+      at.push(Date.now());
+      return { sessionId: "s1", accepted: p.events.length };
+    });
+    return at;
+  }
+
+  it("a visible tab beacons every ~30 s (unchanged)", async () => {
+    const at = stampBeacons();
+    mount();
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(at.length).toBeGreaterThanOrEqual(18);
+    expect(at.length).toBeLessThanOrEqual(24);
+  });
+
+  it("a hidden tab beacons ~every 90 s, not every 30 s — and never goes quiet for the server's 180 s session timeout", async () => {
+    const at = stampBeacons();
+    mount();
+    await vi.advanceTimersByTimeAsync(5_000);
+    act(() => setVisibility("hidden"));
+    await vi.advanceTimersByTimeAsync(5_000); // the flush-on-hide settles
+    at.length = 0;
+
+    await vi.advanceTimersByTimeAsync(30 * MIN);
+
+    // 30 min / 90 s = 20. At the old 30 s cadence this was ~60 (and the heartbeat timer added nothing).
+    expect(at.length).toBeGreaterThanOrEqual(18);
+    expect(at.length).toBeLessThanOrEqual(24);
+    const gaps = at.slice(1).map((t, i) => t - at[i]!);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(120_000); // telemetry-svc closes a session after 180 s of silence
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(60_000); // and the two timers (flush + heartbeat) do not double up
+  });
+
+  it("a tab that STARTS hidden (opened in the background) beacons at the hidden cadence from the first tick", async () => {
+    const at = stampBeacons();
+    setVisibility("hidden");
+    mount();
+    at.length = 0;
+    await vi.advanceTimersByTimeAsync(30 * MIN);
+    expect(at.length).toBeLessThanOrEqual(24);
+    expect(at.length).toBeGreaterThanOrEqual(18);
+    const gaps = at.slice(1).map((t, i) => t - at[i]!);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it("returning to the tab restores the 30 s cadence", async () => {
+    const at = stampBeacons();
+    mount();
+    act(() => setVisibility("hidden"));
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    act(() => setVisibility("visible"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    at.length = 0;
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(at.length).toBeGreaterThanOrEqual(18);
+  });
+});
+
 describe("TelemetryBridge — desktop with OS-level activity tracking", () => {
   beforeEach(() => {
     mocks.config.osActivityTracking = true;

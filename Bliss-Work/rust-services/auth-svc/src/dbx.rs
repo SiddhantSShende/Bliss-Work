@@ -10,7 +10,7 @@
 //! * [`rescope_to_org`] / [`bypass_off`]: the legacy create-org flow starts under bypass for the slug
 //!   probe, then turns bypass off and binds the new org INSIDE the same transaction. `bliss_db::Tx`
 //!   fixes the scope at `begin`, so this module issues the same two transaction-local `set_config`
-//!   statements the legacy code issues (see docs/migration/rust/auth-svc-migration.md (section "Merged record: auth-svc requests to the lead"): a `Tx::rescope` in `bliss-db` would be the
+//!   statements the legacy code issues (see docs/migration/rust/SERVICE_MIGRATIONS.md (section "auth-svc"): a `Tx::rescope` in `bliss-db` would be the
 //!   typed home for it).
 //!
 //! ## Timestamps

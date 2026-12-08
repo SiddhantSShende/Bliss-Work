@@ -600,8 +600,7 @@
     "completion": {
       "assignmentRate": "Taxa de conclusão de atribuições",
       "assignmentRateTooltip": "Atribuições concluídas divididas por todas as atribuições no escopo, incluindo tarefas com vários atribuídos.",
-      "uniqueRate": "Taxa de conclusão de tarefas",
-      "uniqueRateTooltip": "Proporção de tarefas únicas em que cada atribuído restante a concluiu. Uma tarefa que todos abandonaram ou ignoraram é contada como abandonada, não como concluída."
+      "uniqueRate": "Taxa de conclusão de tarefas"
     }
   },
   "projectCreationDialog": {

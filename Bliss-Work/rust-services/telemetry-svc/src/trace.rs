@@ -13,7 +13,7 @@
 //! context for the request (same trace id, fresh span id; a fresh root when the header is absent or invalid), keep it
 //! in a task-local for the request, and stamp a child `traceparent` (+ `tracestate` when the parent carried a valid
 //! one) on every outbound HTTP call. Spans are NOT created or exported: that needs the OpenTelemetry SDK and an OTLP
-//! exporter, none of which is in `Cargo.lock` (see `docs/migration/rust/telemetry-svc-migration.md (section "Merged record: telemetry-svc requests to the lead")` NEW-CRATES-NEEDED). Everything here is inert unless
+//! exporter, none of which is in `Cargo.lock` (see `docs/migration/rust/SERVICE_MIGRATIONS.md (section "telemetry-svc")` NEW-CRATES-NEEDED). Everything here is inert unless
 //! [`enable`] is called, which `main` does only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, exactly the legacy gate.
 //!
 //! STATUS: written without a compiler; never compiled or executed.

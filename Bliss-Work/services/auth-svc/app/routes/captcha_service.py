@@ -110,22 +110,6 @@ class _CaptchaStore:
             return None
         return value_hash, attempts
 
-    async def bump_attempts(self, captcha_id: str) -> int:
-        """New attempt count after incrementing."""
-        if self._redis is not None:
-            try:
-                return int(await self._redis.hincrby(f"captcha:{captcha_id}", "a", 1))
-            except Exception as exc:  # noqa: BLE001 - degrade to in-process
-                log.warning("captcha_redis_error", error=str(exc))
-                return settings.captcha_max_attempts  # unknown -> treat as exhausted, fail closed
-        entry = self._local.get(captcha_id)
-        if entry is None:
-            return settings.captcha_max_attempts
-        value_hash, expires_at, attempts = entry
-        attempts += 1
-        self._local[captcha_id] = (value_hash, expires_at, attempts)
-        return attempts
-
     async def invalidate(self, captcha_id: str) -> None:
         """Single-use enforcement point: called on successful validation AND
         once attempts are exhausted, so neither path leaves the entry usable."""

@@ -1,0 +1,123 @@
+{
+  "expected": {
+    "configVersion": 9,
+    "etag": "\"fc1-c940d823b1426d6ddbdfbc9e045abcea\"",
+    "features": {
+      "feature.mail.external": false,
+      "feature.members.activity": true,
+      "feature.tasks.export": false,
+      "module.analytics": true,
+      "module.channels": true,
+      "module.chats": false,
+      "module.mail": false,
+      "module.meetings": true,
+      "module.members": true,
+      "module.tasks": true
+    },
+    "killSwitches": [
+      "module.chats"
+    ],
+    "maxStaleSeconds": 604800,
+    "schemaVersion": 1,
+    "sources": {
+      "global": 7,
+      "organization": 2
+    },
+    "ttlSeconds": 900,
+    "ui": {
+      "dashboardWidgets": {
+        "hidden": [
+          "activityPulse"
+        ],
+        "order": [
+          "statusFlow",
+          "kpis",
+          "projectPerformance",
+          "personWorkload",
+          "workloadVsCompletion",
+          "statusDistribution",
+          "activityPulse"
+        ]
+      },
+      "notice": {
+        "expiresAt": "2026-12-31T00:00:00Z",
+        "id": "maint-1",
+        "severity": "warning",
+        "text": {
+          "en": "Maintenance tonight",
+          "fr": "Maintenance ce soir"
+        }
+      }
+    },
+    "updatedAt": "2026-12-07T10:00:00Z",
+    "version": {
+      "enforcement": "restrict",
+      "message": {
+        "en": "Open the Microsoft Store and choose Get updates."
+      },
+      "minimum": "0.3.0",
+      "recommended": "0.4.0",
+      "state": "update_available",
+      "storeUrl": "https://apps.microsoft.com/detail/blisswork"
+    }
+  },
+  "inputs": {
+    "clientVersion": "0.3.27",
+    "global": {
+      "desktop": {
+        "enforcement": "restrict",
+        "message": {
+          "en": "Open the Microsoft Store and choose Get updates."
+        },
+        "minimumSupportedVersion": "0.3.0",
+        "recommendedVersion": "0.4.0",
+        "storeUrl": "https://apps.microsoft.com/detail/blisswork"
+      },
+      "features": {
+        "feature.tasks.export": {
+          "enabled": false
+        }
+      },
+      "killSwitches": [
+        "module.chats"
+      ],
+      "refresh": {
+        "maxStaleSeconds": 604800,
+        "ttlSeconds": 900
+      },
+      "schemaVersion": 1,
+      "ui": {
+        "dashboardWidgets": {
+          "hidden": [
+            "activityPulse"
+          ],
+          "order": [
+            "statusFlow",
+            "kpis"
+          ]
+        },
+        "notice": {
+          "expiresAt": "2026-12-31T00:00:00Z",
+          "id": "maint-1",
+          "severity": "warning",
+          "text": {
+            "en": "Maintenance tonight",
+            "fr": "Maintenance ce soir"
+          }
+        }
+      }
+    },
+    "globalVersion": 7,
+    "now": "2026-12-07T12:00:00Z",
+    "orgVersion": 2,
+    "organization": {
+      "features": {
+        "module.mail": {
+          "enabled": false
+        }
+      },
+      "schemaVersion": 1
+    },
+    "updatedAt": "2026-12-07T10:00:00Z"
+  }
+}

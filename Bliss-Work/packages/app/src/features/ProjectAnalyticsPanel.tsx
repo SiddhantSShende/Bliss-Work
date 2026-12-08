@@ -99,9 +99,10 @@ export function ProjectAnalyticsPanel({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <KpiTile label={t("tasks:analytics.project.totalTasks")} value={String(first.completion.totalUniqueTasks)} />
         <KpiTile label={t("tasks:analytics.project.completedTasks")} value={String(first.completion.completedUniqueTasks)} />
+        <KpiTile label={t("tasks:analytics.project.ignoredTasks")} value={String(first.completion.ignoredUniqueTasks)} />
         <KpiTile label={t("tasks:analytics.project.overdueTasks")} value={String(first.overdueUniqueTasks)} />
         <KpiTile label={t("tasks:analytics.project.remainingTasks")} value={String(first.completion.remainingUniqueTasks)} />
       </div>
@@ -140,8 +141,9 @@ export function ProjectAnalyticsPanel({ projectId }: { projectId: string }) {
   );
 }
 
-const TASK_STATUS_TONE: Record<ProjectTaskStatus, "success" | "accent" | "warning"> = {
+const TASK_STATUS_TONE: Record<ProjectTaskStatus, "success" | "accent" | "warning" | "neutral"> = {
   COMPLETED: "success",
+  IGNORED: "neutral",
   IN_PROGRESS: "accent",
   ABANDONED: "warning",
 };

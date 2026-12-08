@@ -1,0 +1,25 @@
+-- 0052_task_discussions_rls.sql — put task_discussions behind the standard org_isolation policy (CQ-033).
+--
+-- 0035_task_discussions.sql created the table with no RLS and justified it ("matching threads/thread_members") by
+-- store-layer gating. That left it the only org-bearing messaging table outside the policy. This migration brings it
+-- in line using the service's single helper (0026), so the table gets exactly what every other tenant table has:
+-- ENABLE + FORCE ROW LEVEL SECURITY and the fail-closed `org_isolation` policy (org_id = app.org_id, or app.bypass_rls = on).
+--
+-- 0035 is NOT edited: the runner records a checksum per applied file and refuses to start when one changes, so the
+-- now-stale "No RLS policy" comment in 0035 stays as history and this file supersedes it.
+--
+-- Why this is safe for the running code (all verified against internal/store/task_discussions.go, the only code that
+-- touches the table): every read and write already runs inside withOrg(), which does set_config('app.org_id', …, true)
+-- before the first statement, and the reads additionally carry `td.org_id = $1`. The backfill UPDATE of thread_id
+-- (SendTaskDiscussionMessage) is inside withOrg too. Nothing reads the table without an org context, and no trigger or
+-- SECURITY DEFINER function references it. Foreign-key cascades from conversations/channels (ON DELETE CASCADE) are
+-- referential actions, which PostgreSQL performs without row-level security, so org purge and channel deletion still
+-- remove the rows (exercised by task_discussions_rls_db_test.go).
+--
+-- IDEMPOTENT and ADDITIVE: apply_org_isolation() only enables/forces RLS and creates the policy when it is missing; it does
+-- nothing on a re-run, and nothing if the table does not exist yet. No data is read or changed. Rollback (manual, never run at
+-- startup): rollback/0052_task_discussions_rls_down.sql.
+--
+-- Ordering: depends on 0026 (the helper) and 0035 (the table); both sort before 0052.
+
+SELECT apply_org_isolation('task_discussions');

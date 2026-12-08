@@ -9,10 +9,11 @@
 #   RECONCILE_DRY_RUN=1 bash scripts/run-billing-reconciliation.sh   # report only
 #
 # ── STAGING ONLY, today ──────────────────────────────────────────────────────
-# billing-svc is not yet a service in docker-compose.prod.yml — it currently
-# runs only in the isolated ../docker-compose.billing-staging.yml stack (see
-# that file's header) for Razorpay test-mode verification. This script's
-# default COMPOSE_FILE and service name point at THAT stack. Once billing-svc
+# billing-svc is not a service in docker-compose.prod.yml (it is decommissioned in
+# production) — it runs only in the isolated `billing-staging` profile of
+# docker-compose.yml (see the header above billing-staging-postgres there) for
+# Razorpay test-mode verification. This script's default COMPOSE_FILE, profile and
+# service name point at THAT stack. Once billing-svc
 # is added to docker-compose.prod.yml, point COMPOSE_FILE at it and change
 # SERVICE_NAME below to match — do not repoint this script at a production
 # compose file before that service exists there.
@@ -34,8 +35,12 @@ set -Eeuo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose-job.sh"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="${COMPOSE_FILE:-$REPO_DIR/docker-compose.billing-staging.yml}"
+COMPOSE_FILE="${COMPOSE_FILE:-$REPO_DIR/docker-compose.yml}"
 SERVICE_NAME="${SERVICE_NAME:-billing-svc-staging}"
+# The staging stack is a compose PROFILE of docker-compose.yml. COMPOSE_PROFILES must survive
+# `sudo` like COMPOSE_FILE does, hence COMPOSE_SUDO_ENV_VARS (see scripts/lib/compose-job.sh).
+export COMPOSE_PROFILES="${COMPOSE_PROFILES:-billing-staging}"
+COMPOSE_SUDO_ENV_VARS="${COMPOSE_SUDO_ENV_VARS:-} COMPOSE_PROFILES"
 export COMPOSE_FILE
 cd "$REPO_DIR"
 

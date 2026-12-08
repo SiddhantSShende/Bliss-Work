@@ -99,13 +99,20 @@ func (c *Consumer) WithParker(p durable.Parker, pol durable.ParkPolicy) *Consume
 
 // NewConsumer builds the shared-group reader.
 func NewConsumer(brokers []string, r *Router, log *slog.Logger) *Consumer {
-	reader := kafka.NewReader(kafka.ReaderConfig{
+	reader := kafka.NewReader(readerConfig(brokers))
+	return &Consumer{reader: reader, router: r, log: log, park: DefaultParkPolicy}
+}
+
+// readerConfig is the shared-group reader configuration, separate from
+// NewConsumer so a test can assert the tuning without dialling a broker.
+func readerConfig(brokers []string) kafka.ReaderConfig {
+	return kafka.ReaderConfig{
 		Brokers:     brokers,
 		GroupID:     ConsumerGroup,
 		GroupTopics: contract.FanoutTopics,
 		MinBytes:    1,
 		MaxBytes:    10e6,
-		MaxWait:     250 * time.Millisecond,
+		MaxWait:     kafkaauth.MaxWait(kafkaauth.DefaultMaxWait),
 		// StartOffset applies only to a group with no committed offset — the
 		// very first start. LastOffset means a brand-new deployment does not
 		// replay the topic's whole retention into everyone's outbox; after
@@ -115,8 +122,7 @@ func NewConsumer(brokers []string, r *Router, log *slog.Logger) *Consumer {
 		StartOffset:    kafka.LastOffset,
 		CommitInterval: time.Second,
 		Dialer:         kafkaauth.Dialer(),
-	})
-	return &Consumer{reader: reader, router: r, log: log, park: DefaultParkPolicy}
+	}
 }
 
 // deliver takes one record to a finished state and reports whether its offset

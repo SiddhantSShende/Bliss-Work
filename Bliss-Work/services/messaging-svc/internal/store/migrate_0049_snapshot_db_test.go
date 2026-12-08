@@ -11,7 +11,7 @@ package store
 //
 // scripts/… are not involved: a snapshot is produced with pg_dump (schema + call tables + ledger) from a
 // read-only session, restored into an isolated container, and thrown away. See
-// docs/deployment/meeting-reconciliation-deploy.md §2.
+// docs/architecture/meeting-lifecycle.md (Rollout of migration 0049 section).
 //
 // What it pins down, in order: the lock behaviour BEFORE the migration (a competing lock makes the ALTER
 // fail fast instead of queuing every join/leave behind it, and rolls back cleanly), the schema AFTER

@@ -6,8 +6,7 @@ package events
 const (
 	TopicMessaging = "messaging.events.v1" // key = conversationId
 	TopicTask      = "task.events.v1"      // key = taskId
-	TopicNotif     = "notification.events.v1"
-	TopicAuth      = "auth.events" // key = userId
+	TopicAuth      = "auth.events"         // key = userId
 )
 
 // MaxPayloadBytes keeps a single serialized event below Kafka's default 1 MiB

@@ -117,12 +117,6 @@ type Options struct {
 	SnapshotTTL time.Duration
 }
 
-// New constructs a Broadcaster. `fanout` may be nil in tests, in which case
-// transitions reach only this node's sockets.
-func New(h *hub.Hub, st *store.Store, f *push.Fanout, log *slog.Logger) *Broadcaster {
-	return NewWithOptions(h, st, f, log, Options{})
-}
-
 // NewWithOptions is New with batching and snapshot caching configured.
 func NewWithOptions(h *hub.Hub, st *store.Store, f *push.Fanout, log *slog.Logger, opt Options) *Broadcaster {
 	b := &Broadcaster{hub: h, store: st, fanout: f, log: log}

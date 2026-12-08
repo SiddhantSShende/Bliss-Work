@@ -16,6 +16,7 @@ from .. import events
 from ..allocation import AllocationError, AllocationSelection, derive_title_and_project
 from ..auth import Principal, PrincipalDep
 from ..config import settings
+from ..http_clients import messaging_client
 from crypto import cryptor
 from ..db import session, set_org_context
 from ..db_errors import is_unique_violation
@@ -66,12 +67,13 @@ async def _resolve_channel_members(
     headers = {"X-Internal-Token": settings.messaging_internal_token}
     url = f"{settings.messaging_internal_base}/internal/channels/{channel_id}/members"
     params = {"orgId": org_id, "callerId": caller_id}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
-        try:
-            resp = await client.get(url, headers=headers, params=params)
-        except httpx.HTTPError as exc:
-            log.warning("channel_members_fetch_failed", channel_id=channel_id, error=str(exc))
-            raise HTTPException(status_code=503, detail="messaging service unreachable") from exc
+    try:
+        resp = await messaging_client().get(
+            url, headers=headers, params=params, timeout=httpx.Timeout(5.0, connect=2.0)
+        )
+    except httpx.HTTPError as exc:
+        log.warning("channel_members_fetch_failed", channel_id=channel_id, error=str(exc))
+        raise HTTPException(status_code=503, detail="messaging service unreachable") from exc
     if resp.status_code == 404:
         # Same response whether the channel doesn't exist, belongs to another
         # org, or caller_id isn't a member of it — see the endpoint's docstring.

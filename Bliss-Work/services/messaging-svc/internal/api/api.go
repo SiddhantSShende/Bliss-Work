@@ -282,7 +282,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 		// ws-gateway calls this to reconstruct full message.created content
 		// from the compact {eventId, messageId} reference it may store in the
 		// Redis replay outbox instead of the full event — see
-		// docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md sections H/S. Same
+		// docs/architecture/REDIS_AND_SCALABILITY.md §6 sections H/S. Same
 		// shared-secret auth as the delivery endpoint.
 		g.Post("/internal/messages/hydrate", s.hydrateMessages)
 		// task-svc resolves channel members here when fanning out a channel-
@@ -423,7 +423,7 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			r.Post("/conversations/self/share-task", s.shareTaskToSelfChat)
 			// Sidebar badge counts — the lightweight alternative to fetching
 			// the full conversations/channels/inbox-peers lists just to sum
-			// their unread fields. See docs/API-LAZY-LOADING-AUDIT.md D1/S3.
+			// their unread fields. See docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7 D1/S3.
 			r.Get("/unread-counts", s.unreadCounts)
 			r.Post("/conversations/{id}/reply", s.reply)
 			r.Post("/conversations/{id}/ignore", s.ignore)

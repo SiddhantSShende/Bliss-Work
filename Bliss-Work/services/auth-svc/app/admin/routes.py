@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from typing import Annotated, Any, AsyncIterator, Callable
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -51,6 +51,8 @@ PERMISSIONS = [
     "exports:create",
     "alerts:manage",
     "audit:view",
+    "features:view",
+    "features:manage",
 ]
 ROLE_PERMISSIONS: dict[str, set[str]] = {"super_admin": set(PERMISSIONS)}
 PLATFORMS = {"website", "web", "desktop", "android"}

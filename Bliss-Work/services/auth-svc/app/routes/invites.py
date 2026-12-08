@@ -30,7 +30,6 @@ from ..routing.events import KEY_INVITE, invite_key
 from ..routing.redirect import SiteEndpoints, enforce
 from . import session_events
 from ..dates import iso_z
-from . import invites_service
 from .invites_service import (
     InviteAtAnotherSite,
     accept_invite_tx,

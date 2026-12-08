@@ -9,6 +9,7 @@ import { Card } from '../../components/Card';
 import { ListRow } from '../../components/ListRow';
 import { Badge } from '../../components/Badge';
 import { useMailInbox } from '../../hooks/useMailInbox';
+import { FeatureGate } from '../../featureControl/gates';
 import { useChannels } from '../../hooks/useChannels';
 import { spacing, type ThemeColors } from '../../constants/theme';
 import { useThemeColors } from '../../theme/ThemeProvider';
@@ -54,28 +55,32 @@ export function MoreMenuScreen({ navigation }: Props) {
 
         <Text style={styles.sectionLabel}>Communication</Text>
         <Card noPadding>
-          <ListRow
-            leading={
-              <View style={styles.iconWrap}>
-                <Mail size={18} color={colors.accent} />
-              </View>
-            }
-            title="Mail"
-            trailing={mailUnread ? <Badge count={mailUnread} /> : undefined}
-            onPress={() => navigation.navigate('Mail')}
-          />
-          <View style={styles.divider} />
-          <ListRow
-            leading={
-              <View style={styles.iconWrap}>
-                <Hash size={18} color={colors.accent} />
-              </View>
-            }
-            title="Channels"
-            trailing={channelsUnread ? <Badge count={channelsUnread} /> : undefined}
-            onPress={() => navigation.navigate('Channels')}
-          />
-          <View style={styles.divider} />
+          <FeatureGate feature="module.mail">
+            <ListRow
+              leading={
+                <View style={styles.iconWrap}>
+                  <Mail size={18} color={colors.accent} />
+                </View>
+              }
+              title="Mail"
+              trailing={mailUnread ? <Badge count={mailUnread} /> : undefined}
+              onPress={() => navigation.navigate('Mail')}
+            />
+            <View style={styles.divider} />
+          </FeatureGate>
+          <FeatureGate feature="module.channels">
+            <ListRow
+              leading={
+                <View style={styles.iconWrap}>
+                  <Hash size={18} color={colors.accent} />
+                </View>
+              }
+              title="Channels"
+              trailing={channelsUnread ? <Badge count={channelsUnread} /> : undefined}
+              onPress={() => navigation.navigate('Channels')}
+            />
+            <View style={styles.divider} />
+          </FeatureGate>
           <ListRow
             leading={
               <View style={styles.iconWrap}>
@@ -86,16 +91,18 @@ export function MoreMenuScreen({ navigation }: Props) {
             onPress={() => navigation.navigate('StarHistory')}
           />
           <View style={styles.divider} />
-          <ListRow
-            leading={
-              <View style={styles.iconWrap}>
-                <Users size={18} color={colors.accent} />
-              </View>
-            }
-            title="Members"
-            onPress={() => navigation.navigate('Members')}
-          />
-          <View style={styles.divider} />
+          <FeatureGate feature="module.members">
+            <ListRow
+              leading={
+                <View style={styles.iconWrap}>
+                  <Users size={18} color={colors.accent} />
+                </View>
+              }
+              title="Members"
+              onPress={() => navigation.navigate('Members')}
+            />
+            <View style={styles.divider} />
+          </FeatureGate>
           <ListRow
             leading={
               <View style={styles.iconWrap}>

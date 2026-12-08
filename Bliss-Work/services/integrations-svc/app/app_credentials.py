@@ -226,4 +226,4 @@ async def delete(db, org_id: str, vendor: str) -> bool:
     return (res.rowcount or 0) > 0
 
 
-from .app_credentials_views import describe_all  # noqa: F401 — re-export
+from .app_credentials_views import describe_all  # noqa: E402, F401 — re-export

@@ -99,6 +99,7 @@ func main() {
 		pub.Run(rootCtx)
 	}()
 
+	kafkaauth.LogMaxWait(logger)
 	cons := consumer.New(pool, cfg.KafkaBrokers, logger, stop, cfg.AuthInternalBase, cfg.AuthInternalToken)
 	pushEnabled := false
 

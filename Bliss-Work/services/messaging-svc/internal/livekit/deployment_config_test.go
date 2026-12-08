@@ -5,7 +5,7 @@ package livekit
 // Every other test in this package proves that a callback which ARRIVES is read
 // correctly. None of them can notice the failure that actually happened: the
 // `webhook:` block lived in the rendered recording config alone, so any deploy
-// that brought `livekit` up without `-f docker-compose.recording.yml` recreated
+// that brought `livekit` up without the (former) recording overlay recreated
 // the SFU against a config with no callbacks at all. Nothing errored. Calls kept
 // connecting. `participant_left` simply never arrived, `left_at` stayed NULL for
 // every closed laptop, and ExpireHostlessCalls could not match at any grace

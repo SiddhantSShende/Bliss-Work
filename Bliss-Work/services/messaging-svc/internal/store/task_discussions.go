@@ -13,6 +13,7 @@ package store
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -244,12 +245,20 @@ func (s *Store) SendTaskDiscussionMessage(ctx context.Context, orgID, callerID, 
 		// never becomes this discussion's thread_id. Rare and harmless enough
 		// not to warrant a cross-transaction lock spanning two separate stores'
 		// worth of work (OpenTaskDiscussion's tx already committed by now).
-		_ = s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
+		//
+		// A FAILED backfill (as opposed to losing that race, which updates 0 rows
+		// and is not an error) is only observed, never returned: the message was
+		// already sent, and the caller must not be told it failed. It is logged,
+		// class only, because the next first-send would mint another thread.
+		if berr := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx,
 				`UPDATE task_discussions SET thread_id = $2 WHERE id = $1 AND thread_id IS NULL`,
 				disc.ID, res.ThreadID)
 			return err
-		})
+		}); berr != nil {
+			slog.Warn("task discussion thread backfill failed; message was sent",
+				"discussion_id", disc.ID, "org_id", orgID, "error_class", errClass(berr))
+		}
 	}
 	return res, nil
 }

@@ -159,7 +159,7 @@ export function ChatConversationScreen({ route, navigation }: Props) {
 
   // "Media, Links & Docs" and Search both work over what's already loaded —
   // the same "searches what the reader has" honesty as web's ChatSearchBar
-  // (docs/SEARCH-DECISION.md: encrypted bodies rule out a real server-side
+  // (docs/TECHNICAL_AUDIT_AND_REMEDIATION.md §9: encrypted bodies rule out a real server-side
   // search), not a second fetch.
   const mediaFiles = useMemo(() => {
     const items: MediaItem[] = [];

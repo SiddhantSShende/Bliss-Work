@@ -132,9 +132,13 @@ func TestOpenTaskDiscussionDMConcurrentOpensConverge(t *testing.T) {
 		}
 	}
 
+	// Counted inside the org's own context: since 0052 task_discussions is under RLS, so a bare pooled query (no
+	// app.org_id) correctly sees nothing and would report 0 rows here.
 	var count int
-	if err := s.pool.QueryRow(ctx,
-		`SELECT count(*) FROM task_discussions WHERE task_id = $1`, taskID).Scan(&count); err != nil {
+	if err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*) FROM task_discussions WHERE task_id = $1`, taskID).Scan(&count)
+	}); err != nil {
 		t.Fatalf("count rows: %v", err)
 	}
 	if count != 1 {

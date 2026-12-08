@@ -149,6 +149,7 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("kafka security", "protocol", kafkaauth.Protocol())
+	kafkaauth.LogMaxWait(log)
 
 	// ── How events reach this node's sockets ─────────────────────────────────
 	//
@@ -302,7 +303,7 @@ func main() {
 	// Replay hydrator: reconstructs full message.created content from the
 	// compact {eventId, messageId} reference the outbox may store instead of
 	// the full event (see internal/contract.TryCompact and
-	// docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md). Same messaging-svc internal
+	// docs/architecture/REDIS_AND_SCALABILITY.md §6). Same messaging-svc internal
 	// endpoint config the delivery-ack dispatcher above already uses.
 	hydrator := hydrate.New(cfg.MessagingBaseInternal, cfg.MessagingInternalToken, log)
 

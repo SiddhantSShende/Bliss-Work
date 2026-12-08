@@ -51,10 +51,9 @@ if [ ! -f "$req_file" ]; then
 fi
 
 # Build args for the container (mount repo root at /work like cargo.sh)
+# Resource policy: the VM is the boundary, so no memory, swap, CPU or pids flag is passed
+# (scripts/check-resource-policy.py scans this file).
 args=(run --rm -i
-  --cpus "${BLISS_PYTHON_CPUS:-4}"
-  --memory "${BLISS_PYTHON_MEM:-6g}" --memory-swap "${BLISS_PYTHON_MEM:-6g}"
-  --pids-limit 2048
   --security-opt no-new-privileges
   -e PIP_CACHE_DIR=/pip-cache
   -e PYTHONDONTWRITEBYTECODE=1

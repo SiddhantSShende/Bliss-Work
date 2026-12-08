@@ -695,21 +695,16 @@ func (s *Store) SendChannelMessage(ctx context.Context, orgID, channelID, sender
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-// insertChannelMember adds a member row with the given role, ignoring
-// duplicates.
+// insertChannelMemberIfNew adds a member row with the given role, ignoring
+// duplicates, and reports whether the row was actually created.
 //
 // The role is a parameter rather than the column default because the ONE caller
 // that needs a non-default — the creator of a channel, who is its owner — is
 // also the caller whose omission left every channel created since
 // 0012_channel_roles with nobody able to moderate it. A default is easy to
 // forget; an argument is not.
-func (s *Store) insertChannelMember(ctx context.Context, tx pgx.Tx, channelID, orgID, userID, role string) error {
-	_, err := s.insertChannelMemberIfNew(ctx, tx, channelID, orgID, userID, role)
-	return err
-}
-
-// insertChannelMemberIfNew is insertChannelMember that also reports whether the
-// row was actually created. The answer comes from the INSERT's own affected-row
+//
+// The answer comes from the INSERT's own affected-row
 // count, not from a prior SELECT: under READ COMMITTED two concurrent inserts of
 // the same (channel, user) both pass any earlier existence check, but the
 // second blocks on the first's unique-key entry and, once it commits, takes the

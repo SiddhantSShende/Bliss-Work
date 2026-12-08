@@ -7,7 +7,7 @@
 //! person ("you may have notes you have not seen; re-fetch") on `task.events.v1`.
 //!
 //! Port of `services/sticky-relay` (Go). Behaviour, wire formats, metric names and log fields are
-//! the original's; see `docs/migration/rust/sticky-relay-migration.md` for the evidence and the
+//! the original's; see `docs/migration/rust/SERVICE_MIGRATIONS.md#sticky-relay` for the evidence and the
 //! few written-down differences.
 
 pub mod config;

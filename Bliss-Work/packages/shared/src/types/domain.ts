@@ -1177,11 +1177,15 @@ export type TaskCommentPage = z.infer<typeof TaskCommentPage>;
 //
 // Two completion measures, always kept separate, never conflated:
 //   assignmentCompletionRate  COMPLETED rows / ALL rows in scope.
-//   uniqueTaskCompletionRate  A task counts complete when every one of its
-//                             assignee rows that is NOT LEFT and NOT IGNORED
-//                             is COMPLETED. A task where every row left/
-//                             ignored it is reported separately as
-//                             "abandoned" — neither complete nor incomplete.
+//   uniqueTaskCompletionRate  LIFECYCLE completion: (completed + ignored tasks)
+//                             / total tasks. A task is completed when every one
+//                             of its rows that is NOT LEFT and NOT IGNORED is
+//                             COMPLETED; it is ignored when nobody remains and
+//                             every row was an Ignore. Both are terminal. A
+//                             task somebody Left (and nobody remains on) is
+//                             "abandoned" — not closed.
+//   workCompletionRate        completed / total only: successfully performed
+//                             work. Ignored tasks are closed, not "done".
 export const StatusBreakdownDTO = z.object({
   sent: z.number().int(),
   acknowledged: z.number().int(),
@@ -1199,10 +1203,15 @@ export const CompletionMetricsDTO = z.object({
   assignmentCompletionRate: z.number(),
   totalUniqueTasks: z.number().int(),
   completedUniqueTasks: z.number().int(),
+  /** Tasks every assignee ignored (nobody left): terminal, but intentionally excluded work — never folded into completed. */
+  ignoredUniqueTasks: z.number().int().default(0),
   abandonedUniqueTasks: z.number().int(),
+  /** Still active (includes overdue). completed + ignored + abandoned + remaining === total. */
   remainingUniqueTasks: z.number().int(),
-  /** 0..100; 0 when totalUniqueTasks is 0. */
+  /** Lifecycle completion, (completed + ignored) / total. 0..100; 0 when totalUniqueTasks is 0. */
   uniqueTaskCompletionRate: z.number(),
+  /** completed / total only (ignored tasks are not productive output). 0..100. */
+  workCompletionRate: z.number().default(0),
 });
 export type CompletionMetricsDTO = z.infer<typeof CompletionMetricsDTO>;
 
@@ -1236,8 +1245,11 @@ export const AssigneeWorkloadDTO = z.object({
   assigneeUsername: z.string(),
   assignedCount: z.number().int(),
   completedCount: z.number().int(),
-  /** 0..100; 0 when assignedCount is 0. */
+  ignoredCount: z.number().int().default(0),
+  /** completed / assigned — productive output. 0..100; 0 when assignedCount is 0. */
   completionRate: z.number(),
+  /** (completed + ignored) / assigned — lifecycle closure. 0..100. */
+  resolutionRate: z.number().default(0),
 });
 export type AssigneeWorkloadDTO = z.infer<typeof AssigneeWorkloadDTO>;
 
@@ -1260,7 +1272,7 @@ export type ProjectTaskAssigneeDTO = z.infer<typeof ProjectTaskAssigneeDTO>;
 /** Per-task status in a project's breakdown list — the same completed/
  *  abandoned/remaining rule CompletionMetricsDTO is built from, surfaced per
  *  task instead of only in aggregate. */
-export const ProjectTaskStatus = z.enum(["COMPLETED", "ABANDONED", "IN_PROGRESS"]);
+export const ProjectTaskStatus = z.enum(["COMPLETED", "IGNORED", "ABANDONED", "IN_PROGRESS"]);
 export type ProjectTaskStatus = z.infer<typeof ProjectTaskStatus>;
 
 export const ProjectTaskSummaryDTO = z.object({
@@ -1304,9 +1316,12 @@ export const WorkloadBreakdownDTO = z.object({
   assigneeUsername: z.string(),
   assignedCount: z.number().int(),
   completedCount: z.number().int(),
+  ignoredCount: z.number().int().default(0),
   inProgressCount: z.number().int(),
-  /** 0..100; 0 when assignedCount is 0. */
+  /** completed / assigned — productive output (ignored work is not output). 0..100; 0 when assignedCount is 0. */
   completionRate: z.number(),
+  /** (completed + ignored) / assigned — lifecycle closure. 0..100. */
+  resolutionRate: z.number().default(0),
 });
 export type WorkloadBreakdownDTO = z.infer<typeof WorkloadBreakdownDTO>;
 
@@ -1314,7 +1329,10 @@ export const DailyActivityPointDTO = z.object({
   /** YYYY-MM-DD, UTC calendar day. */
   day: z.string(),
   tasksCreated: z.number().int(),
+  /** Tasks with an assignee COMPLETED that day — successful work only. */
   tasksCompleted: z.number().int(),
+  /** Tasks with an assignee IGNORED that day — closed, not "done". */
+  tasksIgnored: z.number().int().default(0),
 });
 export type DailyActivityPointDTO = z.infer<typeof DailyActivityPointDTO>;
 
@@ -1323,8 +1341,13 @@ export const ProjectPerformanceDTO = z.object({
   name: z.string(),
   totalUniqueTasks: z.number().int(),
   completedUniqueTasks: z.number().int(),
-  /** 0..100; 0 when totalUniqueTasks is 0. */
+  ignoredUniqueTasks: z.number().int().default(0),
+  /** Tasks still open (neither completed nor ignored; includes abandoned-by-Leave). */
+  remainingUniqueTasks: z.number().int().default(0),
+  /** LIFECYCLE completion: (completed + ignored) / total. 0..100; 0 when totalUniqueTasks is 0. */
   completionRate: z.number(),
+  /** completed / total only. */
+  workCompletionRate: z.number().default(0),
   /** completionRate minus the same project's completionRate over the
    *  immediately preceding, equal-length period. null when that project had
    *  no tasks at all in the prior window — never fabricated as 0. */
@@ -2080,90 +2103,3 @@ export type CallWaitingDTO = z.infer<typeof CallWaitingDTO>;
  *  field survives being passed around after the response is gone. */
 export const CallJoinDTO = z.discriminatedUnion("state", [CallTokenDTO, CallWaitingDTO]);
 export type CallJoinDTO = z.infer<typeof CallJoinDTO>;
-
-// ── Billing (billing-svc) ─────────────────────────────────────────────────────
-// 1 credit = $1. There is no purchase/checkout flow yet — these DTOs cover
-// read-only org balance/ledger/catalog plus operator-only pricing & catalog
-// management (billing-svc phase 2's API surface).
-
-export const BillingBalanceDTO = z.object({
-  orgId: z.string().uuid(),
-  balance: z.number().int(),
-});
-export type BillingBalanceDTO = z.infer<typeof BillingBalanceDTO>;
-
-export const BillingLedgerEntryDTO = z.object({
-  id: z.string(),
-  delta: z.number().int(),
-  balanceAfter: z.number().int(),
-  reason: z.string(),
-  referenceType: z.string().nullable().default(null),
-  referenceId: z.string().nullable().default(null),
-  createdAt: z.string(),
-});
-export type BillingLedgerEntryDTO = z.infer<typeof BillingLedgerEntryDTO>;
-
-export const BillingReconcileDTO = z.object({
-  orgId: z.string().uuid(),
-  storedBalance: z.number().int(),
-  computedBalance: z.number().int(),
-  matches: z.boolean(),
-});
-export type BillingReconcileDTO = z.infer<typeof BillingReconcileDTO>;
-
-export const BillingPackageDTO = z.object({
-  id: z.string(),
-  name: z.string(),
-  credits: z.number().int(),
-  priceCents: z.number().int(),
-  currency: z.string(),
-  active: z.boolean(),
-});
-export type BillingPackageDTO = z.infer<typeof BillingPackageDTO>;
-
-/** `value` is whatever JSON the operator stored for this key (a number for
- *  every key billing-svc seeds today) — kept loose rather than narrowed to
- *  `number` so an operator-added key of a different shape doesn't fail
- *  validation and break the page that lists them all. */
-export const BillingPricingEntryDTO = z.object({
-  key: z.string(),
-  value: z.unknown(),
-  updatedAt: z.string(),
-  updatedBy: z.string().nullable().default(null),
-});
-export type BillingPricingEntryDTO = z.infer<typeof BillingPricingEntryDTO>;
-
-// Credit-purchase quote + initiation (Razorpay). Prices are server-computed
-// decimal strings (e.g. "1083.24") so no float precision is lost in transit —
-// the UI formats them for display but never recomputes them.
-export const BillingQuoteDTO = z.object({
-  credits: z.number().int(),
-  baseUsd: z.string(),
-  baseInr: z.string(),
-  gstInr: z.string(),
-  totalPayableInr: z.string(),
-  displayCurrency: z.string().nullable().default(null),
-  displayCurrencyAmount: z.string().nullable().default(null),
-  fxRate: z.string(),
-  fxSource: z.string(),
-  minCredits: z.number().int(),
-});
-export type BillingQuoteDTO = z.infer<typeof BillingQuoteDTO>;
-
-export const BillingPurchaseDTO = z.object({
-  id: z.string(),
-  status: z.enum(["pending", "completed", "failed", "refunded", "expired"]),
-  credits: z.number().int(),
-  baseInrCents: z.number().int(),
-  gstInrCents: z.number().int(),
-  totalPayableInrCents: z.number().int(),
-  displayCurrency: z.string().nullable().default(null),
-  displayCurrencyAmount: z.string().nullable().default(null),
-  gatewayOrderId: z.string().nullable().default(null),
-  // The Razorpay publishable Key ID (never the secret) the frontend hands
-  // to Checkout.js — null until an order exists or the gateway is disabled.
-  razorpayKeyId: z.string().nullable().default(null),
-  gatewayEnabled: z.boolean(),
-  idempotencyKey: z.string().nullable().default(null),
-});
-export type BillingPurchaseDTO = z.infer<typeof BillingPurchaseDTO>;

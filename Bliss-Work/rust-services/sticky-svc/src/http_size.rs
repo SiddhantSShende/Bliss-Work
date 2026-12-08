@@ -4,7 +4,7 @@
 //! SERVICE-LOCAL STOPGAP. The shared `bliss-http-metrics` crate cannot render a Prometheus `summary` with only
 //! `_count`/`_sum` (the `metrics` exporter renders histograms or quantile summaries), so this module keeps a tiny
 //! registry of its own and appends its text to `/metrics`. When the shared crate provides the series (spec in
-//! `docs/migration/rust/sticky-svc-migration.md (section "Merged record: sticky-svc REQUESTS (for the lead)")`), delete this module and the two call sites (`main.rs` layer, `app.rs::metrics`).
+//! `docs/migration/rust/SERVICE_MIGRATIONS.md (section "sticky-svc")`), delete this module and the two call sites (`main.rs` layer, `app.rs::metrics`).
 //!
 //! Legacy contract (instrumentator `metrics.default`):
 //!

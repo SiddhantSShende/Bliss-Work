@@ -7,6 +7,7 @@ import { type ProjectDTO, type UserDTO } from "@taskboard/shared";
 import { AvailablePeople } from "../features/AvailablePeople";
 import { CreateTaskDialog } from "../features/CreateTaskDialog";
 import { ExportTasksDialog } from "../features/ExportTasksDialog";
+import { useFeature } from "../lib/featureControl/FeatureControlProvider";
 import { MyTasksBoard } from "../features/MyTasksBoard";
 import { useMySentTasks } from "../features/useMySentTasks";
 import { TASK_CARD_GRID } from "../features/taskCardLayout";
@@ -30,6 +31,7 @@ export function Tasks() {
   const completedProjects = projects.data?.filter((p) => p.status === "COMPLETED") ?? [];
   const [createOpen, setCreateOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportEnabled = useFeature("feature.tasks.export");
   const [preselect, setPreselect] = useState<UserDTO[]>([]);
   // Which card grid the Completed category shows — completed tasks (default)
   // or completed projects. Local state, not a route param: it's a display
@@ -114,7 +116,7 @@ export function Tasks() {
             </div>
           )}
           {/* Export emits task rows — nothing to export from a people roster or a project grid. */}
-          {view !== "available" && !showCompletedProjects && (
+          {exportEnabled && view !== "available" && !showCompletedProjects && (
             <Button variant="ghost" size="sm" onClick={() => setExportOpen(true)} title={t("tasksPage.export.title")}>
               <Download size={15} /> {t("tasksPage.export.button")}
             </Button>
@@ -125,7 +127,7 @@ export function Tasks() {
           )}
         </div>
       </header>
-      <ExportTasksDialog open={exportOpen} onClose={() => setExportOpen(false)} />
+      {exportEnabled && <ExportTasksDialog open={exportOpen} onClose={() => setExportOpen(false)} />}
       {activeProjects.length > 0 && (
         <div className="flex gap-2 overflow-x-auto border-b border-border/60 px-3 py-2 md:hidden">
           {activeProjects.map((project) => (

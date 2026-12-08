@@ -254,10 +254,10 @@ func (x *Sender) RunOnce(ctx context.Context) int {
 					}
 					switch st {
 					case "ambiguous":
-						_ = x.Store.FinishExtSendAttempt(fin, w.OrgID, w.AttemptID, "ambiguous", 0, "", true)
+						x.finishAttemptLogged(fin, w, "ambiguous", true)
 						metrics.SendResults.WithLabelValues("ambiguous").Inc()
 					case "queued":
-						_ = x.Store.FinishExtSendAttempt(fin, w.OrgID, w.AttemptID, "network", 0, "", false)
+						x.finishAttemptLogged(fin, w, "network", false)
 						metrics.SendResults.WithLabelValues("retry").Inc()
 					}
 				}
@@ -294,6 +294,23 @@ func (x *Sender) settle(ctx context.Context, w store.ExtOutgoingWork, outcome st
 	x.Log.Info("send settled", "outgoing", w.ID, "org", w.OrgID, "status", r.Status, "outcome", outcome, "code", r.ErrCode, "attempt", w.Attempts)
 }
 
+// finishAttemptLogged records a send attempt's outcome on a path that has no
+// further recovery step of its own. Its error used to be dropped; it is logged
+// the way settle logs the same call.
+func (x *Sender) finishAttemptLogged(ctx context.Context, w store.ExtOutgoingWork, outcome string, dataSent bool) {
+	if err := x.Store.FinishExtSendAttempt(ctx, w.OrgID, w.AttemptID, outcome, 0, "", dataSent); err != nil {
+		x.Log.Error("finish attempt failed", "outgoing", w.ID, "outcome", outcome, "err", err)
+	}
+}
+
+// holdLogged parks a send for a later retry. Its error used to be dropped; it is
+// now logged so a failed hold is visible instead of silent.
+func (x *Sender) holdLogged(ctx context.Context, w store.ExtOutgoingWork, d time.Duration) {
+	if err := x.Store.HoldExtOutgoing(ctx, w.OrgID, w.ID, d); err != nil {
+		x.Log.Error("hold outgoing failed", "outgoing", w.ID, "hold", d.String(), "err", err)
+	}
+}
+
 func (x *Sender) deliver(ctx context.Context, w store.ExtOutgoingWork) {
 	fin := context.WithoutCancel(ctx)
 
@@ -307,8 +324,8 @@ func (x *Sender) deliver(ctx context.Context, w store.ExtOutgoingWork) {
 	// resumes on reinstatement; one held longer than the limit is failed.
 	d, derr := x.checker().Check(ctx, w.OrgID, w.OwnerUserID, acct.Provider)
 	if derr != nil {
-		_ = x.Store.FinishExtSendAttempt(fin, w.OrgID, w.AttemptID, "held", 0, "", false)
-		_ = x.Store.HoldExtOutgoing(fin, w.OrgID, w.ID, time.Minute)
+		x.finishAttemptLogged(fin, w, "held", false)
+		x.holdLogged(fin, w, time.Minute)
 		return
 	}
 	if !d.OK {
@@ -318,8 +335,8 @@ func (x *Sender) deliver(ctx context.Context, w store.ExtOutgoingWork) {
 			x.audit(fin, w.OrgID, w.OwnerUserID, w.AccountID, "send.failed", "not_entitled")
 			return
 		}
-		_ = x.Store.FinishExtSendAttempt(fin, w.OrgID, w.AttemptID, "held", 0, "", false)
-		_ = x.Store.HoldExtOutgoing(fin, w.OrgID, w.ID, 10*time.Minute)
+		x.finishAttemptLogged(fin, w, "held", false)
+		x.holdLogged(fin, w, 10*time.Minute)
 		x.audit(fin, w.OrgID, w.OwnerUserID, w.AccountID, "send.held", d.Reason)
 		return
 	}
@@ -457,7 +474,9 @@ func (x *Sender) reconcileOne(ctx context.Context, a store.ExtAmbiguous) {
 	fin := context.WithoutCancel(ctx)
 	if len(uids) > 0 {
 		// The provider filed it: it was accepted.
-		_ = x.Store.FinishExtOutgoing(fin, a.OrgID, a.ID, store.ExtOutgoingResult{Status: "sent", Resolution: "found_in_sent"})
+		if err := x.Store.FinishExtOutgoing(fin, a.OrgID, a.ID, store.ExtOutgoingResult{Status: "sent", Resolution: "found_in_sent"}); err != nil {
+			x.Log.Error("finish outgoing failed", "outgoing", a.ID, "err", err)
+		}
 		x.audit(fin, a.OrgID, a.OwnerUserID, a.AccountID, "send.resolved", "found_in_sent")
 		metrics.SendResults.WithLabelValues("resolved_sent").Inc()
 		return

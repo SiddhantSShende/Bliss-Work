@@ -37,7 +37,7 @@ browser web app and an Electron desktop app from one shared codebase.
 | `telemetry-svc` | Python/FastAPI | 8006 | member activity record: sessions, activity timeline, rollups, .xlsx export |
 | `graph-gw` | Node/TS | 8007 | **optional** read-composition GraphQL gateway over the REST services — see [`docs/architecture/SERVICE_ARCHITECTURE.md`](docs/architecture/SERVICE_ARCHITECTURE.md) §5 |
 | `sticky-svc` | Python/FastAPI | 8008 | durable record of which task notes belong on a desktop (reads `task.events.v1`) |
-| `billing-svc` | Python/FastAPI | 8010 | subscriptions and billing, Razorpay webhooks |
+| ~~`billing-svc`~~ | Python/FastAPI | — | **Decommissioned** (legacy prepaid-credit ledger; no longer built or deployed, source retained). Subscriptions are `auth-svc` + AEIV — see [`docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md`](docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md) |
 | `sticky-relay` | Go | — | desktop-note delivery watchdog; nudges clients to re-fetch a dropped `task.assigned` frame |
 | `region-bridge` | Go | 8080 | cross-region event replication over NATS JetStream (replaces Kafka MirrorMaker2 for the WAN hop) |
 | `doc-converter` | Python | 9000 | isolated LibreOffice sandbox that converts Office documents (DOC/DOCX/XLS/XLSX/PPT/PPTX) to a preview artifact |

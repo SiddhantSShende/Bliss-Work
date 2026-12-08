@@ -11,6 +11,9 @@ import { config, queryClient } from './appRuntime';
 import { usePushRegistration } from '../hooks/usePushRegistration';
 import { useChatNotificationHealth } from '../hooks/useChatNotificationHealth';
 import { shouldRetrySessionBootstrap, sessionBootstrapRetryDelay } from './sessionBootstrapPolicy';
+import { MobileFeatureControlProvider } from '../featureControl/MobileFeatureControlProvider';
+import { UpdateRequiredGate } from '../featureControl/UpdateRequiredGate';
+import { UpdateProvider } from '../updates/UpdateProvider';
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
@@ -18,7 +21,9 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <RuntimeProvider config={config}>
           <SessionBootstrap>
-            <CallLayer>{children}</CallLayer>
+            <MobileFeatureControlProvider>
+              <CallLayer>{children}</CallLayer>
+            </MobileFeatureControlProvider>
           </SessionBootstrap>
         </RuntimeProvider>
       </QueryClientProvider>
@@ -108,7 +113,11 @@ function CallLayer({ children }: { children: ReactNode }) {
   useChatNotificationHealth();
   return (
     <CallProvider enabled={authed}>
-      <View style={layerStyles.fill}>{children}</View>
+      <UpdateProvider>
+        <View style={layerStyles.fill}>
+          <UpdateRequiredGate>{children}</UpdateRequiredGate>
+        </View>
+      </UpdateProvider>
     </CallProvider>
   );
 }

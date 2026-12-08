@@ -581,6 +581,316 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     networks: [taskboard]
 
+  # ══ OPT-IN: isolated WebSocket load-test stack (profile `ws-load`) ═══════════
+  # Folded in from the former docker-compose.ws-load.yml (consolidated 2026-12-07).
+  # A minimal, THROWAWAY stack — Redis + Kafka + a static JWKS + a hydrate stub + the
+  # ws-gateway — on its OWN network (`ws-test`), sharing nothing with the dev stack
+  # above. It never touches the dev databases, the dev ./keys directory, or any
+  # production service.
+  #
+  #   Bring up. NAME THE THREE ENTRY SERVICES: services without a profile (the whole dev stack
+  #   above) are always enabled, so a bare `up -d` would start them too. The gateway pulls in redis,
+  #   kafka, jwks and the topic init through depends_on; the hydrate stub and the throwaway postgres
+  #   are not dependencies of anything, so they are named as well (the old file started all seven):
+  #     python3 rust-services/tools/ws-load/gen-test-keys.py            # once; keys live OUTSIDE the repo
+  #     docker compose -p ws-load-test --profile ws-load up -d --build \
+  #       ws-load-gateway ws-load-messaging-stub ws-load-postgres
+  #   Tear down (add -v to also drop the throwaway pgdata volume):
+  #     docker compose -p ws-load-test --profile ws-load down
+  #   Convenience: `make ws-load-up` / `make ws-load-down`.
+  #   Drive it:   rust-services/tools/ws-load/{startup-cycles.sh,handshake-check.py,
+  #               ws-load-run.py,failure-injection.py}
+  #
+  # `-p ws-load-test` IS REQUIRED: the load tools address the containers by their
+  # fixed names (ws-load-test-<name>-1, pinned below with container_name) and refuse
+  # to run unless the Compose project label is `ws-load-test`. The services are named
+  # ws-load-* only because this file already has services called postgres, redis,
+  # kafka, messaging-svc and ws-gateway; each keeps its old hostname as a network
+  # alias, so nothing inside the stack changes.
+  #
+  # Configuration comes from .env (the variables the former .env.ws-load carried):
+  #   WS_LOAD_KEYS_DIR  host path of the throwaway test keys (default ~/ws-load-test-keys)
+  #   WS_GATEWAY_PORT   host loopback port for the gateway (shared with the dev stack's
+  #                     ws-gateway, which uses the same variable; same 8090 default —
+  #                     do not run the two at once)
+  # The gateway's internal token is deliberately a literal below, NOT the dev .env
+  # WS_GATEWAY_INTERNAL_TOKEN: this isolated stack must never hold a real dev secret.
+  ws-load-postgres:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-postgres-1
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: taskboard
+      POSTGRES_PASSWORD: taskboard_dev_pw
+      POSTGRES_DB: taskboard
+    volumes:
+      - ws_load_pgdata:/var/lib/postgresql/data
+    networks:
+      ws-test:
+        aliases: [postgres]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskboard"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ws-load-redis:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-redis-1
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "no"]
+    restart: unless-stopped
+    networks:
+      ws-test:
+        aliases: [redis]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ws-load-kafka:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-kafka-1
+    image: apache/kafka:3.9.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    networks:
+      ws-test:
+        aliases: [kafka]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # Create the topics ws-gateway consumes (auto-create is disabled).
+  ws-load-kafka-topic-init:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-kafka-topic-init-1
+    image: apache/kafka:3.9.0
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for t in messaging.events.v1 task.events.v1 notification.events.v1 integration.events.v1 auth.events; do
+          /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic "$$t" \
+            --partitions 6 --replication-factor 1 --bootstrap-server kafka:9092
+        done
+    networks: [ws-test]
+    depends_on:
+      ws-load-kafka:
+        condition: service_healthy
+    restart: "no"
+
+  # Static JWKS for the throwaway test key (see rust-services/tools/ws-load/gen-test-keys.py).
+  # Replaces auth-svc: the gateway only needs a JWKS endpoint, and the old service mounted
+  # ./keys, which is the PRODUCTION Ed25519 signing key. Only the PUBLIC half is served.
+  ws-load-jwks:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-jwks-1
+    image: python:3.13-slim
+    command: ["python", "-I", "-m", "http.server", "8001", "--directory", "/srv/jwks"]
+    networks:
+      ws-test:
+        aliases: [jwks]
+    volumes:
+      # Long form so a missing keys directory FAILS instead of Docker creating an empty
+      # root-owned one (run gen-test-keys.py first).
+      - type: bind
+        source: ${WS_LOAD_KEYS_DIR:-${HOME}/ws-load-test-keys}/jwks
+        target: /srv/jwks
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket,sys; s=socket.create_connection(("127.0.0.1",8001),timeout=4); s.sendall(b"GET /.well-known/jwks.json HTTP/1.0\r\n\r\n"); sys.exit(0 if s.makefile("rb").readline()[9:12]==b"200" else 1)']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # TEST STUB standing in for messaging-svc's hydrate endpoint (reconnect replay of message.created needs it).
+  ws-load-messaging-stub:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-messaging-svc-1
+    image: python:3.13-slim
+    command: ["python", "-I", "/stub/hydrate-stub.py"]
+    networks:
+      ws-test:
+        aliases: [messaging-svc]
+    volumes:
+      - ./rust-services/tools/ws-load/hydrate-stub.py:/stub/hydrate-stub.py:ro
+
+  ws-load-gateway:
+    profiles: ["ws-load"]
+    container_name: ws-load-test-ws-gateway-1
+    build:
+      context: .
+      dockerfile: services/ws-gateway/Dockerfile
+    # Same tag the old standalone file produced, so an image already built is reused.
+    image: ws-load-test-ws-gateway:latest
+    ports: ["127.0.0.1:${WS_GATEWAY_PORT:-8090}:8080"]
+    environment:
+      WS_GATEWAY_INTERNAL_TOKEN: dev-internal-token-sticky
+      WS_FANOUT_PARK_TOPIC: ""
+      # Single-gateway topology => broadcast. `routed` needs delivery-svc + push verify keys
+      # and the gateway (correctly) refuses to start without them.
+      WS_FANOUT_MODE: broadcast
+      WS_BROADCAST_GROUP_ID: ws-gateway-load-1
+      JWKS_URL: http://jwks:8001/.well-known/jwks.json
+      JWT_ISSUER: task-board
+      WEB_ORIGIN: http://localhost:5173
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BROKERS: kafka:9092
+    networks: [ws-test]
+    depends_on:
+      ws-load-redis: { condition: service_healthy }
+      ws-load-kafka: { condition: service_healthy }
+      ws-load-jwks: { condition: service_healthy }
+      ws-load-kafka-topic-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/readyz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ══ OPT-IN: billing-svc isolated staging (profile `billing-staging`) ═════════
+  # Folded in from the former docker-compose.billing-staging.yml (consolidated
+  # 2026-12-07). Razorpay TEST-MODE verification ONLY. It must never be mixed into the
+  # dev stack's routing or into production: it brings up exactly two containers — a
+  # DEDICATED Postgres for billing-svc (not the shared dev `postgres`, not any production
+  # database) and billing-svc itself — on their own Docker network, with no shared
+  # volumes, no shared network and no dependency on any other service in this file.
+  # (billing-svc itself is decommissioned in production — BILLING_SVC_DECOMMISSIONING_REPORT.md
+  # — but its source and this staging harness are retained.)
+  #
+  # Kafka is intentionally NOT included. billing-svc's outbox poller
+  # (app/outbox_poller.py) uses a LAZY Kafka producer (services/shared/
+  # kafka_lazy_producer) — it only attempts to connect when there is an actual outbox
+  # row to publish, so the service still starts and serves HTTP/webhook traffic without a
+  # broker. Known limitation: any `billing.events.v1` outbox row produced during staging
+  # verification will retry-and-eventually-quarantine (services/shared/outbox_dlq) rather
+  # than publish. That is fine for verifying the Razorpay purchase/webhook/reconciliation
+  # flow, which never depends on that topic being consumed.
+  #
+  # ── Configuration (set in .env, or export in your shell; see .env.example) ─────────
+  #   BILLING_STAGING_POSTGRES_PASSWORD   REQUIRED in practice: Postgres refuses to start
+  #                                       with an empty one. Pick a throwaway value; this
+  #                                       database holds no real data.
+  #   BILLING_STAGING_POSTGRES_USER       Optional, defaults to billing_staging.
+  #   BILLING_STAGING_PORT                Optional, defaults to 18010 (host port billing-svc's
+  #                                       API is published on, loopback-only).
+  #   RAZORPAY_ENABLED                    Defaults to "false". The gateway stays OFF until an
+  #                                       operator deliberately sets this to "true" — see
+  #                                       app/config.py's razorpay_config_errors/razorpay_ready,
+  #                                       which also fail /readyz closed if this is true but the
+  #                                       three values below are incomplete.
+  #   RAZORPAY_KEY_ID / _KEY_SECRET       Razorpay TEST-MODE credentials. NEVER live ones.
+  #   RAZORPAY_WEBHOOK_SECRET             Dedicated TEST-MODE webhook secret (distinct from the key
+  #                                       secret), for the legacy credit-purchase receiver.
+  #   BILLING_INTERNAL_TOKEN              Shared secret with auth-svc (service-to-service calls).
+  # None of these has a real value anywhere in this repository. They are only ever
+  # referenced via ${VAR} substitution — never baked into an image layer, never committed.
+  #
+  # ── Safe startup procedure ─────────────────────────────────────────────────────────
+  #   # Validate the resolved config WITHOUT starting anything (secrets appear here in
+  #   # plaintext — run it only on a terminal you trust and do not paste the output):
+  #   docker compose --profile billing-staging config
+  #   # Build (no secrets needed: credentials are injected at container runtime, never as a
+  #   # build arg):
+  #   docker compose --profile billing-staging build billing-svc-staging
+  #   # Name the service so the dev stack does NOT come up with it:
+  #   docker compose --profile billing-staging up -d billing-svc-staging
+  #   curl -s http://127.0.0.1:${BILLING_STAGING_PORT:-18010}/readyz
+  #   # Tear down (-v DELETES the staging database volume — it holds only disposable rows):
+  #   docker compose --profile billing-staging rm -sf billing-svc-staging billing-staging-postgres
+  #   docker volume rm billing_staging_pgdata        # optional: drop the data too
+  billing-staging-postgres:
+    profiles: ["billing-staging"]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${BILLING_STAGING_POSTGRES_USER:-billing_staging}
+      POSTGRES_PASSWORD: ${BILLING_STAGING_POSTGRES_PASSWORD:-}
+      POSTGRES_DB: billing_staging
+    # No host port mapping — only billing-svc-staging, on the dedicated network below,
+    # can reach this database.
+    volumes:
+      - billing_staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${BILLING_STAGING_POSTGRES_USER:-billing_staging}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [billing-staging]
+
+  billing-svc-staging:
+    profiles: ["billing-staging"]
+    build:
+      # Repository root, not services/billing-svc: the Dockerfile needs the sibling
+      # services/shared/* packages as local path dependencies.
+      context: .
+      dockerfile: services/billing-svc/Dockerfile
+    environment:
+      TB_ENV: staging
+      # Raw (unencoded) credentials — Compose does plain ${VAR} string substitution with NO
+      # URL-encoding, so building BILLING_DATABASE_URL here directly would corrupt the
+      # connection string if the password contains reserved URL characters (@ : / # % etc).
+      # These two are passed through raw instead, and `command:` below builds the connection
+      # URL at container start time, using the image's own Python interpreter to
+      # percent-encode each part — the password's actual value is never printed or logged.
+      BILLING_STAGING_POSTGRES_USER: ${BILLING_STAGING_POSTGRES_USER:-billing_staging}
+      BILLING_STAGING_POSTGRES_PASSWORD: ${BILLING_STAGING_POSTGRES_PASSWORD:-}
+      WEB_ORIGIN: http://localhost:5173
+      LOG_LEVEL: info
+      # Razorpay stays disabled unless an operator deliberately opts in.
+      RAZORPAY_ENABLED: ${RAZORPAY_ENABLED:-false}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      # Legacy credit-purchase receiver only: AEIV owns the single registered Razorpay webhook and the only copy
+      # of its signing secret.
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      # The direct receiver stays OFF (404): AEIV owns the one Razorpay webhook.
+      RAZORPAY_DIRECT_WEBHOOK_ENABLED: ${RAZORPAY_DIRECT_WEBHOOK_ENABLED:-false}
+      # Shared with auth-svc (service-to-service calls).
+      BILLING_INTERNAL_TOKEN: ${BILLING_INTERNAL_TOKEN:-}
+    ports:
+      # Loopback-only, so this is reachable from the host for manual verification/Checkout
+      # testing but never from the network at large.
+      - "127.0.0.1:${BILLING_STAGING_PORT:-18010}:8010"
+    depends_on:
+      billing-staging-postgres: { condition: service_healthy }
+    # Overrides the Dockerfile's CMD: builds BILLING_DATABASE_URL from the raw env vars
+    # above with percent-encoded user/password (Python's own urllib.parse.quote — the same
+    # library the app itself would use), hardcoded to THIS stack's dedicated Postgres
+    # container, never a shared/production host. `$$` escapes a literal `$` from Compose's
+    # own ${VAR} substitution so it reaches the shell unchanged.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        export BILLING_DATABASE_URL="postgresql://$$(python3 -c 'import os,urllib.parse as u;print(u.quote(os.environ["BILLING_STAGING_POSTGRES_USER"],safe=""))'):$$(python3 -c 'import os,urllib.parse as u;print(u.quote(os.environ["BILLING_STAGING_POSTGRES_PASSWORD"],safe=""))')@billing-staging-postgres:5432/billing_staging"
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8010 --proxy-headers --forwarded-allow-ips "$$FORWARDED_ALLOW_IPS"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8010/readyz').status==200 else 1)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [billing-staging]
+
 volumes:
   pgdata:
   media_blobs:
@@ -593,6 +903,13 @@ volumes:
   tempodata:
   lokidata:
   grafanadata:
+  # Profile `ws-load`: the throwaway Postgres' data. Pinned to the name the old standalone
+  # file's project (ws-load-test) gave it, so an existing volume is reattached, not orphaned.
+  ws_load_pgdata:
+    name: ws-load-test_pgdata
+  # Profile `billing-staging`: disposable test-mode purchase rows.
+  billing_staging_pgdata:
+    name: billing_staging_pgdata
 
 networks:
   taskboard:
@@ -602,3 +919,9 @@ networks:
   converter:
     driver: bridge
     internal: true
+  # Profile `ws-load`: the isolated load-test network. Deliberately attached to nothing else.
+  ws-test:
+    driver: bridge
+  # Profile `billing-staging`: its own network, shared with no other service.
+  billing-staging:
+    name: billing-staging

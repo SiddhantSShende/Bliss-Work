@@ -4,6 +4,9 @@
 # Layout of this host (the VPS runs BOTH stacks on one Docker daemon):
 #   dev  = docker-compose.yml            project task-board       env from .env
 #   prod = docker-compose.prod.yml       project task-board-prod  env from .env AND .env.prod
+# These are the only two Compose files. Opt-in stacks are PROFILES of them (dev: ws-load,
+# billing-staging, kms, observability, crossregion; prod: recording, crossregion, routed) and
+# are never part of a normal deploy. Load testing: `make ws-load-up` / `make ws-load-down`.
 #
 # Conventions:
 #   service=<name>   scopes any dev-*/prod-* target to one service (empty = all)
@@ -50,8 +53,9 @@ IMAGE_TAG := $(shell cat .deploy/last-good 2>/dev/null)
 # images on this host and tags them $(REGISTRY_PREFIX)/<svc>:$(IMAGE_TAG) —
 # unchanged from before. REGISTRY set: a build VM (Jenkins) has already built
 # and pushed images there under NAMESPACE, and prod-deploy PULLS instead of
-# building (see "Production deployment" below, and docker-compose.registry.yml
-# for what the overlay changes). REGISTRY_PREFIX now computes the same way
+# building (see "Production deployment" below, and the `nginx` service in
+# docker-compose.prod.yml for what pull mode changes: the compose() helper exports
+# NGINX_IMAGE / WEB_DIST_TARGET). REGISTRY_PREFIX now computes the same way
 # deploy-prod.sh did, so it's pull-mode-aware everywhere, not just in
 # prod-deploy. A literal `make ... REGISTRY_PREFIX=x` on the command line
 # still always wins — Make command-line values can't be overridden by a plain
@@ -82,6 +86,7 @@ DEV_COMPOSE  = $(SUDO) docker compose -f docker-compose.yml --env-file .env
 # $(or ...) only fires when PROD_COMPOSE is actually expanded (i.e. a prod-*
 # target runs), so a missing IMAGE_TAG doesn't break `make help` or dev
 # targets on a laptop that has no .deploy/ directory at all.
+# (The conditional `-f docker-compose.extmail.yml` below is rollback compatibility only; see rust_apply_args.)
 # Rust-first: the services `make prod-deploy` last left running their Rust build
 # (.deploy/rust-active, written only after a fully healthy deploy) are layered in
 # here too, so prod-up/prod-restart/prod-logs/... see the SAME service definitions
@@ -99,7 +104,7 @@ define confirm
 endef
 
 .PHONY: help env keys up wait seed demo logs ps down reset test check-migrations check-i18n check-office-readers check-jenkins-images check-ci-scripts check-alertmanager-prod check-node-tests \
-	dev-up dev-down dev-restart dev-logs dev-ps dev-build dev-reset-db \
+	dev-up dev-down dev-restart dev-logs dev-ps dev-build dev-reset-db ws-load-up ws-load-down \
 	prod-up prod-down prod-restart prod-logs prod-ps prod-build \
 	prod-deploy prod-guard prod-env-check prod-fetch prod-deploy-images prod-deploy-core \
 	prod-deploy-web prod-health prod-smoke prod-rollback prod-prune \
@@ -117,6 +122,8 @@ help:
 	@echo "  make dev          - dev-up + wait until healthy + status"
 	@echo "  make dev-up       - start the dev stack (or one service)"
 	@echo "  make dev-down     - stop it"
+	@echo "  make ws-load-up   - isolated WebSocket load-test stack (profile ws-load, project ws-load-test)"
+	@echo "  make ws-load-down - stop it (keeps its throwaway Postgres volume)"
 	@echo "  make dev-restart  - restart it"
 	@echo "  make dev-logs     - tail logs"
 	@echo "  make dev-ps       - container status"
@@ -156,7 +163,7 @@ help:
 	@echo "                        REGISTRY=<host>        pull-mode; also needs NAMESPACE"
 	@echo "                        RELEASE_MANIFEST=<f>   deploy that release by image DIGEST (also needs"
 	@echo "                                               RELEASE_MANIFEST_SHA256); auto-rollback restores the"
-	@echo "                                               previous release's digests — see docs/deployment/jenkins-release-pipeline.md"
+	@echo "                                               previous release's digests — see docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md §9"
 	@echo "                        HEALTH_TIMEOUT=<secs>  default 60, capped at 60"
 	@echo "                        KEEP_IMAGE_TAGS=<n>    default 2 (current + 1 previous), per service"
 	@echo "  make prod-guard   - just the branch + clean-tree check (no changes made)"
@@ -170,7 +177,7 @@ help:
 	@echo "                      prod-deploy PRELOADED=1 uses images already on this host"
 	@echo "                      (loaded by release-import/-push) instead of building"
 	@echo ""
-	@echo "Rust-first (docs/deployment/rust-first.md) - prod-deploy runs the Rust build of"
+	@echo "Rust-first (docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md §10) - prod-deploy runs the Rust build of"
 	@echo "  $(RUST_DEFAULT_SERVICES)"
 	@echo "  and falls back to the Go/Python image PER SERVICE if a Rust image fails to build"
 	@echo "  or does not become healthy. RUST_SERVICES=\"a b\" picks the set, RUST_SERVICES=none = all legacy."
@@ -283,6 +290,20 @@ dev-ps:
 
 dev-build:
 	$(DEV_COMPOSE) build $(service)
+
+# Isolated WebSocket load-test stack (docker-compose.yml, profile `ws-load`). Project name `ws-load-test` is
+# REQUIRED: the tools in rust-services/tools/ws-load address ws-load-test-<name>-1 and refuse any other project.
+# Naming the three entry services is what keeps the dev stack (services without a profile are always enabled)
+# from coming up with it; everything else in the stack is a depends_on of the gateway. Configuration (WS_LOAD_KEYS_DIR,
+# WS_GATEWAY_PORT) is read from .env; generate the throwaway keys first with
+# `python3 rust-services/tools/ws-load/gen-test-keys.py`.
+WS_LOAD_COMPOSE = $(SUDO) docker compose -p ws-load-test -f docker-compose.yml --env-file .env --profile ws-load
+ws-load-up:
+	$(WS_LOAD_COMPOSE) up -d --build ws-load-gateway ws-load-messaging-stub ws-load-postgres
+
+# Plain `down` (no volume flag): the throwaway Postgres volume survives. Add the volume flag by hand to drop it.
+ws-load-down:
+	$(WS_LOAD_COMPOSE) down
 
 dev-reset-db:
 	@test -z "$(service)" || { echo "dev-reset-db always wipes ALL dev volumes (compose can't scope named-volume deletion to one service) — run without service="; exit 1; }
@@ -406,18 +427,18 @@ BACKUP_RETENTION     ?= 3
 # intentionally excludes nginx and caddy: nginx depends on web-builder, and
 # caddy depends on nginx plus the app services, so both edges are rolled only
 # after the web bundle and core health gates have passed.
-DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw caddy
-DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw caddy-waf
-DEPLOY_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw nginx caddy
-DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn clamav auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay billing-svc ws-gateway graph-gw
-DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc billing-svc ws-gateway graph-gw
+DEPLOY_BUILT_SERVICES  := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy
+DEPLOY_SHA_IMAGES      := auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw caddy-waf
+DEPLOY_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw nginx caddy
+DEPLOY_CORE_SERVICES   := postgres redis kafka kafka-init livekit coturn clamav auth-svc email-worker task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-svc sticky-relay ws-gateway graph-gw
+DEPLOY_CORE_HEALTH_SERVICES := postgres auth-svc task-svc notification-svc doc-converter messaging-svc integrations-svc telemetry-svc sticky-relay sticky-svc ws-gateway graph-gw
 
 # Deliberately EXCLUDES the observability stack (otel-collector, prometheus,
 # the exporters, cadvisor, alertmanager, tempo, loki, grafana) — none of those
 # declare a compose `profiles:` key, so an unscoped `up -d` over the whole
 # file would sweep them into every deploy. Also excludes delivery-svc
 # (`profiles: [routed]`), which is already opt-in and needs no listing here.
-DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.prod.yml$(if $(or $(REGISTRY),$(PRELOADED)), -f docker-compose.registry.yml)
+DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.prod.yml
 
 # ── Rust-first services, with a per-service Go/Python fallback ───────────────
 # Each service listed here is built from rust-services/<svc>/Dockerfile and run
@@ -425,12 +446,12 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 # the SAME compose service name as its legacy twin (same env, network, replicas,
 # Caddy upstream). If its Rust image fails to BUILD, or the Rust container does
 # not become healthy at deploy time, only that service falls back to the legacy
-# Go/Python image and the deploy carries on. See docs/deployment/rust-first.md.
+# Go/Python image and the deploy carries on. See docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md §10.
 #
 # The default set is the six services that already run Rust in production. The legacy
-# deltas of auth-svc, billing-svc, task-svc and notification-svc (complimentary
+# deltas of auth-svc, task-svc and notification-svc (complimentary
 # subscriptions, billing sync, analytics all-time, topic resolution)
-# were ported in b2accc77, but a port is not a validation: those four stay Go/Python
+# were ported in b2accc77, but a port is not a validation: those three stay Go/Python
 # by default (see below), as do:
 #   messaging-svc  the Rust build refuses to boot with EXTMAIL_ENABLED=true (external
 #                  mail is not ported) and .env.prod sets it; with 2 replicas a Rust
@@ -439,15 +460,18 @@ DEPLOY_COMPOSE_ARGS := --env-file .env --env-file .env.prod -f docker-compose.pr
 #                  RUST_SERVICES="... ws-gateway"), but it is a singleton holding live
 #                  websockets and the new command has never been compiled or run, so
 #                  it is not a default yet.
-#   auth-svc,      pinned to Go/Python: the Rust ports are not parity validated against the current Python
-#   billing-svc    behaviour (auth-svc: the AEIV subscription lifecycle, see the Rust auth-svc GUARD below).
+#   auth-svc       pinned to Go/Python: the Rust port is not parity validated against the current Python
+#                  behaviour (the AEIV subscription lifecycle, see the Rust auth-svc GUARD below).
 #                  Re-add once ported AND compiled/tested. (BlissWork no longer has a donation feature.)
+#   billing-svc    DECOMMISSIONED: no longer a compose service, so it has no Rust overlay either
+#                  (docker-compose.rust.d/billing-svc.yml was removed; RUST_SERVICES naming it dies below).
+#                  The rust-services/billing-svc crate is retained, undeployed. See BILLING_SVC_DECOMMISSIONING_REPORT.md.
 #   task-svc,      2026-11-28 (auth remediation): REMOVED from the default again. The default is
 #   notification-  exactly the six services already running Rust in production (.deploy/rust-active),
 #   svc            so a plain `make prod-deploy` can never switch another service to Rust by itself.
 #                  Their Rust ports (b2accc77) are not parity validated; opt in explicitly with
 #                  RUST_SERVICES="<the default set> task-svc", one service at a time, only after its
-#                  differential run is clean (docs/migration/rust/RUST_MIGRATION_PARITY_REPORT.md).
+#                  differential run is clean (docs/migration/rust/MIGRATION_STATUS.md §7).
 # None of the Rust services is parity validated; the per-service fallback only
 # catches a failed build or an unhealthy container, not a behavioural difference.
 #
@@ -540,10 +564,12 @@ rust_in_active() {
 rust_apply_args() {
 	local s
 	COMPOSE_ARGS=("$${BASE_COMPOSE_ARGS[@]}")
-	# External-mail overlay (ClamAV + messaging-svc EXTMAIL_* env; every value
-	# defaults OFF, the feature itself is switched by EXTMAIL_ENABLED in .env.prod).
-	# Only if present in THIS checkout: a rollback that resets to an older commit
-	# has no such file, and compose must not be pointed at it.
+	# ROLLBACK COMPATIBILITY ONLY. External mail (ClamAV + messaging-svc EXTMAIL_* env) now lives in
+	# docker-compose.prod.yml itself, so on a current checkout this file does not exist and this is a
+	# no-op. A rollback that resets to a commit from BEFORE the 2026-12-07 consolidation checks out
+	# that commit's separate overlay, and without it compose would drop clamav (orphan removal) and
+	# messaging-svc's EXTMAIL_* env. Only if present in THIS checkout, so compose is never pointed at
+	# a file that is not there.
 	if [ -f docker-compose.extmail.yml ]; then
 		COMPOSE_ARGS+=(-f docker-compose.extmail.yml)
 	fi
@@ -599,7 +625,16 @@ rust_init
 # and compose falls back to the IMAGE_TAG in .env (`latest`). Not cosmetic —
 # it is what breaks rollback (the previous tag would never actually apply).
 compose() {
-	$(SUDO) env IMAGE_TAG="$${IMAGE_TAG:-latest}" REGISTRY_PREFIX="$$REGISTRY_PREFIX" \
+	# Pull / preloaded mode: nginx serves the web bundle FROM the registry image instead of from the
+	# web_dist volume a host-side web-builder filled. docker-compose.prod.yml's `nginx` reads these two
+	# variables (formerly the docker-compose.registry.yml overlay); unset = host-build, as before.
+	# WEB_DIST_TARGET moves the web_dist mount away from /usr/share/nginx/html so it cannot shadow the
+	# bundle baked into the image.
+	local web_env=()
+	if [ "$$PULL_MODE" = "1" ]; then
+		web_env=(NGINX_IMAGE="$$REGISTRY_PREFIX/web:$${IMAGE_TAG:-latest}" WEB_DIST_TARGET=/srv/web_dist-unused)
+	fi
+	$(SUDO) env IMAGE_TAG="$${IMAGE_TAG:-latest}" REGISTRY_PREFIX="$$REGISTRY_PREFIX" $${web_env[@]+"$${web_env[@]}"} \
 		docker compose "$${COMPOSE_ARGS[@]}" "$$@"
 }
 
@@ -856,7 +891,7 @@ deploy_edge_guard() {
 	# Every public origin the web bundle and the services emit must be the edge host.
 	for key in WEB_ORIGIN INVITE_BASE_URL PUBLIC_BASE_URL VITE_AUTH_BASE VITE_TASK_BASE \
 			VITE_NOTIFICATION_BASE VITE_MESSAGING_BASE VITE_INTEGRATIONS_BASE \
-			VITE_TELEMETRY_BASE VITE_STICKY_BASE VITE_BILLING_BASE VITE_WS_URL; do
+			VITE_TELEMETRY_BASE VITE_STICKY_BASE VITE_WS_URL; do
 		val="$$(get_deploy_env_var "$$key" | tr -d '"')"
 		[ -n "$$val" ] || continue
 		host="$$(printf '%s' "$$val" | sed -E 's|^[A-Za-z]+://([^/:]+).*|\1|')"
@@ -922,7 +957,7 @@ deploy_build_or_pull_images() {
 	elif [ "$$PULL_MODE" = "1" ]; then
 		log "Pulling images from $$REGISTRY_PREFIX (tag $$IMAGE_TAG)"
 		# Only the images this project publishes — nginx because in pull mode
-		# it IS the web bundle image (see docker-compose.registry.yml).
+		# it IS the web bundle image (see compose() above / the `nginx` service).
 		compose pull "$${BUILT_SERVICES[@]}" nginx
 	else
 		log "Building service images"
@@ -1173,7 +1208,7 @@ deploy_health_diagnostics() {
 		logs="$$(compose logs --tail 40 "$$svc" 2>&1 || true)"
 		printf '%s\n' "$$logs" >&2
 		if printf '%s' "$$logs" | grep -qiE 'InvalidPasswordError|password authentication failed'; then
-			cause="$$cause$$svc: PostgreSQL rejected its login (role missing or password mismatch). Provisioning: scripts/create-billing-db.sh (billing) / scripts/preflight-db-roles.sh. "
+			cause="$$cause$$svc: PostgreSQL rejected its login (role missing or password mismatch). Provisioning: scripts/create-<service>-db.sh / scripts/preflight-db-roles.sh. "
 			db_hint=1
 		elif printf '%s' "$$logs" | grep -qiE 'database ".*" does not exist|InvalidCatalogNameError'; then
 			cause="$$cause$$svc: its database does not exist (run the matching scripts/create-*-db.sh). "
@@ -1247,21 +1282,21 @@ deploy_wait_healthy() {
 	done
 }
 
-# Create/sync every database role this deploy depends on BEFORE any service is
+# Verify every database role this deploy depends on BEFORE any service is
 # rolled. Postgres's image entrypoint only runs infra/postgres/init/* on an
-# EMPTY data volume, so on an existing volume a service added later (billing-svc)
-# finds no role and crash-loops with an auth error indistinguishable from a bad
-# password. The provisioning is idempotent and never drops data (see
-# scripts/create-billing-db.sh). It runs inside the armed rollback trap (the
-# `compose up -d postgres` is a production mutation) but before any application
-# service is rolled; a failure here leaves the running services untouched.
+# EMPTY data volume, so on an existing volume a service added later finds no
+# role and crash-loops with an auth error indistinguishable from a bad password;
+# scripts/preflight-db-roles.sh turns that into a clear pre-deploy failure.
+# billing-svc is decommissioned, so this no longer runs scripts/create-billing-db.sh
+# and no longer requires billingdb/billing_user: the database is KEPT on existing
+# hosts (historical rows, restore point) but nothing deployed here depends on it.
+# It runs inside the armed rollback trap (the `compose up -d postgres` is a
+# production mutation) but before any application service is rolled; a failure
+# here leaves the running services untouched.
 deploy_provision_db() {
-	log "Provisioning per-service database roles (idempotent; existing data untouched)"
+	log "Checking per-service database roles (read-only; existing data untouched)"
 	compose up -d postgres
 	deploy_wait_healthy postgres
-	$(SUDO) env COMPOSE_FILE=docker-compose.prod.yml COMPOSE_ENV_FILES=.env,.env.prod \
-		bash scripts/create-billing-db.sh \
-		|| { warn "Database provisioning for billing-svc failed (output above); no application service has been rolled."; return 1; }
 	$(SUDO) env COMPOSE_FILE=docker-compose.prod.yml COMPOSE_ENV_FILES=.env,.env.prod \
 		bash scripts/preflight-db-roles.sh \
 		|| { warn "A required database or role is still missing (output above); no application service has been rolled."; return 1; }
@@ -1695,7 +1730,7 @@ prod-prune:
 	deploy_prune_old_images
 	echo "Pruned old SHA-tagged images (kept $$KEEP_IMAGE_TAGS per service)."
 
-# ── Rust-first operations (docs/deployment/rust-first.md) ────────────────────
+# ── Rust-first operations (docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md §10) ────────────────────
 # Which image does each service run right now? Read-only.
 prod-rust-status:
 	@set -Eeuo pipefail

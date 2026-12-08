@@ -45,7 +45,7 @@ const maxReplayDefault = 100
 // stream so a stale cursor can't force an unbounded batch on every reconnect.
 // Older events beyond this are backfilled via the REST message/task endpoints.
 //
-// Was 2000. Lowered per docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md's Phase D/M
+// Was 2000. Lowered per docs/architecture/REDIS_AND_SCALABILITY.md §6's Phase D/M
 // analysis: the cursor-based path this constant governs is only reachable by
 // a socket reconnecting within an already-running client process (a fresh
 // app launch always resets to the separate, unaffected cursorless

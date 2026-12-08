@@ -35,7 +35,6 @@ from app.routes import auth as auth_routes
 from app.routes import captcha_service as cs
 from app.routing.placement import PlacementResult
 from app.security import keys
-from app.security.passwords import hash_password_async
 from crypto import cryptor, init_cryptor
 
 pytestmark = pytest.mark.integration

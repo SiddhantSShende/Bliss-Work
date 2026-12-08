@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 # STATUS: written without a compiler; never compiled or executed.
-# NOT registered as a workspace member and has no Cargo.lock entry yet (the lead adds both; see docs/migration/rust/billing-svc-migration.md (section "Merged record: billing-svc: requests to the lead")).
+# NOT registered as a workspace member and has no Cargo.lock entry yet (the lead adds both; see docs/migration/rust/SERVICE_MIGRATIONS.md (section "billing-svc")).
 [dependencies]
 axum = { version = "0.8", features = ["http1", "json", "tokio"] }
 bliss-auth = { path = "../crates/bliss-auth" }

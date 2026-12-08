@@ -30,7 +30,9 @@ if (( APPLY )) && { [[ $SLICE != none ]] || (( OOMADJ )); } && [[ $EUID -ne 0 ]]
 
 cd "$REPO"
 # Same invocation as the deploy (compose files from .deploy/rust-active, IMAGE_TAG from .deploy/last-good).
-F=(-f docker-compose.prod.yml); [[ -f docker-compose.extmail.yml ]] && F+=(-f docker-compose.extmail.yml)
+F=(-f docker-compose.prod.yml)
+# Rollback compatibility only (see the Makefile's rust_apply_args): a checkout from before 2026-12-07 still has the overlay.
+[[ -f docker-compose.extmail.yml ]] && F+=(-f docker-compose.extmail.yml)
 [[ -f .deploy/rust-active ]] && for s in $(cat .deploy/rust-active); do F+=(-f "docker-compose.rust.d/$s.yml"); done
 TAG="$(cat .deploy/last-good 2>/dev/null || echo latest)"
 CFG="$(mktemp)"; trap 'rm -f "$CFG"' EXIT

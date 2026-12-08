@@ -12,6 +12,7 @@ pub mod deferred;
 pub mod events;
 pub mod export;
 pub mod internal;
+pub mod lifecycle;
 pub mod maintenance;
 pub mod messaging;
 pub mod middleware;

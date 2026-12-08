@@ -14,7 +14,7 @@ const compactRefLen = 1 + 16 + 16
 
 // TryCompact returns a minimal reference record for OUTBOX STORAGE in place
 // of the full event, when it is safe to do so, per
-// docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md sections H/R/S. `stripped` must
+// docs/architecture/REDIS_AND_SCALABILITY.md §6 sections H/R/S. `stripped` must
 // already be DeliveryPayload(raw) — the same bytes used for live delivery —
 // and is returned unchanged whenever compaction does not apply, so callers
 // never pay for re-deriving it.

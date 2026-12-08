@@ -151,13 +151,19 @@ var fanoutRetryPolicy = backoff.Policy{Base: 100 * time.Millisecond, Max: 5 * ti
 // See config.BroadcastGroupID for how the identity is chosen and what it still
 // cannot cover (a Deployment rollout mints new pod names).
 func New(brokers []string, groupID string, st outboxStore, h *hub.Hub, log *slog.Logger) *Consumer {
-	reader := kafka.NewReader(kafka.ReaderConfig{
+	return newConsumer(kafka.NewReader(readerConfig(brokers, groupID)), st, h, log)
+}
+
+// readerConfig is the broadcast consumer's reader configuration, separate from
+// New so a test can assert the tuning (notably MaxWait) without dialling a broker.
+func readerConfig(brokers []string, groupID string) kafka.ReaderConfig {
+	return kafka.ReaderConfig{
 		Brokers:     brokers,
 		GroupID:     groupID,
 		GroupTopics: contract.FanoutTopics,
 		MinBytes:    1,
 		MaxBytes:    10e6,
-		MaxWait:     250 * time.Millisecond,
+		MaxWait:     kafkaauth.MaxWait(kafkaauth.DefaultMaxWait),
 		// Applies ONLY to a group with no committed offset — i.e. the very first
 		// start of a given group id. After that the committed offset takes over,
 		// which is exactly what the stable id above makes reachable.
@@ -166,8 +172,7 @@ func New(brokers []string, groupID string, st outboxStore, h *hub.Hub, log *slog
 		// nil unless KAFKA_SECURITY_PROTOCOL asks for TLS/SASL, which is
 		// exactly what ReaderConfig wants for an unauthenticated broker.
 		Dialer: kafkaauth.Dialer(),
-	})
-	return newConsumer(reader, st, h, log)
+	}
 }
 
 func newConsumer(r messageReader, st outboxStore, h *hub.Hub, log *slog.Logger) *Consumer {

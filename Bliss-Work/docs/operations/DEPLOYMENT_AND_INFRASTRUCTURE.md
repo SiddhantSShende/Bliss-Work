@@ -62,8 +62,8 @@ The known-good baseline (0.3.27) and the 0.3.26 black-screen regression are reco
 | Backups, PITR, restore tests | `BACKUPS.md` (includes the former `PGBACKREST-SETUP.md`: WAL archiving / PITR activation) | `scripts/{backup-db,backup-offsite,restore-db,restore-test}.sh`, `infra/postgres/pgbackrest.conf`; **WAL archiving is "prepared, not yet active"** per `BACKUPS.md` |
 | Scheduled jobs | `../../infra/systemd/README.md` | `infra/systemd/*.{service,timer}` (backup, retention/pruning, org purge, telemetry, restore test, media-disk check, …) |
 | Observability and alerting | `OBSERVABILITY-ALERTS.md` | `infra/observability/` (Prometheus rules, Alertmanager, OTel collector, Tempo, Grafana) |
-| Cross-region replication | `CROSS-REGION.md` | `docker-compose.crossregion.yml`, `infra/nats/` |
-| Call recording | `OPERATIONS.md` §11 | `docker-compose.recording.yml`, `scripts/render-livekit-recording-config.sh` |
+| Cross-region replication | `CROSS-REGION.md` | `docker-compose.prod.yml` (profile `crossregion`), `infra/nats/` |
+| Call recording | `OPERATIONS.md` §11 | `docker-compose.prod.yml` (profile `recording`), `scripts/render-livekit-recording-config.sh` |
 | Scale roadmap (what to shard/add and when) | `../../INFRASTRUCTURE.md` | — |
 | Docker data root, host quirks | `DEPLOY.md` ("Host-specific Docker data root") | — |
 
@@ -512,7 +512,7 @@ so they use the same definitions) and `rust-disabled` (operator pins to Go/Pytho
 
 **What a health check cannot tell you.** Fallback is triggered by build failure and failed health, **nothing else**: a Rust service that starts, is
 healthy and answers a request differently from Go/Python stays in service. Validation level on 2026-11-25
-(`docs/migration/rust/evidence/2026-11-25-remediation/FINAL_REMEDIATION_REPORT.md`): unit tests 1271 pass / 0 fail; `cargo deny` and `cargo audit`
+(merged into `docs/migration/rust/MIGRATION_STATUS.md`, sections "Last known results" and "Supply chain"; raw logs indexed in `docs/migration/rust/evidence/README.md`): unit tests 1271 pass / 0 fail; `cargo deny` and `cargo audit`
 clean; **not done:** the 155 infrastructure tests (Postgres, Redis, Kafka), differential parity against the Go/Python services, real SMTP/Kafka TLS
 handshakes, the Redis-backed CAPTCHA store, OpenTelemetry export. Deliberate, documented behaviour changes (not regressions): DLQ records drop e-mail
 fields (SEC-1); SMTP with credentials requires STARTTLS (SEC-2); `/auth/captcha` and other Rust-only deviations are in the per-service migration reports.

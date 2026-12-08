@@ -27,7 +27,9 @@ export function ChannelAnalyticsPanel({ channelId }: { channelId: string }) {
     queryKey: qk.channelAnalytics(channelId),
     queryFn: () => api.channelAnalytics(channelId),
   });
-  const workloadIds = useMemo(() => data?.workload.map((w) => w.assigneeId), [data?.workload]);
+  // `[]` (not undefined) until the report lands: undefined means "unknown set" and sent useUserLabels to the
+  // whole-directory download, on the landing screen, before there was anybody to name.
+  const workloadIds = useMemo(() => data?.workload.map((w) => w.assigneeId) ?? [], [data?.workload]);
   const { nameOf } = useUserLabels(workloadIds);
 
   if (isLoading) {
@@ -63,7 +65,7 @@ export function ChannelAnalyticsPanel({ channelId }: { channelId: string }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <KpiTile
           label={t("tasks:analytics.channel.totalTasks")}
           value={String(data.completion.totalUniqueTasks)}
@@ -71,6 +73,10 @@ export function ChannelAnalyticsPanel({ channelId }: { channelId: string }) {
         <KpiTile
           label={t("tasks:analytics.channel.completedTasks")}
           value={String(data.completion.completedUniqueTasks)}
+        />
+        <KpiTile
+          label={t("tasks:analytics.channel.ignoredTasks")}
+          value={String(data.completion.ignoredUniqueTasks)}
         />
         <KpiTile
           label={t("tasks:analytics.channel.abandonedTasks")}

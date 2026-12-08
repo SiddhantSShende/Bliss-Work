@@ -12,7 +12,7 @@ type internalHydrateReq struct {
 // hydrateMessageResp is the wire shape ws-gateway rebuilds a message.created
 // event from — everything EXCEPT eventId (which ws-gateway already holds
 // from the compact Redis reference and must preserve verbatim for client
-// dedup, not regenerate — see docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md
+// dedup, not regenerate — see docs/architecture/REDIS_AND_SCALABILITY.md §6
 // section H).
 //
 // orgId and clientMsgId ARE needed: the client validates every frame against

@@ -40,7 +40,9 @@ function useScatterHeight(box: HTMLElement | null): number {
 }
 
 /** Assigned workload (x) against completion rate (y, fixed 0..100), one point
- *  per person — the same `workload` array WorkloadMatrixTable renders as a
+ *  per person. The y-axis is PRODUCTIVE completion (completed / assigned): an ignored
+ *  task is closed but is not output, so it never lifts a person's point — it only
+ *  appears, separately, in the tooltip (and in the table's Ignored column) — the same `workload` array WorkloadMatrixTable renders as a
  *  table, read here as a shape instead of a lookup. Quadrant dividers split
  *  at the midpoint of the visible load range (x) and the midpoint of the
  *  completion-rate domain (y = 50%) — there's no server-provided threshold,
@@ -71,6 +73,7 @@ export function WorkloadScatterChart({
   const assignedLabel = t("tasks:analyticsHub.overview.scatter.xLabel");
   const completionLabel = t("tasks:analyticsHub.overview.scatter.yLabel");
   const completedLabel = t("tasks:analyticsHub.overview.workloadTable.completed");
+  const ignoredLabel = t("tasks:analyticsHub.overview.workloadTable.ignored");
 
   const midY = y(50);
   const quadrantLabelStyle = {
@@ -222,7 +225,7 @@ export function WorkloadScatterChart({
                 stroke="var(--color-surface)"
                 strokeWidth={1.5}
               >
-                <title>{`${nameOf(w.assigneeId)} — ${assignedLabel}: ${w.assignedCount}, ${completedLabel}: ${w.completedCount}, ${completionLabel}: ${Math.round(w.completionRate)}%`}</title>
+                <title>{`${nameOf(w.assigneeId)} — ${assignedLabel}: ${w.assignedCount}, ${completedLabel}: ${w.completedCount}, ${ignoredLabel}: ${w.ignoredCount}, ${completionLabel}: ${Math.round(w.completionRate)}%`}</title>
               </circle>
             ))}
           </svg>

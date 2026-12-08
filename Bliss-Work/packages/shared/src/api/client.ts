@@ -22,9 +22,9 @@ import {
   type JsonResponseLimits,
   parseRetryAfter,
 } from "./core";
-import { BillingClient } from "./billingClient";
 import { SubscriptionClient, type HandoverPurpose } from "./subscriptionClient";
 import { StickyClient, type StickyPinStateResult } from "./stickyClient";
+import { FeatureControlClient, type ClientConfigFetch, type ClientConfigRequest } from "./featureControlClient";
 import {
   AttachmentDTO,
   AttachmentLinkDTO,
@@ -222,23 +222,28 @@ function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembers
   return needle ? sorted.filter((o) => o.orgName.toLowerCase().includes(needle)) : sorted;
 }
 
+/** Mirrors auth-svc `MAX_BATCH_IDS` (services/auth-svc/app/routes/directory_service.py). */
+const USERS_BY_IDS_CHUNK = 200;
+/** Concurrent chunk requests; see usersByIds. */
+const USERS_BY_IDS_PARALLEL = 4;
+
 export class ApiClient {
   private readonly core: CoreTransport;
-  private readonly billing: BillingClient;
   private readonly subscription: SubscriptionClient;
   private readonly sticky: StickyClient;
+  private readonly featureControl: FeatureControlClient;
 
   constructor(private readonly cfg: ApiConfig) {
     this.core = new CoreTransport(cfg);
-    this.billing = new BillingClient(this.core, cfg);
     this.subscription = new SubscriptionClient(this.core, cfg);
     this.sticky = new StickyClient(this.core, cfg);
+    this.featureControl = new FeatureControlClient(this.core, cfg);
   }
 
   // Thin forwarding shim (ARCH-01 remediation): the actual request/response
   // pipeline — auth-header injection, 401-retry, timeout/abort, bounded JSON
   // parsing, zod validation — now lives in CoreTransport (./core.ts), shared
-  // with BillingClient/StickyClient. Every one of this class's own ~225
+  // with SubscriptionClient/StickyClient. Every one of this class's own ~225
   // remaining methods still calls `this.req(...)` exactly as before; keeping
   // this shim (rather than mechanically rewriting every call site to
   // `this.core.req(...)`) makes the rest of this file's diff zero.
@@ -469,6 +474,47 @@ export class ApiClient {
         nestedArrays: [{ path: ["*", "roles"], maxItems: MAX_USER_ROLES }],
       },
     );
+  }
+  /**
+   * Resolve specific people by id — `GET /auth/users?ids=a,b,c`.
+   *
+   * For a screen that is about to draw names it already has ids for (a meeting host, a roster, a
+   * workload table). The alternative, `directory()`, downloads up to 5,000 rows to read a dozen.
+   * Tenant scoping is the server's: the org predicate plus RLS, and an id from another org is
+   * simply absent from the answer (never an error), so this cannot probe other tenants. Unlike the
+   * directory it does NOT filter by status, so a suspended or removed colleague still resolves —
+   * what a label wants and a picker does not (pickers stay on `directoryPage`).
+   *
+   * The server accepts at most 200 ids per call; longer lists are split and the pages are fetched
+   * in waves of at most 4 concurrent requests. Order is not
+   * guaranteed; unresolvable ids are omitted.
+   */
+  async usersByIds(ids: readonly string[]): Promise<z.infer<typeof UserDTO>[]> {
+    const unique = [...new Set(ids.filter(Boolean))];
+    const chunks: string[][] = [];
+    for (let i = 0; i < unique.length; i += USERS_BY_IDS_CHUNK) chunks.push(unique.slice(i, i + USERS_BY_IDS_CHUNK));
+    // At most USERS_BY_IDS_PARALLEL requests in flight: auth-svc rate-limits per client (120/min by default), so
+    // a very long id list must not become one simultaneous burst. Waves keep result order = chunk order.
+    const pages: z.infer<typeof UserDTO>[][] = [];
+    for (let i = 0; i < chunks.length; i += USERS_BY_IDS_PARALLEL) {
+      pages.push(
+        ...(await Promise.all(
+          chunks.slice(i, i + USERS_BY_IDS_PARALLEL).map((chunk) =>
+            this.req(
+              this.cfg.authBase,
+              `/auth/users?ids=${chunk.map(encodeURIComponent).join(",")}`,
+              {},
+              z.array(UserDTO),
+              {
+                array: { path: [], maxItems: USERS_BY_IDS_CHUNK },
+                nestedArrays: [{ path: ["*", "roles"], maxItems: MAX_USER_ROLES }],
+              },
+            ),
+          ),
+        )),
+      );
+    }
+    return pages.flat();
   }
   /**
    * One page of the directory, optionally narrowed by a search.
@@ -1041,7 +1087,7 @@ export class ApiClient {
    *  call — the lightweight alternative to fetching all three full lists just
    *  to sum their unread fields. Same underlying counts as summing
    *  conversations()/channels()/inboxPeers() yourself, computed server-side.
-   *  See docs/API-LAZY-LOADING-AUDIT.md D1/S3. */
+   *  See docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7 D1/S3. */
   unreadCounts() {
     return this.req(
       this.cfg.messagingBase,
@@ -2530,6 +2576,11 @@ export class ApiClient {
   async stickyAckDelivery(taskId: string): Promise<void> {
     return this.sticky.stickyAckDelivery(taskId);
   }
+  // ── remote configuration (desktop OTA: feature flags, kill switches, version policy) ──
+  /** Effective configuration for the signed-in user's organisation. Raw JSON — the consumer validates it. */
+  async clientConfig(req: ClientConfigRequest): Promise<ClientConfigFetch> {
+    return this.featureControl.clientConfig(req);
+  }
   // ── integrations (connected external accounts — Settings > Integrations) ──
   /** Every connection visible to the caller (their own, plus any org-wide
    *  ones) — never includes tokens. Empty array when integrationsBase is not
@@ -2582,89 +2633,6 @@ export class ApiClient {
   }
   subscriptionRefresh() {
     return this.subscription.subscriptionRefresh();
-  }
-
-  // ── billing (org credit balance/ledger/catalog; operator-only pricing & ──
-  // package management). Implementation lives in BillingClient (ARCH-01
-  // remediation pilot) — these are thin delegations preserving every
-  // existing method name/signature for callers.
-  billingBalance() {
-    return this.billing.billingBalance();
-  }
-  /** Most-recent-first page of the caller's org ledger. `before` is a ledger
-   *  entry id — the server paginates by its created_at, not an offset. */
-  billingLedger(params?: { limit?: number; before?: string }) {
-    return this.billing.billingLedger(params);
-  }
-  /** org_admin-only diagnostic — see billing-svc/app/routes/balance.py. */
-  billingReconcile() {
-    return this.billing.billingReconcile();
-  }
-  /** Active packages only — the purchase catalog, not an audit view. */
-  billingPackages() {
-    return this.billing.billingPackages();
-  }
-  /** Platform-operator only. Authorization is enforced server-side against
-   *  platform_operators — this call is simply refused (403) for anyone else;
-   *  the UI showing it only to operators is a convenience, not the gate. */
-  billingCreatePackage(body: { name: string; credits: number; priceCents: number; currency?: string }) {
-    return this.billing.billingCreatePackage(body);
-  }
-  /** Platform-operator only — see billingCreatePackage. Deactivating/repricing
-   *  a package never touches historical purchases (they snapshot credits and
-   *  amount at purchase time). */
-  billingUpdatePackage(
-    packageId: string,
-    body: { name?: string; credits?: number; priceCents?: number; active?: boolean },
-  ) {
-    return this.billing.billingUpdatePackage(packageId, body);
-  }
-  /** Readable by any authenticated caller (pricing isn't sensitive, and the
-   *  org billing view needs it to show monthly cost) — only the write below
-   *  is operator-gated. */
-  billingPricing() {
-    return this.billing.billingPricing();
-  }
-  /** Platform-operator only — see billingCreatePackage. */
-  billingUpdatePricing(key: string, value: unknown) {
-    return this.billing.billingUpdatePricing(key, value);
-  }
-  /** Server-computed price quote for a credit purchase — org_admin only.
-   *  credits/rate/tax are never client-supplied for the actual purchase;
-   *  this is purely a preview the UI shows before the org_admin confirms. */
-  billingPurchaseQuote(body: { credits: number; displayCurrency?: string }) {
-    return this.billing.billingPurchaseQuote(body);
-  }
-  /** Creates (or, with the same idempotencyKey, re-returns) a pending credit
-   *  purchase and — if Razorpay is enabled server-side — the Razorpay order
-   *  id + publishable key id needed to launch Checkout.js. org_admin only. */
-  billingInitiatePurchase(
-    body: { credits: number; displayCurrency?: string },
-    idempotencyKey: string,
-  ) {
-    return this.billing.billingInitiatePurchase(body, idempotencyKey);
-  }
-  /** Poll a purchase's status (e.g. while Checkout is open, or after it
-   *  closes) — never used to optimistically credit the balance client-side. */
-  billingGetPurchase(purchaseId: string) {
-    return this.billing.billingGetPurchase(purchaseId);
-  }
-  /** Creates a NEW Razorpay order for a purchase whose current attempt the
-   *  backend has authoritatively confirmed failed — refused (409) otherwise
-   *  (e.g. a mere Checkout dismissal is never sufficient). org_admin only. */
-  billingRetryPurchase(purchaseId: string) {
-    return this.billing.billingRetryPurchase(purchaseId);
-  }
-  /** Reports a Checkout success callback to the backend. This NEVER grants
-   *  credits by itself — the backend independently re-verifies the payment
-   *  with Razorpay before settling, through the same path a webhook uses.
-   *  Call billingGetPurchase (or keep polling it) to learn the authoritative
-   *  outcome. org_admin only. */
-  billingConfirmPurchase(
-    purchaseId: string,
-    body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
-  ) {
-    return this.billing.billingConfirmPurchase(purchaseId, body);
   }
 
   /** Single task assigned to me at ANY status — used by the inbox detail view so
@@ -3250,7 +3218,7 @@ export class ApiClient {
    *  just the (up to 200) most recent ones handleList/notifications() caps
    *  at, so this is actually MORE accurate than summing that list's !read
    *  rows for a caller with a deep backlog. See
-   *  docs/API-LAZY-LOADING-AUDIT.md D1/S3.
+   *  docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7 D1/S3.
    *
    *  tasksUnreadCount is the TASK_* subset of unreadCount — the Tasks rail
    *  badge. Everything else (channel/DM messages, meetings, calls) must only

@@ -12,8 +12,8 @@
 # So the tracked file stays the reviewable, secret-free source, and this script
 # appends the secret-bearing block to a gitignored copy that only ever exists on
 # the deployment host. Same reasoning as EGRESS_CONFIG_BODY in
-# docker-compose.recording.yml, which inlines the egress config for the same
-# reason.
+# docker-compose.prod.yml's `livekit-egress` service (profile `recording`), which inlines the
+# egress config for the same reason.
 #
 # The `webhook:` block USED to be appended here too, and that was the bug this
 # script is no longer party to: it made room-lifecycle callbacks a property of

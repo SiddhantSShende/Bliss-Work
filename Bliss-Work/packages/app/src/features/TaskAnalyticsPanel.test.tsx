@@ -8,7 +8,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TaskAnalyticsDTO } from "@taskboard/shared";
 import { useSession } from "../store/session";
 
-const h = vi.hoisted(() => ({ taskAnalytics: vi.fn(), directory: vi.fn() }));
+const h = vi.hoisted(() => ({ taskAnalytics: vi.fn(), directory: vi.fn(), usersByIds: vi.fn() }));
+// useUserLabels(ids) looks the named people up with `GET /auth/users?ids=` (no gateway configured in this
+// harness) instead of downloading the whole directory, so the fake answers from the same fixture the test
+// already sets on `directory`, narrowed to the ids asked for — the real endpoint's contract.
+h.usersByIds.mockImplementation(async (ids: string[]) =>
+  ((await h.directory()) as { id: string }[] | undefined ?? []).filter((u) => ids.includes(u.id)),
+);
+
 vi.mock("../lib/runtime", () => ({ useRuntime: () => ({ api: h, config: {} }) }));
 
 import { TaskAnalyticsPanel } from "./TaskAnalyticsPanel";
@@ -69,6 +76,8 @@ const FIXTURE: TaskAnalyticsDTO = {
     abandonedUniqueTasks: 0,
     remainingUniqueTasks: 0,
     uniqueTaskCompletionRate: 100,
+    ignoredUniqueTasks: 0,
+    workCompletionRate: 100,
   },
 };
 
@@ -89,7 +98,7 @@ describe("TaskAnalyticsPanel", () => {
     h.taskAnalytics.mockResolvedValue(FIXTURE);
     mount();
     const assignmentTile = (await screen.findByText(/assignment completion/i)).closest("[title]");
-    const uniqueTile = screen.getByText(/^task completion$/i).closest("[title]");
+    const uniqueTile = screen.getByText(/^lifecycle completion$/i).closest("[title]");
     expect(assignmentTile).toBeTruthy();
     expect(uniqueTile).toBeTruthy();
     expect(assignmentTile!.getAttribute("title")).not.toEqual(uniqueTile!.getAttribute("title"));
@@ -110,6 +119,7 @@ describe("TaskAnalyticsPanel", () => {
   it("resolves an assignee's directory display name instead of their raw username", async () => {
     h.directory.mockResolvedValue([
       { id: "u1", username: "alice", displayName: "Alice Okafor", email: "alice@example.com" },
+      { id: "u9", username: "zed", displayName: "Zed Unrelated", email: "z@example.com" },
     ]);
     h.taskAnalytics.mockResolvedValue(FIXTURE);
     mount();
@@ -118,5 +128,11 @@ describe("TaskAnalyticsPanel", () => {
     expect(screen.queryByText("alice")).not.toBeInTheDocument();
     // u2 has no directory entry — falls back to its own assigneeUsername.
     expect(screen.getByText("bob")).toBeInTheDocument();
+    // Scoped, not a directory download: only the people this screen names were asked for — never the unrelated
+    // member the fixture also holds (u9), who would have appeared had the whole directory been read.
+    const asked = h.usersByIds.mock.calls.flat(2);
+    expect(asked).toEqual(expect.arrayContaining(["u1", "u2"]));
+    expect(asked).not.toContain("u9");
+    expect(screen.queryByText("Zed Unrelated")).not.toBeInTheDocument();
   });
 });

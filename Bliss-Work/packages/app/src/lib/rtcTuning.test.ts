@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { Track } from "livekit-client";
+import { AudioPresets, ScreenSharePresets, Track } from "livekit-client";
 import {
   SCREEN_SHARE_ENCODING,
-  SCREEN_SHARE_PUBLISH_DEFAULTS,
   avSyncOffsetMs,
   lossPct,
   readReport,
   restoreCameraSender,
   sanitizeSample,
-  screenShareCaptureOptions,
   tuneScreenSender,
   type InboundSnapshot,
 } from "./rtcTuning";
+import { SCREEN_SHARE_PUBLISH_DEFAULTS, screenShareCaptureOptions } from "./rtcTuningLivekit";
+import { SYSTEM_AUDIO_PUBLISH_OPTIONS } from "./screenShareAudio";
 import { collectQuality, startQualitySampler, type ParticipantLike, type StatsTrackLike } from "./rtcQuality";
 
 const report = (entries: Record<string, unknown>[]) =>
@@ -27,7 +27,13 @@ const snap = (o: Partial<InboundSnapshot>): InboundSnapshot => ({
 describe("screen-share publish defaults", () => {
   it("lifts the encoder cap from the library's 15 fps to 30 fps", () => {
     expect(SCREEN_SHARE_ENCODING.maxFramerate).toBe(30);
-    expect(SCREEN_SHARE_PUBLISH_DEFAULTS.screenShareEncoding).toBe(SCREEN_SHARE_ENCODING);
+    expect(SCREEN_SHARE_PUBLISH_DEFAULTS.screenShareEncoding).toEqual(ScreenSharePresets.h1080fps30.encoding);
+  });
+  // rtcTuning.ts / screenShareAudio.ts hold these as literals so the signed-in shell does not import livekit-client;
+  // this is the guard that keeps the literals equal to the library presets.
+  it("keeps the livekit-free literals equal to the library presets", () => {
+    expect(SCREEN_SHARE_ENCODING).toEqual(ScreenSharePresets.h1080fps30.encoding);
+    expect(SYSTEM_AUDIO_PUBLISH_OPTIONS.audioPreset).toEqual(AudioPresets.musicStereo);
   });
   it("keeps a fallback layer that is still 720p", () => {
     const [low] = SCREEN_SHARE_PUBLISH_DEFAULTS.screenShareSimulcastLayers!;

@@ -27,6 +27,9 @@ export function WorkloadMatrixTable({
               {t("tasks:analyticsHub.overview.workloadTable.completed")}
             </th>
             <th className="px-3 py-2 text-right font-medium">
+              {t("tasks:analyticsHub.overview.workloadTable.ignored")}
+            </th>
+            <th className="px-3 py-2 text-right font-medium">
               {t("tasks:analyticsHub.overview.workloadTable.inProgress")}
             </th>
             <th className="px-3 py-2 font-medium">{t("tasks:analyticsHub.overview.workloadTable.progress")}</th>
@@ -42,18 +45,22 @@ export function WorkloadMatrixTable({
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums text-muted">{w.assignedCount}</td>
                 <td className="px-3 py-2 text-right tabular-nums text-muted">{w.completedCount}</td>
+                <td className="px-3 py-2 text-right tabular-nums text-muted">{w.ignoredCount}</td>
                 <td className="px-3 py-2 text-right tabular-nums text-muted">{w.inProgressCount}</td>
                 <td className="px-3 py-2">
+                  {/* Completed work (success) then ignored work (muted): the bar is closure, the first segment is output. */}
                   <div
-                    className="h-2 w-20 overflow-hidden rounded-full"
+                    className="flex h-2 w-20 overflow-hidden rounded-full"
                     style={{ background: "var(--color-chart-grid)" }}
+                    title={t("tasks:analyticsHub.overview.workloadTable.progressTitle", {
+                      completed: Math.round(w.completionRate),
+                      resolved: Math.round(w.resolutionRate),
+                    })}
                   >
+                    <div className="h-full" style={{ width: `${w.completionRate}%`, background: "var(--color-success)" }} />
                     <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${Math.max(3, w.completionRate)}%`,
-                        background: "var(--color-success)",
-                      }}
+                      className="h-full"
+                      style={{ width: `${Math.max(0, w.resolutionRate - w.completionRate)}%`, background: "var(--color-muted)" }}
                     />
                   </div>
                 </td>

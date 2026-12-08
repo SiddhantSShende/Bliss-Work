@@ -5,7 +5,7 @@ const PULSE_W = 560;
 const PULSE_H = 190;
 const PULSE_PAD = { left: 30, right: 10, top: 10, bottom: 24 };
 
-/** Two thin lines — created vs completed — over every day in the selected
+/** Three thin lines — created, completed and (dashed) ignored — over every day in the selected
  *  range. Generalized from member/MemberAnalyticsCharts' ActivityTrendChart
  *  (fixed to 7 weekdays) to N days, with first/last/peak-only x labels
  *  (BarChart's selective-labeling rule) since a 90-day range can't label
@@ -13,17 +13,19 @@ const PULSE_PAD = { left: 30, right: 10, top: 10, bottom: 24 };
 export function ActivityPulseChart({ points }: { points: DailyActivityPointDTO[] }) {
   const { t, i18n } = useTranslation("tasks");
   if (points.length === 0) return null;
-  const max = Math.max(1, ...points.flatMap((p) => [p.tasksCreated, p.tasksCompleted]));
+  const max = Math.max(1, ...points.flatMap((p) => [p.tasksCreated, p.tasksCompleted, p.tasksIgnored]));
   const x = (i: number) =>
     PULSE_PAD.left + (points.length > 1 ? (i * (PULSE_W - PULSE_PAD.left - PULSE_PAD.right)) / (points.length - 1) : 0);
   const y = (v: number) => PULSE_PAD.top + (1 - v / max) * (PULSE_H - PULSE_PAD.top - PULSE_PAD.bottom);
   const series = [
     { key: "created", label: t("tasks:analyticsHub.overview.activity.created"), color: "var(--color-chart-context)", values: points.map((p) => p.tasksCreated) },
     { key: "completed", label: t("tasks:analyticsHub.overview.activity.completed"), color: "var(--color-chart-ink)", values: points.map((p) => p.tasksCompleted) },
+    // Closed, but not "done": its own muted dashed series so it can't be mistaken for completed work.
+    { key: "ignored", label: t("tasks:analyticsHub.overview.activity.ignored"), color: "var(--color-muted)", dashed: true, values: points.map((p) => p.tasksIgnored) },
   ];
   const ticks = [0, 0.5, 1];
   const peakIdx = points.reduce(
-    (best, p, i) => (p.tasksCreated + p.tasksCompleted > (points[best]?.tasksCreated ?? 0) + (points[best]?.tasksCompleted ?? 0) ? i : best),
+    (best, p, i) => (p.tasksCreated + p.tasksCompleted + p.tasksIgnored > (points[best]?.tasksCreated ?? 0) + (points[best]?.tasksCompleted ?? 0) + (points[best]?.tasksIgnored ?? 0) ? i : best),
     0,
   );
   const labelDay = (day: string) => {
@@ -64,6 +66,7 @@ export function ActivityPulseChart({ points }: { points: DailyActivityPointDTO[]
               fill="none"
               stroke={s.color}
               strokeWidth={1.5}
+              strokeDasharray={"dashed" in s && s.dashed ? "4 3" : undefined}
               strokeLinecap="round"
               strokeLinejoin="round"
             />

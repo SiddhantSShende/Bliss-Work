@@ -58,7 +58,9 @@ func (s *Service) EffectivePlan(ctx context.Context, orgID, jwtPlan string) stri
 	plan := entitle.PlanFromEntitlement(ent)
 	planCache.Store(planKey(s, orgID), planEntry{plan: plan, at: now})
 	if s.Store != nil {
-		_ = s.Store.UpsertExtOrgState(ctx, store.ExtOrgState{OrgID: orgID, Plan: plan, Suspended: ent.Suspended, Source: "auth-svc"})
+		if err := s.Store.UpsertExtOrgState(ctx, store.ExtOrgState{OrgID: orgID, Plan: plan, Suspended: ent.Suspended, Source: "auth-svc"}); err != nil && s.Log != nil {
+			s.Log.Warn("entitlement: record failed", "org", orgID, "state", "auth_svc_plan", "err", err)
+		}
 	}
 	return plan
 }

@@ -10,7 +10,6 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from app.routes import invites as invites_routes
 from app.routes import invites_batch as batch_routes
 from app.schemas_invites import CreateInviteBatchRequest
 from app.security.auth_dep import Principal

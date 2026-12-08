@@ -215,8 +215,11 @@ export function IncomingMeetingNotice() {
     staleTime: 60_000,
   });
   const adhoc = !!incoming?.adhoc;
-  const { nameOf } = useUserLabels();
   const host = adhoc ? undefined : call?.participants.find((p) => p.role === "HOST");
+  // Scoped to the one person this card names (and to NOBODY while it is empty): an unscoped
+  // `useUserLabels()` downloaded the whole directory (up to 5,000 rows) on every page load
+  // because this component is mounted on every route, whether or not a call is ringing.
+  const { nameOf } = useUserLabels(host ? [host.userId] : []);
   const organizer = host ? nameOf(host.userId, host.username) : "";
   // An ad-hoc ring is a plain call until its roster passes two seats. The roster
   // fetched above is the authority once it lands; the seat count the ring itself

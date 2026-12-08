@@ -53,8 +53,7 @@ async def _seed_task(
     """Insert one task + its assignee row under bypass, encrypting every
     ciphertext column with the real Cryptor exactly like the app does — no
     fixture ever writes a fake/placeholder ciphertext."""
-    import uuid
-
+    
     from crypto import cryptor
     from app.db import get_engine
 

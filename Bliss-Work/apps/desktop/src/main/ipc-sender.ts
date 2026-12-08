@@ -64,9 +64,7 @@ export function isMainSender(channel: string, event: unknown): boolean {
   return verdict.ok;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Listener = (event: IpcMainEvent, ...args: any[]) => void;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Handler = (event: IpcMainInvokeEvent, ...args: any[]) => unknown;
 
 /** `ipcMain.on` guarded by the policy table. A denied message is dropped (it never reaches `listener`). */

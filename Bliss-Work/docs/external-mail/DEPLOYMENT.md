@@ -18,7 +18,7 @@ How to deploy, configure, operate, disable and roll back the external-mailbox fe
 | `services/messaging-svc` (new code + migrations `0046_ext_mail.sql`, `0047_ext_mail_hardening.sql`) | same image, same Dockerfile; image build verified locally (`docker build -f services/messaging-svc/Dockerfile .`, 132 MB) |
 | `services/auth-svc` — `GET /internal/v1/orgs/{id}/entitlement` (`app/routes/internal.py`) | **new dependency**; returns `{orgId, plan, suspended, subscriptionType, access}`. In production messaging-svc refuses to start with the feature enabled unless it is configured. The endpoint is ~40 lines plus `tests/test_internal_org_entitlement.py` (9 tests); the auth-svc tree also carried unrelated concurrent changes, so deploy whatever auth-svc build you have vetted |
 | `shared/jwtauth` (additive `Claims.Plan`) | rebuild messaging-svc **and** notification-svc (both import it); backward compatible |
-| `docker-compose.extmail.yml` + `infra/clamav/clamd.conf` | opt-in overlay: ClamAV (own network `extmail-scan`, no published port, `AlertEncrypted`/`AlertExceedsMax`) + messaging-svc env; `docker compose config -q` valid for dev+overlay and prod+overlay. The Makefile `prod-deploy` / `rust_apply_args` add `-f docker-compose.extmail.yml` whenever the file exists in the checkout; the ClamAV image is pulled before any production change and is **not** in a health gate (300 s first boot) |
+| `docker-compose.prod.yml` (`clamav` service + messaging-svc `EXTMAIL_*` env + `extmail-scan` network) + `infra/clamav/clamd.conf` | ClamAV (own network `extmail-scan`, no published port, `AlertEncrypted`/`AlertExceedsMax`) + messaging-svc env, **part of the prod file** since the 2026-12-07 consolidation (it used to be the separate overlay `docker-compose.extmail.yml`, which `make prod-deploy` always layered, so the running configuration is unchanged; the Makefile keeps a rollback-only check for that file in case a rollback checks out an older commit). Every value defaults OFF; the feature is switched by `EXTMAIL_ENABLED` in `.env.prod`. The ClamAV image is pulled before any production change and is **not** in a health gate (300 s first boot) |
 | `infra/observability/prometheus/rules/extmail.yml` | 10 alert rules; `promtool check rules` OK; not loaded until Prometheus is reloaded |
 | web/desktop (`packages/app`, `packages/shared`) | UI appears only if the server answers `GET /mail/ext/accounts`; mobile has no external-mail UI |
 
@@ -66,7 +66,7 @@ Mailbox credentials use the existing org-DEK / Vault Transit machinery (`DATA_KE
 1. **Decide `EXTMAIL_FREE_PROVIDERS`** (`microsoft` default vs `none`) and confirm the billing-entitlement mapping with the owner ([ARCHITECTURE.md](ARCHITECTURE.md) §3, B1). Confirm the Go messaging-svc image will be used (the Rust build refuses the flag).
 2. Deploy **auth-svc** with the entitlement endpoint. Verify (read-only): `curl -H "X-Internal-Token: …" http://auth-svc:8001/internal/v1/orgs/<org>/entitlement` → JSON with `plan`, `suspended`, `subscriptionType`, `access`; wrong token → 401; unknown org → 404. The edge Caddyfile 404s `*/internal/*` — keep it that way (service-to-service only).
 3. Review `.env.prod`; add the variables above with `EXTMAIL_ENABLED=false`.
-4. **[WRITE]** Bring up the scanner: `docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml -f docker-compose.extmail.yml up -d clamav`; wait for `healthy`.
+4. **[WRITE]** Bring up the scanner: `docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml up -d clamav`; wait for `healthy`.
 5. **[WRITE]** Deploy messaging-svc **and notification-svc** (both rebuild on the jwtauth change) with the overlay, flag still false → migrations 0046/0047 apply; verify `/readyz`.
 6. **[WRITE]** Set `EXTMAIL_ENABLED=true`, recreate messaging-svc. Startup fails loudly if a production prerequisite is missing. Verify `GET /api/v1/mail/ext/accounts` as a member → 200 with `entitlements`; logs show "external mail workers starting".
 7. Register OAuth redirect URIs with Google/Microsoft; test with a **test-user** Google account and a Microsoft tenant admin account ([ARCHITECTURE.md](ARCHITECTURE.md) §12).
@@ -148,8 +148,7 @@ go vet ./...
 npx vitest run ; npx tsc --noEmit ; (cd ../.. && npm run -s i18n:check)
 # packaging (repo root)
 sudo docker build -f services/messaging-svc/Dockerfile -t extmail-verify/messaging-svc:local .
-sudo docker compose -f docker-compose.yml -f docker-compose.extmail.yml config -q
-sudo docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml -f docker-compose.extmail.yml config -q
+sudo docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml config -q
 sudo docker run --rm --entrypoint promtool -v $PWD/infra/observability/prometheus/rules:/r:ro prom/prometheus:v3.1.0 check rules /r/extmail.yml
 ```
 

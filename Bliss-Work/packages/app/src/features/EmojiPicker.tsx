@@ -1,9 +1,9 @@
-import EmojiPicker, { EmojiStyle, Theme } from "emoji-picker-react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smile } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@taskboard/ui";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
 import { usePopoverPosition } from "../lib/usePopoverPosition";
 
@@ -17,6 +17,18 @@ import { usePopoverPosition } from "../lib/usePopoverPosition";
  * server takes an arbitrary emoji string (bounded and control-char-filtered),
  * so growing the palette needs no migration and no API change.
  */
+
+/**
+ * The library is a lazy chunk (see EmojiPickerImpl.tsx). The popup measures its
+ * panel ONCE on mount to place it, so the Suspense fallback must occupy exactly
+ * the footprint of the real grid — otherwise the panel would be placed for a
+ * 0-height placeholder and then grow over the composer. The numbers are
+ * duplicated here on purpose: importing them from EmojiPickerImpl would pull the
+ * library back into the eager graph.
+ */
+const LazyEmojiPickerImpl = lazy(() => import("./EmojiPickerImpl"));
+const PICKER_WIDTH = "min(350px, calc(100vw - 1rem))";
+const PICKER_HEIGHT = 420;
 
 /** The one-tap row offered on a message bubble. Ordered by how often each is
  *  actually used as a reaction, so the common ones need no aiming. */
@@ -131,15 +143,15 @@ export function EmojiGrid({
 
   return (
     <div className={className}>
-      <EmojiPicker
-        onEmojiClick={(emoji) => onPick(emoji.emoji)}
-        emojiStyle={EmojiStyle.NATIVE}
-        theme={isDark ? Theme.DARK : Theme.LIGHT}
-        width="min(350px, calc(100vw - 1rem))"
-        height={420}
-        previewConfig={{ showPreview: false }}
-        lazyLoadEmojis
-      />
+      {/* Its own boundary: the library used to be a static import and could not fail to load. As a lazy chunk it
+          can (a tab left open across a deploy requests a hash that no longer exists), and without a local
+          boundary that rejection reaches the app-wide one and blanks the whole route. The empty same-size box
+          is the quiet failure; chunkReloadRecovery reloads once to pick up the current hashes. */}
+      <ErrorBoundary fallback={() => <div aria-hidden="true" style={{ width: PICKER_WIDTH, height: PICKER_HEIGHT }} />}>
+        <Suspense fallback={<div aria-busy="true" style={{ width: PICKER_WIDTH, height: PICKER_HEIGHT }} />}>
+          <LazyEmojiPickerImpl onPick={onPick} isDark={isDark} />
+        </Suspense>
+      </ErrorBoundary>
     </div>
   );
 }

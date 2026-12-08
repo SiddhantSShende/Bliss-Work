@@ -209,7 +209,7 @@ func mapStoreError(err error) (int, ErrorCode, string) {
 			"calling is not configured on this deployment"
 	case errors.Is(err, livekit.ErrEgressNotConfigured):
 		// Recording needs LiveKit Egress, a separate process this deployment may
-		// not run (see docs/RECORDING.md). Without this case the error fell
+		// not run (see docs/OPERATIONS.md §11). Without this case the error fell
 		// through to the default and the button reported a 500 "internal error"
 		// — which is both alarming and untrue, and gave the UI nothing to say
 		// beyond "couldn't change the recording".

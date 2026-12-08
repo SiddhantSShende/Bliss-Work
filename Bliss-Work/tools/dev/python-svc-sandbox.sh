@@ -11,6 +11,8 @@
 #      (so testcontainers-based tests cannot start containers — they are reported as skipped/errored, never hidden).
 # Current services/shared/* go first on PYTHONPATH so an installed copy cannot mask a change. Everything is removed on exit.
 # Refuses to start below $MIN_AVAIL_KB of MemAvailable (the production VM was powered off twice under load).
+# Resource policy: the VM is the boundary, so no container here carries a memory, swap, CPU or pids flag
+# (scripts/check-resource-policy.py scans this file). The MemAvailable guard above is the only protection.
 set -Eeuo pipefail
 SERVICE="${1:?service (auth-svc|billing-svc|sticky-svc|integrations-svc|task-svc)}"; shift || true
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -26,7 +28,7 @@ if [ ! -f "$SITE/.complete" ]; then
   mkdir -p "$SITE"
   req=(-r requirements.txt); [ -f "$REPO/services/$SERVICE/requirements-dev.txt" ] && req+=(-r requirements-dev.txt)
   # requirements*.txt reference ../shared/* by relative path and setuptools writes into the source dir: install from a copy.
-  docker run --rm --memory 2g --memory-swap 2g -v "$REPO/services:/src:ro" -v "$SITE:/site" -w /tmp \
+  docker run --rm -v "$REPO/services:/src:ro" -v "$SITE:/site" -w /tmp \
     -e PIP_DISABLE_PIP_VERSION_CHECK=1 "$IMG" sh -ec "cp -r /src /tmp/services && cd /tmp/services/$SERVICE && pip install -q --no-cache-dir --target /site ${req[*]} && touch /site/.complete"
 fi
 
@@ -38,10 +40,10 @@ for d in "$REPO"/services/shared/*/; do [ -f "$d/pyproject.toml" ] && SHARED="/r
 PYPATH="/repo/services/$SERVICE:${SHARED%:}:/site:/repo"   # /repo: some tests import "services.<svc>.tests..." as plugins
 
 docker network create --internal "$NET" >/dev/null
-docker run -d --name "$PG" --network "$NET" --memory 512m --memory-swap 512m --cpus 1 \
+docker run -d --name "$PG" --network "$NET" \
   --tmpfs /var/lib/postgresql/data:rw,size=512m -e POSTGRES_PASSWORD=sandbox -e POSTGRES_DB=svc_test \
   postgres:17-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=100 >/dev/null
-docker run -d --name "$RD" --network "$NET" --memory 128m --memory-swap 128m --cpus 0.5 redis:7.4-alpine --save "" --appendonly no >/dev/null
+docker run -d --name "$RD" --network "$NET" redis:7.4-alpine --save "" --appendonly no >/dev/null
 for i in $(seq 1 60); do
   n=$(docker logs "$PG" 2>&1 | grep -c "ready to accept connections" || true)
   [ "$n" -ge 2 ] && docker exec "$PG" pg_isready -U postgres -d svc_test >/dev/null 2>&1 && break
@@ -52,7 +54,7 @@ ARGS=("$@"); [ ${#ARGS[@]} -eq 0 ] && ARGS=(tests)
 # SANDBOX_EXTRA_ARGS (optional, word-split): extra `docker run` flags for the TEST container only, e.g. a read-only mount of backup evidence
 # (scripts/ci/backup-restore-selftest.sh uses it to run auth-svc as uid 10001 against the real backup directory). Empty = unchanged behaviour.
 EXTRA=(); [ -n "${SANDBOX_EXTRA_ARGS:-}" ] && read -r -a EXTRA <<< "$SANDBOX_EXTRA_ARGS"
-docker run --rm --network "$NET" --memory 1g --memory-swap 1g --cpus 2 \
+docker run --rm --network "$NET" \
   --read-only --tmpfs /tmp:rw,size=256m --cap-drop ALL --security-opt no-new-privileges "${EXTRA[@]}" \
   -v "$REPO:/repo:ro" -v "$SITE:/site:ro" -w "/repo/services/$SERVICE" \
   -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH="$PYPATH" \

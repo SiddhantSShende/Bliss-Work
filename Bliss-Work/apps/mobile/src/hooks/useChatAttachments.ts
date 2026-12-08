@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useBusyWhile } from '../updates/busyRegistry';
 import { Alert } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -101,6 +102,8 @@ export function useChatAttachments(
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingRef = useRef<PendingAttachment[]>([]);
   pendingRef.current = pending;
+  // An in-flight upload/send makes an OTA restart harmful: the update manager refuses to reload meanwhile.
+  useBusyWhile('chat-attachment-send', phase !== 'idle');
   const phaseRef = useRef<SubmitPhase>('idle');
   /** Bumped by cancelUploads / unmount: a submit that started under an older value stops before sending anything. */
   const runRef = useRef(0);

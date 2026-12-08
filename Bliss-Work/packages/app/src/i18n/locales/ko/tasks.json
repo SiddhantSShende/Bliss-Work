@@ -574,8 +574,7 @@
     "completion": {
       "assignmentRate": "할당 완료율",
       "assignmentRateTooltip": "여러 담당자가 있는 작업을 포함하여, 범위 내 전체 할당 중 완료된 할당의 비율입니다.",
-      "uniqueRate": "작업 완료율",
-      "uniqueRateTooltip": "남아 있는 담당자 모두가 완료한 고유 작업의 비율입니다. 모두가 나가거나 무시한 작업은 완료가 아닌 포기로 집계됩니다."
+      "uniqueRate": "작업 완료율"
     }
   },
   "projectCreationDialog": {

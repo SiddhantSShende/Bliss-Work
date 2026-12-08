@@ -82,8 +82,10 @@ create "task.events.v1"
 create "notification.events.v1" "${NOTIFICATION_PARTITIONS}"
 create "auth.events"
 create "integration.events.v1"
-# billing-svc's outbox publishes here and notification-svc consumes it (low
-# balance / grace / suspension notices). It MUST exist: auto.create.topics.enable
+# billing-svc's outbox published here and notification-svc consumes it (low
+# balance / grace / suspension notices). billing-svc is DECOMMISSIONED (nothing produces
+# here any more; end offsets are 0 on every partition) but the topic MUST STAY until
+# notification-svc stops subscribing to it (a later, separate change): auto.create.topics.enable
 # is false, and a notification-svc group subscribed to a topic the broker lacks is
 # handed empty assignments — i.e. it stops creating EVERY notification (tasks, DMs,
 # meetings, ...), silently. Missing from this script 2026-10-21 .. 2026-11-20.

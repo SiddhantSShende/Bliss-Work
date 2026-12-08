@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
  * Apple credentials must only be a silent skip in local/dev builds. When
  * MAC_NOTARIZE_REQUIRED=true (set by the mac leg of .github/workflows/
  * release.yml for a real, non build_only release — see
- * docs/macos/MACOS_RELEASE_DECISION.md (section "Merged record: macOS Release Security Hardening — 2026-11-03")), the same missing
+ * docs/macos/MACOS_LINUX_APP_PACKAGING.md §10.13 (macOS release security hardening — 2026-11-03)), the same missing
  * credentials must make the afterSign hook throw so the release fails loudly
  * instead of shipping an unsigned/unnotarized artifact while reporting
  * success.

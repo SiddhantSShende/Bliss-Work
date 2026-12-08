@@ -313,7 +313,7 @@ async def test_members_listing_marks_exactly_one_owner(world, call):
     assert [m["id"] for m in r.json() if m["isOwner"]] == [world["O"]]
 
 
-# ── Locking: what each layer is actually for (docs/OWNER_GOVERNANCE_PHASE_3_IMPLEMENTATION_REPORT.md, P4.6) ──
+# ── Locking: what each layer is actually for (docs/operations/OWNER_GOVERNANCE.md §7; P4.6 was the former Phase 3 report's label) ──
 async def test_a_role_change_waits_for_an_in_flight_transfer_and_is_then_refused_cleanly(world, call, monkeypatch):
     """The per-org advisory lock is what makes an admin mutation WAIT for a transfer
     that is mid-flight, so the loser is refused by the policy with a domain error.

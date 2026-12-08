@@ -1,5 +1,5 @@
 //! Worker runtime metrics. Definitions match the Python (`outbox_dlq/worker_metrics.py`) and Go
-//! (`shared/workermetrics`) implementations; see `docs/WORKER_METRICS.md`.
+//! (`shared/workermetrics`) implementations; see `docs/OBSERVABILITY-ALERTS.md (Worker metrics section)`.
 //!
 //! | series | type | meaning |
 //! |---|---|---|

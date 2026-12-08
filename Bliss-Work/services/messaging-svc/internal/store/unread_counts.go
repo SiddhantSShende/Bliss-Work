@@ -11,7 +11,7 @@ import (
 // same underlying subqueries, aggregated server-side instead of summed
 // client-side over a full list fetch. Exists so a sidebar badge can show
 // three numbers without downloading the full conversations/channels/
-// inbox-peers lists first (see docs/API-LAZY-LOADING-AUDIT.md, section D1).
+// inbox-peers lists first (see docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7, section D1).
 type UnreadCounts struct {
 	Conversations int64 `json:"conversations"`
 	Channels      int64 `json:"channels"`

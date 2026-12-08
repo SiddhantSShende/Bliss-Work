@@ -143,6 +143,17 @@ func (f *httpFixture) migrate() {
 		f.t.Fatal(err)
 	}
 	defer f.conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtext('messaging-api-test-migrate'))`) //nolint:errcheck
+	// Apply the schema once per database. Every test builds its own fixture against the same
+	// database, and the migrations are deliberately NOT all idempotent (0049 omits IF NOT EXISTS
+	// because production relies on the migration ledger), so re-applying them per test fails from
+	// the second fixture on. The marker is written only after the last file committed.
+	var applied bool
+	if err := f.conn.QueryRow(ctx, `SELECT to_regclass('public.api_test_schema_applied') IS NOT NULL`).Scan(&applied); err != nil {
+		f.t.Fatal(err)
+	}
+	if applied {
+		return
+	}
 	for _, n := range names {
 		body, _ := migrations.FS.ReadFile(n)
 		tx, err := f.conn.Begin(ctx)
@@ -159,6 +170,9 @@ func (f *httpFixture) migrate() {
 		if err := tx.Commit(ctx); err != nil {
 			f.t.Fatal(err)
 		}
+	}
+	if _, err := f.conn.Exec(ctx, `CREATE TABLE api_test_schema_applied (applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		f.t.Fatal(err)
 	}
 }
 

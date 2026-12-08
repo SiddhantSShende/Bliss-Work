@@ -122,6 +122,7 @@ func main() {
 	// Pushes are best-effort once the outbox write has landed, so they are sent from
 	// bounded per-node queues: a slow gateway pod cannot hold up the consumer.
 	r := router.New(st, pushClient, log).WithAsyncPush(rootCtx)
+	kafkaauth.LogMaxWait(log)
 	consumer := router.NewConsumer(cfg.KafkaBrokers, r, log)
 	if err := durable.AnnounceParking(log, cfg.KafkaBrokers, cfg.ParkTopic, cfg.ParkAfter); err != nil {
 		os.Exit(1)

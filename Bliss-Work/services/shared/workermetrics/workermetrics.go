@@ -1,6 +1,6 @@
 // Package workermetrics exposes worker_queue_depth, worker_cpu_seconds and
 // worker_rss_bytes. Definitions match the Python (outbox_dlq/worker_metrics.py)
-// and Rust (bliss-worker-metrics) implementations — see docs/WORKER_METRICS.md.
+// and Rust (bliss-worker-metrics) implementations — see docs/OBSERVABILITY-ALERTS.md (Worker metrics section).
 //
 //	worker_queue_depth{service,worker,runtime}            gauge   last value the worker reported
 //	worker_cpu_seconds_total{service,worker="process",..} counter user+system CPU of the PROCESS (getrusage)

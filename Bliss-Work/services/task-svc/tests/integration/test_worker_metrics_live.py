@@ -8,14 +8,13 @@ Exact scrape lines are printed (pytest -s) for the report.
 
 from __future__ import annotations
 
-import json
 import re
 import time
 import urllib.request
 import uuid
 
 import pytest
-from prometheus_client import REGISTRY, start_http_server
+from prometheus_client import start_http_server
 from sqlalchemy import text
 
 import outbox_dlq as dlq
@@ -52,7 +51,10 @@ def poller(monkeypatch):
 def scrape_url():
     import socket
 
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
     server, _ = start_http_server(port, addr="127.0.0.1")
     yield f"http://127.0.0.1:{port}/metrics"
     server.shutdown()
@@ -61,8 +63,8 @@ def scrape_url():
 def _scrape(url):
     body = urllib.request.urlopen(url, timeout=5).read().decode()
     return {m.group(1): float(m.group(3)) for m in
-            (re.match(r'^(worker_[a-z_]+)\{([^}]*)\} (\S+)$', l) for l in body.splitlines()) if m}, \
-           [l for l in body.splitlines() if l.startswith(("worker_", "# TYPE worker_", "# HELP worker_"))]
+            (re.match(r'^(worker_[a-z_]+)\{([^}]*)\} (\S+)$', ln) for ln in body.splitlines()) if m}, \
+           [ln for ln in body.splitlines() if ln.startswith(("worker_", "# TYPE worker_", "# HELP worker_"))]
 
 
 async def _seed(n, key_prefix="k"):
@@ -95,11 +97,14 @@ async def test_live_scrape_idle_burst_backlog_recovery_shutdown(db_app, poller, 
 
     # IDLE: empty outbox
     await _seed(0)
-    await p._drain_once(); _fast_sampling(); await p._drain_once()
+    await p._drain_once()
+    _fast_sampling()
+    await p._drain_once()
     v = note("idle")
     depth = next(x for k, x in v.items() if k == "worker_queue_depth")
     assert depth == 0
-    cpu0 = v["worker_cpu_seconds_total"]; rss = v["worker_rss_bytes"]
+    cpu0 = v["worker_cpu_seconds_total"]
+    rss = v["worker_rss_bytes"]
     assert rss > 10_000_000 and cpu0 > 0
 
     # BURST: 250 rows, batch size 100 -> depth reflects the real backlog at claim time
@@ -108,7 +113,8 @@ async def test_live_scrape_idle_burst_backlog_recovery_shutdown(db_app, poller, 
     await p._drain_once()                       # claims 100, publishes 100; 150 remain
     v = note("burst: after first batch (150 should remain)")
     assert v["worker_queue_depth"] == 250       # sampled at claim time, BEFORE this batch drained
-    _fast_sampling(); await p._drain_once()     # claims next 100
+    _fast_sampling()
+    await p._drain_once()     # claims next 100
     assert note("burst: second batch")["worker_queue_depth"] == 150
 
     # BACKLOG: broker down -> rows stay pending, depth does not fall
@@ -125,15 +131,18 @@ async def test_live_scrape_idle_burst_backlog_recovery_shutdown(db_app, poller, 
     # RECOVERY: broker back -> drains to zero
     prod.fail = False
     for _ in range(3):
-        _fast_sampling(); await p._drain_once()
-    _fast_sampling(); await p._drain_once()
+        _fast_sampling()
+        await p._drain_once()
+    _fast_sampling()
+    await p._drain_once()
     v = note("recovery")
     assert v["worker_queue_depth"] == 0
     assert v["worker_cpu_seconds_total"] >= cpu0                     # monotonic
     assert all(x >= 0 for x in v.values())                            # never negative
 
     # CPU really counts CPU: burn some and see the counter move by about that much
-    t = time.process_time(); end = t + 0.3
+    t = time.process_time()
+    end = t + 0.3
     while time.process_time() < end:
         pass
     v2, _ = _scrape(scrape_url)
@@ -146,7 +155,7 @@ async def test_live_scrape_idle_burst_backlog_recovery_shutdown(db_app, poller, 
 
     # exposition hygiene: only the bounded label names, no duplicate series
     body = urllib.request.urlopen(scrape_url, timeout=5).read().decode()
-    series = [l.split(" ")[0] for l in body.splitlines() if l.startswith("worker_")]
+    series = [ln.split(" ")[0] for ln in body.splitlines() if ln.startswith("worker_")]
     assert len(series) == len(set(series))
     labels = set(re.findall(r'(\w+)="', " ".join(series)))
     assert labels == {"service", "worker", "runtime"}

@@ -1,7 +1,7 @@
 // Package hydrate reconstructs full message.created events from the compact
 // {eventId, messageId} reference contract.TryCompact may store in the Redis
 // replay outbox instead of the full JSON payload — see
-// docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md sections H/R/S. The client wire
+// docs/architecture/REDIS_AND_SCALABILITY.md §6 sections H/R/S. The client wire
 // contract is unchanged: every entry Hydrate returns is full JSON, identical
 // in shape to what live delivery already sends.
 package hydrate
@@ -69,7 +69,7 @@ type hydrateReq struct {
 // field (internal_hydrate.go), plus the type/eventId this package re-embeds
 // itself — eventId comes from the Redis reference, NEVER from messaging-svc,
 // since it must be preserved verbatim for the client's existing eventId
-// dedup (see docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md section H).
+// dedup (see docs/architecture/REDIS_AND_SCALABILITY.md §6 section H).
 type wireMessageCreated struct {
 	Type    string `json:"type"`
 	EventID string `json:"eventId"`

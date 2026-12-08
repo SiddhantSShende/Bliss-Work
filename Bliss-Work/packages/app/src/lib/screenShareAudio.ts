@@ -1,4 +1,6 @@
-import { AudioPresets, type ScreenShareCaptureOptions, type TrackPublishOptions } from "livekit-client";
+// TYPE-ONLY: callManager.ts and useCall.tsx (the signed-in shell) import this module, and a value import of
+// livekit-client here pulled the whole WebRTC client into every signed-in user's download. See rtcTuning.ts.
+import type { ScreenShareCaptureOptions, TrackPublishOptions } from "livekit-client";
 
 /**
  * Optional system audio for a screen share — the pieces both call paths share.
@@ -54,7 +56,8 @@ export function systemAudioCaptureOptions(): ScreenShareCaptureOptions {
  * (the microphone is published separately and keeps the room defaults).
  */
 export const SYSTEM_AUDIO_PUBLISH_OPTIONS: TrackPublishOptions = {
-  audioPreset: AudioPresets.musicStereo,
+  // Equal to livekit's `AudioPresets.musicStereo` (asserted in rtcTuning.test.ts); a literal so this module has no livekit value import.
+  audioPreset: { maxBitrate: 64_000 },
   dtx: false,
 };
 

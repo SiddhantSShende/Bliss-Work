@@ -64,8 +64,20 @@ const FLUSH_MS = 30_000;
 const IDLE_AFTER_MS = 5 * 60_000;
 /** Beat while visible. The server's session timeout is 3x this. */
 const HEARTBEAT_MS = 60_000;
-/** Hidden-but-open: still alive, but at a twentieth of the traffic. */
-const HIDDEN_HEARTBEAT_MS = 5 * 60_000;
+/**
+ * Hidden-but-open: still alive, at a third of the visible traffic.
+ *
+ * This is a CEILING set by the server, not a taste: telemetry-svc closes a session whose last beacon
+ * is older than SESSION_TIMEOUT_SECONDS (default 180 — rust-services/telemetry-svc/src/config.rs).
+ * The previous value here was 5 minutes, which is LONGER than that, so the heartbeat alone could not
+ * keep a hidden tab's session open — what actually did was the 30 s flush timer, which kept sending
+ * at full rate while hidden (~120 beacons/hour per hidden tab). 90 s leaves room for one missed or
+ * browser-throttled beat (Chromium throttles hidden-tab timers to about one a minute) before the
+ * 180 s timeout, so sessions stay alive exactly as before at a third of the requests.
+ */
+const HIDDEN_HEARTBEAT_MS = 90_000;
+/** Same cadence for the flush while hidden: the flush and the heartbeat are the same `sync`. */
+const HIDDEN_FLUSH_MS = HIDDEN_HEARTBEAT_MS;
 
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
 
@@ -299,7 +311,7 @@ export function TelemetryBridge() {
       if (osAccounting) void drainSpans().then(send);
       else send();
     };
-    const flushTimer = window.setInterval(sync, FLUSH_MS);
+    let flushTimer = window.setInterval(sync, document.visibilityState === "hidden" ? HIDDEN_FLUSH_MS : FLUSH_MS);
     const idleTimer = osAccounting ? undefined : window.setInterval(checkIdle, 30_000);
     /**
      * "Still here." Deliberately NOT an event: the beacon itself is the signal
@@ -309,13 +321,17 @@ export function TelemetryBridge() {
      * the timeline, on top of the events that actually say what someone did.
      */
     const beat = sync;
-    let heartbeatTimer = window.setInterval(beat, HEARTBEAT_MS);
+    // Visibility-aware from the first tick too: a tab opened in the background must not beat at the
+    // visible cadence until its first visibilitychange.
+    let heartbeatTimer = window.setInterval(beat, document.visibilityState === "hidden" ? HIDDEN_HEARTBEAT_MS : HEARTBEAT_MS);
     const retuneHeartbeat = () => {
+      const hidden = document.visibilityState === "hidden";
       window.clearInterval(heartbeatTimer);
-      heartbeatTimer = window.setInterval(
-        beat,
-        document.visibilityState === "hidden" ? HIDDEN_HEARTBEAT_MS : HEARTBEAT_MS,
-      );
+      heartbeatTimer = window.setInterval(beat, hidden ? HIDDEN_HEARTBEAT_MS : HEARTBEAT_MS);
+      // The flush timer used to keep its visible 30 s cadence while hidden (only the heartbeat was
+      // retuned), so a hidden tab still sent a beacon every 30 s. It follows visibility now.
+      window.clearInterval(flushTimer);
+      flushTimer = window.setInterval(sync, hidden ? HIDDEN_FLUSH_MS : FLUSH_MS);
     };
     document.addEventListener("visibilitychange", retuneHeartbeat);
     activeDrain = drainSpans;

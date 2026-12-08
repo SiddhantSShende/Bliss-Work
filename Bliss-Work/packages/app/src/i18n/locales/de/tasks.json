@@ -587,8 +587,7 @@
     "completion": {
       "assignmentRate": "Zuweisungsabschlussrate",
       "assignmentRateTooltip": "Abgeschlossene Zuweisungen geteilt durch alle Zuweisungen im Geltungsbereich, einschließlich Aufgaben mit mehreren zugewiesenen Personen.",
-      "uniqueRate": "Aufgabenabschlussrate",
-      "uniqueRateTooltip": "Anteil eindeutiger Aufgaben, bei denen jede verbleibende zugewiesene Person sie abgeschlossen hat. Eine Aufgabe, die alle verlassen oder ignoriert haben, gilt als aufgegeben, nicht als abgeschlossen."
+      "uniqueRate": "Aufgabenabschlussrate"
     }
   },
   "projectCreationDialog": {

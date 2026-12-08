@@ -77,7 +77,7 @@ const EXPECTED: Record<(typeof STACKS)[number], Record<string, 'above' | 'behind
   },
 };
 
-const routes = (stack: string) => [...source(stack).matchAll(/<Stack\.Screen\s+name="(\w+)"\s+component=\{(\w+)\}/g)].map((m) => ({ name: m[1]!, component: m[2]! }));
+const routes = (stack: string) => [...source(stack).matchAll(/<Stack\.Screen\s+name="(\w+)"\s+component=\{(?:gated\()?(\w+)(?:, '[\w.]+'\))?\}/g)].map((m) => ({ name: m[1]!, component: m[2]! }));
 const screenNames = (stack: string) => routes(stack).map((r) => r.name);
 
 describe('the table covers every screen', () => {

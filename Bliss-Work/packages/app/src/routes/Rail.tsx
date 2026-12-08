@@ -21,6 +21,8 @@ import { AnchoredPopover } from "../features/AnchoredPopover";
 import { useSession } from "../store/session";
 import { useSubscriptionStatus } from "../lib/useSubscription";
 import { subscriptionIndicator, type IndicatorLevel } from "../lib/subscriptionIndicator";
+import { NAV_MODULE } from "../lib/featureControl/catalogue";
+import { useFeatureControl } from "../lib/featureControl/FeatureControlProvider";
 
 const BILLING_PATH = "/app/settings/billing";
 
@@ -55,6 +57,15 @@ const ITEMS = [
   { key: "org", icon: Building2, to: "/app/org" },
   { key: "settings", icon: Settings, to: "/app/settings" },
 ] as const;
+
+/** Remote module switches (lib/featureControl). Settings and Org carry no module id, so they are never hidden. */
+function useNavItemVisible() {
+  const { features } = useFeatureControl();
+  return (it: { key: string }) => {
+    const id = NAV_MODULE[it.key];
+    return id === undefined || features[id];
+  };
+}
 
 /** Icon size in the icon-only side rail. 24px keeps a 72px rail from reading as
  *  empty; the bottom bar and the drawer keep their own 20px icon + label. */
@@ -105,6 +116,7 @@ export function Rail({
   };
   const side = !bottom && !drawer;
   const billing = useBillingIndicator();
+  const isOn = useNavItemVisible();
   const billingBtn = billing.item && (
     <RailBtn
       key="billing"
@@ -118,7 +130,7 @@ export function Rail({
     />
   );
   const buttons = (items: readonly (typeof ITEMS)[number][]) =>
-    items.map((it) => (
+    items.filter(isOn).map((it) => (
       <RailBtn
         key={it.key}
         icon={<it.icon size={side ? SIDE_ICON_SIZE : 20} />}
@@ -194,6 +206,7 @@ function MoreTab({
   billing?: { level: IndicatorLevel; label: string; to: string };
 }) {
   const { t } = useTranslation("shell");
+  const isOn = useNavItemVisible();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
@@ -219,7 +232,7 @@ function MoreTab({
           role="menu"
           className="glass w-44 overflow-y-auto rounded-2xl border border-border p-1 shadow-soft"
         >
-          {BOTTOM_MORE.map((it) => (
+          {BOTTOM_MORE.filter(isOn).map((it) => (
             <button
               key={it.key}
               role="menuitem"

@@ -1,7 +1,7 @@
 """Worker runtime metrics: worker_queue_depth, worker_cpu_seconds, worker_rss_bytes.
 
 Definitions (kept identical in the Go and Rust implementations — see
-docs/WORKER_METRICS.md):
+docs/OBSERVABILITY-ALERTS.md (Worker metrics section)):
 
   worker_queue_depth{service,worker,runtime}  gauge
       Items waiting for a worker: the last value the worker reported. The

@@ -154,3 +154,112 @@ async fn project_performance_statements_prepare_against_the_schema() {
         assert!(lifetime.is_empty());
     }
 }
+
+/// The whole-history per-task SQL (`lifetime_project_sql`, built on `lifecycle::PER_TASK_COUNTS_SQL`) against
+/// real rows, classified by the shared rule: completed and ignored tasks are both closed and counted apart,
+/// a task somebody Left stays open, and an ignored task put back to SENT (a reassignment) is active again.
+#[tokio::test]
+#[ignore = "needs the isolated PostgreSQL from run-postgres-tests.sh"]
+async fn lifetime_per_task_counts_close_completed_and_ignored_tasks_and_reopen_a_reassigned_one() {
+    use task_svc::lifecycle::{Tally, classify};
+
+    let h = harness().await;
+    let (org, sender, project) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    // (statuses of the task's assignee rows) — 5 completed, 3 ignored, 1 left-only, 1 active.
+    let mut layout: Vec<Vec<&str>> = vec![vec!["COMPLETED"]; 5];
+    layout.extend(vec![vec!["IGNORED"]; 3]);
+    layout.push(vec!["LEFT", "IGNORED"]);
+    layout.push(vec!["SENT"]);
+    let mut tasks = Vec::new();
+    {
+        let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
+        sqlx::query(
+            "INSERT INTO projects (id, org_id, name_enc, name_hash, channel_id, created_by) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(project)
+        .bind(org)
+        .bind(vec![1_u8])
+        .bind(vec![7_u8; 32])
+        .bind(Uuid::now_v7())
+        .bind(sender)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for statuses in &layout {
+            let task = Uuid::now_v7();
+            tasks.push(task);
+            sqlx::query(
+                "INSERT INTO tasks (id, org_id, sender_id, title_enc, project_id) VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(task)
+            .bind(org)
+            .bind(sender)
+            .bind(vec![1_u8])
+            .bind(project)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            for status in statuses {
+                sqlx::query(
+                    "INSERT INTO task_assignees (task_id, org_id, assignee_id, status) \
+                     VALUES ($1, $2, $3, CAST($4 AS assignee_status))",
+                )
+                .bind(task)
+                .bind(org)
+                .bind(Uuid::now_v7())
+                .bind(*status)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            }
+        }
+        tx.commit().await.unwrap();
+    }
+
+    async fn tally(h: &common::Harness, org: Uuid, me: Uuid, project: Uuid) -> Tally {
+        let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
+        let rows = sqlx::query(&lifetime_project_sql())
+            .bind(org)
+            .bind(&[project][..])
+            .bind(me)
+            .bind(true)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        let mut tally = Tally::default();
+        for row in &rows {
+            tally.record(classify(
+                row.try_get("remaining").unwrap(),
+                row.try_get("remaining_incomplete").unwrap(),
+                row.try_get("left_count").unwrap(),
+            ));
+        }
+        tally
+    }
+
+    let before = tally(&h, org, sender, project).await;
+    assert_eq!(
+        (before.total, before.completed, before.ignored, before.abandoned, before.in_progress),
+        (10, 5, 3, 1, 1)
+    );
+    assert_eq!(before.lifecycle_rate(), 80.0);
+    assert_eq!(before.work_rate(), 50.0);
+
+    // Reassign one ignored task: its row goes back to SENT (what reassign.rs does), so it is active again.
+    {
+        let mut tx = h.app.begin(Tenant::new(OrgId::new(org))).await.unwrap();
+        sqlx::query("UPDATE task_assignees SET status = 'SENT' WHERE task_id = $1")
+            .bind(tasks[5])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let after = tally(&h, org, sender, project).await;
+    assert_eq!(
+        (after.total, after.completed, after.ignored, after.abandoned, after.in_progress),
+        (10, 5, 2, 1, 2)
+    );
+    assert_eq!(after.lifecycle_rate(), 70.0);
+}

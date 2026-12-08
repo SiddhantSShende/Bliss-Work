@@ -19,6 +19,7 @@ from .consumer import consumer
 from crypto import init_cryptor
 from .db import dispose_engine, get_engine, init_engine, run_migrations
 from .errors import register_exception_handlers
+from .http_clients import aclose_clients
 from .logging_setup import configure_logging, log
 from .middleware import BodySizeLimitMiddleware, PrincipalMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware
 from .outbox import poller
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI):
         await schedule_worker.stop()
         await consumer.stop()
         await poller.stop()
+        await aclose_clients()
         await dispose_engine()
         shutdown_tracing(log=log)  # flush any buffered spans (no-op when disabled)
         log.info("task_svc_stopped")

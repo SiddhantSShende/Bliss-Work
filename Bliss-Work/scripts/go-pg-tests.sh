@@ -5,6 +5,15 @@
 #   scripts/go-pg-tests.sh messaging-svc [package-pattern] [go test flags...]     e.g.  messaging-svc ./internal/store/ -run 'Drain|Outbox'
 #   scripts/go-pg-tests.sh notification-svc [package-pattern] [go test flags...]
 #
+# [package-pattern] is ONE argument; several patterns may be given as a single quoted, space-separated string
+# (e.g. 'messaging-svc "./internal/extmail/... ./internal/api"'). Everything after it is a `go test` flag.
+#
+# Every database variable a service's tests read is exported, each pointing at its OWN database (a package's test binary
+# migrates the schema, and two migrators on one database collide). A variable that is NOT exported makes its tests
+# t.Skip silently, so a green run would not mean they ran: messaging-svc reads MESSAGING_TEST_DATABASE_URL (store, ...),
+# MESSAGING_MW_TEST_DATABASE_URL (middleware) and MESSAGING_API_TEST_DATABASE_URL (the ~80 HTTP/DB tests in internal/api).
+# Tests that need other infrastructure (ClamAV, S3, Kafka, LiveKit) still skip; those skips are not passes.
+#
 # The database role is a plain NOSUPERUSER NOBYPASSRLS owner (the tests refuse a role that would skip RLS). Cleans up after itself.
 set -euo pipefail
 svc="${1:?service (messaging-svc|notification-svc)}"; shift || true
@@ -18,10 +27,15 @@ cleanup() { docker rm -f -v "$pgc" >/dev/null 2>&1 || true; docker network rm "$
 trap cleanup EXIT
 docker network create --internal "$net" >/dev/null
 docker run -d --name "$pgc" --network "$net" -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=postgres postgres:17-alpine -c fsync=off -c max_connections=200 >/dev/null
-for _ in $(seq 1 60); do docker exec "$pgc" pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+# The postgres image runs a temporary init server (unix socket only) and then RESTARTS; pg_isready can succeed against the
+# init server a moment before it is replaced, so wait for the second "ready to accept connections" line instead.
+for _ in $(seq 1 90); do
+  [ "$(docker logs "$pgc" 2>&1 | grep -c 'database system is ready to accept connections')" -ge 2 ] && docker exec "$pgc" pg_isready -U postgres >/dev/null 2>&1 && break
+  sleep 1
+done
 case "$svc" in
-  messaging-svc)    role=messaging_user;    envvar=MESSAGING_TEST_DATABASE_URL ;;
-  notification-svc) role=notification_user; envvar=NOTIFICATION_TEST_DATABASE_URL ;;
+  messaging-svc)    role=messaging_user;    envvars=(MESSAGING_TEST_DATABASE_URL:testdb MESSAGING_MW_TEST_DATABASE_URL:mwtestdb MESSAGING_API_TEST_DATABASE_URL:apitestdb) ;;
+  notification-svc) role=notification_user; envvars=(NOTIFICATION_TEST_DATABASE_URL:testdb) ;;
   *) echo "unknown service" >&2; exit 2 ;;
 esac
 docker exec -i "$pgc" psql -v ON_ERROR_STOP=1 -U postgres -q <<SQL
@@ -38,9 +52,14 @@ list=$(docker run --rm "${common[@]}" -e GOFLAGS=-mod=mod golang:1.26-alpine sh 
 rc=0
 for pkg in $list; do
   rel=${pkg#*/$svc}; rel=./${rel#/}
-  docker exec "$pgc" psql -U postgres -q -c "DROP DATABASE IF EXISTS testdb" -c "CREATE DATABASE testdb OWNER $role" >/dev/null
+  envargs=()
+  for ev in "${envvars[@]}"; do
+    name=${ev%%:*}; db=${ev##*:}
+    docker exec "$pgc" psql -U postgres -q -c "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db OWNER $role" >/dev/null
+    envargs+=(-e "$name=postgres://$role:pw@$pgc:5432/$db?sslmode=disable")
+  done
   docker run --rm --network "$net" "${common[@]}" -e GOFLAGS=-mod=mod -e GOPROXY=off \
-    -e "$envvar=postgres://$role:pw@$pgc:5432/testdb?sslmode=disable" golang:1.26-alpine sh -ec "
+    "${envargs[@]}" golang:1.26-alpine sh -ec "
       cp -r /src /w && cd /w/$svc && go test -count=1 -p 1 $rel $flags 2>&1" || rc=1
 done
 exit $rc

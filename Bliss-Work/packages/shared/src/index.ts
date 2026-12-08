@@ -11,5 +11,6 @@ export * from "./lib/jwt";
 export * from "./graphql/operations";
 export * from "./api/client";
 export * from "./api/subscriptionClient";
+export * from "./api/featureControlClient";
 export * from "./api/responseLimits";
 export * from "./activity";

@@ -23,7 +23,8 @@
       "@taskboard/app/lib/dateRange": ["../../packages/app/src/lib/dateRange.ts"],
       "@taskboard/app/lib/relativeTime": ["../../packages/app/src/lib/relativeTime.ts"],
       "@taskboard/app/lib/taskDates": ["../../packages/app/src/lib/taskDates.ts"],
-      "@taskboard/app/lib/taskDeadline": ["../../packages/app/src/lib/taskDeadline.ts"]
+      "@taskboard/app/lib/taskDeadline": ["../../packages/app/src/lib/taskDeadline.ts"],
+      "@taskboard/app/lib/featureControl/*": ["../../packages/app/src/lib/featureControl/*"]
     }
   },
   "include": ["**/*.ts", "**/*.tsx"],

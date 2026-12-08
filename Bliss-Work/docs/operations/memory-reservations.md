@@ -79,6 +79,8 @@ Median, not peak, because a reservation is a minimum. **Limitation:** traffic wa
 | doc-converter | 5 | 13 | *none* (sandbox keeps its 2 CPU / 1280M / 256 pids) | |
 | **Total (per-container sum, one replica each)** | | | **4320 MiB (4.2 GiB)** | |
 
+**Update 2026-12-07:** `billing-svc x2` (96M each) was decommissioned from `docker-compose.prod.yml`; that 192M floor is no longer reserved and the per-container **Total** above is not recalculated (the measurements are a dated record).
+
 Changes to earlier values: **postgres 2048M -> 400M**, **redis 1G -> 32M**, **livekit 256M -> 64M**. The old values were design guesses (assumed a 22 GiB host and Redis at its 2 GiB cap) and were never effective. The whole database is **280 MB** and Redis holds **2 MiB**.
 **If Redis's dataset grows toward its cap, or Postgres's cache does, re-measure**: `blisswork_container_memory_bytes{name=...}` is exported every minute.
 Not measured (services not running at the time), so left at their previous guesses and labelled UNMEASURED in the files: `delivery-svc`, the observability stack, the `recording` overlay (512M), the `crossregion` NATS nodes (256M/64M).

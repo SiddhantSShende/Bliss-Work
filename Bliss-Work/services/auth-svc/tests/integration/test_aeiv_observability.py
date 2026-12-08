@@ -20,7 +20,7 @@ FEED = {"pages": 3, "late": 1, "cursor_resets": 2, "forward_pages": 2, "replay_p
 
 def test_every_metric_the_alert_rules_use_is_pushed():
     lines = billing_sync._metric_lines({"feed": FEED, "events_attention": 4}, "degraded", 1.5, 1000.0)
-    got = {l.split(" ")[0]: l.split(" ")[1] for l in lines}
+    got = {ln.split(" ")[0]: ln.split(" ")[1] for ln in lines}
     assert got["blisswork_billing_sync_feed_incomplete"] == "1"
     assert got["blisswork_billing_sync_feed_cursor_resets"] == "2" and got["blisswork_billing_sync_feed_late"] == "1"
     assert got["blisswork_billing_sync_feed_forward_pages"] == "2" and got["blisswork_billing_sync_feed_replay_pages"] == "1"
@@ -30,7 +30,7 @@ def test_every_metric_the_alert_rules_use_is_pushed():
 
 
 def test_a_failed_run_pushes_no_tick_and_no_feed_series_when_the_feed_was_not_read():
-    got = {l.split(" ")[0] for l in billing_sync._metric_lines({}, "failed", 0.1, 1.0)}
+    got = {ln.split(" ")[0] for ln in billing_sync._metric_lines({}, "failed", 0.1, 1.0)}
     assert "blisswork_billing_sync_last_tick_timestamp_seconds" not in got
     assert not any("feed_" in n for n in got)
 

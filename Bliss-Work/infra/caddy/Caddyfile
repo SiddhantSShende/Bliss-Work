@@ -140,10 +140,9 @@
 		respond 404
 	}
 
-	# billing-svc ALSO has its own direct Razorpay receiver (POST /webhooks/razorpay, services/billing-svc/
-	# app/routes/razorpay_webhook.py). AEIV owns the ONE webhook registered in the Razorpay dashboard, so this
-	# one must never be reachable from the internet: otherwise someone could register it by accident (or
-	# probe it) through the /api/billing/* proxy below. Matched like @internal, regardless of prefix.
+	# No Razorpay receiver of BlissWork's may ever be public: AEIV owns the ONE webhook registered in the Razorpay
+	# dashboard. (billing-svc's own POST /webhooks/razorpay is gone with the service; this deny rule is kept as
+	# defence in depth.) Matched like @internal, regardless of the /api/<svc> prefix.
 	@rzdirect path */webhooks/razorpay */webhooks/razorpay/*
 	handle @rzdirect {
 		respond 404
@@ -260,16 +259,10 @@
 			import upstream sticky-svc 8008
 		}
 	}
-	# billing-svc's API (balance, packages, purchases). billing-svc's own CORSMiddleware
-	# (allow_origins=[WEB_ORIGIN]) only ever applies if a request reaches it, so the route must exist here:
-	# without it OPTIONS/POST fall through to the SPA catch-all below, which 405s a non-GET and sends no CORS
-	# headers at all. Keep in lock-step with Caddyfile.waf.
-	handle_path /api/billing/* {
-		# Money/receipt/donor data: never stored by a shared cache or the browser's back/forward cache.
-		header Cache-Control "no-store"
-		reverse_proxy {
-			import upstream billing-svc 8010
-		}
+	# billing-svc (legacy prepaid credits) is DECOMMISSIONED. Its former /api/billing/* proxy is now a tombstone so a stale
+	# client gets a clean 404 instead of the SPA's index.html. Keep in lock-step across all four Caddyfiles.
+	handle /api/billing/* {
+		respond 404
 	}
 	# Read-composition GraphQL gateway. NOT under /api/<svc>/* because it is not
 	# one service's API — it composes several. Kept on the SAME ORIGIN as

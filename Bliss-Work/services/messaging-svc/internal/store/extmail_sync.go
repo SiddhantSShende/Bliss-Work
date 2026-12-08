@@ -413,7 +413,8 @@ func (s *Store) ClaimExtAccounts(ctx context.Context, workerID string, n int, le
 		if derr != nil {
 			// A shredded org, or a corrupt column. Park the account rather than
 			// retry a decrypt that cannot succeed.
-			_ = s.FinishExtAccount(ctx, w, workerID, ExtSyncResult{Status: "error", Detail: "decrypt_failed"})
+			ferr := s.FinishExtAccount(ctx, w, workerID, ExtSyncResult{Status: "error", Detail: "decrypt_failed"})
+			logClaimDecryptFailure("ext_mail_account", w.ID, w.OrgID, derr, ferr)
 			continue
 		}
 		out = append(out, w)

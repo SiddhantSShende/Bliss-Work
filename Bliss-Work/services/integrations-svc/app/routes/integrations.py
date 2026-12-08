@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from ..auth import PrincipalDep, Principal
 from ..config import settings
-from crypto import cryptor
+from crypto import cryptor  # noqa: F401 — re-export: integrations_connect.py calls _base.cryptor()
 from ..db import session, set_org_context
 from ..providers import get_provider, oauth, slack  # noqa: F401 — re-export surface for tests
 from ..schemas import ConnectionOut

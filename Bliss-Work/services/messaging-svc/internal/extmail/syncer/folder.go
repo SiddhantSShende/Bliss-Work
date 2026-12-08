@@ -266,7 +266,9 @@ func (g *ingest) flush(ctx context.Context) error {
 	if g.w.cfg.afterFlush != nil {
 		g.w.cfg.afterFlush()
 	}
-	_ = g.w.store.ExtendExtLease(ctx, g.a.ID, g.w.cfg.WorkerID, g.w.cfg.Lease)
+	if err := g.w.store.ExtendExtLease(ctx, g.a.ID, g.w.cfg.WorkerID, g.w.cfg.Lease); err != nil {
+		g.w.log.Warn("lease extend failed", "account", g.a.ID, "folder", g.folder.ID, "err", err)
+	}
 	return nil
 }
 

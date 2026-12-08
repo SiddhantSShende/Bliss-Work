@@ -209,11 +209,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     async (userId: string, callId: string) => {
       if (cachedName(userId)) return;
       try {
-        const name = config.graphBase
-          ? (await qc.fetchQuery(usersByIdsQuery(api, [userId])))[0]?.displayName
-          : (
-              await qc.fetchQuery({ queryKey: qk.directory, queryFn: () => api.directory() })
-            ).find((u) => u.id === userId)?.displayName;
+        // One person: through the gateway when configured, else straight to /auth/users?ids= — never the directory.
+        const name = (await qc.fetchQuery(usersByIdsQuery(api, [userId], Boolean(config.graphBase))))[0]?.displayName;
         if (!name) return;
         setState((s) => (s.callId === callId ? { ...s, peerName: name } : s));
       } catch {

@@ -2,7 +2,7 @@ package store
 
 // HydrateMessages against a real Postgres — the reconstruction path for
 // ws-gateway's compact outbox reference (see
-// docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md sections H/S). Needs a database
+// docs/architecture/REDIS_AND_SCALABILITY.md §6 sections H/S). Needs a database
 // because the whole point is proving the actual SQL (the ANY($1) batch
 // reads, the threads join for origin/recipientId, the warm-then-decrypt
 // split) is correct against real encrypted rows — a mock would only prove

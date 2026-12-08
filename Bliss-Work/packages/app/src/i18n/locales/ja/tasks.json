@@ -574,8 +574,7 @@
     "completion": {
       "assignmentRate": "割り当て完了率",
       "assignmentRateTooltip": "対象範囲内のすべての割り当て（複数担当者のタスクを含む）のうち、完了した割り当ての割合です。",
-      "uniqueRate": "タスク完了率",
-      "uniqueRateTooltip": "残っている担当者全員が完了したユニークなタスクの割合です。全員が辞退または無視したタスクは、完了ではなく放棄として扱われます。"
+      "uniqueRate": "タスク完了率"
     }
   },
   "projectCreationDialog": {

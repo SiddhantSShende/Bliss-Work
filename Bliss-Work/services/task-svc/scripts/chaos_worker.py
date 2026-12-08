@@ -3,8 +3,20 @@
 modes:  migrate | seed N | worker | stats
 env:    TASK_DB (app DSN), OWNER_DB (owner DSN, migrate/seed), KAFKA (bootstrap)
 """
-import asyncio, json, os, signal, sys, time
+import asyncio
+import json
+import os
+import signal
+import sys
+import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chaos_dsn_guard  # noqa: E402
+
+# Fail closed BEFORE the app is imported or any mode runs: every DSN in the environment must be the throwaway database.
+chaos_dsn_guard.enforce(
+    {"migrate": ("OWNER_DB",), "seed": ("OWNER_DB",), "stats": ("OWNER_DB",), "worker": ("TASK_DB",)}, sys.argv[1:2]
+)
 sys.path.insert(0, "/src/services/task-svc")
 from app.config import settings  # noqa: E402
 
@@ -16,7 +28,8 @@ async def migrate():
     settings.task_database_url = os.environ["OWNER_DB"]
     from app.db import init_engine, get_engine, run_migrations
     from sqlalchemy import text
-    init_engine(); await run_migrations()
+    init_engine()
+    await run_migrations()
     async with get_engine().begin() as c:
         await c.execute(text("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='task_app') THEN CREATE ROLE task_app LOGIN PASSWORD 'app-pw' NOSUPERUSER NOBYPASSRLS; END IF; END $$"))
         await c.execute(text("GRANT USAGE ON SCHEMA public TO task_app"))
@@ -34,7 +47,8 @@ async def seed(n):
         await c.execute(text("DELETE FROM outbox"))
         seqs = {}
         for i in range(n):
-            k = f"key{i % 10}"; seqs[k] = seqs.get(k, -1) + 1
+            k = f"key{i % 10}"
+            seqs[k] = seqs.get(k, -1) + 1
             await c.execute(text("INSERT INTO outbox (id, topic, kafka_key, payload, created_at) VALUES (:id,'tasks',:k,CAST(:p AS jsonb), now() + make_interval(secs => :o))"),
                             {"id": str(uuid.uuid4()), "k": k, "p": json.dumps({"key": k, "seq": seqs[k], "i": i}), "o": i * 0.001})
     print("seeded", n, flush=True)
@@ -86,7 +100,8 @@ async def _pool_hog(hold_s: float, delay_s: float) -> None:
     hold them, as a pile of slow request handlers sharing the engine would. The poller then queues on pool_timeout (30 s)."""
     from app.db import get_engine
     await asyncio.sleep(delay_s)
-    eng = get_engine(); held = []
+    eng = get_engine()
+    held = []
     cap = eng.pool.size() + eng.pool._max_overflow
     t0 = time.time()
     while len(held) < cap:
@@ -108,7 +123,8 @@ async def worker():
     init_engine()
     if int(os.environ.get("CHAOS_ACK_LOSS_BATCHES", "0")):
         _install_ack_loss(int(os.environ["CHAOS_ACK_LOSS_BATCHES"]))
-    p = OutboxPoller(); await p.start()
+    p = OutboxPoller()
+    await p.start()
     stop = asyncio.Event()
 
     def _term():
@@ -123,7 +139,8 @@ async def worker():
     await stop.wait()
     if hog and not hog.done():
         hog.cancel()
-    await p.stop(); print(json.dumps({"event": "worker_stopped", "t": round(time.time(), 2)}), flush=True)
+    await p.stop()
+    print(json.dumps({"event": "worker_stopped", "t": round(time.time(), 2)}), flush=True)
 
 
 async def stats():

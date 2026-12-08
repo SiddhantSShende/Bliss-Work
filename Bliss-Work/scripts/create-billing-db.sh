@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# RETIRED: billing-svc is decommissioned, so `make prod-deploy` no longer runs this script (see BILLING_SVC_DECOMMISSIONING_REPORT.md).
+# It is kept only to recreate an EMPTY billingdb + role if the legacy service is ever restored from source (rollback). It never
+# drops anything; do NOT run it to "fix" a deploy: nothing deployed needs billingdb any more.
 # One-shot: create billingdb + its least-privilege role on a LIVE Postgres.
 #
 # billingdb backs billing-svc, which owns the credit ledger, purchase orders and

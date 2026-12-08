@@ -1,0 +1,25 @@
+# Ruff configuration for the Python services that .github/workflows/ci.yml (job lint-python) lints.
+#
+# POLICY: no rule is disabled globally and no directory is excluded. The only suppressions are the per-file
+# entries below, each limited to the files where the finding is an established, deliberate pytest idiom.
+# A NEW file that trips these rules is still reported. Reviewed 2026-12-07 (code-quality audit CQ-006).
+
+[lint.per-file-ignores]
+# F811 - a test parameter has the same name as a fixture that the file imports with `from conftest import ...`.
+# Importing the fixture is what makes it available; naming it as a parameter is what requests it. All 78
+# findings in these files were checked one by one: every one is a parameter shadowing an import, none is a
+# duplicated `def test_...` (which would silently drop a test and must keep being reported).
+"services/auth-svc/tests/integration/test_aeiv_feed_recovery.py" = ["F811"]
+"services/auth-svc/tests/integration/test_aeiv_feed_replay.py" = ["F811"]
+"services/auth-svc/tests/integration/test_billing_lifecycle.py" = ["F811"]
+"services/auth-svc/tests/integration/test_billing_notices.py" = ["F811"]
+"services/auth-svc/tests/integration/test_org_suspension.py" = ["F811"]
+
+# F405 - names (helpers and fixtures) that come from `from tests.integration.owner_world import *`. That star
+# import is deliberate (the line already carries `# noqa: F401,F403  (fixtures)`): the fixtures can only be
+# requested by name, so an explicit list would have to repeat every fixture the file uses.
+"services/auth-svc/tests/integration/test_admin_governance.py" = ["F405"]
+"services/auth-svc/tests/integration/test_audit_integrity.py" = ["F405"]
+"services/auth-svc/tests/integration/test_authz_version.py" = ["F405"]
+"services/auth-svc/tests/integration/test_org_delete_notices.py" = ["F405"]
+"services/auth-svc/tests/integration/test_ownership_mfa.py" = ["F405"]

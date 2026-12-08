@@ -8,7 +8,7 @@
 //!
 //! Legacy used `ZCOUNT key cutoff +inf`; `bliss-redis` has no `ZCOUNT`, so this reads `ZRANGEBYSCORE` over the
 //! same range and tests for emptiness (identical answer; the per-user set is tiny). A `ZCOUNT` helper in
-//! `bliss-redis` would be tidier (docs/migration/rust/email-worker-migration.md (section "Merged record: email-worker: requests to the lead")).
+//! `bliss-redis` would be tidier (docs/migration/rust/SERVICE_MIGRATIONS.md (section "email-worker")).
 //!
 //! Fails OPEN: when Redis cannot answer the user is assumed online and the email is skipped (legacy comment: a
 //! lost notification is recoverable, the in-app inbox has the message). Timeouts are 2 s here (redis-py had no

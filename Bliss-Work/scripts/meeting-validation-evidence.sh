@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read-only evidence collector for the controlled production meeting validation
-# (docs/operations/meeting-lifecycle-validation.md). It WRITES NOTHING to production: SELECTs on messagingdb inside a read-only
+# (docs/architecture/meeting-lifecycle.md, Controlled production validation). It WRITES NOTHING to production: SELECTs on messagingdb inside a read-only
 # session, GETs of /metrics, and log reads. It needs no credentials beyond the docker socket this host already has, and it never
 # prints tokens, emails or call links - user ids and timestamps only.
 #

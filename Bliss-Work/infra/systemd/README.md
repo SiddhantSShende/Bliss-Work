@@ -437,7 +437,7 @@ runs), `blisswork-prune-event-tables`, `blisswork-refresh-token-prune`,
 ## blisswork-billing-reconciliation-staging.{service,timer}
 
 **Not yet production infrastructure — this unit targets the isolated
-`docker-compose.billing-staging.yml` stack, not `docker-compose.prod.yml`.**
+`billing-staging` profile of `docker-compose.yml`, not `docker-compose.prod.yml`.**
 billing-svc has no entry in the production compose file yet (it is still in
 Razorpay test-mode verification); these files are prepared here so the
 convention exists and can be reviewed, not because they have been installed
@@ -461,10 +461,11 @@ verification sessions — a persistent timer is not required to verify Razorpay
 test-mode end to end):
 
 ```bash
-# Bring the staging stack up first (see docker-compose.billing-staging.yml's
-# own header for the full procedure) — the timer's job is a no-op, loudly
-# (non-zero exit), if billing-svc-staging is not running.
-docker compose -f docker-compose.billing-staging.yml --env-file .env.billing-staging up -d
+# Bring the staging stack up first (see the header above billing-staging-postgres in
+# docker-compose.yml for the full procedure; its variables live in .env) — the timer's
+# job is a no-op, loudly (non-zero exit), if billing-svc-staging is not running.
+# Name the service so the rest of the dev stack does not come up with it.
+docker compose --profile billing-staging up -d billing-svc-staging
 
 sudo cp infra/systemd/blisswork-billing-reconciliation-staging.* /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -479,7 +480,7 @@ RECONCILE_DRY_RUN=1 bash scripts/run-billing-reconciliation.sh
 
 | Env | Default | Meaning |
 | --- | --- | --- |
-| `COMPOSE_FILE` | `docker-compose.billing-staging.yml` | Which compose file to exec into. Change this (and `SERVICE_NAME`) once billing-svc has a production compose entry — never point it at a production file before that service exists there. |
+| `COMPOSE_FILE` | `docker-compose.yml` | Which compose file to exec into (the script also sets `COMPOSE_PROFILES=billing-staging`). Change this (and `SERVICE_NAME`) once billing-svc has a production compose entry — never point it at a production file before that service exists there. |
 | `SERVICE_NAME` | `billing-svc-staging` | The compose service to `exec` the job inside. |
 | `RECONCILE_DRY_RUN` | unset | Report what would be reconciled; write nothing. |
 | `RECONCILE_MAX_AGE_MINUTES` | job default (`15`) | Forwarded to `--max-age-minutes`. |

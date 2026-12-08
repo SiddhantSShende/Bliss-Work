@@ -3,7 +3,7 @@ package store
 // UnreadCounts, against a real Postgres — proving its three aggregate
 // queries produce the SAME numbers ListConversations/ListChannels/
 // ListInboxPeers compute per-row and the client today sums itself (see
-// docs/API-LAZY-LOADING-AUDIT.md D1/S3). A unit test can't catch a subquery
+// docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md §7 D1/S3). A unit test can't catch a subquery
 // that silently diverges from its source; only comparing against the real
 // list endpoints, against a real database, can.
 //

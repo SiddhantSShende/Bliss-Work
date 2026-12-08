@@ -76,7 +76,7 @@ func (s *Service) DownloadAttachment(ctx context.Context, orgID, userID, message
 	refuse := func(v string) (*Download, error) {
 		metrics.AttachmentVerdicts.WithLabelValues(v).Inc()
 		s.audit(ctx, orgID, userID, ref.Message.AccountID, "attachment.refused", v)
-		_ = s.Store.RecordExtAttachmentVerdict(ctx, orgID, attID, v, "")
+		s.recordVerdict(ctx, orgID, attID, v, "")
 		return nil, &ErrAttachmentRefused{Verdict: v}
 	}
 	switch pol.CheckMetadata(ref.Filename, ref.ContentType, ref.Size) {
@@ -136,7 +136,7 @@ func (s *Service) DownloadAttachment(ctx context.Context, orgID, userID, message
 			s.Log.Warn("attachment quarantined", "attachment", attID, "signature", res.Signature)
 			metrics.AttachmentVerdicts.WithLabelValues("infected").Inc()
 			s.audit(ctx, orgID, userID, ref.Message.AccountID, "attachment.refused", "infected")
-			_ = s.Store.RecordExtAttachmentVerdict(ctx, orgID, attID, "infected", res.Scanner)
+			s.recordVerdict(ctx, orgID, attID, "infected", res.Scanner)
 			return nil, &ErrAttachmentRefused{Verdict: "infected"}
 		}
 		if err != nil {
@@ -146,7 +146,7 @@ func (s *Service) DownloadAttachment(ctx context.Context, orgID, userID, message
 	}
 	metrics.AttachmentVerdicts.WithLabelValues("clean").Inc()
 	s.audit(ctx, orgID, userID, ref.Message.AccountID, "attachment.served", "")
-	_ = s.Store.RecordExtAttachmentVerdict(ctx, orgID, attID, "clean", res.Scanner)
+	s.recordVerdict(ctx, orgID, attID, "clean", res.Scanner)
 
 	d := &Download{Filename: ref.Filename, ContentType: "application/octet-stream", Data: data}
 	if wantInline {
@@ -185,4 +185,14 @@ func sniffRaster(b []byte) string {
 		return "webp"
 	}
 	return ""
+}
+
+// recordVerdict stores an attachment's scan verdict. The verdict that was just
+// reached has already been acted on (the download was refused or served), so a
+// failed write does not change the answer; it used to vanish silently and is
+// now logged, like the audit write beside it (see audit()).
+func (s *Service) recordVerdict(ctx context.Context, orgID, attID, verdict, scanner string) {
+	if err := s.Store.RecordExtAttachmentVerdict(ctx, orgID, attID, verdict, scanner); err != nil {
+		s.Log.Error("attachment verdict write failed", "attachment", attID, "verdict", verdict, "err", err)
+	}
 }

@@ -19,8 +19,13 @@ that this assignment was reopened (migration 014), which is how the assignee's c
 knows to ask for a fresh acknowledgement: the one given before the reopening was
 cleared with the stamps, so an acknowledgement always belongs to the current count. The earlier outcome is not lost: its
 `task.completed`/`task.left`/`task.ignored` event stays in the event log and the
-telemetry activity record, and the allocator's review (`review_enc`, `review_rating`,
-`reviewed_at`) is left alone.
+telemetry activity record, the `ignored_at` / `left_at` stamps stay as history (analytics
+read the CURRENT status, never those stamps, to decide what is open), and the allocator's
+review (`review_enc`, `review_rating`, `reviewed_at`) is left alone.
+
+An ignored row is also un-dismissed (`sender_dismissed = false`): Ignore hides the row from
+the allocator's default Sent view, and a reopened assignment is back in front of its
+assignee and must be back in front of the allocator too.
 
 Everything downstream already knows what to do with a `task.assigned` for an
 assignment it has seen before — sticky-svc reopens the closed pin, notification-svc
@@ -117,6 +122,7 @@ async def reassign_task(task_id: str, principal: Principal = PrincipalDep) -> di
                     "UPDATE task_assignees "
                     "SET status = 'SENT', status_version = status_version + 1, "
                     "    assigned_at = now(), acknowledged_at = NULL, completed_at = NULL, "
+                    "    sender_dismissed = false, "
                     "    reassign_count = reassign_count + 1, reassigned_at = now() "
                     "WHERE org_id = :org AND task_id = :tid AND status = :reopen_status "
                     "RETURNING assignee_id, status_version"
@@ -215,7 +221,8 @@ async def reassign_member(task_id: str, assignee_id: str, principal: Principal =
                 text(
                     "UPDATE task_assignees "
                     "SET status = 'SENT', status_version = status_version + 1, "
-                    "    assigned_at = now(), acknowledged_at = NULL, completed_at = NULL "
+                    "    assigned_at = now(), acknowledged_at = NULL, completed_at = NULL, "
+                    "    sender_dismissed = false "
                     "WHERE org_id = :org AND task_id = :tid AND assignee_id = :uid "
                     "RETURNING assignee_id, status_version"
                 ),

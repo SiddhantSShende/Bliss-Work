@@ -64,7 +64,7 @@
       "button": "Complete Project",
       "confirmDialog": {
         "title": "Complete this project?",
-        "message": "Every task in this project is complete. Marking it complete hides this action, and the project can no longer be reopened.",
+        "message": "Every task in this project is complete or was ignored. Marking it complete hides this action, and the project can no longer be reopened.",
         "confirmLabel": "Complete Project"
       },
       "toasts": {
@@ -530,7 +530,9 @@
         "assigned": "Assigned",
         "completed": "Completed",
         "inProgress": "In progress",
-        "progress": "Progress"
+        "progress": "Progress",
+        "ignored": "Ignored",
+        "progressTitle": "{{completed}}% completed · {{resolved}}% resolved (completed + ignored)"
       },
       "scatter": {
         "xLabel": "Assigned tasks",
@@ -546,16 +548,20 @@
       "activity": {
         "created": "Created",
         "completed": "Completed",
-        "hint": "Tasks created and completed per day."
+        "hint": "Tasks created, completed and ignored per day. Ignored tasks are closed, not completed.",
+        "ignored": "Ignored"
       },
       "empty": {
         "title": "No activity yet",
-        "hint": "No tasks were created or completed in this range."
+        "hint": "No tasks were created, completed or ignored in this range."
       },
       "loadError": {
         "title": "Couldn't load the overview",
         "hint": "Something went wrong fetching workspace analytics.",
         "retry": "Try again"
+      },
+      "projectPerformance": {
+        "breakdown": "{{completed}} completed · {{ignored}} ignored · {{remaining}} remaining"
       }
     }
   },
@@ -582,9 +588,10 @@
       "emptyHint": "Tasks attached to this channel will show up here.",
       "totalTasks": "Total tasks",
       "completedTasks": "Completed tasks",
-      "abandonedTasks": "Abandoned tasks",
+      "abandonedTasks": "Left (abandoned) tasks",
       "remainingTasks": "Remaining tasks",
-      "workloadHeading": "Per-assignee workload"
+      "workloadHeading": "Per-assignee workload",
+      "ignoredTasks": "Ignored tasks"
     },
     "project": {
       "title": "Project dashboard",
@@ -602,17 +609,22 @@
       "taskStatus": {
         "COMPLETED": "Completed",
         "IN_PROGRESS": "In progress",
-        "ABANDONED": "Abandoned"
+        "ABANDONED": "Left (abandoned)",
+        "IGNORED": "Ignored"
       },
       "sentBy": "Sent by {{name}}",
       "createdOn": "Created {{date}}",
-      "deadlineOn": "Due {{date}}"
+      "deadlineOn": "Due {{date}}",
+      "ignoredTasks": "Ignored tasks"
     },
     "completion": {
       "assignmentRate": "Assignment completion",
       "assignmentRateTooltip": "Completed assignments divided by every assignment in scope, including tasks with several assignees.",
-      "uniqueRate": "Task completion",
-      "uniqueRateTooltip": "Share of unique tasks where every remaining assignee has completed it. A task everyone left or ignored counts as abandoned, not complete."
+      "uniqueRate": "Lifecycle completion",
+      "uniqueRateTooltip": "Share of unique tasks that reached the end of their lifecycle: completed, or ignored by every assignee. Ignored tasks are closed but are not counted as completed work. A task someone left, or one still being worked on, is not closed."
+    },
+    "workload": {
+      "ignored": "{{count}} ignored"
     }
   }
 }

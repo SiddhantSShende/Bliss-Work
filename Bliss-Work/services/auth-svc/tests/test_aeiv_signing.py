@@ -1,5 +1,4 @@
 """Appendix B conformance vectors — must reproduce exactly."""
-import json
 import pytest
 from app.billing import signing as s
 

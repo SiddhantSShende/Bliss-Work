@@ -489,18 +489,18 @@ pub async fn complete_project(
     if project.status == "COMPLETED" {
         return Err(ApiError::new(409, "project is already completed"));
     }
-    // The per-task rule project analytics uses, collapsed to the counts this route needs.
-    let counts = sqlx::query(
+    // The per-task lifecycle rule project analytics uses (`lifecycle::classify`), collapsed to the counts this
+    // route needs. A task is closed when it is COMPLETED or IGNORED (nobody remains and every row was an
+    // Ignore); one somebody Left (nobody remains) or still in progress keeps the project open.
+    let counts = sqlx::query(&format!(
         "SELECT COUNT(*) AS total, \
-                COUNT(*) FILTER (WHERE remaining = 0) AS abandoned, \
+                COUNT(*) FILTER (WHERE remaining = 0 AND left_count > 0) AS abandoned, \
                 COUNT(*) FILTER (WHERE remaining > 0 AND remaining_incomplete > 0) AS incomplete \
-           FROM (SELECT t.id, \
-                        COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, \
-                        COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED') \
-                                           AND ta.status <> 'COMPLETED') AS remaining_incomplete \
+           FROM (SELECT t.id, {} \
                    FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
                   WHERE t.org_id = $1 AND t.project_id = $2 GROUP BY t.id) per_task",
-    )
+        crate::lifecycle::PER_TASK_COUNTS_SQL
+    ))
     .bind(org.as_uuid())
     .bind(project_uuid)
     .fetch_one(tx.conn())

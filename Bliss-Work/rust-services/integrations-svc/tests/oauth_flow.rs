@@ -2,7 +2,7 @@
 //! validation, callback, token storage, cancellation and failure behaviour.
 //!
 //! Provider side is an in-process double that enforces real OAuth rules; this is not
-//! real-provider parity (see docs/migration/rust/integrations-svc-migration.md).
+//! real-provider parity (see docs/migration/rust/SERVICE_MIGRATIONS.md#integrations-svc).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

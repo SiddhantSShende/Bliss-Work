@@ -47,15 +47,13 @@ groups:
             The usual cause is a payload over the broker's message limit. Once the
             cause is fixed, replay by clearing dead_lettered_at.
 
-      # The same alert for auth-svc, task-svc, billing-svc, integrations-svc and
+      # The same alert for auth-svc, task-svc, integrations-svc and
       # sticky-svc, which share services/shared/outbox_dlq rather than
       # messaging-svc's Go implementation above. One counter
       # (outbox_dead_lettered_total{service=...,reason=...}), summed across the
       # "oversize"/"poison" reasons per service so one row quarantined either way
       # still pages — the reason only matters once someone is already looking
-      # (see the SELECT below). billing-svc's own staging stack runs no
-      # Prometheus, so its increments are correct but unalertable until that
-      # changes; see docker-compose.billing-staging.yml's header comment.
+      # (see the SELECT below).
       - alert: PythonServiceOutboxDeadLettered
         expr: sum by (service) (increase(outbox_dead_lettered_total[15m])) > 0
         for: 0m

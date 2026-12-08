@@ -9,8 +9,10 @@
 //!
 //! Per reopened row: status SENT, `status_version + 1`, `assigned_at = now()`, acknowledgement and
 //! completion stamps cleared; the whole-task route also bumps `reassign_count` / `reassigned_at`
-//! (the single-member route does not, exactly as the legacy SQL). The allocator's review columns
-//! are left alone. The event is `task.assigned` (downstream already handles a repeat). Project
+//! (the single-member route does not, exactly as the legacy SQL). `ignored_at` / `left_at` stay as
+//! history (analytics read the CURRENT status), and an ignored row is un-dismissed
+//! (`sender_dismissed = false`) so the reopened assignment is visible to the allocator again. The
+//! allocator's review columns are left alone. The event is `task.assigned` (downstream already handles a repeat). Project
 //! channel membership is synced AFTER commit and a failure there only sets
 //! `projectChannelSyncFailed` in the response.
 //!
@@ -156,6 +158,7 @@ pub async fn reassign_whole_task(
         "UPDATE task_assignees \
          SET status = 'SENT', status_version = status_version + 1, \
              assigned_at = now(), acknowledged_at = NULL, completed_at = NULL, \
+             sender_dismissed = false, \
              reassign_count = reassign_count + 1, reassigned_at = now() \
          WHERE org_id = $1 AND task_id = $2 AND status::text = $3 \
          RETURNING assignee_id, status_version",
@@ -269,7 +272,8 @@ pub async fn reassign_one_member(
     let reopened = sqlx::query_as::<_, (Uuid, i32)>(
         "UPDATE task_assignees \
          SET status = 'SENT', status_version = status_version + 1, \
-             assigned_at = now(), acknowledged_at = NULL, completed_at = NULL \
+             assigned_at = now(), acknowledged_at = NULL, completed_at = NULL, \
+             sender_dismissed = false \
          WHERE org_id = $1 AND task_id = $2 AND assignee_id = $3 \
          RETURNING assignee_id, status_version",
     )

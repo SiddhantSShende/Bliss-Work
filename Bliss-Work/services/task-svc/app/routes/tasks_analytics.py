@@ -29,6 +29,7 @@ from ..schemas import (
     WorkspaceKpiTrendsDTO,
     WorkspaceOverviewDTO,
 )
+from ..lifecycle import PER_TASK_COUNTS_SQL, LifecycleTally, classify, rate as _rate, tally
 from .helpers import iso
 from .projects_read import _AUTHORIZED_PROJECT
 from .tasks_write import _resolve_channel_members
@@ -41,17 +42,8 @@ _DEFAULT_OVERVIEW_DAYS = 30
 _MAX_OVERVIEW_RANGE_DAYS = 400
 _OVERVIEW_WORKLOAD_LIMIT = 20
 
-# Rows never left/ignored their assignment — the ones that can still make a
-# task "complete". See the module docstring in schemas.py for the full rule.
-_REMAINING_STATUSES = ("SENT", "ACKNOWLEDGED", "COMPLETED", "MISSED")
-
-
-def _unique_task_completion(total_unique: int, completed_unique: int, abandoned_unique: int) -> float:
-    return (completed_unique / total_unique * 100) if total_unique else 0.0
-
-
-def _rate(numerator: int, denominator: int) -> float:
-    return (numerator / denominator * 100) if denominator else 0.0
+# Task lifecycle accounting (what is "completed", "ignored", "closed") lives in
+# ..lifecycle — the single definition shared with the complete-project gate.
 
 
 def _delta_pct(current: int, previous: int) -> float | None:
@@ -61,21 +53,41 @@ def _delta_pct(current: int, previous: int) -> float | None:
     return ((current - previous) / previous * 100) if previous else None
 
 
-# The four unique-task aggregates every overview/project/channel endpoint
-# derives from a `per_task_rows`-shaped result set (task_id, remaining,
-# remaining_incomplete, missed_count) — factored out so workspace_overview can
-# apply it to both the selected range and the immediately preceding one.
-def _task_aggregates(rows: list) -> tuple[int, int, int, int, int]:
-    total_unique = len(rows)
-    completed_unique = sum(1 for r in rows if r.remaining > 0 and r.remaining_incomplete == 0)
-    abandoned_unique = sum(1 for r in rows if r.remaining == 0)
-    remaining_unique = total_unique - completed_unique - abandoned_unique
-    overdue_unique = sum(1 for r in rows if r.missed_count > 0)
-    # Always a subset of remaining_unique: a MISSED row keeps remaining_incomplete
-    # > 0 (MISSED is in _REMAINING_STATUSES and is never COMPLETED), so an
-    # overdue task can be neither "completed" nor "abandoned".
-    in_progress_unique = remaining_unique - overdue_unique
-    return total_unique, completed_unique, overdue_unique, in_progress_unique, abandoned_unique
+def _completion_metrics(
+    *, total_assignments: int, completed_assignments: int, lifecycle: LifecycleTally
+) -> CompletionMetricsDTO:
+    return CompletionMetricsDTO(
+        totalAssignments=total_assignments,
+        completedAssignments=completed_assignments,
+        assignmentCompletionRate=_rate(completed_assignments, total_assignments),
+        totalUniqueTasks=lifecycle.total,
+        completedUniqueTasks=lifecycle.completed,
+        ignoredUniqueTasks=lifecycle.ignored,
+        abandonedUniqueTasks=lifecycle.abandoned,
+        remainingUniqueTasks=lifecycle.in_progress,
+        uniqueTaskCompletionRate=lifecycle.lifecycle_rate,
+        workCompletionRate=lifecycle.work_rate,
+    )
+
+
+def _task_aggregates(rows: list) -> tuple[LifecycleTally, int]:
+    """The lifecycle tally plus the overdue count, from `per_task_rows`-shaped rows
+    (task_id, remaining, remaining_incomplete, left_count, missed_count) — factored
+    out so workspace_overview can apply it to both the selected range and the
+    immediately preceding one. Overdue is always a subset of in-progress: a MISSED
+    row keeps remaining_incomplete > 0 (MISSED is never COMPLETED), so an overdue
+    task is neither completed, ignored nor abandoned."""
+    return tally(rows), sum(1 for r in rows if r.missed_count > 0)
+
+
+def _workload_row_fields(r) -> dict[str, int | float]:
+    return {
+        "assignedCount": r.assigned,
+        "completedCount": r.completed,
+        "ignoredCount": r.ignored,
+        "completionRate": _rate(r.completed, r.assigned),
+        "resolutionRate": _rate(r.completed + r.ignored, r.assigned),
+    }
 
 
 @router.get("/tasks/{task_id}/analytics", response_model=TaskAnalyticsDTO)
@@ -130,12 +142,15 @@ async def task_analytics(task_id: str, principal: Principal = PrincipalDep) -> T
     completed_rows = 0
     remaining_rows = 0
     remaining_incomplete = 0
+    left_rows = 0
     for r in rows:
         field = r.status.lower()
         setattr(breakdown, field, getattr(breakdown, field) + 1)
         if r.status == "COMPLETED":
             completed_rows += 1
-        if r.status in _REMAINING_STATUSES:
+        if r.status == "LEFT":
+            left_rows += 1
+        if r.status not in ("LEFT", "IGNORED"):
             remaining_rows += 1
             if r.status != "COMPLETED":
                 remaining_incomplete += 1
@@ -159,19 +174,17 @@ async def task_analytics(task_id: str, principal: Principal = PrincipalDep) -> T
             )
         )
 
-    total = len(rows)
-    is_completed_task = remaining_rows > 0 and remaining_incomplete == 0
-    is_abandoned_task = remaining_rows == 0
-
-    completion = CompletionMetricsDTO(
-        totalAssignments=total,
-        completedAssignments=completed_rows,
-        assignmentCompletionRate=_rate(completed_rows, total),
-        totalUniqueTasks=1,
-        completedUniqueTasks=1 if is_completed_task else 0,
-        abandonedUniqueTasks=1 if is_abandoned_task else 0,
-        remainingUniqueTasks=0 if (is_completed_task or is_abandoned_task) else 1,
-        uniqueTaskCompletionRate=100.0 if is_completed_task else 0.0,
+    state = classify(remaining_rows, remaining_incomplete, left_rows)
+    completion = _completion_metrics(
+        total_assignments=len(rows),
+        completed_assignments=completed_rows,
+        lifecycle=LifecycleTally(
+            total=1,
+            completed=int(state == "COMPLETED"),
+            ignored=int(state == "IGNORED"),
+            abandoned=int(state == "ABANDONED"),
+            in_progress=int(state == "IN_PROGRESS"),
+        ),
     )
 
     return TaskAnalyticsDTO(
@@ -216,18 +229,12 @@ async def channel_analytics(channel_id: str, principal: Principal = PrincipalDep
             )
         ).all()
 
-        # Per-task completion rule, computed in SQL (not row-by-row in Python):
-        # for every task attached to this channel, how many of its assignee
-        # rows are still "remaining" (not LEFT/IGNORED), and of those, how many
-        # are not yet COMPLETED.
+        # Per-task lifecycle counts, computed in SQL (not row-by-row in Python):
+        # for every task attached to this channel, see lifecycle.PER_TASK_COUNTS_SQL.
         per_task_rows = (
             await db.execute(
                 text(
-                    "SELECT ta.task_id, "
-                    "       COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
-                    "       COUNT(*) FILTER ("
-                    "           WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
-                    "       ) AS remaining_incomplete "
+                    "SELECT ta.task_id, " + PER_TASK_COUNTS_SQL + " "
                     "FROM task_channels tc "
                     "JOIN task_assignees ta ON ta.task_id = tc.task_id AND ta.org_id = tc.org_id "
                     "WHERE tc.org_id = :org AND tc.channel_id = :ch "
@@ -242,7 +249,8 @@ async def channel_analytics(channel_id: str, principal: Principal = PrincipalDep
                 text(
                     "SELECT ta.assignee_id, COALESCE(up.username, '') AS username, "
                     "       COUNT(*) AS assigned, "
-                    "       COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed "
+                    "       COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed, "
+                    "       COUNT(*) FILTER (WHERE ta.status = 'IGNORED') AS ignored "
                     "FROM task_channels tc "
                     "JOIN task_assignees ta ON ta.task_id = tc.task_id AND ta.org_id = tc.org_id "
                     "LEFT JOIN user_projection up "
@@ -264,29 +272,15 @@ async def channel_analytics(channel_id: str, principal: Principal = PrincipalDep
             completed_assignments = r.n
         setattr(breakdown, r.status.lower(), r.n)
 
-    total_unique = len(per_task_rows)
-    completed_unique = sum(1 for r in per_task_rows if r.remaining > 0 and r.remaining_incomplete == 0)
-    abandoned_unique = sum(1 for r in per_task_rows if r.remaining == 0)
-    remaining_unique = total_unique - completed_unique - abandoned_unique
-
-    completion = CompletionMetricsDTO(
-        totalAssignments=total_assignments,
-        completedAssignments=completed_assignments,
-        assignmentCompletionRate=_rate(completed_assignments, total_assignments),
-        totalUniqueTasks=total_unique,
-        completedUniqueTasks=completed_unique,
-        abandonedUniqueTasks=abandoned_unique,
-        remainingUniqueTasks=remaining_unique,
-        uniqueTaskCompletionRate=_unique_task_completion(total_unique, completed_unique, abandoned_unique),
+    completion = _completion_metrics(
+        total_assignments=total_assignments,
+        completed_assignments=completed_assignments,
+        lifecycle=tally(per_task_rows),
     )
 
     workload = [
         AssigneeWorkloadDTO(
-            assigneeId=str(r.assignee_id),
-            assigneeUsername=r.username,
-            assignedCount=r.assigned,
-            completedCount=r.completed,
-            completionRate=_rate(r.completed, r.assigned),
+            assigneeId=str(r.assignee_id), assigneeUsername=r.username, **_workload_row_fields(r)
         )
         for r in workload_rows
     ]
@@ -358,18 +352,12 @@ async def project_analytics(
             )
         ).all()
 
-        # Per-task completion rule, computed in SQL: for every task in this
-        # project, how many of its assignee rows are still "remaining" (not
-        # LEFT/IGNORED), how many of those are not yet COMPLETED, and how many
-        # are MISSED (this task's overdue signal).
+        # Per-task lifecycle counts, computed in SQL (lifecycle.PER_TASK_COUNTS_SQL),
+        # plus how many rows are MISSED (this task's overdue signal).
         per_task_rows = (
             await db.execute(
                 text(
-                    "SELECT ta.task_id, "
-                    "       COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
-                    "       COUNT(*) FILTER ("
-                    "           WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
-                    "       ) AS remaining_incomplete, "
+                    "SELECT ta.task_id, " + PER_TASK_COUNTS_SQL + ", "
                     "       COUNT(*) FILTER (WHERE ta.status = 'MISSED') AS missed_count "
                     "FROM tasks t "
                     "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
@@ -385,7 +373,8 @@ async def project_analytics(
                 text(
                     "SELECT ta.assignee_id, COALESCE(up.username, '') AS username, "
                     "       COUNT(*) AS assigned, "
-                    "       COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed "
+                    "       COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed, "
+                    "       COUNT(*) FILTER (WHERE ta.status = 'IGNORED') AS ignored "
                     "FROM tasks t "
                     "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
                     "LEFT JOIN user_projection up "
@@ -447,30 +436,17 @@ async def project_analytics(
         setattr(breakdown, r.status.lower(), r.n)
 
     per_task_by_id = {str(r.task_id): r for r in per_task_rows}
-    total_unique = len(per_task_rows)
-    completed_unique = sum(1 for r in per_task_rows if r.remaining > 0 and r.remaining_incomplete == 0)
-    abandoned_unique = sum(1 for r in per_task_rows if r.remaining == 0)
-    remaining_unique = total_unique - completed_unique - abandoned_unique
-    overdue_unique = sum(1 for r in per_task_rows if r.missed_count > 0)
+    lifecycle, overdue_unique = _task_aggregates(per_task_rows)
 
-    completion = CompletionMetricsDTO(
-        totalAssignments=total_assignments,
-        completedAssignments=completed_assignments,
-        assignmentCompletionRate=_rate(completed_assignments, total_assignments),
-        totalUniqueTasks=total_unique,
-        completedUniqueTasks=completed_unique,
-        abandonedUniqueTasks=abandoned_unique,
-        remainingUniqueTasks=remaining_unique,
-        uniqueTaskCompletionRate=_unique_task_completion(total_unique, completed_unique, abandoned_unique),
+    completion = _completion_metrics(
+        total_assignments=total_assignments,
+        completed_assignments=completed_assignments,
+        lifecycle=lifecycle,
     )
 
     workload = [
         AssigneeWorkloadDTO(
-            assigneeId=str(r.assignee_id),
-            assigneeUsername=r.username,
-            assignedCount=r.assigned,
-            completedCount=r.completed,
-            completionRate=_rate(r.completed, r.assigned),
+            assigneeId=str(r.assignee_id), assigneeUsername=r.username, **_workload_row_fields(r)
         )
         for r in workload_rows
     ]
@@ -490,13 +466,11 @@ async def project_analytics(
     for row, title in zip(task_rows, titles, strict=True):
         task_id = str(row.id)
         per_task = per_task_by_id.get(task_id)
-        task_status: ProjectTaskStatus
-        if per_task is None or per_task.remaining == 0:
-            task_status = "ABANDONED"
-        elif per_task.remaining_incomplete == 0:
-            task_status = "COMPLETED"
-        else:
-            task_status = "IN_PROGRESS"
+        task_status: ProjectTaskStatus = (
+            "ABANDONED"
+            if per_task is None
+            else classify(per_task.remaining, per_task.remaining_incomplete, per_task.left_count)
+        )
         tasks.append(
             ProjectTaskSummaryDTO(
                 taskId=task_id,
@@ -520,7 +494,7 @@ async def project_analytics(
         tasks=tasks,
         tasksOffset=offset,
         tasksLimit=limit,
-        tasksTotal=total_unique,
+        tasksTotal=lifecycle.total,
     )
 
 
@@ -548,6 +522,179 @@ def _overview_range(from_: str | None, to: str | None) -> tuple[date, date]:
     if (end - start).days > _MAX_OVERVIEW_RANGE_DAYS:
         start = end - timedelta(days=_MAX_OVERVIEW_RANGE_DAYS)
     return start, end
+
+
+def _project_totals(rows: list) -> dict[str, dict[str, int]]:
+    """Per-project lifecycle totals from (project_id, task_id, remaining, remaining_incomplete,
+    left_count) rows — one row per task. `completed` and `ignored` stay separate; a project's
+    lifecycle completion is their sum over `total`."""
+    out: dict[str, dict[str, int]] = {}
+    for r in rows:
+        bucket = out.setdefault(str(r.project_id), {"total": 0, "completed": 0, "ignored": 0})
+        bucket["total"] += 1
+        state = classify(r.remaining, r.remaining_incomplete, r.left_count)
+        if state == "COMPLETED":
+            bucket["completed"] += 1
+        elif state == "IGNORED":
+            bucket["ignored"] += 1
+    return out
+
+
+def _assemble_overview(
+    *,
+    status_rows: list,
+    per_task_rows: list,
+    prev_task_rows: list,
+    prev_project_rows: list,
+    workload_rows: list,
+    daily_rows: list,
+    totals_by_project: dict[str, dict[str, int]],
+    project_names: dict[str, str],
+    ranked_ids: list[str],
+    lifetime_ids: list[str],
+    start_day: date,
+    end_day: date,
+) -> WorkspaceOverviewDTO:
+    """Turn the rows `workspace_overview` fetched into the response DTO.
+
+    Pure: no I/O, no authorization, no scoping. Every row it receives was already
+    filtered by the route's tenant/visibility clauses inside the DB session, and
+    `project_names` is already decrypted. It ranks projects, folds the status rows
+    into the breakdown/completion figures, builds the per-day series and the KPI
+    trends. Extracted verbatim from the route body (see CQ-005); the route keeps
+    everything that decides WHAT a caller may see.
+    """
+    ranked_ids = list(ranked_ids)  # the ranking sort below must not reorder the caller's list
+
+    # Most tasks first (the existing ranking); ties — which now include every
+    # zero-task project — break by name then id so the order never shuffles
+    # between requests.
+    ranked_ids.sort(
+        key=lambda pid: (-totals_by_project[pid]["total"], project_names.get(pid, "").casefold(), pid)
+    )
+    lifetime_only = set(lifetime_ids)
+
+    prev_totals_by_project = _project_totals(prev_project_rows)
+
+    breakdown = StatusBreakdownDTO()
+    total_assignments = 0
+    completed_assignments = 0
+    for r in status_rows:
+        total_assignments += r.n
+        if r.status == "COMPLETED":
+            completed_assignments = r.n
+        setattr(breakdown, r.status.lower(), r.n)
+
+    lifecycle, overdue_unique = _task_aggregates(per_task_rows)
+    prev_lifecycle, prev_overdue = _task_aggregates(prev_task_rows)
+    total_unique = lifecycle.total
+    completed_unique = lifecycle.completed
+    # Still active and not overdue (overdue is a subset of in-progress — see _task_aggregates).
+    in_progress_unique = lifecycle.in_progress - overdue_unique
+    prev_in_progress = prev_lifecycle.in_progress - prev_overdue
+
+    completion = _completion_metrics(
+        total_assignments=total_assignments,
+        completed_assignments=completed_assignments,
+        lifecycle=lifecycle,
+    )
+
+    def _project_perf_rate(totals: dict[str, int]) -> float:
+        return _rate(totals["completed"] + totals["ignored"], totals["total"])
+
+    project_performance = [
+        ProjectPerformanceDTO(
+            projectId=pid,
+            name=project_names.get(pid, ""),
+            totalUniqueTasks=totals_by_project[pid]["total"],
+            completedUniqueTasks=totals_by_project[pid]["completed"],
+            ignoredUniqueTasks=totals_by_project[pid]["ignored"],
+            remainingUniqueTasks=totals_by_project[pid]["total"]
+            - totals_by_project[pid]["completed"]
+            - totals_by_project[pid]["ignored"],
+            completionRate=_project_perf_rate(totals_by_project[pid]),
+            workCompletionRate=_rate(totals_by_project[pid]["completed"], totals_by_project[pid]["total"]),
+            trendPct=(
+                _project_perf_rate(totals_by_project[pid]) - _project_perf_rate(prev_totals_by_project[pid])
+                if pid not in lifetime_only and prev_totals_by_project.get(pid, {}).get("total")
+                else None
+            ),
+        )
+        for pid in ranked_ids
+    ]
+
+    workload = [
+        WorkloadBreakdownDTO(
+            assigneeId=str(r.assignee_id),
+            assigneeUsername=r.username,
+            inProgressCount=r.in_progress,
+            **_workload_row_fields(r),
+        )
+        for r in workload_rows
+    ]
+
+    daily_activity = [
+        DailyActivityPointDTO(
+            day=r.day.isoformat(),
+            tasksCreated=r.created_n,
+            tasksCompleted=r.completed_n,
+            tasksIgnored=r.ignored_task_n,
+        )
+        for r in daily_rows
+    ]
+    status_flow = [
+        StatusDayPointDTO(
+            day=r.day.isoformat(),
+            sent=r.sent_n,
+            acknowledged=r.acknowledged_n,
+            completed=r.completed_e_n,
+            missed=r.missed_n,
+            ignored=r.ignored_n,
+            left=r.left_n,
+        )
+        for r in daily_rows
+    ]
+
+    kpis = WorkspaceKpiTrendsDTO(
+        totalTasks=KpiTrendDTO(
+            value=total_unique,
+            previousValue=prev_lifecycle.total,
+            deltaPct=_delta_pct(total_unique, prev_lifecycle.total),
+            sparkline=[r.created_n for r in daily_rows],
+        ),
+        completed=KpiTrendDTO(
+            value=completed_unique,
+            previousValue=prev_lifecycle.completed,
+            deltaPct=_delta_pct(completed_unique, prev_lifecycle.completed),
+            sparkline=[r.completed_n for r in daily_rows],
+        ),
+        inProgress=KpiTrendDTO(
+            value=in_progress_unique,
+            previousValue=prev_in_progress,
+            deltaPct=_delta_pct(in_progress_unique, prev_in_progress),
+            sparkline=[r.acknowledged_n for r in daily_rows],
+        ),
+        overdue=KpiTrendDTO(
+            value=overdue_unique,
+            previousValue=prev_overdue,
+            deltaPct=_delta_pct(overdue_unique, prev_overdue),
+            sparkline=[r.missed_n for r in daily_rows],
+        ),
+    )
+
+    return WorkspaceOverviewDTO(
+        statusBreakdown=breakdown,
+        completion=completion,
+        overdueUniqueTasks=overdue_unique,
+        inProgressUniqueTasks=in_progress_unique,
+        workload=workload,
+        projectPerformance=project_performance,
+        dailyActivity=daily_activity,
+        kpis=kpis,
+        statusFlow=status_flow,
+        rangeFrom=start_day.isoformat(),
+        rangeTo=end_day.isoformat(),
+    )
 
 
 @router.get("/tasks/analytics/overview", response_model=WorkspaceOverviewDTO)
@@ -653,15 +800,11 @@ async def workspace_overview(
     params: dict[str, object] = {**base_params, "start": start, "end": end}
     prev_params: dict[str, object] = {**base_params, "start": prev_start, "end": prev_end}
 
-    # Same per-task "remaining / remaining_incomplete / missed_count" rule as
+    # Same per-task lifecycle counts (lifecycle.PER_TASK_COUNTS_SQL) + missed_count as
     # project_analytics above, scoped org-wide (or to one project) instead of
     # to a single project's own route.
     per_task_sql = text(
-        "SELECT ta.task_id, "
-        "       COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
-        "       COUNT(*) FILTER ("
-        "           WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
-        "       ) AS remaining_incomplete, "
+        "SELECT ta.task_id, " + PER_TASK_COUNTS_SQL + ", "
         "       COUNT(*) FILTER (WHERE ta.status = 'MISSED') AS missed_count "
         "FROM tasks t "
         "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
@@ -675,11 +818,7 @@ async def workspace_overview(
     # name), the same way the retired per-channel ranking only ever covered
     # tasks attached to a channel.
     per_project_sql = text(
-        "SELECT t.project_id, t.id AS task_id, "
-        "       COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
-        "       COUNT(*) FILTER ("
-        "           WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
-        "       ) AS remaining_incomplete "
+        "SELECT t.project_id, t.id AS task_id, " + PER_TASK_COUNTS_SQL + " "
         "FROM tasks t "
         "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
         "WHERE t.org_id = :org AND t.created_at >= :start AND t.created_at < :end "
@@ -717,6 +856,7 @@ async def workspace_overview(
                     "SELECT ta.assignee_id, COALESCE(up.username, '') AS username, "
                     "       COUNT(*) AS assigned, "
                     "       COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed, "
+                    "       COUNT(*) FILTER (WHERE ta.status = 'IGNORED') AS ignored, "
                     "       COUNT(*) FILTER (WHERE ta.status IN ('SENT','ACKNOWLEDGED')) AS in_progress "
                     "FROM tasks t "
                     "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
@@ -761,6 +901,14 @@ async def workspace_overview(
                     "    FROM task_assignees ta "
                     "    JOIN tasks t ON t.id = ta.task_id AND t.org_id = ta.org_id "
                     "    WHERE t.org_id = :org AND ta.completed_at >= :start AND ta.completed_at < :end "
+                    f"    {project_where} {member_where} "
+                    "    GROUP BY 1"
+                    "), ignored_task AS ("
+                    "    SELECT (ta.ignored_at AT TIME ZONE 'UTC')::date AS day, "
+                    "           COUNT(DISTINCT ta.task_id) AS n "
+                    "    FROM task_assignees ta "
+                    "    JOIN tasks t ON t.id = ta.task_id AND t.org_id = ta.org_id "
+                    "    WHERE t.org_id = :org AND ta.ignored_at >= :start AND ta.ignored_at < :end "
                     f"    {project_where} {member_where} "
                     "    GROUP BY 1"
                     "), sent_e AS ("
@@ -809,6 +957,7 @@ async def workspace_overview(
                     "SELECT days.day, "
                     "       COALESCE(created.n, 0) AS created_n, "
                     "       COALESCE(completed.n, 0) AS completed_n, "
+                    "       COALESCE(ignored_task.n, 0) AS ignored_task_n, "
                     "       COALESCE(sent_e.n, 0) AS sent_n, "
                     "       COALESCE(acknowledged_e.n, 0) AS acknowledged_n, "
                     "       COALESCE(completed_e.n, 0) AS completed_e_n, "
@@ -818,6 +967,7 @@ async def workspace_overview(
                     "FROM days "
                     "LEFT JOIN created ON created.day = days.day "
                     "LEFT JOIN completed ON completed.day = days.day "
+                    "LEFT JOIN ignored_task ON ignored_task.day = days.day "
                     "LEFT JOIN sent_e ON sent_e.day = days.day "
                     "LEFT JOIN acknowledged_e ON acknowledged_e.day = days.day "
                     "LEFT JOIN completed_e ON completed_e.day = days.day "
@@ -834,12 +984,7 @@ async def workspace_overview(
         # (per_project_rows) UNION still-incomplete projects UNION projects
         # completed inside the window. A dict keyed by project id, so a project
         # matching more than one reason can only appear once.
-        totals_by_project: dict[str, dict[str, int]] = {}
-        for r in per_project_rows:
-            bucket = totals_by_project.setdefault(str(r.project_id), {"total": 0, "completed": 0})
-            bucket["total"] += 1
-            if r.remaining > 0 and r.remaining_incomplete == 0:
-                bucket["completed"] += 1
+        totals_by_project = _project_totals(per_project_rows)
 
         # Same visibility the Projects list enforces (_AUTHORIZED_PROJECT) for a
         # non-admin; org_admin keeps the org-wide view this endpoint already
@@ -865,11 +1010,7 @@ async def workspace_overview(
             lifetime_rows = (
                 await db.execute(
                     text(
-                        "SELECT t.project_id, t.id AS task_id, "
-                        "       COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, "
-                        "       COUNT(*) FILTER ("
-                        "           WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED'"
-                        "       ) AS remaining_incomplete "
+                        "SELECT t.project_id, t.id AS task_id, " + PER_TASK_COUNTS_SQL + " "
                         "FROM tasks t "
                         "JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id "
                         "WHERE t.org_id = :org AND t.project_id = ANY(:pids) "
@@ -880,12 +1021,9 @@ async def workspace_overview(
                 )
             ).all()
             for pid in lifetime_ids:
-                totals_by_project[pid] = {"total": 0, "completed": 0}
-            for r in lifetime_rows:
-                bucket = totals_by_project[str(r.project_id)]
-                bucket["total"] += 1
-                if r.remaining > 0 and r.remaining_incomplete == 0:
-                    bucket["completed"] += 1
+                totals_by_project[pid] = {"total": 0, "completed": 0, "ignored": 0}
+            for pid, bucket in _project_totals(lifetime_rows).items():
+                totals_by_project[pid] = bucket
 
         ranked_ids = list(totals_by_project)
         name_rows = []
@@ -906,131 +1044,17 @@ async def workspace_overview(
             cryptor().decrypt_batch_cached, org_id, [r.name_enc for r in name_rows]
         )
         project_names = {str(r.id): (name or "") for r, name in zip(name_rows, decrypted, strict=True)}
-    # Most tasks first (the existing ranking); ties — which now include every
-    # zero-task project — break by name then id so the order never shuffles
-    # between requests.
-    ranked_ids.sort(
-        key=lambda pid: (-totals_by_project[pid]["total"], project_names.get(pid, "").casefold(), pid)
-    )
-    lifetime_only = set(lifetime_ids)
-
-    prev_totals_by_project: dict[str, dict[str, int]] = {}
-    for r in prev_project_rows:
-        bucket = prev_totals_by_project.setdefault(str(r.project_id), {"total": 0, "completed": 0})
-        bucket["total"] += 1
-        if r.remaining > 0 and r.remaining_incomplete == 0:
-            bucket["completed"] += 1
-
-    breakdown = StatusBreakdownDTO()
-    total_assignments = 0
-    completed_assignments = 0
-    for r in status_rows:
-        total_assignments += r.n
-        if r.status == "COMPLETED":
-            completed_assignments = r.n
-        setattr(breakdown, r.status.lower(), r.n)
-
-    total_unique, completed_unique, overdue_unique, in_progress_unique, abandoned_unique = _task_aggregates(
-        per_task_rows
-    )
-    prev_total, prev_completed, prev_overdue, prev_in_progress, _prev_abandoned = _task_aggregates(
-        prev_task_rows
-    )
-
-    completion = CompletionMetricsDTO(
-        totalAssignments=total_assignments,
-        completedAssignments=completed_assignments,
-        assignmentCompletionRate=_rate(completed_assignments, total_assignments),
-        totalUniqueTasks=total_unique,
-        completedUniqueTasks=completed_unique,
-        abandonedUniqueTasks=abandoned_unique,
-        remainingUniqueTasks=total_unique - completed_unique - abandoned_unique,
-        uniqueTaskCompletionRate=_unique_task_completion(total_unique, completed_unique, abandoned_unique),
-    )
-
-    project_performance = [
-        ProjectPerformanceDTO(
-            projectId=pid,
-            name=project_names.get(pid, ""),
-            totalUniqueTasks=totals_by_project[pid]["total"],
-            completedUniqueTasks=totals_by_project[pid]["completed"],
-            completionRate=_rate(totals_by_project[pid]["completed"], totals_by_project[pid]["total"]),
-            trendPct=(
-                _rate(totals_by_project[pid]["completed"], totals_by_project[pid]["total"])
-                - _rate(prev_totals_by_project[pid]["completed"], prev_totals_by_project[pid]["total"])
-                if pid not in lifetime_only and prev_totals_by_project.get(pid, {}).get("total")
-                else None
-            ),
-        )
-        for pid in ranked_ids
-    ]
-
-    workload = [
-        WorkloadBreakdownDTO(
-            assigneeId=str(r.assignee_id),
-            assigneeUsername=r.username,
-            assignedCount=r.assigned,
-            completedCount=r.completed,
-            inProgressCount=r.in_progress,
-            completionRate=_rate(r.completed, r.assigned),
-        )
-        for r in workload_rows
-    ]
-
-    daily_activity = [
-        DailyActivityPointDTO(day=r.day.isoformat(), tasksCreated=r.created_n, tasksCompleted=r.completed_n)
-        for r in daily_rows
-    ]
-    status_flow = [
-        StatusDayPointDTO(
-            day=r.day.isoformat(),
-            sent=r.sent_n,
-            acknowledged=r.acknowledged_n,
-            completed=r.completed_e_n,
-            missed=r.missed_n,
-            ignored=r.ignored_n,
-            left=r.left_n,
-        )
-        for r in daily_rows
-    ]
-
-    kpis = WorkspaceKpiTrendsDTO(
-        totalTasks=KpiTrendDTO(
-            value=total_unique,
-            previousValue=prev_total,
-            deltaPct=_delta_pct(total_unique, prev_total),
-            sparkline=[r.created_n for r in daily_rows],
-        ),
-        completed=KpiTrendDTO(
-            value=completed_unique,
-            previousValue=prev_completed,
-            deltaPct=_delta_pct(completed_unique, prev_completed),
-            sparkline=[r.completed_n for r in daily_rows],
-        ),
-        inProgress=KpiTrendDTO(
-            value=in_progress_unique,
-            previousValue=prev_in_progress,
-            deltaPct=_delta_pct(in_progress_unique, prev_in_progress),
-            sparkline=[r.acknowledged_n for r in daily_rows],
-        ),
-        overdue=KpiTrendDTO(
-            value=overdue_unique,
-            previousValue=prev_overdue,
-            deltaPct=_delta_pct(overdue_unique, prev_overdue),
-            sparkline=[r.missed_n for r in daily_rows],
-        ),
-    )
-
-    return WorkspaceOverviewDTO(
-        statusBreakdown=breakdown,
-        completion=completion,
-        overdueUniqueTasks=overdue_unique,
-        inProgressUniqueTasks=in_progress_unique,
-        workload=workload,
-        projectPerformance=project_performance,
-        dailyActivity=daily_activity,
-        kpis=kpis,
-        statusFlow=status_flow,
-        rangeFrom=start_day.isoformat(),
-        rangeTo=end_day.isoformat(),
+    return _assemble_overview(
+        status_rows=status_rows,
+        per_task_rows=per_task_rows,
+        prev_task_rows=prev_task_rows,
+        prev_project_rows=prev_project_rows,
+        workload_rows=workload_rows,
+        daily_rows=daily_rows,
+        totals_by_project=totals_by_project,
+        project_names=project_names,
+        ranked_ids=ranked_ids,
+        lifetime_ids=lifetime_ids,
+        start_day=start_day,
+        end_day=end_day,
     )

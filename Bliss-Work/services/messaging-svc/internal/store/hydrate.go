@@ -4,7 +4,7 @@ import "context"
 
 // HydratedMessage is a server-side-reconstructed message.created event,
 // rebuilt from a compact Redis outbox reference (eventId + messageId) per
-// docs/REDIS-REPLAY-RECORD-OPTIMIZATION.md sections H/S. orgId and
+// docs/architecture/REDIS_AND_SCALABILITY.md §6 sections H/S. orgId and
 // clientMsgId are deliberately absent from this shape — both were confirmed
 // unused by every client this report traced (packages/shared/src/ws-client/
 // WsClient.ts and its consumers across web/mobile/desktop); every other

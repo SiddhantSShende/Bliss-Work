@@ -1,5 +1,5 @@
 //! Route table. Every route registered here is implemented; routes that are not ported yet are NOT registered (an unknown path
-//! answers the 404 envelope), and the migration doc lists them (`docs/migration/rust/auth-svc-migration.md`).
+//! answers the 404 envelope), and the migration doc lists them (`docs/migration/rust/SERVICE_MIGRATIONS.md#auth-svc`).
 //!
 //! STATUS: written without a compiler; never compiled or executed.
 

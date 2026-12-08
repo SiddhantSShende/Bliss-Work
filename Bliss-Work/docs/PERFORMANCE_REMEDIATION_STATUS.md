@@ -119,9 +119,9 @@ grafana, nginx, caddy, coturn, livekit, web-builder.
 **Corrections to the previously-assumed inventory** (per this phase's
 explicit instruction not to assume it is complete):
 
-- **region-bridge does not exist in `docker-compose.prod.yml` at all.**
+- **region-bridge exists in `docker-compose.prod.yml` only as part of the opt-in `crossregion` profile (merged in from the overlay `docker-compose.crossregion.yml` on 2026-12-07; when this was written it did not exist in that file at all).**
   It is only defined in `docker-compose.yml` (dev) and
-  `docker-compose.crossregion.yml` (a separate, not-currently-deployed
+  the `crossregion` profile of `docker-compose.prod.yml` (formerly `docker-compose.crossregion.yml`; a separate, not-currently-deployed
   cross-region topology). It is not part of the current single-region
   production stack, has no running container, and is out of scope for
   every gate in this project to date. Listing it alongside the 13
@@ -134,7 +134,7 @@ explicit instruction not to assume it is complete):
   profile (inactive); billing-svc has never been added to the main
   stack's active service set despite having a compose block (consistent
   with Phase 5.7/5.8's finding that it only runs today under
-  `docker-compose.billing-staging.yml`'s isolated network).
+  the `billing-staging` profile's isolated network in `docker-compose.yml`, formerly `docker-compose.billing-staging.yml`).
 - **doc-converter's tracing status was not previously assessed** and is
   newly confirmed here: it has no tracing module in its source tree, and
   is also not a Prometheus scrape target (by deliberate network-isolation

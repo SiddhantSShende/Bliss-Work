@@ -817,10 +817,10 @@ All steps below are [WRITE] (they change deployment state). Do not run them on p
 
 1. **Storage.** Nothing to do on `MEDIA_BACKEND=s3` — egress uploads to the same bucket and prefix. On `fs`, egress
    writes into the `media_blobs` volume, and `RECORDINGS_EGRESS_ROOT` must be the path **the egress container** has it
-   mounted at (`docker-compose.recording.yml` uses `/var/lib/blisswork/media`, the same as `MEDIA_ROOT`).
+   mounted at (the `livekit-egress` service in `docker-compose.prod.yml` uses `/var/lib/blisswork/media`, the same as `MEDIA_ROOT`).
 
-2. **Render the recording LiveKit config** — the overlay mounts the generated, git-ignored
-   `infra/livekit/livekit.recording.yaml` (`.gitignore` has the entry), not the tracked `livekit.yaml`; do not paste the
+2. **Render the recording LiveKit config** — set `LIVEKIT_CONFIG_FILE=./infra/livekit/livekit.recording.yaml` in `.env.prod`
+   so the `livekit` service mounts the generated, git-ignored copy (`.gitignore` has the entry), not the tracked `livekit.yaml`; do not paste the
    Redis password into a tracked file. Run
    `set -a; . ./.env; . ./.env.prod; set +a; bash scripts/render-livekit-recording-config.sh` (see the header of that
    script; it appends the Redis block to a gitignored copy). The `webhook:` block is already unconditional in the
@@ -836,16 +836,26 @@ All steps below are [WRITE] (they change deployment state). Do not run them on p
    if recording is on and it has nowhere to write, which is deliberate: a recording that silently goes nowhere is worse
    than one that never starts.
 
-4. **Bring it up with the overlay**, and with BOTH env files:
+4. **Publish Redis on loopback, then bring it up with the `recording` profile**, and with BOTH env files.
+   Recording is the `recording` profile of `docker-compose.prod.yml` (it used to be the overlay
+   `docker-compose.recording.yml`). The Redis publish is the one part a profile cannot express — it changes the
+   RUNNING `redis` container — so it is a commented block on the `redis` service: uncomment
 
    ```
-   docker compose --env-file .env --env-file .env.prod \
-     -f docker-compose.prod.yml -f docker-compose.recording.yml up -d \
+       ports:
+         - "127.0.0.1:6379:6379"
+   ```
+
+   (loopback only, because a published Docker port bypasses ufw — §7), then:
+
+   ```
+   docker compose --env-file .env --env-file .env.prod --profile recording \
+     -f docker-compose.prod.yml up -d \
      redis livekit-egress messaging-svc
    ```
 
-   The overlay also publishes Redis on `127.0.0.1:6379` — loopback only, because a published Docker port bypasses ufw
-   (§7).
+   Recreating `redis` is a brief outage for every service that uses it (presence, replay outbox, RTC signalling):
+   do it in a maintenance window.
 
 5. **Recreate the SFU** so it picks up the new config: `docker compose ... up -d --force-recreate livekit`.
 
@@ -875,17 +885,17 @@ FROM call_recordings ORDER BY started_at DESC LIMIT 5;
 
 ### 11.5 Turning it off
 
-[WRITE] Set `RECORDINGS_ENABLED=false`, recreate messaging-svc, and drop the overlay. Existing recordings stay playable
+[WRITE] Set `RECORDINGS_ENABLED=false`, recreate messaging-svc, drop the `recording` profile, unset `LIVEKIT_CONFIG_FILE` and re-comment the Redis `ports:` block. Existing recordings stay playable
 — playback reads the blob store directly and needs no egress. Re-comment the `redis:` block in `livekit.yaml` if you
 also stop publishing Redis, or livekit-server will fail at startup looking for it. (As of the 2026-12-04 tree, the
 Redis block is appended only to the generated `livekit.recording.yaml`, per `scripts/render-livekit-recording-config.sh`
-and `docker-compose.recording.yml`; the tracked `livekit.yaml` carries it only as comments — so the re-comment step
+and the `livekit-egress` service in `docker-compose.prod.yml`; the tracked `livekit.yaml` carries it only as comments — so the re-comment step
 applies to anyone who pasted it into the tracked file by hand, which the script header says the old runbook asked for.)
 
 ### 11.6 Cost
 
 Room composite runs a headless browser plus an encoder per recording — the most CPU-hungry thing in the stack per unit
-of work, on the same host as the SFU. The overlay sets no CPU ceiling (the VM is the boundary), so concurrency is
+of work, on the same host as the SFU. The `livekit-egress` service sets no CPU ceiling (the VM is the boundary), so concurrency is
 limited by what the host can sustain — recordings slow down or queue beyond that; size the host before turning this on
 somewhere busy.
 

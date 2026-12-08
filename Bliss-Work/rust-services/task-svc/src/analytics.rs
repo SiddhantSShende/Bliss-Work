@@ -52,6 +52,7 @@ use uuid::Uuid;
 
 use crate::app::{AppState, authenticated, internal_db_error, parse_org, parse_user};
 use crate::calendar;
+use crate::lifecycle::{PER_TASK_COUNTS_SQL, Tally, classify};
 use crate::comments::{bearer, last_param, limit_value, parse_uuid, python_iso, timestamp_text};
 use crate::projects::authorized_project;
 use crate::reads::offset_value;
@@ -110,9 +111,14 @@ pub struct CompletionMetrics {
     pub assignment_completion_rate: f64,
     pub total_unique_tasks: i64,
     pub completed_unique_tasks: i64,
+    /// Tasks every assignee ignored (nobody left): terminal, but intentionally excluded work.
+    pub ignored_unique_tasks: i64,
     pub abandoned_unique_tasks: i64,
     pub remaining_unique_tasks: i64,
+    /// LIFECYCLE completion: (completed + ignored) / total.
     pub unique_task_completion_rate: f64,
+    /// completed / total only (ignored tasks are closed but are not productive output).
+    pub work_completion_rate: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,7 +154,11 @@ pub struct AssigneeWorkload {
     pub assignee_username: String,
     pub assigned_count: i64,
     pub completed_count: i64,
+    pub ignored_count: i64,
+    /// completed / assigned (productive output).
     pub completion_rate: f64,
+    /// (completed + ignored) / assigned (lifecycle closure).
+    pub resolution_rate: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -204,8 +214,10 @@ pub struct WorkloadBreakdown {
     pub assignee_username: String,
     pub assigned_count: i64,
     pub completed_count: i64,
+    pub ignored_count: i64,
     pub in_progress_count: i64,
     pub completion_rate: f64,
+    pub resolution_rate: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -214,6 +226,8 @@ pub struct DailyActivityPoint {
     pub day: String,
     pub tasks_created: i64,
     pub tasks_completed: i64,
+    /// Tasks with an assignee IGNORED that day — closed, not "done".
+    pub tasks_ignored: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -223,7 +237,13 @@ pub struct ProjectPerformance {
     pub name: String,
     pub total_unique_tasks: i64,
     pub completed_unique_tasks: i64,
+    pub ignored_unique_tasks: i64,
+    /// Tasks still open: neither completed nor ignored (includes abandoned-by-Leave).
+    pub remaining_unique_tasks: i64,
+    /// LIFECYCLE completion: (completed + ignored) / total.
     pub completion_rate: f64,
+    /// completed / total only.
+    pub work_completion_rate: f64,
     pub trend_pct: Option<f64>,
 }
 
@@ -291,32 +311,51 @@ pub fn delta_pct(current: i64, previous: i64) -> Option<f64> {
     (previous != 0).then(|| (current - previous) as f64 / previous as f64 * 100.0)
 }
 
-/// One row of the per-task rule: how many assignee rows are still "remaining" (not LEFT/IGNORED), how many of
-/// those are not COMPLETED, how many are MISSED.
+/// One row of the per-task rule (`lifecycle::PER_TASK_COUNTS_SQL` + `missed_count`): how many assignee rows
+/// are still "remaining" (not LEFT/IGNORED), how many of those are not COMPLETED, how many LEFT, how many
+/// are MISSED.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PerTask {
     pub remaining: i64,
     pub remaining_incomplete: i64,
+    pub left_count: i64,
     pub missed_count: i64,
 }
 
 impl PerTask {
-    pub fn is_completed(&self) -> bool {
-        self.remaining > 0 && self.remaining_incomplete == 0
-    }
-    pub fn is_abandoned(&self) -> bool {
-        self.remaining == 0
+    pub fn state(&self) -> crate::lifecycle::TaskLifecycle {
+        classify(self.remaining, self.remaining_incomplete, self.left_count)
     }
 }
 
-/// `_task_aggregates`: `(total, completed, overdue, in_progress, abandoned)` unique tasks.
-pub fn task_aggregates(rows: &[PerTask]) -> (i64, i64, i64, i64, i64) {
-    let total = rows.len() as i64;
-    let completed = rows.iter().filter(|r| r.is_completed()).count() as i64;
-    let abandoned = rows.iter().filter(|r| r.is_abandoned()).count() as i64;
-    let remaining = total - completed - abandoned;
+/// `_task_aggregates`: the lifecycle tally plus the overdue count. Overdue is always a subset of
+/// in-progress (a MISSED row keeps `remaining_incomplete > 0`).
+pub fn task_aggregates(rows: &[PerTask]) -> (Tally, i64) {
+    let mut tally = Tally::default();
+    for row in rows {
+        tally.record(row.state());
+    }
     let overdue = rows.iter().filter(|r| r.missed_count > 0).count() as i64;
-    (total, completed, overdue, remaining - overdue, abandoned)
+    (tally, overdue)
+}
+
+fn completion_from_tally(
+    breakdown_total: i64,
+    completed_assignments: i64,
+    tally: &Tally,
+) -> CompletionMetrics {
+    CompletionMetrics {
+        total_assignments: breakdown_total,
+        completed_assignments,
+        assignment_completion_rate: rate(completed_assignments, breakdown_total),
+        total_unique_tasks: tally.total,
+        completed_unique_tasks: tally.completed,
+        ignored_unique_tasks: tally.ignored,
+        abandoned_unique_tasks: tally.abandoned,
+        remaining_unique_tasks: tally.in_progress,
+        unique_task_completion_rate: tally.lifecycle_rate(),
+        work_completion_rate: tally.work_rate(),
+    }
 }
 
 fn completion_metrics(
@@ -324,22 +363,7 @@ fn completion_metrics(
     completed_assignments: i64,
     rows: &[PerTask],
 ) -> CompletionMetrics {
-    let (total, completed, _, _, abandoned) = task_aggregates(rows);
-    CompletionMetrics {
-        total_assignments: breakdown_total,
-        completed_assignments,
-        assignment_completion_rate: rate(completed_assignments, breakdown_total),
-        total_unique_tasks: total,
-        completed_unique_tasks: completed,
-        abandoned_unique_tasks: abandoned,
-        remaining_unique_tasks: total - completed - abandoned,
-        // `_unique_task_completion`
-        unique_task_completion_rate: if total > 0 {
-            completed as f64 / total as f64 * 100.0
-        } else {
-            0.0
-        },
-    }
+    completion_from_tally(breakdown_total, completed_assignments, &task_aggregates(rows).0)
 }
 
 fn breakdown_from_counts(rows: &[(String, i64)]) -> (StatusBreakdown, i64, i64) {
@@ -374,6 +398,7 @@ fn per_task_rows(rows: &[PgRow]) -> Result<Vec<PerTask>, ApiError> {
             Ok(PerTask {
                 remaining: row.try_get("remaining").map_err(read)?,
                 remaining_incomplete: row.try_get("remaining_incomplete").map_err(read)?,
+                left_count: row.try_get("left_count").map_err(read)?,
                 missed_count: row.try_get("missed_count").map_err(read)?,
             })
         })
@@ -396,6 +421,7 @@ fn workload_rows(rows: &[PgRow]) -> Result<Vec<AssigneeWorkload>, ApiError> {
         .map(|row| {
             let assigned: i64 = row.try_get("assigned").map_err(read)?;
             let completed: i64 = row.try_get("completed").map_err(read)?;
+            let ignored: i64 = row.try_get("ignored").map_err(read)?;
             Ok(AssigneeWorkload {
                 assignee_id: row
                     .try_get::<Uuid, _>("assignee_id")
@@ -404,16 +430,20 @@ fn workload_rows(rows: &[PgRow]) -> Result<Vec<AssigneeWorkload>, ApiError> {
                 assignee_username: row.try_get("username").map_err(read)?,
                 assigned_count: assigned,
                 completed_count: completed,
+                ignored_count: ignored,
                 completion_rate: rate(completed, assigned),
+                resolution_rate: rate(completed + ignored, assigned),
             })
         })
         .collect()
 }
 
-const PER_TASK_COLUMNS: &str = "ta.task_id, \
-    COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, \
-    COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED') AS remaining_incomplete, \
-    COUNT(*) FILTER (WHERE ta.status = 'MISSED') AS missed_count";
+/// `ta.task_id` + the shared lifecycle counts (`lifecycle::PER_TASK_COUNTS_SQL`) + the overdue signal.
+fn per_task_columns() -> String {
+    format!(
+        "ta.task_id, {PER_TASK_COUNTS_SQL}, COUNT(*) FILTER (WHERE ta.status = 'MISSED') AS missed_count"
+    )
+}
 
 /// The three aggregate queries every channel/project snapshot runs over the same scope. `scope` is the
 /// `FROM .. JOIN task_assignees ta .. WHERE org_id = $1 AND <key> = $2` text.
@@ -425,10 +455,11 @@ async fn scoped_aggregates(
 ) -> Result<(Vec<PgRow>, Vec<PgRow>, Vec<PgRow>), ApiError> {
     let status_sql =
         format!("SELECT ta.status::text AS status, COUNT(*) AS n {scope} GROUP BY ta.status");
-    let per_task_sql = format!("SELECT {PER_TASK_COLUMNS} {scope} GROUP BY ta.task_id");
+    let per_task_sql = format!("SELECT {} {scope} GROUP BY ta.task_id", per_task_columns());
     let workload_sql = format!(
         "SELECT ta.assignee_id, COALESCE(up.username, '') AS username, COUNT(*) AS assigned, \
-                COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed \
+                COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed, \
+                COUNT(*) FILTER (WHERE ta.status = 'IGNORED') AS ignored \
          {scope_join} GROUP BY ta.assignee_id, up.username ORDER BY assigned DESC, ta.assignee_id",
         scope_join = scope.replacen(
             "WHERE",
@@ -518,7 +549,8 @@ pub async fn task_analytics(
     let mut is_party = sender_id == me.as_uuid();
     let mut breakdown = StatusBreakdown::default();
     let mut assignees = Vec::with_capacity(rows.len());
-    let (mut completed_rows, mut remaining_rows, mut remaining_incomplete) = (0_i64, 0_i64, 0_i64);
+    let (mut completed_rows, mut remaining_rows, mut remaining_incomplete, mut left_rows) =
+        (0_i64, 0_i64, 0_i64, 0_i64);
     for row in &rows {
         let assignee: Uuid = row.try_get("assignee_id").map_err(read)?;
         is_party |= assignee == me.as_uuid();
@@ -527,10 +559,10 @@ pub async fn task_analytics(
         if status == "COMPLETED" {
             completed_rows += 1;
         }
-        if matches!(
-            status.as_str(),
-            "SENT" | "ACKNOWLEDGED" | "COMPLETED" | "MISSED"
-        ) {
+        if status == "LEFT" {
+            left_rows += 1;
+        }
+        if !matches!(status.as_str(), "LEFT" | "IGNORED") {
             remaining_rows += 1;
             if status != "COMPLETED" {
                 remaining_incomplete += 1;
@@ -563,18 +595,9 @@ pub async fn task_analytics(
         .await
         .map_err(|error| internal_db_error("commit task analytics", error))?;
     let total = rows.len() as i64;
-    let is_completed_task = remaining_rows > 0 && remaining_incomplete == 0;
-    let is_abandoned_task = remaining_rows == 0;
-    let completion = CompletionMetrics {
-        total_assignments: total,
-        completed_assignments: completed_rows,
-        assignment_completion_rate: rate(completed_rows, total),
-        total_unique_tasks: 1,
-        completed_unique_tasks: i64::from(is_completed_task),
-        abandoned_unique_tasks: i64::from(is_abandoned_task),
-        remaining_unique_tasks: i64::from(!(is_completed_task || is_abandoned_task)),
-        unique_task_completion_rate: if is_completed_task { 100.0 } else { 0.0 },
-    };
+    let mut tally = Tally::default();
+    tally.record(classify(remaining_rows, remaining_incomplete, left_rows));
+    let completion = completion_from_tally(total, completed_rows, &tally);
     Ok(Json(TaskAnalytics {
         task_id,
         title,
@@ -755,7 +778,7 @@ pub async fn project_analytics(
         .copied()
         .zip(per_task.iter().copied())
         .collect();
-    let (_, _, overdue_unique, _, _) = task_aggregates(&per_task);
+    let (_, overdue_unique) = task_aggregates(&per_task);
 
     let mut assignees_by_task: HashMap<Uuid, Vec<ProjectTaskAssignee>> = HashMap::new();
     for row in &assignee_rows {
@@ -777,12 +800,7 @@ pub async fn project_analytics(
     for (row, title) in page.iter().zip(titles) {
         let id: Uuid = row.try_get("id").map_err(read)?;
         let stats = by_id.get(&id);
-        let task_status = match stats {
-            None => "ABANDONED",
-            Some(s) if s.remaining == 0 => "ABANDONED",
-            Some(s) if s.remaining_incomplete == 0 => "COMPLETED",
-            Some(_) => "IN_PROGRESS",
-        };
+        let task_status = stats.map_or("ABANDONED", |s| s.state().as_str());
         tasks.push(ProjectTaskSummary {
             task_id: id.to_string(),
             title,
@@ -878,10 +896,7 @@ pub fn open_projects_sql() -> String {
 /// scoping). `$1 org, $2 project ids, $3 me, $4 is_admin`.
 pub fn lifetime_project_sql() -> String {
     format!(
-        "SELECT t.project_id, t.id AS task_id, \
-                COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, \
-                COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED') \
-                    AS remaining_incomplete \
+        "SELECT t.project_id, t.id AS task_id, {PER_TASK_COUNTS_SQL} \
          FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
          WHERE t.org_id = $1 AND t.project_id = ANY($2) {} \
          GROUP BY t.project_id, t.id",
@@ -911,18 +926,16 @@ struct Window<'a> {
 
 fn per_task_sql() -> String {
     format!(
-        "SELECT {PER_TASK_COLUMNS} FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
+        "SELECT {columns} FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
          WHERE t.org_id = $1 AND t.created_at >= CAST($2 AS timestamptz) AND t.created_at < CAST($3 AS timestamptz) \
-         {PROJECT_WHERE} {MEMBER_WHERE} GROUP BY ta.task_id"
+         {PROJECT_WHERE} {MEMBER_WHERE} GROUP BY ta.task_id",
+        columns = per_task_columns()
     )
 }
 
 fn per_project_sql() -> String {
     format!(
-        "SELECT t.project_id, t.id AS task_id, \
-                COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED')) AS remaining, \
-                COUNT(*) FILTER (WHERE ta.status NOT IN ('LEFT','IGNORED') AND ta.status <> 'COMPLETED') \
-                    AS remaining_incomplete \
+        "SELECT t.project_id, t.id AS task_id, {PER_TASK_COUNTS_SQL} \
          FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
          WHERE t.org_id = $1 AND t.created_at >= CAST($2 AS timestamptz) AND t.created_at < CAST($3 AS timestamptz) \
            AND t.project_id IS NOT NULL {PROJECT_WHERE} {MEMBER_WHERE} \
@@ -951,19 +964,21 @@ fn daily_sql() -> String {
          created AS (SELECT (t.created_at AT TIME ZONE 'UTC')::date AS day, COUNT(*) AS n FROM tasks t \
                WHERE t.org_id = $1 AND t.created_at >= CAST($2 AS timestamptz) AND t.created_at < CAST($3 AS timestamptz) \
                {PROJECT_WHERE} {MEMBER_WHERE} GROUP BY 1), \
-         {completed}, {sent}, {acknowledged}, {completed_e}, {missed}, {ignored}, {left} \
+         {completed}, {ignored_task}, {sent}, {acknowledged}, {completed_e}, {missed}, {ignored}, {left} \
          SELECT to_char(days.day, 'YYYY-MM-DD') AS day, \
                 COALESCE(created.n, 0) AS created_n, COALESCE(completed.n, 0) AS completed_n, \
+                COALESCE(ignored_task.n, 0) AS ignored_task_n, \
                 COALESCE(sent_e.n, 0) AS sent_n, COALESCE(acknowledged_e.n, 0) AS acknowledged_n, \
                 COALESCE(completed_e.n, 0) AS completed_e_n, COALESCE(missed_e.n, 0) AS missed_n, \
                 COALESCE(ignored_e.n, 0) AS ignored_n, COALESCE(left_e.n, 0) AS left_n \
          FROM days \
-         LEFT JOIN created ON created.day = days.day LEFT JOIN completed ON completed.day = days.day \
+         LEFT JOIN created ON created.day = days.day LEFT JOIN completed ON completed.day = days.day LEFT JOIN ignored_task ON ignored_task.day = days.day \
          LEFT JOIN sent_e ON sent_e.day = days.day LEFT JOIN acknowledged_e ON acknowledged_e.day = days.day \
          LEFT JOIN completed_e ON completed_e.day = days.day LEFT JOIN missed_e ON missed_e.day = days.day \
          LEFT JOIN ignored_e ON ignored_e.day = days.day LEFT JOIN left_e ON left_e.day = days.day \
          ORDER BY days.day",
         completed = event("completed", "ta.completed_at", true),
+        ignored_task = event("ignored_task", "ta.ignored_at", true),
         sent = event("sent_e", "ta.assigned_at", false),
         acknowledged = event("acknowledged_e", "ta.acknowledged_at", false),
         completed_e = event("completed_e", "ta.completed_at", false),
@@ -977,6 +992,14 @@ fn daily_sql() -> String {
 struct ProjectTotals {
     total: i64,
     completed: i64,
+    ignored: i64,
+}
+
+impl ProjectTotals {
+    /// (completed + ignored) / total — the lifecycle completion percentage.
+    fn lifecycle_rate(&self) -> f64 {
+        rate(self.completed + self.ignored, self.total)
+    }
 }
 
 fn project_totals(rows: &[PgRow]) -> Result<(Vec<Uuid>, HashMap<Uuid, ProjectTotals>), ApiError> {
@@ -986,13 +1009,16 @@ fn project_totals(rows: &[PgRow]) -> Result<(Vec<Uuid>, HashMap<Uuid, ProjectTot
         let project: Uuid = row.try_get("project_id").map_err(read)?;
         let remaining: i64 = row.try_get("remaining").map_err(read)?;
         let incomplete: i64 = row.try_get("remaining_incomplete").map_err(read)?;
+        let left: i64 = row.try_get("left_count").map_err(read)?;
         if !totals.contains_key(&project) {
             order.push(project);
         }
         let bucket = totals.entry(project).or_default();
         bucket.total += 1;
-        if remaining > 0 && incomplete == 0 {
-            bucket.completed += 1;
+        match classify(remaining, incomplete, left) {
+            crate::lifecycle::TaskLifecycle::Completed => bucket.completed += 1,
+            crate::lifecycle::TaskLifecycle::Ignored => bucket.ignored += 1,
+            _ => {}
         }
     }
     Ok((order, totals))
@@ -1047,7 +1073,7 @@ fn project_trend(
     prev_totals
         .get(id)
         .filter(|p| p.total > 0)
-        .map(|p| rate(totals.completed, totals.total) - rate(p.completed, p.total))
+        .map(|p| totals.lifecycle_rate() - p.lifecycle_rate())
 }
 
 /// pydantic lax `bool` for the `allTime` query parameter.
@@ -1159,6 +1185,7 @@ pub async fn workspace_overview(
     let workload_sql = format!(
         "SELECT ta.assignee_id, COALESCE(up.username, '') AS username, COUNT(*) AS assigned, \
                 COUNT(*) FILTER (WHERE ta.status = 'COMPLETED') AS completed, \
+                COUNT(*) FILTER (WHERE ta.status = 'IGNORED') AS ignored, \
                 COUNT(*) FILTER (WHERE ta.status IN ('SENT','ACKNOWLEDGED')) AS in_progress \
          FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id \
          LEFT JOIN user_projection up ON up.user_id = ta.assignee_id AND up.org_id = ta.org_id \
@@ -1252,24 +1279,31 @@ pub async fn workspace_overview(
     let ranked = rank_projects(&ids, &totals, &names);
     let (breakdown, total_assignments, completed_assignments) =
         breakdown_from_counts(&count_rows(&status_rows)?);
-    let (total_unique, completed_unique, overdue_unique, in_progress_unique, _) =
-        task_aggregates(&per_task);
-    let (prev_total, prev_completed, prev_overdue, prev_in_progress, _) =
-        task_aggregates(&prev_per_task);
-    let completion = completion_metrics(total_assignments, completed_assignments, &per_task);
+    let (tally, overdue_unique) = task_aggregates(&per_task);
+    let (prev_tally, prev_overdue) = task_aggregates(&prev_per_task);
+    let (total_unique, completed_unique) = (tally.total, tally.completed);
+    let (prev_total, prev_completed) = (prev_tally.total, prev_tally.completed);
+    // Still active and not overdue (overdue is a subset of in-progress).
+    let in_progress_unique = tally.in_progress - overdue_unique;
+    let prev_in_progress = prev_tally.in_progress - prev_overdue;
+    let completion = completion_from_tally(total_assignments, completed_assignments, &tally);
 
     let project_performance = ranked
         .iter()
         .map(|id| {
             let t = totals.get(id);
-            let (total, completed) = t.map_or((0, 0), |t| (t.total, t.completed));
+            let (total, completed, ignored) =
+                t.map_or((0, 0, 0), |t| (t.total, t.completed, t.ignored));
             let trend = t.and_then(|t| project_trend(id, t, &lifetime_only, &prev_totals));
             ProjectPerformance {
                 project_id: id.to_string(),
                 name: names.get(id).cloned().unwrap_or_default(),
                 total_unique_tasks: total,
                 completed_unique_tasks: completed,
-                completion_rate: rate(completed, total),
+                ignored_unique_tasks: ignored,
+                remaining_unique_tasks: total - completed - ignored,
+                completion_rate: rate(completed + ignored, total),
+                work_completion_rate: rate(completed, total),
                 trend_pct: trend,
             }
         })
@@ -1280,6 +1314,7 @@ pub async fn workspace_overview(
         .map(|row| {
             let assigned: i64 = row.try_get("assigned").map_err(read)?;
             let completed: i64 = row.try_get("completed").map_err(read)?;
+            let ignored: i64 = row.try_get("ignored").map_err(read)?;
             Ok(WorkloadBreakdown {
                 assignee_id: row
                     .try_get::<Uuid, _>("assignee_id")
@@ -1288,8 +1323,10 @@ pub async fn workspace_overview(
                 assignee_username: row.try_get("username").map_err(read)?,
                 assigned_count: assigned,
                 completed_count: completed,
+                ignored_count: ignored,
                 in_progress_count: row.try_get("in_progress").map_err(read)?,
                 completion_rate: rate(completed, assigned),
+                resolution_rate: rate(completed + ignored, assigned),
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
@@ -1310,6 +1347,7 @@ pub async fn workspace_overview(
         column("ignored_n")?,
         column("left_n")?,
     );
+    let ignored_tasks = column("ignored_task_n")?;
     let days: Vec<String> = daily
         .iter()
         .map(|row| row.try_get("day").map_err(read))
@@ -1321,6 +1359,7 @@ pub async fn workspace_overview(
             day: day.clone(),
             tasks_created: created[i],
             tasks_completed: completed_day[i],
+            tasks_ignored: ignored_tasks[i],
         })
         .collect();
     let status_flow = days
@@ -1367,9 +1406,14 @@ mod tests {
     use super::*;
 
     fn row(remaining: i64, incomplete: i64, missed: i64) -> PerTask {
+        row_with_left(remaining, incomplete, 0, missed)
+    }
+
+    fn row_with_left(remaining: i64, incomplete: i64, left: i64, missed: i64) -> PerTask {
         PerTask {
             remaining,
             remaining_incomplete: incomplete,
+            left_count: left,
             missed_count: missed,
         }
     }
@@ -1385,14 +1429,28 @@ mod tests {
     }
 
     #[test]
-    fn task_aggregates_split_completed_abandoned_overdue_and_in_progress() {
-        // completed, abandoned, overdue (MISSED keeps remaining_incomplete > 0), in progress.
-        let rows = [row(2, 0, 0), row(0, 0, 0), row(2, 2, 1), row(3, 1, 0)];
-        assert_eq!(task_aggregates(&rows), (4, 1, 1, 1, 1));
-        assert_eq!(task_aggregates(&[]), (0, 0, 0, 0, 0));
+    fn task_aggregates_split_completed_ignored_abandoned_overdue_and_in_progress() {
+        // completed, ignored (every row was an Ignore), abandoned (somebody Left), overdue (MISSED keeps
+        // remaining_incomplete > 0), in progress.
+        let rows = [
+            row(2, 0, 0),
+            row(0, 0, 0),
+            row_with_left(0, 0, 1, 0),
+            row(2, 2, 1),
+            row(3, 1, 0),
+        ];
+        let (tally, overdue) = task_aggregates(&rows);
+        assert_eq!(
+            (tally.total, tally.completed, tally.ignored, tally.abandoned, tally.in_progress, overdue),
+            (5, 1, 1, 1, 2, 1)
+        );
+        assert_eq!(task_aggregates(&[]).0, Tally::default());
         let metrics = completion_metrics(10, 4, &rows);
         assert_eq!(metrics.remaining_unique_tasks, 2);
-        assert_eq!(metrics.unique_task_completion_rate, 25.0);
+        assert_eq!(metrics.ignored_unique_tasks, 1);
+        // lifecycle: (1 completed + 1 ignored) / 5; work: 1 / 5.
+        assert_eq!(metrics.unique_task_completion_rate, 40.0);
+        assert_eq!(metrics.work_completion_rate, 20.0);
         assert_eq!(metrics.assignment_completion_rate, 40.0);
     }
 
@@ -1427,7 +1485,16 @@ mod tests {
     fn totals(entries: &[(Uuid, i64, i64)]) -> HashMap<Uuid, ProjectTotals> {
         entries
             .iter()
-            .map(|&(id, total, completed)| (id, ProjectTotals { total, completed }))
+            .map(|&(id, total, completed)| {
+                (
+                    id,
+                    ProjectTotals {
+                        total,
+                        completed,
+                        ignored: 0,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -1462,6 +1529,7 @@ mod tests {
                     ProjectTotals {
                         total: 1,
                         completed: 0,
+                        ignored: 0,
                     },
                 )
             })
@@ -1492,11 +1560,29 @@ mod tests {
     }
 
     #[test]
+    fn project_trend_counts_ignored_tasks_as_closed_in_both_windows() {
+        let id = Uuid::from_u128(1);
+        // Now: 1 completed + 1 ignored of 4 = 50%. Before: 0 of 4 = 0%.
+        let current = ProjectTotals {
+            total: 4,
+            completed: 1,
+            ignored: 1,
+        };
+        let prev = totals(&[(id, 4, 0)]);
+        assert_eq!(current.lifecycle_rate(), 50.0);
+        assert_eq!(
+            project_trend(&id, &current, &HashSet::new(), &prev),
+            Some(50.0)
+        );
+    }
+
+    #[test]
     fn trend_is_null_for_lifetime_only_projects_and_projects_with_no_previous_tasks() {
         let (id, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let current = ProjectTotals {
             total: 4,
             completed: 3,
+            ignored: 0,
         };
         let prev = totals(&[(id, 4, 1)]);
         let none = HashSet::new();

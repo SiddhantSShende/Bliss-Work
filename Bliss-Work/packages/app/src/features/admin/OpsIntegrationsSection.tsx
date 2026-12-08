@@ -80,7 +80,7 @@ export function IntegrationsSection({ api }: { api: AdminApi }) {
           <li>• Configure provider credentials via the deployment secret store, not a browser form.</li>
           <li>• Grant the narrowest scopes needed for read-only metrics.</li>
           <li>• A provider error is surfaced verbatim; it is not retried into a false success.</li>
-          <li>• Payment provider credentials are managed by billing-svc, not by the admin UI.</li>
+          <li>• Payment provider credentials are not managed here: AEIV owns checkout and Razorpay for subscriptions.</li>
         </ul>
       </Panel>
     </div>
