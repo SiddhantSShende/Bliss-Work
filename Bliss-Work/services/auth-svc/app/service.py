@@ -1,6 +1,8 @@
 """Core identity operations: orgs, users, sessions, refresh-token rotation."""
 from __future__ import annotations
 
+import asyncio
+
 import hashlib
 import json
 import secrets
@@ -378,22 +380,22 @@ async def _user_dtos_from_rows(conn: AsyncConnection, rows) -> list[UserDTO]:
     roles_by_user = await roles_by_user_id(conn, user_ids)
 
     c = cryptor()
+    plain = await _decrypt_user_columns(conn, c, rows)
     out: list[UserDTO] = []
-    for r in rows:
-        row_org = str(r.org_id)
+    for r, (display_name, email, avatar) in zip(rows, plain):
         out.append(
             UserDTO(
                 id=str(r.id),
-                orgId=row_org,
+                orgId=str(r.org_id),
                 orgName=r.org_name or "",
                 username=r.username,
-                displayName=(await c.decrypt(conn, row_org, r.display_name_enc)) or "",
-                email=(await c.decrypt(conn, row_org, r.email_enc)) or "",
+                displayName=display_name or "",
+                email=email or "",
                 roles=roles_by_user.get(str(r.id), []),  # type: ignore[arg-type]
                 emailVerified=bool(r.email_verified),
                 status=r.status or "active",
                 plan=r.plan or "free",
-                avatarUrl=(await c.decrypt(conn, row_org, r.avatar_enc)) or None,
+                avatarUrl=avatar or None,
                 mfaEnrolled=bool(r.mfa_enrolled),
                 orgRequireMfaForAdmins=bool(r.require_mfa_for_admins),
                 orgMfaGracePeriodEndsAt=(
@@ -402,6 +404,39 @@ async def _user_dtos_from_rows(conn: AsyncConnection, rows) -> list[UserDTO]:
             )
         )
     return out
+
+
+# A batch this size or smaller is decrypted inline: ~5 us per AES-GCM field, so it is well under the cost of
+# the thread hop (and the GIL hand-off) that offloading would add. Larger batches go to a worker thread so
+# a 5000-member directory cannot hold the event loop for tens of milliseconds.
+_INLINE_DECRYPT_MAX_FIELDS = 600
+
+
+async def _decrypt_user_columns(conn: AsyncConnection, c, rows) -> list[tuple[str | None, str | None, str | None]]:
+    """(display_name, email, avatar) plaintext for every row.
+
+    One DEK resolution per (org, key version) for the whole page instead of one per field (each of which
+    also recorded cache metrics), then a single synchronous batch decrypt. Same ciphertext format, key
+    selection, AAD and CryptoError behaviour as per-field ``Cryptor.decrypt``.
+    """
+    by_org: dict[str, list[int]] = {}
+    for i, r in enumerate(rows):
+        by_org.setdefault(str(r.org_id), []).append(i)
+    result: list[tuple[str | None, str | None, str | None] | None] = [None] * len(rows)
+    for org, idxs in by_org.items():
+        blobs: list[bytes | None] = []
+        for i in idxs:
+            r = rows[i]
+            blobs.extend((r.display_name_enc, r.email_enc, r.avatar_enc))
+        versions = {v for v in (c.peek_version(b) for b in blobs) if v is not None}
+        deks = await c.warm_dek_versions(conn, org, versions)
+        if len(blobs) <= _INLINE_DECRYPT_MAX_FIELDS:
+            plain = c.decrypt_batch_cached(org, blobs, deks)
+        else:
+            plain = await asyncio.to_thread(c.decrypt_batch_cached, org, blobs, deks)
+        for k, i in enumerate(idxs):
+            result[i] = (plain[3 * k], plain[3 * k + 1], plain[3 * k + 2])
+    return result  # type: ignore[return-value]
 
 
 async def user_dtos_by_ids(

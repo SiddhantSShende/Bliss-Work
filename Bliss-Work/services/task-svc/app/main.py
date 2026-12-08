@@ -23,6 +23,7 @@ from .http_clients import aclose_clients
 from .logging_setup import configure_logging, log
 from .middleware import BodySizeLimitMiddleware, PrincipalMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware
 from .outbox import poller
+from .overload import AdmissionControlMiddleware, loop_lag
 from .deadlines import worker as deadline_worker
 from .schedule_worker import worker as schedule_worker
 from .rate_limit import limiter, rate_limit_handler
@@ -36,6 +37,9 @@ configure_logging(settings.log_level)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_engine()
+    # Event-loop lag sampling feeds the overload metrics and lets the authorization guard tell a
+    # starved loop apart from an unreachable Redis (see app/auth.py).
+    loop_lag.start()
     # Wire tracing after the engine exists so SQLAlchemy can instrument it; no-op
     # unless OTEL_EXPORTER_OTLP_ENDPOINT is set. The FastAPI app + middleware are
     # already configured at module import, so instrument_app() binds cleanly.
@@ -57,6 +61,7 @@ async def lifespan(app: FastAPI):
         await consumer.stop()
         await poller.stop()
         await aclose_clients()
+        await loop_lag.stop()
         await dispose_engine()
         shutdown_tracing(log=log)  # flush any buffered spans (no-op when disabled)
         log.info("task_svc_stopped")
@@ -88,6 +93,9 @@ app.add_middleware(PrincipalMiddleware)
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
+# Admission control sits just inside CORS (so a refusal still carries CORS headers and the browser can
+# read the 503) and outside everything that costs CPU (token verification, rate limiting, routing).
+app.add_middleware(AdmissionControlMiddleware, max_inflight=settings.max_inflight_requests)
 # CORS allowlist: web origin (exact) + Electron desktop origins (file://, app://,
 # and the literal `null` Chromium sends from a file:// document) in every env.
 # Loopback origins are allowed ONLY outside production. Mirrors auth-svc.

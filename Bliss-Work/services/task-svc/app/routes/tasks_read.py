@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import text
 
 from ..auth import Principal, PrincipalDep
@@ -32,13 +33,65 @@ IncludeIgnoredQuery = Query(default=False, alias="includeIgnored")
 _ACTIVE = ("SENT", "ACKNOWLEDGED")
 
 
-async def _sticky_list(
-    principal: Principal,
-    statuses: tuple[str, ...] = _ACTIVE,
-    limit: int = _DEFAULT_LIMIT,
-    offset: int = 0,
-) -> list[StickyTaskDTO]:
+# SQL text per status tuple. The statement is a pure function of `statuses` (all values travel as bind
+# parameters), so building and re-parsing it on every request was wasted work on the hottest read.
+_STICKY_SQL_CACHE: dict[tuple[tuple[str, ...], bool], object] = {}
+
+
+def _sticky_sql(statuses: tuple[str, ...], participants_text: bool = False):
+    """``participants_text`` returns the participants JSON as text. The direct-JSON path splices it into
+    the response as-is instead of decoding it (SQLAlchemy's asyncpg codec) only to encode it again."""
+    key = (statuses, participants_text)
+    cached = _STICKY_SQL_CACHE.get(key)
+    if cached is not None:
+        return cached
     placeholders = ", ".join(f":s{i}" for i in range(len(statuses)))
+    stmt = text(
+            "SELECT t.id, t.org_id, t.title_enc, t.description_enc, t.project_id, t.sender_id, "
+            "       ta.status, ta.status_version, ta.assigned_at, ta.acknowledged_at, "
+            "       ta.completed_at, ta.ignored_at, ta.left_at, ta.reviewed_at, "
+            "       ta.review_enc, ta.review_rating, ta.missed_at, t.deadline_at, "
+            "       ta.reassign_count, ta.reassigned_at, "
+            "       COALESCE(up.username, '') AS sender_username, "
+            "       COALESCE(up.display_name, '') AS sender_display_name, "
+            "       (SELECT tc.channel_id FROM task_channels tc "
+            "          WHERE tc.task_id = t.id AND tc.org_id = t.org_id "
+            "          ORDER BY tc.created_at, tc.channel_id LIMIT 1) AS channel_id, "
+            "       COALESCE((SELECT json_agg(json_build_object("
+            "         'userId', p.assignee_id, 'username', COALESCE(pu.username, ''), "
+            "         'displayName', COALESCE(pu.display_name, ''), 'status', p.status) "
+            "         ORDER BY p.assigned_at, p.assignee_id) "
+            "         FROM task_assignees p LEFT JOIN user_projection pu "
+            "           ON pu.user_id = p.assignee_id AND pu.org_id = p.org_id "
+            "         WHERE p.task_id = ta.task_id AND p.org_id = ta.org_id), '[]'::json)"
+            + ("::text" if participants_text else "")
+            + " AS participants "
+            "FROM task_assignees ta "
+            "JOIN tasks t ON t.id = ta.task_id "
+            "LEFT JOIN user_projection up "
+            "       ON up.user_id = t.sender_id AND up.org_id = t.org_id "
+            f"WHERE ta.org_id = :org AND ta.assignee_id = :me AND ta.status IN ({placeholders}) "
+            # task_id breaks ties: a bulk assignment shares one assigned_at, and
+            # without a total order OFFSET pages skip or repeat rows.
+            "ORDER BY ta.assigned_at DESC, ta.task_id DESC "
+            "LIMIT :limit OFFSET :offset"
+    )
+    _STICKY_SQL_CACHE[key] = stmt
+    return stmt
+
+
+async def _sticky_fetch(
+    principal: Principal,
+    statuses: tuple[str, ...],
+    limit: int,
+    offset: int,
+    participants_text: bool = False,
+):
+    """Rows plus decrypted (title, description, review) triples, in row order.
+
+    Shared by the DTO path (`_sticky_list`) and the direct-JSON path (`_sticky_json`) so they cannot
+    drift apart on authorization, tenant scoping, ordering or decryption.
+    """
     params = {
         "org": principal.org_id,
         "me": principal.user_id,
@@ -51,40 +104,7 @@ async def _sticky_list(
         # (the JOIN over task_assignees/tasks/user_projection and the per-row
         # decrypt() that reads org_keys are all RLS-protected).
         await set_org_context(db, principal.org_id)
-        rows = (
-            await db.execute(
-                text(
-                    "SELECT t.id, t.org_id, t.title_enc, t.description_enc, t.project_id, t.sender_id, "
-                    "       ta.status, ta.status_version, ta.assigned_at, ta.acknowledged_at, "
-                    "       ta.completed_at, ta.ignored_at, ta.left_at, ta.reviewed_at, "
-                    "       ta.review_enc, ta.review_rating, ta.missed_at, t.deadline_at, "
-                    "       ta.reassign_count, ta.reassigned_at, "
-                    "       COALESCE(up.username, '') AS sender_username, "
-                    "       COALESCE(up.display_name, '') AS sender_display_name, "
-                    "       (SELECT tc.channel_id FROM task_channels tc "
-                    "          WHERE tc.task_id = t.id AND tc.org_id = t.org_id "
-                    "          ORDER BY tc.created_at, tc.channel_id LIMIT 1) AS channel_id, "
-                    "       COALESCE((SELECT json_agg(json_build_object("
-                    "         'userId', p.assignee_id, 'username', COALESCE(pu.username, ''), "
-                    "         'displayName', COALESCE(pu.display_name, ''), 'status', p.status) "
-                    "         ORDER BY p.assigned_at, p.assignee_id) "
-                    "         FROM task_assignees p LEFT JOIN user_projection pu "
-                    "           ON pu.user_id = p.assignee_id AND pu.org_id = p.org_id "
-                    "         WHERE p.task_id = ta.task_id AND p.org_id = ta.org_id), '[]'::json) AS participants "
-                    "FROM task_assignees ta "
-                    "JOIN tasks t ON t.id = ta.task_id "
-                    "LEFT JOIN user_projection up "
-                    "       ON up.user_id = t.sender_id AND up.org_id = t.org_id "
-                    f"WHERE ta.org_id = :org AND ta.assignee_id = :me AND ta.status IN ({placeholders}) "
-                    # task_id breaks ties: a bulk assignment shares one assigned_at, and
-                    # without a total order OFFSET pages skip or repeat rows.
-                    "ORDER BY ta.assigned_at DESC, ta.task_id DESC "
-                    "LIMIT :limit OFFSET :offset"
-                ),
-                params,
-            )
-        ).all()
-
+        rows = (await db.execute(_sticky_sql(statuses, participants_text), params)).all()
         # Collect every ciphertext this response needs (title, description,
         # review per row) and warm the DEK version(s) they reference while the
         # connection is still open — the only DB-touching step of decryption,
@@ -94,7 +114,7 @@ async def _sticky_list(
             ciphertexts.extend([r.title_enc, r.description_enc, r.review_enc])
         org = principal.org_id  # every row is org-scoped identically by the WHERE clause above
         versions = {v for v in (cryptor().peek_version(b) for b in ciphertexts) if v is not None}
-        await cryptor().warm_dek_versions(db, org, versions)
+        deks = await cryptor().warm_dek_versions(db, org, versions)
     # Connection released here (exited `async with`) BEFORE the CPU-bound
     # decrypt runs. Previously this loop ran up to 100 sequential
     # `await cryptor().decrypt()` calls inside the connection scope; on a warm
@@ -103,8 +123,17 @@ async def _sticky_list(
     # for the whole loop. One bounded `asyncio.to_thread` call replaces both:
     # see crypto.py's decrypt_batch_cached for why this preserves exact
     # decrypt() semantics (format, key selection, AAD, error type, encoding).
-    plaintexts = await asyncio.to_thread(cryptor().decrypt_batch_cached, org, ciphertexts)
+    plaintexts = await asyncio.to_thread(cryptor().decrypt_batch_cached, org, ciphertexts, deks)
+    return rows, plaintexts
 
+
+async def _sticky_list(
+    principal: Principal,
+    statuses: tuple[str, ...] = _ACTIVE,
+    limit: int = _DEFAULT_LIMIT,
+    offset: int = 0,
+) -> list[StickyTaskDTO]:
+    rows, plaintexts = await _sticky_fetch(principal, statuses, limit, offset)
     out: list[StickyTaskDTO] = []
     for i, r in enumerate(rows):
         title, description, review = plaintexts[3 * i], plaintexts[3 * i + 1], plaintexts[3 * i + 2]
@@ -140,13 +169,63 @@ async def _sticky_list(
     return out
 
 
+async def _sticky_json(
+    principal: Principal,
+    statuses: tuple[str, ...] = _ACTIVE,
+    limit: int = _DEFAULT_LIMIT,
+    offset: int = 0,
+) -> Response:
+    """`_sticky_list`, serialized straight to JSON.
+
+    Profiling /tasks/inbox (50 rows) showed ~25% of the request's CPU in building 50 pydantic models and
+    then validating and re-serializing them again as the response. This builds the same JSON document
+    directly: identical keys, key order and values as `StickyTaskDTO` (tests/test_sticky_json_parity.py
+    compares them). The OpenAPI schema is unchanged because the routes still declare response_model.
+    """
+    rows, plaintexts = await _sticky_fetch(principal, statuses, limit, offset, participants_text=True)
+    dumps = json.dumps
+    out = []
+    for i, r in enumerate(rows):
+        status = r.status
+        row = {
+            "taskId": str(r.id),
+            "orgId": str(r.org_id),
+            "title": plaintexts[3 * i] or "",
+            "description": plaintexts[3 * i + 1] or "",
+            "projectId": str(r.project_id) if r.project_id is not None else None,
+            "channelId": str(r.channel_id) if r.channel_id is not None else None,
+            "senderId": str(r.sender_id),
+            "senderUsername": r.sender_username,
+            "senderDisplayName": r.sender_display_name,
+            "myStatus": status,
+            "actions": actions_for(status),
+            "statusVersion": r.status_version,
+            "assignedAt": iso(r.assigned_at),
+            "acknowledgedAt": iso(r.acknowledged_at),
+            "completedAt": iso(r.completed_at),
+            "ignoredAt": iso(r.ignored_at),
+            "leftAt": iso(r.left_at),
+            "reviewedAt": iso(r.reviewed_at),
+            "review": plaintexts[3 * i + 2],
+            "reviewRating": r.review_rating,
+            "deadlineAt": iso(r.deadline_at),
+            "missedAt": iso(r.missed_at),
+            "reassignCount": r.reassign_count,
+            "reassignedAt": iso(r.reassigned_at),
+        }
+        # `participants` is last in StickyTaskDTO, so splicing Postgres' own (valid) JSON text after the
+        # other 24 fields keeps the documented key order without a decode/encode round trip.
+        out.append(dumps(row, separators=(",", ":"))[:-1] + ',"participants":' + (r.participants or "[]") + "}")
+    return Response(content=("[" + ",".join(out) + "]").encode("utf-8"), media_type="application/json")
+
+
 @router.get("/tasks/inbox", response_model=list[StickyTaskDTO])
 async def inbox(
     principal: Principal = PrincipalDep,
     limit: int = LimitQuery,
     offset: int = OffsetQuery,
-) -> list[StickyTaskDTO]:
-    return await _sticky_list(principal, limit=limit, offset=offset)
+) -> Response:
+    return await _sticky_json(principal, limit=limit, offset=offset)
 
 
 @router.get("/tasks/sticky", response_model=list[StickyTaskDTO])
@@ -154,8 +233,8 @@ async def sticky(
     principal: Principal = PrincipalDep,
     limit: int = LimitQuery,
     offset: int = OffsetQuery,
-) -> list[StickyTaskDTO]:
-    return await _sticky_list(principal, limit=limit, offset=offset)
+) -> Response:
+    return await _sticky_json(principal, limit=limit, offset=offset)
 
 
 @router.get("/tasks/{task_id}/detail", response_model=StickyTaskDTO)
@@ -192,7 +271,9 @@ async def task_detail(
                     "         ORDER BY p.assigned_at, p.assignee_id) "
                     "         FROM task_assignees p LEFT JOIN user_projection pu "
                     "           ON pu.user_id = p.assignee_id AND pu.org_id = p.org_id "
-                    "         WHERE p.task_id = ta.task_id AND p.org_id = ta.org_id), '[]'::json) AS participants "
+                    "         WHERE p.task_id = ta.task_id AND p.org_id = ta.org_id), '[]'::json)"
+            + ("::text" if participants_text else "")
+            + " AS participants "
                     "FROM task_assignees ta "
                     "JOIN tasks t ON t.id = ta.task_id "
                     "LEFT JOIN user_projection up "

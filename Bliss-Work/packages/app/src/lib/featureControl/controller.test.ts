@@ -81,7 +81,10 @@ describe("startup", () => {
     expect(log).toHaveBeenCalledWith("cache_corrupt", expect.any(Object));
     await flush();
     expect(c.getState().config).toBeNull();
-    expect(Object.values(resolveFeatures(c.getState().config)).every(Boolean)).toBe(true); // pre-OTA behaviour
+    // pre-OTA behaviour, except External Mail, which is deferred to V2 and so OFF with no configuration
+    const resolved = resolveFeatures(c.getState().config);
+    expect(Object.entries(resolved).filter(([id]) => id !== "feature.mail.external").every(([, on]) => on)).toBe(true);
+    expect(resolved["feature.mail.external"]).toBe(false);
     c.dispose();
   });
 });

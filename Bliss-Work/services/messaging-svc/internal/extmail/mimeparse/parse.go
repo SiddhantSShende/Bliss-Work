@@ -1,3 +1,13 @@
+// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+//
+// Intentionally retained for future Google/Microsoft SSO email integration.
+// External Mail is temporarily disabled.
+// DO NOT DELETE as dead code.
+// DO NOT REMOVE associated services, interfaces, models, routes,
+// migrations, or frontend components.
+// Reactivation requires approved External Mail V2 implementation.
+// See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+
 // Package mimeparse turns a raw RFC 5322 message into the structured, safe form
 // BlissWork stores. The input is hostile by definition: it came from an arbitrary
 // sender through an arbitrary provider. So parsing is bounded in depth, part

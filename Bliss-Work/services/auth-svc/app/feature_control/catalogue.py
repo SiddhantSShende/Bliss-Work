@@ -89,10 +89,17 @@ FEATURES: tuple[FeatureDef, ...] = (
         platforms=_ALL, wired_in="Rail item + /app/members routes",
         wired_in_mobile="More > Members row, Members/MemberDetail screens, Home member previews",
     ),
+    # DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+    #
+    # Intentionally retained for future Google/Microsoft SSO email integration.
+    # External Mail is temporarily disabled: this id is registered but OFF by default, so every client without an
+    # explicit "on" in its configuration hides it. Do NOT delete this entry or the client code it gates.
+    # Reactivation requires approved External Mail V2 implementation — see docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
     FeatureDef(
         "feature.mail.external",
         "feature",
-        "Connected external mailboxes (Gmail/Outlook/IMAP) inside Mail",
+        "Connected external mailboxes (Gmail/Outlook/IMAP) inside Mail (deferred to V2: off by default)",
+        default=False,
         parent="module.mail",
         wired_in="/app/mail/ext/*, /app/mail/ext-compose, /app/mail/accounts",
     ),

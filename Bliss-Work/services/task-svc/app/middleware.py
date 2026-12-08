@@ -2,16 +2,19 @@
 
 See the docstring in auth-svc for design notes. We duplicate (instead of
 importing across services) to keep services independently deployable.
+
+These are plain ASGI middleware, not ``BaseHTTPMiddleware`` subclasses. Every ``BaseHTTPMiddleware`` layer
+wraps the downstream app in an extra task plus a pair of in-memory streams per request; with four layers
+that was ~10% of the service's CPU (profiled under load) for no behavioural benefit. Behaviour is unchanged:
+same headers, same ``request.state`` keys, same status codes.
 """
 from __future__ import annotations
 
 import uuid
-from typing import Awaitable, Callable
+from typing import Any
 
 import structlog
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import MutableHeaders
 
 HEADER_REQUEST_ID = "X-Request-Id"
 
@@ -23,26 +26,42 @@ HEADER_REQUEST_ID = "X-Request-Id"
 MAX_BODY_BYTES = 1 << 20  # 1 MiB
 
 
-class BodySizeLimitMiddleware(BaseHTTPMiddleware):
+class BodySizeLimitMiddleware:
     """Reject requests whose declared Content-Length exceeds the cap with 413."""
 
     def __init__(self, app, max_bytes: int = MAX_BODY_BYTES) -> None:
-        super().__init__(app)
+        self.app = app
         self.max_bytes = max_bytes
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        cl = request.headers.get("content-length")
-        if cl is not None:
-            try:
-                if int(cl) > self.max_bytes:
-                    return Response("request entity too large", status_code=413)
-            except ValueError:
-                return Response("invalid content-length", status_code=400)
-        return await call_next(request)
+    async def __call__(self, scope: dict[str, Any], receive, send) -> None:
+        if scope["type"] == "http":
+            for k, v in scope["headers"]:
+                if k == b"content-length":
+                    try:
+                        too_big = int(v) > self.max_bytes
+                    except ValueError:
+                        await _plain(send, 400, "invalid content-length")
+                        return
+                    if too_big:
+                        await _plain(send, 413, "request entity too large")
+                        return
+                    break
+        await self.app(scope, receive, send)
+
+
+async def _plain(send, status: int, message: str) -> None:
+    body = message.encode("ascii")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 SECURITY_HEADERS = {
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
@@ -54,38 +73,60 @@ SECURITY_HEADERS = {
 }
 
 
-class RequestIDMiddleware(BaseHTTPMiddleware):
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        rid = request.headers.get(HEADER_REQUEST_ID) or ""
+class RequestIDMiddleware:
+    """Stamp X-Request-Id on the response, in structlog's context and in ``request.state.request_id``."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        rid = ""
+        for k, v in scope["headers"]:
+            if k == b"x-request-id":
+                rid = v.decode("latin-1")
+                break
         if not rid or len(rid) > 128:
             rid = uuid.uuid4().hex
-        request.state.request_id = rid
+        scope.setdefault("state", {})["request_id"] = rid
         structlog.contextvars.bind_contextvars(request_id=rid)
+
+        async def send_with_id(message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[HEADER_REQUEST_ID] = rid
+            await send(message)
+
         try:
-            response = await call_next(request)
+            await self.app(scope, receive, send_with_id)
         finally:
             structlog.contextvars.unbind_contextvars("request_id")
-        response.headers[HEADER_REQUEST_ID] = rid
-        return response
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        response = await call_next(request)
-        for k, v in SECURITY_HEADERS.items():
-            response.headers.setdefault(k, v)
-        return response
+class SecurityHeadersMiddleware:
+    """Set OWASP-recommended response headers on every response (never overriding one already set)."""
+
+    _RAW = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in SECURITY_HEADERS.items()]
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                present = {k for k, _ in message["headers"]}
+                message["headers"] = list(message["headers"]) + [h for h in self._RAW if h[0] not in present]
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
-class PrincipalMiddleware(BaseHTTPMiddleware):
+class PrincipalMiddleware:
     """Verify the bearer token once, before anything needs to know who it is.
 
     ── Why this is middleware and not (only) a dependency ───────────────────
@@ -107,21 +148,28 @@ class PrincipalMiddleware(BaseHTTPMiddleware):
     working, which they would not if this refused anything.
     """
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        auth = request.headers.get("authorization")
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        auth = None
+        for k, v in scope["headers"]:
+            if k == b"authorization":
+                auth = v.decode("latin-1")
+                break
+        state = scope.setdefault("state", {})
         if auth and auth.lower().startswith("bearer "):
             # Lazy import: auth.py pulls in httpx and the JWKS cache, and
             # importing it at module scope would create a cycle.
             from .auth import verify_bearer
 
             try:
-                request.state.principal = await verify_bearer(auth, request.method)
+                state["principal"] = await verify_bearer(auth, scope["method"])
             except Exception:  # noqa: BLE001 — identity is best-effort here
-                request.state.principal = None
+                state["principal"] = None
         else:
-            request.state.principal = None
-        return await call_next(request)
+            state["principal"] = None
+        await self.app(scope, receive, send)

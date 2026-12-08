@@ -190,11 +190,25 @@ def test_organisation_kill_switch_affects_only_that_organisation():
 
 
 def test_disabling_a_module_disables_its_subfeatures():
-    res = explain_features(doc(killSwitches=["module.mail"]), None, "desktop")
+    # feature.mail.external is DEFERRED to V2 (default OFF), so it has to be switched on explicitly for the parent's
+    # kill switch to be the thing that turns it off.
+    on = {"feature.mail.external": {"enabled": True}}
+    res = explain_features(doc(killSwitches=["module.mail"], features=on), None, "desktop")
     assert res["feature.mail.external"] == {"enabled": False, "reason": "parent_disabled"}
     # and the reverse does not hold
     res = explain_features(doc(killSwitches=["feature.mail.external"]), None, "desktop")
     assert res["module.mail"]["enabled"] is True
+
+
+def test_external_mail_is_deferred_to_v2_off_by_default_and_on_only_when_explicitly_enabled():
+    # DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2: registered (so it can be re-enabled without a code change) but OFF.
+    assert cat.FEATURES_BY_ID["feature.mail.external"].default is False
+    for g, o in ((None, None), (doc(), None), (None, doc())):
+        assert explain_features(g, o, "desktop")["feature.mail.external"] == {"enabled": False, "reason": "default"}
+    on = doc(features={"feature.mail.external": {"enabled": True}})
+    assert explain_features(on, None, "desktop")["feature.mail.external"] == {"enabled": True, "reason": "global"}
+    # internal mail (the parent module) is unaffected by the deferral
+    assert explain_features(None, None, "desktop")["module.mail"]["enabled"] is True
 
 
 def test_stored_documents_with_retired_ids_are_read_tolerantly():

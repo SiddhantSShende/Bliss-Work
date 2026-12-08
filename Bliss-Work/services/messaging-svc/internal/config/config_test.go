@@ -229,6 +229,32 @@ func TestExtMailIsOffByDefaultAndGuardedInProduction(t *testing.T) {
 	}
 }
 
+// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2: External Mail is temporarily disabled. With EXTMAIL_ENABLED unset or
+// false, a production process must start with NO Google/Microsoft OAuth credentials, no ClamAV address and no auth-svc
+// settings: nothing about the feature may be required, validated or read into a running component.
+func TestExtMailDeferredDisabledNeedsNoOAuthCredentialsInProduction(t *testing.T) {
+	for _, k := range []string{"EXTMAIL_GOOGLE_CLIENT_ID", "EXTMAIL_GOOGLE_CLIENT_SECRET", "EXTMAIL_MICROSOFT_CLIENT_ID", "EXTMAIL_MICROSOFT_CLIENT_SECRET", "EXTMAIL_CLAMAV_ADDR", "EXTMAIL_AUTH_URL", "EXTMAIL_AUTH_INTERNAL_TOKEN"} {
+		t.Setenv(k, "")
+	}
+	for _, set := range []bool{false, true} {
+		if set {
+			t.Setenv("EXTMAIL_ENABLED", "false")
+		} else {
+			t.Setenv("EXTMAIL_ENABLED", "")
+		}
+		c := loadExtMail()
+		if c.Enabled {
+			t.Fatalf("external mail must be off (set=%v): %+v", set, c)
+		}
+		if c.GoogleClientID != "" || c.GoogleClientSecret != "" || c.MicrosoftClientID != "" || c.MicrosoftClientSecret != "" {
+			t.Fatalf("no OAuth credentials are configured in this scenario: %+v", c)
+		}
+		if err := (&Config{ExtMail: c}).validateExtMail(true); err != nil {
+			t.Fatalf("a disabled external mail must not block production startup (set=%v): %v", set, err)
+		}
+	}
+}
+
 // The loader must actually READ every EXTMAIL_* setting. The test above builds
 // ExtMailConfig by hand, which is how a field that no code ever assigned (and so
 // silently stayed zero = "unlimited" / "not configured") went unnoticed.

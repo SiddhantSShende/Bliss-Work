@@ -1437,6 +1437,13 @@ export class ApiClient {
 
   // ── external mailboxes ───────────────────────────────────────────────────
   //
+  // DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2. Intentionally retained for
+  // future Google/Microsoft SSO email integration; External Mail is temporarily
+  // disabled (no UI calls these while feature.mail.external is off). DO NOT DELETE
+  // as dead code: preserve these methods, the DTOs they parse and their types.
+  // Reactivation requires approved External Mail V2
+  // (docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md).
+  //
   // Gmail / Outlook / generic IMAP connected into the SAME mail UI. Everything
   // under /mail/ext is the external side; /mail/unified merges it with internal
   // mail and labels each row with its `source`. When the deployment has not

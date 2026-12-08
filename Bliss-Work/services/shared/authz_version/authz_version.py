@@ -36,6 +36,20 @@ Decision (identical in every service; Go twin: services/shared/authzver):
       token holds org_admin, or method is not safe  -> AuthzUnavailable (503), FAIL CLOSED
       otherwise (member token, GET/HEAD/OPTIONS)    -> allowed, counted as ``degraded_allow``
 
+WHY the check failed is recorded precisely (metric ``result`` suffix and the ``reason`` log field), because
+"Redis is down" and "this process is too busy to read Redis' answer" need opposite responses:
+
+  redis_unreachable   connection refused/reset, DNS, pool refusal      -> Redis (or the network) is down
+  redis_timeout       the call timed out while this event loop was responsive  -> Redis is slow
+  service_overloaded  the call timed out because THIS process's event loop was starved
+                      (the timer fired late). Redis is not implicated and is NOT marked down.
+  sentinel_missing / corrupt_version  as before
+
+All of them are fail-CLOSED for privileged requests exactly as before; only the diagnosis and the fail-fast
+window differ. The window is armed by a failure of Redis itself (the first two), and never re-armed by calls
+that were merely refused because of it, so a recovered Redis is probed again one window later even under
+steady traffic (this matches the Go twin and rust-services' ProbeAfterWindow policy).
+
 The only fallback is therefore an ordinary member's read, bounded by the token's
 own expiry — the pre-existing guarantee. Stale ADMINISTRATIVE power never
 survives a Redis problem. ``super_admin`` tokens belong to no ``users`` row and
@@ -43,6 +57,7 @@ carry no version; they are not revocable this way and are passed through.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Callable, Mapping
 
@@ -62,11 +77,18 @@ SENTINEL_KEY = "authz:ready"
 CHANNEL = "authz:changed"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PRIVILEGED_ROLES = frozenset({"org_admin"})
+# Socket/connect timeout for the guard's own Redis client, and the slack beyond it after which a
+# timeout is attributed to a starved event loop rather than to Redis (see AuthzGuard._classify).
+REDIS_OP_TIMEOUT_S = 0.25
+LATE_TIMER_SLACK_S = 0.1
 
 
 class AuthzError(Exception):
     status_code = 401
     code = "stale_authorization"
+    # Seconds a client should wait before retrying; None = not a transient condition. Services that
+    # build their HTTP response from this error may emit it as ``Retry-After``.
+    retry_after: int | None = None
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -92,6 +114,7 @@ class AuthzUnavailable(AuthzError):
 
     status_code = 503
     code = "authorization_unavailable"
+    retry_after = 1
 
 
 def is_production(environment: str) -> bool:
@@ -125,11 +148,11 @@ def build_guard(url: str, *, environment: str, service: str, allow_admins: bool 
     client = aioredis.from_url(
         url,
         decode_responses=True,
-        socket_timeout=0.25,
-        socket_connect_timeout=0.25,
+        socket_timeout=REDIS_OP_TIMEOUT_S,
+        socket_connect_timeout=REDIS_OP_TIMEOUT_S,
         health_check_interval=15,
     )
-    return AuthzGuard(client, service=service, allow_admins=allow_admins)
+    return AuthzGuard(client, service=service, allow_admins=allow_admins, redis_op_timeout=REDIS_OP_TIMEOUT_S)
 
 
 class AuthzGuard:
@@ -144,8 +167,15 @@ class AuthzGuard:
         require_claim: bool = True,
         clock: Callable[[], float] = time.monotonic,
         allow_admins: bool = False,
+        redis_op_timeout: float = REDIS_OP_TIMEOUT_S,
+        overload_probe: Callable[[], bool] | None = None,
     ) -> None:
         self._allow_admins = allow_admins
+        self._redis_op_timeout = redis_op_timeout
+        # Optional: returns True while this process is overloaded (e.g. event-loop lag above a
+        # threshold). Combined with the late-timer heuristic; either one attributes a timeout to us.
+        self.overload_probe = overload_probe
+        self._down_reason = "redis_unreachable"
         self._redis = redis
         self._service = service
         self._fail_fast = fail_fast_seconds
@@ -178,15 +208,24 @@ class AuthzGuard:
         if not sub:
             raise StaleAuthorization("missing_sub")
 
+        now = self._clock()
+        if now < self._down_until:
+            # Inside the fail-fast window: refuse (or degrade) without touching Redis, and WITHOUT
+            # re-arming the window - otherwise steady traffic would keep a recovered Redis "down".
+            return self._degraded(strict, self._down_reason, None)
         try:
-            if self._clock() < self._down_until:
-                raise ConnectionError("authz redis marked down")
             sentinel, current, org_flag = await self._redis.mget(
                 SENTINEL_KEY, KEY_PREFIX + sub, ORG_KEY_PREFIX + str(claims.get("org_id") or "-")
             )
         except Exception as exc:  # noqa: BLE001 - any Redis failure is "cannot establish freshness"
-            self._down_until = self._clock() + self._fail_fast
-            return self._degraded(strict, "redis_unreachable", exc)
+            reason = self._classify(exc, self._clock() - now)
+            if reason != "service_overloaded":
+                # Only a failure of Redis itself opens the window. A timeout caused by this process
+                # being too busy proves nothing about Redis, and opening the window would turn one
+                # slow event-loop tick into a second of refusals for every request.
+                self._down_until = self._clock() + self._fail_fast
+                self._down_reason = reason
+            return self._degraded(strict, reason, exc)
         if sentinel is None:
             return self._degraded(strict, "sentinel_missing", None)
         try:
@@ -199,6 +238,28 @@ class AuthzGuard:
             self._count("org_suspended")
             raise OrgSuspended("organization_suspended")
         self._count("ok")
+
+    def _classify(self, exc: BaseException, elapsed: float) -> str:
+        """Why did the Redis call fail? See the module docstring for the three outcomes."""
+        timed_out = isinstance(exc, (asyncio.TimeoutError, TimeoutError))
+        if not timed_out:
+            try:
+                from redis.exceptions import TimeoutError as RedisTimeout
+
+                timed_out = isinstance(exc, RedisTimeout)
+            except Exception:  # pragma: no cover - redis always present when a guard exists
+                pass
+        if not timed_out:
+            return "redis_unreachable"
+        # A genuine Redis timeout fires at ~redis_op_timeout. If it fired much later, the event loop
+        # was not running: the reply was probably already in the socket buffer.
+        late = elapsed > self._redis_op_timeout + LATE_TIMER_SLACK_S
+        probe = self.overload_probe
+        try:
+            busy = bool(probe()) if probe is not None else False
+        except Exception:  # noqa: BLE001 - a broken probe must not change the decision
+            busy = False
+        return "service_overloaded" if (late or busy) else "redis_timeout"
 
     async def org_suspended(self, org_id: str) -> bool:
         """For code paths with no JWT (signed links, background workers): is this

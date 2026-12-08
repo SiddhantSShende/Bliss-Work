@@ -257,9 +257,15 @@ export function App({ config }: { config: PlatformConfig }) {
                       <Route path="all" element={<MailWelcome />} />
                       <Route path="thread/:threadId" element={<MailThread />} />
                       <Route path="message/:mailId" element={<MailDetail />} />
-                      {/* External mail (connected Gmail/Outlook/IMAP mailboxes).
-                          Same layout, same panes — only reachable when the
-                          deployment has external mail enabled. */}
+                      {/* DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2.
+                          External mail (connected Gmail/Outlook/IMAP mailboxes) is
+                          temporarily disabled: feature.mail.external defaults OFF, so
+                          these routes show the "unavailable" screen and nothing links
+                          to them. DO NOT DELETE the routes or the lazy imports above;
+                          reactivation requires approved External Mail V2
+                          (docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md).
+                          Same layout, same panes — only reachable when the capability
+                          is on AND the deployment has external mail enabled. */}
                       <Route path="ext/:extId" element={<FeatureRoute feature="feature.mail.external"><ExtMailDetail /></FeatureRoute>} />
                       <Route path="ext-compose" element={<FeatureRoute feature="feature.mail.external"><ExtMailCompose /></FeatureRoute>} />
                       <Route path="accounts" element={<FeatureRoute feature="feature.mail.external"><ExtMailAccounts /></FeatureRoute>} />

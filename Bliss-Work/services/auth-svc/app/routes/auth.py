@@ -36,6 +36,7 @@ from ..security.origin import enforce_origin
 from ..security.passwords import (
     PASSWORD_POLICY_MESSAGE,
     dummy_verify_async,
+    password_hashing_admission,
     password_meets_policy,
     verify_password_async,
 )
@@ -252,7 +253,11 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO |
 
 
 @router.post(
-    "/login", response_model=SessionDTO | MfaPendingDTO, dependencies=[Depends(enforce_origin)]
+    "/login",
+    response_model=SessionDTO | MfaPendingDTO,
+    # Order matters: the origin check is free; the admission ticket must precede the handler's pooled DB
+    # connection (see security.passwords._Bulkhead.admit).
+    dependencies=[Depends(enforce_origin), Depends(password_hashing_admission)],
 )
 async def login(body: LoginRequest, response: Response, request: Request) -> SessionDTO | MfaPendingDTO:
     # Checked before the identity lookup or any Argon2 verify — independent of

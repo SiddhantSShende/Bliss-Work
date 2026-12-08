@@ -487,6 +487,9 @@ func main() {
 		log.Info("document previews enabled", "max_in_flight", pc.MaxInFlight)
 	}
 
+	// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2: retained, DO NOT DELETE.
+	// External Mail is temporarily disabled (EXTMAIL_ENABLED=false); see
+	// docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
 	// External mailboxes (Gmail / Outlook / IMAP). Entirely absent unless
 	// EXTMAIL_ENABLED: no routes, no workers, no change to existing behaviour.
 	// EXTMAIL_WORKERS=false keeps the sync/send workers off this replica so a

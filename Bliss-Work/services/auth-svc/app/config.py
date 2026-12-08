@@ -255,6 +255,31 @@ class Settings(BaseSettings):
     argon2_memory_kib: int = 0
     argon2_parallelism: int = 0
 
+    # Password-hashing bulkhead (app/security/passwords.py). Argon2id is deliberately expensive (64 MiB,
+    # parallelism 4, ~130 ms and ~0.5 CPU-s per verify with the defaults), so an unbounded number of
+    # hashes in flight both exhausts memory/CPU and queues every other request behind them.
+    #   argon2_max_concurrent  hashes allowed to RUN at once, on a dedicated thread pool (not the shared
+    #                          default executor that every other asyncio.to_thread uses)
+    #   argon2_max_queue       further hashes allowed to WAIT; beyond running + queue a request is refused
+    #   argon2_queue_wait_s    longest a waiting hash may wait before being refused
+    # Refusals are 503 + Retry-After. running + queue is also the most logins that can hold a pooled DB
+    # connection at once (a login takes a ticket before its connection - see passwords._Bulkhead.admit),
+    # so keep it well below the DB pool (5 + 5 overflow): a surge must not take the whole pool.
+    # Size argon2_max_concurrent to the CPUs the pod really has: each verify uses `parallelism` threads.
+    argon2_max_concurrent: int = 2
+    argon2_max_queue: int = 2
+    argon2_queue_wait_s: float = 1.0
+
+    # Overload protection (app/overload.py): requests beyond this many in flight are refused at once with
+    # 503 + Retry-After instead of queueing without bound. 0 disables.
+    # Sizing rule: sustainable req/s per replica x the latency you will tolerate. Measured in the isolated load
+    # test (one replica, 4 CPUs): with 128 admitted, overload latency for admitted requests rose to 2-19 s; with
+    # 32 it stayed near 0.4-0.5 s, shedding the excess immediately. Raise it only if a replica really can
+    # serve more concurrent requests (more CPU per replica, a multi-process deployment).
+    max_inflight_requests: int = 32
+    # Event-loop lag (seconds) above which this process describes itself as overloaded.
+    overload_lag_threshold_s: float = 0.1
+
     # How many reverse-proxy hops sit in front of this service. Every per-IP
     # control counts this many entries in from the RIGHT of X-Forwarded-For, so
     # it must equal the number of proxies that APPEND to that header before us.

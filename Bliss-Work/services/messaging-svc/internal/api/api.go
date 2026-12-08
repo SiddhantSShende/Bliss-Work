@@ -657,6 +657,9 @@ func (s *Server) Router(webOrigin string) http.Handler {
 			r.Patch("/mail/drafts/{id}", s.saveMailDraft)
 			r.Delete("/mail/drafts/{id}", s.discardMailDraft)
 			r.Delete("/mail/drafts/{id}/attachments/{attachmentId}", s.removeDraftAttachment)
+			// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2: retained, DO NOT DELETE.
+			// Temporarily disabled (EXTMAIL_ENABLED=false => s.ext == nil => none of
+			// these routes exist). See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
 			// External mailboxes (EXTMAIL_ENABLED). The unified listing merges
 			// internal and external mail; everything under /mail/ext is the
 			// external side. Registered BEFORE /mail/{id}, which would otherwise

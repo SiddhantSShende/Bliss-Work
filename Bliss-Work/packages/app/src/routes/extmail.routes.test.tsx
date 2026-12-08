@@ -17,14 +17,21 @@ vi.mock("../store/session", () => ({ useSession: (sel: (s: { status: string }) =
 vi.mock("../lib/userLabel", () => ({ useUserLabels: () => ({ nameOf: (_id: unknown, fb?: string) => fb ?? "", emailOf: () => "" }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { StaticFeatureControl } from "../lib/featureControl/FeatureControlProvider";
 import { ExtMailAccounts } from "./ExtMailAccounts";
 import { UnifiedMailList } from "./UnifiedMailList";
+
+// External Mail is deferred to V2 (feature.mail.external defaults OFF). These tests keep the V2 implementation
+// covered, so they switch the capability on explicitly.
+const EXT_ON = { features: { "feature.mail.external": true as const } };
 
 function wrap(ui: React.ReactNode, entry = "/app/mail/all") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[entry]}>{ui}</MemoryRouter>
+      <StaticFeatureControl overrides={EXT_ON}>
+        <MemoryRouter initialEntries={[entry]}>{ui}</MemoryRouter>
+      </StaticFeatureControl>
     </QueryClientProvider>,
   );
 }

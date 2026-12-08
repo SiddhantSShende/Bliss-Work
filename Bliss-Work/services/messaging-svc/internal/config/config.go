@@ -407,6 +407,13 @@ func getenvBool(key string, def bool) bool {
 	}
 }
 
+// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+//
+// Intentionally retained for future Google/Microsoft SSO email integration.
+// External Mail is temporarily disabled: EXTMAIL_ENABLED must stay false (it is
+// the default) until External Mail V2 is approved. DO NOT DELETE as dead code.
+// See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+//
 // ExtMailConfig configures external mailboxes. See docs/external-mail/DEPLOYMENT.md.
 type ExtMailConfig struct {
 	// Enabled registers the /api/v1/mail/ext routes and the OAuth callback.

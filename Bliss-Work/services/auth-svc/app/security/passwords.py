@@ -33,11 +33,18 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable, TypeVar
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
 
+from prometheus_client import Counter, Gauge, Histogram
+
 from ..config import settings
+
+_T = TypeVar("_T")
 
 
 def _build_hasher() -> PasswordHasher:
@@ -137,6 +144,177 @@ def dummy_verify() -> None:
         pass
 
 
+# ── The bulkhead every async form goes through ──────────────────────────────
+#
+# Before this, the async forms used `asyncio.to_thread`, i.e. the process-wide DEFAULT executor with no
+# bound on how many hashes were in flight. Measured: past ~8 logins/s per replica the executor filled with
+# 64 MiB hashes, p95 went from 0.4 s to 11 s, and everything else that shares that executor or the event loop
+# degraded with it - the cause of "a login surge starves unrelated endpoints".
+#
+# The bulkhead gives password hashing its own small thread pool and three bounds:
+#   running  <= argon2_max_concurrent   (the pool size; also bounds memory: N x 64 MiB)
+#   waiting  <= argon2_max_queue        (anything beyond is refused immediately)
+#   a waiter waits at most argon2_queue_wait_s, then is refused
+# A refusal raises PasswordHashingBusy, which the API turns into 503 + Retry-After. It is raised BEFORE any
+# hash starts and carries no information about the credentials, so it is not an account oracle, and it never
+# touches the failed-login counters (a surge must not lock accounts out).
+#
+# The Argon2 cost parameters are NOT touched here: each verify costs exactly what it did.
+
+_OP_SECONDS = Histogram(
+    "argon2_operation_seconds",
+    "Wall time of one Argon2 hash/verify on the worker pool (excludes queue wait).",
+    ["op"],
+    buckets=(0.025, 0.05, 0.1, 0.15, 0.25, 0.4, 0.6, 1.0, 2.0, 5.0),
+)
+_QUEUE_WAIT_SECONDS = Histogram(
+    "argon2_queue_wait_seconds",
+    "Time an Argon2 operation waited for a worker before it started.",
+    buckets=(0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0),
+)
+_ACTIVE = Gauge("argon2_active_operations", "Argon2 operations currently running on the worker pool.")
+_QUEUED = Gauge("argon2_queue_depth", "Argon2 operations waiting for a worker.")
+_REJECTED = Counter(
+    "argon2_admission_rejected_total",
+    "Argon2 operations refused by the bulkhead.",
+    ["reason"],  # queue_full | wait_timeout
+)
+
+
+class PasswordHashingBusy(Exception):
+    """Hashing capacity is exhausted and the bounded queue is full (or the wait expired). Retryable."""
+
+    retry_after = 1
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _Ticket:
+    __slots__ = ("_b", "_held")
+
+    def __init__(self, bulkhead: "_Bulkhead") -> None:
+        self._b, self._held = bulkhead, True
+
+    def release(self) -> None:
+        if self._held:  # idempotent: a double release must not free someone else's place
+            self._held = False
+            self._b.admitted -= 1
+
+
+class _Bulkhead:
+    def __init__(self, workers: int, max_queue: int, max_wait: float) -> None:
+        self.workers = max(1, workers)
+        self.max_queue = max(0, max_queue)
+        self.max_wait = max_wait
+        self._pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="argon2")
+        self._sem: asyncio.Semaphore | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self.running = 0
+        self.waiting = 0
+        # Tickets handed out by `admit()` (see below). Plain int: only touched on the event loop.
+        self.admitted = 0
+
+    @property
+    def capacity(self) -> int:
+        """Hashes that may be running or waiting at once."""
+        return self.workers + self.max_queue
+
+    def admit(self) -> "_Ticket":
+        """Reserve one of ``capacity`` places BEFORE doing anything expensive for a password check.
+
+        The hash itself is bounded by ``run()``, but a login takes a pooled DB connection first and only
+        then reaches the hash. Without an earlier gate, every login in a surge sits on that connection
+        (or queues for one, up to the pool timeout) and the other endpoints, which need the same pool,
+        queue behind them. A ticket is taken before the connection, so a request with no place is refused
+        at once, holding nothing. Release it (``ticket.release()``) when the request is done.
+        """
+        if self.admitted >= self.capacity:
+            _REJECTED.labels("queue_full").inc()
+            raise PasswordHashingBusy("queue_full")
+        self.admitted += 1
+        return _Ticket(self)
+
+    def _semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._sem is None or self._loop is not loop:  # first use, or a new loop (tests)
+            self._sem, self._loop = asyncio.Semaphore(self.workers), loop
+            self.running = self.waiting = 0
+        return self._sem
+
+    async def run(self, op: str, fn: Callable[[], _T]) -> _T:
+        sem = self._semaphore()
+        if sem.locked() and self.waiting >= self.max_queue:
+            _REJECTED.labels("queue_full").inc()
+            raise PasswordHashingBusy("queue_full")
+        queued_at = time.monotonic()
+        self.waiting += 1
+        _QUEUED.set(self.waiting)
+        try:
+            try:
+                await asyncio.wait_for(sem.acquire(), self.max_wait)
+            except asyncio.TimeoutError:
+                _REJECTED.labels("wait_timeout").inc()
+                raise PasswordHashingBusy("wait_timeout") from None
+        finally:
+            self.waiting -= 1
+            _QUEUED.set(self.waiting)
+        _QUEUE_WAIT_SECONDS.observe(time.monotonic() - queued_at)
+
+        loop = asyncio.get_running_loop()
+        self.running += 1
+        _ACTIVE.set(self.running)
+
+        def timed() -> _T:
+            t0 = time.monotonic()
+            try:
+                return fn()
+            finally:
+                _OP_SECONDS.labels(op).observe(time.monotonic() - t0)
+
+        try:
+            cf = self._pool.submit(timed)
+        except BaseException:
+            self.running -= 1
+            _ACTIVE.set(self.running)
+            sem.release()
+            raise
+
+        def _finished(_f) -> None:
+            # Runs on the worker thread when the hash really ends. The permit is returned HERE, not when
+            # the awaiting request finishes, so a client that disconnects mid-hash cannot let more than
+            # `workers` hashes run at once.
+            def _release() -> None:
+                self.running -= 1
+                _ACTIVE.set(self.running)
+                sem.release()
+
+            try:
+                loop.call_soon_threadsafe(_release)
+            except RuntimeError:  # loop closed during shutdown
+                pass
+
+        cf.add_done_callback(_finished)
+        return await asyncio.wrap_future(cf)
+
+
+_bulkhead = _Bulkhead(settings.argon2_max_concurrent, settings.argon2_max_queue, settings.argon2_queue_wait_s)
+
+
+async def password_hashing_admission():
+    """FastAPI dependency for endpoints whose handler holds a DB connection across a password check.
+
+    ``dependencies=[Depends(password_hashing_admission)]`` takes a place before the handler (and so before
+    its pooled connection) and gives it back when the request ends, however it ends.
+    """
+    ticket = _bulkhead.admit()
+    try:
+        yield
+    finally:
+        ticket.release()
+
+
 # ── Async forms: what request handlers use ───────────────────────────────────
 #
 # Named distinctly rather than shadowing the sync versions, and that choice is
@@ -149,7 +327,7 @@ def dummy_verify() -> None:
 
 
 async def hash_password_async(password: str) -> str:
-    return await asyncio.to_thread(_hasher.hash, password)
+    return await _bulkhead.run("hash", lambda: _hasher.hash(password))
 
 
 async def verify_password_async(stored_hash: str, password: str) -> bool:
@@ -159,7 +337,7 @@ async def verify_password_async(stored_hash: str, password: str) -> bool:
         except (VerifyMismatchError, VerificationError, InvalidHashError):
             return False
 
-    return await asyncio.to_thread(_verify)
+    return await _bulkhead.run("verify", _verify)
 
 
 async def dummy_verify_async() -> None:
@@ -176,4 +354,4 @@ async def dummy_verify_async() -> None:
         except (VerifyMismatchError, VerificationError, InvalidHashError):
             pass
 
-    await asyncio.to_thread(_burn)
+    await _bulkhead.run("dummy_verify", _burn)

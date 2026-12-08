@@ -1,3 +1,13 @@
+// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+//
+// Intentionally retained for future Google/Microsoft SSO email integration.
+// External Mail is temporarily disabled.
+// DO NOT DELETE as dead code.
+// DO NOT REMOVE associated services, interfaces, models, routes,
+// migrations, or frontend components.
+// Reactivation requires approved External Mail V2 implementation.
+// See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+
 // Package imapc is the IMAP client behind external mailbox sync.
 //
 // Structure and the deadline-conn idea follow Aerion internal/imap (Apache-2.0,

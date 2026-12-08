@@ -1,3 +1,14 @@
+/*
+ * DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+ *
+ * Intentionally retained for future Google/Microsoft SSO email integration.
+ * External Mail is temporarily disabled.
+ *
+ * DO NOT DELETE as dead code.
+ * Preserve associated components, services, hooks, interfaces and types.
+ * Reactivation requires approved External Mail V2 implementation.
+ * See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+ */
 /**
  * Which mail the list shows — everything, BlissWork's own, or connected
  * mailboxes — and which connected account, if any.

@@ -27,6 +27,18 @@ class Settings(BaseSettings):
     # client-supplied entries, which is how a per-IP limiter becomes bypassable.
     trusted_proxy_hops: int = 1
 
+    # Overload protection (app/overload.py). The service has one event loop, so past a certain
+    # concurrency extra requests only add latency to all of them. Requests beyond this many in flight
+    # are refused immediately with 503 + Retry-After instead of queueing without bound. 0 disables.
+    # Sizing rule: sustainable req/s per replica x the latency you will tolerate. Measured in the isolated load
+    # test (one replica, 4 CPUs): with 128 admitted, overload latency for admitted requests rose to ~2 s; with
+    # 40 it stayed near 0.5 s, shedding the excess immediately. Raise it only if a replica really can serve
+    # more concurrent requests (more CPU per replica, a multi-process deployment).
+    max_inflight_requests: int = 40
+    # Event-loop lag (seconds) above which the process describes itself as overloaded, e.g. to tell a
+    # Redis timeout caused by a starved loop apart from a Redis outage (shared/authz_version).
+    overload_lag_threshold_s: float = 0.1
+
     log_level: str = "info"
 
     port: int = 8002

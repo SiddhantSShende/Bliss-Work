@@ -334,7 +334,8 @@ async def test_preview_describes_without_writing_and_shows_effective_impact(worl
         j = r.json()
         assert j["requiresConfirmation"] and j["highImpact"]
         assert j["effectiveBefore"]["module.mail"] is True and j["effectiveAfter"]["module.mail"] is False
-        assert set(j["effectiveChanged"]) == {"module.mail", "feature.mail.external"}
+        # feature.mail.external is deferred to V2 (default OFF), so killing module.mail changes only the module itself.
+        assert set(j["effectiveChanged"]) == {"module.mail"}
         assert (await c.get(f"{ADMIN}/config?scope=global", headers=world.admin)).json()["version"] == 0
         bad = await c.post(f"{ADMIN}/preview", json={"scope": "global", "document": {"schemaVersion": 1, "x": 1}}, headers=world.admin)
         assert bad.status_code == 422

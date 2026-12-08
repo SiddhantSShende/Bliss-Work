@@ -13,6 +13,7 @@ from ..logging_config import log
 from .keys import local_verification_key
 from jwks_auth import JwksCache
 from authz_version import AuthzError, guard_from_env
+from ..overload import loop_lag
 from resilience import CircuitOpenError
 
 _JWKS_CACHE_TTL = 300  # ~5 minutes
@@ -54,6 +55,8 @@ class Principal:
 # the subscription page and billing hand-over live here (members stay refused, and
 # SuspendedOrgMiddleware confines admins to the billing/sign-out allowlist).
 _authz_guard = guard_from_env("auth-svc", allow_admins=True)
+# A Redis timeout while this process's own event loop is starved is overload, not a Redis outage.
+_authz_guard.overload_probe = loop_lag.is_overloaded
 
 
 # kid rotation is documented in docs/KEY-ROTATION.md: publish the new key

@@ -22,6 +22,8 @@ from sqlalchemy.exc import DataError, DBAPIError, InterfaceError, OperationalErr
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from .logging_config import log
+from .overload import record_rejection
+from .security.passwords import PasswordHashingBusy
 
 
 def _error_body(code: str, message: str, request_id: str, details: dict | None = None) -> dict:
@@ -184,6 +186,8 @@ async def _db_error_handler(request: Request, exc: Exception) -> JSONResponse:
     if not _db_unavailable(exc):
         return await _unhandled_exception_handler(request, exc)
     rid = _request_id(request)
+    if isinstance(exc, PoolTimeoutError):
+        record_rejection("db_pool")
     log.warning("db_unavailable", path=request.url.path, request_id=rid, error_type=type(exc).__name__)
     body = _error_body("service_unavailable", "service temporarily unavailable", rid)
     response = JSONResponse(status_code=503, content=body)
@@ -192,8 +196,29 @@ async def _db_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return response
 
 
+async def _password_hashing_busy_handler(request: Request, exc: PasswordHashingBusy) -> JSONResponse:
+    """Password-hashing capacity is exhausted: refuse fast and retryable, never as a credential failure.
+
+    Raised before any hash starts, so it says nothing about whether the credentials are right (no account
+    oracle) and it does not advance failed-login counters (an overload must not lock people out).
+    """
+    rid = _request_id(request)
+    record_rejection("argon2_" + exc.reason)
+    log.warning("password_hashing_busy", path=request.url.path, request_id=rid, reason=exc.reason)
+    response = JSONResponse(
+        status_code=503,
+        content=_error_body(
+            "service_overloaded", "too many sign-ins are in progress, retry shortly", rid
+        ),
+    )
+    response.headers["X-Request-Id"] = rid
+    response.headers["Retry-After"] = str(exc.retry_after)
+    return response
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Wire the canonical handlers on the FastAPI app."""
+    app.add_exception_handler(PasswordHashingBusy, _password_hashing_busy_handler)
     app.add_exception_handler(HTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
     app.add_exception_handler(DataError, _data_error_handler)

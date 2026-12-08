@@ -9,8 +9,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from .logging_setup import log
+from .overload import record_rejection
 
 
 def _error_body(code: str, message: str, request_id: str, details: dict | None = None) -> dict:
@@ -84,7 +86,26 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     return response
 
 
+async def _db_pool_exhausted_handler(request: Request, exc: PoolTimeoutError) -> JSONResponse:
+    """Every pooled DB connection stayed busy for the whole wait: the service is saturated.
+
+    This is capacity exhaustion, not a bug in the request, so it is a 503 the client can retry - not the
+    generic 500 it used to fall through to. The detail stays server-side.
+    """
+    rid = _request_id(request)
+    record_rejection("db_pool")
+    log.warning("db_pool_exhausted", path=request.url.path, request_id=rid)
+    response = JSONResponse(
+        status_code=503,
+        content=_error_body("service_overloaded", "service is temporarily overloaded, retry shortly", rid),
+    )
+    response.headers["X-Request-Id"] = rid
+    response.headers["Retry-After"] = "1"
+    return response
+
+
 def register_exception_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(PoolTimeoutError, _db_pool_exhausted_handler)
     app.add_exception_handler(HTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
     app.add_exception_handler(Exception, _unhandled_exception_handler)

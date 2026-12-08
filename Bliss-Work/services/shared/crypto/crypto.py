@@ -35,7 +35,7 @@ import os
 import struct
 import time
 import weakref
-from typing import Protocol
+from typing import Mapping, Protocol
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -70,14 +70,21 @@ _DEK_CACHE_LOOKUP_DURATION = Histogram(
 )
 
 
+# Pre-bound children: `.labels(outcome=...)` builds and hashes a label tuple on every call, and this runs once
+# per decrypted field (profiled at ~11% of /auth/directory CPU with the per-call form).
+_LOOKUP_DURATION_BY_OUTCOME = {
+    "hit": _DEK_CACHE_LOOKUP_DURATION.labels(outcome="hit"),
+    "miss": _DEK_CACHE_LOOKUP_DURATION.labels(outcome="miss"),
+}
+
+
 def _record_cache_lookup(hit: bool, start: float) -> None:
     """Record one _current_dek/_dek_for_version call. Called unconditionally
     — including on the exception path (see both call sites' try/finally) —
     so lookup duration still reflects a failed miss rather than silently
     excluding it. Mirrors Go's recordCacheLookup exactly."""
-    outcome = "hit" if hit else "miss"
     (_DEK_CACHE_HITS_TOTAL if hit else _DEK_CACHE_MISSES_TOTAL).inc()
-    _DEK_CACHE_LOOKUP_DURATION.labels(outcome=outcome).observe(time.monotonic() - start)
+    _LOOKUP_DURATION_BY_OUTCOME["hit" if hit else "miss"].observe(time.monotonic() - start)
 
 
 _FMT_V1 = 0x01
@@ -381,16 +388,27 @@ class Cryptor:
             raise CryptoError(f"unknown ciphertext format {fmt}")
         return version
 
-    async def warm_dek_versions(self, conn: AsyncConnection, org_id: str, versions: set[int]) -> None:
+    async def warm_dek_versions(
+        self, conn: AsyncConnection, org_id: str, versions: set[int]
+    ) -> dict[int, bytes]:
         """Ensure every DEK version in `versions` is in the in-process cache
         (fetching + unwrapping from org_keys for whichever aren't). Call this
         BEFORE releasing `conn` if you intend to call decrypt_batch_cached
         afterward — that method never touches the database and requires every
-        version it sees to already be warm."""
-        for version in versions:
-            await self._dek_for_version(conn, org_id, version)
+        version it sees to already be warm.
 
-    def decrypt_batch_cached(self, org_id: str, blobs: list[bytes | None]) -> list[str | None]:
+        Returns the resolved ``{version: dek}``. Pass it to ``decrypt_batch_cached(deks=...)``: the cache
+        entries carry a TTL and the batch decrypt runs later, on a worker thread, so under load an entry
+        could expire in that gap and fail an otherwise good request with "DEK ... is not warm". Decrypting
+        with the keys resolved here removes that race instead of narrowing it."""
+        return {version: await self._dek_for_version(conn, org_id, version) for version in versions}
+
+    def decrypt_batch_cached(
+        self,
+        org_id: str,
+        blobs: list[bytes | None],
+        deks: Mapping[int, bytes] | None = None,
+    ) -> list[str | None]:
         """Synchronous, connection-free batch decrypt for one org. Every DEK
         version referenced by `blobs` MUST already be warm (see
         warm_dek_versions) — this fails closed with CryptoError on a cache miss
@@ -403,6 +421,9 @@ class Cryptor:
         this is the same per-item logic, just without the per-item `await`.
         Designed to be called via `asyncio.to_thread` ONCE for a whole batch
         (see class docstring above), not once per item.
+
+        ``deks`` is the mapping returned by ``warm_dek_versions``; when given, a version found in it is
+        used directly and the shared cache (and its TTL) is not consulted for that version.
         """
         out: list[str | None] = [None] * len(blobs)
         now = time.monotonic()
@@ -416,17 +437,20 @@ class Cryptor:
             fmt, version = _HEADER.unpack(blob[: _HEADER.size])
             if fmt != _FMT_V1:
                 raise CryptoError(f"unknown ciphertext format {fmt}")
-            hit = self._dek_cache.get((org_id, version))
-            if hit is None or hit[1] <= now:
-                raise CryptoError(
-                    f"decrypt_batch_cached: DEK for org {org_id} version {version} "
-                    "is not warm — call warm_dek_versions() first while a "
-                    "connection is still open"
-                )
+            key = deks.get(version) if deks is not None else None
+            if key is None:
+                hit = self._dek_cache.get((org_id, version))
+                if hit is None or hit[1] <= now:
+                    raise CryptoError(
+                        f"decrypt_batch_cached: DEK for org {org_id} version {version} "
+                        "is not warm — call warm_dek_versions() first while a "
+                        "connection is still open"
+                    )
+                key = hit[0]
             nonce = blob[_HEADER.size : _HEADER.size + _NONCE_LEN]
             ct = blob[_HEADER.size + _NONCE_LEN :]
             try:
-                out[i] = AESGCM(hit[0]).decrypt(nonce, ct, org_id.encode("utf-8")).decode("utf-8")
+                out[i] = AESGCM(key).decrypt(nonce, ct, org_id.encode("utf-8")).decode("utf-8")
             except Exception as exc:  # noqa: BLE001 — fail closed
                 raise CryptoError("decrypt failed") from exc
         return out

@@ -19,6 +19,7 @@ from crypto import init_cryptor
 from .db import engine, run_migrations
 from .errors import register_exception_handlers
 from .events.poller import OutboxPoller
+from .overload import AdmissionControlMiddleware, loop_lag
 from .feature_control import admin_routes as feature_control_admin_routes
 from .feature_control import client_routes as feature_control_client_routes
 from .routing.consumer import RoutingConsumer
@@ -82,6 +83,9 @@ _authz_stop = asyncio.Event()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("auth_svc_starting")
+    # Event-loop lag sampling: overload metrics, and lets the authorization guard tell a starved loop
+    # apart from an unreachable Redis (see security/auth_dep.py).
+    loop_lag.start()
     await run_migrations()
     # Fail fast if the signing key cannot be loaded.
     jwks()
@@ -116,6 +120,7 @@ async def lifespan(app: FastAPI):
         if _routing_consumer_started:
             await _routing_consumer.stop()
         await _poller.stop()
+        await loop_lag.stop()
         await dispose_admin_engines()
         await engine.dispose()
         shutdown_tracing(log=log)  # flush any buffered spans (no-op when disabled)
@@ -170,6 +175,9 @@ def _configure_middleware(app: FastAPI, prod: bool) -> None:
     app.add_middleware(RequestIDMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(BodySizeLimitMiddleware)
+    # Admission control sits just inside CORS (so a refusal still carries CORS headers and the browser can
+    # read the 503) and outside everything that costs CPU (rate limiting, token verification, routing).
+    app.add_middleware(AdmissionControlMiddleware, max_inflight=settings.max_inflight_requests)
     # CORS allowlist: the web origin (exact) + Electron desktop origins — file://,
     # app://, and the literal `null` Chromium sends from a file:// document — are
     # allowed in every environment. Loopback (localhost/127.0.0.1) origins are

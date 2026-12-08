@@ -16,16 +16,23 @@ vi.mock("../../lib/runtime", () => ({ useRuntime: () => ({ api: h.api, config: {
 vi.mock("../../store/session", () => ({ useSession: (sel: (s: { status: string }) => unknown) => sel({ status: "authed" }) }));
 vi.mock("../../lib/download", () => ({ downloadBlob: h.saved }));
 
+import { StaticFeatureControl } from "../../lib/featureControl/FeatureControlProvider";
 import { ExtMailNav } from "./ExtMailNav";
 import { SandboxedHtml } from "./SandboxedHtml";
 import { ExtAttachments, refusalOf } from "./ExtAttachments";
 import { SourceBadge } from "./SourceBadge";
 
+// External Mail is deferred to V2 (feature.mail.external defaults OFF). These tests keep the V2 implementation
+// covered, so they switch the capability on explicitly.
+const EXT_ON = { features: { "feature.mail.external": true as const } };
+
 function wrap(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <StaticFeatureControl overrides={EXT_ON}>
+        <MemoryRouter>{ui}</MemoryRouter>
+      </StaticFeatureControl>
     </QueryClientProvider>,
   );
 }

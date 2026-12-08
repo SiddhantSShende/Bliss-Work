@@ -1,3 +1,13 @@
+// DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+//
+// Intentionally retained for future Google/Microsoft SSO email integration.
+// External Mail is temporarily disabled.
+// DO NOT DELETE as dead code.
+// DO NOT REMOVE associated services, interfaces, models, routes,
+// migrations, or frontend components.
+// Reactivation requires approved External Mail V2 implementation.
+// See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+
 // Package extmail assembles the external-mailbox feature from its parts and runs
 // its background work. Everything here is inert unless EXTMAIL_ENABLED.
 package extmail

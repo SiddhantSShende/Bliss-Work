@@ -41,7 +41,9 @@ export const FEATURES: Readonly<Record<FeatureId, FeatureDef>> = {
   "module.tasks": { kind: "module", fallback: true, failClosed: false },
   "module.channels": { kind: "module", fallback: true, failClosed: false },
   "module.members": { kind: "module", fallback: true, failClosed: false },
-  "feature.mail.external": { kind: "feature", fallback: true, failClosed: false, parent: "module.mail" },
+  // DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2: fallback is OFF on purpose (mirrors default=False in the server
+  // catalogue). Do NOT delete this entry or the components it gates; see docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+  "feature.mail.external": { kind: "feature", fallback: false, failClosed: false, parent: "module.mail" },
   "feature.tasks.export": { kind: "feature", fallback: true, failClosed: false, parent: "module.tasks" },
   "feature.members.activity": { kind: "feature", fallback: true, failClosed: false, parent: "module.members" },
 };

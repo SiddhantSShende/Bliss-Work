@@ -29,6 +29,10 @@ def init_engine() -> AsyncEngine:
             # against a Postgres allowing 97; they now sum to 68 against 200.
             pool_size=5,
             max_overflow=5,
+            # Fail a request that cannot get a connection after 5 s (-> 503 service_overloaded, see
+            # errors.py) instead of holding it for the 30 s default while the caller's own timeout
+            # expires first and the work is done for nobody.
+            pool_timeout=5,
             pool_recycle=1800,  # recycle pooled conns every 30 min (avoid stale)
             connect_args=settings.sqlalchemy_connect_args,
             # A failing statement raises a DBAPIError whose str() embeds the

@@ -28,7 +28,7 @@ Documentation was consolidated on 2026-12-04 (317 Markdown files → 53) and aga
 | Owner governance, recovery, analytics/meeting visibility governance | [operations/OWNER_GOVERNANCE.md](operations/OWNER_GOVERNANCE.md) |
 | Donations (**removed 2026-12-05; not supported**): removal record, retained data, archive and schema-removal procedure, owner decisions | [billing/DONATIONS.md](billing/DONATIONS.md) · tool: [`../tools/donation-archive/README.md`](../tools/donation-archive/README.md) (history only, never to be applied: [billing/DONATION/](billing/DONATION/README.md)) |
 | AEIV subscription/payment integration: contract, AEIV-side reconciliation, subscription lifecycle state machine, deletion safety, readiness and gap register | [billing/AEIV_SUBSCRIPTION_INTEGRATION.md](billing/AEIV_SUBSCRIPTION_INTEGRATION.md) |
-| External mail | [external-mail/ARCHITECTURE.md](external-mail/ARCHITECTURE.md) · [external-mail/DEPLOYMENT.md](external-mail/DEPLOYMENT.md) |
+| External mail (**deferred to V2, disabled**) | [architecture/DEFERRED_EXTERNAL_MAIL_V2.md](architecture/DEFERRED_EXTERNAL_MAIL_V2.md) · [external-mail/ARCHITECTURE.md](external-mail/ARCHITECTURE.md) · [external-mail/DEPLOYMENT.md](external-mail/DEPLOYMENT.md) |
 | Cross-region replication (incl. region-bridge code layout §12) | [CROSS-REGION.md](CROSS-REGION.md) |
 | Desktop release (Windows/Linux, signing, Store) | [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
 | macOS packaging and release decision | [macos/MACOS_LINUX_APP_PACKAGING.md](macos/MACOS_LINUX_APP_PACKAGING.md) |

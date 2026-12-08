@@ -11,8 +11,18 @@ const cfg = (over: Record<string, any> = {}) => {
 };
 
 describe("resolveFeatures", () => {
-  it("with no configuration every v1 feature is ON (pre-OTA behaviour)", () => {
-    expect(Object.values(resolveFeatures(null)).every(Boolean)).toBe(true);
+  it("with no configuration every v1 feature is ON (pre-OTA behaviour) except deferred External Mail (V2)", () => {
+    const f = resolveFeatures(null);
+    expect(f["feature.mail.external"]).toBe(false); // DEFERRED FEATURE — EXTERNAL MAIL V2: off until approved
+    expect(Object.entries(f).filter(([id]) => id !== "feature.mail.external").every(([, on]) => on)).toBe(true);
+  });
+
+  it("External Mail stays off with no configuration and when the server omits the id; only an explicit true turns it on", () => {
+    expect(resolveFeatures(null)["feature.mail.external"]).toBe(false);
+    const omitted = plainPayload();
+    delete omitted.features["feature.mail.external"];
+    expect(resolveFeatures(cfg(omitted))["feature.mail.external"]).toBe(false);
+    expect(resolveFeatures(cfg(plainPayload()))["feature.mail.external"]).toBe(true);
   });
 
   it("fail-closed features are OFF when there is no valid configuration, and follow the server once there is", () => {

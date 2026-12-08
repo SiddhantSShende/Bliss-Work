@@ -12,6 +12,7 @@ from .config import settings
 from .logging_setup import log
 from jwks_auth import JwksCache
 from authz_version import AuthzError, guard_from_env
+from .overload import loop_lag
 from resilience import CircuitOpenError
 
 _JWKS_TTL = 300  # cache JWKS ~5 minutes
@@ -46,6 +47,8 @@ class Principal:
 # Rejects tokens older than the holder's latest role/standing change (see
 # shared/authz_version). Reads AUTHZ_REDIS_URL / REDIS_URL / TB_ENV from the environment.
 _authz_guard = guard_from_env("task-svc")
+# A Redis timeout while this process's own event loop is starved is overload, not a Redis outage.
+_authz_guard.overload_probe = loop_lag.is_overloaded
 
 
 _jwks_cache = JwksCache(
@@ -131,7 +134,11 @@ async def verify_bearer(authorization: str | None, method: str = "POST") -> Prin
         await _authz_guard.check(claims, method)
     except AuthzError as exc:
         log.warning("authz_rejected", reason=exc.reason, status=exc.status_code)
-        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.code,
+            headers={"Retry-After": str(exc.retry_after)} if exc.retry_after else None,
+        ) from exc
 
     roles = claims.get("roles") or []
     if not isinstance(roles, list):

@@ -1,3 +1,14 @@
+/*
+ * DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+ *
+ * Intentionally retained for future Google/Microsoft SSO email integration.
+ * External Mail is temporarily disabled.
+ *
+ * DO NOT DELETE as dead code.
+ * Preserve associated components, services, hooks, interfaces and types.
+ * Reactivation requires approved External Mail V2 implementation.
+ * See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+ */
 import { Link } from "react-router-dom";
 import { Inbox, Building2, Globe2, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";

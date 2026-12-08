@@ -1,14 +1,28 @@
+/*
+ * DEFERRED FEATURE — BLISSWORK EXTERNAL MAIL V2
+ *
+ * Intentionally retained for future Google/Microsoft SSO email integration.
+ * External Mail is temporarily disabled.
+ *
+ * DO NOT DELETE as dead code.
+ * Preserve associated components, services, hooks, interfaces and types.
+ * Reactivation requires approved External Mail V2 implementation.
+ * See docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md.
+ */
 /**
  * Data hooks and pure helpers for external mail.
  *
  * `useExtMail().enabled` is the single switch the rest of the Mail UI consults.
- * It is false when the deployment has not turned external mail on (the account
- * route does not exist there and the request fails), so nothing external ever
- * renders — and Mail is, to the pixel, what it was before.
+ * It is false when the `feature.mail.external` capability is off (it is OFF by
+ * default while External Mail is deferred to V2 — no request is even made) or
+ * when the deployment has not turned external mail on (the account route does
+ * not exist there and the request fails), so nothing external ever renders —
+ * and Mail is, to the pixel, what it was before.
  */
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, type ExtAccountDTO, type ExtMessageDTO } from "@taskboard/shared";
 import { useRuntime } from "./runtime";
+import { useFeature } from "./featureControl/FeatureControlProvider";
 import { useSession } from "../store/session";
 import type { MailFolder } from "./mailView";
 
@@ -21,21 +35,24 @@ export const extKeys = {
 export function useExtMail() {
   const { api } = useRuntime();
   const authed = useSession((s) => s.status === "authed");
+  // Deferred to V2: with the capability off nothing is fetched and nothing renders.
+  const featureOn = useFeature("feature.mail.external");
   const q = useQuery({
     queryKey: extKeys.accounts,
     queryFn: () => api.extMailAccounts(),
-    enabled: authed,
+    enabled: authed && featureOn,
     // A 400/404 means "not enabled here"; retrying would only delay that answer.
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
+  const data = featureOn ? q.data : undefined;
   return {
-    enabled: !!q.data,
-    isLoading: q.isLoading,
-    accounts: q.data?.accounts ?? [],
-    entitlements: q.data?.entitlements ?? {},
-    available: q.data?.available ?? {},
+    enabled: !!data,
+    isLoading: featureOn && q.isLoading,
+    accounts: data?.accounts ?? [],
+    entitlements: data?.entitlements ?? {},
+    available: data?.available ?? {},
     refetch: q.refetch,
   };
 }
