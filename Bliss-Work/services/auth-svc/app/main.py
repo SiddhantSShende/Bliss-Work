@@ -12,10 +12,11 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from . import audit_archive
+from . import audit_archive, multiproc
 from .authz_publish import AuthzPublishMiddleware, publisher as authz_publisher
 from .config import settings
 from crypto import init_cryptor
+from db_pool_metrics import run_pool_sampler
 from .db import engine, run_migrations
 from .errors import register_exception_handlers
 from .events.poller import OutboxPoller
@@ -99,15 +100,26 @@ async def lifespan(app: FastAPI):
         log.warning("auth_internal_token_unset", detail="internal service endpoints will reject all callers")
     if settings.web_origin.startswith("https://") and not settings.cookie_secure:
         log.warning("cookie_secure_false_behind_tls", detail="set COOKIE_SECURE=true so refresh cookies are TLS-only")
-    await _poller.start()
-    _routing_consumer_started = bool(settings.site_endpoint_map)
-    if _routing_consumer_started:
-        await _routing_consumer.start()
-    else:
-        log.info("routing_consumer_skipped", detail="no site_endpoints configured")
-    await _capacity_reporter.start()
-    _authz_task = asyncio.create_task(authz_publisher.run(_authz_stop)) if authz_publisher.enabled else None
-    _archive_task = asyncio.create_task(audit_archive.run(_authz_stop))
+    # WEB_CONCURRENCY > 1 (see app/multiproc.py): every worker serves requests, but exactly one per
+    # container runs the singleton background workers, and metrics are merged across workers.
+    leader = multiproc.is_leader()
+    mp_stop = asyncio.Event()
+    mp_tasks: list[asyncio.Task] = []
+    if multiproc.multiprocess():
+        mp_tasks = [asyncio.create_task(multiproc.reaper(mp_stop)), asyncio.create_task(run_pool_sampler(mp_stop))]
+        log.info("multiprocess_worker", workers=multiproc.workers(), leader=leader)
+    _routing_consumer_started = False
+    _authz_task = _archive_task = None
+    if leader:
+        await _poller.start()
+        _routing_consumer_started = bool(settings.site_endpoint_map)
+        if _routing_consumer_started:
+            await _routing_consumer.start()
+        else:
+            log.info("routing_consumer_skipped", detail="no site_endpoints configured")
+        await _capacity_reporter.start()
+        _authz_task = asyncio.create_task(authz_publisher.run(_authz_stop)) if authz_publisher.enabled else None
+        _archive_task = asyncio.create_task(audit_archive.run(_authz_stop))
     log.info("auth_svc_ready")
     try:
         yield
@@ -115,11 +127,16 @@ async def lifespan(app: FastAPI):
         _authz_stop.set()
         if _authz_task is not None:
             await _authz_task
-        await _archive_task
-        await _capacity_reporter.stop()
-        if _routing_consumer_started:
-            await _routing_consumer.stop()
-        await _poller.stop()
+        if _archive_task is not None:
+            await _archive_task
+        if leader:
+            await _capacity_reporter.stop()
+            if _routing_consumer_started:
+                await _routing_consumer.stop()
+            await _poller.stop()
+        mp_stop.set()
+        for t in mp_tasks:
+            await t
         await loop_lag.stop()
         await dispose_admin_engines()
         await engine.dispose()
@@ -177,7 +194,12 @@ def _configure_middleware(app: FastAPI, prod: bool) -> None:
     app.add_middleware(BodySizeLimitMiddleware)
     # Admission control sits just inside CORS (so a refusal still carries CORS headers and the browser can
     # read the 503) and outside everything that costs CPU (rate limiting, token verification, routing).
-    app.add_middleware(AdmissionControlMiddleware, max_inflight=settings.max_inflight_requests)
+    app.add_middleware(
+        AdmissionControlMiddleware,
+        max_inflight=settings.max_inflight_requests,
+        priority_reserve=settings.max_inflight_priority_reserve,
+        priority_paths=frozenset({"/auth/login", "/auth/me", "/auth/refresh"}),
+    )
     # CORS allowlist: the web origin (exact) + Electron desktop origins — file://,
     # app://, and the literal `null` Chromium sends from a file:// document — are
     # allowed in every environment. Loopback (localhost/127.0.0.1) origins are

@@ -89,7 +89,8 @@ func (s *Server) listCallChat(w http.ResponseWriter, r *http.Request) {
 	page, err := s.store.ListCallChat(
 		r.Context(), claims.OrgID, claims.UserID, callID,
 		r.URL.Query().Get("cursor"),
-		limitParam(r, DefaultTranscriptPageSize, MaxTranscriptPageSize))
+		limitParam(r, DefaultTranscriptPageSize, MaxTranscriptPageSize),
+		store.IsOrgAdmin(claims.Roles))
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return
@@ -130,7 +131,8 @@ func (s *Server) listCallNotes(w http.ResponseWriter, r *http.Request) {
 	page, err := s.store.ListCallNotes(
 		r.Context(), claims.OrgID, claims.UserID, callID,
 		r.URL.Query().Get("cursor"),
-		limitParam(r, DefaultTranscriptPageSize, MaxTranscriptPageSize))
+		limitParam(r, DefaultTranscriptPageSize, MaxTranscriptPageSize),
+		store.IsOrgAdmin(claims.Roles))
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return

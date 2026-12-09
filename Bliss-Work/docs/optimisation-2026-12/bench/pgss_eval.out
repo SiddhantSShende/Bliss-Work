@@ -1,0 +1,33 @@
+=== 1. availability / restart requirement
+pg_stat_statements|1.11
+shared_preload_libraries|postmaster|
+collecting on ON instance: 2 statements
+=== 2. does it record secrets? (track_utility=on)
+alter role leak_test password 'Another-Secret-67890'
+create role leak_test login password 'SuperSecret-12345'
+(rows above = literals stored in stats; empty = not stored)
+after track_utility=off (reloadable, no restart):
+1
+pg_stat_statements.track_utility|superuser
+=== 3. overhead (pgbench, scale 20, 16 clients, 20 s per run, 3 alternating runs per mode)
+--- select-only
+run 1  OFF: lat_ms=0.381 41984.484288 
+run 1  ON : lat_ms=0.402 39846.778351 
+run 2  OFF: lat_ms=0.388 41277.033660 
+run 2  ON : lat_ms=0.405 39545.611092 
+run 3  OFF: lat_ms=0.389 41169.843578 
+run 3  ON : lat_ms=0.400 39962.144398 
+--- tpcb-like
+run 1  OFF: lat_ms=2.226 7189.175033 
+run 1  ON : lat_ms=2.322 6891.989673 
+run 2  OFF: lat_ms=2.324 6883.972747 
+run 2  ON : lat_ms=2.332 6861.022512 
+run 3  OFF: lat_ms=2.354 6797.839809 
+run 3  ON : lat_ms=2.409 6642.407029 
+=== 4. memory of the extension
+5000
+15 kB
+34
+=== 5. role needed to read others' queries
+t
+pg_read_all_stats

@@ -143,6 +143,10 @@ async def sa_engine(pg_dsn: str):
         cursor = dbapi_conn.cursor()
         cursor.execute("SET ROLE rls_test")
         cursor.close()
+        # SET ROLE is transactional: left uncommitted, the first read-only use of this connection (any
+        # `engine.connect()` that ends in a rollback) silently reverts it and the test then runs as the superuser,
+        # for whom RLS is off - an isolation test would pass or fail for the wrong reason.
+        dbapi_conn.commit()
 
     try:
         yield engine
@@ -301,23 +305,37 @@ async def telemetrydb_engine():
     against real tables; the admin HTTP routes keep using
     `force_telemetry_billing_unavailable` so routing-level tests never need
     a second real database."""
-    from testcontainers.postgres import PostgresContainer
-
     telemetry_migrations = (
         pathlib.Path(__file__).resolve().parents[3] / "telemetry-svc" / "migrations"
     )
-    container = PostgresContainer("postgres:17-alpine")
-    container.start()
-    dsn = (
-        f"postgresql://{container.username}:{container.password}"
-        f"@{container.get_container_host_ip()}:{container.get_exposed_port(5432)}/{container.dbname}"
-    )
-    conn = await asyncpg.connect(dsn)
-    try:
-        for sql_file in sorted(telemetry_migrations.glob("*.sql")):
-            await conn.execute(sql_file.read_text())
-    finally:
-        await conn.close()
+    # Dual-mode like `authdb_dsn`: TELEMETRY_TEST_DATABASE_URL (a throwaway database whose name ends in `_test`, e.g. the
+    # one tools/dev/python-svc-sandbox.sh creates) avoids needing a Docker socket; otherwise testcontainers.
+    dsn = os.environ.get("TELEMETRY_TEST_DATABASE_URL")
+    container = None
+    if dsn:
+        assert dsn.rsplit("/", 1)[-1].split("?")[0].endswith("_test"), "refusing to reset a database not named *_test"
+    else:
+        from testcontainers.postgres import PostgresContainer
+
+        container = PostgresContainer("postgres:17-alpine")
+        container.start()
+        dsn = (
+            f"postgresql://{container.username}:{container.password}"
+            f"@{container.get_container_host_ip()}:{container.get_exposed_port(5432)}/{container.dbname}"
+        )
+
+    async def _reset_and_migrate(apply_migrations: bool) -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            if container is None:  # a shared throwaway DB: leave it empty before and after
+                await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+            if apply_migrations:
+                for sql_file in sorted(telemetry_migrations.glob("*.sql")):
+                    await conn.execute(sql_file.read_text())
+        finally:
+            await conn.close()
+
+    await _reset_and_migrate(True)
 
     sa_dsn = dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
     engine = create_async_engine(sa_dsn)
@@ -325,7 +343,10 @@ async def telemetrydb_engine():
         yield engine
     finally:
         await engine.dispose()
-        container.stop()
+        if container is not None:
+            container.stop()
+        else:
+            await _reset_and_migrate(False)
 
 
 @pytest.fixture

@@ -1,0 +1,10 @@
+# Dead-man's switch: a backup that did not RUN (timer disabled, host was off, unit never started) fails no unit, so OnFailure=
+# never fires. This checks that a fresh signed manifest exists. PROPOSED — not installed on any host.
+[Unit]
+Description=Check that a fresh signed backup manifest exists
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/blisswork-backup.env
+Environment=BACKUP_DIR=/var/backups/blisswork
+ExecStart=/usr/bin/env bash REPO_DIR/scripts/backup-notify.sh --freshness

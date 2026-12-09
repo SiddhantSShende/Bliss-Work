@@ -269,6 +269,17 @@ class Settings(BaseSettings):
     argon2_max_concurrent: int = 2
     argon2_max_queue: int = 2
     argon2_queue_wait_s: float = 1.0
+    # Separate admission class for workspace creation (POST /auth/orgs): its own hash thread(s) and bounded
+    # queue, used only for hashing a NEW owner's password, and only before a DB connection is taken. Defaults
+    # admit about 25 simultaneous creations per process (1 running + 24 waiting, about 35 ms each with the
+    # production Argon2 profile, so the last waiter starts after about 0.9 s); the next one is refused with the
+    # same 503 service_overloaded as before. Measured on the disposable stack (production Argon2 profile): a
+    # simultaneous burst of 16 all succeeded, of 32 about 29 succeeded, with at most 7 pooled DB connections
+    # in use (the previous in-transaction hash used all 10 for the whole burst). The in-flight bound
+    # (max_inflight_requests) is the outer limit either way.
+    argon2_signup_max_concurrent: int = 1
+    argon2_signup_max_queue: int = 24
+    argon2_signup_queue_wait_s: float = 3.0
 
     # Overload protection (app/overload.py): requests beyond this many in flight are refused at once with
     # 503 + Retry-After instead of queueing without bound. 0 disables.
@@ -277,6 +288,10 @@ class Settings(BaseSettings):
     # 32 it stayed near 0.4-0.5 s, shedding the excess immediately. Raise it only if a replica really can
     # serve more concurrent requests (more CPU per replica, a multi-process deployment).
     max_inflight_requests: int = 32
+    # Login priority under saturation: of the max_inflight_requests places, this many are kept for sign-in and
+    # session continuity (/auth/login, /auth/me, /auth/refresh); every other path is refused first. 0 = off (the
+    # previous behaviour: one shared bound, first come first served). The total bound does not change.
+    max_inflight_priority_reserve: int = 0
     # Event-loop lag (seconds) above which this process describes itself as overloaded.
     overload_lag_threshold_s: float = 0.1
 

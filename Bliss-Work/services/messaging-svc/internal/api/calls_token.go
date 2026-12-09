@@ -339,7 +339,7 @@ func (s *Server) callTelemetry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	call, err := s.store.GetCall(r.Context(), claims.OrgID, claims.UserID, callID)
+	call, err := s.store.GetCallAs(r.Context(), claims.OrgID, claims.UserID, callID, claims.Roles)
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return

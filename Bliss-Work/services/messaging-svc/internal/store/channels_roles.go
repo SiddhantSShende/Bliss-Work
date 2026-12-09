@@ -246,3 +246,8 @@ func emitChannelEvent(
 		Members:    members,
 	})
 }
+
+// IsOrgAdmin is isOrgAdmin for the HTTP layer, which has the verified claims and
+// has to pass the answer down to stores that cannot see them (meeting-content
+// reads, GO-01). Same trade-off, same staleness window as above.
+func IsOrgAdmin(claimRoles []string) bool { return isOrgAdmin(claimRoles) }

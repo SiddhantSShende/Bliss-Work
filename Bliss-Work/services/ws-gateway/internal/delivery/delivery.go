@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/task-board/shared-backoff"
+	"github.com/task-board/ws-gateway/internal/httpx"
 	"github.com/task-board/ws-gateway/internal/metrics"
 	"github.com/task-board/ws-gateway/internal/safego"
 )
@@ -111,7 +112,7 @@ func New(baseURL, token string, log *slog.Logger) *Dispatcher {
 	return &Dispatcher{
 		baseURL: baseURL,
 		token:   token,
-		client:  &http.Client{Timeout: httpTimeout},
+		client:  httpx.NewClient(httpTimeout),
 		log:     log,
 		pending: make(map[string]*batch),
 	}

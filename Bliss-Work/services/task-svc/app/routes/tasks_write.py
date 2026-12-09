@@ -24,6 +24,7 @@ from ..logging_setup import log
 from ..projects import (
     ProjectResolution,
     link_channels_to_project,
+    require_project_access,
     resolve_or_create_project,
     sync_assignees_to_project_channel,
 )
@@ -330,6 +331,7 @@ async def _resolve_derived_title_and_project(
     sender_id: str,
     channel_ids: list[str],
     named_ids: list[str],
+    roles: list[str] | tuple[str, ...] = (),
 ) -> tuple[str, ProjectResolution | None]:
     """Smart Task Allocation (Section 8): decide the task's title, and which
     project (if any) it is filed under, from projectId/newProjectName plus
@@ -361,6 +363,9 @@ async def _resolve_derived_title_and_project(
         ).first()
         if existing_project_row is None:
             raise HTTPException(status_code=404, detail="project not found")
+        # Filing into an EXISTING project syncs the assignees into its private channel:
+        # only its owner, an org admin or an already-authorized member may do that.
+        await require_project_access(db, org_id, canonical_project_id, sender_id, roles)
         existing_project_name = await cryptor().decrypt(db, org_id, existing_project_row.name_enc)
 
     channel_names = [""] * channel_count
@@ -398,7 +403,7 @@ async def _resolve_derived_title_and_project(
             False,
         )
     if derived.new_project_name:
-        project = await resolve_or_create_project(org_id, sender_id, derived.new_project_name)
+        project = await resolve_or_create_project(org_id, sender_id, derived.new_project_name, roles)
         # Rule B/E/G/H: make the merge real — every channel in the selection
         # that produced this new/resolved project gets linked into it, not
         # just its own auto-created channel. Uses the caller's own session
@@ -443,7 +448,7 @@ async def create_task(
     # user actually picked as a target (Section 7.1/7.3).
     project: ProjectResolution | None = None
     if body.taskTitle is not None:
-        project = await resolve_or_create_project(org_id, sender_id, body.title)
+        project = await resolve_or_create_project(org_id, sender_id, body.title, principal.roles)
         # The project channel is attached to the task but is not an assignment
         # target: its existing members may have been assigned to other project
         # tasks and must not be added to this task implicitly.
@@ -565,7 +570,7 @@ async def create_task(
             # project, if any) now that org context is bound for the
             # display-name and project lookups it needs.
             final_title, project = await _resolve_derived_title_and_project(
-                db, body, org_id, sender_id, channel_ids, named_ids
+                db, body, org_id, sender_id, channel_ids, named_ids, principal.roles
             )
 
         # Encrypt PII (title/description) at rest under the org's DEK. The DEK is

@@ -1,0 +1,20 @@
+stack ready
+=== A. idle
+natural stop time=0.53s exit_code=0
+{"time":"2026-12-09T08:37:48.215867377Z","level":"INFO","msg":"shutdown signal received"}
+{"time":"2026-12-09T08:37:48.558880376Z","level":"INFO","msg":"background workers drained"}
+{"time":"2026-12-09T08:37:48.558907318Z","level":"INFO","msg":"notification-svc stopped"}
+=== B. under load (mid-batch)
+notifications so far: 0
+natural stop time=1.09s exit_code=0
+{"time":"2026-12-09T08:38:02.580770796Z","level":"ERROR","msg":"handle message failed; batch abandoned, restarting for redelivery","error":"timeout: context already done: context canceled","batch":3}
+{"time":"2026-12-09T08:38:02.580752088Z","level":"INFO","msg":"shutdown signal received"}
+{"time":"2026-12-09T08:38:03.336061471Z","level":"INFO","msg":"background workers drained"}
+{"time":"2026-12-09T08:38:03.336082256Z","level":"INFO","msg":"notification-svc stopped"}
+notifications after stop: 0
+=== C. under load, Postgres frozen at SIGTERM
+natural stop time=15.33s exit_code=0
+{"time":"2026-12-09T08:38:16.466010789Z","level":"INFO","msg":"shutdown signal received"}
+{"time":"2026-12-09T08:38:16.466087725Z","level":"ERROR","msg":"handle message failed; batch abandoned, restarting for redelivery","error":"context canceled","batch":16}
+{"time":"2026-12-09T08:38:16.978618259Z","level":"INFO","msg":"background workers drained"}
+{"time":"2026-12-09T08:38:16.978645088Z","level":"INFO","msg":"notification-svc stopped"}

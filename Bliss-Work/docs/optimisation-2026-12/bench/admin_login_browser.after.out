@@ -1,0 +1,84 @@
+[
+ {
+  "label": "after",
+  "path": "/admin/login",
+  "finalUrl": "/admin/login",
+  "renderedInput": true,
+  "inputs": 2,
+  "ms": 633,
+  "jsChunks": [
+   "index-AomBOUo8.js",
+   "react-OVu35f9X.js",
+   "query-BXuw1lxs.js",
+   "AdminLogin-DcSdRkq7.js",
+   "superAdminAuth-DgKveuoM.js",
+   "shield-check-B0-FQFYn.js"
+  ],
+  "adminChunkRequested": true,
+  "apiCalls": 0,
+  "consoleErrors": [],
+  "body": "BlissWork Admin Panel Sign in with your Super Admin credentials Email Password Log in"
+ },
+ {
+  "label": "after",
+  "path": "/admin/dashboard/x",
+  "finalUrl": "/admin/login",
+  "renderedInput": true,
+  "inputs": 2,
+  "ms": 1044,
+  "jsChunks": [
+   "index-AomBOUo8.js",
+   "react-OVu35f9X.js",
+   "query-BXuw1lxs.js",
+   "AdminDashboard-CVXIcWT5.js",
+   "superAdminAuth-DgKveuoM.js",
+   "triangle-alert-BHqNBNKn.js",
+   "RankedBars-tMDVkIub.js",
+   "earth-CjTohPLk.js",
+   "shield-check-B0-FQFYn.js",
+   "circle-alert-B_8YjeoA.js",
+   "search-B4q5bTOh.js",
+   "chevron-down-Dhq1cwiB.js",
+   "chevron-right-C5QB8UzK.js",
+   "monitor-smartphone-6GZQVH6U.js",
+   "plus-DENXuJHt.js",
+   "message-circle-B1X26XAI.js",
+   "activity-BU47-7Ox.js",
+   "shield-alert-CTyvBP3T.js",
+   "sun-cAp--bi6.js",
+   "external-link-DRH0U4gs.js",
+   "wallet-BVYKnR-5.js",
+   "chart-column-pXoOrKX5.js",
+   "credit-card-BdE5Dlqh.js",
+   "bell-Cr0sJ3xf.js",
+   "file-text-Cjm_IVZh.js",
+   "plug-Bg6bQzMz.js",
+   "settings-DsZfNdPG.js",
+   "log-out-DfRW9EbI.js",
+   "AdminLogin-DcSdRkq7.js"
+  ],
+  "adminChunkRequested": true,
+  "apiCalls": 0,
+  "consoleErrors": [],
+  "body": "BlissWork Admin Panel Sign in with your Super Admin credentials Email Password Log in"
+ },
+ {
+  "label": "after",
+  "path": "/",
+  "finalUrl": "/login?redirect=%2Fapp",
+  "renderedInput": true,
+  "inputs": 3,
+  "ms": 283,
+  "jsChunks": [
+   "index-AomBOUo8.js",
+   "react-OVu35f9X.js",
+   "query-BXuw1lxs.js"
+  ],
+  "adminChunkRequested": false,
+  "apiCalls": 1,
+  "consoleErrors": [
+   "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "body": ""
+ }
+]

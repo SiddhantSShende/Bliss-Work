@@ -51,7 +51,7 @@ func TestReadTranscriptDecryptsAcrossADEKRotation(t *testing.T) {
 		t.Fatalf("AppendCallChat (post-rotation): %v", err)
 	}
 
-	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("ListCallChat: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestReadTranscriptDecryptsAcrossADEKRotation(t *testing.T) {
 		t.Fatalf("AppendCallNote (post-rotation 2): %v", err)
 	}
 
-	notes, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50)
+	notes, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("ListCallNotes: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestReadTranscriptEmptyResult(t *testing.T) {
 	ctx := context.Background()
 	m := seedEndedMeeting(t, s)
 
-	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("ListCallChat on an empty transcript: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestReadTranscriptEmptyResult(t *testing.T) {
 		t.Errorf("NextCursor = %v, want nil on an empty page", *page.NextCursor)
 	}
 
-	notes, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50)
+	notes, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("ListCallNotes on an empty transcript: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestReadTranscriptFailsClosedOnCorruptCiphertext(t *testing.T) {
 		t.Fatalf("corrupt ciphertext: %v", err)
 	}
 
-	if _, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50); err == nil {
+	if _, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false); err == nil {
 		t.Fatal("ListCallChat with a corrupted row succeeded, want a decrypt error")
 	}
 }
@@ -191,7 +191,7 @@ func TestReadTranscriptConcurrentRetrieval(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50)
+			_, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 			errs[i] = err
 		}(i)
 	}
@@ -212,12 +212,8 @@ func TestReadTranscriptConcurrentRetrieval(t *testing.T) {
 // shaped case readTranscript actually has a defined contract for: a caller
 // naming a call outside their own org must fail with ErrForbidden BEFORE any
 // row is fetched or decrypted — callHostOrgForRead's withCaller scoping — same
-// as before this phase's change. A same-org colleague who was never on the
-// roster is deliberately NOT this case: this file's own header comment says
-// read authority is "in the hosting org", not "on the roster" (that stricter
-// rule is callHostOrgForWrite's, for appends) — see
-// TestCallTranscriptReadAndWriteAuthority for that distinction already
-// covered.
+// as before this phase's change. (A same-org colleague who was never on the
+// roster is refused by the same path since GO-01; see the end of this test.)
 func TestReadTranscriptPropagatesAuthorizationError(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
@@ -231,20 +227,17 @@ func TestReadTranscriptPropagatesAuthorizationError(t *testing.T) {
 	// even resolve the call's hosting org, let alone read its transcript.
 	outsiderOrg := uuid.Must(uuid.NewV7()).String()
 	outsider := uuid.Must(uuid.NewV7()).String()
-	if _, err := s.ListCallChat(ctx, outsiderOrg, outsider, m.id, "", 50); !errors.Is(err, ErrForbidden) {
+	if _, err := s.ListCallChat(ctx, outsiderOrg, outsider, m.id, "", 50, false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("ListCallChat by an outside org: got %v, want ErrForbidden", err)
 	}
-	if _, err := s.ListCallNotes(ctx, outsiderOrg, outsider, m.id, "", 50); !errors.Is(err, ErrForbidden) {
+	if _, err := s.ListCallNotes(ctx, outsiderOrg, outsider, m.id, "", 50, false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("ListCallNotes by an outside org: got %v, want ErrForbidden", err)
 	}
 
-	// The same-org colleague who was never on the roster CAN still read —
-	// this is the read/write authority asymmetry the file's header documents.
-	page, err := s.ListCallChat(ctx, m.hostOrg, m.colleague, m.id, "", 50)
-	if err != nil {
-		t.Fatalf("ListCallChat by a same-org, off-roster colleague: %v", err)
-	}
-	if len(page.Items) != 1 || page.Items[0].Text != "host-only line" {
-		t.Fatalf("colleague's read = %+v, want the one seeded line decrypted", page.Items)
+	// GO-01: the same-org colleague who was never on the roster can no longer read
+	// either — the hosting org alone is not a tie to the meeting. (The roster, the
+	// organizer and an org_admin still can: go01_meeting_content_db_test.go.)
+	if _, err := s.ListCallChat(ctx, m.hostOrg, m.colleague, m.id, "", 50, false); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("ListCallChat by a same-org, off-roster colleague: got %v, want ErrForbidden", err)
 	}
 }

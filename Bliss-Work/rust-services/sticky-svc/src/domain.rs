@@ -32,6 +32,7 @@ pub fn plan_transition(
         "task.left" => Some("LEFT"),
         "task.missed" => Some("MISSED"),
         "task.deleted" => Some("DELETED"),
+        "task.withdrawn" => Some("WITHDRAWN"),
         ASSIGNED | ACKNOWLEDGED => None,
         _ => return None,
     };
@@ -138,6 +139,7 @@ mod tests {
             ("task.left", "LEFT"),
             ("task.missed", "MISSED"),
             ("task.deleted", "DELETED"),
+            ("task.withdrawn", "WITHDRAWN"),
         ] {
             let transition =
                 plan_transition(Some(&row(OPEN, 1)), event, 2).expect("terminal transition");

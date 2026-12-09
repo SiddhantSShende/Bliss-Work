@@ -380,11 +380,14 @@ async def test_legacy_idempotency_primary_key_rejects_other_sender(db_app, seed_
     await seed_members(ORG, assignee)
     body = {"taskTitle": "Actor-owned", "title": "Actor-owned", "assigneeIds": [assignee]}
 
+    # org_admin so sender B clears the DA-02 project-access gate (a plain member who is not
+    # part of "Actor-owned" now gets 403 before idempotency is even consulted) and this test
+    # keeps exercising what it is about: the idempotency key belongs to sender A.
     def principal_b():
         return Principal(
             user_id="44444444-4444-4444-4444-444444444444",
             org_id=ORG,
-            roles=["member"],
+            roles=["org_admin"],
             username="sender-b",
         )
 

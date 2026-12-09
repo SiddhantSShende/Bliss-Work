@@ -1,0 +1,23 @@
+-- 0045_audit_log_last_row_index.sql — serve the audit hash-chain "last row" lookup from an index.
+--
+-- Every audit write (app/service.py:write_audit AND the audit_log_chain_guard trigger from 0031) runs
+--     SELECT seq, entry_hash FROM audit_log WHERE org_id = $1 ORDER BY seq DESC NULLS LAST, id DESC LIMIT 1
+-- while holding the per-org advisory lock. No existing index can serve that ordering: audit_log_org_seq is
+-- PARTIAL (WHERE seq IS NOT NULL, which the query does not state) and ASC, and (org_id, id) cannot order by seq.
+-- The planner therefore read the whole org's rows (a Parallel Seq Scan of the table) and top-1 sorted them, twice
+-- per write: cost grew linearly with org age because audit_log is never pruned.
+-- Measured on a disposable PG 17 with 1,000,000 chained rows for one org (+200,000 rows of other orgs):
+--     before: 171-267 ms per lookup (Parallel Seq Scan)      after: 0.12-0.15 ms (Index Scan, 4 buffers)
+-- Cost: ~67 MB per 1M rows, ~+25% on bulk insert time (a few microseconds per row).
+--
+-- Matches the query's ordering exactly, so no trigger/app change is needed.
+--
+-- DEPLOY NOTE: this runner applies files inside one transaction, so this is a plain (blocking) CREATE INDEX; it
+-- takes a SHARE lock on audit_log for the build (writes wait, reads do not). On a large production table, create it
+-- first out of band without blocking writes, then this file becomes a no-op:
+--     CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_log_org_seq_desc
+--         ON audit_log (org_id, seq DESC NULLS LAST, id DESC);
+-- If scripts/provision-audit-roles.sql has been applied, audit_log is owned by the audit role and the index must be
+-- created as that owner. Rollback: rollback/0045_audit_log_last_row_index_down.sql.
+CREATE INDEX IF NOT EXISTS audit_log_org_seq_desc
+    ON audit_log (org_id, seq DESC NULLS LAST, id DESC);

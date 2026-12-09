@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/task-board/ws-gateway/internal/httpx"
 )
 
 // requestTimeout bounds one lookup. Short and inline on the call.invite path —
@@ -48,7 +50,7 @@ func NewClient(baseURL, token string) *Client {
 	return &Client{
 		baseURL: baseURL,
 		token:   token,
-		http:    &http.Client{Timeout: requestTimeout},
+		http:    httpx.NewClient(requestTimeout),
 	}
 }
 

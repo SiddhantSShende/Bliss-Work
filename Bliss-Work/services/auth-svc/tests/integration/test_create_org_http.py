@@ -330,6 +330,27 @@ async def test_concurrent_creations_with_different_names_all_succeed(client, eng
     assert len({r.json()["user"]["orgId"] for r in results}) == 8
 
 
+async def test_a_burst_beyond_the_signup_bound_is_refused_cleanly_and_retries_succeed(client, engine):
+    """The sign-up admission class admits about 25 simultaneous creations per process (1 running + 24 queued). A bigger
+    burst must degrade to the documented overload response - 503 service_overloaded + Retry-After, nothing else - and
+    must leave no partial workspace; the refused callers' retry then succeeds."""
+    bodies = [await _body() for _ in range(60)]
+    results = await asyncio.gather(*[_post(client, b) for b in bodies])
+    codes = [r.status_code for r in results]
+    assert set(codes) <= {201, 503}, codes
+    refused = [r for r in results if r.status_code == 503]
+    assert refused, "a 60-wide burst was expected to exceed the bound (if this fails the bound was raised: update the docs)"
+    for r in refused:
+        assert r.json()["error"]["code"] == "service_overloaded" and r.headers["retry-after"] == "1"
+    # A refusal still consumed that attempt's single-use CAPTCHA (it is checked first), so the retry carries a fresh one.
+    retried = [await _post(client, await _body(orgName=b["orgName"], email=b["email"]))
+               for b, r in zip(bodies, results) if r.status_code == 503]
+    assert [r.status_code for r in retried] == [201] * len(retried)
+    created = [r for r in results if r.status_code == 201] + retried
+    assert len({r.json()["user"]["orgId"] for r in created}) == 60  # every account exactly once, no duplicates
+    assert await _q(engine, "SELECT o.id FROM orgs o WHERE o.owner_user_id IS NULL") == []
+
+
 # ── Tenant isolation ─────────────────────────────────────────────────────────
 async def test_a_workspace_cannot_see_another_workspaces_members(client, engine):
     a = (await _post(client, await _body())).json()["user"]

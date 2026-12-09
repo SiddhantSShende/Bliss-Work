@@ -50,6 +50,7 @@ for i in $(seq 1 60); do
   sleep 1; [ "$i" = 60 ] && { echo "postgres did not become ready" >&2; exit 1; }
 done
 docker exec "$PG" psql -U postgres -qc "CREATE DATABASE svc_admin_test" >/dev/null
+docker exec "$PG" psql -U postgres -qc "CREATE DATABASE svc_telemetry_test" >/dev/null   # auth-svc telemetrydb_engine fixture (no Docker socket here)
 ARGS=("$@"); [ ${#ARGS[@]} -eq 0 ] && ARGS=(tests)
 # SANDBOX_EXTRA_ARGS (optional, word-split): extra `docker run` flags for the TEST container only, e.g. a read-only mount of backup evidence
 # (scripts/ci/backup-restore-selftest.sh uses it to run auth-svc as uid 10001 against the real backup directory). Empty = unchanged behaviour.
@@ -60,6 +61,7 @@ docker run --rm --network "$NET" \
   -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH="$PYPATH" \
   -e TEST_DATABASE_URL="postgresql://postgres:sandbox@$PG:5432/svc_test" \
   -e ADMIN_TEST_DATABASE_URL="postgresql://postgres:sandbox@$PG:5432/svc_admin_test" \
+  -e TELEMETRY_TEST_DATABASE_URL="postgresql://postgres:sandbox@$PG:5432/svc_telemetry_test" \
   -e AUTHZ_TEST_REDIS_URL="redis://$RD:6379/0" \
   -e OUTBOX_PG_DSN="postgresql+asyncpg://postgres:sandbox@$PG:5432/svc_test" \
   "$IMG" python -m pytest -p no:cacheprovider "${ARGS[@]}"

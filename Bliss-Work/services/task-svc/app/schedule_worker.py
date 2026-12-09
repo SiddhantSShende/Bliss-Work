@@ -138,14 +138,25 @@ def first_occurrence(
             month_candidate = _monthly_weekday(start_at, int(monthly_ordinal), int(monthly_weekday), 0)
             if month_candidate is not None and month_candidate >= start_at:
                 return month_candidate
-        month_candidate = (
-            _monthly_day(start_at, int(monthly_day), 1)
-            if monthly_rule == "DAY_OF_MONTH" and monthly_day is not None
-            else _monthly_weekday(start_at, int(monthly_ordinal), int(monthly_weekday), 1)
-            if monthly_rule == "WEEKDAY_PATTERN" and monthly_ordinal is not None and monthly_weekday is not None
-            else None
-        )
-        return month_candidate
+        # A month may not contain the requested day (the 31st; a 5th Monday). Search
+        # forward like next_occurrence does instead of giving up: returning None here
+        # left the schedule at the head of the claim queue forever (see _materialize).
+        for months_ahead in range(1, 49):
+            month_candidate = (
+                _monthly_day(start_at, int(monthly_day), months_ahead)
+                if monthly_rule == "DAY_OF_MONTH" and monthly_day is not None
+                else _monthly_weekday(start_at, int(monthly_ordinal), int(monthly_weekday), months_ahead)
+                if monthly_rule == "WEEKDAY_PATTERN" and monthly_ordinal is not None and monthly_weekday is not None
+                else None
+            )
+            if month_candidate is not None:
+                return month_candidate
+            if not (
+                (monthly_rule == "DAY_OF_MONTH" and monthly_day is not None)
+                or (monthly_rule == "WEEKDAY_PATTERN" and monthly_ordinal is not None and monthly_weekday is not None)
+            ):
+                break  # no usable rule: another month will not help
+        return None
     return start_at
 
 
@@ -303,10 +314,19 @@ async def _materialize(db: Any, row: Any) -> object | None:
             monthly_ordinal=row.monthly_ordinal,
             monthly_weekday=row.monthly_weekday,
         )
-        if run_at is None or run_at > row.next_run_at:
+        if run_at is None:
+            # No occurrence can be computed (unusable recurrence rule). Leaving the row
+            # as it was would make it the oldest due row, claimed first on every poll,
+            # and run_due_schedules_once would stop on it: park it like any other
+            # schedule that cannot run now, so the ones behind it still fire.
+            await db.rollback()
+            _park(row.id)
+            log.error("task_schedule_no_first_occurrence", schedule_id=str(row.id))
+            return _PARKED
+        if run_at > row.next_run_at:
             await db.execute(
                 text("UPDATE task_schedules SET next_run_at = :next_run, updated_at = now() WHERE id = :id"),
-                {"next_run": run_at or row.next_run_at, "id": row.id},
+                {"next_run": run_at, "id": row.id},
             )
             await db.commit()
             return None

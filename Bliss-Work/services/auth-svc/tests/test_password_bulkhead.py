@@ -190,16 +190,19 @@ async def test_a_busy_bulkhead_is_never_reported_as_a_wrong_password(monkeypatch
     await running
 
 
-def test_argon2_cost_parameters_are_not_below_the_library_defaults():
-    """Throughput must never be bought by weakening the hash (OWASP minimum is m=19 MiB, t=2, p=1)."""
-    from argon2 import PasswordHasher
+def test_argon2_cost_parameters_are_not_below_the_owasp_minimum():
+    """Throughput must never be bought by weakening the hash.
 
-    defaults = PasswordHasher()
-    p = pw._hasher
-    assert p._parameters.memory_cost >= defaults._parameters.memory_cost
-    assert p._parameters.time_cost >= defaults._parameters.time_cost
-    assert p._parameters.parallelism >= defaults._parameters.parallelism
-    assert p._parameters.type.name == "ID"
+    The floor is the OWASP Password Storage Cheat Sheet minimum for Argon2id (m=19 MiB, t=2, p=1), which is
+    what production runs (.env.prod.example). It is deliberately NOT the argon2-cffi library default
+    (64 MiB, t=3, p=4): asserting that would encode a stricter profile than production uses and hide the
+    difference. Raising a parameter always passes; lowering one below the floor fails.
+    """
+    p = pw._hasher._parameters
+    assert p.type.name == "ID"
+    assert p.memory_cost >= 19456
+    assert p.time_cost >= 2
+    assert p.parallelism >= 1
 
 
 # ── Admission tickets: bound the requests that may hold a DB connection while they hash ──────────────
@@ -245,3 +248,95 @@ async def test_the_admission_dependency_releases_on_success_error_and_cancellati
     with pytest.raises(asyncio.CancelledError):
         await gen.athrow(asyncio.CancelledError())
     assert b.admitted == 0
+
+
+# ── Sign-up admission class (POST /auth/orgs) ────────────────────────────────
+
+async def test_signup_pool_is_separate_from_the_login_pool():
+    """Saturating the sign-up pool must not use a login hash thread or a login queue place, and vice versa."""
+    login = pw._Bulkhead(workers=2, max_queue=2, max_wait=5.0)
+    signup = pw._Bulkhead(workers=1, max_queue=3, max_wait=5.0, reason_prefix="signup_")
+    gs, gl = Gate(), Gate()
+    su = [asyncio.create_task(signup.run("hash", gs.job(i))) for i in range(4)]  # 1 running + 3 waiting = full
+    await settle(lambda: gs.started == 1 and signup.waiting == 3)
+    with pytest.raises(pw.PasswordHashingBusy) as ei:  # the fifth sign-up is refused ...
+        await signup.run("hash", gs.job())
+    assert ei.value.reason == "signup_queue_full"  # ... and says WHICH class refused it
+    # a login is untouched: it runs immediately on its own pool, and its own queue is still empty
+    lg = asyncio.create_task(login.run("verify", gl.job("login")))
+    await settle(lambda: gl.started == 1)
+    assert login.running == 1 and login.waiting == 0
+    gl.release.set()
+    assert await lg == "login"
+    gs.release.set()
+    assert sorted(await asyncio.gather(*su)) == [0, 1, 2, 3]
+
+
+async def test_signup_burst_is_bounded_in_memory_and_in_time():
+    """Never more than `workers` hashes run, however many sign-ups arrive; the surplus is refused, not queued."""
+    signup = pw._Bulkhead(workers=1, max_queue=8, max_wait=5.0, reason_prefix="signup_")
+    g = Gate()
+    tasks = [asyncio.create_task(signup.run("hash", g.job(i))) for i in range(20)]
+    await settle(lambda: g.started == 1 and signup.waiting == 8)
+    await asyncio.sleep(0.05)
+    assert g.peak == 1 and signup.running == 1 and signup.waiting == 8
+    g.release.set()
+    outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+    ok = [o for o in outcomes if not isinstance(o, Exception)]
+    refused = [o for o in outcomes if isinstance(o, pw.PasswordHashingBusy)]
+    assert len(ok) == 9 and len(refused) == 11 and len(ok) + len(refused) == 20  # 1 running + 8 queued: the constructor values above, not the production default
+    assert g.peak == 1
+
+
+async def test_process_gauges_are_the_sum_over_both_pools():
+    login = pw._Bulkhead(workers=1, max_queue=1, max_wait=5.0)
+    signup = pw._Bulkhead(workers=1, max_queue=1, max_wait=5.0, reason_prefix="signup_")
+    g = Gate()
+    tasks = [asyncio.create_task(login.run("verify", g.job())), asyncio.create_task(signup.run("hash", g.job()))]
+    await settle(lambda: g.started == 2)
+    assert pw._ACTIVE._value.get() >= 2  # both pools' running hashes are counted, not just the last writer's
+    g.release.set()
+    await asyncio.gather(*tasks)
+
+
+async def test_prehash_hashes_for_a_new_identity_and_not_for_an_existing_one(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from app import service
+
+    class _Res:
+        def __init__(self, row):
+            self._row = row
+
+        def first(self):
+            return self._row
+
+    state = {"row": None, "hashed": [], "conn_open_during_hash": None, "open": 0}
+
+    class _Conn:
+        async def execute(self, *_a, **_k):
+            return _Res(state["row"])
+
+    class _Engine:
+        @asynccontextmanager
+        async def connect(self):
+            state["open"] += 1
+            try:
+                yield _Conn()
+            finally:
+                state["open"] -= 1
+
+    async def fake_hash(pw_):
+        state["conn_open_during_hash"] = state["open"]  # must be 0: no pooled connection while hashing
+        state["hashed"].append(pw_)
+        return "HASH"
+
+    monkeypatch.setattr(service, "engine", _Engine())
+    monkeypatch.setattr(service, "hash_password_signup_async", fake_hash)
+    monkeypatch.setattr(service, "cryptor", lambda: type("C", (), {"blind_index": staticmethod(lambda v: v.encode())})())
+
+    assert await service.prehash_for_new_identity("new@example.com", "Secret-12345!") == "HASH"
+    assert state["hashed"] == ["Secret-12345!"] and state["conn_open_during_hash"] == 0
+    state["row"] = object()  # the identity exists: nothing is hashed (the transaction will verify instead)
+    assert await service.prehash_for_new_identity("old@example.com", "Secret-12345!") is None
+    assert state["hashed"] == ["Secret-12345!"]

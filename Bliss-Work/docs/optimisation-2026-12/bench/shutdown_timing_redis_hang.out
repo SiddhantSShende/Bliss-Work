@@ -1,0 +1,20 @@
+stack ready (kafka up after 2s)
+=== RUN   TestShutdownTiming
+=== RUN   TestShutdownTiming/1000_responsive
+    shutdown_timing_test.go:236: SHUTDOWN-TIMING scenario="1000 responsive" opened=1000 failed_to_open=0 (open took 188ms) | socket drain=114ms (still registered after: 0, budget 8s) | consumer left by=478ms (ok=true, budget 5s) | total=478ms vs docker default 10s
+=== RUN   TestShutdownTiming/1000,_10%_never_read
+    shutdown_timing_test.go:236: SHUTDOWN-TIMING scenario="1000, 10% never read" opened=1000 failed_to_open=0 (open took 101ms) | socket drain=5.011s (still registered after: 0, budget 8s) | consumer left by=5.011s (ok=true, budget 5s) | total=5.011s vs docker default 10s
+=== RUN   TestShutdownTiming/1000,_all_never_read
+    shutdown_timing_test.go:236: SHUTDOWN-TIMING scenario="1000, all never read" opened=1000 failed_to_open=0 (open took 102ms) | socket drain=5.082s (still registered after: 0, budget 8s) | consumer left by=5.082s (ok=true, budget 5s) | total=5.082s vs docker default 10s
+=== RUN   TestShutdownTiming/1000_responsive,_Redis_hangs_at_SIGTERM
+    shutdown_timing_test.go:236: SHUTDOWN-TIMING scenario="1000 responsive, Redis hangs at SIGTERM" opened=1000 failed_to_open=0 (open took 99ms) | socket drain=8.001s (still registered after: 0, budget 8s) | consumer left by=8.001s (ok=true, budget 5s) | total=8.001s vs docker default 10s
+=== RUN   TestShutdownTiming/1000_never_read,_Redis_hangs_at_SIGTERM
+    shutdown_timing_test.go:236: SHUTDOWN-TIMING scenario="1000 never read, Redis hangs at SIGTERM" opened=1000 failed_to_open=0 (open took 115ms) | socket drain=8s (still registered after: 0, budget 8s) | consumer left by=8s (ok=true, budget 5s) | total=8s vs docker default 10s
+--- PASS: TestShutdownTiming (57.42s)
+    --- PASS: TestShutdownTiming/1000_responsive (6.68s)
+    --- PASS: TestShutdownTiming/1000,_10%_never_read (11.13s)
+    --- PASS: TestShutdownTiming/1000,_all_never_read (11.22s)
+    --- PASS: TestShutdownTiming/1000_responsive,_Redis_hangs_at_SIGTERM (14.13s)
+    --- PASS: TestShutdownTiming/1000_never_read,_Redis_hangs_at_SIGTERM (14.20s)
+PASS
+ok  	github.com/task-board/ws-gateway/internal/server	57.444s

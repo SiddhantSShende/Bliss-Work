@@ -432,7 +432,7 @@ func (s *Server) addCallParticipant(w http.ResponseWriter, r *http.Request) {
 		s.mapErrR(w, r, err)
 		return
 	}
-	c, err := s.store.GetCall(r.Context(), claims.OrgID, claims.UserID, callID)
+	c, err := s.store.GetCallAs(r.Context(), claims.OrgID, claims.UserID, callID, claims.Roles)
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return
@@ -540,7 +540,7 @@ func (s *Server) getCall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid call id")
 		return
 	}
-	c, err := s.store.GetCall(r.Context(), claims.OrgID, claims.UserID, callID)
+	c, err := s.store.GetCallAs(r.Context(), claims.OrgID, claims.UserID, callID, claims.Roles)
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return

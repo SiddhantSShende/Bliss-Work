@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import text
@@ -250,6 +251,10 @@ async def task_detail(
     by id for the caller-as-assignee regardless of status, so the inbox detail
     view can always render it. RLS confines the lookup to the caller's org.
     """
+    try:  # a malformed id cannot name a task: 404, not an asyncpg DataError surfacing as a 500
+        task_id = str(uuid.UUID(task_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="task not found") from None
     async with session() as db:
         await set_org_context(db, principal.org_id)
         row = (
@@ -271,9 +276,7 @@ async def task_detail(
                     "         ORDER BY p.assigned_at, p.assignee_id) "
                     "         FROM task_assignees p LEFT JOIN user_projection pu "
                     "           ON pu.user_id = p.assignee_id AND pu.org_id = p.org_id "
-                    "         WHERE p.task_id = ta.task_id AND p.org_id = ta.org_id), '[]'::json)"
-            + ("::text" if participants_text else "")
-            + " AS participants "
+                    "         WHERE p.task_id = ta.task_id AND p.org_id = ta.org_id), '[]'::json) AS participants "
                     "FROM task_assignees ta "
                     "JOIN tasks t ON t.id = ta.task_id "
                     "LEFT JOIN user_projection up "

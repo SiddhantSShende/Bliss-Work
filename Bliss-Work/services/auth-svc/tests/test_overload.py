@@ -179,3 +179,73 @@ async def test_loop_lag_monitor_stop_is_idempotent():
     m.start()
     await m.stop()
     await m.stop()
+
+
+# ── Login priority (priority_reserve) ────────────────────────────────────────
+
+PRIORITY = frozenset({"/auth/login", "/auth/me"})
+
+
+async def test_reserve_refuses_ordinary_paths_first_but_keeps_places_for_priority_paths():
+    app, gate, started = gated_app()
+    mw = AdmissionControlMiddleware(app, max_inflight=4, priority_reserve=2, priority_paths=PRIORITY)
+    tasks = [asyncio.create_task(mw(scope("/auth/directory"), _receive, Sink())) for _ in range(2)]
+    await asyncio.sleep(0.01)
+    assert mw.inflight == 2  # 4 - 2 reserved = 2 places for ordinary traffic
+    refused = Sink()
+    await mw(scope("/auth/directory"), _receive, refused)
+    assert refused.status == 503 and json.loads(refused.body)["error"]["code"] == "service_overloaded"
+    # the reserved places are still there for login and /auth/me
+    tasks += [asyncio.create_task(mw(scope(p), _receive, Sink())) for p in ("/auth/login", "/auth/me")]
+    await asyncio.sleep(0.01)
+    assert mw.inflight == 4 and started.count("/auth/login") == 1 and started.count("/auth/me") == 1
+    # the TOTAL bound is unchanged: a fifth priority request is refused too
+    fifth = Sink()
+    await mw(scope("/auth/me"), _receive, fifth)
+    assert fifth.status == 503
+    gate.set()
+    await asyncio.gather(*tasks)
+    assert mw.inflight == 0
+
+
+async def test_reserve_zero_is_exactly_the_previous_behaviour():
+    app, gate, _ = gated_app()
+    mw = AdmissionControlMiddleware(app, max_inflight=2, priority_paths=PRIORITY)  # default reserve 0
+    tasks = [asyncio.create_task(mw(scope("/auth/directory"), _receive, Sink())) for _ in range(2)]
+    await asyncio.sleep(0.01)
+    me = Sink()
+    await mw(scope("/auth/me"), _receive, me)
+    assert me.status == 503  # no preference for anyone: first come, first served
+    gate.set()
+    await asyncio.gather(*tasks)
+
+
+async def test_reserve_can_never_take_every_place_from_ordinary_traffic():
+    app, gate, _ = gated_app()
+    mw = AdmissionControlMiddleware(app, max_inflight=3, priority_reserve=99, priority_paths=PRIORITY)
+    t = asyncio.create_task(mw(scope("/auth/directory"), _receive, Sink()))
+    await asyncio.sleep(0.01)
+    assert mw.inflight == 1  # clamped to max_inflight - 1 reserved, so one ordinary place always exists
+    gate.set()
+    await t
+
+
+async def test_admission_decisions_are_counted_by_class():
+    from app.overload import _DECISIONS
+
+    def val(cls, decision):
+        return _DECISIONS.labels("auth-svc", cls, decision)._value.get()
+
+    base = {k: val(*k) for k in [("normal", "admitted"), ("priority", "admitted"), ("normal", "rejected_reserve")]}
+    app, gate, _ = gated_app()
+    mw = AdmissionControlMiddleware(app, max_inflight=2, priority_reserve=1, priority_paths=PRIORITY)
+    t1 = asyncio.create_task(mw(scope("/auth/directory"), _receive, Sink()))
+    await asyncio.sleep(0.01)
+    await mw(scope("/auth/directory"), _receive, Sink())  # refused by the reserve
+    t2 = asyncio.create_task(mw(scope("/auth/me"), _receive, Sink()))
+    await asyncio.sleep(0.01)
+    assert val("normal", "admitted") == base[("normal", "admitted")] + 1
+    assert val("priority", "admitted") == base[("priority", "admitted")] + 1
+    assert val("normal", "rejected_reserve") == base[("normal", "rejected_reserve")] + 1
+    gate.set()
+    await asyncio.gather(t1, t2)

@@ -10,7 +10,7 @@ from crypto import cryptor
 
 from ..auth import Principal, PrincipalDep
 from ..db import session, set_org_context
-from ..projects import normalize_project_name, project_name_hash
+from ..projects import AUTHORIZED_PROJECT_SQL, normalize_project_name, project_name_hash
 from ..schemas import ProjectDTO
 
 router = APIRouter()
@@ -18,27 +18,8 @@ router = APIRouter()
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 100
 
-_AUTHORIZED_PROJECT = (
-    "("
-    "p.created_by = :me"
-    # A standalone-created project (Section 6.4) has no task or schedule yet —
-    # its own creator must still be able to see it, same as they always could
-    # complete it (_can_complete, below) regardless of task/schedule history.
-    " OR EXISTS ("
-    "SELECT 1 FROM tasks t "
-    "WHERE t.org_id = p.org_id AND t.project_id = p.id "
-    "AND (t.sender_id = :me OR EXISTS ("
-    "SELECT 1 FROM task_assignees ta "
-    "WHERE ta.org_id = t.org_id AND ta.task_id = t.id AND ta.assignee_id = :me"
-    "))"
-    ")"
-    " OR EXISTS ("
-    "SELECT 1 FROM task_schedules s "
-    "WHERE s.org_id = p.org_id AND s.project_id = p.id "
-    "AND (s.sender_id = :me OR :me = ANY(s.assignee_ids))"
-    ")"
-    ")"
-)
+# Single definition lives in ..projects (the project-filing gate needs the same predicate).
+_AUTHORIZED_PROJECT = AUTHORIZED_PROJECT_SQL
 
 
 def _can_complete(row, me: str, roles: list[str]) -> bool:

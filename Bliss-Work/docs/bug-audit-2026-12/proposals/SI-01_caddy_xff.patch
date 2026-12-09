@@ -1,0 +1,24 @@
+--- a/infra/caddy/Caddyfile.internal	2026-12-09 09:10:43.718832282 +0000
++++ b/infra/caddy/Caddyfile.internal	2026-12-09 09:10:43.738918577 +0000
+@@ -83,6 +83,10 @@
+ 		# Only the shared nginx-proxy's forwarded headers are trusted. See the
+ 		# file header comment above for why this is safe to set globally.
+ 		trusted_proxies static 192.168.30.2
++		# Walk X-Forwarded-For right-to-left past trusted proxies, so {client_ip} is the
++		# real caller even though the shared nginx-proxy forwards "<client>" and Caddy
++		# then appends the proxy's own address ("<client>, 192.168.30.2").
++		trusted_proxies_strict
+ 	}
+ 	# NOTE: deliberately NO global `order coraza_waf first` — unchanged reasoning
+ 	# from Caddyfile.waf (would eat the /ws 101 Switching Protocols response).
+@@ -95,6 +99,10 @@
+ # reasoning. Duplicated rather than shared: Caddy has no include mechanism
+ # across top-level Caddyfiles.
+ (upstream) {
++	# Services key per-IP rate limits and lockouts on the LAST X-Forwarded-For entry
++	# (TRUSTED_PROXY_HOPS=1). Hand them exactly one value: the verified client address.
++	header_up X-Forwarded-For {client_ip}
++
+ 	dynamic a {
+ 		name {args[0]}
+ 		port {args[1]}

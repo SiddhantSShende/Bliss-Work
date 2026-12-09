@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly backup freshness check
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=blisswork-backup-freshness.service
+
+[Install]
+WantedBy=timers.target

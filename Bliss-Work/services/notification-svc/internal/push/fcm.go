@@ -101,7 +101,7 @@ func ParseServiceAccount(raw []byte) (*FCM, error) {
 	return &FCM{
 		sa:      sa,
 		key:     key,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client:  newFCMHTTPClient(),
 		fcmBase: defaultFCMBase,
 		now:     time.Now,
 	}, nil
@@ -246,4 +246,15 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// newFCMHTTPClient returns the FCM client. A nil Transport would use
+// http.DefaultTransport, which keeps only 2 idle connections per host: with several
+// dispatcher workers all posting to fcm.googleapis.com, every call beyond the second
+// concurrent one closed its connection and paid a new TCP + TLS handshake.
+func newFCMHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = 16
+	tr.IdleConnTimeout = 90 * time.Second
+	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }

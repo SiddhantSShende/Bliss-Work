@@ -1,0 +1,29 @@
+=== BEFORE
+ Execution Time: 266.760 ms
+ Execution Time: 210.508 ms
+ Execution Time: 170.663 ms
+ Execution Time: 174.998 ms
+ Execution Time: 197.148 ms
+               Sort Method: top-N heapsort  Memory: 25kB
+               Worker 0:  Sort Method: top-N heapsort  Memory: 25kB
+               Worker 1:  Sort Method: top-N heapsort  Memory: 25kB
+               ->  Parallel Seq Scan on audit_log  (cost=0.00..37216.89 rows=417142 width=57) (actual time=0.065..121.863 rows=333333 loops=3)
+=== AFTER
+ Execution Time: 0.148 ms
+ Execution Time: 0.123 ms
+ Execution Time: 0.131 ms
+ Execution Time: 0.116 ms
+ Execution Time: 0.134 ms
+   ->  Index Scan using audit_log_org_seq_desc on audit_log  (cost=0.43..114956.32 rows=999690 width=57) (actual time=0.040..0.041 rows=1 loops=1)
+ new_index_size |  heap  
+----------------+--------
+ 67 MB          | 242 MB
+(1 row)
+
+=== insert cost, 100k rows into the big org (3 alternating trials each)
+with index:    Time: 2810.462 ms (00:02.810)
+with index:    Time: 2567.193 ms (00:02.567)
+with index:    Time: 2890.577 ms (00:02.891)
+without index: Time: 2278.228 ms (00:02.278)
+without index: Time: 2124.695 ms (00:02.125)
+without index: Time: 2208.317 ms (00:02.208)

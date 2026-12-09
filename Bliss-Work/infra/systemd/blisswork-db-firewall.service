@@ -1,0 +1,21 @@
+# PROPOSED — not installed on any host. Re-applies the Postgres DOCKER-USER gate after every boot / Docker restart
+# (iptables rules do not survive a reboot, and ufw — the old script's persistence mechanism — is inactive on the production host).
+# Allow-list (optional) comes from /etc/blisswork-db-firewall.env:  DB_ALLOW="203.0.113.7/32 198.51.100.0/24"   (empty = nobody)
+[Unit]
+Description=Gate the host-published PostgreSQL port in DOCKER-USER
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/blisswork-db-firewall.env
+ExecStart=/usr/bin/env bash -c 'args=(); for c in ${DB_ALLOW:-}; do args+=(--allow "$c"); done; exec REPO_DIR/infra/host/db-docker-user-rules.sh apply --ipv6 "${args[@]}"'
+# No ExecStop on purpose. PartOf/Requires make systemd stop+start this unit whenever Docker is restarted; an ExecStop that removed the gate
+# would leave the published port OPEN from the moment of the stop until Docker is back (infra/host/tests/db-firewall-netns-test.sh R7).
+# Re-applying is idempotent and gapless, so a restart simply re-asserts the same rules. ROLLBACK is explicit:
+#   sudo systemctl disable --now blisswork-db-firewall && sudo REPO_DIR/infra/host/db-docker-user-rules.sh remove --ipv6
+
+[Install]
+WantedBy=multi-user.target

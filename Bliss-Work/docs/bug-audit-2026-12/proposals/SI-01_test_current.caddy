@@ -1,0 +1,14 @@
+{
+	admin off
+	auto_https off
+	servers {
+		protocols h1
+		trusted_proxies static 10.99.77.2
+	}
+}
+http://:8088 {
+	reverse_proxy 127.0.0.1:9001
+}
+http://:9001 {
+	respond "{header.X-Forwarded-For}"
+}

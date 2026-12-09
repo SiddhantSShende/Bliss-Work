@@ -563,3 +563,178 @@ Other source/doc discrepancies the agents found while merging are recorded in th
 | Bliss-Work/services/auth-svc/app/billing/backup_verification.py:38 | same ("Manifest / evidence field reference") | "Manifest and evidence field reference" + "Verifier block reasons" |
 | Bliss-Work/scripts/restore-test.sh:13, Bliss-Work/scripts/sql/org_recovery.sql:1 | ...ORGANISATION_RECOVERY_DESIGN.md | "Organisation-level recovery (Option B)" |
 
+## 4. Third pass (2026-12-09): reports written by later sessions
+
+53 untracked/root Markdown reports were folded into 5 destination documents (+ 1 retained evidence file renamed). Backup: `/home/blisswork/markdown-cleanup-backup-20261209-pass3.tar.gz` (55 files; list in `…pass3.filelist.txt`; sha256 in `…pass3.tar.gz.sha256`). Every deleted file was byte-compared with the backup before deletion.
+
+### 4.1 AEIV root reports (4 files) → billing/AEIV_SUBSCRIPTION_INTEGRATION.md
+
+
+Owning doc: /home/blisswork/projects/Bliss-Work/Bliss-Work/docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md
+New section: "Connectivity audit, credential setup and verification request (2026-12-08)" (inserted before "Blockers and open items"); plus one "Merged from (2026-12-09)" bullet under "Related documentation". Size 120549 -> 147278 bytes (see final report).
+
+| Source file | Where its content now lives (subsection of the new section) |
+|---|---|
+| BLISSWORK_AEIV_CONNECTIVITY_AUDIT.md | "Initial audit findings" (B1-B6 with status, env/runtime facts, migrations, row counts, lifecycle policy, log/evidence limits); "Credentials as configured" (stale-comment note); "Open items" 8; network layer facts in "Public DNS and network path"; remediation recs 1-4 superseded by the fix, rec 5/6/7 in "Open items"; safe test plan folded into "Verification request" + "Activation procedure" |
+| BLISSWORK_AEIV_IMPLEMENTATION_REPORT.md | "Credentials as configured" (BlissWork side, 0600, VS Code copy, backup path), "Signing contract comparison and live results", "Public DNS and network path", "Event handling, retries and dead letters", "Billing sync and organisation lifecycle", "Open items", "Activation procedure", "Rollback" |
+| AEIV_BLISSWORK_IMPLEMENTATION_REPORT.md | "Credentials as configured" (AEIV side, handoff), "Signing contract comparison" (AEIV self-test row), "Event handling" (AEIV retry/dead-letter, flag-true consequence), "Razorpay on the AEIV side", "Open items" 4/6/7, "Rollback" (AEIV env) |
+| BLISSWORK_TO_AEIV_VERIFICATION_REQUEST.md | "Verification request to AEIV" (Steps 1-4 and evidence list, commands verbatim; DNS table kept once under "Public DNS", referenced from the request) |
+
+#### Deliberately dropped
+- Banners, "FINAL VERDICT" headers and repeated disclaimers (read-only constraint, "no secrets printed"): verdicts kept as one-line list in the section intro.
+- Audit sec 2 deployment-architecture bullets and sec 3 git status beyond the facts that matter (image tag, parity with tree, clean tree): rest was a restatement of existing doc / transient.
+- Audit sec 7/8/9 code walkthroughs (outbound client, webhook handler steps, event processing rules): already in the doc's contract sections (grep: timeout 8 s, 6 s budget, evidence gate, statuses). Only deltas kept.
+- Audit sec 12 historical-failure comparison table: folded into B1-B6 status column.
+- Implementation report sec 10 file-change table beyond .env.prod mode, credential file shredding, backup path; the stray repo-root file the author created and removed; mention of another session's loadtest/k6/exec2.js (not relevant to this doc).
+- AEIV report sec 1-2 root-cause detail, sec 3 files table, sec 7-10 (no systemd/API/DB/deploy changes) condensed to a few sentences; git summary condensed.
+- AEIV report sec 5 protocol table: duplicates the contract sections already in the doc (headers, signing).
+- Rollback to old non-working state kept (command copied exactly) because it is cheap and exact.
+
+#### Source discrepancies recorded in the section (not resolved)
+- Handoff file name: AEIV "blisswork-credentials.env" (/home/Sid/aeiv-blisswork-handoff/) vs BlissWork shredded "blisswork-credential.env"; AEIV-side deletion unconfirmed.
+- Unsigned AEIV probes: 404 in audit (before AEIV set the flag at 12:26) vs 401 later; cause of earlier 404 not verified.
+- Hairpin explanation withdrawn by the later BlissWork report.
+
+#### Anything unplaced
+None. Not folded: AEIV's own AEIV_BLISSWORK_CONNECTIVITY_AUDIT.md (not on this VM, only referenced).
+
+### 4.2 Task/auth root reports (12 files) → performance/TASK_AUTH_CAPACITY.md
+
+
+Destination: /home/blisswork/projects/Bliss-Work/Bliss-Work/docs/performance/TASK_AUTH_CAPACITY.md (about 70 KB). Sources: 12 files, 134,908 bytes (the brief said 14; only 12 exist: 5 tracked + 7 untracked as listed; `ls TASK_AUTH_*.md` finds exactly the 10 TASK_AUTH_* files plus POST_DEPLOYMENT_* and TASK_SVC_DETAIL_*).
+
+No existing document owned this content (PERFORMANCE_PROFILING_AND_BENCHMARKS.md covers Rust auth Argon2 gate / outbox / Kafka only), so the new subject doc was created.
+
+| Source | Destination sections |
+|---|---|
+| TASK_AUTH_ROOT_CAUSE_ANALYSIS.md | 1.1 (root causes 1-8, profile shares, "not causes") ; method in 3.0 |
+| TASK_AUTH_REMEDIATION_REPORT.md | 2.1 (changes by area, default-settings table, visible behaviour, not-done list) |
+| TASK_AUTH_PERFORMANCE_COMPARISON.md | 3.1 (targets, before/after tables, spike/recovery, isolation, 1-vs-2 replica) ; final-verification counts in 7 |
+| TASK_AUTH_SECURITY_REGRESSION.md | 5 (14-property table, load evidence, kept behaviours, test inventory) |
+| TASK_AUTH_REMAINING_RISKS.md | 6.1 (targets/arithmetic), 6.2 (behavioural risks), 6.3 (Rust parity), 6.5/6.6 (follow-ups, levers, alerts, rollout), 8 (rollout) |
+| POST_DEPLOYMENT_CAPACITY_VERIFICATION.md | 1.2 (via secondary RCA), 3.0 (setup), 3.2 (all tables), 4 (detail finding), 6.3 (parity assessment), 7 (test gates, failures) ; addendum -> 3.3 and 7 |
+| TASK_AUTH_SECONDARY_ROOT_CAUSE_ANALYSIS.md | 1.2 (items 1-8) ; addendum refinements -> 3.3 (orgs burst, login-priority) |
+| TASK_AUTH_SECONDARY_REMEDIATION_REPORT.md | 2.2 (multi-process design, recommended settings, not-done) ; addendum -> 2.2 rows 4-6 |
+| TASK_AUTH_FINAL_CAPACITY_REPORT.md | 3.2 (sustainable/max/memory per process count), 3.3 (topology table, addendum), 6.1 (targets, arithmetic), 3.0 (conditions) |
+| TASK_AUTH_FINAL_RISKS.md | 6.4 (multi-process risks), 6.5, 6.6 (owner decisions), addendum statuses -> 6.2/6.4/7 |
+| TASK_AUTH_FINAL_PRODUCTION_READINESS.md | 7 (verdict, defect IDs D1-D10, release recommendation, gates), 3.3 (topology, plans, orgs burst, login-priority, DB/Redis), 6.2 item 8 (Redis outage), 6.4, 8 (evidence archive) |
+| TASK_SVC_DETAIL_HOTFIX_REPORT.md | 4 (root cause, fix, tests, results, risks, release scope) |
+
+#### Where early and late reports conflict (later wins, change stated in the doc)
+
+- Login numbers (12/s, p95 133 ms) and "0 directory failures during a login surge": first series used default Argon2 (64 MiB, t=3, p=4); production is m=19456, t=2, p=1 -> marked stale (3.0, 3.1, 3.2, Summary).
+- "Two replicas scale worse than 2x": superseded by the 2026-12-09 topology run (3.3), with the idle-host caveat.
+- "Not measured" rows (two replicas, plans, pg_stat_statements, locks, Redis, datasets) -> now measured on disposable stack (3.3).
+- Auth-svc integration failures (3 failed / 5 errors) -> fixed (7, D5/D3).
+- `/auth/orgs` 4-of-8 refusal -> mitigated by sign-up bulkhead (3.3, 2.2).
+- First report's Argon2 floor test (library defaults) -> corrected to production floor (2.2, 5 row 1).
+- Test-container Argon2 reading "65536/3/4" in the security review kept but flagged as the test profile.
+- Later optimisation audit corrections (org_admin-only Redis MGET claim, slowapi sync Redis) noted in Known limitations.
+
+#### Deliberately dropped
+
+- Banners/status headers, "Date:" lines, repeated "uncommitted / not deployed / nothing sent to production" disclaimers (kept once in Summary and Known limitations).
+- Cross-references between the reports themselves (companion lists, "see report X").
+- Duplicated narrative: the secondary RCA/remediation/final-capacity/verification reports each re-stated the same tables; kept one copy (3.2 holds the verification tables; the final-capacity per-config summary was folded into 3.2 as sustainable/memory/max-served lines).
+- The long per-file "git status" lists and the repository-state sections (hand-maintained file lists that go stale); the owned-files lists kept only where they define release scope (section 7) or the design (2.1/2.2).
+- Section 8 of the first comparison ("git status: only the files listed...") and the "another session" explanations were reduced to one bullet in 6.5.
+- First-series Rust-parity warning text merged into 6.3.
+- Section H "explicit non-actions" of the readiness report (no deploy/push/commit, no prod access...) reduced to the Summary line and section 8 warning; the specific note about four untracked AEIV reports belonging to other work dropped as session-specific.
+- The statement that the `lt2`/`lt-http-*` stacks were torn down is kept as a rebuild instruction (8).
+- Intermediate/discarded runs: the discarded wrong-users topology run is mentioned once; the first ladder that mixed large-org accounts was discarded in the source and not reproduced.
+- Not invented: no new numbers. One derived sentence (6.1: production-profile 50 logins/s ~3 cores) is arithmetic from the 0.6 core per 10/s figure.
+- Not placed: nothing material; the scratchpad helper scripts (mp.yml, oracle output, relkill.py) are not in the repo and are only referenced as being in the evidence tarball /home/blisswork/projects/task-auth-evidence-2026-12-09.tgz (only copy, outside repo).
+
+#### Notes for the caller
+
+- docs/README.md index needs a row for TASK_AUTH_CAPACITY.md (not edited, per instruction).
+- docs/performance/PERFORMANCE_PROFILING_AND_BENCHMARKS.md could link to the new doc (not edited).
+
+### 4.3 Bug audit 2026-12 (17 files) → BUG_AUDIT_2026-12.md + _REGISTER.md
+
+
+Destinations: `BUG_AUDIT_2026-12.md` (main; "§" = its section numbers) and `BUG_AUDIT_2026-12_REGISTER.md` ("REG §").
+
+| Source | Destination | Dropped / why |
+|---|---|---|
+| BLISSWORK_MASTER_BUG_AUDIT.md | headline facts, service map, doc discrepancies, sound areas, phase coverage -> §2; round 2 SI-01/DA-02/GO-01/GRC -> §3 (Round 2), §7.1, §4.5-4.7; PG exposure -> §7.2; backups -> §7.3; round 3 summary -> §3 (Round 3), §7; one-line findings list -> REG §5; round 4 addendum -> §3 | Method paragraph merged to §1 table; service-map table shortened to one paragraph (links SERVICE_ARCHITECTURE.md); "Round 3 term" vocabulary table -> REG §1 |
+| BLISSWORK_BUG_REGISTER.md | Whole register -> REG §1-§7 (tiers, A verified, B traced, C suspected, D blockers, round 2/3/4 tables merged into REG §2 "latest status" and REG §7) | Duplicate round 2 table "E" collapsed into REG §2/§4; "no new register entries" sentence dropped |
+| BLISSWORK_PRODUCTION_READINESS_VERDICT.md | final verdict + blocker table + path to CONDITIONALLY READY -> §1; integrity statements (three rounds) -> §11 | Round 1/2/3 verdict blocker tables dropped as superseded by round 4 (their content is in §1 status-by-round and §10); three repeated integrity paragraphs merged into one; per-round "what changed" lists folded into §3 |
+| BLISSWORK_REGRESSION_TEST_REPORT.md | §6 (rounds 1-4 tables, proof tests catch bugs, not-run lists, coverage gaps, caveats, failure not caused by this work -> §3/§4.8/§6) | Log-file scratchpad names dropped (session-local); duplicated round 4 table kept once |
+| BLISSWORK_REMEDIATION_REPORT.md | §5 (round 1-4 tables, side effects, behaviour changes, deliberately-not-fixed, RL-01 design) + rollback summary | "Not done" lists folded into §10 |
+| BLISSWORK_ROOT_CAUSE_ANALYSIS.md | §4.1-4.9 (causal chains kept) | Round 3/4 root-cause prose merged with the corresponding item RCAs rather than as separate "additions" |
+| WEBSOCKET_AND_TELEMETRY_RESOLUTION_REPORT.md | §9 (trigger timeline, both root causes, fix, files, verification, remaining issues, staging check) | Verdict banner kept as one line; "files changed" kept as short table |
+| round3/PLAN_1_SI-01_client_ip.md | §7.1 (path, headers, patch, validation, apply, verify, rollback, residual risk) | Status banner and repeated capture narrative (covered in §8.1) dropped |
+| round3/PLAN_2_postgres_exposure.md | §7.2 (evidence table, rule chain, steps A/B, apply, rollback, risks); lab detail in §8.2 | Duplicate lab description (also in FIREWALL_VALIDATION) kept once in §8.2; ExecStop/IPv6 corrections folded in |
+| round3/PLAN_3_production_backups.md | §7.3 (state, toolchain, targets, owner inputs, S0-S8, gates G1-G5, risks) | Installer path correction folded in; webhook env-file path discrepancy flagged in text |
+| round3/PLAN_4_DA-02_GO-01_authorization.md | §7.4 (4A, 4B, migration policy table, deployment constraints, rollback) | Test-name lists shortened where repeated in §6/§8.4 |
+| round4/ROUND4_FINDINGS.md | status table -> §1 + REG §2; new findings -> §3 Round 4; regression table -> §6 Round 4 | Verdict banner and integrity pointer (duplicated in verdict doc) |
+| round4/RL-01_ROOT_CAUSE_ANALYSIS.md | §4.8 (chain, aggravators), §5 round 4 (design, disclosed test edit) | none material |
+| round4/SI-01_PROXY_CHAIN_DECISION.md | §8.1 (evidence, chain, spoofing, config 4.1-4.3, order table, scenarios, verification, compensating control, decision) | none material |
+| round4/FIREWALL_VALIDATION.md | §8.2 (design, result table, defects, limits) | Artifact list merged with §5 |
+| round4/DA-02_HISTORICAL_REVIEW_PROCEDURE.md | §8.3 (classes, validation, defects, limits, 7-step procedure) | Scenario table condensed into one paragraph |
+| round4/GO-01_AUTHORIZATION_MATRIX.md | §8.4 (matrix table kept compact, boot path, GO-01b table, options A/B/C) | none material |
+| round4/BACKUP_DEPLOYMENT_READINESS.md | NOT consolidated (out of scope); linked from §1, §7.3, §8.5 and REG §2; its installer dry-run facts are summarised in §7.3 | untouched |
+
+Not in scope and untouched: `proposals/` (SI-01 patch/repro/reload scripts, GO-01 probe, test Caddyfiles); cited by path in §7.1, §8.4. Their own header comments cite `docs/bug-audit-2026-12/proposals/...`, which stays valid.
+
+Placement notes: nothing in TECHNICAL_AUDIT_AND_REMEDIATION.md / ENGINEERING_STATUS.md covers this audit (grep for SI-01/DA-02/GO-01/RL-01/bug-audit: no hits), so the content stays in the new doc; BACKUPS.md, SECURITY.md, SERVICE_ARCHITECTURE.md, WEBSOCKET_ARCHITECTURE.md, WS_TICKET_FINAL_DESIGN.md are linked rather than duplicated. Suggested follow-up for the caller: add a one-line pointer to BUG_AUDIT_2026-12.md in docs/README.md index and ENGINEERING_STATUS.md (not done: out of my edit scope).
+
+### 4.4 Optimisation 2026-12 (20 files) → performance/OPTIMISATION_2026-12.md + _FINDINGS.md
+
+
+Destinations (both in /home/blisswork/projects/Bliss-Work/Bliss-Work/docs/performance/):
+- (a) OPTIMISATION_2026-12.md ("PROG")
+- (b) OPTIMISATION_2026-12_FINDINGS.md ("REG")
+
+Sources: 20 BLISSWORK_*.md files under docs/optimisation-2026-12/ (436,548 bytes). bench/ is kept in place and referenced by path; bench/patch-classification-529-files.md untouched (referenced from REG section 7); bench/findings-index.json used for the completeness cross-check (137/137 IDs present in REG, severities and per-area counts match).
+
+| Source (BLISSWORK_*.md) | Bytes | Destination section |
+|---|---:|---|
+| FINAL_OPTIMISATION_SCORECARD | 4,261 | PROG 1 Verdicts, 2 Scorecard |
+| COMPLETE_ARCHITECTURE_MAP | 8,655 | PROG 3 Verified architecture (edge, services, data stores, flows, deploy facts, doc drift) |
+| COMPLETE_OPTIMISATION_AUDIT | 34,237 | PROG 1/3/11 (summary, method, top issues, remaining bottlenecks); REG intro (evidence rules, severity totals, numbering note) and area sections 1-5 (register rows) |
+| OPTIMISATION_IMPLEMENTATION_LOG | 11,260 | PROG 4 Implemented changes (PY-1, FE-1, GO-7, DB-1: files, measurements, tests, rollbacks); REG status column |
+| OPTIMISATION_VERIFICATION_REPORT | 16,892 | PROG 5 Phase 2 verification (5.1-5.7), 6 Regression matrix, 7 Corrections |
+| BACKEND_PERFORMANCE_REPORT | 85,169 | REG 1 (GO-1..GO-30 with architecture notes, checked-fine list, not-verified list) and REG 2 (PY-1..PY-28, tenant-isolation review) |
+| DATABASE_OPTIMISATION_REPORT | 58,015 | REG 3 (DB-1..DB-21, RD-1..RD-6, KF-1..KF-9, DB inventory table, Redis key families, Kafka config, clean checks, recommended order, could-not-verify) |
+| FRONTEND_PERFORMANCE_REPORT | 30,396 | REG 4 (FE-1..FE-21, bundle inventory, architecture, verified-good list, suggested order) |
+| INFRASTRUCTURE_OPTIMISATION_REPORT | 36,306 | REG 5 (IN-1..IN-22, good-as-is, no-restart candidates, could-not-verify) |
+| SECURITY_AND_RELIABILITY_REPORT | 6,991 | PROG 11 Security/reliability synthesis; findings themselves live in REG (DB-20, IN-1..IN-4, FE-5) |
+| REMAINING_BOTTLENECKS | 5,716 | PROG 11 Remaining bottlenecks A-D and next actions |
+| DATABASE_OBSERVABILITY_REPORT | 6,744 | PROG 5.6 (pg_stat_statements measurement, track_utility password finding); REG DB-7 |
+| SERVICE_SHUTDOWN_AUDIT | 8,074 | PROG 5.4 shutdown measurements; REG IN-5 (P1 to P2) and the stop_grace_period list |
+| POSTGRESQL_SECURITY_REPORT | 19,866 | PROG 9.2 Postgres exposure (investigation, commands, remediation, rollback); REG DB-20, IN-2, IN-3 |
+| BACKUP_AND_RECOVERY_AUDIT | 23,254 | PROG 9.1 backups (findings, root read-only commands, remediation, rollback); REG IN-1, DB-5 |
+| PHASE2_CRITICAL_REMEDIATION | 22,125 | PROG 5 (invalid-index trap 5.5, frontend drift 5.7), 8 (blockers A, owner decisions B, dev-host items C), 9.3 permissions |
+| PHASE2_REMAINING_BLOCKERS | 6,921 | PROG 8 Blockers A1-A5, owner decisions B1-B11, open items D, completion criteria E |
+| PHASE2_LOAD_TEST_PLAN | 10,833 | PROG 10 Load-test plan |
+| LOAD_TESTING_REPORT | 4,733 | PROG 10 (Phase 1 load-testing status: none run, why) and 6 regression matrix |
+| REMEDIATION_PATCH_RECONCILIATION | 36,100 | REG 7 (aggregate classification, four topics, conflicts with uncommitted work, dangerous hunks, port order); REG 6 stale-claims entries about the patch location |
+
+Stale-claims register (REG 6) was assembled from the claims called out in COMPLETE_OPTIMISATION_AUDIT, BACKEND_PERFORMANCE_REPORT, DATABASE_OPTIMISATION_REPORT, INFRASTRUCTURE_OPTIMISATION_REPORT, SERVICE_SHUTDOWN_AUDIT and REMEDIATION_PATCH_RECONCILIATION.
+
+#### Kept verbatim in substance
+Every finding ID (137), every severity, all measured numbers with their conditions, all file:line evidence, all SQL/DDL with rollback, root read-only host commands, port-order and F1-F9 references, VERIFIED/UNVERIFIED/MEASURED labels.
+
+#### Dropped, and why
+- "Generated date / nothing committed / nothing deployed" banners on every report: repeated disclaimer; one statement in each destination's Purpose/Last verified.
+- Companion-report link lists ("see also BLISSWORK_*.md"): the reports are being replaced; replaced by a single Related documentation list.
+- The abridged master findings table text in COMPLETE_OPTIMISATION_AUDIT: duplicated the per-area reports; REG carries the fuller per-area rows.
+- Duplicated baseline tables and the repeated IN-5 correction notes (appeared in 4-5 reports): stated once (PROG 3 and 5.4; REG IN-5).
+- Per-finding "Risk/Test/Safe-to-ship" columns were condensed into the single fix/action cell (text is retained inline, not as separate columns); wording shortened where the same point was repeated across the audit report and the area report.
+- Raw command transcripts and long shell outputs: the evidence files stay in docs/optimisation-2026-12/bench/ (referenced by path in PROG 12 Evidence index).
+- Narrative recaps of method ("how this audit was done") duplicated across reports: kept once per area.
+
+#### Not placed
+- bench/patch-classification-529-files.md (56,933 B): intentionally left; referenced from REG 7.
+- bench/ scripts and raw outputs: kept in place as evidence.
+
+#### Cross-reference note
+No file outside docs/optimisation-2026-12/ references the 20 filenames or the directory (see final report).
+
+### 4.5 Kept on purpose
+
+- `bug-audit-2026-12/round4/BACKUP_DEPLOYMENT_READINESS.md` — cited by path from `infra/systemd/blisswork-onfailure.conf` (another session's untracked file; not edited).
+- `optimisation-2026-12/bench/` — scripts and raw outputs (evidence); `patch-classification-529-files.md` was renamed `.txt` (data table, not a report).
+- Repointed citations: `.env.example` comment → `docs/performance/TASK_AUTH_CAPACITY.md`.

@@ -1,0 +1,535 @@
+## 7. Per-file classification (all 529)
+
+`MISSING-CLEAN` = old text present and all hunks match with `-F0` (offsets noted). `+/-` are lines added/removed in the patch. Notes: "HEAD changed this file since base" means a post-base commit touched it but the patch still applies.
+
+| # | Path (relative to repo root) | Class | +/- | Notes |
+|---|---|---|---|---|
+| 0 | `.github/workflows/ci.yml` | MISSING-CLEAN | +215/-27 |  |
+| 1 | `.github/workflows/deploy-prod.yml` | MISSING-CLEAN | +211/-38 |  |
+| 2 | `.github/workflows/deploy-site.yml` | MISSING-CLEAN | +9/-3 |  |
+| 3 | `.github/workflows/infra-policy.yml` | MISSING-CLEAN | +13/-0 |  |
+| 4 | `.github/workflows/release.yml` | MISSING-CLEAN | +95/-9 |  |
+| 5 | `.github/workflows/rust-services.yml` | MISSING-CLEAN | +47/-0 |  |
+| 6 | `Bliss-Work/.env.prod.example` | MISSING-CONFLICT | +322/-2 | 2/6 hunks fail; changed by post-base commits |
+| 7 | `Bliss-Work/BLISSWORK_REMEDIATION/WS_TICKET_FINAL_DESIGN.md` | SUPERSEDED/DIVERGENT | +2/-0 | removed from tree by b99459f9 (BLISSWORK_REMEDIATION docs consolidated) |
+| 8 | `Bliss-Work/INFRASTRUCTURE.md` | MISSING-CLEAN | +6/-0 |  |
+| 9 | `Bliss-Work/Jenkinsfile` | MISSING-CLEAN | +27/-3 | applies with offsets (5 hunk(s)); HEAD changed this file since base but hunks still match |
+| 10 | `Bliss-Work/Makefile` | MISSING-CONFLICT | +257/-19 | 2/24 hunks fail; changed by post-base commits |
+| 11 | `Bliss-Work/apps/desktop/build/entitlements.mac.plist` | MISSING-CLEAN | +6/-2 |  |
+| 12 | `Bliss-Work/apps/desktop/build/notarize.cjs` | MISSING-CLEAN | +2/-2 |  |
+| 13 | `Bliss-Work/apps/desktop/build/sign-win.cjs` | MISSING-CLEAN | +10/-0 |  |
+| 14 | `Bliss-Work/apps/desktop/build/verify-win-signed.cjs` | NEW-FILE-ABSENT | +81/-0 |  |
+| 15 | `Bliss-Work/apps/desktop/build/verify-win-signed.test.mjs` | NEW-FILE-ABSENT | +69/-0 |  |
+| 16 | `Bliss-Work/apps/desktop/electron.vite.config.ts` | MISSING-CLEAN | +7/-0 |  |
+| 17 | `Bliss-Work/apps/desktop/src/main/attachment-open.test.ts` | MISSING-CLEAN | +178/-5 |  |
+| 18 | `Bliss-Work/apps/desktop/src/main/attachment-open.ts` | MISSING-CLEAN | +131/-39 |  |
+| 19 | `Bliss-Work/apps/desktop/src/main/bootstrap.ts` | MISSING-CLEAN | +5/-2 |  |
+| 20 | `Bliss-Work/apps/desktop/src/main/cache.test.ts` | NEW-FILE-ABSENT | +102/-0 |  |
+| 21 | `Bliss-Work/apps/desktop/src/main/cache.ts` | MISSING-CLEAN | +66/-17 |  |
+| 22 | `Bliss-Work/apps/desktop/src/main/chat-sticky-window.ts` | MISSING-CLEAN | +2/-0 |  |
+| 23 | `Bliss-Work/apps/desktop/src/main/devtools-policy.test.ts` | NEW-FILE-ABSENT | +51/-0 |  |
+| 24 | `Bliss-Work/apps/desktop/src/main/devtools-policy.ts` | NEW-FILE-ABSENT | +32/-0 |  |
+| 25 | `Bliss-Work/apps/desktop/src/main/file-sink.test.ts` | MISSING-CLEAN | +29/-6 |  |
+| 26 | `Bliss-Work/apps/desktop/src/main/file-sink.ts` | MISSING-CLEAN | +22/-27 |  |
+| 27 | `Bliss-Work/apps/desktop/src/main/index.ts` | MISSING-CLEAN | +4/-1 |  |
+| 28 | `Bliss-Work/apps/desktop/src/main/ipc-sender-core.test.ts` | MISSING-CLEAN | +94/-7 |  |
+| 29 | `Bliss-Work/apps/desktop/src/main/ipc-sender-core.ts` | MISSING-CLEAN | +19/-2 |  |
+| 30 | `Bliss-Work/apps/desktop/src/main/ipc-sender.ts` | MISSING-CLEAN | +6/-1 | HEAD changed this file since base but hunks still match |
+| 31 | `Bliss-Work/apps/desktop/src/main/main-window-factory.ts` | MISSING-CLEAN | +2/-0 |  |
+| 32 | `Bliss-Work/apps/desktop/src/main/meeting-invite-window.ts` | MISSING-CLEAN | +2/-0 |  |
+| 33 | `Bliss-Work/apps/desktop/src/main/meeting-window-manager.ts` | MISSING-CLEAN | +2/-0 |  |
+| 34 | `Bliss-Work/apps/desktop/src/main/menu.ts` | MISSING-CLEAN | +4/-1 |  |
+| 35 | `Bliss-Work/apps/desktop/src/main/secure-storage.ts` | NEW-FILE-ABSENT | +20/-0 |  |
+| 36 | `Bliss-Work/apps/desktop/src/main/session-token.test.ts` | NEW-FILE-ABSENT | +145/-0 |  |
+| 37 | `Bliss-Work/apps/desktop/src/main/session-token.ts` | MISSING-CLEAN | +95/-29 |  |
+| 38 | `Bliss-Work/apps/desktop/src/main/sticky-window.ts` | MISSING-CLEAN | +2/-0 |  |
+| 39 | `Bliss-Work/apps/desktop/src/main/update-integrity.test.ts` | NEW-FILE-ABSENT | +63/-0 |  |
+| 40 | `Bliss-Work/apps/desktop/src/main/update-integrity.ts` | MISSING-CLEAN | +42/-38 |  |
+| 41 | `Bliss-Work/apps/desktop/src/main/updater.ts` | MISSING-CLEAN | +6/-3 |  |
+| 42 | `Bliss-Work/apps/desktop/src/shared/release-guards.test.ts` | NEW-FILE-ABSENT | +45/-0 |  |
+| 43 | `Bliss-Work/apps/desktop/src/shared/release-guards.ts` | NEW-FILE-ABSENT | +48/-0 |  |
+| 44 | `Bliss-Work/apps/desktop/src/shared/secret-storage.test.ts` | NEW-FILE-ABSENT | +19/-0 |  |
+| 45 | `Bliss-Work/apps/desktop/src/shared/secret-storage.ts` | NEW-FILE-ABSENT | +20/-0 |  |
+| 46 | `Bliss-Work/apps/mobile/README.md` | MISSING-CLEAN | +10/-5 |  |
+| 47 | `Bliss-Work/apps/mobile/RELEASE.md` | NEW-FILE-ABSENT | +83/-0 |  |
+| 48 | `Bliss-Work/apps/mobile/android/app/proguard-rules.pro` | MISSING-CLEAN | +17/-0 |  |
+| 49 | `Bliss-Work/apps/mobile/android/app/src/main/AndroidManifest.xml` | MISSING-CLEAN | +3/-1 | HEAD changed this file since base but hunks still match |
+| 50 | `Bliss-Work/apps/mobile/android/gradle.properties` | MISSING-CLEAN | +8/-0 |  |
+| 51 | `Bliss-Work/apps/mobile/app.json` | MISSING-CLEAN | +1/-0 | HEAD changed this file since base but hunks still match |
+| 52 | `Bliss-Work/apps/mobile/eas.json` | MISSING-CLEAN | +1/-1 | HEAD changed this file since base but hunks still match |
+| 53 | `Bliss-Work/apps/mobile/src/__tests__/releaseMetadata.test.ts` | NEW-FILE-ABSENT | +50/-0 |  |
+| 54 | `Bliss-Work/apps/web/package.json` | MISSING-CLEAN | +2/-1 |  |
+| 55 | `Bliss-Work/apps/web/src/main.tsx` | MISSING-CONFLICT | +5/-16 | 1/3 hunks fail; changed by post-base commits |
+| 56 | `Bliss-Work/apps/web/src/requiredEnv.test.ts` | NEW-FILE-ABSENT | +21/-0 |  |
+| 57 | `Bliss-Work/apps/web/src/requiredEnv.ts` | NEW-FILE-ABSENT | +27/-0 |  |
+| 58 | `Bliss-Work/apps/web/vite.config.ts` | MISSING-CLEAN | +2/-17 |  |
+| 59 | `Bliss-Work/docker-compose.crossregion.yml` | SUPERSEDED/DIVERGENT | +13/-3 | file deleted from tree by b99459f9 (compose consolidation 8 -> 2 files) |
+| 60 | `Bliss-Work/docker-compose.extmail.yml` | SUPERSEDED/DIVERGENT | +5/-1 | file deleted from tree by b99459f9 (compose consolidation; extmail now a profile) |
+| 61 | `Bliss-Work/docker-compose.kafka-sasl.yml` | NEW-FILE-ABSENT | +160/-0 |  |
+| 62 | `Bliss-Work/docker-compose.pids-limit.yml` | NEW-FILE-ABSENT | +35/-0 |  |
+| 63 | `Bliss-Work/docker-compose.prod.yml` | MISSING-CONFLICT | +759/-83 | 5/47 hunks fail; changed by post-base commits |
+| 64 | `Bliss-Work/docker-compose.yml` | MISSING-CLEAN | +4/-0 | HEAD changed this file since base but hunks still match |
+| 65 | `Bliss-Work/docs/AUTH_AUTHZ_REMEDIATION_PLAN.md` | MISSING-CLEAN | +16/-2 |  |
+| 66 | `Bliss-Work/docs/BACKUPS.md` | MISSING-CLEAN | +19/-6 |  |
+| 67 | `Bliss-Work/docs/DEPLOY.md` | MISSING-CONFLICT | +115/-12 | 1/9 hunks fail; changed by post-base commits |
+| 68 | `Bliss-Work/docs/DESKTOP_RELEASE.md` | MISSING-CLEAN | +9/-0 |  |
+| 69 | `Bliss-Work/docs/ENGINEERING_STATUS.md` | MISSING-CLEAN | +22/-1 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 70 | `Bliss-Work/docs/KEY-ROTATION.md` | MISSING-CLEAN | +10/-13 | HEAD changed this file since base but hunks still match |
+| 71 | `Bliss-Work/docs/OBSERVABILITY-ALERTS.md` | MISSING-CLEAN | +3/-3 |  |
+| 72 | `Bliss-Work/docs/README.md` | MISSING-CONFLICT | +7/-4 | 3/4 hunks fail; changed by post-base commits |
+| 73 | `Bliss-Work/docs/SECURITY.md` | MISSING-CLEAN | +3/-1 |  |
+| 74 | `Bliss-Work/docs/TECHNICAL_AUDIT_AND_REMEDIATION.md` | MISSING-CLEAN | +2/-0 | HEAD changed this file since base but hunks still match |
+| 75 | `Bliss-Work/docs/architecture/EVENT_CONTRACT_PROPOSAL.md` | NEW-FILE-ABSENT | +54/-0 |  |
+| 76 | `Bliss-Work/docs/architecture/OUTBOX_AND_EVENT_PUBLISHING.md` | MISSING-CLEAN | +4/-1 | HEAD changed this file since base but hunks still match |
+| 77 | `Bliss-Work/docs/architecture/REDIS_AND_SCALABILITY.md` | MISSING-CLEAN | +3/-3 |  |
+| 78 | `Bliss-Work/docs/architecture/SERVICE_ARCHITECTURE.md` | MISSING-CLEAN | +4/-1 |  |
+| 79 | `Bliss-Work/docs/architecture/WEBSOCKET_ARCHITECTURE.md` | MISSING-CLEAN | +21/-4 |  |
+| 80 | `Bliss-Work/docs/billing/DONATIONS.md` | MISSING-CLEAN | +8/-6 | HEAD changed this file since base but hunks still match |
+| 81 | `Bliss-Work/docs/migration/rust/RUST_AUTH_SVC_GUARD.md` | MISSING-CLEAN | +7/-0 |  |
+| 82 | `Bliss-Work/docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` | MISSING-CLEAN | +65/-1 | HEAD changed this file since base but hunks still match |
+| 83 | `Bliss-Work/docs/operations/HOST_RUNBOOK_AUDIT_2026-12.md` | NEW-FILE-ABSENT | +177/-0 |  |
+| 84 | `Bliss-Work/docs/operations/INCIDENTS_AND_HARDENING.md` | MISSING-CLEAN | +1/-1 |  |
+| 85 | `Bliss-Work/docs/operations/TEST_HYGIENE_PLAN.md` | NEW-FILE-ABSENT | +70/-0 |  |
+| 86 | `Bliss-Work/eslint.config.mjs` | MISSING-CLEAN | +8/-1 |  |
+| 87 | `Bliss-Work/infra/HARDENING_RUNBOOK.md` | NEW-FILE-ABSENT | +239/-0 |  |
+| 88 | `Bliss-Work/infra/caddy/Caddyfile` | MISSING-CLEAN | +2/-0 | HEAD changed this file since base but hunks still match |
+| 89 | `Bliss-Work/infra/caddy/Caddyfile.internal` | MISSING-CLEAN | +49/-2 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 90 | `Bliss-Work/infra/caddy/Caddyfile.internal.proposed` | MISSING-CLEAN | +2/-0 | HEAD changed this file since base but hunks still match |
+| 91 | `Bliss-Work/infra/caddy/Caddyfile.waf` | MISSING-CLEAN | +2/-0 | HEAD changed this file since base but hunks still match |
+| 92 | `Bliss-Work/infra/host/authorized_keys.deploy.example` | NEW-FILE-ABSENT | +19/-0 |  |
+| 93 | `Bliss-Work/infra/host/db-allowlist.sh` | MISSING-CLEAN | +7/-3 |  |
+| 94 | `Bliss-Work/infra/kafka/create-topics.sh` | MISSING-CLEAN | +21/-5 | applies with offsets (4 hunk(s)); HEAD changed this file since base but hunks still match |
+| 95 | `Bliss-Work/infra/kafka/sasl-bootstrap.sh` | NEW-FILE-ABSENT | +109/-0 |  |
+| 96 | `Bliss-Work/infra/observability/prometheus/rules/saturation.yml` | MISSING-CLEAN | +48/-6 |  |
+| 97 | `Bliss-Work/infra/observability/prometheus.yml` | MISSING-CLEAN | +9/-1 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 98 | `Bliss-Work/infra/observability/tests/rules/host_disk_rules.test.yml` | NEW-FILE-ABSENT | +44/-0 |  |
+| 99 | `Bliss-Work/infra/observability/tests/rules/redis_memory_rules.test.yml` | NEW-FILE-ABSENT | +70/-0 |  |
+| 100 | `Bliss-Work/infra/postgres/init/02-create-roles.sh` | MISSING-CLEAN | +41/-11 |  |
+| 101 | `Bliss-Work/infra/systemd/README.md` | MISSING-CLEAN | +21/-25 | HEAD changed this file since base but hunks still match |
+| 102 | `Bliss-Work/infra/systemd/blisswork-backup-freshness.service` | NEW-FILE-ABSENT | +23/-0 |  |
+| 103 | `Bliss-Work/infra/systemd/blisswork-backup-freshness.timer` | NEW-FILE-ABSENT | +11/-0 |  |
+| 104 | `Bliss-Work/infra/systemd/blisswork-backup.service` | MISSING-CLEAN | +13/-13 |  |
+| 105 | `Bliss-Work/infra/systemd/blisswork-billing-reconciliation-staging.service` | MISSING-CONFLICT | +7/-11 | 1/1 hunks fail; changed by post-base commits |
+| 106 | `Bliss-Work/infra/systemd/blisswork-billing-sync.service` | MISSING-CLEAN | +7/-10 |  |
+| 107 | `Bliss-Work/infra/systemd/blisswork-gc-attachments.service` | MISSING-CLEAN | +6/-9 |  |
+| 108 | `Bliss-Work/infra/systemd/blisswork-media-disk.service` | MISSING-CLEAN | +7/-10 |  |
+| 109 | `Bliss-Work/infra/systemd/blisswork-org-purge.service` | MISSING-CLEAN | +7/-10 |  |
+| 110 | `Bliss-Work/infra/systemd/blisswork-prune-event-tables.service` | MISSING-CLEAN | +6/-6 |  |
+| 111 | `Bliss-Work/infra/systemd/blisswork-redact-expired-secrets.service` | MISSING-CLEAN | +6/-6 |  |
+| 112 | `Bliss-Work/infra/systemd/blisswork-refresh-token-prune.service` | MISSING-CLEAN | +6/-6 |  |
+| 113 | `Bliss-Work/infra/systemd/blisswork-restore-test.service` | MISSING-CLEAN | +6/-8 |  |
+| 114 | `Bliss-Work/infra/systemd/blisswork-telemetry-prune.service` | MISSING-CLEAN | +6/-6 |  |
+| 115 | `Bliss-Work/infra/systemd/blisswork-telemetry-rollup.service` | MISSING-CLEAN | +6/-9 |  |
+| 116 | `Bliss-Work/infra/systemd/install-backup-timers.sh` | MISSING-CLEAN | +4/-129 |  |
+| 117 | `Bliss-Work/infra/systemd/install-reconcile-timers.sh` | MISSING-CLEAN | +4/-51 |  |
+| 118 | `Bliss-Work/infra/tests/test_compose_env_isolation.py` | NEW-FILE-ABSENT | +154/-0 |  |
+| 119 | `Bliss-Work/infra/tests/test_create_roles_fail_loud.py` | NEW-FILE-ABSENT | +60/-0 |  |
+| 120 | `Bliss-Work/infra/tests/test_topics_created.py` | NEW-FILE-ABSENT | +52/-0 |  |
+| 121 | `Bliss-Work/loadtest/ci-gate.sh` | MISSING-CLEAN | +37/-22 |  |
+| 122 | `Bliss-Work/loadtest/mint-tokens.sh` | MISSING-CLEAN | +9/-0 |  |
+| 123 | `Bliss-Work/loadtest/provision.sh` | MISSING-CLEAN | +9/-0 |  |
+| 124 | `Bliss-Work/packages/app/src/App.tsx` | SUPERSEDED/DIVERGENT | +5/-2 | tree already lazy-loads AdminLogin/AdminDashboard via lazyRoute in UNCOMMITTED App.tsx (same FE-06 intent, different comment text); patch detected as previously applied |
+| 125 | `Bliss-Work/packages/app/src/features/CallRoster.tsx` | MISSING-CLEAN | +1/-1 |  |
+| 126 | `Bliss-Work/packages/app/src/features/OrgSwitcher.tsx` | MISSING-CLEAN | +1/-1 |  |
+| 127 | `Bliss-Work/packages/app/src/features/admin/api.test.ts` | NEW-FILE-ABSENT | +40/-0 |  |
+| 128 | `Bliss-Work/packages/app/src/features/admin/api.ts` | MISSING-CLEAN | +12/-2 |  |
+| 129 | `Bliss-Work/packages/app/src/features/member/MemberAnalytics.tsx` | MISSING-CLEAN | +7/-7 |  |
+| 130 | `Bliss-Work/packages/app/src/features/member/MemberAnalyticsCharts.tsx` | MISSING-CLEAN | +4/-2 |  |
+| 131 | `Bliss-Work/packages/app/src/features/member/MemberAnalyticsParts.tsx` | MISSING-CONFLICT | +58/-45 | 5/12 hunks fail; changed by post-base commits |
+| 132 | `Bliss-Work/packages/app/src/features/member/weekdays.test.ts` | NEW-FILE-ABSENT | +17/-0 |  |
+| 133 | `Bliss-Work/packages/app/src/features/member/weekdays.ts` | NEW-FILE-ABSENT | +14/-0 |  |
+| 134 | `Bliss-Work/packages/app/src/i18n/locales/de/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 135 | `Bliss-Work/packages/app/src/i18n/locales/de/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 136 | `Bliss-Work/packages/app/src/i18n/locales/de/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 137 | `Bliss-Work/packages/app/src/i18n/locales/de/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 138 | `Bliss-Work/packages/app/src/i18n/locales/en/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 139 | `Bliss-Work/packages/app/src/i18n/locales/en/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 140 | `Bliss-Work/packages/app/src/i18n/locales/en/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 141 | `Bliss-Work/packages/app/src/i18n/locales/en/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 142 | `Bliss-Work/packages/app/src/i18n/locales/es/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 143 | `Bliss-Work/packages/app/src/i18n/locales/es/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 144 | `Bliss-Work/packages/app/src/i18n/locales/es/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 145 | `Bliss-Work/packages/app/src/i18n/locales/es/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 146 | `Bliss-Work/packages/app/src/i18n/locales/fr/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 147 | `Bliss-Work/packages/app/src/i18n/locales/fr/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 148 | `Bliss-Work/packages/app/src/i18n/locales/fr/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 149 | `Bliss-Work/packages/app/src/i18n/locales/fr/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 150 | `Bliss-Work/packages/app/src/i18n/locales/hi/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 151 | `Bliss-Work/packages/app/src/i18n/locales/hi/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 152 | `Bliss-Work/packages/app/src/i18n/locales/hi/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 153 | `Bliss-Work/packages/app/src/i18n/locales/hi/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 154 | `Bliss-Work/packages/app/src/i18n/locales/ja/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 155 | `Bliss-Work/packages/app/src/i18n/locales/ja/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 156 | `Bliss-Work/packages/app/src/i18n/locales/ja/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 157 | `Bliss-Work/packages/app/src/i18n/locales/ja/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 158 | `Bliss-Work/packages/app/src/i18n/locales/ko/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 159 | `Bliss-Work/packages/app/src/i18n/locales/ko/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 160 | `Bliss-Work/packages/app/src/i18n/locales/ko/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 161 | `Bliss-Work/packages/app/src/i18n/locales/ko/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 162 | `Bliss-Work/packages/app/src/i18n/locales/pt/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 163 | `Bliss-Work/packages/app/src/i18n/locales/pt/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 164 | `Bliss-Work/packages/app/src/i18n/locales/pt/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 165 | `Bliss-Work/packages/app/src/i18n/locales/pt/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 166 | `Bliss-Work/packages/app/src/i18n/locales/zh/common.json` | MISSING-CONFLICT | +4/-0 | 1/1 hunks fail; changed by post-base commits |
+| 167 | `Bliss-Work/packages/app/src/i18n/locales/zh/desktop.json` | MISSING-CLEAN | +4/-0 |  |
+| 168 | `Bliss-Work/packages/app/src/i18n/locales/zh/members.json` | MISSING-CLEAN | +49/-1 |  |
+| 169 | `Bliss-Work/packages/app/src/i18n/locales/zh/tasks.json` | MISSING-CLEAN | +5/-0 | HEAD changed this file since base but hunks still match |
+| 170 | `Bliss-Work/packages/app/src/lib/SessionBootstrap.test.tsx` | MISSING-CONFLICT | +53/-0 | 1/2 hunks fail; changed by post-base commits |
+| 171 | `Bliss-Work/packages/app/src/lib/SessionBootstrap.tsx` | MISSING-CONFLICT | +16/-0 | 2/2 hunks fail; changed by post-base commits |
+| 172 | `Bliss-Work/packages/app/src/lib/clearCacheOnIdentityChange.test.ts` | MISSING-CLEAN | +33/-0 |  |
+| 173 | `Bliss-Work/packages/app/src/lib/clearCacheOnIdentityChange.ts` | MISSING-CLEAN | +12/-0 |  |
+| 174 | `Bliss-Work/packages/app/src/lib/localStore.ts` | MISSING-CLEAN | +24/-0 |  |
+| 175 | `Bliss-Work/packages/app/src/lib/pendingRevoke.test.ts` | NEW-FILE-ABSENT | +53/-0 |  |
+| 176 | `Bliss-Work/packages/app/src/lib/pendingRevoke.ts` | NEW-FILE-ABSENT | +81/-0 |  |
+| 177 | `Bliss-Work/packages/app/src/lib/runtime.tsx` | MISSING-CLEAN | +5/-1 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 178 | `Bliss-Work/packages/app/src/lib/signOut.test.ts` | NEW-FILE-ABSENT | +88/-0 |  |
+| 179 | `Bliss-Work/packages/app/src/lib/signOut.ts` | MISSING-CLEAN | +29/-2 |  |
+| 180 | `Bliss-Work/packages/app/src/lib/userLocalData.test.ts` | NEW-FILE-ABSENT | +59/-0 |  |
+| 181 | `Bliss-Work/packages/app/src/lib/userLocalData.ts` | NEW-FILE-ABSENT | +60/-0 |  |
+| 182 | `Bliss-Work/packages/app/src/routes/AppShell.tsx` | MISSING-CLEAN | +1/-1 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 183 | `Bliss-Work/packages/app/src/routes/ChannelView.tsx` | MISSING-CLEAN | +2/-2 |  |
+| 184 | `Bliss-Work/packages/app/src/routes/ChannelsList.tsx` | MISSING-CLEAN | +1/-1 |  |
+| 185 | `Bliss-Work/packages/app/src/routes/ChatsList.tsx` | MISSING-CLEAN | +1/-1 |  |
+| 186 | `Bliss-Work/packages/app/src/routes/DMView.tsx` | MISSING-CLEAN | +1/-1 |  |
+| 187 | `Bliss-Work/packages/app/src/routes/MembersList.tsx` | MISSING-CLEAN | +2/-2 |  |
+| 188 | `Bliss-Work/packages/app/src/routes/Tasks.notFound.test.tsx` | NEW-FILE-ABSENT | +71/-0 |  |
+| 189 | `Bliss-Work/packages/app/src/routes/Tasks.tsx` | MISSING-CLEAN | +27/-2 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 190 | `Bliss-Work/packages/app/src/store/session.ts` | MISSING-CLEAN | +8/-2 |  |
+| 191 | `Bliss-Work/packages/shared/src/api/client.abortSignal.test.ts` | NEW-FILE-ABSENT | +76/-0 |  |
+| 192 | `Bliss-Work/packages/shared/src/api/client.channelsPaging.test.ts` | NEW-FILE-ABSENT | +61/-0 |  |
+| 193 | `Bliss-Work/packages/shared/src/api/client.ts` | MISSING-CONFLICT | +54/-25 | 3/8 hunks fail; changed by post-base commits |
+| 194 | `Bliss-Work/packages/shared/src/api/core.ts` | MISSING-CLEAN | +22/-1 | applies with offsets (5 hunk(s)); HEAD changed this file since base but hunks still match |
+| 195 | `Bliss-Work/packages/shared/src/types/domain.ts` | MISSING-CLEAN | +0/-27 | HEAD changed this file since base but hunks still match |
+| 196 | `Bliss-Work/packages/shared/src/types/events.ts` | MISSING-CLEAN | +2/-2 |  |
+| 197 | `Bliss-Work/packages/shared/src/ws-client/WsClient.ticket.test.ts` | NEW-FILE-ABSENT | +111/-0 |  |
+| 198 | `Bliss-Work/packages/shared/src/ws-client/WsClient.ts` | MISSING-CLEAN | +74/-1 |  |
+| 199 | `Bliss-Work/rust-services/.gitignore` | MISSING-CLEAN | +3/-0 |  |
+| 200 | `Bliss-Work/rust-services/Cargo.lock` | MISSING-CLEAN | +1/-0 |  |
+| 201 | `Bliss-Work/rust-services/README.md` | MISSING-CLEAN | +4/-2 |  |
+| 202 | `Bliss-Work/rust-services/auth-svc/src/authz_publish.rs` | MISSING-CLEAN | +36/-1 |  |
+| 203 | `Bliss-Work/rust-services/auth-svc/src/config.rs` | MISSING-CLEAN | +5/-0 |  |
+| 204 | `Bliss-Work/rust-services/auth-svc/src/routes/super_admin.rs` | MISSING-CLEAN | +53/-9 |  |
+| 205 | `Bliss-Work/rust-services/crates/bliss-auth/src/jwks.rs` | MISSING-CLEAN | +68/-1 |  |
+| 206 | `Bliss-Work/rust-services/crates/bliss-auth/tests/jwks_parity.rs` | MISSING-CLEAN | +3/-0 |  |
+| 207 | `Bliss-Work/rust-services/crates/bliss-auth/tests/jwks_stale.rs` | NEW-FILE-ABSENT | +151/-0 |  |
+| 208 | `Bliss-Work/rust-services/crates/bliss-auth/tests/oracle_jwks_py.py` | MISSING-CLEAN | +1/-1 |  |
+| 209 | `Bliss-Work/rust-services/crates/bliss-authz/src/lib.rs` | MISSING-CLEAN | +1/-1 |  |
+| 210 | `Bliss-Work/rust-services/crates/bliss-config/src/lib.rs` | MISSING-CLEAN | +62/-0 |  |
+| 211 | `Bliss-Work/rust-services/crates/bliss-http-metrics/src/lib.rs` | MISSING-CLEAN | +2/-1 |  |
+| 212 | `Bliss-Work/rust-services/crates/bliss-kafka/Cargo.toml` | MISSING-CLEAN | +1/-0 |  |
+| 213 | `Bliss-Work/rust-services/crates/bliss-kafka/src/lib.rs` | MISSING-CLEAN | +1/-0 |  |
+| 214 | `Bliss-Work/rust-services/crates/bliss-kafka/src/liveness.rs` | NEW-FILE-ABSENT | +276/-0 |  |
+| 215 | `Bliss-Work/rust-services/crates/bliss-kafka/src/stuck.rs` | MISSING-CLEAN | +2/-1 |  |
+| 216 | `Bliss-Work/rust-services/crates/bliss-kafka/tests/broker.rs` | MISSING-CLEAN | +1/-4 |  |
+| 217 | `Bliss-Work/rust-services/crates/bliss-redis/Cargo.toml` | MISSING-CLEAN | +1/-1 |  |
+| 218 | `Bliss-Work/rust-services/crates/bliss-redis/src/lib.rs` | MISSING-CLEAN | +194/-23 |  |
+| 219 | `Bliss-Work/rust-services/crates/bliss-redis/tests/live.rs` | MISSING-CLEAN | +0/-8 |  |
+| 220 | `Bliss-Work/rust-services/email-worker/src/attachments.rs` | MISSING-CLEAN | +2/-1 |  |
+| 221 | `Bliss-Work/rust-services/email-worker/src/clients.rs` | MISSING-CLEAN | +2/-1 |  |
+| 222 | `Bliss-Work/rust-services/email-worker/src/config.rs` | MISSING-CLEAN | +93/-2 |  |
+| 223 | `Bliss-Work/rust-services/email-worker/src/health.rs` | MISSING-CLEAN | +2/-1 |  |
+| 224 | `Bliss-Work/rust-services/email-worker/src/kafka_loop.rs` | MISSING-CLEAN | +2/-1 |  |
+| 225 | `Bliss-Work/rust-services/email-worker/src/lib.rs` | MISSING-CLEAN | +2/-1 |  |
+| 226 | `Bliss-Work/rust-services/email-worker/src/logsafe.rs` | MISSING-CLEAN | +2/-1 |  |
+| 227 | `Bliss-Work/rust-services/email-worker/src/mail.rs` | MISSING-CLEAN | +2/-1 |  |
+| 228 | `Bliss-Work/rust-services/email-worker/src/main.rs` | MISSING-CLEAN | +2/-1 |  |
+| 229 | `Bliss-Work/rust-services/email-worker/src/metrics.rs` | MISSING-CLEAN | +2/-1 |  |
+| 230 | `Bliss-Work/rust-services/email-worker/src/pg_store.rs` | MISSING-CLEAN | +2/-1 |  |
+| 231 | `Bliss-Work/rust-services/email-worker/src/ports.rs` | MISSING-CLEAN | +2/-1 |  |
+| 232 | `Bliss-Work/rust-services/email-worker/src/presence.rs` | MISSING-CLEAN | +2/-1 | HEAD changed this file since base but hunks still match |
+| 233 | `Bliss-Work/rust-services/email-worker/src/pyval.rs` | MISSING-CLEAN | +2/-1 |  |
+| 234 | `Bliss-Work/rust-services/email-worker/src/relay.rs` | MISSING-CLEAN | +2/-1 |  |
+| 235 | `Bliss-Work/rust-services/email-worker/src/resilience.rs` | MISSING-CLEAN | +2/-1 |  |
+| 236 | `Bliss-Work/rust-services/email-worker/src/runtime.rs` | MISSING-CLEAN | +2/-1 |  |
+| 237 | `Bliss-Work/rust-services/email-worker/src/stop.rs` | MISSING-CLEAN | +2/-1 |  |
+| 238 | `Bliss-Work/rust-services/email-worker/src/templates.rs` | MISSING-CLEAN | +2/-1 |  |
+| 239 | `Bliss-Work/rust-services/email-worker/src/templates_billing.rs` | MISSING-CLEAN | +2/-1 |  |
+| 240 | `Bliss-Work/rust-services/email-worker/src/testkit.rs` | MISSING-CLEAN | +37/-5 |  |
+| 241 | `Bliss-Work/rust-services/email-worker/src/worker.rs` | MISSING-CLEAN | +17/-6 |  |
+| 242 | `Bliss-Work/rust-services/integrations-svc/src/app.rs` | MISSING-CLEAN | +26/-0 |  |
+| 243 | `Bliss-Work/rust-services/integrations-svc/src/config.rs` | MISSING-CLEAN | +31/-7 |  |
+| 244 | `Bliss-Work/rust-services/integrations-svc/src/creds.rs` | MISSING-CLEAN | +52/-3 |  |
+| 245 | `Bliss-Work/rust-services/integrations-svc/src/legacy_exact.rs` | MISSING-CLEAN | +2/-1 |  |
+| 246 | `Bliss-Work/rust-services/integrations-svc/src/main.rs` | MISSING-CLEAN | +35/-8 | HEAD changed this file since base but hunks still match |
+| 247 | `Bliss-Work/rust-services/integrations-svc/src/middleware.rs` | MISSING-CLEAN | +56/-5 |  |
+| 248 | `Bliss-Work/rust-services/integrations-svc/src/refresh.rs` | MISSING-CLEAN | +32/-2 |  |
+| 249 | `Bliss-Work/rust-services/integrations-svc/src/structlog_layer.rs` | MISSING-CONFLICT | +2/-1 | 1/1 hunks fail; changed by post-base commits |
+| 250 | `Bliss-Work/rust-services/integrations-svc/src/trace.rs` | MISSING-CLEAN | +2/-1 | HEAD changed this file since base but hunks still match |
+| 251 | `Bliss-Work/rust-services/integrations-svc/src/workers.rs` | MISSING-CLEAN | +52/-4 |  |
+| 252 | `Bliss-Work/rust-services/integrations-svc/tests/common/mod.rs` | MISSING-CLEAN | +1/-0 |  |
+| 253 | `Bliss-Work/rust-services/messaging-svc/src/store/purge.rs` | MISSING-CLEAN | +7/-2 |  |
+| 254 | `Bliss-Work/rust-services/sticky-svc/src/app.rs` | MISSING-CLEAN | +21/-0 |  |
+| 255 | `Bliss-Work/rust-services/sticky-svc/src/config.rs` | MISSING-CLEAN | +2/-7 |  |
+| 256 | `Bliss-Work/rust-services/sticky-svc/src/docs.rs` | MISSING-CLEAN | +2/-1 |  |
+| 257 | `Bliss-Work/rust-services/sticky-svc/src/http_size.rs` | MISSING-CLEAN | +2/-1 | HEAD changed this file since base but hunks still match |
+| 258 | `Bliss-Work/rust-services/sticky-svc/src/main.rs` | MISSING-CLEAN | +30/-9 |  |
+| 259 | `Bliss-Work/rust-services/sticky-svc/src/middleware.rs` | MISSING-CLEAN | +56/-5 |  |
+| 260 | `Bliss-Work/rust-services/sticky-svc/src/structlog_layer.rs` | MISSING-CONFLICT | +2/-1 | 1/1 hunks fail; changed by post-base commits |
+| 261 | `Bliss-Work/rust-services/sticky-svc/src/trace.rs` | MISSING-CLEAN | +2/-1 | HEAD changed this file since base but hunks still match |
+| 262 | `Bliss-Work/rust-services/sticky-svc/src/workers.rs` | MISSING-CLEAN | +38/-4 |  |
+| 263 | `Bliss-Work/rust-services/task-svc/src/config.rs` | MISSING-CLEAN | +2/-7 |  |
+| 264 | `Bliss-Work/rust-services/telemetry-svc/src/activity.rs` | MISSING-CLEAN | +2/-1 |  |
+| 265 | `Bliss-Work/rust-services/telemetry-svc/src/analytics.rs` | MISSING-CLEAN | +2/-1 |  |
+| 266 | `Bliss-Work/rust-services/telemetry-svc/src/anomaly.rs` | MISSING-CLEAN | +2/-1 |  |
+| 267 | `Bliss-Work/rust-services/telemetry-svc/src/audit.rs` | MISSING-CLEAN | +2/-1 |  |
+| 268 | `Bliss-Work/rust-services/telemetry-svc/src/beacon.rs` | MISSING-CLEAN | +2/-1 |  |
+| 269 | `Bliss-Work/rust-services/telemetry-svc/src/config.rs` | MISSING-CLEAN | +25/-2 |  |
+| 270 | `Bliss-Work/rust-services/telemetry-svc/src/consumer.rs` | MISSING-CLEAN | +13/-3 |  |
+| 271 | `Bliss-Work/rust-services/telemetry-svc/src/event_mapping.rs` | MISSING-CLEAN | +2/-1 |  |
+| 272 | `Bliss-Work/rust-services/telemetry-svc/src/http_layer.rs` | MISSING-CLEAN | +39/-3 |  |
+| 273 | `Bliss-Work/rust-services/telemetry-svc/src/interval_wire.rs` | MISSING-CLEAN | +2/-1 |  |
+| 274 | `Bliss-Work/rust-services/telemetry-svc/src/main.rs` | MISSING-CLEAN | +65/-6 |  |
+| 275 | `Bliss-Work/rust-services/telemetry-svc/src/meeting_sync.rs` | MISSING-CLEAN | +2/-1 |  |
+| 276 | `Bliss-Work/rust-services/telemetry-svc/src/purge.rs` | MISSING-CLEAN | +2/-1 |  |
+| 277 | `Bliss-Work/rust-services/telemetry-svc/src/ratelimit.rs` | MISSING-CLEAN | +2/-1 |  |
+| 278 | `Bliss-Work/rust-services/telemetry-svc/src/reconcile.rs` | MISSING-CLEAN | +2/-1 |  |
+| 279 | `Bliss-Work/rust-services/telemetry-svc/src/reconcile_store.rs` | MISSING-CLEAN | +2/-1 |  |
+| 280 | `Bliss-Work/rust-services/telemetry-svc/src/session_device.rs` | MISSING-CLEAN | +2/-1 |  |
+| 281 | `Bliss-Work/rust-services/telemetry-svc/src/sessions.rs` | MISSING-CLEAN | +2/-1 |  |
+| 282 | `Bliss-Work/rust-services/telemetry-svc/src/settings.rs` | MISSING-CLEAN | +2/-1 |  |
+| 283 | `Bliss-Work/rust-services/telemetry-svc/src/timeline.rs` | MISSING-CLEAN | +2/-1 |  |
+| 284 | `Bliss-Work/rust-services/telemetry-svc/src/trace.rs` | MISSING-CONFLICT | +2/-1 | 1/1 hunks fail; changed by post-base commits |
+| 285 | `Bliss-Work/rust-services/telemetry-svc/src/validate.rs` | MISSING-CLEAN | +2/-1 |  |
+| 286 | `Bliss-Work/rust-services/telemetry-svc/src/workers.rs` | MISSING-CLEAN | +29/-3 |  |
+| 287 | `Bliss-Work/rust-services/tmp/kafka_benchmark_batch.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 288 | `Bliss-Work/rust-services/tmp/kafka_benchmark_results.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 289 | `Bliss-Work/rust-services/tmp/kafka_benchmark_results_1.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 290 | `Bliss-Work/rust-services/tmp/kafka_benchmark_results_10.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 291 | `Bliss-Work/rust-services/tmp/kafka_benchmark_results_100.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 292 | `Bliss-Work/rust-services/tmp/kafka_benchmark_results_50.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 293 | `Bliss-Work/rust-services/tmp/kafka_benchmark_results_500.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 294 | `Bliss-Work/rust-services/tmp/kafka_benchmark_seq.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 295 | `Bliss-Work/rust-services/tmp/kafka_benchmark_speedup.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 296 | `Bliss-Work/rust-services/tmp/redis_benchmark_get.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 297 | `Bliss-Work/rust-services/tmp/redis_benchmark_mem.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 298 | `Bliss-Work/rust-services/tmp/redis_benchmark_mget.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 299 | `Bliss-Work/rust-services/tmp/redis_benchmark_pipe.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 300 | `Bliss-Work/rust-services/tmp/redis_benchmark_set.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 301 | `Bliss-Work/rust-services/tmp/redis_benchmark_zadd.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 302 | `Bliss-Work/rust-services/tmp/redis_benchmark_zrange.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 303 | `Bliss-Work/rust-services/tmp/redis_benchmark_zset_mem.txt` | MISSING-CLEAN | +0/-1 | deletion pending (file still in tree) |
+| 304 | `Bliss-Work/rust-services/ws-gateway/src/contract.rs` | MISSING-CLEAN | +10/-2 |  |
+| 305 | `Bliss-Work/scripts/backup-db.sh` | MISSING-CLEAN | +38/-23 |  |
+| 306 | `Bliss-Work/scripts/backup-offsite.sh` | MISSING-CLEAN | +42/-3 |  |
+| 307 | `Bliss-Work/scripts/check-backup-freshness.sh` | NEW-FILE-ABSENT | +81/-0 |  |
+| 308 | `Bliss-Work/scripts/check-meeting-lifecycle-contract.py` | MISSING-CLEAN | +5/-1 |  |
+| 309 | `Bliss-Work/scripts/check-migration-backcompat.mjs` | MISSING-CLEAN | +49/-5 |  |
+| 310 | `Bliss-Work/scripts/ci/backup-restore-selftest.sh` | MISSING-CLEAN | +7/-2 |  |
+| 311 | `Bliss-Work/scripts/ci/check-required-env.test.sh` | NEW-FILE-ABSENT | +53/-0 |  |
+| 312 | `Bliss-Work/scripts/ci/check-rust-first.sh` | MISSING-CLEAN | +9/-0 |  |
+| 313 | `Bliss-Work/scripts/ci/check-rust-first.test.sh` | MISSING-CLEAN | +13/-1 |  |
+| 314 | `Bliss-Work/scripts/ci/ci-pg-start.sh` | NEW-FILE-ABSENT | +40/-0 |  |
+| 315 | `Bliss-Work/scripts/ci/deploy-release.sh` | MISSING-CLEAN | +7/-1 |  |
+| 316 | `Bliss-Work/scripts/ci/go-pg-ci.sh` | NEW-FILE-ABSENT | +64/-0 |  |
+| 317 | `Bliss-Work/scripts/lib/backup-crypto.sh` | NEW-FILE-ABSENT | +82/-0 |  |
+| 318 | `Bliss-Work/scripts/lib/backup_evidence.py` | MISSING-CLEAN | +6/-3 |  |
+| 319 | `Bliss-Work/scripts/lib/compose-job.sh` | MISSING-CLEAN | +27/-0 |  |
+| 320 | `Bliss-Work/scripts/ops/clean-cargo-target.sh` | NEW-FILE-ABSENT | +48/-0 |  |
+| 321 | `Bliss-Work/scripts/ops/deploy-gates.sh` | NEW-FILE-ABSENT | +122/-0 |  |
+| 322 | `Bliss-Work/scripts/ops/deploy-ssh-forced-command.sh` | NEW-FILE-ABSENT | +39/-0 |  |
+| 323 | `Bliss-Work/scripts/ops/install-host-timers.sh` | NEW-FILE-ABSENT | +193/-0 |  |
+| 324 | `Bliss-Work/scripts/ops/preflight-donation-rows.sh` | NEW-FILE-ABSENT | +70/-0 |  |
+| 325 | `Bliss-Work/scripts/prune-event-tables.sh` | MISSING-CLEAN | +31/-12 |  |
+| 326 | `Bliss-Work/scripts/publish-macos-testing-builds.sh` | MISSING-CLEAN | +7/-0 |  |
+| 327 | `Bliss-Work/scripts/purge-orgs.sh` | MISSING-CLEAN | +1/-1 |  |
+| 328 | `Bliss-Work/scripts/redact-expired-secrets.sh` | MISSING-CLEAN | +1/-1 |  |
+| 329 | `Bliss-Work/scripts/refresh-token-prune.sh` | MISSING-CLEAN | +1/-1 |  |
+| 330 | `Bliss-Work/scripts/reset_super_admin.py` | MISSING-CLEAN | +96/-21 |  |
+| 331 | `Bliss-Work/scripts/restore-db.sh` | MISSING-CLEAN | +35/-2 |  |
+| 332 | `Bliss-Work/scripts/restore-test.sh` | MISSING-CONFLICT | +13/-4 | 1/6 hunks fail; changed by post-base commits; 1 of 6 hunks already present in tree; rest conflict with b99459f9 |
+| 333 | `Bliss-Work/scripts/rewrap-crypto-keys.py` | MISSING-CLEAN | +64/-4 |  |
+| 334 | `Bliss-Work/scripts/security-authz-writes.ts` | NEW-FILE-ABSENT | +192/-0 |  |
+| 335 | `Bliss-Work/scripts/telemetry-prune.sh` | MISSING-CLEAN | +1/-1 |  |
+| 336 | `Bliss-Work/scripts/telemetry-rollup.sh` | MISSING-CLEAN | +1/-1 |  |
+| 337 | `Bliss-Work/scripts/tests/ci-regressions.test.mjs` | MISSING-CLEAN | +68/-8 |  |
+| 338 | `Bliss-Work/scripts/tests/test_meeting_lifecycle_contract.py` | NEW-FILE-ABSENT | +16/-0 |  |
+| 339 | `Bliss-Work/scripts/tests/test_reset_super_admin_guard.py` | NEW-FILE-ABSENT | +99/-0 |  |
+| 340 | `Bliss-Work/scripts/tests/test_rollback_scripts.py` | NEW-FILE-ABSENT | +83/-0 |  |
+| 341 | `Bliss-Work/services/auth-svc/app/authz_publish.py` | MISSING-CLEAN | +25/-2 | FILE HAS UNCOMMITTED EDITS (other session) |
+| 342 | `Bliss-Work/services/auth-svc/app/billing/events.py` | MISSING-CLEAN | +28/-4 |  |
+| 343 | `Bliss-Work/services/auth-svc/app/config.py` | MISSING-CLEAN | +27/-10 | HEAD changed this file since base but hunks still match; FILE HAS UNCOMMITTED EDITS (other session) |
+| 344 | `Bliss-Work/services/auth-svc/app/db.py` | MISSING-CLEAN | +132/-41 |  |
+| 345 | `Bliss-Work/services/auth-svc/app/events/poller.py` | MISSING-CLEAN | +0/-142 |  |
+| 346 | `Bliss-Work/services/auth-svc/app/jobs/purge_orgs.py` | MISSING-CLEAN | +3/-0 |  |
+| 347 | `Bliss-Work/services/auth-svc/app/rate_limit.py` | MISSING-CLEAN | +76/-41 | applies with offsets (3 hunk(s)); FILE HAS UNCOMMITTED EDITS (other session) |
+| 348 | `Bliss-Work/services/auth-svc/app/routes/captcha_service.py` | MISSING-CLEAN | +1/-1 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 349 | `Bliss-Work/services/auth-svc/app/routes/org_lifecycle.py` | MISSING-CLEAN | +57/-2 |  |
+| 350 | `Bliss-Work/services/auth-svc/app/routes/support.py` | MISSING-CLEAN | +30/-6 |  |
+| 351 | `Bliss-Work/services/auth-svc/app/schemas_core.py` | MISSING-CLEAN | +13/-0 |  |
+| 352 | `Bliss-Work/services/auth-svc/ops/provision-admin-readonly-roles.sql` | NEW-FILE-ABSENT | +48/-0 |  |
+| 353 | `Bliss-Work/services/auth-svc/tests/integration/test_migration_lock.py` | MISSING-CLEAN | +30/-12 |  |
+| 354 | `Bliss-Work/services/auth-svc/tests/test_authz_sentinel_ttl.py` | NEW-FILE-ABSENT | +26/-0 |  |
+| 355 | `Bliss-Work/services/auth-svc/tests/test_billing_event_retry_delay.py` | NEW-FILE-ABSENT | +28/-0 |  |
+| 356 | `Bliss-Work/services/auth-svc/tests/test_captcha_service.py` | MISSING-CLEAN | +24/-3 |  |
+| 357 | `Bliss-Work/services/auth-svc/tests/test_config_failclosed.py` | MISSING-CLEAN | +17/-0 |  |
+| 358 | `Bliss-Work/services/auth-svc/tests/test_login_registration_captcha_gate.py` | MISSING-CLEAN | +25/-3 | applies with offsets (3 hunk(s)); FILE HAS UNCOMMITTED EDITS (other session) |
+| 359 | `Bliss-Work/services/auth-svc/tests/test_migration_runner.py` | NEW-FILE-ABSENT | +188/-0 |  |
+| 360 | `Bliss-Work/services/auth-svc/tests/test_org_deletion.py` | MISSING-CLEAN | +117/-0 |  |
+| 361 | `Bliss-Work/services/auth-svc/tests/test_rate_limit.py` | MISSING-CLEAN | +32/-7 |  |
+| 362 | `Bliss-Work/services/auth-svc/tests/test_support_request.py` | MISSING-CLEAN | +55/-1 |  |
+| 363 | `Bliss-Work/services/billing-svc/Dockerfile` | MISSING-CLEAN | +3/-1 |  |
+| 364 | `Bliss-Work/services/billing-svc/app/config.py` | MISSING-CLEAN | +17/-0 |  |
+| 365 | `Bliss-Work/services/billing-svc/app/db.py` | MISSING-CLEAN | +123/-23 |  |
+| 366 | `Bliss-Work/services/billing-svc/app/exemptions.py` | MISSING-CLEAN | +23/-0 |  |
+| 367 | `Bliss-Work/services/billing-svc/app/fx.py` | MISSING-CLEAN | +84/-7 |  |
+| 368 | `Bliss-Work/services/billing-svc/app/jobs/prune_event_tables.py` | NEW-FILE-ABSENT | +47/-0 |  |
+| 369 | `Bliss-Work/services/billing-svc/app/jobs/run_renewals.py` | MISSING-CLEAN | +13/-2 |  |
+| 370 | `Bliss-Work/services/billing-svc/app/ledger.py` | MISSING-CLEAN | +24/-18 |  |
+| 371 | `Bliss-Work/services/billing-svc/app/middleware.py` | MISSING-CLEAN | +62/-15 |  |
+| 372 | `Bliss-Work/services/billing-svc/app/outbox_helpers.py` | MISSING-CLEAN | +2/-3 |  |
+| 373 | `Bliss-Work/services/billing-svc/app/outbox_poller.py` | MISSING-CLEAN | +0/-144 |  |
+| 374 | `Bliss-Work/services/billing-svc/app/purchase_order_orchestration.py` | MISSING-CLEAN | +49/-19 |  |
+| 375 | `Bliss-Work/services/billing-svc/app/purchase_settlement.py` | MISSING-CLEAN | +23/-0 |  |
+| 376 | `Bliss-Work/services/billing-svc/app/reconciliation.py` | MISSING-CLEAN | +120/-8 |  |
+| 377 | `Bliss-Work/services/billing-svc/app/renewal.py` | MISSING-CLEAN | +58/-13 |  |
+| 378 | `Bliss-Work/services/billing-svc/app/routes/balance.py` | MISSING-CLEAN | +11/-3 |  |
+| 379 | `Bliss-Work/services/billing-svc/app/routes/internal.py` | MISSING-CLEAN | +9/-5 |  |
+| 380 | `Bliss-Work/services/billing-svc/app/routes/pricing.py` | MISSING-CLEAN | +52/-9 |  |
+| 381 | `Bliss-Work/services/billing-svc/app/routes/purchase_resolution.py` | MISSING-CLEAN | +8/-4 |  |
+| 382 | `Bliss-Work/services/billing-svc/app/routes/purchases.py` | MISSING-CLEAN | +29/-1 |  |
+| 383 | `Bliss-Work/services/billing-svc/app/routes/razorpay_webhook.py` | MISSING-CLEAN | +29/-12 |  |
+| 384 | `Bliss-Work/services/billing-svc/migrations/0015_reconciliation_rotation.sql` | NEW-FILE-ABSENT | +19/-0 |  |
+| 385 | `Bliss-Work/services/billing-svc/requirements.txt` | MISSING-CLEAN | +5/-0 |  |
+| 386 | `Bliss-Work/services/billing-svc/tests/integration/test_api.py` | MISSING-CLEAN | +39/-0 |  |
+| 387 | `Bliss-Work/services/billing-svc/tests/integration/test_ledger.py` | MISSING-CLEAN | +4/-11 |  |
+| 388 | `Bliss-Work/services/billing-svc/tests/integration/test_reconciliation.py` | MISSING-CLEAN | +85/-0 |  |
+| 389 | `Bliss-Work/services/billing-svc/tests/test_billing_hardening.py` | NEW-FILE-ABSENT | +268/-0 |  |
+| 390 | `Bliss-Work/services/billing-svc/tests/test_body_size_limit.py` | NEW-FILE-ABSENT | +65/-0 |  |
+| 391 | `Bliss-Work/services/billing-svc/tests/test_exemption_enforcement.py` | MISSING-CLEAN | +45/-55 |  |
+| 392 | `Bliss-Work/services/billing-svc/tests/test_migration_runner.py` | NEW-FILE-ABSENT | +188/-0 |  |
+| 393 | `Bliss-Work/services/billing-svc/tests/test_prune_event_tables.py` | NEW-FILE-ABSENT | +21/-0 |  |
+| 394 | `Bliss-Work/services/billing-svc/tests/test_renewal_runner_hardening.py` | NEW-FILE-ABSENT | +161/-0 |  |
+| 395 | `Bliss-Work/services/email-worker/app/config.py` | MISSING-CLEAN | +7/-0 |  |
+| 396 | `Bliss-Work/services/email-worker/app/migrations.py` | MISSING-CLEAN | +108/-19 |  |
+| 397 | `Bliss-Work/services/email-worker/app/worker.py` | MISSING-CLEAN | +63/-11 |  |
+| 398 | `Bliss-Work/services/email-worker/tests/test_migrations.py` | MISSING-CLEAN | +47/-0 |  |
+| 399 | `Bliss-Work/services/email-worker/tests/test_poison_dlq.py` | MISSING-CLEAN | +60/-0 |  |
+| 400 | `Bliss-Work/services/email-worker/tests/test_support_request.py` | MISSING-CLEAN | +19/-7 |  |
+| 401 | `Bliss-Work/services/integrations-svc/app/db.py` | MISSING-CLEAN | +129/-33 |  |
+| 402 | `Bliss-Work/services/integrations-svc/app/jobs/prune_event_tables.py` | MISSING-CLEAN | +22/-0 |  |
+| 403 | `Bliss-Work/services/integrations-svc/app/middleware.py` | MISSING-CLEAN | +64/-21 |  |
+| 404 | `Bliss-Work/services/integrations-svc/app/routes/oauth.py` | MISSING-CLEAN | +15/-8 |  |
+| 405 | `Bliss-Work/services/integrations-svc/requirements-dev.txt` | MISSING-CLEAN | +1/-0 |  |
+| 406 | `Bliss-Work/services/integrations-svc/tests/test_body_size_limit.py` | NEW-FILE-ABSENT | +93/-0 |  |
+| 407 | `Bliss-Work/services/integrations-svc/tests/test_migration_runner.py` | NEW-FILE-ABSENT | +188/-0 |  |
+| 408 | `Bliss-Work/services/integrations-svc/tests/test_oauth_callback_no_open_txn.py` | NEW-FILE-ABSENT | +105/-0 |  |
+| 409 | `Bliss-Work/services/integrations-svc/tests/test_prune_targets.py` | NEW-FILE-ABSENT | +31/-0 |  |
+| 410 | `Bliss-Work/services/messaging-svc/Dockerfile` | MISSING-CLEAN | +7/-1 |  |
+| 411 | `Bliss-Work/services/messaging-svc/cmd/server/main.go` | MISSING-CLEAN | +7/-0 | HEAD changed this file since base but hunks still match |
+| 412 | `Bliss-Work/services/messaging-svc/internal/api/api.go` | MISSING-CLEAN | +5/-2 | HEAD changed this file since base but hunks still match |
+| 413 | `Bliss-Work/services/messaging-svc/internal/api/api_helpers.go` | MISSING-CLEAN | +1/-1 |  |
+| 414 | `Bliss-Work/services/messaging-svc/internal/api/attachments.go` | MISSING-CLEAN | +7/-0 |  |
+| 415 | `Bliss-Work/services/messaging-svc/internal/api/calls_sweepers.go` | MISSING-CLEAN | +8/-2 |  |
+| 416 | `Bliss-Work/services/messaging-svc/internal/api/channels_query.go` | MISSING-CLEAN | +13/-2 |  |
+| 417 | `Bliss-Work/services/messaging-svc/internal/api/cors_desktop.go` | NEW-FILE-ABSENT | +33/-0 |  |
+| 418 | `Bliss-Work/services/messaging-svc/internal/api/cors_desktop_test.go` | NEW-FILE-ABSENT | +40/-0 |  |
+| 419 | `Bliss-Work/services/messaging-svc/internal/api/internal_channels_write.go` | MISSING-CLEAN | +22/-5 |  |
+| 420 | `Bliss-Work/services/messaging-svc/internal/api/internal_channels_write_http_db_test.go` | MISSING-CLEAN | +74/-0 |  |
+| 421 | `Bliss-Work/services/messaging-svc/internal/api/pagination.go` | MISSING-CLEAN | +19/-0 |  |
+| 422 | `Bliss-Work/services/messaging-svc/internal/api/pagination_test.go` | MISSING-CLEAN | +30/-0 |  |
+| 423 | `Bliss-Work/services/messaging-svc/internal/config/config.go` | MISSING-CLEAN | +27/-7 | HEAD changed this file since base but hunks still match |
+| 424 | `Bliss-Work/services/messaging-svc/internal/config/config_test.go` | MISSING-CLEAN | +24/-0 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 425 | `Bliss-Work/services/messaging-svc/internal/extmail/syncer/worker.go.bak2` | ALREADY-IMPLEMENTED | +0/-417 | .bak2 backup file already deleted by b99459f9 |
+| 426 | `Bliss-Work/services/messaging-svc/internal/kafka/outbox.go` | MISSING-CLEAN | +15/-7 |  |
+| 427 | `Bliss-Work/services/messaging-svc/internal/media/denylist.go` | NEW-FILE-ABSENT | +82/-0 |  |
+| 428 | `Bliss-Work/services/messaging-svc/internal/media/denylist_test.go` | NEW-FILE-ABSENT | +40/-0 |  |
+| 429 | `Bliss-Work/services/messaging-svc/internal/metrics/metrics.go` | MISSING-CLEAN | +42/-2 | HEAD changed this file since base but hunks still match |
+| 430 | `Bliss-Work/services/messaging-svc/internal/metrics/recover_test.go` | NEW-FILE-ABSENT | +29/-0 |  |
+| 431 | `Bliss-Work/services/messaging-svc/internal/store/call_content_scope.go` | NEW-FILE-ABSENT | +38/-0 |  |
+| 432 | `Bliss-Work/services/messaging-svc/internal/store/call_content_scope_test.go` | NEW-FILE-ABSENT | +33/-0 |  |
+| 433 | `Bliss-Work/services/messaging-svc/internal/store/call_recordings.go` | MISSING-CLEAN | +7/-5 |  |
+| 434 | `Bliss-Work/services/messaging-svc/internal/store/call_transcript.go` | MISSING-CLEAN | +2/-1 |  |
+| 435 | `Bliss-Work/services/messaging-svc/internal/store/channels.go` | MISSING-CLEAN | +41/-5 | HEAD changed this file since base but hunks still match |
+| 436 | `Bliss-Work/services/messaging-svc/internal/store/channels_membership.go` | MISSING-CLEAN | +53/-7 |  |
+| 437 | `Bliss-Work/services/messaging-svc/internal/store/channels_page_db_test.go` | NEW-FILE-ABSENT | +75/-0 |  |
+| 438 | `Bliss-Work/services/messaging-svc/internal/store/channels_read.go` | MISSING-CLEAN | +36/-5 |  |
+| 439 | `Bliss-Work/services/messaging-svc/internal/store/migrate_0052_static_test.go` | NEW-FILE-ABSENT | +38/-0 | static test for the drop-index migration; renumber with 448 |
+| 440 | `Bliss-Work/services/messaging-svc/internal/store/migrate_0053_static_test.go` | SUPERSEDED/DIVERGENT | +33/-0 | tree has equivalent migration messaging 0052_task_discussions_rls.sql (committed b99459f9); patch numbers it 0053 |
+| 441 | `Bliss-Work/services/messaging-svc/internal/store/migration_checksum_test.go` | MISSING-CLEAN | +30/-0 |  |
+| 442 | `Bliss-Work/services/messaging-svc/internal/store/org_purge.go` | MISSING-CLEAN | +10/-0 |  |
+| 443 | `Bliss-Work/services/messaging-svc/internal/store/org_purge_tables_test.go` | NEW-FILE-ABSENT | +24/-0 |  |
+| 444 | `Bliss-Work/services/messaging-svc/internal/store/session_timeouts.go` | NEW-FILE-ABSENT | +60/-0 |  |
+| 445 | `Bliss-Work/services/messaging-svc/internal/store/session_timeouts_test.go` | NEW-FILE-ABSENT | +47/-0 |  |
+| 446 | `Bliss-Work/services/messaging-svc/internal/store/store.go` | MISSING-CLEAN | +170/-85 |  |
+| 447 | `Bliss-Work/services/messaging-svc/internal/store/task_discussions_rls_db_test.go` | SUPERSEDED/DIVERGENT | +53/-0 | tree has its own 365-line task_discussions_rls_db_test.go (patch version is 53 lines) |
+| 448 | `Bliss-Work/services/messaging-svc/migrations/0052_drop_duplicate_call_participants_index.sql` | NEW-FILE-ABSENT | +22/-0 | NUMBER COLLISION: tree already has messaging 0052_task_discussions_rls.sql; renumber to 0053 before porting |
+| 449 | `Bliss-Work/services/messaging-svc/migrations/0053_task_discussions_rls.sql` | SUPERSEDED/DIVERGENT | +30/-0 | tree already has the same RLS migration as 0052_task_discussions_rls.sql (apply_org_isolation(task_discussions)); patch version is 0053 + lock_timeout |
+| 450 | `Bliss-Work/services/notification-svc/Dockerfile` | MISSING-CLEAN | +11/-1 |  |
+| 451 | `Bliss-Work/services/notification-svc/cmd/redrive-outbox/main.go` | NEW-FILE-ABSENT | +90/-0 |  |
+| 452 | `Bliss-Work/services/notification-svc/cmd/server/main.go` | MISSING-CLEAN | +16/-5 | applies with offsets (2 hunk(s)); HEAD changed this file since base but hunks still match |
+| 453 | `Bliss-Work/services/notification-svc/cmd/server/main_test.go` | NEW-FILE-ABSENT | +20/-0 |  |
+| 454 | `Bliss-Work/services/notification-svc/internal/consumer/consumer.go` | MISSING-CLEAN | +17/-8 | applies with offsets (4 hunk(s)); HEAD changed this file since base but hunks still match |
+| 455 | `Bliss-Work/services/notification-svc/internal/consumer/poison.go` | MISSING-CLEAN | +6/-5 |  |
+| 456 | `Bliss-Work/services/notification-svc/internal/consumer/retry.go` | NEW-FILE-ABSENT | +72/-0 |  |
+| 457 | `Bliss-Work/services/notification-svc/internal/consumer/retry_test.go` | NEW-FILE-ABSENT | +75/-0 |  |
+| 458 | `Bliss-Work/services/notification-svc/internal/db/db.go` | MISSING-CLEAN | +7/-0 |  |
+| 459 | `Bliss-Work/services/notification-svc/internal/db/session_timeouts.go` | NEW-FILE-ABSENT | +48/-0 |  |
+| 460 | `Bliss-Work/services/notification-svc/internal/db/session_timeouts_test.go` | NEW-FILE-ABSENT | +35/-0 |  |
+| 461 | `Bliss-Work/services/notification-svc/internal/httpapi/httpapi.go` | MISSING-CLEAN | +16/-1 | HEAD changed this file since base but hunks still match |
+| 462 | `Bliss-Work/services/notification-svc/internal/outbox/outbox.go` | MISSING-CLEAN | +239/-46 |  |
+| 463 | `Bliss-Work/services/notification-svc/internal/outbox/outbox_classify_test.go` | NEW-FILE-ABSENT | +93/-0 |  |
+| 464 | `Bliss-Work/services/notification-svc/internal/outbox/outbox_poison_db_test.go` | NEW-FILE-ABSENT | +134/-0 |  |
+| 465 | `Bliss-Work/services/notification-svc/internal/outbox/redrive.go` | NEW-FILE-ABSENT | +119/-0 |  |
+| 466 | `Bliss-Work/services/region-bridge/Dockerfile` | MISSING-CLEAN | +7/-1 |  |
+| 467 | `Bliss-Work/services/shared/jwks_auth/jwks_auth.py` | MISSING-CLEAN | +63/-1 |  |
+| 468 | `Bliss-Work/services/shared/jwks_auth/tests/test_stale_if_error.py` | NEW-FILE-ABSENT | +135/-0 |  |
+| 469 | `Bliss-Work/services/shared/jwtauth/jwks.go` | MISSING-CLEAN | +12/-0 |  |
+| 470 | `Bliss-Work/services/shared/jwtauth/jwks_test.go` | MISSING-CLEAN | +33/-0 |  |
+| 471 | `Bliss-Work/services/shared/jwtauth/jwtauth.go` | MISSING-CLEAN | +1/-1 |  |
+| 472 | `Bliss-Work/services/sticky-relay/Dockerfile` | MISSING-CLEAN | +7/-1 |  |
+| 473 | `Bliss-Work/services/sticky-relay/internal/emit/producer.go` | MISSING-CLEAN | +1/-1 |  |
+| 474 | `Bliss-Work/services/sticky-svc/app/db.py` | MISSING-CLEAN | +129/-33 |  |
+| 475 | `Bliss-Work/services/sticky-svc/app/events.py` | MISSING-CLEAN | +1/-1 |  |
+| 476 | `Bliss-Work/services/sticky-svc/app/middleware.py` | MISSING-CLEAN | +61/-16 |  |
+| 477 | `Bliss-Work/services/sticky-svc/app/outbox.py` | MISSING-CLEAN | +0/-151 |  |
+| 478 | `Bliss-Work/services/sticky-svc/app/routes/pins.py` | MISSING-CLEAN | +1/-1 |  |
+| 479 | `Bliss-Work/services/sticky-svc/tests/test_body_size_limit.py` | NEW-FILE-ABSENT | +65/-0 |  |
+| 480 | `Bliss-Work/services/sticky-svc/tests/test_migration_runner.py` | NEW-FILE-ABSENT | +188/-0 |  |
+| 481 | `Bliss-Work/services/task-svc/app/db.py` | MISSING-CLEAN | +129/-33 | applies with offsets (3 hunk(s)); HEAD changed this file since base but hunks still match |
+| 482 | `Bliss-Work/services/task-svc/app/errors.py` | MISSING-CONFLICT | +30/-0 | 2/2 hunks fail; changed by post-base commits |
+| 483 | `Bliss-Work/services/task-svc/app/middleware.py` | MISSING-CONFLICT | +61/-16 | 2/2 hunks fail; changed by post-base commits |
+| 484 | `Bliss-Work/services/task-svc/app/outbox.py` | MISSING-CLEAN | +0/-151 |  |
+| 485 | `Bliss-Work/services/task-svc/app/projects.py` | MISSING-CONFLICT | +65/-2 | 1/4 hunks fail; changed by post-base commits |
+| 486 | `Bliss-Work/services/task-svc/app/routes/participants.py` | MISSING-CLEAN | +1/-1 | applies with offsets (1 hunk(s)); HEAD changed this file since base but hunks still match |
+| 487 | `Bliss-Work/services/task-svc/app/routes/reassign.py` | MISSING-CLEAN | +6/-2 | applies with offsets (2 hunk(s)); HEAD changed this file since base but hunks still match |
+| 488 | `Bliss-Work/services/task-svc/app/routes/tasks_write.py` | MISSING-CLEAN | +41/-4 | applies with offsets (9 hunk(s)); HEAD changed this file since base but hunks still match |
+| 489 | `Bliss-Work/services/task-svc/app/schedule_worker.py` | MISSING-CLEAN | +233/-75 |  |
+| 490 | `Bliss-Work/services/task-svc/app/schemas.py` | MISSING-CLEAN | +14/-0 | HEAD changed this file since base but hunks still match |
+| 491 | `Bliss-Work/services/task-svc/migrations/022_task_schedules_recurrence_tz.sql` | NEW-FILE-ABSENT | +5/-0 |  |
+| 492 | `Bliss-Work/services/task-svc/migrations/023_task_schedules_lease_origin.sql` | NEW-FILE-ABSENT | +10/-0 |  |
+| 493 | `Bliss-Work/services/task-svc/migrations/024_task_schedules_project_access_verified.sql` | NEW-FILE-ABSENT | +8/-0 |  |
+| 494 | `Bliss-Work/services/task-svc/tests/integration/conftest.py` | MISSING-CLEAN | +9/-1 |  |
+| 495 | `Bliss-Work/services/task-svc/tests/integration/test_projects.py` | MISSING-CLEAN | +36/-1 |  |
+| 496 | `Bliss-Work/services/task-svc/tests/integration/test_schedule_worker_dead_channels.py` | MISSING-CLEAN | +56/-0 |  |
+| 497 | `Bliss-Work/services/task-svc/tests/test_body_size_limit.py` | NEW-FILE-ABSENT | +65/-0 |  |
+| 498 | `Bliss-Work/services/task-svc/tests/test_malformed_id_handler.py` | NEW-FILE-ABSENT | +50/-0 |  |
+| 499 | `Bliss-Work/services/task-svc/tests/test_migration_runner.py` | NEW-FILE-ABSENT | +188/-0 |  |
+| 500 | `Bliss-Work/services/task-svc/tests/test_project_access.py` | NEW-FILE-ABSENT | +133/-0 |  |
+| 501 | `Bliss-Work/services/task-svc/tests/test_schedule_worker.py` | MISSING-CLEAN | +211/-1 |  |
+| 502 | `Bliss-Work/services/telemetry-svc/app/db.py` | MISSING-CLEAN | +129/-33 |  |
+| 503 | `Bliss-Work/services/telemetry-svc/app/jobs/rollup.py` | MISSING-CLEAN | +4/-1 |  |
+| 504 | `Bliss-Work/services/telemetry-svc/app/middleware.py` | MISSING-CLEAN | +61/-16 |  |
+| 505 | `Bliss-Work/services/telemetry-svc/tests/test_body_size_limit.py` | NEW-FILE-ABSENT | +65/-0 |  |
+| 506 | `Bliss-Work/services/telemetry-svc/tests/test_migration_runner.py` | NEW-FILE-ABSENT | +188/-0 |  |
+| 507 | `Bliss-Work/services/telemetry-svc/tests/test_rollup_sql.py` | MISSING-CLEAN | +8/-1 |  |
+| 508 | `Bliss-Work/services/ws-gateway/Dockerfile` | MISSING-CLEAN | +7/-1 |  |
+| 509 | `Bliss-Work/services/ws-gateway/cmd/ws-gateway/main.go` | MISSING-CLEAN | +51/-2 | applies with offsets (4 hunk(s)); HEAD changed this file since base but hunks still match |
+| 510 | `Bliss-Work/services/ws-gateway/internal/auth/auth.go` | MISSING-CLEAN | +1/-1 | HEAD changed this file since base but hunks still match |
+| 511 | `Bliss-Work/services/ws-gateway/internal/auth/jwks.go` | MISSING-CLEAN | +12/-0 |  |
+| 512 | `Bliss-Work/services/ws-gateway/internal/config/config.go` | MISSING-CLEAN | +40/-4 |  |
+| 513 | `Bliss-Work/services/ws-gateway/internal/config/config_test.go` | NEW-FILE-ABSENT | +42/-0 |  |
+| 514 | `Bliss-Work/services/ws-gateway/internal/contract/contract.go` | MISSING-CLEAN | +10/-3 |  |
+| 515 | `Bliss-Work/services/ws-gateway/internal/contract/contract_test.go` | MISSING-CLEAN | +48/-1 |  |
+| 516 | `Bliss-Work/services/ws-gateway/internal/hub/hub_test.go` | NEW-FILE-ABSENT | +44/-0 |  |
+| 517 | `Bliss-Work/services/ws-gateway/internal/server/handle_wsticket.go` | MISSING-CLEAN | +21/-2 |  |
+| 518 | `Bliss-Work/services/ws-gateway/internal/server/origin.go` | MISSING-CLEAN | +1/-1 |  |
+| 519 | `Bliss-Work/services/ws-gateway/internal/server/origin_desktop_switch_test.go` | NEW-FILE-ABSENT | +23/-0 |  |
+| 520 | `Bliss-Work/services/ws-gateway/internal/server/presence_http.go` | MISSING-CLEAN | +20/-15 |  |
+| 521 | `Bliss-Work/services/ws-gateway/internal/server/presence_http_test.go` | NEW-FILE-ABSENT | +96/-0 |  |
+| 522 | `Bliss-Work/services/ws-gateway/internal/server/server.go` | MISSING-CLEAN | +4/-1 |  |
+| 523 | `Bliss-Work/services/ws-gateway/internal/store/groupguard.go` | NEW-FILE-ABSENT | +78/-0 |  |
+| 524 | `Bliss-Work/services/ws-gateway/internal/store/groupguard_test.go` | NEW-FILE-ABSENT | +45/-0 |  |
+| 525 | `Bliss-Work/services/ws-gateway/internal/store/outbox.go` | MISSING-CLEAN | +4/-3 | HEAD changed this file since base but hunks still match |
+| 526 | `Bliss-Work/services/ws-gateway/internal/store/presence.go` | MISSING-CLEAN | +40/-0 |  |
+| 527 | `Bliss-Work/verify_super_admin_password.py` | MISSING-CLEAN | +26/-11 |  |
+| 528 | `README.md` | MISSING-CLEAN | +1/-1 |  |

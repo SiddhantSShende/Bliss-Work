@@ -23,7 +23,7 @@ from .db import engine
 from .logging_config import log
 from .schemas import CustomThemeDefinition, SessionDTO, ThemePrefs, UserDTO
 from .security.keys import mint_access_token
-from .security.passwords import hash_password_async, verify_password_async
+from .security.passwords import hash_password_async, hash_password_signup_async, verify_password_async
 
 
 async def set_org_guc(conn: AsyncConnection, org_id: str) -> None:
@@ -1181,7 +1181,16 @@ async def default_membership(conn: AsyncConnection, identity) -> str | None:
     in the ORDER BY. Sorting by `(status = 'active') DESC` — as this did before
     member suspension existed — returns a suspended membership whenever no
     active one remains, which would have let a suspended user log straight in.
+
+    A membership whose organization cannot be entered (subscription suspended for
+    a non-admin, or deletion pending for a non-owner — the two refusals in
+    `build_session`) is passed over in favour of the next usable one. Without
+    that, one org's billing or deletion state locked a multi-org user out of
+    EVERY org: login picked the unusable last-used org, `build_session` raised
+    403, and `touch_last_user` never moved. When no membership is usable the
+    original choice is returned, so the caller's specific 403 still explains why.
     """
+    ordered: list[str] = []
     if identity.last_user_id:
         row = (
             await conn.execute(
@@ -1193,17 +1202,25 @@ async def default_membership(conn: AsyncConnection, identity) -> str | None:
             )
         ).first()
         if row:
-            return str(row.id)
-    row = (
+            ordered.append(str(row.id))
+    rows = (
         await conn.execute(
             text(
                 "SELECT id FROM users WHERE identity_id = :iid AND status = 'active' "
-                "ORDER BY created_at ASC LIMIT 1"
+                "ORDER BY created_at ASC"
             ),
             {"iid": str(identity.id)},
         )
-    ).first()
-    return str(row.id) if row else None
+    ).all()
+    ordered.extend(str(r.id) for r in rows if str(r.id) not in ordered)
+    if not ordered:
+        return None
+    if len(ordered) == 1:
+        return ordered[0]
+    for user_id in ordered:
+        if not await org_pending_deletion(conn, user_id) and not await org_subscription_blocks(conn, user_id):
+            return user_id
+    return ordered[0]
 
 
 async def has_any_membership(conn: AsyncConnection, identity_id: str) -> bool:
@@ -1384,6 +1401,26 @@ async def record_failed_attempts():
         raise failure.http_exc from failure
 
 
+async def prehash_for_new_identity(email: str, password: str) -> str | None:
+    """Hash a NEW workspace owner's password BEFORE the caller opens its write transaction.
+
+    `POST /auth/orgs` used to hash inside its transaction, i.e. while holding a pooled DB connection, so every
+    request queued for a hash thread was also sitting on a connection (pool: 5 + 5) - which is why the hash queue
+    had to stay shallow. Here the connection is used only for a one-row existence check and is released before the
+    hash starts; the hash runs on the separate sign-up bulkhead (own thread, own bounded queue).
+
+    Returns the hash, or None when the email already has an identity (the caller's transaction then VERIFIES the
+    password, as it always did, and a hash would be wasted). A race (identity created or removed between this check
+    and the transaction) is harmless: `resolve_or_create_identity` falls back to hashing/verifying inline.
+    """
+    bidx = cryptor().blind_index(email)
+    async with engine.connect() as conn:
+        exists = (await conn.execute(text("SELECT 1 FROM identities WHERE email_bidx = :b"), {"b": bidx})).first() is not None
+    if exists:
+        return None
+    return await hash_password_signup_async(password)
+
+
 async def resolve_or_create_identity(
     conn: AsyncConnection,
     email_bidx: bytes,
@@ -1391,6 +1428,7 @@ async def resolve_or_create_identity(
     *,
     new_identity_email_verified: bool,
     already_registered_error: HTTPException,
+    prehashed: str | None = None,
 ) -> tuple[str, str, bool, bool]:
     """Find-or-create the identity row behind a signup email.
 
@@ -1422,7 +1460,9 @@ async def resolve_or_create_identity(
     ).first()
     if existing_ident is None:
         identity_id = new_uuid()
-        ph = await hash_password_async(password)
+        # `prehashed` is the hash of THIS password computed before the transaction (create_org); never a verify
+        # result, so using it cannot skip a password check for an existing identity.
+        ph = prehashed or await hash_password_async(password)
         try:
             # SAVEPOINT: two concurrent callers for the same brand-new email
             # (two invite-accepts, or a signup racing an accept) both see no

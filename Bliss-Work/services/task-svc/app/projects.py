@@ -25,6 +25,64 @@ class ProjectResolution:
     created: bool
 
 
+# Who may see a project and, since 2026-12-09, who may FILE work into it: its creator, or
+# a sender/assignee of one of its tasks or schedules (people an authorized member
+# explicitly allocated work to). Needs the bind parameter :me and the alias `p`.
+AUTHORIZED_PROJECT_SQL = (
+    "("
+    "p.created_by = :me"
+    # A standalone-created project (Section 6.4) has no task or schedule yet —
+    # its own creator must still be able to see it, same as they always could
+    # complete it (_can_complete, below) regardless of task/schedule history.
+    " OR EXISTS ("
+    "SELECT 1 FROM tasks t "
+    "WHERE t.org_id = p.org_id AND t.project_id = p.id "
+    "AND (t.sender_id = :me OR EXISTS ("
+    "SELECT 1 FROM task_assignees ta "
+    "WHERE ta.org_id = t.org_id AND ta.task_id = t.id AND ta.assignee_id = :me"
+    "))"
+    ")"
+    " OR EXISTS ("
+    "SELECT 1 FROM task_schedules s "
+    "WHERE s.org_id = p.org_id AND s.project_id = p.id "
+    "AND (s.sender_id = :me OR :me = ANY(s.assignee_ids))"
+    ")"
+    ")"
+)
+
+
+PROJECT_ACCESS_DENIED = (
+    "this project already exists and you are not a member of it; "
+    "ask its owner or an org admin to add you"
+)
+
+
+async def require_project_access(db, org_id: str, project_id: str, me: str, roles) -> None:
+    """Refuse to file work into (and thereby be added to the private channel of) an
+    EXISTING project the caller is not part of.
+
+    Allowed: an org admin, the project's creator, or someone already authorized by the
+    predicate above (sender/assignee of a task or schedule in it). Before this, any org
+    member could name an existing project (by title, newProjectName, projectId or a
+    create-project name collision), put themselves on a task in it, and so be synced
+    into its private channel and see its analytics (TEN-01 / DA-02). 403 and not 404:
+    the caller already knows the name; the message tells them how to get access.
+    """
+    if "org_admin" in (roles or ()):
+        return
+    allowed = (
+        await db.execute(
+            text(
+                "SELECT 1 FROM projects p WHERE p.id = :pid AND p.org_id = :org AND "
+                + AUTHORIZED_PROJECT_SQL
+            ),
+            {"pid": project_id, "org": org_id, "me": me},
+        )
+    ).first()
+    if allowed is None:
+        raise HTTPException(status_code=403, detail=PROJECT_ACCESS_DENIED)
+
+
 def normalize_project_name(name: str) -> str:
     return re.sub(r"\s+", " ", name.strip())
 
@@ -102,7 +160,7 @@ async def fetch_channel_members(channel_id: str, org_id: str, caller_id: str) ->
 
 
 async def resolve_or_create_project(
-    org_id: str, creator_id: str, raw_name: str
+    org_id: str, creator_id: str, raw_name: str, actor_roles=()
 ) -> ProjectResolution:
     """Resolve one org-scoped project and create its private channel atomically.
 
@@ -127,6 +185,7 @@ async def resolve_or_create_project(
         if existing is not None:
             if existing.channel_id is None:
                 raise HTTPException(status_code=503, detail="project channel is not ready; retry task creation")
+            await require_project_access(db, org_id, str(existing.id), creator_id, actor_roles)
             existing_name = await cryptor().decrypt(db, org_id, existing.name_enc)
             await _ensure_project_channel_link(db, org_id, str(existing.id), str(existing.channel_id))
             await db.commit()
@@ -149,6 +208,7 @@ async def resolve_or_create_project(
         if existing is not None:
             if existing.channel_id is None:
                 raise HTTPException(status_code=503, detail="project channel is not ready; retry task creation")
+            await require_project_access(db, org_id, str(existing.id), creator_id, actor_roles)
             existing_name = await cryptor().decrypt(db, org_id, existing.name_enc)
             await _ensure_project_channel_link(db, org_id, str(existing.id), str(existing.channel_id))
             await db.commit()

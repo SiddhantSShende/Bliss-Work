@@ -162,7 +162,16 @@ async def test_full_remote_change_flow_without_any_client_rebuild(world):
         r = await _client_cfg(c, world.user_a, version="0.3.27")
         assert r.status_code == 200, r.text
         base = r.json()
-        assert base["configVersion"] == 0 and all(base["features"].values())
+        # Nothing configured = catalogue defaults. Everything is on EXCEPT the deliberately deferred External Mail V2
+        # feature (default OFF, docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md); a second off-by-default feature
+        # appearing here would be a new, unreviewed deferral, so the set is pinned.
+        from app.feature_control.catalogue import FEATURES
+
+        deferred = {f.id for f in FEATURES if not f.default}
+        assert deferred == {"feature.mail.external"}
+        assert base["configVersion"] == 0
+        assert all(v is False for k, v in base["features"].items() if k in deferred)
+        assert all(v is True for k, v in base["features"].items() if k not in deferred)
         assert base["version"]["state"] == "ok"
         etag0 = r.headers["etag"]
         assert base["etag"] == etag0  # the body carries the validator the client sends back

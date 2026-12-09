@@ -18,6 +18,7 @@ import pytest
 from fastapi import HTTPException, Response
 from starlette.requests import Request
 
+from app import service as auth_service
 from app.routes import auth as auth_routes
 from app.routes import captcha_service as cs
 from app.schemas import CreateOrgRequest, LoginRequest
@@ -45,6 +46,13 @@ class _EngineNeverTouched:
 @pytest.fixture(autouse=True)
 def _no_db_access(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(auth_routes, "engine", _EngineNeverTouched())
+    # create_org pre-hashes through service.prehash_for_new_identity, which opens its own (short) connection on
+    # service.engine BEFORE auth_routes' write transaction - so a request that passes the gate may legitimately
+    # reach the DB through either module. Both are stubbed, so "reached the DB" is still observable.
+    monkeypatch.setattr(auth_service, "engine", _EngineNeverTouched())
+    # ...and the blind index it computes first needs a cryptor; this file never initialises one (it passed only
+    # when an earlier test in the same process happened to), so give the pre-hash step a stand-in.
+    monkeypatch.setattr(auth_service, "cryptor", lambda: type("_C", (), {"blind_index": staticmethod(lambda v: b"x")})())
 
 
 async def test_login_without_captcha_is_rejected_before_touching_the_db() -> None:
@@ -81,7 +89,7 @@ async def test_login_with_valid_captcha_reaches_past_the_gate() -> None:
         captchaId=captcha_id,
         captchaValue="AbCdEf12",
     )
-    with pytest.raises(AssertionError, match="engine.begin"):
+    with pytest.raises(AssertionError, match=r"engine\.(begin|connect)\(\) was called"):
         await auth_routes.login(body, Response(), _bare_request())
 
 
@@ -126,7 +134,7 @@ async def test_registration_with_valid_captcha_reaches_past_the_gate() -> None:
         captchaId=captcha_id,
         captchaValue="AbCdEf12",
     )
-    with pytest.raises(AssertionError, match="engine.begin"):
+    with pytest.raises(AssertionError, match=r"engine\.(begin|connect)\(\) was called"):
         await auth_routes.create_org(body, Response())
 
 
@@ -152,7 +160,7 @@ async def test_exempt_platform_login_needs_no_captcha(platform: str) -> None:
     body = LoginRequest(
         email="someone@example.com", password="whatever123!", clientPlatform=platform
     )
-    with pytest.raises(AssertionError, match="engine.begin"):
+    with pytest.raises(AssertionError, match=r"engine\.(begin|connect)\(\) was called"):
         await auth_routes.login(body, Response(), _bare_request())
 
 
@@ -180,7 +188,7 @@ async def test_captcha_required_platform_still_passes_with_a_valid_captcha(platf
         captchaValue="AbCdEf12",
         clientPlatform=platform,
     )
-    with pytest.raises(AssertionError, match="engine.begin"):
+    with pytest.raises(AssertionError, match=r"engine\.(begin|connect)\(\) was called"):
         await auth_routes.login(body, Response(), _bare_request())
 
 
@@ -194,7 +202,7 @@ async def test_exempt_platform_with_a_wrong_captcha_is_not_rejected() -> None:
         captchaValue="nope",
         clientPlatform="macos",
     )
-    with pytest.raises(AssertionError, match="engine.begin"):
+    with pytest.raises(AssertionError, match=r"engine\.(begin|connect)\(\) was called"):
         await auth_routes.login(body, Response(), _bare_request())
 
 

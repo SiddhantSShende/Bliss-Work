@@ -10,4 +10,6 @@ requires-python = ">=3.13"
 dependencies = ["httpx"]
 
 [tool.setuptools]
-py-modules = ["resilience"]
+# resilient_limiter needs slowapi + limits, which only the services that import it install (deliberately not a hard dependency
+# here: email-worker and billing-svc use `resilience` without slowapi).
+py-modules = ["resilience", "resilient_limiter"]

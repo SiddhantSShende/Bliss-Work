@@ -1,6 +1,7 @@
 package media
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -156,5 +157,33 @@ func TestGrantKindSurvivesTheRoundTripAndDefaultsToAttachment(t *testing.T) {
 	}
 	if got.Kind != KindAttachment {
 		t.Fatalf("an attachment grant must carry no kind, got %q", got.Kind)
+	}
+}
+
+// GO-01: the admin flag rides inside the MAC. It round-trips, it defaults to
+// false for tokens minted before the field existed, and flipping it in the payload
+// breaks the signature (so a holder cannot promote their own link).
+func TestGrantAdminFlagRoundTripsAndCannotBeForged(t *testing.T) {
+	s, err := NewSigner(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+	exp := time.Now().Add(time.Minute)
+
+	adm, err := s.Verify(s.Sign(Grant{AttachmentID: "rec-1", OrgID: "o", UserID: "u", Exp: exp, Kind: KindRecording, Admin: true}))
+	if err != nil || !adm.Admin {
+		t.Fatalf("admin grant: admin=%v err=%v, want admin=true", adm != nil && adm.Admin, err)
+	}
+	plain, err := s.Verify(s.Sign(Grant{AttachmentID: "rec-1", OrgID: "o", UserID: "u", Exp: exp, Kind: KindRecording}))
+	if err != nil || plain.Admin {
+		t.Fatalf("non-admin grant: admin=%v err=%v, want admin=false", plain != nil && plain.Admin, err)
+	}
+
+	// Forge: re-encode the non-admin payload with "m":true and keep the old MAC.
+	tok := s.Sign(Grant{AttachmentID: "rec-1", OrgID: "o", UserID: "u", Exp: exp, Kind: KindRecording})
+	_, mac, _ := strings.Cut(tok, ".")
+	forgedPayload, _ := json.Marshal(wire{A: "rec-1", O: "o", U: "u", E: exp.Unix(), K: KindRecording, M: true})
+	if _, err := s.Verify(b64.EncodeToString(forgedPayload) + "." + mac); err == nil {
+		t.Fatal("a payload edited to claim admin verified; the flag must be covered by the MAC")
 	}
 }

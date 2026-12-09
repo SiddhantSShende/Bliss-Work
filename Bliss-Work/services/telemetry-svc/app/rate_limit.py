@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from slowapi import Limiter
+from resilient_limiter import ResilientLimiter
 from slowapi.errors import RateLimitExceeded
 
 from client_ip import rate_limit_key as _rate_limit_key
@@ -26,7 +26,9 @@ def rate_limit_key(request: Request) -> str:
     return _rate_limit_key(request, settings.trusted_proxy_hops)
 
 
-limiter = Limiter(
+_STORAGE_OPTIONS = {"socket_timeout": 0.25, "socket_connect_timeout": 0.25}
+
+limiter = ResilientLimiter(
     key_func=rate_limit_key,
     default_limits=["600/minute"],  # global per-key safety net
     headers_enabled=True,
@@ -37,10 +39,14 @@ limiter = Limiter(
     # which is precisely when they matter. Falls back to in-process when no
     # Redis is configured, which is the correct behaviour for a single instance.
     #
-    # swallow_errors fails OPEN on a Redis blip: serving unlimited beats
+    # The limiter fails OPEN on a Redis blip (ResilientLimiter, RL-01): serving unlimited beats
     # 500-ing every request because the limiter's store is unreachable.
     storage_uri=settings.slowapi_storage_uri or settings.redis_url or "memory://",
-    swallow_errors=True,
+    # RL-01: ResilientLimiter (services/shared/resilience/resilient_limiter.py) replaces slowapi's swallow_errors, which
+    # left `request.state.view_rate_limit` unset when the store failed and turned every request into a 500 AFTER the
+    # handler had run. A store outage now degrades to a per-process limiter; unrelated exceptions are not swallowed.
+    # Bound every storage call: redis-py's default is to block forever, and this limiter is synchronous on the event loop.
+    storage_options=_STORAGE_OPTIONS,
 )
 
 

@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, TypeVar
 
@@ -172,8 +173,8 @@ _QUEUE_WAIT_SECONDS = Histogram(
     "Time an Argon2 operation waited for a worker before it started.",
     buckets=(0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0),
 )
-_ACTIVE = Gauge("argon2_active_operations", "Argon2 operations currently running on the worker pool.")
-_QUEUED = Gauge("argon2_queue_depth", "Argon2 operations waiting for a worker.")
+_ACTIVE = Gauge("argon2_active_operations", "Argon2 operations currently running on the worker pool.", multiprocess_mode="livesum")
+_QUEUED = Gauge("argon2_queue_depth", "Argon2 operations waiting for a worker.", multiprocess_mode="livesum")
 _REJECTED = Counter(
     "argon2_admission_rejected_total",
     "Argon2 operations refused by the bulkhead.",
@@ -203,8 +204,21 @@ class _Ticket:
             self._b.admitted -= 1
 
 
+_BULKHEADS: "weakref.WeakSet[_Bulkhead]" = weakref.WeakSet()
+
+
+def _publish_gauges() -> None:
+    """The two gauges describe the whole process, so they are the SUM over every bulkhead (login and signup pools
+    would otherwise overwrite each other's value)."""
+    _ACTIVE.set(sum(b.running for b in _BULKHEADS))
+    _QUEUED.set(sum(b.waiting for b in _BULKHEADS))
+
+
 class _Bulkhead:
-    def __init__(self, workers: int, max_queue: int, max_wait: float) -> None:
+    def __init__(self, workers: int, max_queue: int, max_wait: float, *, reason_prefix: str = "") -> None:
+        # `reason_prefix` namespaces the refusal reasons of a secondary pool ("signup_queue_full") so that an
+        # operator can tell WHICH admission class refused; the primary (login) pool keeps its original names.
+        self._prefix = reason_prefix
         self.workers = max(1, workers)
         self.max_queue = max(0, max_queue)
         self.max_wait = max_wait
@@ -215,6 +229,7 @@ class _Bulkhead:
         self.waiting = 0
         # Tickets handed out by `admit()` (see below). Plain int: only touched on the event loop.
         self.admitted = 0
+        _BULKHEADS.add(self)
 
     @property
     def capacity(self) -> int:
@@ -231,8 +246,8 @@ class _Bulkhead:
         at once, holding nothing. Release it (``ticket.release()``) when the request is done.
         """
         if self.admitted >= self.capacity:
-            _REJECTED.labels("queue_full").inc()
-            raise PasswordHashingBusy("queue_full")
+            _REJECTED.labels(self._prefix + "queue_full").inc()
+            raise PasswordHashingBusy(self._prefix + "queue_full")
         self.admitted += 1
         return _Ticket(self)
 
@@ -246,25 +261,25 @@ class _Bulkhead:
     async def run(self, op: str, fn: Callable[[], _T]) -> _T:
         sem = self._semaphore()
         if sem.locked() and self.waiting >= self.max_queue:
-            _REJECTED.labels("queue_full").inc()
-            raise PasswordHashingBusy("queue_full")
+            _REJECTED.labels(self._prefix + "queue_full").inc()
+            raise PasswordHashingBusy(self._prefix + "queue_full")
         queued_at = time.monotonic()
         self.waiting += 1
-        _QUEUED.set(self.waiting)
+        _publish_gauges()
         try:
             try:
                 await asyncio.wait_for(sem.acquire(), self.max_wait)
             except asyncio.TimeoutError:
-                _REJECTED.labels("wait_timeout").inc()
-                raise PasswordHashingBusy("wait_timeout") from None
+                _REJECTED.labels(self._prefix + "wait_timeout").inc()
+                raise PasswordHashingBusy(self._prefix + "wait_timeout") from None
         finally:
             self.waiting -= 1
-            _QUEUED.set(self.waiting)
+            _publish_gauges()
         _QUEUE_WAIT_SECONDS.observe(time.monotonic() - queued_at)
 
         loop = asyncio.get_running_loop()
         self.running += 1
-        _ACTIVE.set(self.running)
+        _publish_gauges()
 
         def timed() -> _T:
             t0 = time.monotonic()
@@ -277,7 +292,7 @@ class _Bulkhead:
             cf = self._pool.submit(timed)
         except BaseException:
             self.running -= 1
-            _ACTIVE.set(self.running)
+            _publish_gauges()
             sem.release()
             raise
 
@@ -287,7 +302,7 @@ class _Bulkhead:
             # `workers` hashes run at once.
             def _release() -> None:
                 self.running -= 1
-                _ACTIVE.set(self.running)
+                _publish_gauges()
                 sem.release()
 
             try:
@@ -300,6 +315,19 @@ class _Bulkhead:
 
 
 _bulkhead = _Bulkhead(settings.argon2_max_concurrent, settings.argon2_max_queue, settings.argon2_queue_wait_s)
+
+# A SEPARATE admission class for workspace creation (`POST /auth/orgs`). It has its own hash thread(s) and its own
+# bounded queue, so (a) a burst of sign-ups cannot take the login pool's threads or queue places and (b) logins
+# cannot refuse a sign-up. It is bounded exactly like the login pool - running <= workers, waiting <= max_queue,
+# a waiter is refused after `max_wait` - so it is NOT an unbounded queue; it is a second, smaller bulkhead.
+# Callers must hash BEFORE they hold a database connection (see routes.auth.create_org); otherwise a deeper queue
+# would just be a deeper pile of pooled connections.
+_signup_bulkhead = _Bulkhead(
+    settings.argon2_signup_max_concurrent,
+    settings.argon2_signup_max_queue,
+    settings.argon2_signup_queue_wait_s,
+    reason_prefix="signup_",
+)
 
 
 async def password_hashing_admission():
@@ -328,6 +356,11 @@ async def password_hashing_admission():
 
 async def hash_password_async(password: str) -> str:
     return await _bulkhead.run("hash", lambda: _hasher.hash(password))
+
+
+async def hash_password_signup_async(password: str) -> str:
+    """Hash for a NEW workspace owner on the sign-up bulkhead (own thread, own bounded queue)."""
+    return await _signup_bulkhead.run("hash", lambda: _hasher.hash(password))
 
 
 async def verify_password_async(stored_hash: str, password: str) -> bool:

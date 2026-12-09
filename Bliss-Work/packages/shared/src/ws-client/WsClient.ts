@@ -104,6 +104,12 @@ const REPLAY_RETRY_MAX_MS = 60_000;
 /** Used when a retryable failure carries no hint, and for the one retry after the
  *  gateway rejected our cursor: it must clear the gateway's minimum hello spacing. */
 const REPLAY_RETRY_DEFAULT_MS = 11_000;
+/** The close reason the gateway gives a socket whose holder's role, standing or
+ *  ownership changed after the token was minted (hub.CloseUserBelow, and the
+ *  ping-tick backstop in writeloop.go), always with code 1008. The token in
+ *  hand is still inside its `exp`, but the gateway will refuse it at the next
+ *  handshake — only a refresh produces one it will accept. */
+const CLOSE_REASON_AUTHZ_CHANGED = "authorization changed";
 
 export class WsClient {
   private ws?: WebSocket;
@@ -173,6 +179,13 @@ export class WsClient {
    *  last accepted `auth.renew`). Used to tell a genuinely newer token from the
    *  one the gateway already holds. */
   private authToken = "";
+  /** The next dial must use a freshly refreshed token even though the one in hand
+   *  is inside its `exp` — see CLOSE_REASON_AUTHZ_CHANGED and noteClose(). */
+  private refreshBeforeDial = false;
+  /** The one refresh a run of failed handshakes is allowed has been spent. Cleared
+   *  when a socket opens, so a gateway that is simply down costs one refresh per
+   *  outage, not one per backoff step. */
+  private handshakeRefreshSpent = false;
   /** The renewal in flight, if any. One per socket: nudges that arrive while it
    *  is pending are ignored, so a repeated request or a racing timer can never
    *  start a second refresh. */
@@ -318,7 +331,15 @@ export class WsClient {
     // realtime messaging silently dies. So refresh up-front whenever the token
     // is missing or (near-)expired. refreshToken is single-flight in the caller,
     // so this can't double-spend the rotating refresh token.
-    if (this.opts.refreshToken && isExpiredJwt(token)) {
+    //
+    // `exp` is not the only way a token goes bad: a revoked session or a role /
+    // standing change makes the gateway refuse a token that is still inside its
+    // lifetime (`stale_authorization`). noteClose() flags those, and `forced`
+    // refreshes once for them instead of redialling the same refused token at
+    // every backoff step until some unrelated REST 401 happens to refresh it.
+    const forced = this.refreshBeforeDial;
+    this.refreshBeforeDial = false;
+    if (this.opts.refreshToken && (forced || isExpiredJwt(token))) {
       this.setStatus("reauth");
       try {
         const fresh = await this.opts.refreshToken();
@@ -358,12 +379,15 @@ export class WsClient {
       if (ws.readyState === 0) ws.close();
     }, CONNECT_TIMEOUT_MS);
 
+    let opened = false;
     ws.onopen = () => {
       clearTimeout(connectTimer);
       if (this.ws !== ws || this.stopped || generation !== this.generation) {
         if (ws.readyState < 2) ws.close();
         return;
       }
+      opened = true;
+      this.handshakeRefreshSpent = false;
       // Not `attempt = 0` yet: the backoff only resets once this socket has
       // survived STABLE_AFTER_MS (see there).
       if (this.stableTimer) clearTimeout(this.stableTimer);
@@ -384,12 +408,13 @@ export class WsClient {
       if (this.ws === ws && generation === this.generation) void this.handleMessage(ev.data, ws);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev?: { reason?: string }) => {
       clearTimeout(connectTimer);
       // A socket close()/connect() already replaced (an org switch) finishes
       // closing LATER. Acting on it would report "closed" while the new socket is
       // up, stop that socket's heartbeat, and queue a reconnect.
       if (this.ws !== ws) return;
+      this.noteClose(opened, ev?.reason);
       this.ws = undefined;
       this.clearRenewal();
       if (this.stableTimer) clearTimeout(this.stableTimer);
@@ -405,6 +430,28 @@ export class WsClient {
     ws.onerror = () => {
       // onclose follows; reconnect handled there.
     };
+  }
+
+  /**
+   * Decide, from how a socket ended, whether the next dial needs a fresh token.
+   *
+   *  - The gateway closed an OPEN socket as "authorization changed": certain, so
+   *    refresh before redialling (the old token would be refused at the handshake).
+   *  - A socket that never opened: the browser hides the handshake's HTTP status,
+   *    so a 401 for a stale token is indistinguishable from an outage. Spend ONE
+   *    refresh per run of failed handshakes on the chance that it is the former;
+   *    the allowance returns when a socket opens.
+   *
+   * Never refreshes in a loop: refreshToken is single-flight and circuit-broken by
+   * the host, and a refresh that cannot help falls back to the existing token.
+   */
+  private noteClose(opened: boolean, reason: string | undefined) {
+    if (opened && reason === CLOSE_REASON_AUTHZ_CHANGED) {
+      this.refreshBeforeDial = true;
+    } else if (!opened && !this.handshakeRefreshSpent) {
+      this.refreshBeforeDial = true;
+      this.handshakeRefreshSpent = true;
+    }
   }
 
   /** Ask for the catch-up burst. Prefer our own high-water mark over the host's

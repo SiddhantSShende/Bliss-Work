@@ -44,7 +44,7 @@ from . import captcha_service, mfa_service, session_events
 from .account_service import create_email_verification_tx
 from .cookies import REFRESH_COOKIE, clear_refresh_cookie, set_refresh_cookie
 from .directory_service import InvalidUserIds, parse_user_ids
-from .members_service import leave_org_tx
+from .members_service import leave_org_tx, require_live_member
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -61,6 +61,9 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO |
     await captcha_service.verify_and_consume(body.captchaId, body.captchaValue)
     if not password_meets_policy(body.password):
         raise HTTPException(status_code=422, detail=PASSWORD_POLICY_MESSAGE)
+    # A new owner's password is hashed HERE, before any transaction, on the sign-up bulkhead (see
+    # service.prehash_for_new_identity); an existing identity gets None and is verified inside, as before.
+    prehashed = await service.prehash_for_new_identity(str(body.email), body.password)
     # record_failed_attempts BEFORE engine.begin(): see service.FailedAttempt.
     # resolve_or_create_identity's password check raises it on a bad password.
     async with service.record_failed_attempts(), engine.begin() as conn:
@@ -147,6 +150,7 @@ async def create_org(body: CreateOrgRequest, response: Response) -> SessionDTO |
             already_registered_error=HTTPException(
                 status.HTTP_401_UNAUTHORIZED, "invalid credentials"
             ),
+            prehashed=prehashed,
         )
         await conn.execute(
             text(
@@ -646,6 +650,11 @@ async def switch_org(
         iid = await service.identity_id_for_user(conn, principal.user_id)
         if iid is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "cannot switch organizations")
+        # An access token alone must not be able to open a NEW 30-day refresh session:
+        # logout revokes the refresh family but does not bump authz_version, so the
+        # access token it was minted with stays valid for up to its TTL. Require the
+        # session the token belongs to (its `sid`) to still be live.
+        await require_live_member(conn, principal)
         target_user = await service.membership_in_org(conn, iid, org_id)
         if target_user is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "not a member of that organization")

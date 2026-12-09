@@ -213,7 +213,7 @@ func (s *Store) StartCall(
 		admitted []string
 		rung     []string
 	)
-	err := s.withCaller(ctx, orgID, callerID, func(tx pgx.Tx) error {
+	err := s.withCallerRoles(ctx, orgID, callerID, claimRoles, func(tx pgx.Tx) error {
 		c, seat, err := getCallAndSeatTx(ctx, tx, callID, callerID)
 		if err != nil {
 			return err

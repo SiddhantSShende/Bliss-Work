@@ -63,11 +63,13 @@ KAFKA_CONSUMER_OLDEST_INFLIGHT_AGE = Gauge(
     "Age of the oldest fetched-but-not-yet-committed message for this consumer. "
     "0 while idle.",
     ["service", "topic", "consumer_group"],
+    multiprocess_mode="livemax",
 )
 KAFKA_CONSUMER_LAST_COMMIT_TIMESTAMP = Gauge(
     "kafka_consumer_last_commit_timestamp_seconds",
     "Unix time of this consumer's last successful offset commit.",
     ["service", "topic", "consumer_group"],
+    multiprocess_mode="livemax",
 )
 
 

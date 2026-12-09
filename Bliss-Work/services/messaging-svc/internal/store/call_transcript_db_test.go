@@ -93,7 +93,7 @@ func TestCallChatRoundTripsAcrossOrgs(t *testing.T) {
 		{"host", m.hostOrg, m.host},
 		{"cross-org guest", m.guestOrg, m.guest},
 	} {
-		page, err := s.ListCallChat(ctx, who.org, who.user, m.id, "", 50)
+		page, err := s.ListCallChat(ctx, who.org, who.user, m.id, "", 50, false)
 		if err != nil {
 			t.Fatalf("%s read: %v", who.name, err)
 		}
@@ -147,10 +147,10 @@ func TestCallTranscriptIsEncryptedAtRest(t *testing.T) {
 	}
 }
 
-// Who may read, and who may write, are DIFFERENT questions — and the gap
-// between them is the point. An org colleague who was not in the meeting can
-// read the record; nobody outside can; and only somebody who was actually
-// there can add to it.
+// Who may read, and who may write. Since GO-01 (2026-12-09) both need a real tie
+// to the meeting — the roster, the organizer, or an org_admin of the hosting org
+// (the read side; see TestMeetingContentAccess in go01_meeting_content_db_test.go
+// for the full matrix). An org colleague who was never in it can do neither.
 func TestCallTranscriptReadAndWriteAuthority(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
@@ -160,13 +160,10 @@ func TestCallTranscriptReadAndWriteAuthority(t *testing.T) {
 		t.Fatalf("seed line: %v", err)
 	}
 
-	// 1. A colleague in the hosting org who never joined: may READ.
-	page, err := s.ListCallChat(ctx, m.hostOrg, m.colleague, m.id, "", 50)
-	if err != nil {
-		t.Fatalf("colleague read: %v", err)
-	}
-	if len(page.Items) != 1 {
-		t.Errorf("colleague read %d messages, want 1", len(page.Items))
+	// 1. A colleague in the hosting org who never joined: may NOT read (GO-01 —
+	// this used to be allowed for the whole org).
+	if _, err := s.ListCallChat(ctx, m.hostOrg, m.colleague, m.id, "", 50, false); !errors.Is(err, ErrForbidden) {
+		t.Errorf("colleague read: err = %v, want ErrForbidden", err)
 	}
 
 	// 2. ...but may NOT write. The record of a meeting cannot be edited after
@@ -178,7 +175,7 @@ func TestCallTranscriptReadAndWriteAuthority(t *testing.T) {
 	// 3. A stranger in a third org: neither.
 	outsiderOrg := uuid.Must(uuid.NewV7()).String()
 	outsider := uuid.Must(uuid.NewV7()).String()
-	if _, err := s.ListCallChat(ctx, outsiderOrg, outsider, m.id, "", 50); !errors.Is(err, ErrForbidden) {
+	if _, err := s.ListCallChat(ctx, outsiderOrg, outsider, m.id, "", 50, false); !errors.Is(err, ErrForbidden) {
 		t.Errorf("outsider read: err = %v, want ErrForbidden", err)
 	}
 	if _, err := s.AppendCallChat(ctx, outsiderOrg, outsider, m.id, "", "hello", 0); !errors.Is(err, ErrForbidden) {
@@ -214,7 +211,7 @@ func TestCallChatIsIdempotentOnTheClientsOwnEntryID(t *testing.T) {
 			t.Errorf("retry %d returned a new id %s, want %s", i, again.ID, first.ID)
 		}
 	}
-	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -226,7 +223,7 @@ func TestCallChatIsIdempotentOnTheClientsOwnEntryID(t *testing.T) {
 	if _, err := s.AppendCallChat(ctx, m.guestOrg, m.guest, m.id, entry, "and so did I", 0); err != nil {
 		t.Fatalf("guest same key: %v", err)
 	}
-	page, err = s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err = s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("re-read: %v", err)
 	}
@@ -268,7 +265,7 @@ func TestCallChatRetryWithDifferentTextReturnsTheStoredText(t *testing.T) {
 			retry.Text, "the real message")
 	}
 
-	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
@@ -308,7 +305,7 @@ func TestCallNoteRetryWithDifferentTextReturnsTheStoredText(t *testing.T) {
 			retry.Text, "the real point")
 	}
 
-	page, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
@@ -363,10 +360,10 @@ func TestCallTranscriptRefusesOversizedEntryIDAndBadCursor(t *testing.T) {
 		t.Errorf("note entry id: err = %v, want ErrTranscriptEntryIDInvalid", err)
 	}
 
-	if _, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "not-base64-json!!", 50); !errors.Is(err, ErrTranscriptCursorInvalid) {
+	if _, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, "not-base64-json!!", 50, false); !errors.Is(err, ErrTranscriptCursorInvalid) {
 		t.Errorf("chat cursor: err = %v, want ErrTranscriptCursorInvalid", err)
 	}
-	if _, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "not-base64-json!!", 50); !errors.Is(err, ErrTranscriptCursorInvalid) {
+	if _, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "not-base64-json!!", 50, false); !errors.Is(err, ErrTranscriptCursorInvalid) {
 		t.Errorf("note cursor: err = %v, want ErrTranscriptCursorInvalid", err)
 	}
 }
@@ -398,7 +395,7 @@ func TestCallTranscriptPagesWithoutRepeatingOrSkipping(t *testing.T) {
 		if page > total {
 			t.Fatal("cursor did not terminate")
 		}
-		p, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, cursor, 7)
+		p, err := s.ListCallChat(ctx, m.hostOrg, m.host, m.id, cursor, 7, false)
 		if err != nil {
 			t.Fatalf("page %d: %v", page, err)
 		}
@@ -441,7 +438,7 @@ func TestCallNotesRoundTrip(t *testing.T) {
 		t.Fatalf("guest note: %v", err)
 	}
 
-	page, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50)
+	page, err := s.ListCallNotes(ctx, m.hostOrg, m.host, m.id, "", 50, false)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}

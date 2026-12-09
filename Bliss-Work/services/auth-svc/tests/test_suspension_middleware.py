@@ -20,7 +20,7 @@ def make_app(principal, suspended_orgs=("o1",)):
     async def ok(request):
         return JSONResponse({"ok": True})
 
-    paths = ["/auth/billing/status", "/auth/billing/handover", "/auth/me", "/auth/orgs", "/auth/logout", "/auth/refresh",
+    paths = ["/auth/billing/status", "/auth/billing/handover", "/auth/me", "/auth/orgs", "/auth/orgs/mine", "/auth/logout", "/auth/refresh",
              "/auth/orgs/o1/switch", "/auth/members", "/auth/invites", "/auth/org/delete", "/auth/invites/batch",
              "/auth/members/u1/role", "/auth/members/extra", "/auth/sessions", "/healthz"]
     routes = [Route(p, ok, methods=["GET", "POST", "PATCH", "DELETE"]) for p in paths]
@@ -50,7 +50,7 @@ async def call(app, method, path):
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/auth/billing/status"), ("POST", "/auth/billing/handover"), ("GET", "/auth/me"), ("GET", "/auth/orgs"),
+    ("GET", "/auth/billing/status"), ("POST", "/auth/billing/handover"), ("GET", "/auth/me"), ("GET", "/auth/orgs"), ("GET", "/auth/orgs/mine"),
     ("POST", "/auth/logout"), ("POST", "/auth/refresh"), ("POST", "/auth/orgs/o1/switch"), ("GET", "/healthz"),
 ])
 async def test_admins_of_a_suspended_org_keep_billing_identity_and_signout(method, path):

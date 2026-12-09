@@ -147,18 +147,39 @@ func entryTime(clientMs int64) time.Time {
 	return t
 }
 
-// callHostOrgForRead answers "may this caller see this call at all, and whose
-// meeting is it". The SELECT is the authorization: the calls RLS policy
-// (`call_access`, 0015_calls.sql) admits the ENTIRE hosting org, not just the
-// roster — same deliberate policy GetCall and RecordingForCall document (any
-// org member may read back their own org's meeting content; the roster
-// disjunct is what additionally lets a cross-org guest who attended read it
-// too) — so ErrNoRows here is a real refusal (a different org, and never on
-// this call's roster) rather than a missing row.
-func (s *Store) callHostOrgForRead(ctx context.Context, orgID, callerID, callID string) (string, error) {
+// callReaderSQL is the MEETING-LEVEL read rule (GO-01, 2026-12-09), as a WHERE
+// fragment over `calls c`. Parameters: $2 caller id, $3 caller is org_admin
+// (from verified claims), $4 the caller's own org.
+//
+// The calls RLS policy (`call_access`, 0015_calls.sql) admits the ENTIRE hosting
+// org plus anyone on the roster. That is the right bound for "may I see that a
+// meeting exists" and the wrong one for its CONTENT — transcript, notes and
+// recording — which used to be readable by every member of the org, including
+// ones who were never invited. Content now needs one of:
+//   - being on the roster (includes a cross-org guest who attended),
+//   - being the organizer (calls.created_by), even if later removed from the roster,
+//   - being an org_admin OF THE HOSTING ORG. The admin flag describes the
+//     caller's own org, so it only counts when that org is the call's host: a
+//     guest from another org who is an admin there gets nothing from it.
+//
+// RLS stays on underneath as defence in depth; this predicate only narrows it.
+const callReaderSQL = `(c.created_by = $2
+	OR EXISTS (SELECT 1 FROM call_participants p WHERE p.call_id = c.id AND p.user_id = $2)
+	OR ($3::boolean AND c.org_id = $4::uuid))`
+
+// callHostOrgForRead answers "may this caller read this meeting's content, and
+// whose meeting is it". The SELECT is the authorization (RLS first, then
+// callReaderSQL), so ErrNoRows here is a real refusal — a different org with no
+// seat on the roster, or a same-org colleague who was never in the meeting —
+// rather than a missing row. The two are deliberately indistinguishable.
+func (s *Store) callHostOrgForRead(
+	ctx context.Context, orgID, callerID, callID string, asAdmin bool,
+) (string, error) {
 	var host string
-	err := s.withCaller(ctx, orgID, callerID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT org_id FROM calls WHERE id = $1`, callID).Scan(&host)
+	err := s.withCallerAdmin(ctx, orgID, callerID, asAdmin, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`SELECT c.org_id FROM calls c WHERE c.id = $1 AND `+callReaderSQL,
+			callID, callerID, asAdmin, orgID).Scan(&host)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrForbidden
 		}
@@ -327,10 +348,10 @@ type rawTranscriptRow struct {
 // read forwards — it is a conversation, not a feed — and paging it newest-first
 // would mean assembling it backwards in the client.
 func (s *Store) readTranscript(
-	ctx context.Context, orgID, callerID, callID, table, whoCol, atCol, cursor string, limit int,
+	ctx context.Context, orgID, callerID, callID, table, whoCol, atCol, cursor string, limit int, asAdmin bool,
 ) ([]rawTranscriptRow, []string, *string, error) {
 	limit = clampTranscriptPage(limit)
-	hostOrg, err := s.callHostOrgForRead(ctx, orgID, callerID, callID)
+	hostOrg, err := s.callHostOrgForRead(ctx, orgID, callerID, callID, asAdmin)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -407,12 +428,13 @@ func (s *Store) readTranscript(
 	return raws, texts, next, nil
 }
 
-// ListCallChat returns a meeting's chat transcript, oldest first.
+// ListCallChat returns a meeting's chat transcript, oldest first. asAdmin is the
+// caller's org_admin claim; see callReaderSQL for what it does and does not grant.
 func (s *Store) ListCallChat(
-	ctx context.Context, orgID, callerID, callID, cursor string, limit int,
+	ctx context.Context, orgID, callerID, callID, cursor string, limit int, asAdmin bool,
 ) (*CallChatPageDTO, error) {
 	raws, texts, next, err := s.readTranscript(
-		ctx, orgID, callerID, callID, "call_chat_messages", "sender_id", "sent_at", cursor, limit)
+		ctx, orgID, callerID, callID, "call_chat_messages", "sender_id", "sent_at", cursor, limit, asAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -427,10 +449,10 @@ func (s *Store) ListCallChat(
 
 // ListCallNotes returns a meeting's shared notes, oldest first.
 func (s *Store) ListCallNotes(
-	ctx context.Context, orgID, callerID, callID, cursor string, limit int,
+	ctx context.Context, orgID, callerID, callID, cursor string, limit int, asAdmin bool,
 ) (*CallNotePageDTO, error) {
 	raws, texts, next, err := s.readTranscript(
-		ctx, orgID, callerID, callID, "call_notes", "author_id", "written_at", cursor, limit)
+		ctx, orgID, callerID, callID, "call_notes", "author_id", "written_at", cursor, limit, asAdmin)
 	if err != nil {
 		return nil, err
 	}

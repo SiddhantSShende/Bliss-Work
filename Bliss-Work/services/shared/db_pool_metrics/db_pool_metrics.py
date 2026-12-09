@@ -45,6 +45,8 @@ histogram, only a minor double-count risk in that one case.
 """
 from __future__ import annotations
 
+import asyncio
+import os
 import time
 
 from sqlalchemy import exc
@@ -61,16 +63,19 @@ DB_POOL_CHECKED_OUT = Gauge(
     "db_pool_checked_out",
     "Pooled connections currently checked out (in use) by the application.",
     ["service", "pool"],
+    multiprocess_mode="livesum",
 )
 DB_POOL_IDLE = Gauge(
     "db_pool_idle",
     "Pooled connections open and sitting idle, available for immediate checkout.",
     ["service", "pool"],
+    multiprocess_mode="livesum",
 )
 DB_POOL_MAX_CAPACITY = Gauge(
     "db_pool_max_capacity",
     "Maximum connections this pool can hand out at once (pool_size + max_overflow).",
     ["service", "pool"],
+    multiprocess_mode="livesum",
 )
 DB_POOL_ACQUIRE_DURATION = Histogram(
     "db_pool_acquire_duration_seconds",
@@ -93,6 +98,37 @@ DB_POOL_ACQUIRE_TIMEOUTS = Counter(
 )
 
 
+# Multi-process serving (PROMETHEUS_MULTIPROC_DIR set, see each service's app/multiproc.py): a scrape-time
+# callback is never seen by the file-based collector, so the gauges are written periodically instead
+# (`run_pool_sampler`) and merged across workers with livesum (the container's total).
+_SAMPLED: list[tuple[str, str, Pool, int]] = []
+
+
+def _multiprocess() -> bool:
+    return bool(os.environ.get("PROMETHEUS_MULTIPROC_DIR"))
+
+
+def sample_pools() -> None:
+    """Write the current pool counters to the (multiprocess) gauges. O(1) per pool."""
+    for service, pool, sync_pool, max_overflow in _SAMPLED:
+        DB_POOL_CHECKED_OUT.labels(service=service, pool=pool).set(float(sync_pool.checkedout()))
+        DB_POOL_IDLE.labels(service=service, pool=pool).set(float(sync_pool.checkedin()))
+        DB_POOL_MAX_CAPACITY.labels(service=service, pool=pool).set(float(sync_pool.size() + max_overflow))
+
+
+async def run_pool_sampler(stop: asyncio.Event, interval: float = 5.0) -> None:
+    """Keep the pool gauges fresh in multiprocess mode (never started single-process)."""
+    while not stop.is_set():
+        try:
+            sample_pools()
+        except Exception:  # noqa: BLE001 - metrics must never take a worker down
+            pass
+        try:
+            await asyncio.wait_for(stop.wait(), interval)
+        except asyncio.TimeoutError:
+            pass
+
+
 def instrument_pool(engine: AsyncEngine, service: str, pool: str = "primary") -> None:
     """Register scrape-time gauges for `engine`'s connection pool.
 
@@ -102,9 +138,18 @@ def instrument_pool(engine: AsyncEngine, service: str, pool: str = "primary") ->
     — each service's db.py creates its engine exactly once (guarded by the
     existing `if _engine is None` / module-level singleton), so this is a
     non-issue in practice.
+
+    In multiprocess mode the values are written by `run_pool_sampler` instead
+    (callbacks are invisible to the file-based collector).
     """
     sync_pool: Pool = engine.sync_engine.pool
     max_overflow = getattr(sync_pool, "_max_overflow", 0)
+
+    if _multiprocess():
+        _SAMPLED[:] = [s for s in _SAMPLED if (s[0], s[1]) != (service, pool)]
+        _SAMPLED.append((service, pool, sync_pool, max_overflow))
+        sample_pools()
+        return
 
     DB_POOL_CHECKED_OUT.labels(service=service, pool=pool).set_function(
         lambda: float(sync_pool.checkedout())

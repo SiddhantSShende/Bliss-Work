@@ -1478,11 +1478,21 @@ func getCallTx(ctx context.Context, tx pgx.Tx, callID string) (*CallDTO, error) 
 	return &d, nil
 }
 
-// GetCall reads one call. Visibility is enforced by RLS: same org, or a call
-// you are a participant of.
+// GetCall reads one call. Visibility is enforced by RLS (see GetCallAs for the
+// rule) — and with no claim roles, an org admin gets no special access.
 func (s *Store) GetCall(ctx context.Context, orgID, callerID, callID string) (*CallDTO, error) {
+	return s.GetCallAs(ctx, orgID, callerID, callID, nil)
+}
+
+// GetCallAs is GetCall for a caller whose verified claim roles are known. Since
+// GO-01 (migration 0053) a call's row is visible to its roster, its organizer, a
+// member of its channel (CHANNEL calls) and an org_admin of the HOSTING org —
+// not to every member of the org — and the admin disjunct needs the claim.
+func (s *Store) GetCallAs(
+	ctx context.Context, orgID, callerID, callID string, claimRoles []string,
+) (*CallDTO, error) {
 	var out *CallDTO
-	err := s.withCaller(ctx, orgID, callerID, func(tx pgx.Tx) error {
+	err := s.withCallerRoles(ctx, orgID, callerID, claimRoles, func(tx pgx.Tx) error {
 		var derr error
 		out, derr = getCallTx(ctx, tx, callID)
 		return derr
@@ -1920,7 +1930,7 @@ func (s *Store) AuthorizeCallAccess(
 	ctx context.Context, orgID, userID, callID string, claimRoles []string,
 ) (*CallAccess, error) {
 	var out *CallAccess
-	err := s.withCaller(ctx, orgID, userID, func(tx pgx.Tx) error {
+	err := s.withCallerRoles(ctx, orgID, userID, claimRoles, func(tx pgx.Tx) error {
 		c, seat, err := getCallAndSeatTx(ctx, tx, callID, userID)
 		if err != nil {
 			return err
@@ -2105,7 +2115,12 @@ func (s *Store) LiveParticipantIDs(ctx context.Context, callID string) ([]string
 // report, not ours.
 func (s *Store) OnCallUserIDs(ctx context.Context, orgID string) ([]string, error) {
 	var ids []string
-	err := s.withOrg(ctx, orgID, func(tx pgx.Tx) error {
+	// Under bypass, scoped by the explicit `c.org_id = $1` below. Since GO-01 the
+	// calls policy no longer shows every call to every member of the org, and this
+	// is a deliberately org-wide read — but only of WHO is busy, never of which
+	// call, its title or its other attendees, so nothing about a meeting a caller
+	// is not part of leaves this function.
+	err := s.withBypass(ctx, func(tx pgx.Tx) error {
 		var err error
 		ids, err = callIDsTx(ctx, tx, `
 			SELECT DISTINCT cp.user_id

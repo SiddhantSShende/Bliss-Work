@@ -64,7 +64,7 @@ return #KEYS
 """
 
 PUBLISH_FAILURES = Counter("authz_publish_failures_total", "Failed attempts to publish authorization versions to Redis", ["where"])
-LAST_SUCCESS = Gauge("authz_publisher_last_success_timestamp_seconds", "Unix time of the last complete reconcile pass")
+LAST_SUCCESS = Gauge("authz_publisher_last_success_timestamp_seconds", "Unix time of the last complete reconcile pass", multiprocess_mode="livemax")
 PUBLISHED = Counter("authz_versions_published_total", "Authorization versions written to Redis")
 
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})

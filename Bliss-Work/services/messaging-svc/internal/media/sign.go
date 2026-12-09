@@ -58,6 +58,12 @@ type Grant struct {
 	// not exploitable today; the check is what keeps that from being a fact the
 	// next resource silently depends on.
 	Kind string `json:"k,omitempty"`
+	// Admin records that the holder was an org_admin of OrgID when the link was
+	// minted. Recording playback re-authorizes on every hit, and that check has
+	// to know about admin access without re-reading a role messaging-svc does not
+	// store. Absent (false) on every token minted before this field existed, so
+	// those keep verifying and mean exactly what they meant. Inside the MAC.
+	Admin bool `json:"adm,omitempty"`
 }
 
 // Resource kinds. KindAttachment is the empty default and is never written.
@@ -74,6 +80,7 @@ type wire struct {
 	U string `json:"u"`
 	E int64  `json:"e"`
 	K string `json:"k,omitempty"`
+	M bool   `json:"m,omitempty"`
 }
 
 // Signer mints and verifies media download tokens.
@@ -95,7 +102,7 @@ var b64 = base64.RawURLEncoding
 // safe unescaped in a query string.
 func (s *Signer) Sign(g Grant) string {
 	payload, _ := json.Marshal(
-		wire{A: g.AttachmentID, O: g.OrgID, U: g.UserID, E: g.Exp.Unix(), K: g.Kind})
+		wire{A: g.AttachmentID, O: g.OrgID, U: g.UserID, E: g.Exp.Unix(), K: g.Kind, M: g.Admin})
 	enc := b64.EncodeToString(payload)
 	return enc + "." + b64.EncodeToString(s.mac(enc))
 }
@@ -133,7 +140,7 @@ func (s *Signer) Verify(tok string) (*Grant, error) {
 	if time.Now().After(exp) {
 		return nil, ErrInvalidToken
 	}
-	return &Grant{AttachmentID: w.A, OrgID: w.O, UserID: w.U, Exp: exp, Kind: w.K}, nil
+	return &Grant{AttachmentID: w.A, OrgID: w.O, UserID: w.U, Exp: exp, Kind: w.K, Admin: w.M}, nil
 }
 
 func (s *Signer) mac(encPayload string) []byte {

@@ -1,0 +1,4 @@
+--- track_utility=on (effective: on): stored statements containing 'role':
+create role leak_on login password 'PlainTextPw-on-111'
+alter role leak_on password 'AnotherPw-on-222'
+--- track_utility=off (effective: off): stored statements containing 'role':

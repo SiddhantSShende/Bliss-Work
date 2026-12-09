@@ -33,7 +33,7 @@ from ..auth import Principal, PrincipalDep
 from ..db import session, set_org_context
 from ..db_errors import is_unique_violation
 from ..lifecycle import PER_TASK_COUNTS_SQL, tally
-from ..projects import fetch_channel_members, normalize_project_name, project_name_hash
+from ..projects import fetch_channel_members, normalize_project_name, project_name_hash, require_project_access
 from ..schemas import CreateProjectRequest, ProjectDTO
 from .projects_read import _can_complete, _channel_ids
 
@@ -264,6 +264,9 @@ async def create_project(body: CreateProjectRequest, principal: Principal = Prin
             ).first()
             if existing is None:
                 raise
+            # A name collision must not hand another member's project (id, channels) to a
+            # stranger (DA-08); the creator's own retry and admins/members still get it.
+            await require_project_access(db, org_id, str(existing.id), me, principal.roles)
             existing_name = await cryptor().decrypt(db, org_id, existing.name_enc)
             existing_channel_ids = await _channel_ids(db, org_id, str(existing.id))
             await db.commit()

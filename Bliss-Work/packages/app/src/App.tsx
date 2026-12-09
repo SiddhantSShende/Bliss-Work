@@ -64,14 +64,19 @@ import { ForgotPassword } from "./routes/ForgotPassword";
 import { ResetPassword } from "./routes/ResetPassword";
 import { VerifyEmail } from "./routes/VerifyEmail";
 import { MfaChallenge } from "./routes/MfaChallenge";
-import { AdminLogin } from "./routes/AdminLogin";
-import { AdminDashboard } from "./routes/AdminDashboard";
 
 // AppShell is separate from the routes it frames: it is needed by EVERY
 // authenticated route, so it belongs in the app-core chunk rather than being
 // duplicated into each one. Rollup does that automatically once it is a shared
 // dependency of several dynamic imports.
 const AppShell = lazyRoute(() => import("./routes/AppShell"), "AppShell");
+
+// Admin Panel: a single-operator surface (see the route comment below). It was a static
+// import, which put every admin section (~245 KB of source) and adminTheme.css into the
+// entry chunk that EVERY visitor downloads and parses — signed-out ones included.
+// SessionBootstrap already special-cases /admin paths, so nothing depends on these being eager.
+const AdminLogin = lazyRoute(() => import("./routes/AdminLogin"), "AdminLogin");
+const AdminDashboard = lazyRoute(() => import("./routes/AdminDashboard"), "AdminDashboard");
 const DMView = lazyRoute(() => import("./routes/DMView"), "DMView");
 const ChannelView = lazyRoute(() => import("./routes/ChannelView"), "ChannelView");
 const MemberDetail = lazyRoute(() => import("./routes/MemberDetail"), "MemberDetail");

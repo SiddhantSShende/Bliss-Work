@@ -444,6 +444,35 @@ func (s *Store) withCaller(ctx context.Context, orgID, userID string, fn func(pg
 	return tx.Commit(ctx)
 }
 
+// withCallerAdmin is withCaller plus the one extra fact the call policies need to
+// admit a hosting-org administrator who is not on a meeting's roster (GO-01,
+// migration 0053): `app.org_admin = 'on'`.
+//
+// `admin` MUST come from the verified JWT claims (isOrgAdmin), never from request
+// input — it is the database-side twin of the application check, and like
+// app.bypass_rls it is only as trustworthy as the code that sets it. It is
+// transaction-local, and the policies additionally require the call's HOSTING org
+// to equal app.org_id, so an admin of some other org gains nothing from it.
+func (s *Store) withCallerAdmin(
+	ctx context.Context, orgID, userID string, admin bool, fn func(pgx.Tx) error,
+) error {
+	return s.withCaller(ctx, orgID, userID, func(tx pgx.Tx) error {
+		if admin {
+			if _, err := tx.Exec(ctx, `SELECT set_config('app.org_admin', 'on', true)`); err != nil {
+				return err
+			}
+		}
+		return fn(tx)
+	})
+}
+
+// withCallerRoles is withCallerAdmin for callers that hold the raw claim roles.
+func (s *Store) withCallerRoles(
+	ctx context.Context, orgID, userID string, claimRoles []string, fn func(pgx.Tx) error,
+) error {
+	return s.withCallerAdmin(ctx, orgID, userID, isOrgAdmin(claimRoles), fn)
+}
+
 // setCallerGUC sets both app.org_id and app.user_id transaction-locally. Both
 // use is_local => true so they reset at COMMIT, which is what keeps this safe
 // behind a transaction-mode connection pooler.

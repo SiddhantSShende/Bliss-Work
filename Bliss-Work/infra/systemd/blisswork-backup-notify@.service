@@ -1,0 +1,9 @@
+# Instantiated by OnFailure= on the backup units: blisswork-backup-notify@blisswork-backup.service
+# (%i = the failed unit). See scripts/backup-notify.sh. PROPOSED — not installed on any host.
+[Unit]
+Description=Announce failure of %i
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/blisswork-backup.env
+ExecStart=/usr/bin/env bash REPO_DIR/scripts/backup-notify.sh %i

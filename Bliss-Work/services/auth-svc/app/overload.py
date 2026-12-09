@@ -30,12 +30,15 @@ from prometheus_client import Counter, Gauge, Histogram
 
 SERVICE = "auth-svc"
 
-_INFLIGHT = Gauge("http_inflight_requests", "Requests currently being served (admitted)", ["service"])
+_INFLIGHT = Gauge(
+    "http_inflight_requests", "Requests currently being served (admitted)", ["service"], multiprocess_mode="livesum"
+)
 _REJECTED = Counter(
     "overload_rejected_total", "Requests refused by overload protection", ["service", "reason"]
 )
 _LAG = Gauge(
-    "event_loop_lag_seconds", "Worst event-loop wake-up delay over the last 5 seconds", ["service"]
+    "event_loop_lag_seconds", "Worst event-loop wake-up delay over the last 5 seconds", ["service"],
+    multiprocess_mode="livemax",
 )
 _LAG_HIST = Histogram(
     "event_loop_lag_observed_seconds",
@@ -43,6 +46,13 @@ _LAG_HIST = Histogram(
     ["service"],
     buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
 )
+
+_DECISIONS = Counter(
+    "admission_decisions_total",
+    "Admission decisions of the in-flight bound, by traffic class (priority = login/session paths, normal = the rest)",
+    ["service", "class", "decision"],
+)
+
 
 def record_rejection(reason: str, service: str = SERVICE) -> None:
     """Count a request refused for a capacity reason (``max_inflight``, ``db_pool`` ...)."""
@@ -103,11 +113,30 @@ loop_lag = LoopLagMonitor()
 
 
 class AdmissionControlMiddleware:
-    """Refuse requests beyond ``max_inflight`` with 503 + Retry-After (no queue)."""
+    """Refuse requests beyond ``max_inflight`` with 503 + Retry-After (no queue).
 
-    def __init__(self, app, *, max_inflight: int, service: str = SERVICE, retry_after: int = 1) -> None:
+    Optional login priority: with ``priority_reserve`` > 0, the last ``priority_reserve`` of the ``max_inflight``
+    places are kept for ``priority_paths`` (sign-in and session continuity: login, /auth/me, /auth/refresh). Every
+    other path is refused once ``max_inflight - priority_reserve`` requests are in flight, priority paths only at
+    ``max_inflight``. The TOTAL bound, the absence of a queue and memory use are unchanged; only WHO is refused first
+    changes under saturation. ``priority_reserve`` = 0 (the default) is exactly the previous behaviour.
+    """
+
+    def __init__(
+        self,
+        app,
+        *,
+        max_inflight: int,
+        service: str = SERVICE,
+        retry_after: int = 1,
+        priority_reserve: int = 0,
+        priority_paths: frozenset[str] = frozenset(),
+    ) -> None:
         self.app = app
         self.max_inflight = max_inflight
+        # never reserve the whole bound: ordinary traffic must keep at least one place
+        self._reserve = max(0, min(priority_reserve, max_inflight - 1)) if max_inflight > 0 else 0
+        self._priority_paths = priority_paths
         self._service = service
         self._retry_after = str(retry_after)
         self._inflight = 0
@@ -121,10 +150,18 @@ class AdmissionControlMiddleware:
         if scope["type"] != "http" or self.max_inflight <= 0 or scope.get("path") in EXEMPT_PATHS:
             await self.app(scope, receive, send)
             return
+        priority = scope.get("path") in self._priority_paths
         if self._inflight >= self.max_inflight:
             _REJECTED.labels(self._service, "max_inflight").inc()
+            _DECISIONS.labels(self._service, "priority" if priority else "normal", "rejected").inc()
             await self._reject(scope, send)
             return
+        if self._reserve and not priority and self._inflight >= self.max_inflight - self._reserve:
+            _REJECTED.labels(self._service, "max_inflight_reserve").inc()
+            _DECISIONS.labels(self._service, "normal", "rejected_reserve").inc()
+            await self._reject(scope, send)
+            return
+        _DECISIONS.labels(self._service, "priority" if priority else "normal", "admitted").inc()
         self._inflight += 1
         _INFLIGHT.labels(self._service).set(self._inflight)
         try:

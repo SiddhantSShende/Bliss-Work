@@ -30,12 +30,15 @@ from prometheus_client import Counter, Gauge, Histogram
 
 SERVICE = "task-svc"
 
-_INFLIGHT = Gauge("http_inflight_requests", "Requests currently being served (admitted)", ["service"])
+_INFLIGHT = Gauge(
+    "http_inflight_requests", "Requests currently being served (admitted)", ["service"], multiprocess_mode="livesum"
+)
 _REJECTED = Counter(
     "overload_rejected_total", "Requests refused by overload protection", ["service", "reason"]
 )
 _LAG = Gauge(
-    "event_loop_lag_seconds", "Worst event-loop wake-up delay over the last 5 seconds", ["service"]
+    "event_loop_lag_seconds", "Worst event-loop wake-up delay over the last 5 seconds", ["service"],
+    multiprocess_mode="livemax",
 )
 _LAG_HIST = Histogram(
     "event_loop_lag_observed_seconds",

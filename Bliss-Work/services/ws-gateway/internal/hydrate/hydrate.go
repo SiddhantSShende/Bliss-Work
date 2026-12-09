@@ -17,6 +17,7 @@ import (
 
 	"github.com/task-board/shared-backoff"
 	"github.com/task-board/ws-gateway/internal/contract"
+	"github.com/task-board/ws-gateway/internal/httpx"
 	"github.com/task-board/ws-gateway/internal/metrics"
 )
 
@@ -56,7 +57,7 @@ func New(baseURL, token string, log *slog.Logger) *Hydrator {
 	return &Hydrator{
 		baseURL: baseURL,
 		token:   token,
-		client:  &http.Client{Timeout: httpTimeout},
+		client:  httpx.NewClient(httpTimeout),
 		log:     log,
 	}
 }

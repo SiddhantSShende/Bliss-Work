@@ -25,6 +25,7 @@ ADMIN_ALLOWLIST: tuple[tuple[str, re.Pattern], ...] = tuple(
         ("POST", r"^/auth/billing/(handover|refresh)$"),
         ("GET", r"^/auth/me$"),
         ("GET", r"^/auth/orgs$"),                     # the org picker (an admin may belong to other orgs)
+        ("GET", r"^/auth/orgs/mine$"),                # the org picker's real route: GET /auth/orgs is not a route
         ("POST", r"^/auth/refresh$"),
         ("POST", r"^/auth/logout$"),
         ("POST", r"^/auth/orgs/[^/]+/switch$"),

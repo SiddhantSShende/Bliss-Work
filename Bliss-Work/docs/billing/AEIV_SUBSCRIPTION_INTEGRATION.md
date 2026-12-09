@@ -532,6 +532,155 @@ Found: nothing executed `organization_deletion_jobs` (only user-requested deleti
 
 Not COMPLETE because: Go gateway, web and desktop were read but not run; Rust not ported (guarded); backup integration not provisioned; no agreed AEIV contract; U-1, U-3..U-7 undecided; executor unscheduled and never run on real data. Operator-visible changes after a deploy: reminder 4 days later; `conflict` (alert) for a non-`pay_...` reference, `period_end` more than 3 days from the calculated expiry, seats/time raised without a new reference, or a change to a deleted subscription; `subscription.deleted` no longer suspends; Redis flag/entitlement follow the clock (up to ~20 s after a boundary); user-requested deletions start notifying AEIV; billing-sync reports `degraded` while notices are pending without AEIV credentials.
 
+## Connectivity audit, credential setup and verification request (2026-12-08)
+
+Audience: whoever activates AEIV delivery and whoever answers for AEIV. This section is newer than "Current implementation state (2026-12-04)" and **supersedes its statements that the AEIV secrets are absent and that the webhook answers 503 because no secrets exist**. Evidence labels follow the sources: **VERIFIED** = observed on the stated VM on 2026-12-08; **UNVERIFIED** = not checked or not checkable from there; **AEIV-reported** = stated by the AEIV VM session (its source and host were not inspected from BlissWork); **derived** = from code, no live request. Three sessions contributed: a read-only BlissWork audit (~12:00-12:25 UTC), an AEIV-VM configuration session (its env edit and restart at 12:26 UTC), and a BlissWork implementation/verification session (report time ~13:10 UTC). Their verdicts, in order: **PARTIALLY CONFIGURED** (BlissWork, audit), **AEIV SIDE READY FOR BLISSWORK CONFIGURATION** (AEIV; it claims no end-to-end readiness and Razorpay is open), **PARTIALLY VERIFIED** (BlissWork, latest). **Latest overall state: BlissWork -> AEIV authentication works live on both replicas; AEIV -> BlissWork has never been exercised by AEIV's own sender; delivery is still disabled on AEIV; both timers are off; no AEIV event has ever been stored.**
+
+### Initial audit findings (BlissWork, ~12:00 UTC, before the fix)
+
+Context VERIFIED: branch `Prod-Sid`, HEAD `e280d680`, clean tree; running auth-svc image `task-board/auth-svc:e280d680` (replicas `task-board-prod-auth-svc-1/-2`, created 11:59:49 UTC) matched the checkout by SHA-256 prefix for `events.py`, `signing.py`, `aeiv_client.py`, `aeiv_webhook.py`, `config.py`. Rust auth-svc is not running (its compose fragment is not in the project's file list). billing-svc is not running (decommissioned). The live Caddyfile was byte-identical to `infra/caddy/Caddyfile.internal`. `GET` on the webhook returned 405, which confirms Caddy -> auth-svc routing. `.env.prod` had been edited at 11:51 and both replicas had been recreated after it.
+
+| ID | Finding (VERIFIED unless noted) | Status at ~13:10 UTC |
+|---|---|---|
+| B1 | `AEIV_API_SECRETS` absent from `.env.prod` and both replicas; the value was under AEIV's name `BLISSWORK_TO_AEIV_SECRETS`, which nothing in BlissWork reads (the contract says no aliases). `aeiv_client.is_configured()` was False, so hand-over returned 503 `billing is not configured` and no authenticated request could be built. | Resolved |
+| B2 | `AEIV_EVENT_SECRETS` was a bare 64-char hex string with no `kid:` prefix, so `signing.parse_secrets` failed and the webhook returned 503 (`aeiv_event_secrets_misconfigured` instead of `..._missing`; derived, no POST was sent). | Resolved |
+| B3 | The key ids to use were unknown on the BlissWork side (receiver looks the secret up by the exact `X-AEIV-Key-Id`). | Resolved: `aeiv1` (inbound), `bw1` (outbound) |
+| B4 | Cross-VM secret equality UNVERIFIED (presence/length cannot show a match). | Outbound proven by live authenticated calls; inbound still open |
+| B5 | The 15-minute `billing_sync` timer is not installed; `billing_sync_runs` has 0 rows, so no feed pull, no retry of stuck events, no lifecycle tick. | Open (see "Billing sync" below) |
+| B6 | AEIV integration API unconfirmed: unsigned probes returned 404 JSON `{"error":"not_found"}` (ambiguous: hidden unauthenticated routes or absent routes). | Resolved for the routes tested: AEIV reports it set `BLISSWORK_INTEGRATION_ENABLED=true` at 12:26 and the routes now answer 401 unsigned and 200/404 signed. The audit does not say whether the flag explained the earlier 404; that inference is not verified. |
+
+Other audit facts. Values in `.env.prod` then: `AEIV_BILLING_ORIGIN`, `AEIV_BILLING_PAGE_URL`, `BLISSWORK_APP_URL` correct; `AEIV_API_BASE` unset, **not a blocker** because the code default equals the expected `https://aeivinternational.com/billing/api/integrations/blisswork`. The two secrets differed from each other (correct: directions must differ). The comment at `.env.prod` lines 314-316 ("deliberately NOT set") was stale; whether it was corrected is not stated in the sources. Migrations: `authdb` 0039-0044 applied (0039-0043 on 2026-12-05 07:20 UTC, 0044 on 2026-12-08 05:41 UTC), AEIV tables present, so no schema blocker; `billingdb` latest applied is 0011 (0012-0014 not applied, billing-svc decommissioned, 0014 deliberately deferred while 2 donation rows exist; unrelated to this integration). Row counts: `billing_events` 0, `billing_feed_checkpoints` 0, `billing_feed_replay` 0, `billing_handover_tokens` 0, `subscription_payments` 0, `aeiv_deletion_notices` 0, `organization_subscriptions` 2, `subscription_transitions` 1; neither subscription row is AEIV-backed. Lifecycle policy in the running container unchanged: `billing_renewal_reminder_days=3`, `billing_recovery_hours=48`, `billing_deletion_days=7`. Webhook-hit history cannot be confirmed: Caddy's access log is not enabled and `docker logs` only reach back to the last recreate; no Prometheus/Loki/Grafana run on the host. Caddy blocks `/metrics`, `/docs`, `*/internal/*` and `*/webhooks/razorpay` with 404 at the edge.
+
+### Credentials as configured (2026-12-08)
+
+AEIV side (AEIV-reported): five variables appended to `/srv/aeiv-web/.env` (backup `.env.bak-20261208122623`, mode 600): `BLISSWORK_INTEGRATION_ENABLED=true`, `BLISSWORK_TO_AEIV_SECRETS` (kid `bw1`), `AEIV_TO_BLISSWORK_SECRETS` (kid `aeiv1`), `BLISSWORK_WEBHOOK_URL=https://app.blissworknetwork.com/api/v1/integrations/aeiv/billing/webhook`, `BLISSWORK_APP_URL=https://app.blissworknetwork.com`. Secrets are independent 64-hex values (`openssl rand -hex 32`), different from each other and from any Razorpay/SMTP value; AEIV's own validator reports no problems. Root cause on AEIV: the earlier values sat in the repo `.env`, which `scripts/deploy.sh` excludes, and one lacked the `kid:` prefix. AEIV restarted `aeiv-web` only (12:26). The two secret sets were then moved out of band to BlissWork; mapping is as in "Operational instructions" (`AEIV_API_SECRETS` = AEIV `BLISSWORK_TO_AEIV_SECRETS`, kid `bw1`; `AEIV_EVENT_SECRETS` = AEIV `AEIV_TO_BLISSWORK_SECRETS`, kid `aeiv1`). The AEIV session reported the handoff file as `/home/Sid/aeiv-blisswork-handoff/blisswork-credentials.env`; the BlissWork session reports shredding `blisswork-credential.env` (singular). The sources do not reconcile the two names, and nothing says the AEIV-side copy was deleted: **UNVERIFIED, confirm it was shredded on the AEIV VM.**
+
+BlissWork side VERIFIED (~13:10 UTC): both replicas (image `e280d680`, healthy, uid 10001, up 23+ minutes) have `AEIV_API_SECRETS` kid `bw1` and `AEIV_EVENT_SECRETS` kid `aeiv1`, 64-char secrets, parser OK, `is_configured()` True, `BLISSWORK_TO_AEIV_SECRETS` unset; their environment equals `.env.prod` (compared programmatically). `.env.prod` is now mode 0600, owner `blisswork` (was 0664; checked first that no container mounts it and that `docker compose config` still reads it as `blisswork` and as root; `.env` 0664 untouched). Copies of the secrets: one found outside the repo, `/home/blisswork/.vscode-server/data/User/History/-2a223927/tbBH.env` (VS Code Local History); **not deleted, owner action: `shred -u` that path.** The repo holds them only in git-ignored `.env.prod`. A pre-change backup of `.env.prod` is in `/home/blisswork/backups/aeiv-integration-2026-12-08/` (`env.prod.pre-aeiv-<timestamp>`). No source, compose or DB change was made in these sessions; HEAD stayed `e280d680`.
+
+### Signing contract comparison and live results
+
+BlissWork code against the AEIV report (AEIV's source and `test-vectors.json` were not available to BlissWork): algorithm (HMAC-SHA256, lowercase hex), header form `t=<unix seconds>,v1=<hex>`, inbound message `"<t>." + raw body bytes`, outbound message `"<t>." + METHOD + "\n" + path?query + "\n" + sha256hex(body)` (path includes the base path `/billing/api/integrations/blisswork`), header names, +/-300 s tolerance with no nonce store, constant-time compare, key lookup by id (inbound accepts all configured keys, outbound signs with the first) all **match**. No signing code was changed on either side and no incompatibility has been shown. Not provable from BlissWork: AEIV's real inbound signer; the signature of a POST with a body on the outbound side (`/organizations/{ref}/deleted`, body `{}`, mutating, not exercised); AEIV's `test-vectors.json`.
+
+| Probe (VERIFIED, from a BlissWork container unless stated) | Result |
+|---|---|
+| Inbound via the public URL and via `http://caddy:8088`, BlissWork's own signer: missing headers; kid `aeiv1` wrong signature; correct secret with timestamp 400 s old; unknown kid | 401 each |
+| Same, correct `aeiv1` signature, body without an `id` | 200 `{"received":true}`, not stored (`aeiv_webhook_unidentifiable_event`); `billing_events` stayed 0 before/after |
+| Outbound, both replicas, read-only: unsigned; wrong secret; unknown kid; timestamp 400 s old | 401 each |
+| Outbound correctly signed `GET /subscriptions/<nonexistent>` | 404 "AEIV has no subscription for that organization" (authenticated) |
+| Outbound correctly signed `GET /events?limit=1` | 200 `events:[]` |
+| AEIV self-test through its public edge (AEIV-reported), credential A | unsigned 401, wrong secret 401, correct signature on a nonexistent org 404 "no subscription" |
+
+A request signed by BlissWork's own code does **not** prove AEIV's sender; that proof is still required (next section). Raw body and `X-AEIV-*` headers survive nginx and Caddy (the signature still verifies); the `x-request-id` in the response equals `request_id` in the auth-svc log line, so either side can correlate a delivery.
+
+### Public DNS and network path (open, owner action outside this VM)
+
+VERIFIED 2026-12-08 from BlissWork: this VM is 192.168.30.200 (private); public IPv4 `183.82.156.92` is a shared edge (nginx/1.24 Ubuntu, `via: 1.1 Caddy`) that also serves `aeivinternational.com`. Public URL from host and both containers: `GET .../webhook` -> 405, `allow: POST`, identical over forced IPv4 and over the internal listener. IPv6 is unreachable from this VM. TLS: Let's Encrypt, SAN includes `app.blissworknetwork.com`, valid 2026-11-12 to 2027-02-10, verified with the system trust store; nothing was weakened. TCP from a container to `183.82.156.92:443`, `192.168.30.2:443`, `192.168.30.200:443/8088` connects. The audit's observation that `aeivinternational.com` resolves to the same address was not investigated further. The earlier "containers cannot reach the public hostname (hairpin)" explanation is **withdrawn**: it could not be reproduced and its cause is unproven.
+
+**Defect found:** `app.blissworknetwork.com` is a CNAME to `rnrtechs.com`, a parked Hostinger name that resolves differently by nameserver/resolver:
+
+| Source (queried 2026-12-08) | `rnrtechs.com` | Reaches BlissWork |
+|---|---|---|
+| ns2.dns-parking.com; BlissWork LAN resolver 192.168.68.1 | A `183.82.156.92` (TTL ~2969) | yes (IPv4) |
+| ns1.dns-parking.com | A `88.222.243.2`, `147.79.69.27` (TTL 60) | no (Hostinger) |
+| 1.1.1.1 | A `2.57.91.154`, `84.32.84.29` | no: TLS alert "internal error" for our hostname |
+| any resolver, AAAA | rotating `2a02:4780:...` | no, and unreachable from this VM |
+
+Consequence: a sender resolving a Hostinger address gets a TLS/connection error. AEIV classifies those as transient and retries (bounded, about four days), so the risk is delayed or failed delivery, not loss; recovery paths are AEIV `platform-events:requeue` and BlissWork's feed pull once its timer runs. AEIV's earlier 405 shows its VM resolved correctly at that moment; stability is unproven. **Recommended owner action (DNS, nothing changed; zone is at Hostinger):** in the `blissworknetwork.com` zone replace the CNAME with an explicit A record `183.82.156.92` for `app` and remove any AAAA for it. Step 1 of the verification request decides how real the risk is.
+
+### Verification request to AEIV (send this; it needs no secret and must never receive one)
+
+*From the BlissWork VM session, 2026-12-08. Do not paste secret values back. **Do NOT enable `aeiv-platform-events.timer` and do not run `platform-events:*` dispatch commands.** Everything below is run by hand, once, from the AEIV VM.*
+
+BlissWork is ready: both `auth-svc` replicas parse `aeiv1:<secret>` (inbound) and `bw1:<secret>` (outbound); the production receiver answers 401 to bad, missing, replayed and unknown-key signatures and 200 to a correctly signed message. Not yet proven: that AEIV's own code produces a signature BlissWork accepts, and that the AEIV VM's own DNS/network path reaches BlissWork's receiver (see the DNS table above, which should be included when sending).
+
+**Step 1. DNS and path, from the AEIV VM (no secrets).**
+```bash
+date -u +%FT%TZ
+getent ahosts app.blissworknetwork.com
+dig +noall +answer CNAME app.blissworknetwork.com A app.blissworknetwork.com AAAA app.blissworknetwork.com
+cat /etc/resolv.conf | grep -E '^(nameserver|search)'; resolvectl status 2>/dev/null | grep -E 'Current DNS|DNS Servers'
+node -e "require('dns').lookup('app.blissworknetwork.com',{all:true},(e,a)=>console.log(e||JSON.stringify(a)))"
+curl -4 -sS -i -m 15 https://app.blissworknetwork.com/api/v1/integrations/aeiv/billing/webhook | head -14
+curl -6 -sS -i -m 15 https://app.blissworknetwork.com/api/v1/integrations/aeiv/billing/webhook 2>&1 | head -5
+```
+Expected: the first address Node returns is `183.82.156.92`; the IPv4 curl returns `HTTP/2 405`, `allow: POST`, `server: nginx/1.24.0 (Ubuntu)`, `via: 1.1 Caddy`, a 32-hex `x-request-id`, body `{"detail":"Method Not Allowed"}`. Return the full output. If Node returns an IPv6 address first or any other IPv4, that is a DNS defect to fix before activation.
+
+**Step 2. Genuine AEIV-signed, non-storing probe, using AEIV's real signing code.**
+1. In `lib/integrations/dispatch.ts` find how the headers are built and which `lib/integrations/signing.ts` function signs the body. Use that function and the same HTTP call, with the first key of `AEIV_TO_BLISSWORK_SECRETS` from `/srv/aeiv-web/.env` (kid must be `aeiv1`). Do not re-implement the HMAC.
+2. Raw body, exactly these bytes, with one fresh `probe_id`: `{"type":"aeiv.connectivity_probe","test":true,"probe_id":"<fresh uuid>"}`. **No `id` field.**
+3. Headers: `Content-Type: application/json`, `User-Agent: AEIV-Billing-Webhooks/1`, `X-AEIV-Key-Id: aeiv1`, `X-AEIV-Signature: t=<unix seconds>,v1=<hex>` (as `dispatch.ts` formats it). **Do NOT send `X-AEIV-Event-Id`**: its absence is what keeps the probe from being stored.
+4. `POST https://app.blissworknetwork.com/api/v1/integrations/aeiv/billing/webhook`, once, not via the outbox.
+
+Expected: HTTP 200, body `{"received":true}`, headers `server: nginx/1.24.0 (Ubuntu)`, `via: 1.1 Caddy`, `x-request-id: <32 hex>`. Nothing is stored and no subscription or organisation is touched (BlissWork logs `aeiv_webhook_unidentifiable_event` with that request id). Return: HTTP status, body, `x-request-id`, UTC time, and the `t=` value (not the hex). BlissWork matches the request id in `docker logs task-board-prod-auth-svc-{1,2}` and confirms `billing_events` is unchanged. Interpretation: 401 = signature or kid differs from `aeiv1` (check the kid, that raw bytes were signed, and `t` in seconds); 503 = BlissWork fault, report it; connection/TLS error = DNS/path (Step 1).
+
+**Step 3. Negative controls with the same real signer (two requests).** (a) same body signed with `X-AEIV-Key-Id: aeiv2`: expect `401 {"error":"unauthorized"}`; (b) same body with no signature headers: expect 401. Both count toward BlissWork's `aeiv_webhook_rejected_total`.
+
+**Step 4. Only after BlissWork reports Step 2 accepted AND the owner approves: one marked event through the real dispatcher.** This is the only proof of AEIV's full envelope and headers, and it **writes one row** to `billing_events` (status `conflict`, "unsupported event type"; never applied, no subscription or organisation touched; alert-visible). Event id `test-<uuid>`, type `aeiv.connectivity_test`, `data: {"test": true}`, sent once, then re-sent with the same id. Expected: both 200, exactly one row on BlissWork, AEIV marks it delivered. Not requested yet because Step 2 gives a non-writing proof.
+
+Evidence to send back: outputs of Steps 1, 2 and 3 and `date -u`.
+
+### Event handling, retries and dead letters (code review; no code changed)
+
+Evidence: code review plus the 210 sandbox tests from an earlier run (isolated Postgres/Redis, in-repo AEIV simulator, not the real AEIV). **Not tested:** real 503/network-failure retries across the two systems (would need a deliberate production fault).
+
+- Ingestion: raw body -> kid lookup -> HMAC -> `INSERT ... ON CONFLICT (event_id) DO NOTHING` -> inline processing within 6 s; a duplicate id is a 200 no-op; outcomes `processed`/`stale`/`conflict`/`orphaned`/`failed` are never a 4xx; a subscription change, its transition and notice are one transaction. Invalid signature = 401, nothing stored. BlissWork returns 503 only if it could not store. A processing failure after a successful store answers 200 and the row is retried with back-off up to 1 h (`billing_event_stuck` logged from the 5th retry).
+- AEIV side (AEIV-reported, source read): `dispatch.ts` treats 400, 401, 410, 413, 422 as permanent (parked dead) and 403/404/408/409/425/429/5xx/network as retryable (1 m, 5 m, 15 m, 1 h, 3 h, 6 h, 12 h, 24 h; 11 attempts, about four days; +/-10 % jitter). 401-as-dead was added 2026-12-04 to follow contract 3.4/7.4 and tests pin it. A failure is never marked delivered. Dead events produce a `[billing][ALERT]` log, an `audit_log` `platform_event_dead` row and a degraded `/ready`, and stay readable from the pull feed. Recovery: `pnpm platform-events:requeue --destination blisswork --actor <you> --reason "<why>"` (same event id; BlissWork deduplicates). AEIV changed only a stale comment in `lib/integrations/dispatch.ts` (uncommitted; running build is `6834b84` on branch `feat/blisswork-billing-donations`, so no rebuild).
+- BlissWork has no separate dead state: a `failed` row keeps retrying and stays queryable; alert rules `BillingEventsNeedAttention` and `AeivWebhookUnavailable` exist (no Prometheus on this VM).
+- **Dependency:** BlissWork retries stored-but-unprocessed events only inside `billing_sync`. Until that timer runs, an event that exceeds the 6 s inline budget stays `received`. Resolve the sync timer before activating delivery.
+- Consequence of AEIV's flag being `true` (AEIV-reported): the hand-over, checkout, manage routes and the signed pull API are live on AEIV; events from any BlissWork purchase go to the outbox and are not sent while `aeiv-platform-events.timer` is disabled; they go out in order once it is enabled. AEIV `/ready` was 200 with `blisswork: ok` after the restart; `aeiv-entitlements.timer` is also disabled; migrations 13/13.
+
+### Billing sync and organisation lifecycle (timer not enabled; nothing executed)
+
+Organisation state VERIFIED read-only (~13:10 UTC): only 2 organisations exist. The non-complimentary one is `TRIAL_ACTIVE`, trial 2026-11-27 to **2026-12-04 10:30 UTC (already ended)**, no paid period, `grants_access` false, 9 seats, 1 member, 0 notifications, 0 deletion jobs. The other is a complimentary `ACTIVE` annual grant (12 members) until 2027-11-23, unaffected.
+
+Computed with the app's own `resolve()` (no writes): the first sync run would set it `SUSPENDED` immediately (its `suspend_at` was 2026-12-06 10:30), `DELETION_PENDING` from **2026-12-10 10:30 UTC**, `delete_at` **2026-12-11 10:30 UTC**, and queue admin notices. That follows the approved rules but is a visible change to a real organisation. Permanent deletion is a separate job (`blisswork-org-purge`), also not installed here.
+
+Shipped unit versus this host (VERIFIED by the BlissWork session; the `snap.docker.dockerd.service` count re-checked in the tree on 2026-12-09: `After=`/`Requires=` appear in 12 `.service` files under `infra/systemd/`, plus `README.md` and `install-reconcile-timers.sh`):
+
+| Item | Shipped | This VM | Action |
+|---|---|---|---|
+| Checkout path | `/home/ubuntu/BlissWork/Bliss-Work` (exists here, root-owned, not the live checkout) | `/home/blisswork/projects/Bliss-Work/Bliss-Work` | `infra/systemd/install-reconcile-timers.sh` rewrites it (dry run verified) |
+| `After=`/`Requires=` | `snap.docker.dockerd.service` | `LoadState=not-found`; the service is `docker.service` | **Not handled by the installer; `Requires=` would make the unit fail.** Fix before installing. |
+| `PATH` | `/snap/bin:...` | `/usr/bin/docker` | harmless |
+| User | none (root) | root can run docker; `blisswork` is in the `docker` group | fine |
+| Script | `scripts/billing-sync.sh` finds a healthy auth-svc by label and runs `python -m app.jobs.billing_sync` | works | the advisory lock makes overlap harmless |
+
+Rollback if enabled: the lifecycle only writes status and notices. To undo that suspension extend the trial through the supported admin path (owner decision) and let the next run recompute; stop with `systemctl disable --now blisswork-billing-sync.timer`; database backup procedure in [BACKUPS.md](../BACKUPS.md) (no scheduled backups run on this host). Recommendation in the source: decide the fate of that trial organisation first; fix the `Requires=` line; run `python -m app.jobs.billing_sync` once under supervision only after approval; then enable the timer.
+
+### Razorpay on the AEIV side (AEIV-reported, 2026-12-08)
+
+`GET /v1/orders?count=1` and `/v1/payments?count=1` with AEIV's live key return **401** `BAD_REQUEST_ERROR "Authentication failed"`. Checked: key id has the `rzp_live_` + 14-char shape, secret has the 24-char length, no quotes/whitespace/CR, the official SDK and curl Basic auth give the same 401, so it is not an implementation or header problem and not a test/live mismatch. Most likely (assumption): the key secret was regenerated or revoked, id and secret belong to different keys/accounts, or live mode is not activated. Only the Razorpay dashboard (Account -> API Keys, Live mode) can settle it: generate a new key pair, replace `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` in `/srv/aeiv-web/.env`, restart, repeat the read-only GET (expect 200). Whether the dashboard webhook points at `https://aeivinternational.com/billing/api/webhooks/razorpay` is unverifiable from there. **Payment processing is not operational until fixed.** No order or payment was created.
+
+### Open items and owner decisions (2026-12-08)
+
+1. AEIV-originated proof: Steps 1-3 above (Step 4 needs owner approval).
+2. Public DNS: replace the `app` CNAME to `rnrtechs.com` with an A record (owner, at the DNS provider).
+3. Billing-sync timer: decide the trial organisation, fix `Requires=snap.docker.dockerd.service` (12 units), install and enable; `blisswork-org-purge` timer also absent.
+4. Delete the VS Code history copy of the credentials; confirm the AEIV-side handoff file is shredded; AEIV may delete the stray unused non-`kid:secret` `AEIV_TO_BLISSWORK_SECRETS` line in its repo `.env` (not read by any service; left in place to preserve existing work).
+5. AEIV `test-vectors.json` not received; the outbound POST-with-body signature is unverified.
+6. Razorpay live-key 401 on AEIV.
+7. Owner decision (AEIV): treat 401 as retryable instead of dead? A one-line change in `PERMANENT_REFUSALS` plus 2 test lines, but it departs from the contract BlissWork implements; AEIV would do it only with BlissWork's agreement. The practical protection is the activation order below.
+8. Retain Caddy/auth-svc logs so webhook history survives container recreation (Caddy access log is off); update the stale `.env.prod` comment (lines 314-316) if not already done.
+9. AEIV's own earlier `AEIV_BLISSWORK_CONNECTIVITY_AUDIT.md` is referenced by its report but is not on this VM, so it was not folded here.
+
+### Activation procedure (do not run until approved)
+
+1. AEIV runs Steps 1-3 and returns the output; BlissWork matches the request ids in `docker logs task-board-prod-auth-svc-1` / `-2` (filter `aeiv_webhook`) and confirms `billing_events` unchanged.
+2. DNS fixed (or Step 1 shows stable correct resolution and the owner accepts the risk).
+3. Trial organisation and billing-sync fix decided; optionally approve Step 4. AEIV confirms before enabling that BlissWork verifies its signature (ideally via `test-vectors.json`) and that a signed `GET` to the pull API gets a non-401 (already true from BlissWork's side).
+4. **[AUTH]** On the AEIV VM: `sudo systemctl enable --now aeiv-platform-events.timer`; watch `pnpm platform-events:status` and `journalctl -u aeiv-platform-events`; on BlissWork watch the auth-svc logs for `aeiv_webhook` and run `select processing_status, count(*) from billing_events group by 1`. On any 401 **stop the timer** (`systemctl disable --now aeiv-platform-events.timer`), fix the key, then `pnpm platform-events:requeue`.
+5. After the first real events apply cleanly, install and enable the billing-sync timer.
+
+### Rollback
+
+- Delivery (AEIV): `sudo systemctl disable --now aeiv-platform-events.timer`, or set `BLISSWORK_INTEGRATION_ENABLED=false` and restart `aeiv-web`.
+- AEIV env: `sudo cp -p /srv/aeiv-web/.env.bak-20261208122623 /srv/aeiv-web/.env && sudo chown aeiv:aeiv /srv/aeiv-web/.env && sudo systemctl restart aeiv-web` (returns BlissWork to `skipped`). The comment edit: `git checkout lib/integrations/dispatch.ts`.
+- BlissWork credentials **[WRITE]**: restore `/home/blisswork/backups/aeiv-integration-2026-12-08/env.prod.pre-aeiv-<timestamp>` over `.env.prod`, `chmod 600` it, then recreate only auth-svc: `IMAGE_TAG=$(cat .deploy/last-good) REGISTRY_PREFIX=task-board docker compose -p task-board-prod --env-file .env --env-file .env.prod -f docker-compose.prod.yml $(for s in $(cat .deploy/rust-active); do echo -f docker-compose.rust.d/$s.yml; done) up -d --no-build --no-deps auth-svc`. This returns the earlier non-working state (webhook 503). `chmod 664 .env.prod` would restore the old mode (not recommended).
+
+### Last verified (this section)
+
+2026-12-08 ~12:00-13:10 UTC by the three sessions named above (BlissWork items VERIFIED on the BlissWork VM; AEIV items AEIV-reported); 2026-12-09 the shipped `infra/systemd` units' `snap.docker.dockerd.service` references were re-counted by grep. Nothing was run for the 2026-12-09 consolidation.
+
 ## Blockers and open items
 
 **Credentials / secrets (Blocked on owner + AEIV):** `AEIV_EVENT_SECRETS`, `AEIV_API_SECRETS` not in prod; exchange both secret sets out of band; set in auth-svc only; `AEIV_API_BASE` deliberately not set (unconfirmed live); register the webhook URL (`${BLISSWORK_APP_URL}/api/v1/integrations/aeiv/billing/webhook`) with AEIV.
@@ -661,6 +810,7 @@ Never without owner authorisation; nothing here has been run on production. No u
 - [../BACKUPS.md](../BACKUPS.md) - signed backup manifests, restore evidence, the subscription-deletion backup gate runbook and organisation-level recovery.
 - [../migration/rust/RUST_AUTH_SVC_GUARD.md](../migration/rust/RUST_AUTH_SVC_GUARD.md) - the three-layer guard that keeps Rust auth-svc out of deploys (independent operational control; not merged here).
 - Merged from (third pass 2026-12-05): `BLISSWORK_SUBSCRIPTION_LIFECYCLE_SPEC.md`, `..._LIFECYCLE_IMPLEMENTATION_REPORT.md`, `..._LIFECYCLE_TEST_MATRIX.md`, `BLISSWORK_SUBSCRIPTION_PRODUCTION_REMEDIATION_REPORT.md`, `..._SECURITY_AND_DELETION_VERIFICATION.md`, `BLISSWORK_SUBSCRIPTION_TEST_EVIDENCE.md`, `..._DEPLOYMENT_READINESS.md`, `..._FINAL_GAP_REGISTER.md` (all under `BLISSWORK_REMEDIATION/AEIV/`).
+- Merged from (2026-12-09): `BLISSWORK_AEIV_CONNECTIVITY_AUDIT.md`, `BLISSWORK_AEIV_IMPLEMENTATION_REPORT.md`, `AEIV_BLISSWORK_IMPLEMENTATION_REPORT.md`, `BLISSWORK_TO_AEIV_VERIFICATION_REQUEST.md` (untracked repo-root reports of 2026-12-08; now the section "Connectivity audit, credential setup and verification request (2026-12-08)").
 - Merged from (earlier): `AEIV_SUBSCRIPTION_INTEGRATION_CONTRACT_SPEC.md`, `BLISSWORK_PAYMENT_INTEGRATION_AUDIT.md`, `BLISSWORK_PAYMENT_INTEGRATION_REMEDIATION_REPORT.md`, `BLISSWORK_SUBSCRIPTION_INTEGRATION_CONTINUATION_REPORT.md`; second pass 2026-12-05: repo-root `contract.md` (duplicate of the contract spec), AEIV's `handoff.md` and `remediation.md`, `BLISSWORK_AEIV_CONTRACT_AMBIGUITY_REGISTER.md`, `BLISSWORK_AEIV_CONTRACT_AMENDMENT.md`, `BLISSWORK_AEIV_FINAL_CONTRACT_RECONCILIATION.md`, `BLISSWORK_AEIV_HANDOFF_TEST_CROSSWALK.md`, `BLISSWORK_AEIV_INTEROPERABILITY_TEST_MATRIX.md`, `BLISSWORK_AEIV_RECEIVER_REMEDIATION_REPORT.md`.
 
 ## Last verified

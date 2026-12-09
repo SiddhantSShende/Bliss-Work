@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, StyleSheet, View } from 'react-native';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RuntimeProvider } from '@taskboard/app/lib/runtime';
-import { isSessionDead, refreshSession } from '@taskboard/app/lib/refresh';
+import { isSessionDead, refreshSessionDetailed } from '@taskboard/app/lib/refresh';
 import { useSession } from '@taskboard/app/store/session';
 import { ThemeProvider, useThemeColors } from '../theme/ThemeProvider';
 import type { ThemeColors } from '../constants/theme';
@@ -10,7 +10,7 @@ import { CallProvider } from '../calls/CallProvider';
 import { config, queryClient } from './appRuntime';
 import { usePushRegistration } from '../hooks/usePushRegistration';
 import { useChatNotificationHealth } from '../hooks/useChatNotificationHealth';
-import { shouldRetrySessionBootstrap, sessionBootstrapRetryDelay } from './sessionBootstrapPolicy';
+import { isDecidedNoSession, shouldRetrySessionBootstrap, sessionBootstrapRetryDelay } from './sessionBootstrapPolicy';
 import { MobileFeatureControlProvider } from '../featureControl/MobileFeatureControlProvider';
 import { UpdateRequiredGate } from '../featureControl/UpdateRequiredGate';
 import { UpdateProvider } from '../updates/UpdateProvider';
@@ -53,9 +53,16 @@ function SessionBootstrap({ children }: { children: ReactNode }) {
       if (!alive || refreshing) return;
       refreshing = true;
       try {
-        const session = await refreshSession(config.authBase, config.persistToken, config.getRefreshToken);
+        const { session, outcome } = await refreshSessionDetailed(config.authBase, config.persistToken, config.getRefreshToken);
         if (!alive) return;
         setReady(true);
+        if (isDecidedNoSession(session, outcome)) {
+          // The server answered: nobody is signed in. Leave `loading` so the auth
+          // navigator renders, and stop retrying (a retry cannot conjure a session).
+          useSession.getState().clear();
+          unresolved = false;
+          return;
+        }
         if (!shouldRetrySessionBootstrap(session, isSessionDead())) {
           unresolved = false;
           return;

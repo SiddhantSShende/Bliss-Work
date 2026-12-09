@@ -22,6 +22,7 @@ import argparse
 import asyncio
 import getpass
 import json
+import os
 import sys
 
 from sqlalchemy import text
@@ -35,10 +36,19 @@ class _DryRun(Exception):
     pass
 
 
+def _os_user() -> str:
+    """The OS account name, or ``uid:<n>`` when the uid has no passwd entry (``docker exec -u 1000``, an arbitrary
+    --user, a minimal image). ``getpass.getuser()`` raises then, and the audit line must still be written."""
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return f"uid:{os.getuid()}"
+
+
 def _operator(authority: str | None = None) -> str:
     """Who is on the record: the host user running the command, plus (when given) the
     human authority that approved it — a container user alone says nothing about that."""
-    who = f"platform-owner-cli:{getpass.getuser()}"
+    who = f"platform-owner-cli:{_os_user()}"
     return f"{who}; authority: {authority.strip()}" if authority and authority.strip() else who
 
 

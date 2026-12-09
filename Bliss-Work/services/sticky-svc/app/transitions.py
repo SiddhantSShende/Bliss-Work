@@ -45,6 +45,10 @@ MISSED = "task.missed"
 # close rather than sit open forever waiting for a lifecycle event that will
 # never arrive.
 DELETED = "task.deleted"
+# The allocator withdrew this person from the task (task-svc participants.py). Their
+# assignment is over exactly as if they had left: the pin must close, not stay OPEN
+# (and answer 404 to every click) forever. Found by the 2026-12-09 bug hunt (DA-03).
+WITHDRAWN = "task.withdrawn"
 
 #: Terminal event type -> the close_reason recorded against the pin.
 TERMINAL_REASONS = {
@@ -53,6 +57,7 @@ TERMINAL_REASONS = {
     LEFT: "LEFT",
     MISSED: "MISSED",
     DELETED: "DELETED",
+    WITHDRAWN: "WITHDRAWN",
 }
 
 OPEN = "OPEN"

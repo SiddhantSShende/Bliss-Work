@@ -1,0 +1,56 @@
+[
+ {
+  "label": "before",
+  "path": "/admin/login",
+  "finalUrl": "/admin/login",
+  "renderedInput": true,
+  "inputs": 2,
+  "ms": 391,
+  "jsChunks": [
+   "index-CXgjcV98.js",
+   "react-DV1-TWy2.js",
+   "query-BRdDFfxT.js"
+  ],
+  "adminChunkRequested": false,
+  "apiCalls": 0,
+  "consoleErrors": [],
+  "body": "BlissWork Admin Panel Sign in with your Super Admin credentials Email Password Log in"
+ },
+ {
+  "label": "before",
+  "path": "/admin/dashboard/x",
+  "finalUrl": "/admin/login",
+  "renderedInput": true,
+  "inputs": 2,
+  "ms": 308,
+  "jsChunks": [
+   "index-CXgjcV98.js",
+   "react-DV1-TWy2.js",
+   "query-BRdDFfxT.js"
+  ],
+  "adminChunkRequested": false,
+  "apiCalls": 0,
+  "consoleErrors": [],
+  "body": "BlissWork Admin Panel Sign in with your Super Admin credentials Email Password Log in"
+ },
+ {
+  "label": "before",
+  "path": "/",
+  "finalUrl": "/login?redirect=%2Fapp",
+  "renderedInput": true,
+  "inputs": 3,
+  "ms": 329,
+  "jsChunks": [
+   "index-CXgjcV98.js",
+   "react-DV1-TWy2.js",
+   "query-BRdDFfxT.js"
+  ],
+  "adminChunkRequested": false,
+  "apiCalls": 2,
+  "consoleErrors": [
+   "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "body": "BlissWork WHERE TEAMS FIND THEIR FLOW Great things in business are never done by one person. They're done by a team. — Steve Jobs by AEIV Global Private Limit"
+ }
+]

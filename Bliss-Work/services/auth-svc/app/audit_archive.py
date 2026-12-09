@@ -44,9 +44,9 @@ from .logging_config import log
 BATCH = 500
 LOOP_SECONDS = 30
 
-ENABLED = Gauge("audit_archive_enabled", "1 when an external audit archive is configured, else 0")
-LAG = Gauge("audit_archive_lag_entries", "Sequenced audit entries in authdb not yet in the external archive")
-LAST_SUCCESS = Gauge("audit_archive_last_success_timestamp_seconds", "Unix time of the last complete export pass")
+ENABLED = Gauge("audit_archive_enabled", "1 when an external audit archive is configured, else 0", multiprocess_mode="livemax")
+LAG = Gauge("audit_archive_lag_entries", "Sequenced audit entries in authdb not yet in the external archive", multiprocess_mode="livemax")
+LAST_SUCCESS = Gauge("audit_archive_last_success_timestamp_seconds", "Unix time of the last complete export pass", multiprocess_mode="livemax")
 FAILURES = Counter("audit_archive_export_failures_total", "Failed audit-archive export passes")
 GAPS = Counter("audit_archive_authdb_gaps_total", "Times authdb was missing history the archive already holds")
 

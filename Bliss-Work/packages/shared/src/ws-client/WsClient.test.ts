@@ -13,7 +13,7 @@ class FakeSocket {
   readyState = 0;
   sent: string[] = [];
   onopen?: () => void;
-  onclose?: () => void;
+  onclose?: (ev?: { code?: number; reason?: string }) => void;
   onmessage?: (ev: { data: string }) => void;
   onerror?: () => void;
   constructor(public url: string) {
@@ -30,9 +30,9 @@ class FakeSocket {
     this.readyState = 1;
     this.onopen?.();
   }
-  finishClose() {
+  finishClose(reason?: string) {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.(reason === undefined ? undefined : { code: 1008, reason });
   }
 }
 
@@ -764,6 +764,138 @@ describe("WsClient reconnect loop", () => {
     expect(dialCount()).toBe(3);
     await vi.advanceTimersByTimeAsync(1);
     expect(dialCount()).toBe(4);
+    client.close();
+  });
+});
+
+describe("WsClient refresh after a refused token", () => {
+  const b64url = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  /** Unsigned JWT-shaped string; `tag` makes two live tokens distinguishable. WsClient only reads `exp`. */
+  const jwt = (tag: string) => `h.${b64url({ exp: Math.floor(Date.now() / 1000) + 600, tag })}.s`;
+  const tokenOf = (s: FakeSocket) => new URL(s.url).searchParams.get("token");
+
+  afterEach(() => vi.restoreAllMocks());
+
+  function setup(refresh?: () => Promise<string>) {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const state = { current: jwt("stale") };
+    const refreshToken = vi.fn(refresh ?? (async () => (state.current = jwt("fresh"))));
+    const client = new WsClient({
+      url: "wss://gateway.test/ws",
+      getToken: async () => state.current,
+      refreshToken,
+      WebSocketImpl: FakeSocket as unknown as typeof WebSocket,
+    });
+    return { client, state, refreshToken };
+  }
+
+  it("refreshes BEFORE redialling after the gateway closes an open socket as 'authorization changed'", async () => {
+    const { client, refreshToken } = setup();
+    await client.connect();
+    const first = FakeSocket.instances[0]!;
+    first.open();
+    expect(refreshToken).not.toHaveBeenCalled();
+
+    first.finishClose("authorization changed");
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(FakeSocket.instances).toHaveLength(2);
+    client.close();
+  });
+
+  it("dials with the refreshed token, not the stale one", async () => {
+    const { client, state } = setup();
+    const stale = state.current;
+    await client.connect();
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.finishClose("authorization changed");
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const dialled = tokenOf(FakeSocket.instances[1]!);
+    expect(dialled).toBe(state.current);
+    expect(dialled).not.toBe(stale);
+    client.close();
+  });
+
+  it("does not refresh after an ordinary close of an open socket", async () => {
+    const { client, refreshToken } = setup();
+    await client.connect();
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.finishClose(); // network blip: no reason
+    await vi.advanceTimersByTimeAsync(1_000);
+    FakeSocket.instances[1]!.open();
+    FakeSocket.instances[1]!.finishClose("going away");
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(refreshToken).not.toHaveBeenCalled();
+    expect(FakeSocket.instances).toHaveLength(3);
+    client.close();
+  });
+
+  it("spends one refresh on a run of refused handshakes, not one per backoff step", async () => {
+    const { client, refreshToken } = setup();
+    await client.connect();
+    for (let i = 0; i < 5; i++) {
+      FakeSocket.instances.at(-1)!.finishClose(); // never opened: the handshake was refused
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    expect(FakeSocket.instances).toHaveLength(6);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    client.close();
+  });
+
+  it("gives the allowance back once a socket opens", async () => {
+    const { client, refreshToken } = setup();
+    await client.connect();
+    FakeSocket.instances[0]!.finishClose(); // refused
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+
+    FakeSocket.instances[1]!.open();
+    FakeSocket.instances[1]!.finishClose("going away");
+    await vi.advanceTimersByTimeAsync(30_000);
+    FakeSocket.instances[2]!.finishClose(); // refused again, later
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    client.close();
+  });
+
+  it("still dials with the token in hand when the refresh itself fails", async () => {
+    const { client, state, refreshToken } = setup(async () => {
+      throw new Error("offline");
+    });
+    await client.connect();
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.finishClose("authorization changed");
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(tokenOf(FakeSocket.instances[1]!)).toBe(state.current);
+    client.close();
+  });
+
+  it("does not dial at all when the refresh reveals the session is over", async () => {
+    let dead = false;
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const client = new WsClient({
+      url: "wss://gateway.test/ws",
+      getToken: async () => jwt("stale"),
+      refreshToken: async () => {
+        dead = true;
+        throw new Error("revoked");
+      },
+      isDead: () => dead,
+      WebSocketImpl: FakeSocket as unknown as typeof WebSocket,
+    });
+    await client.connect();
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.finishClose("authorization changed");
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(FakeSocket.instances).toHaveLength(1);
     client.close();
   });
 });

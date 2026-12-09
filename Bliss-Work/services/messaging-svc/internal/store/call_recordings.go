@@ -260,22 +260,24 @@ func (s *Store) LiveRecordingEgressID(ctx context.Context, callID string) (strin
 // RecordingForCall returns the playable recording of a call, for a caller who
 // is allowed to see it.
 //
-// Authorization is the RLS policy and nothing else — the hosting org, or anyone
-// on the roster, including a cross-org guest who attended the meeting. A
-// recording that exists but is not READY is reported as ErrNoRecording: there
-// is nothing to play, and "still recording" is not a distinction the player can
-// act on.
+// Authorization is RLS plus the meeting-level rule in callReaderSQL (GO-01):
+// roster (including a cross-org guest who attended), the organizer, or an
+// org_admin of the hosting org. Being merely in the hosting org is no longer
+// enough. A recording that exists but is not READY is reported as
+// ErrNoRecording: there is nothing to play, and "still recording" is not a
+// distinction the player can act on.
 func (s *Store) RecordingForCall(
-	ctx context.Context, orgID, callerID, callID string,
+	ctx context.Context, orgID, callerID, callID string, asAdmin bool,
 ) (*CallRecordingDTO, error) {
 	var out *CallRecordingDTO
-	err := s.withCaller(ctx, orgID, callerID, func(tx pgx.Tx) error {
+	err := s.withCallerAdmin(ctx, orgID, callerID, asAdmin, func(tx pgx.Tx) error {
 		d, err := readRecordingTx(ctx, tx, `
-			SELECT id, call_id, org_id, status, mime, size_bytes, duration_ms,
-			       COALESCE(storage_key, ''), started_at, ended_at
-			FROM call_recordings
-			WHERE call_id = $1 AND status = 'READY'
-			ORDER BY started_at DESC LIMIT 1`, callID)
+			SELECT r.id, r.call_id, r.org_id, r.status, r.mime, r.size_bytes, r.duration_ms,
+			       COALESCE(r.storage_key, ''), r.started_at, r.ended_at
+			FROM call_recordings r
+			JOIN calls c ON c.id = r.call_id
+			WHERE r.call_id = $1 AND r.status = 'READY' AND `+callReaderSQL+`
+			ORDER BY r.started_at DESC LIMIT 1`, callID, callerID, asAdmin, orgID)
 		if err != nil {
 			return err
 		}
@@ -293,17 +295,21 @@ func (s *Store) RecordingForCall(
 // This is the same posture as attachment downloads: the token in the URL
 // authenticates, and THIS re-checks that the holder may still read the
 // recording — so losing the seat that granted it (being removed from the call's
-// org, say) stops playback at the next request rather than at token expiry.
+// org or from its roster, say) stops playback at the next request rather than
+// at token expiry. asAdmin comes from the token (the signer's Grant.Admin), so
+// an admin demotion bites at link expiry, which is the short media URL TTL.
 func (s *Store) RecordingForPlayback(
-	ctx context.Context, orgID, callerID, recordingID string,
+	ctx context.Context, orgID, callerID, recordingID string, asAdmin bool,
 ) (*CallRecordingDTO, error) {
 	var out *CallRecordingDTO
-	err := s.withCaller(ctx, orgID, callerID, func(tx pgx.Tx) error {
+	err := s.withCallerAdmin(ctx, orgID, callerID, asAdmin, func(tx pgx.Tx) error {
 		d, err := readRecordingTx(ctx, tx, `
-			SELECT id, call_id, org_id, status, mime, size_bytes, duration_ms,
-			       COALESCE(storage_key, ''), started_at, ended_at
-			FROM call_recordings
-			WHERE id = $1 AND status = 'READY'`, recordingID)
+			SELECT r.id, r.call_id, r.org_id, r.status, r.mime, r.size_bytes, r.duration_ms,
+			       COALESCE(r.storage_key, ''), r.started_at, r.ended_at
+			FROM call_recordings r
+			JOIN calls c ON c.id = r.call_id
+			WHERE r.id = $1 AND r.status = 'READY' AND `+callReaderSQL,
+			recordingID, callerID, asAdmin, orgID)
 		if err != nil {
 			return err
 		}
@@ -317,14 +323,14 @@ func (s *Store) RecordingForPlayback(
 }
 
 func readRecordingTx(
-	ctx context.Context, tx pgx.Tx, sql string, arg any,
+	ctx context.Context, tx pgx.Tx, sql string, args ...any,
 ) (*CallRecordingDTO, error) {
 	var (
 		d         CallRecordingDTO
 		startedAt time.Time
 		endedAt   *time.Time
 	)
-	err := tx.QueryRow(ctx, sql, arg).Scan(&d.ID, &d.CallID, &d.OrgID, &d.Status, &d.Mime,
+	err := tx.QueryRow(ctx, sql, args...).Scan(&d.ID, &d.CallID, &d.OrgID, &d.Status, &d.Mime,
 		&d.SizeBytes, &d.DurationMs, &d.StorageKey, &startedAt, &endedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Indistinguishable on purpose from "you may not see this call": both

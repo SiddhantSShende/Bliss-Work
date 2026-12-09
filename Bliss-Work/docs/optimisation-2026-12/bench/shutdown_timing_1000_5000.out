@@ -1,0 +1,17 @@
+stack ready (kafka up after 2s)
+=== RUN   TestShutdownTiming
+=== RUN   TestShutdownTiming/1000_responsive
+    shutdown_timing_test.go:152: SHUTDOWN-TIMING scenario="1000 responsive" opened=1000 failed_to_open=0 (open took 202ms) | socket drain=84ms (still registered after: 0, budget 8s) | consumer left by=447ms (ok=true, budget 5s) | total=447ms vs docker default 10s
+=== RUN   TestShutdownTiming/5000_responsive
+    shutdown_timing_test.go:152: SHUTDOWN-TIMING scenario="5000 responsive" opened=5000 failed_to_open=0 (open took 523ms) | socket drain=324ms (still registered after: 0, budget 8s) | consumer left by=324ms (ok=true, budget 5s) | total=324ms vs docker default 10s
+=== RUN   TestShutdownTiming/1000,_10%_never_read
+    shutdown_timing_test.go:152: SHUTDOWN-TIMING scenario="1000, 10% never read" opened=1000 failed_to_open=0 (open took 97ms) | socket drain=5.025s (still registered after: 0, budget 8s) | consumer left by=5.025s (ok=true, budget 5s) | total=5.025s vs docker default 10s
+=== RUN   TestShutdownTiming/1000,_all_never_read
+    shutdown_timing_test.go:152: SHUTDOWN-TIMING scenario="1000, all never read" opened=1000 failed_to_open=0 (open took 108ms) | socket drain=5.076s (still registered after: 0, budget 8s) | consumer left by=5.076s (ok=true, budget 5s) | total=5.076s vs docker default 10s
+--- PASS: TestShutdownTiming (35.96s)
+    --- PASS: TestShutdownTiming/1000_responsive (6.66s)
+    --- PASS: TestShutdownTiming/5000_responsive (6.87s)
+    --- PASS: TestShutdownTiming/1000,_10%_never_read (11.14s)
+    --- PASS: TestShutdownTiming/1000,_all_never_read (11.22s)
+PASS
+ok  	github.com/task-board/ws-gateway/internal/server	35.988s

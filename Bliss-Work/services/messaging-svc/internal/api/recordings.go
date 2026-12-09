@@ -56,7 +56,8 @@ func (s *Server) getCallRecording(w http.ResponseWriter, r *http.Request) {
 		writeErrR(w, r, http.StatusBadRequest, "invalid call id")
 		return
 	}
-	rec, err := s.store.RecordingForCall(r.Context(), claims.OrgID, claims.UserID, callID)
+	rec, err := s.store.RecordingForCall(
+		r.Context(), claims.OrgID, claims.UserID, callID, store.IsOrgAdmin(claims.Roles))
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return
@@ -67,6 +68,7 @@ func (s *Server) getCallRecording(w http.ResponseWriter, r *http.Request) {
 		Kind:         media.KindRecording,
 		OrgID:        claims.OrgID,
 		UserID:       claims.UserID,
+		Admin:        store.IsOrgAdmin(claims.Roles),
 		Exp:          exp,
 	})
 	writeJSON(w, http.StatusOK, recordingResp{
@@ -99,7 +101,7 @@ func (s *Server) downloadRecording(w http.ResponseWriter, r *http.Request) {
 	if s.denyIfOrgSuspended(w, r, grant.OrgID) {
 		return
 	}
-	rec, err := s.store.RecordingForPlayback(r.Context(), grant.OrgID, grant.UserID, id)
+	rec, err := s.store.RecordingForPlayback(r.Context(), grant.OrgID, grant.UserID, id, grant.Admin)
 	if err != nil {
 		s.mapErrR(w, r, err)
 		return

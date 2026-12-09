@@ -18,6 +18,7 @@ from app.transitions import (
     LEFT,
     MISSED,
     OPEN,
+    WITHDRAWN,
     PinRow,
     plan_transition,
 )
@@ -42,7 +43,13 @@ def test_acknowledging_does_NOT_close_the_pin():
 
 @pytest.mark.parametrize(
     ("event", "reason"),
-    [(COMPLETED, "COMPLETED"), (IGNORED, "IGNORED"), (LEFT, "LEFT"), (MISSED, "MISSED")],
+    [
+        (COMPLETED, "COMPLETED"),
+        (IGNORED, "IGNORED"),
+        (LEFT, "LEFT"),
+        (MISSED, "MISSED"),
+        (WITHDRAWN, "WITHDRAWN"),  # DA-03: a withdrawn assignee's pin used to stay OPEN forever
+    ],
 )
 def test_only_a_terminal_status_closes_a_pin(event, reason):
     t = plan_transition(PinRow(OPEN, "ACKNOWLEDGED", 1), event, 2)

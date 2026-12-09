@@ -17,12 +17,14 @@ from sqlalchemy import text
 from .config import settings
 from .consumer import consumer
 from crypto import init_cryptor
+from db_pool_metrics import run_pool_sampler
 from .db import dispose_engine, get_engine, init_engine, run_migrations
 from .errors import register_exception_handlers
 from .http_clients import aclose_clients
 from .logging_setup import configure_logging, log
 from .middleware import BodySizeLimitMiddleware, PrincipalMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware
 from .outbox import poller
+from . import multiproc
 from .overload import AdmissionControlMiddleware, loop_lag
 from .deadlines import worker as deadline_worker
 from .schedule_worker import worker as schedule_worker
@@ -48,18 +50,31 @@ async def lifespan(app: FastAPI):
     # Build the at-rest column-encryption Cryptor (per-org DEK envelope) after the
     # org_keys migration exists. Fails fast if the KEK secrets are misconfigured.
     init_cryptor(settings)
-    await poller.start()
-    await consumer.start()
-    await schedule_worker.start()
-    await deadline_worker.start()
+    # WEB_CONCURRENCY > 1 (see app/multiproc.py): every worker serves requests, but exactly one per
+    # container runs the singleton background workers, and metrics are merged across workers.
+    leader = multiproc.is_leader()
+    mp_stop = asyncio.Event()
+    mp_tasks: list[asyncio.Task] = []
+    if multiproc.multiprocess():
+        mp_tasks = [asyncio.create_task(multiproc.reaper(mp_stop)), asyncio.create_task(run_pool_sampler(mp_stop))]
+        log.info("multiprocess_worker", workers=multiproc.workers(), leader=leader)
+    if leader:
+        await poller.start()
+        await consumer.start()
+        await schedule_worker.start()
+        await deadline_worker.start()
     log.info("task_svc_started", port=settings.port)
     try:
         yield
     finally:
-        await deadline_worker.stop()
-        await schedule_worker.stop()
-        await consumer.stop()
-        await poller.stop()
+        if leader:
+            await deadline_worker.stop()
+            await schedule_worker.stop()
+            await consumer.stop()
+            await poller.stop()
+        mp_stop.set()
+        for t in mp_tasks:
+            await t
         await aclose_clients()
         await loop_lag.stop()
         await dispose_engine()
