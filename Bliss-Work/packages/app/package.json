@@ -27,21 +27,21 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.62.0",
+    "@tanstack/react-query": "^5.108.7",
     "@taskboard/shared": "*",
     "@taskboard/ui": "*",
-    "emoji-picker-react": "^4.19.1",
+    "emoji-picker-react": "^5.1.4",
     "exceljs": "^4.4.0",
-    "framer-motion": "^11.15.0",
-    "i18next": "^26.7.2",
-    "livekit-client": "^2.21.0",
-    "lucide-react": "^0.468.0",
+    "framer-motion": "^15.0.2",
+    "i18next": "^27.2.11",
+    "livekit-client": "^2.26.2",
+    "lucide-react": "^1.89.0",
     "qrcode": "^1.5.4",
-    "react-i18next": "^15.4.0",
+    "react-i18next": "^18.0.3",
     "react-router-dom": "^7.18.7",
-    "sonner": "^1.7.1",
+    "sonner": "^2.0.8",
     "zod": "^4.6.7",
-    "zustand": "^5.0.2"
+    "zustand": "^5.1.0"
   },
   "peerDependencies": {
     "react": "^19.0.0",
@@ -49,15 +49,15 @@
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^7.0.0",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/user-event": "^14.6.14",
     "@types/dom-mediacapture-record": "^1.0.22",
     "@types/qrcode": "^1.5.5",
-    "@types/react": "^19.0.2",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.2",
-    "jsdom": "^29.1.1",
-    "typescript": "^5.7.2",
-    "vitest": "^4.1.12"
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
