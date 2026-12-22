@@ -4,12 +4,12 @@ import { Loader2 } from "lucide-react";
 import { cn } from "../lib/cn";
 
 const button = cva(
-  "relative inline-flex items-center justify-center gap-2 rounded-xl font-medium tracking-[-0.01em] transition-all duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:opacity-55 disabled:pointer-events-none active:scale-[0.98]",
+  "relative inline-flex items-center justify-center gap-2 rounded-lg font-medium tracking-[-0.01em] transition-colors duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:opacity-55 disabled:pointer-events-none",
   {
     variants: {
       variant: {
         primary:
-          "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-[0_6px_20px_-6px_var(--color-accent)] hover:shadow-[0_12px_28px_-6px_var(--color-accent)] hover:-translate-y-0.5 hover:brightness-105",
+          "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg hover:brightness-105",
         secondary:
           "bg-surface text-fg border border-border hover:bg-surface-2 hover:border-muted/40",
         ghost: "text-fg hover:bg-surface-2",

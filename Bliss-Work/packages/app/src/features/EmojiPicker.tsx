@@ -110,7 +110,7 @@ export function EmojiPickerButton({ onPick }: { onPick: (emoji: string) => void 
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+        className="flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
         title={t("emojiPicker.insertEmoji")}
         aria-label={t("emojiPicker.insertEmoji")}
         aria-expanded={open}

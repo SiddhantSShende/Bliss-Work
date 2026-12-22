@@ -65,11 +65,44 @@ class Evidence:
 
 
 @dataclass(frozen=True)
+class ChangePaymentEvidence:
+    """AEIV's evidence for an INCREMENTAL payment: additional seats bought on a running subscription (`change_payment` on a
+    `subscription.updated` event). It adds capacity only; it never adds time, but it NAMES the billing period the purchase was made
+    in, so a late or deferred emission cannot attach a later period to it. The canonical contract (docs/aeiv-seat-final-remediation.md,
+    section 4); every field below is REQUIRED except `invoice_number`.
+
+      reference            the NEW Razorpay payment id (same shape as `payment.reference`)
+      status               `captured`: AEIV verified the payment with Razorpay as captured for this order's amount and currency
+      amount_minor/currency  what was charged now for the extra seats (> 0; currency = the subscription's); NOT the recurring amount
+      checkout_request_id  the hand-over `jti` of the request that created the purchase: ties the payment to BlissWork's request
+      operation_id         AEIV's seat-purchase id (`chg_<ULID>`): its business idempotency key
+      checkout_reference   AEIV's order for the payment (`ord_<ULID>`), the one its invoice and any refund refer to
+      paid_at              when AEIV recorded the capture (audit only; not Razorpay's capture time)
+      previous_quantity / additional_qty / new_quantity   previous + additional == new == snapshot.quantity
+      period_start / period_end   the billing period the purchase was made in: must equal the snapshot's AND the stored period
+    """
+    reference: str
+    amount_minor: int
+    currency: str
+    checkout_request_id: str
+    operation_id: str
+    checkout_reference: str
+    paid_at: datetime
+    previous_quantity: int
+    additional_qty: int
+    new_quantity: int
+    period_start: datetime
+    period_end: datetime
+    invoice_number: str | None = None
+
+
+@dataclass(frozen=True)
 class Verdict:
     valid: bool
     reason: str = ""
     entitled: bool = False          # may create/extend access (see module docstring)
     evidence: Evidence | None = None
+    change_payment: ChangePaymentEvidence | None = None
     quantity: int | None = None
     period_start: datetime | None = None
     period_end: datetime | None = None
@@ -112,9 +145,67 @@ def _evidence(pay: object, pattern: str = DEFAULT_REFERENCE_PATTERN) -> Evidence
                     cur if isinstance(cur, str) and len(cur) == 3 and cur.isalpha() and cur.isupper() else None)
 
 
+CAPTURED = "captured"                                   # the only change_payment.status that is evidence of money received
+_REQUEST_ID = re.compile(r"^[0-9a-f]{32}$")             # a hand-over jti (uuid4 hex), echoed as checkout_request_id
+_OPERATION_ID = re.compile(r"^chg_[0-9A-HJKMNP-TV-Z]{26}$")   # AEIV's seat purchase
+_CHECKOUT_REF = re.compile(r"^ord_[0-9A-HJKMNP-TV-Z]{26}$")   # AEIV's order for it
+_ISO_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$")  # contract Appendix C
+
+
+def _change_payment_evidence(cp: object, pattern: str = DEFAULT_REFERENCE_PATTERN) -> tuple[ChangePaymentEvidence | None, str]:
+    """(evidence, "") for a well-formed `change_payment`, else (None, why). Shape and arithmetic only: whether it matches the stored
+    subscription and the checkout request is decided by `check` (pure parts) and the receiver (stored parts). There is no
+    alias for another spelling of a field (`seats_added`, `requested_quantity`...): a missing canonical field is invalid."""
+    if not isinstance(cp, dict):
+        return None, "change_payment must be an object"
+    ref = cp.get("reference")
+    if not isinstance(ref, str) or not ref.strip() or len(ref) > 200 or not re.fullmatch(pattern, ref.strip()):
+        return None, "change_payment.reference is not a Razorpay payment id"
+    if cp.get("status") != CAPTURED:
+        return None, f"change_payment.status is not {CAPTURED!r}: the payment is not verified as captured"
+    amt = _int(cp.get("amount_minor"))
+    if amt is None or amt <= 0:
+        return None, "change_payment.amount_minor must be a positive integer"
+    cur = cp.get("currency")
+    if not isinstance(cur, str) or len(cur) != 3 or not cur.isalpha() or not cur.isupper() or not cur.isascii():
+        return None, "change_payment.currency must be a 3-letter ISO code"
+    rid = cp.get("checkout_request_id")
+    if not isinstance(rid, str) or not _REQUEST_ID.match(rid):
+        return None, "change_payment.checkout_request_id is missing or malformed"
+    op = cp.get("operation_id")
+    if not isinstance(op, str) or not _OPERATION_ID.match(op):
+        return None, "change_payment.operation_id is missing or not a seat purchase id"
+    co = cp.get("checkout_reference")
+    if not isinstance(co, str) or not _CHECKOUT_REF.match(co):
+        return None, "change_payment.checkout_reference is missing or not an AEIV order id"
+    pa = cp.get("paid_at")
+    paid_at = parse_dt(pa) if isinstance(pa, str) and _ISO_UTC.match(pa) else None
+    if paid_at is None:
+        return None, "change_payment.paid_at is missing or not an ISO UTC timestamp"
+    prev, added, new = _int(cp.get("previous_quantity")), _int(cp.get("additional_qty")), _int(cp.get("new_quantity"))
+    if prev is None or prev < 1:
+        return None, "change_payment.previous_quantity must be a positive integer"
+    if added is None or added < 1:
+        return None, "change_payment.additional_qty must be a positive integer"
+    if new is None or new < 2:
+        return None, "change_payment.new_quantity must be an integer"
+    if prev + added != new:
+        return None, "change_payment: previous_quantity + additional_qty != new_quantity"
+    ps_raw, pe_raw = cp.get("period_start"), cp.get("period_end")
+    ps = parse_dt(ps_raw) if isinstance(ps_raw, str) and _ISO_UTC.match(ps_raw) else None
+    pe = parse_dt(pe_raw) if isinstance(pe_raw, str) and _ISO_UTC.match(pe_raw) else None
+    if ps is None or pe is None or pe <= ps:
+        return None, "change_payment.period_start/period_end are missing, not ISO UTC timestamps, or not an increasing pair"
+    inv = cp.get("invoice_number")
+    if inv is not None and not isinstance(inv, str):
+        return None, "change_payment.invoice_number must be a string or null"
+    return ChangePaymentEvidence(ref.strip(), amt, cur, rid, op, co, paid_at, prev, added, new, ps, pe, inv or None), ""
+
+
 def check(etype: str, data: dict, *, stored_subscription_id: str | None, stored_verified: bool,
           stored_period_end: datetime | None, require_evidence: bool = True, max_seats: int = 10_000,
-          reference_pattern: str = DEFAULT_REFERENCE_PATTERN, stored_period_start: datetime | None = None) -> Verdict:
+          reference_pattern: str = DEFAULT_REFERENCE_PATTERN, stored_period_start: datetime | None = None,
+          stored_plan_type: str | None = None, stored_next_billing_date: datetime | None = None) -> Verdict:
     """Classify one snapshot. `stored_verified` is True when payment evidence for `stored_subscription_id` is already on
     record in BlissWork. Never raises."""
     sub_id = data.get("aeiv_subscription_id")
@@ -157,6 +248,7 @@ def check(etype: str, data: dict, *, stored_subscription_id: str | None, stored_
     if not timedelta(days=lo) <= span <= timedelta(days=hi):
         return _bad(f"period of {span.days} days does not fit a {plan} plan ({lo}-{hi} days)")
 
+    snapshot_end = end  # AEIV's own period_end, before BlissWork substitutes its calculation or the stored one below
     expiry = add_interval(start, plan)  # BlissWork's own calculation; the stored expiry is THIS, not AEIV's period_end
     if abs(end - expiry) > EXPIRY_TOLERANCE:
         return _bad(f"period_end {end.date()} disagrees with the {plan} expiry BlissWork calculates from period_start ({expiry.date()})")
@@ -183,12 +275,49 @@ def check(etype: str, data: dict, *, stored_subscription_id: str | None, stored_
     if ev and ev.amount_minor is not None and amt is not None and ev.amount_minor != amt:
         return _bad("payment amount differs from the subscription amount")
 
+    cp_ev = None
+    if "change_payment" in data and data["change_payment"] is not None:
+        cp_ev, why = _change_payment_evidence(data["change_payment"], reference_pattern)
+        if cp_ev is None:
+            return _bad(why)
+        if etype != "subscription.updated":
+            return _bad(f"change_payment is only valid on subscription.updated, not {etype}")
+        if pay:
+            return _bad("a snapshot carries payment or change_payment, never both")
+        if cp_ev.new_quantity != qty:
+            return _bad("change_payment.new_quantity differs from the snapshot quantity")
+        if cur is None or cp_ev.currency != cur:
+            return _bad("change_payment currency differs from the subscription currency")
+
     same = stored_subscription_id == sub_id
     verified_already = same and stored_verified
     have_evidence = ev is not None or not require_evidence  # the operator may opt out: AEIV_REQUIRE_PAYMENT_EVIDENCE
-    base = dict(evidence=ev, quantity=qty, period_start=start, period_end=end, plan_type=plan, status=status,
+    base = dict(evidence=ev, change_payment=cp_ev, quantity=qty, period_start=start, period_end=end, plan_type=plan, status=status,
                 sku=sku, currency=cur if cur is not None else (ev.currency if ev else None),
                 amount_minor=amt if amt is not None else (ev.amount_minor if ev else None))
+
+    if cp_ev is not None:
+        # Extra seats on a RUNNING, verified, paid subscription; they add capacity and nothing else.
+        if not verified_already:
+            return _bad("change_payment on a subscription that has no verified payment on record")
+        if not (grants and status in PAID_STATUSES):
+            return _bad("change_payment on a snapshot that is not active and access-granting")
+        if data.get("cancel_at_period_end") is True:
+            # AEIV refuses to sell seats on a subscription set to end, and blocks a paid purchase if the flag appears afterwards;
+            # an event that says otherwise is not a seat purchase BlissWork understands.
+            return _bad("a seat purchase cannot be confirmed on a subscription that is set to end at the close of the period")
+        if not same_period:
+            return _bad("a seat purchase cannot move the paid period")
+        if stored_plan_type is not None and plan != stored_plan_type:
+            return _bad("a seat purchase cannot change the plan")
+        nb = parse_dt(data.get("next_billing_date"))
+        if stored_next_billing_date is not None and nb != stored_next_billing_date:
+            return _bad("a seat purchase cannot move the renewal date")
+        # Last on purpose: the specific refusals above (moved period / plan / renewal date) say more than this one. The purchase names the
+        # period it was made in; it must be the period of the snapshot it rides on, which (same_period) is the paid period BlissWork stores.
+        if cp_ev.period_start != start or cp_ev.period_end != snapshot_end:
+            return _bad("change_payment names a different billing period from the snapshot it rides on")
+        return Verdict(True, "", entitled=False, **base)
 
     if verified_already:
         # State may change freely (past_due, cancelled, seats ...); time may only be ADDED against fresh evidence.

@@ -216,7 +216,7 @@ async def test_IOP_04c_a_rotated_secret_still_verifies_and_a_pull_signed_by_us_v
     monkeypatch.setattr(settings, "aeiv_event_secrets", f"old:{'o' * 40},av1:{EVENT_SECRET}")
     await activate(env, oid)
     assert (await env.sub(oid))["subscription_status"] == "ACTIVE"
-    env.sim.event("subscription.updated", env.sim.snapshot(oid, version=2, qty=11, start=s0, end=s0 + D(days=30), payment=pay("pay_ROT")))
+    env.sim.event("subscription.updated", env.sim.snapshot(oid, version=2, qty=10, start=s0, end=s0 + D(days=30), payment=pay("pay_ROT")))
     assert (await reconcile.pull_snapshot(oid)).status == "processed" and env.sim.bad_signature_seen == 0
 
 
@@ -385,19 +385,19 @@ async def test_IOP_09_duplicate_and_replayed_events_apply_exactly_once(env):  # 
 async def test_IOP_10_versions_only_move_forward_and_stale_events_change_nothing(env):  # noqa: F811
     oid = await env.org()
     s0 = now()
-    v = {n: env.sim.event("subscription.updated", env.sim.snapshot(oid, version=n, qty=10 + n, start=s0, end=s0 + D(days=30), payment=pay(f"pay_V{n}")))
+    v = {n: env.sim.event("subscription.updated", env.sim.snapshot(oid, version=n, qty=20 - n, start=s0, end=s0 + D(days=30), payment=pay(f"pay_V{n}")))
          for n in (1, 2, 3, 4)}
     for n in (3, 1, 4, 2):                                                      # out of order
         assert (await env.post(v[n])).status_code == 200
     s = await env.sub(oid)
-    assert (s["last_event_version"], s["member_limit"]) == (4, 14)
+    assert (s["last_event_version"], s["member_limit"]) == (4, 16)      # (quantities FALL with the version: a rise needs a seat purchase)
     assert [(await status_of(env, v[n]["id"]))[0] for n in (1, 2, 3, 4)] == ["stale", "stale", "processed", "processed"]
     same = env.sim.event("subscription.updated", env.sim.snapshot(oid, version=4, qty=99, start=s0, end=s0 + D(days=30), payment=pay("pay_V4")))
     assert (await env.post(same)).status_code == 200 and (await status_of(env, same["id"]))[0] == "stale"   # an equal version is not newer
     old_delete = env.sim.event("subscription.deleted", {"aeiv_subscription_id": "sub_A", "version": 2})
     assert (await env.post(old_delete)).status_code == 200 and (await status_of(env, old_delete["id"]))[0] == "stale"
     s = await env.sub(oid)
-    assert (s["last_event_version"], s["member_limit"], s["subscription_status"], s["aeiv_status"]) == (4, 14, "ACTIVE", "active")
+    assert (s["last_event_version"], s["member_limit"], s["subscription_status"], s["aeiv_status"]) == (4, 16, "ACTIVE", "active")
     assert (await ent(env, oid)).access                                          # a stale deletion changes nothing
     assert (await env.post(env.sim.event("subscription.deleted", {"aeiv_subscription_id": "sub_A", "version": 5}))).status_code == 200
     assert (await env.sub(oid))["last_event_version"] == 5 and (await env.sub(oid))["aeiv_status"] == "deleted"   # a newer one is recorded

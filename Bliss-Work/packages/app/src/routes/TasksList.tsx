@@ -102,7 +102,7 @@ export function TasksList() {
                 </NavIconTile>
                 <span className="flex-1 text-sm font-medium text-fg">{categoryLabel[c.view]}</span>
                 {n > 0 && (
-                  <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">{n}</span>
+                  <span className="rounded-pill bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">{n}</span>
                 )}
               </NavLink>
             </Fragment>

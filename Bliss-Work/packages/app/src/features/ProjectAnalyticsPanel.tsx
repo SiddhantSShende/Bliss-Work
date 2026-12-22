@@ -179,7 +179,7 @@ function ProjectTaskBreakdownList({
           {task.assignees.length > 0 && (
             <ul className="mt-2 flex min-w-0 flex-wrap gap-1.5">
               {task.assignees.map((assignee) => (
-                <li key={assignee.assigneeId} className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-fg">
+                <li key={assignee.assigneeId} className="inline-flex min-w-0 items-center gap-1 rounded-pill bg-surface-2 px-2 py-0.5 text-xs text-fg">
                   <span className="max-w-32 truncate">{nameOf(assignee.assigneeId, assignee.assigneeUsername)}</span>
                   <span className="text-muted">{t(`tasks:analytics.statuses.${assignee.status.toLowerCase()}`)}</span>
                 </li>

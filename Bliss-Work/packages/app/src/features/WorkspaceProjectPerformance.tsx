@@ -37,7 +37,7 @@ export function ProjectPerformanceList({
           </span>
           <div className="min-w-0 flex-1">
             <div
-              className="h-2 w-full overflow-hidden rounded-full"
+              className="h-2 w-full overflow-hidden rounded-bar"
               style={{ background: "var(--color-chart-grid)" }}
               role="progressbar"
               aria-label={p.name}
@@ -49,7 +49,7 @@ export function ProjectPerformanceList({
               {/* One purple fill sized by the backend's authoritative lifecycle rate
                *  ((completed + ignored) / total) — no second calculation here. */}
               <div
-                className="h-full rounded-full"
+                className="h-full rounded-bar"
                 style={{ width: `${fill}%`, background: "var(--color-chart-ink)" }}
               />
             </div>

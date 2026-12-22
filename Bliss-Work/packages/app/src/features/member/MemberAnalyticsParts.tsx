@@ -384,9 +384,9 @@ export function TopAppsBody({ apps }: { apps: NamedCount[] }) {
                 <span className="truncate text-fg" title={name}>{name}</span>
                 <span className="shrink-0 text-xs tabular-nums text-muted">{formatMs(a.valueMs)}</span>
               </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--color-chart-grid)" }}>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-bar" style={{ background: "var(--color-chart-grid)" }}>
                 <div
-                  className="h-full rounded-full"
+                  className="h-full rounded-bar"
                   style={{ width: `${Math.max(3, (a.valueMs / max) * 100)}%`, background: "var(--color-chart-ink)" }}
                 />
               </div>

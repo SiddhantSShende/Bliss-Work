@@ -90,11 +90,11 @@ export function Tasks() {
         </div>
         <div className="flex items-center gap-2">
           {view === "completed" && (
-            <div className="flex items-center rounded-full bg-surface-2 p-0.5 text-xs font-semibold">
+            <div className="flex items-center rounded-pill bg-surface-2 p-0.5 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setCompletedView("tasks")}
-                className={`rounded-full px-3 py-1.5 transition-colors ${
+                className={`rounded-pill px-3 py-1.5 transition-colors ${
                   completedView === "tasks"
                     ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg"
                     : "text-muted hover:text-fg"
@@ -105,7 +105,7 @@ export function Tasks() {
               <button
                 type="button"
                 onClick={() => setCompletedView("projects")}
-                className={`rounded-full px-3 py-1.5 transition-colors ${
+                className={`rounded-pill px-3 py-1.5 transition-colors ${
                   completedView === "projects"
                     ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg"
                     : "text-muted hover:text-fg"
@@ -135,7 +135,7 @@ export function Tasks() {
               key={project.id}
               to={`/app/tasks/projects/${project.id}`}
               className={({ isActive }) =>
-                `max-w-52 shrink-0 truncate rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                `max-w-52 shrink-0 truncate rounded-pill px-3 py-1.5 text-sm font-medium transition-colors ${
                   isActive
                     ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg"
                     : "bg-surface-2 text-muted hover:text-fg"
@@ -153,7 +153,7 @@ export function Tasks() {
             key={bucketView}
             to={`/app/tasks/${bucketView}`}
             className={({ isActive }) =>
-              `shrink-0 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+              `shrink-0 rounded-pill px-3 py-1.5 text-sm font-medium transition-colors ${
                 isActive
                   ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg"
                   : "bg-surface-2 text-muted hover:text-fg"
@@ -189,7 +189,7 @@ function MyTasksCount() {
   const { sent, tasks } = useMySentTasks();
   if (!sent.data) return null;
   return (
-    <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-muted">
+    <span className="rounded-pill bg-surface-2 px-2 py-0.5 text-xs font-medium text-muted">
       {sent.hasNextPage ? t("tasksPage.countMore", { count: tasks.length }) : t("tasksPage.count", { count: tasks.length })}
     </span>
   );

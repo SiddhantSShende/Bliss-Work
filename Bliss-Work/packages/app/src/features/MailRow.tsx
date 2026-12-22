@@ -175,7 +175,7 @@ export function MailRow({
               </span>
             )}
             {item.unreadCount > 1 && (
-              <span className="rounded-full bg-accent px-1.5 text-[10px] font-semibold text-accent-fg">
+              <span className="rounded-pill bg-accent px-1.5 text-[10px] font-semibold text-accent-fg">
                 {item.unreadCount > 9 ? "9+" : item.unreadCount} {t("row.newBadge")}
               </span>
             )}

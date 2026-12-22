@@ -102,6 +102,15 @@ class Settings(BaseSettings):
     # carry a payment reference and the owner accepts relying on `grants_access` + status alone.
     aeiv_require_payment_evidence: bool = Field(default=True, validation_alias="AEIV_REQUIRE_PAYMENT_EVIDENCE")
     aeiv_max_seats: int = Field(default=10000, ge=1, le=100000, validation_alias="AEIV_MAX_SEATS")
+    # Seats are SOLD up to these totals per subscription: AEIV's catalogue (`maxQuantity`) caps BLISS_SEAT_MONTHLY and BLISS_SEAT_ANNUAL at 1000
+    # and its add-seats token refuses `additional_qty` above 1000 or a total above 1000. `aeiv_max_seats` above is only the sanity bound for a
+    # quantity inside a snapshot (AEIV's snapshot validator allows up to 10000); a seat PURCHASE is limited by the plan's own ceiling.
+    aeiv_max_seats_monthly: int = Field(default=1000, ge=1, le=100000, validation_alias="AEIV_MAX_SEATS_MONTHLY")
+    aeiv_max_seats_annual: int = Field(default=1000, ge=1, le=100000, validation_alias="AEIV_MAX_SEATS_ANNUAL")
+    # Kill switch for NEW additional-seat purchases (the add_seats hand-over and the Add seats action). OFF unless an operator turns it on.
+    # It stops nothing that already happened: a purchase that was paid is still received, validated and reconciled, ordinary
+    # subscription management is unaffected, and so is every other kind of hand-over (docs/aeiv-seat-final-remediation.md, section 8).
+    aeiv_add_seats_enabled: bool = Field(default=False, validation_alias="AEIV_ADD_SEATS_ENABLED")
     # What a payment reference must look like to count as payment evidence. The contract (4.2) says it is the Razorpay
     # payment_id; Razorpay's own ids are `pay_...` (orders are `order_...`, invoices `inv_...`), so an AEIV order id, a
     # checkout-session id or an invoice id never qualifies. Override only once AEIV documents its exact reference format.
@@ -369,6 +378,15 @@ class Settings(BaseSettings):
                 + "\n  - ".join(problems)
             )
         return self
+
+    def aeiv_seat_ceiling(self, plan_type: str | None) -> int:
+        """The most seats AEIV sells on one subscription of this plan (its catalogue's `maxQuantity`). An unknown plan gets the
+        lower of the two, so a seat purchase is never offered beyond what AEIV would accept."""
+        if plan_type == "monthly":
+            return self.aeiv_max_seats_monthly
+        if plan_type == "annual":
+            return self.aeiv_max_seats_annual
+        return min(self.aeiv_max_seats_monthly, self.aeiv_max_seats_annual)
 
     @property
     def sqlalchemy_url(self) -> str:

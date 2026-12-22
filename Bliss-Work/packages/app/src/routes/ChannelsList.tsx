@@ -171,7 +171,7 @@ export function ChannelsList() {
               >
                 {t(`channelsList.filters.${value}`)}
                 {value === "unread" && unreadCount > 0 && (
-                  <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] text-accent-fg">
+                  <span className="ml-1.5 rounded-pill bg-accent px-1.5 text-[10px] text-accent-fg">
                     {unreadCount}
                   </span>
                 )}
@@ -322,7 +322,7 @@ function ChannelRow({
             </span>
             {c.unread > 0 && (
               <span
-                className={`shrink-0 rounded-full px-1.5 text-[11px] font-semibold ${
+                className={`shrink-0 rounded-pill px-1.5 text-[11px] font-semibold ${
                   muted ? "bg-surface-2 text-muted" : "bg-accent text-accent-fg"
                 }`}
               >

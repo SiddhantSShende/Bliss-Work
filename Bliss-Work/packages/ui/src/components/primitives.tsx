@@ -7,7 +7,7 @@ export const Card = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivEleme
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn("rounded-2xl border border-border bg-surface shadow-soft", className)}
+      className={cn("rounded-2xl border border-border bg-surface", className)}
       {...props}
     />
   ),
@@ -17,13 +17,13 @@ Card.displayName = "Card";
 /** Frosted-glass surface (uses the .glass utility from the app stylesheet). */
 export const GlassCard = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("glass rounded-2xl", className)} {...props} />
+    <div ref={ref} className={cn("glass rounded-xl", className)} {...props} />
   ),
 );
 GlassCard.displayName = "GlassCard";
 
 const field =
-  "w-full rounded-xl border border-border bg-surface px-3.5 text-sm text-fg placeholder:text-muted/70 transition-colors focus-visible:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25";
+  "w-full rounded-lg border border-border bg-surface px-3.5 text-sm text-fg placeholder:text-muted/70 transition-colors focus-visible:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25";
 
 export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => (
@@ -56,7 +56,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tracking-wide",
+        "inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-[11px] font-semibold tracking-wide",
         tones[tone],
         className,
       )}
@@ -113,7 +113,7 @@ export function Avatar({
     <div className={cn("relative shrink-0", className)}>
       <div
         className={cn(
-          "flex items-center justify-center rounded-full bg-gradient-to-br from-brand-from via-brand-mid to-brand-to font-semibold text-accent-fg shadow-[0_2px_10px_-2px_var(--color-accent)] ring-2 ring-surface",
+          "flex items-center justify-center rounded-full bg-gradient-to-br from-brand-from via-brand-mid to-brand-to font-semibold text-accent-fg ring-2 ring-surface",
           showImage && "overflow-hidden",
           avatarSizes[size],
         )}
@@ -242,7 +242,7 @@ export function EmptyState({
       )}
     >
       {icon && (
-        <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-[0_10px_30px_-8px_var(--color-accent)]">
+        <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg">
           <div className="absolute inset-0 -z-10 rounded-2xl bg-accent/30 blur-xl" />
           {icon}
         </div>

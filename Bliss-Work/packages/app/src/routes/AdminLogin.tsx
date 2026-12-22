@@ -125,7 +125,7 @@ export function AdminLogin() {
 
         <main className="relative w-full max-w-[420px]">
           <div className="mb-7 flex flex-col items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 shadow-[0_0_30px_-4px_var(--color-accent)]">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10">
               <ShieldCheck size={24} className="text-accent" aria-hidden />
             </div>
             <div className="text-center">
@@ -136,7 +136,7 @@ export function AdminLogin() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-border bg-surface p-6 shadow-[0_40px_120px_-32px_rgba(0,0,0,0.6)] backdrop-blur-2xl sm:p-8">
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-card backdrop-blur-2xl sm:p-8">
             <form onSubmit={submit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="admin-login-email" className="text-[13px] font-medium text-muted">
@@ -214,7 +214,7 @@ export function AdminLogin() {
                 type="submit"
                 loading={busy}
                 size="lg"
-                className="mt-1 h-12 w-full text-[15px] font-medium shadow-[0_8px_30px_-8px_var(--color-accent)] transition-transform duration-150 hover:-translate-y-[1px] active:translate-y-0"
+                className="mt-1 h-12 w-full text-[15px] font-medium transition-transform duration-150 active:translate-y-0"
               >
                 {busy ? "Logging in…" : "Log in"}
               </Button>

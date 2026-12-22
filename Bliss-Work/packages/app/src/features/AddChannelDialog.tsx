@@ -195,7 +195,7 @@ function AddChannelRow({
         <div className="flex items-center gap-1.5">
           <span className="truncate text-sm font-medium text-fg">{c.name}</span>
           <span
-            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+            className={`shrink-0 rounded-pill px-1.5 py-0.5 text-[10px] font-semibold ${
               c.isLocked ? "bg-warning/15 text-warning" : "bg-accent-soft text-accent"
             }`}
           >

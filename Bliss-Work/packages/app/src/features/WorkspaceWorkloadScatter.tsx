@@ -82,7 +82,7 @@ export function WorkloadScatterChart({
     paintOrder: "stroke",
     stroke: "var(--color-surface)",
     strokeWidth: 4,
-    strokeLinejoin: "round",
+    strokeLinejoin: "miter",
   } as const;
   const plotLeft = SCATTER_PAD.left;
   const plotRight = SCATTER_W - SCATTER_PAD.right;

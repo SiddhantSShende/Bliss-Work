@@ -89,7 +89,7 @@ export function Org() {
                               narrow screen, now that there are two of them. */}
                           <span className="truncate">{o.orgName}</span>
                           {active && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-medium text-success">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-success-soft px-2 py-0.5 text-[10px] font-medium text-success">
                               <Check size={10} /> {t("org:orgPage.currentBadge")}
                             </span>
                           )}

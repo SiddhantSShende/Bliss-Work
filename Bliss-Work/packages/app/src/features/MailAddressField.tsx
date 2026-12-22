@@ -101,7 +101,7 @@ export function MailAddressField({
             <span
               key={addr}
               title={bad ? t("addressField.invalidAddressTitle") : addr}
-              className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
+              className={`inline-flex max-w-full items-center gap-1 rounded-pill px-2 py-0.5 text-xs ${
                 bad ? "bg-danger/12 text-danger" : "bg-accent-soft text-accent"
               }`}
             >
@@ -148,7 +148,7 @@ export function MailAddressField({
       </div>
 
       {focused && suggestions.length > 0 && (
-        <div className="max-h-44 overflow-auto rounded-xl border border-border bg-surface p-1 shadow-soft">
+        <div className="max-h-44 overflow-auto rounded-xl border border-border bg-surface p-1 shadow-card">
           {suggestions.map((u) => (
             <button
               type="button"

@@ -518,8 +518,7 @@
         "person": "Personne",
         "assigned": "Assignées",
         "completed": "Terminées",
-        "inProgress": "En cours",
-        "progress": "Progression"
+        "inProgress": "En cours"
       },
       "scatter": {
         "xLabel": "Tâches assignées",

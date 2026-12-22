@@ -60,7 +60,7 @@ export function ProfileMenu({ variant = "navbar" }: { variant?: "navbar" | "rail
         className={
           variant === "rail"
             ? "relative flex h-12 w-12 items-center justify-center rounded-xl transition hover:bg-surface-2"
-            : "flex items-center gap-1 rounded-full pl-0.5 pr-1.5 py-0.5 ring-2 ring-transparent transition hover:bg-surface-2/80 hover:ring-accent/40"
+            : "flex items-center gap-1 rounded-lg pl-0.5 pr-1.5 py-0.5 ring-2 ring-transparent transition hover:bg-surface-2/80 hover:ring-accent/40"
         }
       >
         {/* The icon-only rail has no room for the name/"Online" text; the

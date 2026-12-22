@@ -27,7 +27,7 @@ export function LocationBubble({
 
   return (
     <div
-      className={`flex w-[min(20rem,80vw)] flex-col overflow-hidden rounded-2xl text-sm text-fg shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ring-1 ring-border/60 ${
+      className={`flex w-[min(20rem,80vw)] flex-col overflow-hidden rounded-2xl text-sm text-fg ring-1 ring-border/60 ${
         mine ? "rounded-br-md bg-bubble-sent" : "rounded-bl-md bg-bubble-received"
       }`}
     >

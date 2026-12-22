@@ -165,7 +165,7 @@ export function WorkspaceOverview() {
           )}
 
           {cardRows.map((row, i) => (
-            <div key={i} className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <div key={i} className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
               {row.map((id) => (
                 <Card key={id} className={`flex min-w-0 flex-col ${id === "statusFlow" ? "gap-2" : "gap-3"} p-4`}>
                   {cards?.[id]}

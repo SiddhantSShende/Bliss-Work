@@ -2,7 +2,7 @@ import type { HandoverPurpose } from "@taskboard/shared";
 
 /** The slice of the API / platform config the hand-over needs (keeps it testable). */
 export interface HandoverDeps {
-  api: { subscriptionHandover(purpose: HandoverPurpose): Promise<{ url: string; origin: string }> };
+  api: { subscriptionHandover(purpose: HandoverPurpose, requestedSeats?: number): Promise<{ url: string; origin: string }> };
   config: {
     /** Electron: system browser, AEIV origin only (re-checked in the main process). */
     openBillingHandover?: (url: string) => void;
@@ -14,7 +14,7 @@ export interface HandoverDeps {
 export class HandoverRefused extends Error {}
 
 /**
- * Upgrade / Manage / Renew / Billing history. The server mints a short-lived
+ * Upgrade / Manage / Renew / Billing history / Add seats (`requestedSeats` more). The server mints a short-lived
  * signed token and returns AEIV's URL; this sends the admin there. Nothing about
  * plans, prices or payment lives in BlissWork.
  *
@@ -22,8 +22,13 @@ export class HandoverRefused extends Error {}
  * https URL on exactly the AEIV origin the server reported — a bug or a
  * tampered response can't turn this into an open redirect.
  */
-export async function startHandover(deps: HandoverDeps, purpose: HandoverPurpose): Promise<void> {
-  followHandover(deps, await deps.api.subscriptionHandover(purpose));
+export async function startHandover(deps: HandoverDeps, purpose: HandoverPurpose, requestedSeats?: number): Promise<void> {
+  followHandover(
+    deps,
+    requestedSeats === undefined
+      ? await deps.api.subscriptionHandover(purpose)
+      : await deps.api.subscriptionHandover(purpose, requestedSeats),
+  );
 }
 
 function followHandover(

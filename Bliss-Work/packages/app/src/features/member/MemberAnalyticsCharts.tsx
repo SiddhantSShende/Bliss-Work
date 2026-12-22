@@ -105,7 +105,7 @@ export function WorkHeatmap({
                     key={slot}
                     role="cell"
                     aria-label={`${day} ${range}: ${formatMs(ms)}`}
-                    className="h-6 rounded-[5px]"
+                    className="h-6 rounded-bar"
                     style={{ background: ramp[rampStep(ms, max)] }}
                     title={`${day} ${range} — ${formatMs(ms)}`}
                   />
@@ -119,7 +119,7 @@ export function WorkHeatmap({
         <span className="flex items-center gap-1.5">
           {t("members:analytics.work.less")}
           {ramp.map((c) => (
-            <span key={c} className="h-2.5 w-4 rounded-[3px]" style={{ background: c }} />
+            <span key={c} className="h-2.5 w-4 rounded-bar" style={{ background: c }} />
           ))}
           {t("members:analytics.work.more")}
         </span>
@@ -303,8 +303,8 @@ export function ActivityTrendChart({ points }: { points: WeekdayPoint[] }) {
               fill="none"
               stroke={s.color}
               strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
+              strokeLinecap="butt"
+              strokeLinejoin="miter"
             />
             {s.values.map((v, i) => (
               <circle key={WEEKDAYS[i]} cx={x(i)} cy={y(v)} r={2.5} fill={s.color}>

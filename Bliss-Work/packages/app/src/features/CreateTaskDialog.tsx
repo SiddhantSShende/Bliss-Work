@@ -645,7 +645,7 @@ export function CreateTaskDialog({
                     {frequency === "WEEKLY" && (
                       <div className="flex flex-wrap gap-1.5">
                         {weekdayLabels.map((label, day) => (
-                          <button key={label} type="button" onClick={() => setWeekdays((current) => toggled(current, day))} className={`rounded-full px-2.5 py-1 text-xs ${weekdays.has(day) ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg" : "bg-surface-2 text-muted"}`}>
+                          <button key={label} type="button" onClick={() => setWeekdays((current) => toggled(current, day))} className={`rounded-pill px-2.5 py-1 text-xs ${weekdays.has(day) ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg" : "bg-surface-2 text-muted"}`}>
                             {label}
                           </button>
                         ))}
@@ -792,7 +792,7 @@ function ModeTab({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+      className={`inline-flex items-center gap-1 rounded-pill px-3 py-1 text-[11px] font-medium transition ${
         active
           ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg"
           : "bg-surface-2 text-muted hover:text-fg"

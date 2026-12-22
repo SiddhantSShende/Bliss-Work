@@ -34,7 +34,7 @@ export function MiniTaskCalendar({
           <button
             type="button"
             onClick={() => setAnchor(startOfMonth(Date.now()))}
-            className="rounded-full bg-surface-2 px-3 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-2/70"
+            className="rounded-pill bg-surface-2 px-3 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-2/70"
           >
             {t("miniTaskCalendar.today")}
           </button>
@@ -94,7 +94,7 @@ function StepButton({ label, onClick, children }: { label: string; onClick: () =
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="rounded-full p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-accent"
+      className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-accent"
     >
       {children}
     </button>

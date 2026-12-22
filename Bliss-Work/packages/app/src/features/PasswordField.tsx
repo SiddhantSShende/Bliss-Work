@@ -57,7 +57,7 @@ export function PasswordField({
               {[0, 1, 2, 3].map((i) => (
                 <span
                   key={i}
-                  className={`flex-1 rounded-full transition-colors ${
+                  className={`flex-1 rounded-bar transition-colors ${
                     i < score ? BAR[score] : "bg-border"
                   }`}
                 />

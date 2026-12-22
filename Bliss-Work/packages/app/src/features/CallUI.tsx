@@ -273,7 +273,7 @@ export function CallUI() {
   if (call.status === "incoming") {
     return (
       <Backdrop>
-        <div className="flex flex-col items-center gap-5 rounded-3xl bg-surface/95 px-10 py-8 shadow-2xl ring-1 ring-border">
+        <div className="flex flex-col items-center gap-5 rounded-3xl bg-surface/95 px-10 py-8 shadow-card ring-1 ring-border">
           <Avatar name={peer} size="lg" />
           <div className="text-center">
             <div className="text-lg font-semibold text-fg">{peer}</div>

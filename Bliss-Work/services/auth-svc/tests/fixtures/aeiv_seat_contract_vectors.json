@@ -1,0 +1,103 @@
+{
+  "_comment": "Golden vectors for the AEIV <-> BlissWork additional-seat contract (docs/aeiv-seat-contract-reconciliation-final.md, section 3; docs/aeiv-seat-final-remediation.md section 4). The SAME file is meant to be committed in both repositories: BlissWork's tests assert its minted token and its receiver against it; AEIV's tests must assert its verifier and its emitter against it. Values are fictitious.",
+  "handover": {
+    "purpose": "add_seats",
+    "claim_keys": [
+      "additional_qty",
+      "admin_email",
+      "admin_user_id",
+      "exp",
+      "iat",
+      "jti",
+      "kid",
+      "org_id",
+      "org_name",
+      "purpose",
+      "return_url",
+      "subscription_id",
+      "v"
+    ],
+    "forbidden_claims": [
+      "aeiv_subscription_id",
+      "requested_quantity",
+      "requested_seats",
+      "current_quantity",
+      "target_quantity",
+      "seats_added",
+      "amount",
+      "amount_minor",
+      "price",
+      "currency",
+      "order_ref",
+      "sku"
+    ],
+    "url_path": "/add-seats",
+    "ttl_seconds": 600,
+    "subscription_id_pattern": "^sub_[0-9A-HJKMNP-TV-Z]{26}$",
+    "additional_qty_range": [
+      1,
+      1000
+    ]
+  },
+  "change_payment": {
+    "valid": {
+      "reference": "pay_Nq3ExampleP1",
+      "status": "captured",
+      "amount_minor": 708,
+      "currency": "USD",
+      "checkout_request_id": "0123456789abcdef0123456789abcdef",
+      "operation_id": "chg_01HZX3K9N6P7Q8R9S0T1V2W3X4",
+      "checkout_reference": "ord_01HZX3K9N6P7Q8R9S0T1V2W3X5",
+      "paid_at": "2026-12-10T09:15:00.000Z",
+      "invoice_number": "AEIV/2026-27/00042",
+      "previous_quantity": 10,
+      "additional_qty": 3,
+      "new_quantity": 13,
+      "period_start": "2026-12-01T09:00:00.000Z",
+      "period_end": "2026-12-31T09:00:00.000Z"
+    },
+    "required_keys": [
+      "additional_qty",
+      "amount_minor",
+      "checkout_reference",
+      "checkout_request_id",
+      "currency",
+      "new_quantity",
+      "operation_id",
+      "paid_at",
+      "period_end",
+      "period_start",
+      "previous_quantity",
+      "reference",
+      "status"
+    ],
+    "optional_keys": [
+      "invoice_number"
+    ],
+    "invariant": "new_quantity == previous_quantity + additional_qty == data.quantity",
+    "period_rule": "change_payment.period_start/period_end == snapshot period_start/period_end == the paid period BlissWork stores; never a later period"
+  },
+  "acknowledgement": {
+    "_comment": "What BlissWork's webhook answers for a STORED event. HTTP status is 200 for all of them (a 4xx would park the event as dead). The header is the only statement of what became of it; a sender must validate it against this list and must never treat a missing, empty, unknown or malformed value as success for a seat purchase.",
+    "header": "X-BlissWork-Event-Status",
+    "detail_header": "X-BlissWork-Event-Outcome",
+    "http_status": 200,
+    "statuses": [
+      "applied",
+      "duplicate",
+      "received",
+      "conflict",
+      "orphaned",
+      "failed"
+    ],
+    "sender_behaviour": {
+      "applied": "mark delivered",
+      "duplicate": "mark delivered",
+      "received": "keep pending; reconcile through the feed or retry later",
+      "conflict": "park for investigation; recoverable through BlissWork's reprocess, never by a new event id",
+      "orphaned": "park and alert",
+      "failed": "retry according to policy"
+    },
+    "seat_purchase_rule": "for an event carrying change_payment, `applied` means the seats were granted by this very delivery and nothing weaker; a missing/empty/unknown header is NOT delivered"
+  }
+}

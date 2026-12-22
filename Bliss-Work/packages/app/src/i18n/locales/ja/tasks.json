@@ -492,8 +492,7 @@
         "person": "メンバー",
         "assigned": "割り当て済み",
         "completed": "完了",
-        "inProgress": "進行中",
-        "progress": "進捗"
+        "inProgress": "進行中"
       },
       "scatter": {
         "xLabel": "割り当てタスク数",

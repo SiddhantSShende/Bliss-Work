@@ -101,7 +101,9 @@ async def test_trial_expiry_grace_suspension_and_deletion_scheduling_follow_the_
 
 async def test_a_renewal_restores_the_organization_and_cancels_the_scheduled_deletion(job):
     oid = await job.org()
-    t0 = U(2026, 11, 12, 9)
+    # Anchored to the real clock: the renewal event below is processed with the REAL "now", so a hard-coded period (the old
+    # 2026-11-22 + 30 days) silently expires and this test starts failing the day that period ends. Everything else is relative.
+    t0 = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - D(days=10)
     await facts(job, oid, trial_started_at=t0, trial_ends_at=t0 + D(days=7))
     await scheduler.tick(t0 + D(days=10))
     assert await status(job, oid) == "SUSPENDED"

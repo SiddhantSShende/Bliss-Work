@@ -530,9 +530,7 @@
         "assigned": "Assigned",
         "completed": "Completed",
         "inProgress": "In progress",
-        "progress": "Progress",
-        "ignored": "Ignored",
-        "progressTitle": "{{completed}}% completed · {{resolved}}% resolved (completed + ignored)"
+        "ignored": "Ignored"
       },
       "scatter": {
         "xLabel": "Assigned tasks",

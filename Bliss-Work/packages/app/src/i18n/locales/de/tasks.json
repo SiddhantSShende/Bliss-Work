@@ -505,8 +505,7 @@
         "person": "Person",
         "assigned": "Zugewiesen",
         "completed": "Erledigt",
-        "inProgress": "In Bearbeitung",
-        "progress": "Fortschritt"
+        "inProgress": "In Bearbeitung"
       },
       "scatter": {
         "xLabel": "Zugewiesene Aufgaben",

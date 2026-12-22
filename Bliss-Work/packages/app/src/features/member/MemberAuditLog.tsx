@@ -103,7 +103,7 @@ function renderMeta(meta: Record<string, unknown> | null) {
   if (to == null) return null;
   const fmt = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v));
   return (
-    <span className="rounded-full bg-surface-2 px-2 py-0.5">
+    <span className="rounded-pill bg-surface-2 px-2 py-0.5">
       {from != null ? `${fmt(from)} → ${fmt(to)}` : fmt(to)}
     </span>
   );
@@ -123,7 +123,7 @@ function fileDetail(entry: AuditEntryDTO, t: TFunction) {
   return (
     <>
       {filename && (
-        <span className="max-w-[16rem] truncate rounded-full bg-surface-2 px-2 py-0.5 text-fg" title={filename}>
+        <span className="max-w-[16rem] truncate rounded-pill bg-surface-2 px-2 py-0.5 text-fg" title={filename}>
           {filename}
         </span>
       )}

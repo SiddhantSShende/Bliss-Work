@@ -492,8 +492,7 @@
         "person": "담당자",
         "assigned": "할당됨",
         "completed": "완료",
-        "inProgress": "진행 중",
-        "progress": "진행률"
+        "inProgress": "진행 중"
       },
       "scatter": {
         "xLabel": "할당된 작업",

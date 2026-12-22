@@ -80,11 +80,11 @@ async def test_after_cursor_recovery_subscription_events_missed_by_webhook_are_s
     s0 = datetime.now(timezone.utc)
     bsvc.sim.cursor_code = "invalid_cursor"
     bsvc.sim.event("subscription.activated", bsvc.sim.snapshot(oid, version=1, qty=10, start=s0, end=s0 + D(days=30)))
-    bsvc.sim.event("subscription.updated", bsvc.sim.snapshot(oid, version=2, qty=15, start=s0, end=s0 + D(days=30)))
+    bsvc.sim.event("subscription.updated", bsvc.sim.snapshot(oid, version=2, qty=8, start=s0, end=s0 + D(days=30)))   # a decrease
     await bsvc.q("INSERT INTO billing_feed_checkpoints (cursor) VALUES ('snap_sub_A_1') RETURNING 1")  # the OLD defect's cursor
     await run_ok(bsvc)
     s = await bsvc.sub(oid)
-    assert s["member_limit"] == 15 and s["subscription_status"] == "ACTIVE"
+    assert s["member_limit"] == 8 and s["subscription_status"] == "ACTIVE"
 
 
 async def test_a_refused_cursor_never_loops_AEIV_refusing_every_cursor_ends_the_run_after_one_restart(bsvc):

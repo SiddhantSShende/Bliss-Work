@@ -37,7 +37,7 @@ export function MeetingWindowStatusBar() {
   if (!status) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-full border border-border bg-surface/95 px-4 py-2 shadow-card backdrop-blur">
+    <div className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-pill border border-border bg-surface/95 px-4 py-2 shadow-card backdrop-blur">
       {/* The title and timer are the way back INTO the meeting. The id is the
           one this pill was built from (status.callId, pushed by that meeting's own
           window), never anything looked up by title or "latest": the window
@@ -50,7 +50,7 @@ export function MeetingWindowStatusBar() {
         onClick={() => config.openMeetingWindow?.(status.callId)}
         title={t("statusBar.openMeeting")}
         aria-label={`${t("statusBar.openMeeting")}: ${status.title}`}
-        className="-ml-2 flex cursor-pointer items-center gap-3 rounded-full px-2 py-1 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+        className="-ml-2 flex cursor-pointer items-center gap-3 rounded-pill px-2 py-1 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
       >
         <span className="max-w-[12rem] truncate text-sm font-medium text-fg">{status.title}</span>
         {duration && <span className="text-xs text-muted">{duration}</span>}

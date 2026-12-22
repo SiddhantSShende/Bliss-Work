@@ -505,8 +505,7 @@
         "person": "व्यक्ति",
         "assigned": "सौंपे गए",
         "completed": "पूर्ण",
-        "inProgress": "प्रगति में",
-        "progress": "प्रगति"
+        "inProgress": "प्रगति में"
       },
       "scatter": {
         "xLabel": "सौंपे गए टास्क",

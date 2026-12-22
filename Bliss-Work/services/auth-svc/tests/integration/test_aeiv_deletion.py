@@ -229,7 +229,7 @@ async def test_a_newer_deletion_applies_and_the_version_order_holds_afterwards(e
     oid = await env.org()
     await activate(env, oid, version=1)
     s0 = now()
-    upd = env.sim.event("subscription.updated", env.sim.snapshot(oid, version=4, qty=15, start=s0, end=s0 + D(days=30)))
+    upd = env.sim.event("subscription.updated", env.sim.snapshot(oid, version=4, qty=8, start=s0, end=s0 + D(days=30)))
     assert (await env.post(upd)).status_code == 200
     assert (await env.sub(oid))["last_event_version"] == 4
     assert (await env.post(deletion(env, "sub_A", 9))).status_code == 200
@@ -237,7 +237,7 @@ async def test_a_newer_deletion_applies_and_the_version_order_holds_afterwards(e
     late = env.sim.event("subscription.updated", env.sim.snapshot(oid, version=6, qty=99, start=s0, end=s0 + D(days=30)))
     assert (await env.post(late)).status_code == 200                         # an old event delivered late changes nothing
     s = await env.sub(oid)
-    assert (await ev(env, late["id"]))["s"] == "stale" and s["member_limit"] == 15 and s["aeiv_status"] == "deleted"
+    assert (await ev(env, late["id"]))["s"] == "stale" and s["member_limit"] == 8 and s["aeiv_status"] == "deleted"
 
 
 async def test_deleted_is_terminal_a_later_snapshot_of_that_subscription_cannot_bring_it_back(env):  # noqa: F811

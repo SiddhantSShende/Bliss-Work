@@ -138,7 +138,7 @@ export function TaskParticipants({
       ) : (
         <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
           {participants.map((participant) => (
-            <span key={participant.userId} className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-2 px-2 py-1 text-xs text-fg">
+            <span key={participant.userId} className="inline-flex min-w-0 items-center gap-1 rounded-pill bg-surface-2 px-2 py-1 text-xs text-fg">
               <span className="max-w-40 truncate">{participant.displayName || participant.username || participant.userId}</span>
               <Badge tone={participantTone(participant.status)}>{participant.status.toLowerCase()}</Badge>
               {removable(participant) && (

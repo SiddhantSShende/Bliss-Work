@@ -48,8 +48,9 @@ export function useReturnConfirmation(active: boolean): ReturnPhase {
     // "Confirmed" = AEIV's verified state says a paid plan is running with access.
     // This also covers the webhook arriving BEFORE the admin returned, and a return
     // from "Manage" with nothing changed (already healthy => nothing to wait for).
+    // A seat purchase that AEIV has not yet confirmed is NOT confirmed, however healthy the plan looks.
     const changed = (cur: SubscriptionStatusDTO): boolean =>
-      hasPaidPlan(cur) && cur.access && (cur.status === "ACTIVE" || cur.status === "RENEWAL_DUE");
+      hasPaidPlan(cur) && cur.access && (cur.status === "ACTIVE" || cur.status === "RENEWAL_DUE") && !cur.pendingSeatRequest;
 
     const tick = async () => {
       if (stopped) return;

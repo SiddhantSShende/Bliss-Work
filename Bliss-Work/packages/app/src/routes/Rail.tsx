@@ -230,7 +230,7 @@ function MoreTab({
           preferred="above"
           gap={8}
           role="menu"
-          className="glass w-44 overflow-y-auto rounded-2xl border border-border p-1 shadow-soft"
+          className="glass w-44 overflow-y-auto rounded-2xl border border-border p-1 shadow-card"
         >
           {BOTTOM_MORE.filter(isOn).map((it) => (
             <button
@@ -307,7 +307,7 @@ function RailBtn({
             : "w-full flex-row justify-start gap-3 px-3 py-3 text-left"
       } ${
         active
-          ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg shadow-[0_6px_18px_-6px_var(--color-accent)] hover:brightness-105"
+          ? "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg hover:brightness-105"
           : "text-muted hover:bg-surface-2 hover:text-fg"
       }`}
     >

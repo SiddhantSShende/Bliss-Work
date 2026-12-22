@@ -159,7 +159,7 @@ export function SelectionField({
           {chips.map((chip) => (
             <li
               key={chip.id}
-              className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-0.5 pl-1 pr-0.5 text-xs ${c.chip}`}
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-pill border py-0.5 pl-1 pr-0.5 text-xs ${c.chip}`}
             >
               {chip.leading}
               <span className="min-w-0 truncate pl-1">{chip.label}</span>
@@ -168,7 +168,7 @@ export function SelectionField({
                 onClick={() => onRemove(chip.id)}
                 aria-label={removeLabel(chip)}
                 title={removeLabel(chip)}
-                className={`rounded-full p-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${c.chipRemove}`}
+                className={`rounded-pill p-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${c.chipRemove}`}
               >
                 <X size={12} aria-hidden />
               </button>

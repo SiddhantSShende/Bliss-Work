@@ -515,7 +515,7 @@ export function ChatThread({
               type="button"
               onClick={onLoadOlder}
               disabled={loadingOlder}
-              className="rounded-full px-3 py-1 text-[11px] font-medium text-muted transition-colors hover:text-accent disabled:opacity-60"
+              className="rounded-pill px-3 py-1 text-[11px] font-medium text-muted transition-colors hover:text-accent disabled:opacity-60"
             >
               {loadingOlder ? t("thread.loadHistory.loading") : t("thread.loadHistory.load")}
             </button>
@@ -543,7 +543,7 @@ export function ChatThread({
             const picked = !!selectedIds?.has(m.id);
             const dayChip = day && (
               <div className="my-3 flex justify-center">
-                <span className="rounded-full bg-surface-2 px-3 py-0.5 text-[11px] font-medium text-muted">{day}</span>
+                <span className="rounded-pill bg-surface-2 px-3 py-0.5 text-[11px] font-medium text-muted">{day}</span>
               </div>
             );
 
@@ -744,7 +744,7 @@ export function ChatThread({
                           </Link>
                           {card && !card.unavailable && (
                             <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[10px] text-muted">
-                              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-medium text-fg ring-1 ring-border/60">
+                              <span className="rounded-pill bg-surface-2 px-1.5 py-0.5 font-medium text-fg ring-1 ring-border/60">
                                 {t(`thread.taskStatus.${card.myStatus}`, { defaultValue: card.myStatus })}
                               </span>
                               {card.deadlineAt && (
@@ -782,7 +782,7 @@ export function ChatThread({
                         <div
                           className={(emojiOnly
                             ? `whitespace-pre-wrap text-4xl leading-none ${m.pending ? "opacity-60" : ""}`
-                            : `whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl px-3.5 py-2 text-sm text-fg shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ring-1 ring-border/60 ${mine
+                            : `whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl px-3.5 py-2 text-sm text-fg ring-1 ring-border/60 ${mine
                               ? "rounded-br-md bg-bubble-sent"
                               : "rounded-bl-md bg-bubble-received"
                               } ${m.pending ? "opacity-60" : ""}`) + (selecting ? " pointer-events-none select-none" : "")}

@@ -110,7 +110,7 @@ export function MailFolders() {
                 {folderLabel(box.key)}
               </span>
               {showRollup && (
-                <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-fg">
+                <span className="rounded-pill bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-fg">
                   {unread > 99 ? "99+" : unread}
                 </span>
               )}

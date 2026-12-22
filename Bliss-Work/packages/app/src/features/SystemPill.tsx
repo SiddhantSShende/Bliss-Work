@@ -20,7 +20,7 @@ export function SystemPill({
     <div className="my-2 flex justify-center">
       <span
         title={title}
-        className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-3 py-1 text-[11px] font-medium text-muted ring-1 ring-border/60"
+        className="inline-flex items-center gap-1.5 rounded-pill bg-surface-2 px-3 py-1 text-[11px] font-medium text-muted ring-1 ring-border/60"
       >
         {icon}
         {children}

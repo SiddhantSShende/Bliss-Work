@@ -244,7 +244,7 @@ export function ChatsList() {
               {t(`chatsList.filters.${value}`)}
               {value === "unread" &&
                 otherConversations.filter((conversation: ConversationDTO) => conversation.unread > 0).length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] text-accent-fg">
+                  <span className="ml-1.5 rounded-pill bg-accent px-1.5 text-[10px] text-accent-fg">
                     {otherConversations.filter((conversation: ConversationDTO) => conversation.unread > 0).length}
                   </span>
                 )}
@@ -337,7 +337,7 @@ export function ChatsList() {
                       // whole of what muting can mean here — nothing else in
                       // the app raises a notification for a message.
                       <span
-                        className={`shrink-0 rounded-full px-1.5 text-[11px] font-semibold ${
+                        className={`shrink-0 rounded-pill px-1.5 text-[11px] font-semibold ${
                           muted ? "bg-surface-2 text-muted" : "bg-accent text-accent-fg"
                         }`}
                       >

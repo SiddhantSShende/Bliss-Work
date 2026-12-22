@@ -65,12 +65,16 @@
     "failed": "Couldn't open the billing site. Please try again.",
     "failedNotConfigured": "La facturation n’est pas encore configurée pour cet espace de travail ; le site de facturation ne peut donc pas être ouvert. Veuillez contacter l’assistance BlissWork.",
     "failedComplimentary": "Cette organisation bénéficie d’un abonnement offert. Il n’y a rien à acheter ni à gérer.",
-    "complimentaryHint": "Il s’agit d’un abonnement offert. Aucun paiement n’est requis et il ne se renouvellera pas automatiquement."
+    "complimentaryHint": "Il s’agit d’un abonnement offert. Aucun paiement n’est requis et il ne se renouvellera pas automatiquement.",
+    "addSeats": "Add seats",
+    "failedSeatsUnavailable": "Seats can only be added to an active, paid subscription.",
+    "failedSeatLimit": "That would exceed the maximum number of seats for one subscription."
   },
   "return": {
     "confirming": "Confirming your payment…",
     "confirmed": "Payment confirmed. Your subscription is up to date.",
-    "unconfirmed": "We haven't received confirmation yet. This can take a few minutes — you'll get a notification when it arrives."
+    "unconfirmed": "We haven't received confirmation yet. This can take a few minutes — you'll get a notification when it arrives.",
+    "unconfirmedSeats": "AEIV hasn't confirmed your seat purchase yet. The seats are added automatically as soon as it does; until then your seat count is unchanged."
   },
   "indicator": {
     "label": "Subscription",
@@ -87,5 +91,17 @@
   "payment": {
     "NOT_REQUIRED": "Non requis",
     "renewalDisabled": "Désactivé : il ne se renouvelle pas automatiquement"
+  },
+  "addSeats": {
+    "title": "Add seats",
+    "description": "Your subscription covers {{count}} seats. Choose how many to add. You'll finish the purchase on AEIV Global's secure billing site, where the price is shown.",
+    "label": "Seats to add",
+    "newTotal": "New total once AEIV confirms the payment: {{total}} seats",
+    "invalid": "Enter a whole number from 1 to {{max}}.",
+    "confirm": "Continue to AEIV"
+  },
+  "pendingSeats": {
+    "title": "Seat purchase pending",
+    "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
   }
 }

@@ -518,8 +518,7 @@
         "person": "Persona",
         "assigned": "Asignadas",
         "completed": "Completadas",
-        "inProgress": "En curso",
-        "progress": "Progreso"
+        "inProgress": "En curso"
       },
       "scatter": {
         "xLabel": "Tareas asignadas",

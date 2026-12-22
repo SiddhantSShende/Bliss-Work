@@ -125,7 +125,7 @@ function QuoteRotator() {
         {AUTH_QUOTES.map((_, n) => (
           <span
             key={n}
-            className={`h-1.5 rounded-full transition-all duration-500 ${
+            className={`h-1.5 rounded-bar transition-all duration-500 ${
               n === i ? "w-6 bg-white/80" : "w-1.5 bg-white/30"
             }`}
           />

@@ -3,6 +3,8 @@ import type { DailyActivityPointDTO } from "@taskboard/shared";
 
 const PULSE_W = 560;
 const PULSE_H = 190;
+/** Longest range that still gets a marker on every day. */
+const MARKER_MAX_POINTS = 31;
 const PULSE_PAD = { left: 30, right: 10, top: 10, bottom: 24 };
 
 /** Three thin lines — created, completed and (dashed) ignored — over every day in the selected
@@ -67,9 +69,15 @@ export function ActivityPulseChart({ points }: { points: DailyActivityPointDTO[]
               stroke={s.color}
               strokeWidth={1.5}
               strokeDasharray={"dashed" in s && s.dashed ? "4 3" : undefined}
-              strokeLinecap="round"
-              strokeLinejoin="round"
+              strokeLinecap="butt"
+              strokeLinejoin="miter"
             />
+            {/* Precise data points: a square marker per day, only while the range is short enough that they
+             *  stay distinct (a 90-day line would turn into a smear of markers). */}
+            {points.length <= MARKER_MAX_POINTS &&
+              s.values.map((v, i) => (
+                <rect key={points[i]!.day} x={x(i) - 1.5} y={y(v) - 1.5} width={3} height={3} fill={s.color} />
+              ))}
           </g>
         ))}
       </svg>

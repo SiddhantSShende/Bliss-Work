@@ -141,7 +141,7 @@ export function GetAppButton({
                     <span className="flex-1 font-medium">
                       {i === 0 ? p.name : a.label}
                       {a.experimental && (
-                        <span className="ml-1.5 rounded-full border border-dashed border-warning/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                        <span className="ml-1.5 rounded-pill border border-dashed border-warning/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
                           Experimental
                         </span>
                       )}

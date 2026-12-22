@@ -85,7 +85,7 @@ function mount(ui: React.ReactNode, path: string, route: string) {
   );
 }
 
-const pillOf = (text: string) => screen.getByText(text).closest("span.rounded-full");
+const pillOf = (text: string) => screen.getByText(text).closest("span.rounded-pill");
 
 describe("file activity in the chat timeline", () => {
   it("LOCKED channel: both notices are drawn as compact system pills, beside the screenshot one", async () => {

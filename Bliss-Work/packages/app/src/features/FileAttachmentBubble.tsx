@@ -31,7 +31,7 @@ export function FileAttachmentBubble(props: FileAttachmentBubbleProps) {
 
   return (
     <div
-      className={`flex w-[80%] flex-col gap-2 rounded-2xl px-3.5 py-2.5 text-sm text-fg shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ring-1 ring-border/60 ${
+      className={`flex w-[80%] flex-col gap-2 rounded-2xl px-3.5 py-2.5 text-sm text-fg ring-1 ring-border/60 ${
         mine ? "rounded-br-md bg-bubble-sent" : "rounded-bl-md bg-bubble-received"
       }`}
     >
@@ -107,9 +107,9 @@ function StateLine({ state }: { state: TransferState }) {
         : Math.min(100, Math.floor((state.progress.bytesDone / state.progress.bytesTotal) * 100));
     return (
       <div className="space-y-1">
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/15">
+        <div className="h-1.5 w-full overflow-hidden rounded-bar bg-black/15">
           <div
-            className="h-full rounded-full bg-current opacity-80"
+            className="h-full rounded-bar bg-current opacity-80"
             style={{ width: `${pct}%`, transition: "width 80ms linear" }}
           />
         </div>

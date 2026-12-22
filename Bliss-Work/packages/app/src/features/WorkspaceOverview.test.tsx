@@ -512,9 +512,14 @@ describe("WorkspaceOverview — lifecycle accounting (completed vs ignored)", ()
     await show(LIFECYCLE);
     const table = screen.getByRole("table");
     const headers = within(table).getAllByRole("columnheader").map((c) => c.textContent);
-    expect(headers).toEqual(["Person", "Assigned", "Completed", "Ignored", "In progress", "Progress"]);
+    // Exactly five columns — the Progress column was removed; "In progress" must remain.
+    expect(headers).toEqual(["Person", "Assigned", "Completed", "Ignored", "In progress"]);
     const cells = within(within(table).getAllByRole("row")[1]!).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells).toHaveLength(5);
     expect(cells.slice(1, 5)).toEqual(["10", "5", "3", "2"]);
+    // …and no per-row progress bar or its tooltip is rendered inside the table.
+    expect(table.querySelector("[title*='resolved']")).toBeNull();
+    expect(table.querySelector(".rounded-full, .rounded-bar")).toBeNull();
   });
 
   it("Workload vs Completion plots PRODUCTIVE completion (50%), not lifecycle closure (80%), and lists ignored work in the tooltip", async () => {

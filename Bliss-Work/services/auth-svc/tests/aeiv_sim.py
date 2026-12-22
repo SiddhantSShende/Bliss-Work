@@ -57,7 +57,10 @@ class AeivSim:
         if record:
             self.log.append(env)
             if "aeiv_subscription_id" in data and "organization_ref" in data:
-                self.subs[data["organization_ref"]] = data  # a minimal `subscription.deleted` ({id, version}) names no org
+                # A minimal `subscription.deleted` ({id, version}) names no org. AEIV's PULL snapshot never carries `change_payment` (that
+                # evidence rides only on the event and the event feed: verified in AEIV's source, entitlement.ts / events.ts), so the
+                # simulator's snapshot of a seat purchase is the same subscription without it.
+                self.subs[data["organization_ref"]] = {k: v for k, v in data.items() if k != "change_payment"}
             # anything else (a `donation.*` event, synthetic Razorpay-shaped events) is only logged: it is not a subscription,
             # and this simulator has no pull endpoint for it (BlissWork must never ask AEIV about one)
         return env

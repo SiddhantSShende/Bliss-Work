@@ -13,11 +13,18 @@ Contract (Appendix A.4):
   * 503 only if we could not store, so AEIV retries;
   * NEVER 400/410/413/422 for transient/semantic problems — AEIV parks those as
     dead. Unknown org / version conflict / our own bug => stored, marked, 200.
+  * the 200 body is always {"received": true}. The header X-BlissWork-Event-Status is the ONLY statement of what became of the
+    event, and is always one of: applied | duplicate | received | conflict | orphaned | failed (events.ACK_STATUSES; the sender
+    behaviour for each is in docs/aeiv-seat-final-remediation.md). For an event that carries a seat purchase `applied` means the seats were
+    granted by this processing and nothing weaker. X-BlissWork-Event-Outcome adds a machine-readable reason (diagnostics only).
+  * a re-delivery of an event id we hold is not blindly acknowledged: it is answered with what became of the STORED event, and an
+    event we refused (conflict/orphaned/failed) is re-evaluated once (throttled) against its ORIGINAL payload (events.on_redelivery).
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 
 from fastapi import APIRouter, Request
@@ -77,7 +84,8 @@ async def aeiv_webhook(request: Request) -> JSONResponse:
         # (a 4xx would park it as dead and lose it).
         if not header_id:
             log.error("aeiv_webhook_unidentifiable_event")
-            return JSONResponse({"received": True}, status_code=200)
+            return JSONResponse({"received": True}, status_code=200,
+                                headers={"X-BlissWork-Event-Status": "failed", "X-BlissWork-Event-Outcome": "unidentifiable"})
         envelope = {"id": header_id, "type": "unparseable", "data": {"_raw": raw.decode("utf-8", "replace")[:20000]}}
 
     try:
@@ -89,9 +97,19 @@ async def aeiv_webhook(request: Request) -> JSONResponse:
         REJECTED.labels("unavailable").inc()
         return JSONResponse({"error": "unavailable"}, status_code=503)
 
-    if stored:
-        try:
-            await asyncio.wait_for(events.process_event(str(envelope["id"])), _PROCESS_BUDGET_SECONDS)
-        except Exception as exc:  # noqa: BLE001 — stored; the worker retries
-            log.error("aeiv_webhook_process_deferred", event_id=str(envelope["id"]), error=type(exc).__name__)
-    return JSONResponse({"received": True}, status_code=200)
+    data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+    carries_seat_purchase = data.get("change_payment") is not None
+    event_id = str(envelope["id"])
+    try:
+        if stored:
+            out = await asyncio.wait_for(events.process_event(event_id), _PROCESS_BUDGET_SECONDS)
+        else:
+            out = await asyncio.wait_for(events.on_redelivery(event_id), _PROCESS_BUDGET_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — stored; the worker / a later delivery finishes it
+        log.error("aeiv_webhook_process_deferred", event_id=event_id, error=type(exc).__name__)
+        out = events.Outcome(events.RECEIVED, detail="deferred")
+    # The HTTP status stays 200 (a 4xx would park the event as dead and lose it); the sender reads what became of it from the header.
+    headers = {"X-BlissWork-Event-Status": events.ack_status(out, carries_seat_purchase=carries_seat_purchase)}
+    if out.detail and re.fullmatch(r"[a-z0-9_]{1,48}", out.detail):
+        headers["X-BlissWork-Event-Outcome"] = out.detail
+    return JSONResponse({"received": True}, status_code=200, headers=headers)

@@ -1104,7 +1104,7 @@ export function CallRoom({
               {/* Under the picture, never over it: over it they sat on the face
                   and on whatever the error state was saying. One fixed place,
                   whatever the preview is showing. */}
-              <div className="flex shrink-0 items-center justify-center gap-2 self-center rounded-full border border-border bg-surface/95 p-1.5 shadow-card">
+              <div className="flex shrink-0 items-center justify-center gap-2 self-center rounded-lg border border-border bg-surface/95 p-1.5 shadow-card">
                 <button
                   type="button"
                   onClick={togglePreviewMic}
@@ -1477,14 +1477,14 @@ export function CallRoom({
                           nothing to undo; it also couldn't move a share off the
                           stage even if it were offered. */}
                       {stage.sharing ? (
-                        <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
+                        <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-pill bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
                           <ScreenShare size={12} className="text-accent" />
                           {t("room.stage.presenting")}
                         </span>
                       ) : pinned === stage.identity ? (
                         <UnpinButton name={stage.name} onClick={() => setPinned(null)} />
                       ) : (
-                        <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
+                        <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-pill bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
                           <Mic size={12} className="text-accent" />
                           <SpeakingWave className="text-accent" />
                           {t("room.stage.speaking")}

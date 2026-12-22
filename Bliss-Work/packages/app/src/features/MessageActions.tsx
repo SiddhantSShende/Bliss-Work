@@ -177,7 +177,7 @@ export function MessageActions({
             onClick={() => { setEmoji((v) => !v); setMenu(false); }}
             title={t("messageActions.react.title")}
             aria-label={t("messageActions.react.ariaLabel")}
-            className="rounded-full p-1 text-muted hover:bg-surface-2 hover:text-fg"
+            className="rounded-lg p-1 text-muted hover:bg-surface-2 hover:text-fg"
           >
             <SmilePlus size={13} />
           </button>
@@ -187,7 +187,7 @@ export function MessageActions({
           title={t("messageActions.more.title")}
           aria-label={t("messageActions.more.ariaLabel")}
           aria-expanded={menu}
-          className="rounded-full p-1 text-muted hover:bg-surface-2 hover:text-fg"
+          className="rounded-lg p-1 text-muted hover:bg-surface-2 hover:text-fg"
         >
           <MoreHorizontal size={13} />
         </button>
@@ -195,13 +195,13 @@ export function MessageActions({
 
       {emoji && onReact && (
         <EmojiPopup anchor={wrap} popupRef={popupRef}>
-          <div className="mb-1 flex gap-0.5 rounded-full border border-border bg-surface p-1 shadow-soft">
+          <div className="mb-1 flex gap-0.5 rounded-lg border border-border bg-surface p-1 shadow-card">
             {QUICK_REACTIONS.map((e) => (
               <button
                 key={e}
                 onClick={() => { onReact(e); setEmoji(false); }}
                 title={e}
-                className="rounded-full px-1.5 py-0.5 text-base leading-none hover:bg-surface-2"
+                className="rounded-pill px-1.5 py-0.5 text-base leading-none hover:bg-surface-2"
               >
                 {e}
               </button>
@@ -218,7 +218,7 @@ export function MessageActions({
           // Portalled to document.body and positioned in fixed coordinates
           // via menuStyle (see usePopoverPosition), so the thread's scroll box
           // cannot clip it and it is not trapped below the chat header.
-          className="fixed z-[var(--z-popover)] w-52 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1 shadow-soft"
+          className="fixed z-[var(--z-popover)] w-52 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1 shadow-card"
           style={menuStyle}
         >
           {onReply && (
@@ -395,7 +395,7 @@ export function ReactionChips({
             // screen reader is missing exactly what was added here.
             aria-label={label}
             aria-pressed={r.mine}
-            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] leading-none transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-pill px-1.5 py-0.5 text-[11px] leading-none transition-colors ${
               r.mine
                 ? "bg-accent-soft text-accent ring-1 ring-accent/40"
                 : "bg-surface-2 text-muted hover:text-fg"

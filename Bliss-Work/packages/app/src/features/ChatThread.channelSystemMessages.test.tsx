@@ -42,7 +42,7 @@ describe("channel membership system messages", () => {
   it.each(["me", "peer"])("render as centered pills, in order, for viewer %s", (viewer) => {
     renderThread(viewer);
     const pills = messages.map((m) => {
-      const pill = screen.getByText(m.body).closest("span.rounded-full");
+      const pill = screen.getByText(m.body).closest("span.rounded-pill");
       expect(pill, `${m.body} is a SystemPill`).not.toBeNull();
       expect(pill!.parentElement!.className).toContain("justify-center");
       return pill!;
@@ -74,7 +74,7 @@ describe("private-channel forward notice", () => {
 
   it.each(["me", "fiona", "peer"])("renders as a centered SystemPill naming the forwarder, for viewer %s", (viewer) => {
     renderThread(viewer, list);
-    const pill = screen.getByText(notice.body).closest("span.rounded-full");
+    const pill = screen.getByText(notice.body).closest("span.rounded-pill");
     expect(pill, "the notice is a SystemPill").not.toBeNull();
     expect(pill!.parentElement!.className).toContain("justify-center");
     expect(pill!.textContent).toContain("Fiona Forwarder forwarded a message from this channel");

@@ -123,13 +123,13 @@ export function ThreadView({
       {hasMore && (
         <div className="flex justify-center pb-2">
           {isFetchingPrev ? (
-            <span className="inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1 text-[11px] text-muted">
+            <span className="inline-flex items-center gap-2 rounded-pill bg-surface-2 px-3 py-1 text-[11px] text-muted">
               <Loader2 size={12} className="animate-spin" /> {t("threadView.loadOlder.loading")}
             </span>
           ) : (
             <button
               onClick={onTopReached}
-              className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-3 py-1 text-[11px] font-medium text-muted hover:text-fg"
+              className="inline-flex items-center gap-1 rounded-pill bg-surface-2 px-3 py-1 text-[11px] font-medium text-muted hover:text-fg"
               title={t("threadView.loadOlder.title")}
             >
               <ChevronUp size={12} /> {t("threadView.loadOlder.button")}
@@ -152,7 +152,7 @@ export function ThreadView({
           const mine = !!meId && m.senderId === meId;
           const dayChip = day && (
             <div className="my-3 flex justify-center">
-              <span className="rounded-full bg-surface-2 px-3 py-0.5 text-[11px] font-medium text-muted">{day}</span>
+              <span className="rounded-pill bg-surface-2 px-3 py-0.5 text-[11px] font-medium text-muted">{day}</span>
             </div>
           );
 
@@ -228,7 +228,7 @@ export function ThreadView({
                   )}
                   {renderBody?.(m) ?? (
                     <div
-                      className={`whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl px-3.5 py-2 text-sm text-fg shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ring-1 ring-border/60 ${
+                      className={`whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl px-3.5 py-2 text-sm text-fg ring-1 ring-border/60 ${
                         mine
                           ? "rounded-br-md bg-bubble-sent"
                           : "rounded-bl-md bg-bubble-received"

@@ -16,7 +16,7 @@ export function SidebarButton({
   badge = 0,
   /** Overrides the default cyan glow — used for the warning-coloured Raise
    *  Hand and the danger-coloured Record active states. */
-  activeClassName = "bg-accent-soft text-accent ring-1 ring-accent [filter:drop-shadow(0_0_6px_var(--color-accent))]",
+  activeClassName = "bg-accent-soft text-accent ring-1 ring-accent",
   className,
 }: {
   icon: ReactNode;

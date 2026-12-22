@@ -46,6 +46,12 @@ export const SubscriptionStatusDTO = z.object({
   suspendAt: z.string().nullable().optional(),
   deleteAt: z.string().nullable().optional(),
   billedBy: z.string().optional(),
+  /** Admins only. Seats can be added to a running, paid, not-ending subscription (never a trial or complimentary grant). */
+  canAddSeats: z.boolean().optional(),
+  /** How many more seats the configured ceiling allows. */
+  maxAdditionalSeats: z.number().int().optional(),
+  /** A seat purchase the admin started on AEIV that BlissWork has not yet seen confirmed; null once settled. */
+  pendingSeatRequest: z.object({ requestedSeats: z.number().int(), requestedAt: z.string() }).nullable().optional(),
 });
 export type SubscriptionStatusDTO = z.infer<typeof SubscriptionStatusDTO>;
 
@@ -61,7 +67,8 @@ export type HandoverDTO = z.infer<typeof HandoverDTO>;
 export const RefreshDTO = z.object({ applied: z.boolean(), result: z.string() });
 export type RefreshDTO = z.infer<typeof RefreshDTO>;
 
-export type HandoverPurpose = "checkout" | "manage";
+/** `add_seats` buys more seats on the running subscription (`requestedSeats` more, not a new total). */
+export type HandoverPurpose = "checkout" | "manage" | "add_seats";
 
 export class SubscriptionClient {
   constructor(
@@ -72,12 +79,13 @@ export class SubscriptionClient {
   subscriptionStatus() {
     return this.core.req(this.cfg.authBase, "/auth/billing/status", {}, SubscriptionStatusDTO);
   }
-  /** Owner/admin only (re-checked on the server). */
-  subscriptionHandover(purpose: HandoverPurpose) {
+  /** Owner/admin only (re-checked on the server). `requestedSeats` is required for, and only sent with, `add_seats`. */
+  subscriptionHandover(purpose: HandoverPurpose, requestedSeats?: number) {
+    const body = purpose === "add_seats" ? { purpose, requested_seats: requestedSeats } : { purpose };
     return this.core.req(
       this.cfg.authBase,
       "/auth/billing/handover",
-      { method: "POST", body: JSON.stringify({ purpose }) },
+      { method: "POST", body: JSON.stringify(body) },
       HandoverDTO,
     );
   }

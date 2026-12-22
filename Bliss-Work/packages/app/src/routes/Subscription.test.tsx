@@ -185,6 +185,124 @@ describe("Subscription page", () => {
   });
 });
 
+describe("Add seats", () => {
+  const seatable = (o: Partial<SubscriptionStatusDTO> = {}) =>
+    paid({ canAddSeats: true, maxAdditionalSeats: 100, pendingSeatRequest: null, ...o });
+
+  it.each([
+    ["a trial", base],
+    ["a paid plan the server says cannot take seats", paid({ canAddSeats: false })],
+    ["a paid plan from an older server (no field)", paid()],
+    ["a complimentary subscription", comp({ canAddSeats: true })],
+  ])("offers no Add seats action on %s", async (_n, dto) => {
+    h.subscriptionStatus.mockResolvedValue(dto);
+    renderPage();
+    await screen.findByText("Purchased members");
+    expect(screen.queryByRole("button", { name: "Add seats" })).toBeNull();
+  });
+
+  it("sits beside the existing actions without replacing any of them", async () => {
+    h.subscriptionStatus.mockResolvedValue(seatable());
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Add seats" })).toBeInTheDocument();
+    for (const name of ["Manage", "Billing history"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+  });
+
+  it("asks for the number of seats to ADD, shows the resulting total, and hands over with that number", async () => {
+    const user = userEvent.setup();
+    h.subscriptionStatus.mockResolvedValue(seatable());
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add seats" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add seats" });
+    expect(dialog).toHaveTextContent("covers 12 seats");
+    const input = screen.getByLabelText("Seats to add");
+    await user.clear(input);
+    await user.type(input, "5");
+    expect(dialog).toHaveTextContent("New total once AEIV confirms the payment: 17 seats");
+    expect(dialog.textContent).not.toMatch(/[$€£₹]|\bUSD\b|\bINR\b/); // no price: AEIV owns it
+    await user.click(screen.getByRole("button", { name: "Continue to AEIV" }));
+    expect(handover.startHandover).toHaveBeenCalledTimes(1);
+    expect(handover.startHandover.mock.calls[0]!.slice(1)).toEqual(["add_seats", 5]);
+  });
+
+  it.each(["0", "", "abc", "-1", "2.5", "101", "1e2"])("refuses %p as a seat count and does not start a hand-over", async (text) => {
+    const user = userEvent.setup();
+    h.subscriptionStatus.mockResolvedValue(seatable());
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add seats" }));
+    const input = await screen.findByLabelText("Seats to add");
+    await user.clear(input);
+    if (text) await user.type(input, text);
+    expect(screen.getByRole("button", { name: "Continue to AEIV" })).toBeDisabled();
+    expect(screen.getByText(/Enter a whole number from 1 to 100/)).toBeInTheDocument();
+    expect(handover.startHandover).not.toHaveBeenCalled();
+  });
+
+  it("cancel closes the dialog without a hand-over", async () => {
+    const user = userEvent.setup();
+    h.subscriptionStatus.mockResolvedValue(seatable());
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add seats" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(handover.startHandover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["SEAT_PURCHASE_UNAVAILABLE", /Seats can only be added to an active, paid subscription/],
+    ["SEAT_LIMIT_EXCEEDED", /exceed the maximum number of seats/],
+    ["BILLING_NOT_CONFIGURED", /Billing isn't set up/],
+  ])("a %s refusal is explained, not reported as 'try again'", async (domainCode, message) => {
+    const user = userEvent.setup();
+    handover.startHandover.mockRejectedValue(new ApiError(409, "x", { domainCode }));
+    h.subscriptionStatus.mockResolvedValue(seatable());
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add seats" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to AEIV" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent("Please try again");
+  });
+
+  it("shows a started, unconfirmed purchase as PENDING and leaves the seat count alone", async () => {
+    h.subscriptionStatus.mockResolvedValue(seatable({ pendingSeatRequest: { requestedSeats: 5, requestedAt: "2026-11-20T10:00:00Z" } }));
+    renderPage();
+    expect(await screen.findByText("Seat purchase pending")).toBeInTheDocument();
+    expect(screen.getByText(/Additional seats requested: 5/)).toHaveTextContent("only after AEIV confirms the payment");
+    expect(screen.getByText("Purchased members").nextSibling).toHaveTextContent("12");
+  });
+
+  it("returning from AEIV with the purchase still unconfirmed is never reported as confirmed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.subscriptionStatus.mockResolvedValue(seatable({ pendingSeatRequest: { requestedSeats: 5, requestedAt: "2026-11-20T10:00:00Z" } }));
+    h.subscriptionRefresh.mockResolvedValue({ applied: false, result: "seat_purchase_pending" });
+    renderPage("/app/settings/billing?billing=return");
+    await screen.findByText("Confirming your payment…");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.queryByText(/Payment confirmed/)).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000);
+    });
+    await waitFor(() => expect(h.subscriptionRefresh).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/hasn't confirmed your seat purchase yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Payment confirmed/)).toBeNull();
+  });
+
+  it("returns to 'confirmed' once AEIV's confirmation has been applied (no pending request)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.subscriptionStatus.mockResolvedValueOnce(seatable({ pendingSeatRequest: { requestedSeats: 5, requestedAt: "2026-11-20T10:00:00Z" } }))
+      .mockResolvedValue(seatable({ memberLimit: 17, availableSeats: 9 }));
+    renderPage("/app/settings/billing?billing=return");
+    await screen.findByText("Confirming your payment…");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(await screen.findByText(/Payment confirmed/)).toBeInTheDocument();
+  });
+});
+
 describe("returning from AEIV (?billing=return)", () => {
   it("shows 'Confirming your payment…' then confirms once a verified event has landed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -500,7 +500,7 @@ async def test_an_aeiv_deletion_neither_deletes_nor_suspends_nor_schedules_anyth
 
 # ── payment and entitlement security ───────────────────────────────────────────────────────────────────────────────
 
-async def test_security_seats_rise_only_with_a_new_payment_never_from_a_plain_snapshot(env):  # noqa: F811
+async def test_security_seats_never_rise_from_a_plain_snapshot_or_a_bare_new_payment_reference(env):  # noqa: F811
     oid = await env.org()
     await buy(env, oid, qty=10)
     free = env.sim.event("subscription.updated", snap(env, oid, 2, T0, qty=50, payment=None))
@@ -508,10 +508,12 @@ async def test_security_seats_rise_only_with_a_new_payment_never_from_a_plain_sn
     assert (await env.sub(oid))["member_limit"] == 10
     reused = env.sim.event("subscription.updated", snap(env, oid, 3, T0, qty=50, ref="pay_subA1"))       # the first purchase's payment again
     assert (await apply(env, reused, T0 + D(days=1))).status == "conflict" and (await env.sub(oid))["member_limit"] == 10
+    # a NEW payment reference alone no longer buys seats (the payment-reference-only path was removed): only a correlated seat purchase
+    # (`change_payment`, tests/integration/test_aeiv_seat_purchase.py) or a renewal that extends the period can raise capacity
     paid_ev = env.sim.event("subscription.updated", snap(env, oid, 4, T0, qty=50, ref="pay_EXTRASEATS"))
-    assert (await apply(env, paid_ev, T0 + D(days=1))).status == "processed" and (await env.sub(oid))["member_limit"] == 50
-    down = env.sim.event("subscription.updated", snap(env, oid, 5, T0, qty=20, payment=None))             # shrinking needs no payment
-    assert (await apply(env, down, T0 + D(days=1))).status == "processed" and (await env.sub(oid))["member_limit"] == 20
+    assert (await apply(env, paid_ev, T0 + D(days=1))).status == "conflict" and (await env.sub(oid))["member_limit"] == 10
+    down = env.sim.event("subscription.updated", snap(env, oid, 5, T0, qty=5, payment=None))              # shrinking needs no payment
+    assert (await apply(env, down, T0 + D(days=1))).status == "processed" and (await env.sub(oid))["member_limit"] == 5
 
 
 async def test_security_a_reused_payment_reference_cannot_renew_twice(env):  # noqa: F811

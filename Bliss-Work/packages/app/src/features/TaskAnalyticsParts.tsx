@@ -66,7 +66,7 @@ export function CompletionRing({
           fill="none"
           stroke="var(--color-chart-ink)"
           strokeWidth={10}
-          strokeLinecap="round"
+          strokeLinecap="butt"
           strokeDasharray={`${filled} ${c - filled}`}
           transform="rotate(-90 48 48)"
         />
@@ -116,7 +116,7 @@ export function StatusBreakdownBar({
   return (
     <div>
       <div
-        className="flex h-2.5 w-full overflow-hidden rounded-full"
+        className="flex h-2.5 w-full overflow-hidden rounded-bar"
         style={{ background: "var(--color-chart-grid)" }}
         role="img"
         aria-label={t("tasks:analytics.channel.title")}
@@ -180,11 +180,11 @@ export function WorkloadBars({
           </span>
           <div className="min-w-0 flex-1">
             <div
-              className="h-2 w-full overflow-hidden rounded-full"
+              className="h-2 w-full overflow-hidden rounded-bar"
               style={{ background: "var(--color-chart-grid)" }}
             >
               <div
-                className="h-full rounded-full"
+                className="h-full rounded-bar"
                 style={{
                   width: `${Math.max(3, (w.assignedCount / max) * 100)}%`,
                   background: "var(--color-chart-ink)",

@@ -37,7 +37,7 @@ async def env(sa_engine, monkeypatch):
     monkeypatch.setattr(settings, "aeiv_api_secrets", f"{API_KID}:{API_SECRET}")
     async with sa_engine.begin() as c:  # fresh inbox per test (event ids restart at 1)
         await service.set_bypass_rls(c)
-        for t in ("subscription_payments", "billing_events", "billing_feed_checkpoints", "billing_feed_replay", "organization_deletion_jobs", "subscription_transitions", "billing_handover_tokens",
+        for t in ("subscription_seat_requests", "subscription_payments", "billing_events", "billing_feed_checkpoints", "billing_feed_replay", "organization_deletion_jobs", "subscription_transitions", "billing_handover_tokens",
                   "billing_notifications", "organization_subscriptions", "complimentary_grants"):  # subs before grants (FK)
             await c.execute(text(f"DELETE FROM {t}"))
         await c.execute(text("DELETE FROM outbox WHERE payload->>'type' = 'billing.notice'"))
@@ -71,6 +71,12 @@ async def env(sa_engine, monkeypatch):
     yield SimpleNamespace(sim=sim, client=client, org=org, q=q, sub=sub, post=post, n_events=n_events, engine=sa_engine)
     aeiv_client.set_transport(None)
     await client.aclose()
+    # The harness re-applies EVERY migration to this persistent database before each test; 0043 narrows the hand-over
+    # `purpose` CHECK to checkout|manage, which an `add_seats` row left behind would violate (production applies each file once).
+    async with sa_engine.begin() as c:
+        await service.set_bypass_rls(c)
+        await c.execute(text("DELETE FROM subscription_seat_requests"))
+        await c.execute(text("DELETE FROM billing_handover_tokens WHERE purpose = 'add_seats'"))
 
 
 def now():
@@ -228,10 +234,11 @@ async def test_missed_webhooks_are_recovered_through_the_event_feed(env):
     oid = await env.org()
     s0 = now()
     env.sim.event("subscription.activated", env.sim.snapshot(oid, version=1, qty=10, start=s0, end=s0 + D(days=30)))  # never POSTed
-    env.sim.event("subscription.updated", env.sim.snapshot(oid, version=2, qty=15, start=s0, end=s0 + D(days=30)))
+    # (a seat DECREASE: a quantity can only rise through a correlated seat purchase or a renewal, never from a bare update)
+    env.sim.event("subscription.updated", env.sim.snapshot(oid, version=2, qty=8, start=s0, end=s0 + D(days=30)))
     assert await reconcile.pull_events() == 2
     s = await env.sub(oid)
-    assert s["member_limit"] == 15 and s["subscription_status"] == "ACTIVE"
+    assert s["member_limit"] == 8 and s["subscription_status"] == "ACTIVE"
     assert await reconcile.pull_events() == 0           # idempotent
     assert env.sim.bad_signature_seen == 0              # our pull signatures verify under Appendix A rules
 

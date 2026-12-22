@@ -147,7 +147,7 @@ export function Composer({
             <button
               type="button"
               onClick={onAttach}
-              className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
               title={t("attachTitle")}
               aria-label={t("attachAriaLabel")}
             >
@@ -158,7 +158,7 @@ export function Composer({
             <button
               type="button"
               onClick={onShareLocation}
-              className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
               title={t("shareLocation")}
               aria-label={t("shareLocation")}
             >
@@ -207,7 +207,7 @@ export function Composer({
         type="submit"
         size="icon"
         disabled={!text.trim() && !hasAttachments}
-        className="h-11 w-11 shrink-0 rounded-full"
+        className="h-11 w-11 shrink-0 rounded-lg"
         title={t("send")}
       >
         <Send size={16} />

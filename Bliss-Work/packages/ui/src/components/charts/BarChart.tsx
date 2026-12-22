@@ -24,7 +24,7 @@ export interface BarDatum {
  * "how much did they actually work".
  *
  * Marks follow the house spec — columns capped at 24px with the band's leftover
- * left as air, a 4px rounded cap, square at the baseline, and a 2px surface gap
+ * left as air, square (rectangular) ends, and a 2px surface gap
  * between the two stacked segments so they separate without a stroke.
  */
 export function BarChart({
@@ -82,9 +82,8 @@ export function BarChart({
               <div className="flex w-full flex-col justify-end" style={{ maxWidth: MAX_BAR_PX }}>
                 {contextPct > 0 && (
                   <div
-                    // 4px rounded data-end at the top of the stack, square where
-                    // it meets the segment below.
-                    className="w-full rounded-t-[4px]"
+                    // Square data-end: bars are plain rectangles.
+                    className="w-full"
                     style={{
                       height: `${contextPct}%`,
                       background: "var(--color-chart-context)",
@@ -96,7 +95,7 @@ export function BarChart({
                   />
                 )}
                 <div
-                  className={contextPct > 0 ? "w-full" : "w-full rounded-t-[4px]"}
+                  className="w-full"
                   style={{
                     height: `${Math.max(valuePct, d.value > 0 ? 1 : 0)}%`,
                     background: "var(--color-chart-ink)",
@@ -125,7 +124,7 @@ export function BarChart({
 function Key({ color, label }: { color: string; label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className="h-2 w-4 rounded-[2px]" style={{ background: color }} />
+      <span className="h-2 w-4 rounded-bar" style={{ background: color }} />
       {label}
     </span>
   );

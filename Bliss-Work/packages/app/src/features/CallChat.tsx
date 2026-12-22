@@ -125,7 +125,7 @@ export function CallChat({
             disabled
             title={t("chat.attachmentsUnsupported")}
             aria-label={t("chat.attachmentsUnsupported")}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Paperclip size={18} />
           </button>
@@ -166,7 +166,7 @@ export function CallChat({
           />
           <Button
             size="icon"
-            className="h-11 w-11 shrink-0 rounded-full"
+            className="h-11 w-11 shrink-0 rounded-lg"
             onClick={submit}
             disabled={!draft.trim()}
             title={t("chat.send")}

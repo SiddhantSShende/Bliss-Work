@@ -85,7 +85,7 @@ export function SettingsSection({ api, email }: { api: AdminApi; email: string }
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {(me.data?.permissions ?? []).map((permission) => (
-                <span key={permission} className="rounded-full border border-border bg-surface-2 px-2 py-1 font-mono text-[11px] text-fg">{permission}</span>
+                <span key={permission} className="rounded-pill border border-border bg-surface-2 px-2 py-1 font-mono text-[11px] text-fg">{permission}</span>
               ))}
             </div>
           )}

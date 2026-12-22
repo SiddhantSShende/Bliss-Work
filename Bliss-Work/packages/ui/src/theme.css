@@ -109,9 +109,39 @@
   --color-scatter-low-high: oklch(0.49 0.16 260);
   --color-scatter-low-low: oklch(0.5 0.16 25);
 
-  --shadow-soft: 0 1px 2px rgba(40, 30, 90, 0.04), 0 8px 24px rgba(40, 30, 90, 0.07);
-  --shadow-card: 0 1px 3px rgba(40, 30, 90, 0.06), 0 16px 40px rgba(40, 30, 90, 0.1);
-  --shadow-widget: 0 18px 50px rgba(20, 12, 60, 0.28);
+  /* ── Geometry tokens (enterprise "paper" refinement) ───────────────────────
+     Geometry only — no colour here. Tailwind v4 builds the `rounded-*` utilities
+     from the --radius-* theme namespace, so redefining the scale below re-shapes
+     every existing `rounded-md/lg/xl/2xl/3xl` in both shells from this one place
+     instead of 400+ call sites.
+
+       rounded-md   2px  small chrome: tooltips, kbd, inline code
+       rounded-lg   4px  controls: buttons, inputs, selects, menu items, icon buttons
+       rounded-xl   4px  cards, panels, popovers, tables
+       rounded-2xl  4px  large surfaces: modals, sheets, composer
+       rounded-3xl  4px  (kept distinct so a surface can be tuned without a sweep)
+       rounded-pill 2px  chips, tags, count badges, tabs, segmented controls
+       rounded-bar  0    progress / meter / chart bars — straight rectangles
+
+     `rounded-full` is deliberately NOT remapped: it is what avatars, status dots,
+     spinners and the round call buttons are meant to be. Anything pill-SHAPED
+     (a label or control with horizontal padding) uses rounded-pill instead. */
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --radius-3xl: 4px;
+  --radius-pill: 2px;
+  --radius-bar: 0px;
+
+  /* Elevation: flat by default. Surfaces are separated by a 1px border, not a
+     drop shadow. A shadow remains only where an element genuinely overlaps
+     other content (menus, popovers, dialogs). */
+  --shadow-soft: 0 0 #0000;
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.1), 0 4px 12px rgba(24, 24, 27, 0.08);
+  --shadow-widget: 0 8px 24px rgba(20, 12, 60, 0.22);
 }
 
 :root {
@@ -128,8 +158,10 @@
      above: a frosted panel should look like neutral frosted glass, not a
      tinted pane, regardless of which accent colour is selected. */
   --glass-bg: rgba(255, 255, 255, 0.65);
-  --glass-border: rgba(255, 255, 255, 0.7);
-  --glass-shadow: 0 8px 32px rgba(24, 24, 27, 0.08);
+  /* A white hairline on a white panel is invisible; the structured look needs a
+     real 1px edge. Dark families keep their own tinted hairlines below. */
+  --glass-border: var(--color-border);
+  --glass-shadow: none;
 }
 
 .dark {
@@ -576,11 +608,13 @@
   50% { transform: scaleY(1); }
 }
 
-/* Frosted-glass surface used across panels, sidebar, cards. */
+/* Panel surface used across the shell, sidebar and cards. Flat: a translucent
+   fill and a 1px border — no drop shadow or inset highlight, so panels read as
+   structured regions rather than floating cards. */
 .glass {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: none;
 }
 
 /* Living brand gradient-mesh backdrop: two slow-drifting colour orbs. */

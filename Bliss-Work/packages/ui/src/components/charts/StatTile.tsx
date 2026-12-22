@@ -85,8 +85,8 @@ export function Sparkline({
           fill="none"
           stroke="var(--color-chart-ink)"
           strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
+          strokeLinecap="butt"
+          strokeLinejoin="miter"
         />
       </g>
     </svg>

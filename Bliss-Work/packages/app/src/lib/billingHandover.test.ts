@@ -24,6 +24,17 @@ describe("startHandover", () => {
     expect(x.d.api.subscriptionHandover).toHaveBeenCalledWith("checkout");
     expect(x.navigate).toHaveBeenCalledWith(OK);
   });
+  it("add seats: passes the number of seats to ADD to the server and then follows the AEIV URL like any hand-over", async () => {
+    const x = deps(OK);
+    await startHandover(x.d, "add_seats", 5);
+    expect(x.d.api.subscriptionHandover).toHaveBeenCalledWith("add_seats", 5);
+    expect(x.navigate).toHaveBeenCalledWith(OK);
+  });
+  it("add seats: an off-origin URL is refused exactly like the other purposes", async () => {
+    const x = deps("https://evil.example/billing?session=x", AEIV, { desktop: true });
+    await expect(startHandover(x.d, "add_seats", 5)).rejects.toBeInstanceOf(HandoverRefused);
+    expect(x.openBillingHandover).not.toHaveBeenCalled();
+  });
   it("desktop: opens the SYSTEM browser through the narrow bridge, never navigates the app window", async () => {
     const x = deps(OK, AEIV, { desktop: true });
     await startHandover(x.d, "manage");

@@ -176,7 +176,7 @@ export function CallSidebar({
           onClick={onToggleHand}
           active={handRaised}
           disabled={!canRaiseHand}
-          activeClassName="bg-warning/15 text-warning ring-1 ring-warning [filter:drop-shadow(0_0_6px_var(--color-warning))]"
+          activeClassName="bg-warning/15 text-warning ring-1 ring-warning"
         />
         <SidebarButton icon={<Users size={20} />} label={t("sidebar.people")} onClick={onToggleParticipants} active={participantsActive} />
         <SidebarButton
@@ -202,7 +202,7 @@ export function CallSidebar({
             active={recording}
             disabled={!recordingSupported}
             title={recordingSupported ? undefined : t("sidebar.recordUnsupported")}
-            activeClassName="bg-danger/15 text-danger ring-1 ring-danger [filter:drop-shadow(0_0_6px_var(--color-danger))]"
+            activeClassName="bg-danger/15 text-danger ring-1 ring-danger"
           />
         )}
         <div className="mx-1 h-8 w-px shrink-0 bg-border/70 sm:mx-0 sm:my-1 sm:h-px sm:w-8" />

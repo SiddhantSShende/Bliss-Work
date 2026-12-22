@@ -7,6 +7,10 @@
  * hands the admin over to AEIV with a short-lived signed token. There is no plan
  * picker, price, or payment form here, by design.
  *
+ * "Add seats" is the same hand-over with a requested seat count: BlissWork records the request, AEIV collects the
+ * incremental payment on its own site, and the seats appear only when AEIV's signed confirmation arrives. Until then the
+ * page shows the purchase as PENDING; returning from AEIV changes nothing by itself.
+ *
  * A suspended organization still reaches this page: the server lets owners and
  * admins through to billing while blocking everyone else (everything else is
  * enforced server-side, never by this page).
@@ -20,6 +24,7 @@ import { ApiError, type HandoverPurpose, type SubscriptionStatusDTO } from "@tas
 import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
 import { useGoBack } from "../lib/useGoBack";
+import { Modal } from "../features/Modal";
 import { startHandover } from "../lib/billingHandover";
 import { hasPaidPlan, isComplimentary, isLiveComplimentary, subscriptionIndicator } from "../lib/subscriptionIndicator";
 import { useReturnConfirmation, useSubscriptionStatus } from "../lib/useSubscription";
@@ -33,9 +38,10 @@ export function Subscription() {
   const phase = useReturnConfirmation(isOrgAdmin && params.get("billing") === "return");
   const q = useSubscriptionStatus(isOrgAdmin);
   const [busy, setBusy] = useState<HandoverPurpose | "history" | null>(null);
+  const [addSeatsOpen, setAddSeatsOpen] = useState(false);
   // Why opening the billing site failed: the server's own code when it sent one,
   // so "billing isn't set up" is not reported as "try again".
-  const [failed, setFailed] = useState<"generic" | "notConfigured" | "complimentary" | null>(null);
+  const [failed, setFailed] = useState<"generic" | "notConfigured" | "complimentary" | "seatsUnavailable" | "seatLimit" | null>(null);
 
   if (!isOrgAdmin) {
     return (
@@ -52,14 +58,21 @@ export function Subscription() {
   const fmt = (iso?: string | null) =>
     iso ? new Date(iso).toLocaleDateString(i18n.language, { dateStyle: "long" }) : t("subscription:fields.none");
 
-  const go = async (purpose: HandoverPurpose, which: HandoverPurpose | "history") => {
+  const go = async (purpose: HandoverPurpose, which: HandoverPurpose | "history", requestedSeats?: number) => {
     setBusy(which);
     setFailed(null);
     try {
-      await startHandover({ api, config }, purpose);
+      await startHandover({ api, config }, purpose, requestedSeats);
+      if (purpose === "add_seats") void q.refetch(); // the request is recorded now: show it as pending when the admin is back
     } catch (err) {
       const code = err instanceof ApiError ? err.domainCode : undefined;
-      setFailed(code === "BILLING_NOT_CONFIGURED" ? "notConfigured" : code === "COMPLIMENTARY_ACTIVE" ? "complimentary" : "generic");
+      setFailed(
+        code === "BILLING_NOT_CONFIGURED" ? "notConfigured"
+          : code === "COMPLIMENTARY_ACTIVE" ? "complimentary"
+            : code === "SEAT_PURCHASE_UNAVAILABLE" ? "seatsUnavailable"
+              : code === "SEAT_LIMIT_EXCEEDED" ? "seatLimit"
+                : "generic",
+      );
     } finally {
       setBusy(null);
     }
@@ -71,7 +84,7 @@ export function Subscription() {
       <PageHeader title={t("subscription:title")} subtitle={t("subscription:subtitle")} onBack={goBack} />
       <div className="min-h-0 flex-1 overflow-auto p-6">
         <div className="mx-auto max-w-2xl space-y-5">
-          {phase !== "idle" && <ReturnBanner phase={phase} t={t} />}
+          {phase !== "idle" && <ReturnBanner phase={phase} seatsPending={!!q.data?.pendingSeatRequest} t={t} />}
           {q.isLoading ? (
             <div className="flex items-center justify-center py-16">
               <Spinner />
@@ -82,6 +95,15 @@ export function Subscription() {
           ) : (
             <>
               <Notice s={s} fmt={fmt} t={t} />
+              {s.pendingSeatRequest && (
+                <div role="status" className="flex items-start gap-3 rounded-xl border border-border bg-surface-2 p-3 text-sm text-fg">
+                  <Loader2 size={18} className="mt-0.5 shrink-0 text-muted" />
+                  <div className="space-y-1">
+                    <div className="font-medium">{t("subscription:pendingSeats.title")}</div>
+                    <div>{t("subscription:pendingSeats.body", { count: s.pendingSeatRequest.requestedSeats, date: fmt(s.pendingSeatRequest.requestedAt) })}</div>
+                  </div>
+                </div>
+              )}
               <Card className="p-4">
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-fg">{t(`subscription:status.${s.status}`)}</h2>
@@ -153,6 +175,11 @@ export function Subscription() {
                           {busy === "history" ? t("subscription:actions.opening") : t("subscription:actions.history")}
                         </Button>
                       )}
+                      {hasPaidPlan(s) && s.canAddSeats && (
+                        <Button variant="subtle" disabled={busy !== null} onClick={() => setAddSeatsOpen(true)}>
+                          {busy === "add_seats" ? t("subscription:actions.opening") : t("subscription:actions.addSeats")}
+                        </Button>
+                      )}
                     </div>
                     <p className="mt-3 text-xs text-muted">{t("subscription:actions.hint")}</p>
                     {failed && (
@@ -162,13 +189,29 @@ export function Subscription() {
                             ? "subscription:actions.failedNotConfigured"
                             : failed === "complimentary"
                               ? "subscription:actions.failedComplimentary"
-                              : "subscription:actions.failed",
+                              : failed === "seatsUnavailable"
+                                ? "subscription:actions.failedSeatsUnavailable"
+                                : failed === "seatLimit"
+                                  ? "subscription:actions.failedSeatLimit"
+                                  : "subscription:actions.failed",
                         )}
                       </p>
                     )}
                   </>
                 )}
               </Card>
+              <AddSeatsDialog
+                open={addSeatsOpen}
+                currentLimit={s.memberLimit ?? 0}
+                maxAdditional={s.maxAdditionalSeats ?? 0}
+                busy={busy === "add_seats"}
+                onClose={() => setAddSeatsOpen(false)}
+                onConfirm={async (n) => {
+                  await go("add_seats", "add_seats", n);
+                  setAddSeatsOpen(false);
+                }}
+                t={t}
+              />
             </>
           )}
         </div>
@@ -206,7 +249,7 @@ function Notice({ s, fmt, t }: { s: SubscriptionStatusDTO; fmt: (iso?: string | 
   );
 }
 
-function ReturnBanner({ phase, t }: { phase: "confirming" | "confirmed" | "unconfirmed"; t: T }) {
+function ReturnBanner({ phase, seatsPending, t }: { phase: "confirming" | "confirmed" | "unconfirmed"; seatsPending: boolean; t: T }) {
   return (
     <div role="status" aria-live="polite" className="flex items-center gap-3 rounded-xl border border-border bg-surface-2 p-3 text-sm text-fg">
       {phase === "confirming" ? (
@@ -216,7 +259,7 @@ function ReturnBanner({ phase, t }: { phase: "confirming" | "confirmed" | "uncon
       ) : (
         <AlertTriangle size={18} className="text-amber-500" />
       )}
-      {t(`subscription:return.${phase}`)}
+      {t(phase === "unconfirmed" && seatsPending ? "subscription:return.unconfirmedSeats" : `subscription:return.${phase}`)}
     </div>
   );
 }
@@ -227,5 +270,69 @@ function Row({ label, value }: { label: string; value: string }) {
       <dt className="text-muted">{label}</dt>
       <dd className="font-medium text-fg">{value}</dd>
     </div>
+  );
+}
+
+/**
+ * How many seats to ADD. No price is shown or sent: AEIV prices the purchase on its own site and BlissWork only records
+ * the request. The new total is what the organisation will have AFTER AEIV confirms the payment, not before.
+ */
+function AddSeatsDialog({ open, currentLimit, maxAdditional, busy, onClose, onConfirm, t }: {
+  open: boolean;
+  currentLimit: number;
+  maxAdditional: number;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (seats: number) => void | Promise<void>;
+  t: T;
+}) {
+  const [raw, setRaw] = useState("1");
+  const seats = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  const valid = Number.isInteger(seats) && seats >= 1 && seats <= maxAdditional;
+  return (
+    <Modal
+      open={open}
+      onClose={busy ? () => {} : onClose}
+      title={t("subscription:addSeats.title")}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button variant="subtle" disabled={busy} onClick={onClose}>
+            {t("common:buttons.cancel")}
+          </Button>
+          <Button disabled={busy || !valid} onClick={() => void onConfirm(seats)}>
+            {busy ? t("subscription:actions.opening") : t("subscription:addSeats.confirm")}
+          </Button>
+        </div>
+      }
+    >
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && !busy) void onConfirm(seats);
+        }}
+      >
+        <p className="text-sm text-muted">{t("subscription:addSeats.description", { count: currentLimit })}</p>
+        <label className="block text-sm font-medium text-fg" htmlFor="add-seats-count">
+          {t("subscription:addSeats.label")}
+        </label>
+        <input
+          id="add-seats-count"
+          inputMode="numeric"
+          autoFocus
+          value={raw}
+          disabled={busy}
+          aria-invalid={!valid}
+          aria-describedby="add-seats-hint"
+          onChange={(e) => setRaw(e.target.value)}
+          className="w-full rounded-lg border border-border bg-surface-2 px-3 py-2 text-fg"
+        />
+        <p id="add-seats-hint" className={`text-xs ${valid ? "text-muted" : "text-danger"}`}>
+          {valid
+            ? t("subscription:addSeats.newTotal", { total: currentLimit + seats })
+            : t("subscription:addSeats.invalid", { max: maxAdditional })}
+        </p>
+      </form>
+    </Modal>
   );
 }

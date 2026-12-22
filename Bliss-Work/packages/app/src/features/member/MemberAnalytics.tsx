@@ -56,7 +56,8 @@ export function MemberAnalytics({ userId }: { userId: string }) {
     queryKey: qk.activitySummary(userId, prev.from, prev.to),
     queryFn: () => api.activitySummary(userId, prev),
   });
-  const reportTimeZone = data?.timeZone ?? "UTC";
+  const reportTimeZone =
+      Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const todayDay = dayInTimeZone(clock, reportTimeZone);
   // The summary carries the telemetry rollup timezone. It is the available
   // reporting-day authority; no member-specific timezone is stored today.

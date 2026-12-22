@@ -564,7 +564,7 @@ export function ChannelView() {
           )}
           <span className="truncate font-semibold text-fg">{channel.name}</span>
           {channel.isLocked && (
-            <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
+            <span className="shrink-0 rounded-pill bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
               {t("channelView.header.locked")}
             </span>
           )}

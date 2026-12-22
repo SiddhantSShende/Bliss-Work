@@ -96,7 +96,7 @@ export function Lightbox({
             onClick={onClose}
             title={t("lightbox.close")}
             aria-label={t("lightbox.close")}
-            className="rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-white"
           >
             <X size={18} />
           </button>
@@ -111,7 +111,7 @@ export function Lightbox({
               go(-1);
             }}
             aria-label={t("lightbox.previous")}
-            className="absolute left-2 z-10 rounded-full bg-black/40 p-2 text-white/80 hover:bg-black/70 hover:text-white"
+            className="absolute left-2 z-10 rounded-lg bg-black/40 p-2 text-white/80 hover:bg-black/70 hover:text-white"
           >
             <ChevronLeft size={22} />
           </button>
@@ -155,7 +155,7 @@ export function Lightbox({
               go(1);
             }}
             aria-label={t("lightbox.next")}
-            className="absolute right-2 z-10 rounded-full bg-black/40 p-2 text-white/80 hover:bg-black/70 hover:text-white"
+            className="absolute right-2 z-10 rounded-lg bg-black/40 p-2 text-white/80 hover:bg-black/70 hover:text-white"
           >
             <ChevronRight size={22} />
           </button>

@@ -492,8 +492,7 @@
         "person": "人员",
         "assigned": "已分配",
         "completed": "已完成",
-        "inProgress": "进行中",
-        "progress": "进度"
+        "inProgress": "进行中"
       },
       "scatter": {
         "xLabel": "已分配任务",

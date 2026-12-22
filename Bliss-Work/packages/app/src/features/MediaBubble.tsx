@@ -204,7 +204,7 @@ function FileCard({
   // Only audio on a host with no way to take it out of the app is "unavailable".
   const noView = kind === "external" && !opensOutside;
 
-  const bubbleClass = `flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-sm text-fg shadow-[0_2px_10px_-4px_rgba(40,30,90,0.25)] ring-1 ring-border/60 ${
+  const bubbleClass = `flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-sm text-fg ring-1 ring-border/60 ${
     mine ? "rounded-br-md bg-bubble-sent" : "rounded-bl-md bg-bubble-received"
   } ${openable ? "transition-[filter] hover:brightness-95" : ""}`;
 
@@ -229,9 +229,9 @@ function FileCard({
           )}
         </div>
         {progress?.ratio !== undefined && (
-          <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-black/15">
+          <div className="mt-1 h-1 w-full overflow-hidden rounded-bar bg-black/15">
             <div
-              className="h-full rounded-full bg-current opacity-80"
+              className="h-full rounded-bar bg-current opacity-80"
               style={{ width: `${Math.round(progress.ratio * 100)}%`, transition: "width 120ms linear" }}
             />
           </div>
@@ -312,9 +312,9 @@ function ProgressOverlay({ ratio }: { ratio: number }) {
   return (
     <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45">
       <Loader2 size={20} className="animate-spin text-white" />
-      <span className="h-1 w-2/3 overflow-hidden rounded-full bg-white/25">
+      <span className="h-1 w-2/3 overflow-hidden rounded-bar bg-white/25">
         <span
-          className="block h-full rounded-full bg-white"
+          className="block h-full rounded-bar bg-white"
           style={{ width: `${Math.round(ratio * 100)}%`, transition: "width 120ms linear" }}
         />
       </span>

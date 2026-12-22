@@ -1,0 +1,309 @@
+# AEIV ⇄ BlissWork additional-seat contract — final reconciliation
+
+Date: 2026-12-22. **Read-only audit.** No code, migration, configuration, database or production state was changed; nothing was deployed, migrated, committed or pushed. This file is the only thing written (it supersedes the earlier `aeiv-seat-contract-reconciliation.md`, which was written before AEIV's source was available).
+
+> **Implementation status (2026-12-22, later the same day).** BlissWork's changes B1–B7 below are implemented (uncommitted, tested
+> against the simulator and, for the token, against AEIV's real verifier source): canonical token claims and `/add-seats` URL,
+> canonical `change_payment` validation with `previous_quantity`/`additional_qty`/`new_quantity`, `operation_id` and
+> `checkout_reference` retained and stored, plan ceilings (1000/1000), cancelling subscriptions refused, the legacy
+> payment-reference-only increase removed, and an `X-BlissWork-Event-Status` response header. **AEIV's changes (section 7.1) are not
+> made here** (AEIV is a different repository). Until AEIV emits `additional_qty` and `checkout_request_id`, a real AEIV
+> confirmation is a BlissWork `conflict`. AEIV's catalogue ceiling is **1000 on both plans** in source; the "175 annual" figure in
+> older notes is not in the code. See `docs/aeiv-seat-purchase.md` for the current BlissWork contract.
+
+## 0. Verdict
+
+**The two implementations do not interoperate today. Neither half of the flow can complete against the other.**
+
+1. **AEIV rejects BlissWork's token.** BlissWork sends `aeiv_subscription_id` and `requested_quantity`; AEIV requires `subscription_id` and `additional_qty`. AEIV's schema fails to parse → `401 session_invalid` before anything happens. BlissWork also sends the user to the bare billing page, not AEIV's `/billing/blisswork/add-seats` page.
+2. **BlissWork rejects AEIV's confirmation.** BlissWork requires `change_payment.checkout_request_id` (32-hex, the token `jti`) and `change_payment.seats_added`. AEIV emits neither (it emits `operation_id`, `checkout_reference`, `paid_at`, `previous_quantity`, `new_quantity`). BlissWork would store every real seat event as `conflict`, grant nothing, and alert the platform owner. Because BlissWork answers `200` for a semantic conflict, AEIV marks the event delivered and the event id becomes terminal on BlissWork's side, so **the damage is not undone by fixing the contract later** (§7.1).
+3. **Money-safety is intact in both directions.** Every mismatch fails *closed*: a buyer can be charged by AEIV for seats that BlissWork never grants (only if AEIV's token check were bypassed; with today's mismatch AEIV refuses before charging). No path found in either source applies an unverified quantity increase (§6).
+4. **Recovery:** AEIV's **pull snapshot does not preserve `change_payment`**; AEIV's **event feed does** (verbatim stored payload, original event id). BlissWork therefore recovers a missed webhook correctly *only via the feed*; a snapshot alone is treated as "pending" and applies nothing (§6).
+
+`additional_qty` is adopted as the canonical quantity name. Evidence found for a different name: none (§2).
+
+### What was inspected, and how it was verified
+
+| Item | State |
+|---|---|
+| AEIV archive `AEIV_SEAT_CONTRACT_SOURCE.zip` (at the repo root, untracked — do not commit it) | Extracted to a fresh scratch directory outside both repos; **all 77 SHA-256 prefixes in `MANIFEST.md` matched; 0 missing, 0 unlisted files.** |
+| AEIV source state | **Working tree, uncommitted**, branch `feat/blisswork-billing-donations` on base `6834b84c`; migration `0013_seat_changes.sql` **applied nowhere**. |
+| AEIV `ADD_SEATS.md` and `RECONCILIATION_REPORT.md` | Read, then **checked against AEIV code**; where they differ, the code is what this document reports. The report is AEIV's own earlier audit; its claims are treated as unverified until matched to code (they were: see §5). |
+| BlissWork | Current working tree re-read (uncommitted): `routes/billing.py`, `billing/snapshot_rules.py`, `billing/events.py`, `billing/reconcile.py`, `billing/signing.py`, `jobs/billing_sync.py`, `config.py`, migration `0046`. |
+| Not in the archive (therefore **UNVERIFIED**) | AEIV's bare `/billing/[platform]` page behaviour with an `add_seats` token; `deploy.sh`; any outbox retention/pruning job; `vectors.test.ts`/`test-vectors.json` (deliberately excluded); real Razorpay behaviour (everything mocked, per AEIV `ADD_SEATS.md` §9). |
+| Nothing was executed | This is a static source comparison. No test of either repo was run for this audit (earlier BlissWork results are in §8). |
+
+Legend used below: **MATCH** = identical in source on both sides · **MISMATCH** = source on both sides disagrees · **AEIV-ONLY / BW-ONLY** = exists on one side only · **UNVERIFIED** = cannot be established from source.
+
+## 1. Source-verified facts per side
+
+### AEIV (read from the archive)
+
+| Area | Fact | Source |
+|---|---|---|
+| Token | `purpose:"add_seats"` with **required** `subscription_id` (`^sub_[0-9A-HJKMNP-TV-Z]{26}$`) and `additional_qty` (int 1..1000), plus base claims. The schema is non-strict (unknown claims are stripped, not refused) but **a missing required claim is `malformed`**. | `lib/integrations/session.ts:64-74` |
+| Token strictness (BlissWork) | `org_id` UUID, `jti` hex 8–64, `exp-iat ≤ 600`; HMAC-SHA256 over `"aeiv-session-v1." + payload`; skew `iat ≤ now+60`. | `session.ts:102,154-157`, `blisswork/session.ts:9-36` |
+| Checkout URL | `/billing/blisswork/add-seats?session=` (page) and `POST /billing/api/payments/razorpay/subscription/add-seats {session}`. | `app/billing/[platform]/add-seats/page.tsx`, `…/add-seats/route.ts` |
+| Binding | Subscription must exist, be BlissWork's and have `externalRef === org_id` (else `404 subscription_not_found`); no live complimentary grant (`409`); `active`, not `cancelAtCycleEnd`, linked to Razorpay, already announced; total ≤ 1000; ≥ 24 h left; Razorpay pre-flight (active, same quantity, nothing scheduled, not UPI/eMandate/NACH). | `seats.ts:156-186,205-235` |
+| Token spend | `(kid,jti)` recorded in `handover_token_uses` when the buyer presses Pay (not on page view); same token + same terms = reload; anything else `409 token_replayed`. **`jti` is not stored on the seat change** — only `handover_token_uses.subject = seat_change.id`. | `seats.ts:274-299,396-400` |
+| Price | `min(fullCycle, max(MIN_CHARGE_MINOR=100, round(unit_gross × seats × remaining/period)))`; server-computed; Razorpay order echoed and compared. | `seats.ts:108-141,405-413` |
+| Settlement | Ordinary one-time `orders` row settled by `markPaid`; `markSeatChangePaidIn` in the same transaction; **not** counted as a billing cycle. | `seat-settlement.ts`, `events.ts:430` |
+| Recurring quantity | Razorpay `subscriptions.update(quantity, schedule_change_at:"cycle_end")`, then `fetchScheduledChange` must show the new quantity; our `subscriptions.qty`/`amount_minor` raised in one transaction; `currentStart/currentEnd/nextChargeAt` untouched. | `seats.ts:509-565`, `razorpay.ts:320-329` |
+| Event | `subscription.updated` written **inside the applying transaction** via `syncSubscriptionEvents`; snapshot = current row with `quantity`/`amount_minor` overridden to the purchase; no `payment`; `change_payment` = `{reference,status:"captured",amount_minor,currency,operation_id,checkout_reference,paid_at,invoice_number,previous_quantity,new_quantity}`. **No `additional_qty` / `seats_added` / `checkout_request_id`.** | `events.ts:93-111,486-505` |
+| Event validation | `eventProblems` refuses to write a `change_payment` that violates: `pay_` reference, `captured`, amount ≥ 1, currency = snapshot, `chg_`/`ord_` id shapes, ISO `paid_at`, `new > previous`, `new == quantity`. A violating event is **not written** (alert + audit; retried at the next sync). | `events.ts:399-416,636-649` |
+| Delivery | Signed `X-AEIV-Signature t=…,v1=…`, `X-AEIV-Key-Id`, `X-AEIV-Event-Id`; per-customer ordering (lane); back-off 1,5,15,60,180,360,720,1440 min; 11 attempts then parked dead; `400/401/410/413/422` parked immediately; `2xx` = delivered; `requeue` re-sends with the same id. | `dispatch.ts:22-31,78-103,146-180` |
+| Feed | `GET …/events?after=<evt id>&organization_ref=&limit≤200`: **the stored outbox payload, verbatim**, ordered by commit (`feed_seq`), cursor = last event id. | `routes.ts:28-68` |
+| Snapshot | `GET …/subscriptions/{org}`: `subscriptionData(subscription, eventSeq, facts)` — `version = eventSeq`; **`change_payment` is never set**; `payment` is attached only if the latest *billing-cycle* charge equals the current recurring `amount_minor` and currency (so **never right after a seat purchase**); seat orders are excluded. | `entitlement.ts:107-108`, `events.ts:181-207,286-294` |
+| Complimentary | Live grant ⇒ AEIV refuses the purchase; complimentary events carry `source:"complimentary"`, no payment, no `change_payment`. | `seats.ts:179-182`, `events.ts:136` |
+| Evidence-free increase on AEIV | `plan()` still announces a quantity change that no seat purchase explains as a bare `subscription.updated` (`qtyChanged && freshSeats.length === 0`); a test pins it. | `events.ts:507-510`, `seats.test.ts:800` |
+| Seat ceiling | Sold maximum **1000 total** (`MAX_SEATS`, catalog `maxQuantity:1000`); the snapshot validator itself allows 1–10000. | `seats.ts:47`, `catalog.ts:220,243`, `events.ts:338` |
+| `ADD_SEATS.md` §8 | Describes BlissWork's **Rust** receiver (`rust-services/auth-svc/src/aeiv.rs`) — not the Python `auth-svc` that actually implements AEIV events. `rust-services/` contains no `change_payment`/`add_seats` code (grepped). | doc vs tree |
+
+### BlissWork (current working tree)
+
+| Area | Fact | Source |
+|---|---|---|
+| Handover | `POST /auth/billing/handover {purpose:"add_seats", requested_seats:int 1..100000}` → inserts a `subscription_seat_requests` row (`request_id = jti`), signs a token with claims `aeiv_subscription_id, current_quantity, requested_quantity, target_quantity` (+ standard), URL = **bare** `aeiv_billing_page_url?session=` (only `manage` gets `/manage`). | `routes/billing.py:34-47,111-139,145-147` |
+| Token mint | `v1.<b64url payload>.<b64url HMAC("aeiv-session-v1."+payload)>`, TTL 600 s, `jti = uuid4().hex` (32 hex). | `routes/billing.py:29,145`, `signing.py:77-81` |
+| Eligibility | paid, not complimentary, status ACTIVE/RENEWAL_DUE, not `cancel_at_period_end`, `member_limit < AEIV_MAX_SEATS` (default **10000**). | `routes/billing.py:50-55` |
+| `change_payment` | Requires `reference` (`^pay_[A-Za-z0-9]{1,60}$`), `status=="captured"`, `amount_minor>0`, `currency`, **`checkout_request_id` (32 hex)**, **`seats_added` ≥1**, `new_quantity ≥ 2`; `previous_quantity` optional; `previous+added==new`. | `snapshot_rules.py:137-158` |
+| Snapshot rules for a seat purchase | only on `subscription.updated`; never together with `payment`; `new_quantity == quantity`; currency = snapshot's; subscription already verified; `active` + `grants_access`; same period (`period_start` unchanged); plan unchanged; `next_billing_date` unchanged. | `snapshot_rules.py:266-285` |
+| Stored-state rules | quantity must rise; `previous_quantity == member_limit`; `limit + seats_added == new`; `reference` not in `subscription_payments` (any subscription) nor `last_payment_reference`; request exists, same org+subscription, `pending`, `requested_seats == seats_added`; currency = ledger currency. | `events.py:301-329` |
+| Apply | one transaction under the org-row lock: raise `member_limit`, ledger insert, close the request (`RuntimeError`→rollback if not exactly one row). | `events.py:519-548` |
+| Pulled snapshot with a higher quantity and **no** evidence | If a request is pending → `processed` ("seat purchase pending"), **nothing applied, `last_event_version` not advanced**; if none pending → `conflict`. | `events.py:443-451` |
+| Recovery | `billing_sync` (systemd timer every 15 min + 2 min after boot, **not installed on prod**): event retry → `pull_feed` (forward + replay window, events stored under their original `evt_` ids, deduplicated, applied through the same path) → `pull_snapshot` per org. `/refresh` pulls the snapshot only. | `jobs/billing_sync.py:81-110`, `reconcile.py`, `infra/systemd/*.timer` |
+| Legacy seat path | `AEIV_SEAT_INCREASE_REQUIRES_CHANGE_PAYMENT` default **false**: a higher quantity with a **new** `payment.reference` and no period extension is still accepted. | `config.py`, `events.py:457-476` |
+
+## 2. `additional_qty` vs `requested_seats` — resolution
+
+**Decision: `additional_qty` is canonical, on the wire, in both the token claim and `change_payment`.**
+
+- AEIV already uses `additional_qty` in its token schema, route, page, tests and doc; it names the *delta* (seats added), unlike `requested_seats` / `requested_quantity` which could be read as a new total.
+- Both implementations were checked for a compelling reason to prefer another name. **None exists:** BlissWork's names are used only by BlissWork's own browser↔server API, its DB column and its tests; AEIV never receives `requested_seats` (the old token claim is `requested_quantity`, which AEIV does not read). Neither side is deployed with the other's names.
+- AEIV must not accept both spellings (two parsers is an ambiguity/downgrade surface); BlissWork must not send the old claim names once changed.
+- Consequences: BlissWork renames token claim `requested_quantity` → `additional_qty` and `change_payment.seats_added` → `additional_qty`. Renaming BlissWork's *internal* body field `requested_seats`, DB column and status DTO field is optional and does not affect the wire; do it with the web client in one change if one vocabulary is wanted.
+- The subscription claim follows the same rule: **AEIV's `subscription_id`** (already in AEIV's token schema) is canonical for the token; the `aeiv_subscription_id` name remains the *event/snapshot* field. The three informational claims `current_quantity`, `requested_quantity`, `target_quantity` are read by nobody (AEIV strips them) and should be dropped: they would otherwise be a third spelling of the same number.
+
+## 3. Canonical proposed contract
+
+*(Proposal. It changes AEIV minimally — one added correlation field, one added quantity field — and BlissWork in its token/event field names. Items marked ★ need AEIV and BlissWork agreement; everything else is already identical in both sources.)*
+
+### 3.1 Hand-over (BlissWork server → browser → AEIV)
+
+URL: `https://<aeiv>/billing/blisswork/add-seats?session=<token>`. Token: `v1.<b64url JSON>.<b64url HMAC-SHA256("aeiv-session-v1." + payload part)>`, key = first of `AEIV_API_SECRETS`.
+
+| Claim | Type / rule |
+|---|---|
+| `v` | `1` |
+| `kid` | 1–32 chars, key id |
+| `purpose` | exactly `"add_seats"` (no second discriminator) |
+| `org_id` | UUID of the BlissWork organisation; must equal the subscription's stored organisation |
+| `subscription_id` | `sub_<26-char Crockford ULID>` — the subscription BlissWork stored from events as `aeiv_subscription_id` |
+| `additional_qty` | integer 1..1000: seats to **add**, never the new total; AEIV also enforces stored qty + `additional_qty` ≤ 1000 |
+| `org_name`, `admin_user_id`, `admin_email` | as every token |
+| `jti` | hex 8–64 (BlissWork: uuid4 hex, 32); **= BlissWork's seat-request id**; one purchase per `(kid,jti)` |
+| `iat`, `exp` | `exp − iat ≤ 600`; `iat ≤ now + 60`; `exp > now` |
+| `return_url?` | https, origin on AEIV's allow-list |
+| forbidden | `order_ref`, `sku`, donation claims ⇒ malformed (AEIV); unknown informational claims are dropped, not authority |
+
+### 3.2 Confirmation (AEIV → BlissWork)
+
+Same envelope and signing as every event (`id: evt_<ULID>`, `type`, `api_version:"1"`, `created_at`, `data`), headers `X-AEIV-Signature t=…,v1=…`, `X-AEIV-Key-Id`, `X-AEIV-Event-Id`; BlissWork answers `200` for any stored event, `401` bad signature, `503` cannot store.
+
+`type = "subscription.updated"`; `data` = the full snapshot **as of the purchase**: `organization_ref`, `aeiv_customer_id`, `aeiv_subscription_id`, `status:"active"`, `grants_access:true`, `plan_type`, `sku`, `quantity` = new total, `currency`, `amount_minor` = new **recurring** per-cycle amount, `period_start`/`period_end`/`next_billing_date` **unchanged**, `cancel_at_period_end:false`, `version` (strictly greater than the last), **no `payment`**, plus:
+
+| `change_payment` field | Type | Meaning | Status |
+|---|---|---|---|
+| `reference` | string `^pay_[A-Za-z0-9]{1,60}$` | Razorpay id of the **captured** incremental payment | existing on both sides |
+| `status` | `"captured"` | AEIV fetched the payment from Razorpay and verified it captured for this order's amount/currency | existing on both sides |
+| `amount_minor` | int ≥ 1 | what was paid **now**, tax included (not the recurring amount) | existing on both sides |
+| `currency` | ISO-4217 upper, = snapshot `currency` | | existing on both sides |
+| `additional_qty` | int ≥ 1 | seats added; `new_quantity − previous_quantity` | ★ **AEIV adds**; BlissWork renames from `seats_added` |
+| `previous_quantity` | int ≥ 1 | seats before; must equal BlissWork's stored `member_limit` | existing on AEIV; ★ BlissWork makes it **required** |
+| `new_quantity` | int | seats after; `== data.quantity` | existing on both sides |
+| `checkout_request_id` | 32-hex = the token `jti` of the request that created the purchase | correlates the confirmation to BlissWork's request | ★ **AEIV adds** (needs storage, §4 A2) |
+| `operation_id` | `chg_<ULID>` | AEIV's seat-purchase id; business idempotency key on AEIV's side | AEIV-only today; ★ BlissWork **stores** it |
+| `checkout_reference` | `ord_<ULID>` | AEIV order for invoice/refund reference | AEIV-only today; ★ BlissWork stores it |
+| `invoice_number` | string \| null | | existing on both sides (BlissWork treats null as absent) |
+| `paid_at` | ISO-8601 UTC | when **AEIV recorded** the capture (not Razorpay's capture time) | AEIV-only; BlissWork ignores it; documented as audit metadata |
+
+Arithmetic (both sides): `new_quantity == previous_quantity + additional_qty == data.quantity`; BlissWork additionally: `previous_quantity == stored member_limit`, `additional_qty == the request's requested seats`, capacity rises. AEIV additionally: `data.amount_minor == unit_gross × new_quantity`.
+
+Rules: reference used at most once ever; `checkout_request_id` closes its request at most once; `operation_id` unique; period, plan and `next_billing_date` identical to stored; status `active`; no `payment` object; only on `subscription.updated`. Any violation: BlissWork stores `conflict`, applies nothing, answers `200`, alerts the platform owner; AEIV never writes a violating event (it holds it and alerts).
+
+### 3.3 Recovery (canonical)
+A pull snapshot is **state, not evidence**: it may confirm a quantity AEIV already shows, but BlissWork raises capacity only from a signed or feed-delivered event that carries `change_payment`. The event feed delivers the verbatim stored payload under the original `evt_` id; feed and webhook converge through the shared inbox (unique event id). A snapshot showing a higher quantity while a request is pending is recorded as *pending*, never applied, never a conflict. After the next renewal the snapshot's own `payment` evidences the new quantity through the ordinary renewal rule.
+
+## 4. Field-by-field compatibility table
+
+### 4.1 Hand-over token
+
+| # | Item | BlissWork (verified) | AEIV (verified) | Result | Action |
+|---|---|---|---|---|---|
+| 1 | Token format, signing domain, HMAC | `v1.<payload>.<sig>`, `"aeiv-session-v1."` | same | **MATCH** | — |
+| 2 | `purpose` value | `"add_seats"` | `"add_seats"` (enum literal) | **MATCH** | — |
+| 3 | Subscription claim | `aeiv_subscription_id` | `subscription_id` **required** | **MISMATCH** (blocking: `malformed`) | BW rename → `subscription_id` |
+| 4 | Seats-to-add claim | `requested_quantity` | `additional_qty` **required** int 1..1000 | **MISMATCH** (blocking) | BW rename → `additional_qty`; cap at 1000 |
+| 5 | Extra informational claims | `current_quantity`, `target_quantity` | not read (stripped) | **MISMATCH** (harmless; dead data) | BW remove |
+| 6 | Org binding claim | `org_id` UUID | `org_id` UUID, must equal subscription's stored org (`404` otherwise) | **MATCH** | — |
+| 7 | `jti` | uuid4 hex (32) | hex 8–64 | **MATCH** | — |
+| 8 | Expiry | `exp = iat + 600` | `exp − iat ≤ 600`, `iat ≤ now+60` | **MATCH** | — |
+| 9 | Replay | `billing_handover_tokens` row per jti | `(kid,jti)` spent when Pay is pressed; reload = same purchase; else `409 token_replayed` | **MATCH (compatible)** | — |
+| 10 | Checkout URL | bare `aeiv_billing_page_url?session=` | `/billing/blisswork/add-seats` | **MISMATCH** (what the bare page does with an `add_seats` token is **UNVERIFIED**: file not in archive) | BW builds the `/add-seats` URL |
+| 11 | Seat ceiling | `AEIV_MAX_SEATS` default 10000; API accepts up to 100000 | stored qty + add ≤ **1000**; token `additional_qty` ≤ 1000 | **MISMATCH** | BW: ceiling = 1000 (set `AEIV_MAX_SEATS=1000`, cap `maxAdditionalSeats` and the request); AEIV unchanged |
+| 12 | `return_url` | `…/app/settings/billing?billing=return` | `safeReturnUrl` allow-list | **MATCH** (same as checkout today) | — |
+
+### 4.2 Confirmation event / `change_payment`
+
+| # | Field / rule | BlissWork requires | AEIV emits | Result | Action |
+|---|---|---|---|---|---|
+| 13 | Envelope, signature headers, id shape | `evt_`, `t=,v1=` ±300 s | same | **MATCH** | — |
+| 14 | Event type | `subscription.updated` only | `subscription.updated` only | **MATCH** | — |
+| 15 | `data.payment` | must be absent | absent (enforced) | **MATCH** | — |
+| 16 | `data.quantity` | = `new_quantity` | = `new_quantity` | **MATCH** | — |
+| 17 | `data.amount_minor` | not used for seat evidence | recurring amount | **MATCH** (no conflict; BW does not store it) | optional: store |
+| 18 | `reference` | `^pay_[A-Za-z0-9]{1,60}$` | `^pay_[A-Za-z0-9]+$` | **MATCH** (Razorpay ids ~14 chars; AEIV has no upper bound — BW's 60 is stricter) | — |
+| 19 | `status` | `"captured"` | `"captured"` constant | **MATCH** | — |
+| 20 | `amount_minor` | int > 0 | int ≥ 1 | **MATCH** | — |
+| 21 | `currency` | 3 letters, = snapshot, = ledger currency | = snapshot | **MATCH** | — |
+| 22 | `previous_quantity` | optional; equals stored limit when present | always present | **MATCH** (AEIV stricter) | BW: make required |
+| 23 | `new_quantity` | int ≥ 2, = snapshot quantity | int ≥ 1, > previous, = snapshot | **MATCH** | — |
+| 24 | seats-added field | **`seats_added`** required | **absent** (`additional_qty` not emitted) | **MISMATCH** (blocking) | AEIV add `additional_qty`; BW rename `seats_added` → `additional_qty` |
+| 25 | Correlation | **`checkout_request_id`** (32 hex = jti) required | **absent**; has `operation_id` (`chg_`) and `checkout_reference` (`ord_`) | **MISMATCH** (blocking) | AEIV add `checkout_request_id` (§3.2); BW store `operation_id`/`checkout_reference` |
+| 26 | `invoice_number` | optional string | string \| null | **MATCH** | — |
+| 27 | `paid_at`, `operation_id`, `checkout_reference` | ignored | emitted | **AEIV-ONLY** | BW store for audit |
+| 28 | Reference uniqueness | rejected if in `subscription_payments` (any subscription) or `last_payment_reference` | one Razorpay payment ↔ one order ↔ one seat change | **MATCH (compatible)** | — |
+| 29 | Plan / `sku` | unchanged | unchanged | **MATCH** | — |
+| 30 | `period_start` | must equal stored | `currentStart` never touched | **MATCH** | — |
+| 31 | `period_end` | derived expiry kept; stored period unchanged | `currentEnd` never touched; apply blocks if it moved | **MATCH** | — |
+| 32 | `next_billing_date` | must equal stored (when stored non-null) | `nextChargeAt` untouched | **MATCH** | — |
+| 33 | `version` ordering | `version <= last_event_version` ⇒ `stale` | per-subscription `eventSeq`, strictly increasing | **MATCH** | — |
+| 34 | Event idempotency | event id PK; duplicate = no-op | one event row per applied change, same id on retry | **MATCH** | — |
+| 35 | Business idempotency | reference + request closed once | `operation_id`, `seat_changes_order_id_unique`, `emittedState.seatChanges` | **MATCH (compatible)** | — |
+| 36 | Failure replies | `200` for conflict/stale/orphan; `401` bad signature | `2xx` delivered; `400/401/410/413/422` parked dead; others retried | **MATCH** | — |
+
+### 4.3 Subscription states
+
+| # | State | BlissWork | AEIV | Result |
+|---|---|---|---|---|
+| 37 | Complimentary | no handover (`409 COMPLIMENTARY_ACTIVE`); any AEIV event over a live grant ⇒ `conflict` | `409 complimentary_plan_active`; events carry `source:"complimentary"`, no `change_payment` | **MATCH** — no conversion, no fabricated payment on either side |
+| 38 | Trial (no AEIV subscription) | not offered (`e.paid` false) | `404 subscription_not_found` | **MATCH** |
+| 39 | Lapsed / `past_due` / `halted` | not offered (status must be ACTIVE/RENEWAL_DUE) | `409 subscription_not_active` | **MATCH** (BlissWork `RENEWAL_DUE` is offered but AEIV refuses inside 24 h of renewal with `renewal_imminent`: UX gap, not a safety gap) |
+| 40 | Cancelling (`cancel_at_period_end`) | not offered; **a confirmation with the flag set is not specially refused** | `409 cancellation_pending`; apply blocks if flag appears after payment | **MATCH** for entry; BW has no defence in depth (low) |
+| 41 | Ordinary `subscription.updated` | unchanged (cancel toggle, decreases, renewal with `payment`) | no `change_payment` on them | **MATCH** |
+| 42 | Evidence-free quantity **increase** | accepted iff a **new** `payment.reference` accompanies it and period not extended (legacy, default on); refused when strict flag on | still emitted by `plan()` (`qtyChanged && freshSeats.length===0`) | **BOTH SIDES HAVE A LEGACY PATH**; AEIV's emission is harmless today (BlissWork refuses an increase with no evidence) |
+
+## 5. Corrections to AEIV's own report (checked against its code)
+
+AEIV's `RECONCILIATION_REPORT.md` was reviewed claim by claim: A2 (no `additional_qty`) **confirmed** (`events.ts:93-111`); A3 (legacy increase) **confirmed** (`events.ts:507-510`, pinned by `seats.test.ts:800`); A5 (`paid_at` is `markPaid`'s own `new Date()`, not Razorpay's capture time) **confirmed** (`orders.ts:301,308`); A6 (URL) **confirmed** from BlissWork. The report's BlissWork column was built from the **Rust** `aeiv.rs`, which is not the receiver that implements AEIV events; every "BW code today" cell in it describes the wrong implementation and should not be reused. The report's wording of BlissWork's field names (`requested_seats`) matches BlissWork's body field but not the token claim.
+
+## 6. Recovery behaviour (item 3 of the request)
+
+**Does AEIV preserve `change_payment` evidence?**
+
+| Channel | Preserves `change_payment`? | Evidence (source) |
+|---|---|---|
+| Webhook | **Yes** — the stored payload is sent verbatim | `dispatch.ts:51` (`JSON.stringify(row.payload)`) |
+| Event feed | **Yes** — verbatim stored payload, original `evt_` id, commit-ordered, filterable by organisation | `routes.ts:50-67` |
+| Pull snapshot | **No — by construction.** `subscriptionData` never sets it; `payment` is omitted whenever the latest billing-cycle charge no longer equals the recurring amount (always, right after a seat purchase). Its `version` equals the seat event's version. | `events.ts:181-207,286-294`, `entitlement.ts:107-108` |
+| Retention of old feed events | **UNVERIFIED** — no pruning job appears in the archive, but the archive is not the whole repository | — |
+
+**Can BlissWork recover a missed webhook without losing evidence or applying an unverified increase?** *(source-verified; behaviour exercised only against BlissWork's simulator)*
+
+| Scenario | BlissWork result | Source |
+|---|---|---|
+| Webhook missed; billing-sync runs | `pull_feed` stores and applies the seat event under its original id: capacity raised once, ledger row written, request closed, **evidence retained**. The feed pass runs before the per-org snapshot pass. | `billing_sync.py:93`, `reconcile.py` |
+| Webhook missed; admin presses refresh first (snapshot only) | `snap_<sub>_<version>` shows more seats, no evidence, request pending ⇒ `processed`/"seat purchase pending", **nothing applied, `last_event_version` unchanged** (so the real event with the same version is not stale); `/refresh` returns `{applied:false, result:"seat_purchase_pending"}` | `events.py:443-451` |
+| Snapshot shows more seats, no pending request | `conflict` ("seats raised … without new payment evidence"), nothing applied | `events.py:457-476` |
+| Duplicate / replayed event, same payment in a new event id | duplicate id no-op; reused reference ⇒ `conflict`; closed request ⇒ `conflict` | `events.py:301-329` |
+| Feed read before webhook and vice versa | deduplicated by event id | `events.py:66-79` |
+| **Today's real AEIV event** | **`conflict`** (`checkout_request_id`/`seats_added` missing), and it is terminal | §0 point 2 |
+
+**Residual recovery risks (source-reasoned, not exercised):**
+
+1. **A terminal conflict cannot be repaired by redelivery.** AEIV treats BlissWork's `200` as delivered; BlissWork treats the event id as terminal. Re-sending (`platform-events:requeue`) is a no-op. A purchase made against the unmatched contracts needs a manual BlissWork reset of that event or a new AEIV event. → **Do not enable either side until the contract is aligned.**
+2. **Renewal overtakes recovery.** If a renewal event (higher quantity + a new `payment`) is applied before the seat event, BlissWork raises seats through the legacy renewal rule and the later seat event is `stale`/"does not raise capacity": seats are right, but the seat payment never reaches the ledger and the request stays `pending`. The feed-before-snapshot order in `billing_sync` makes this unlikely, not impossible.
+3. **Deferred emission uses the current row.** AEIV builds the event's period/next-billing from the subscription *at sync time* (`events.ts:486-505` overrides only `quantity`/`amount_minor`). If emission is held (`eventProblems` hold, `seatHeldBack`) across a renewal, the event carries the new period and BlissWork correctly refuses it ("a seat purchase cannot move the paid period"). Not a safety hole; a delivery hole.
+4. **`/refresh` never reads the feed.** After a missed webhook the buyer sees "pending" until the next 15-minute `billing_sync`. The timer is **not installed on BlissWork production** (earlier audit); without it nothing recovers.
+
+## 7. Required changes
+
+### 7.1 AEIV
+| # | Change | Why |
+|---|---|---|
+| A1 | Emit `change_payment.additional_qty` (= `new − previous`), add validator and test. | Closes mismatch 24; lets BlissWork cross-check the quantity it asked for. |
+| A2 | Emit `change_payment.checkout_request_id` = the `jti` of the token that **created** the seat change. Needs the jti stored on `seat_changes` (a new column + migration `0014`) because `handover_token_uses` keeps only `(kid,jti)→seat_change.id` and several jtis can point at one purchase (a reload or a reused open checkout). Validator: 32-hex when BlissWork, absent otherwise. | Closes mismatch 25. Alternative if AEIV declines: BlissWork correlates by (subscription, `additional_qty`, newest `pending`) — weaker and not recommended. |
+| A3 | Keep `subscription_id` / `additional_qty` token names; no alias for `requested_*`. | Single parser. |
+| A4 | Build the event snapshot from the purchase's period/next-billing basis (store them on `seat_changes` at apply), not the live row. | Risk 3. |
+| A5 | Restrict the evidence-free quantity announcement (`events.ts:507-510`) to **decreases**; update `seats.test.ts:800`. | Removes AEIV's legacy increase path (§4.3 #42). |
+| A6 | Document `paid_at` as AEIV's recording time; fix `ADD_SEATS.md` §8 to describe the Python receiver, not the Rust one; list the BlissWork trial row and the complimentary exemption. | Doc accuracy. |
+| A7 | Decide and document outbox/feed retention (must outlive BlissWork's replay window `AEIV_FEED_LOOKBACK_MINUTES`, default 120, and any outage). | Recovery depends on it. |
+| A8 | Apply migration `0013` + `0014` only with a Razorpay **test-mode** run first (§9). | Nothing applied anywhere. |
+
+### 7.2 BlissWork
+| # | Change | Why |
+|---|---|---|
+| B1 | Token: replace `aeiv_subscription_id` → `subscription_id`; `requested_quantity` → `additional_qty`; drop `current_quantity`/`target_quantity`. | Mismatches 3–5. |
+| B2 | URL: `<aeiv>/billing/blisswork/add-seats?session=` for `add_seats`. | Mismatch 10. |
+| B3 | `change_payment`: rename `seats_added` → `additional_qty`; make `previous_quantity` **required**; store `operation_id`, `checkout_reference`, `paid_at` for audit (new nullable columns on `subscription_payments` or the request). | Mismatches 22, 24, 27. |
+| B4 | On applying a seat confirmation, also resolve any **other** pending request for the same subscription (superseded). | AEIV reuses an open checkout for a second token; otherwise a stale `pending` row lingers. |
+| B5 | Seat ceiling: `AEIV_MAX_SEATS=1000` (prod config), `maxAdditionalSeats = 1000 − member_limit`, cap the request body at 1000. | Mismatch 11. |
+| B6 | Reject a seat confirmation whose snapshot has `cancel_at_period_end:true` (defence in depth). | #40. |
+| B7 | **Remove the legacy payment-reference-only seat increase** (§10). | Item 10. |
+| B8 | Recovery: have `/refresh` also run one bounded `pull_feed` for the org when a request is pending; install and monitor the `billing-sync` timer on production. | Risks 2, 4. |
+| B9 | Handle a stale seat event whose reference is not in the ledger: record the ledger row and close the request without changing capacity. | Risk 2. |
+| B10 | Show `RENEWAL_DUE` buyers the AEIV `renewal_imminent` outcome (or hide the action within 24 h). | #39. |
+
+## 8. Backward compatibility and the legacy path (items 9 and 10)
+
+- **Ordinary events** carry no `change_payment` and are processed exactly as before on both sides; both regression suites pin this (BlissWork: renewal-with-more-seats and cancel toggles; AEIV: `seats.test.ts:790-807`).
+- **BlissWork legacy path** = a quantity increase with a *new* `payment.reference` and no period extension (`events.py:457-476`). It exists only because pre-existing tests and the older AEIV simulator relied on it. **Target:** require a valid `change_payment` for every non-renewal capacity increase; keep "renewal with more seats" (period extended **and** a new `payment` evidencing the new recurring amount), which is how AEIV bills the scheduled quantity at the next renewal. Sequence: (1) AEIV ships A1+A2; (2) shared golden vectors pass on both sides; (3) BlissWork flips `AEIV_SEAT_INCREASE_REQUIRES_CHANGE_PAYMENT` to true by default; (4) after one clean renewal cycle on production, delete the flag and the non-strict branch. Tests that pin the legacy path and must be updated: `test_security_seats_rise_only_with_a_new_payment_never_from_a_plain_snapshot`, `test_aeiv_billing::test_missed_webhooks_are_recovered…`, `test_aeiv_feed_recovery`, `test_aeiv_interop` IOP-04c/IOP-10, `test_aeiv_deletion`, and the simulator (`tests/aeiv_sim.py`), whose active snapshots auto-attach a fresh `payment` to every version.
+- **AEIV legacy path** = `events.ts:507-510` (A5).
+
+BlissWork's own results from the earlier implementation task (unchanged by this audit, simulator only): seat-purchase suites 47 + 67 tests pass; full `auth-svc` suite 2018 passed, 1 pre-existing date-dependent failure; web tests for the dialog/handover pass. **None of this exercised AEIV's real code.**
+
+## 9. Cross-system interoperability tests required
+
+**Shared artefacts (both repos):** 1) golden `add_seats` token + signature; 2) golden `subscription.updated`+`change_payment` envelope + signature; 3) ≥ 15 negative variants (bad reference, status not captured, currency mismatch, quantity arithmetic wrong, `additional_qty` missing, `previous_quantity` ≠ stored, `checkout_request_id` unknown/other org/other subscription/already closed, `payment` present, wrong event type, period/plan/next-billing moved, reused reference). Each repo's validator must accept the valid vector and reject each negative one for the same reason.
+
+| # | Test | Expected |
+|---|---|---|
+| T1 | BlissWork's real minted token → AEIV's real verifier (`verifySessionToken` + `enforceStrictBlissworkAddSeatsSession`) | accepted; claims `subscription_id`, `additional_qty`, `org_id`, `jti` as sent |
+| T2 | Checkout / manage / donation token → add-seats route; `add_seats` token → checkout route and bare page | refused (AEIV); resolves the UNVERIFIED bare-page behaviour |
+| T3 | AEIV's real emitted envelope (from `applySeatChange` against a test DB) → BlissWork `store_event`+`_apply` | capacity +`additional_qty` exactly once; ledger row; request closed |
+| T4 | Same event id twice; same payment in a new event id; same `checkout_request_id` twice; out-of-order version | no-op / `conflict` / `conflict` / `stale` |
+| T5 | Webhook dropped → BlissWork `pull_feed` | applied once with evidence; `pull_snapshot` first → "pending", then feed applies |
+| T6 | Snapshot with higher quantity, no pending request | `conflict`, nothing applied |
+| T7 | Payment captured, Razorpay update fails (AEIV `paid` retry) | no event until applied; buyer not charged twice; BlissWork shows pending |
+| T8 | Renewal after the purchase at the new quantity, with and without a recovered seat event | quantity correct either way; evidence recorded (B9) |
+| T9 | Complimentary / trial / past_due / cancelling / `<24h` | both sides refuse; no payment fabricated; no grant converted |
+| T10 | BlissWork 503→200 and 401 (park dead → requeue) | one apply; dead event recoverable |
+| T11 | Clock skew ±300 s on signature; token at `exp` boundary; 600 s TTL vs slow checkout | per contract |
+| T12 | Staging end-to-end: BlissWork build + AEIV build + Razorpay test mode: handover → pay → event → seats → renewal | seats immediate; renewal date unchanged; renewal charged at new quantity |
+| T13 | Legacy removal: bare payment-reference seat increase; renewal with more seats | first refused; second applied |
+| T14 | Contract regression: a CI check in each repo that the golden vectors still validate | fails the build on drift |
+
+## 10. Outstanding Razorpay live-validation requirements
+
+Every Razorpay interaction in AEIV's tests is mocked, and AEIV's own doc records that the live key returned 401 and no test key existed (`ADD_SEATS.md` §9). BlissWork never talks to Razorpay. Required before enabling:
+
+1. A **test-mode** key set for AEIV; then one live-mode purchase.
+2. `PATCH /subscriptions/{id} {quantity, schedule_change_at:"cycle_end"}` accepted for a card subscription in `active` (response `has_scheduled_changes:true`).
+3. Shape of the scheduled-change fetch; AEIV assumes a `400` from `retrieve_scheduled_changes` means "none" — confirm.
+4. The renewal **after** a scheduled change charges the new quantity at the stored per-seat amount on the original `charge_at`, with no extra charge or credit at scheduling time; and the mismatch alert when Razorpay renews at the old quantity.
+5. A repeated scheduling call is idempotent and never stacks; behaviour when one is already scheduled (AEIV refuses in pre-flight).
+6. UPI / eMandate / NACH and `authenticated` subscriptions are rejected as documented; `payment_method`/`method` present on subscription and payment entities (AEIV's pre-flight depends on it).
+7. Minimum order amount per currency (`MIN_CHARGE_MINOR = 100` is an assumption); order currency echo; `payment.captured` / `order.paid` webhooks for seat orders; **authorised-only vs captured** (auto-capture setting).
+8. The `pay_` id in `change_payment.reference` is the **captured payment** id, not an order/invoice/subscription id (AEIV filters by pattern only).
+9. `amount_minor` equals Razorpay's captured amount in the settlement currency (USD vs INR, GST).
+10. Refund / chargeback after seats were granted: AEIV emits `subscription.refunded` and removes nothing; BlissWork records only. An owner policy is needed.
+11. Duplicate Razorpay webhook delivery; a failed/abandoned/late-captured payment on a retired checkout (AEIV honours it; BlissWork needs B4); `current_end` stability across the scheduling call.
+12. Key rotation (`AEIV_EVENT_SECRETS` multi-key) during a purchase; **BlissWork production prerequisites** (secrets, `billing-sync` timer, receiver deployed at the newer revision) — not present today per the 2026-12-07 audits.
+13. Owner decisions recorded in AEIV's doc and still open: no volume re-tiering past 10 seats; time-proportional proration; the minimum charge; one scheduled change per period.
+
+## 11. Source-verified facts vs assumptions vs recommendations
+
+- **Source-verified (read in code on both sides):** everything in §1, the MATCH/MISMATCH results in §4, the recovery table in §6 (as code behaviour), and the manifest-hash result.
+- **Verified only against simulators/mocks (not real systems):** all runtime behaviour on both sides; BlissWork's recovery tests use `AeivSim`, AEIV's use mocked Razorpay and a simulated receiver.
+- **Assumptions:** the bare AEIV page rejects an `add_seats` token; AEIV's feed retains events long enough; that the archive reflects the working tree AEIV intends to ship.
+- **Recommendations:** §3 ★ items, §7, the removal sequence in §8, T1–T14.
