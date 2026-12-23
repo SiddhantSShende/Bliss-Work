@@ -1,12 +1,13 @@
 BLISSWORK TERMS OF SERVICE
 
-Version 1.0  |  Last updated: 3 July 2026
+Version 2.0  |  Last updated: 23 December 2026
 
 These Terms of Service ("Terms") are a binding agreement between you and AEIV
 Global Private Limited, a company incorporated in India ("AEIV Global", "we",
 "us", or "our"), and govern your access to and use of BlissWork -- our team
-collaboration platform, including its web application and desktop application
-distributed through the Microsoft Store (the "Service").
+collaboration platform, including its web application, its desktop
+applications (the Windows app may be obtained through the Microsoft Store) and
+its mobile application (the "Service").
 
 Please read these Terms carefully. By creating an account, accessing, or using
 the Service, you agree to be bound by these Terms and by our Privacy Policy. If
@@ -28,9 +29,11 @@ use.
 2. THE SERVICE
 ------------------------------------------------------------------------
 
-BlissWork provides a private communication network for teams -- channels, direct
-messages, an internal inbox, presence, and related collaboration features. We
-may add, change, or remove features from time to time to improve the Service. We
+BlissWork provides a private collaboration platform for teams -- channels,
+direct messages, an internal inbox, tasks and projects, meetings and calls with
+screen sharing, file sharing, presence, and a workspace activity record
+(described in our Privacy Policy), with web, desktop and mobile apps. We may
+add, change, or remove features from time to time to improve the Service. We
 will not materially reduce the core functionality of a paid plan during a paid
 term without notice.
 
@@ -42,7 +45,7 @@ term without notice.
 To use the Service you must create an account with accurate information and keep
 it up to date. You are responsible for safeguarding your login credentials and
 for all activity that occurs under your account. Notify us promptly at
-siddhant.shende@consultrnr.com if you suspect unauthorised use.
+the support contact in Section 20 if you suspect unauthorised use.
 
 An Organisation's administrators control that Organisation's workspace,
 including its members, roles, content, and settings. If you join a workspace
@@ -50,29 +53,56 @@ created by your employer or another party, that party administers your use of
 the Service within the workspace and may access, restrict, or remove your
 access and content within it.
 
+Activity recording. The Service includes a workspace activity record, which
+workspace administrators can see and can switch on or off for the workspace. In
+the Windows desktop app it can include the name of the application in front and
+idle time, while the workspace has activity tracking turned on; the details
+are in our Privacy Policy. An Organisation that uses
+these features is responsible for using them lawfully and for giving any notices
+and obtaining any permissions it owes its people.
+
+You may delete your own account at any time in the app (Settings >
+"Delete my account"), as described in our Privacy Policy. If you are the last
+administrator of a workspace that still has other members you must first
+transfer ownership.
+
 
 ------------------------------------------------------------------------
 4. SUBSCRIPTIONS, FEES, AND PAYMENT
 ------------------------------------------------------------------------
 
-The Service may be offered on free and paid subscription plans. For paid plans:
+The Service may be offered on free (including trial) and paid subscription
+plans. Paid subscriptions are sold and billed by AEIV Global through its
+billing website, not inside the BlissWork app and not through the Microsoft
+Store. When an authorised administrator of an Organisation chooses to upgrade,
+renew, add seats, or view billing history, the app opens that billing website in
+the user's web browser, where the purchase is completed and paid. For paid
+plans:
 
-   - Fees, billing frequency, and features are as described at the point of
-     purchase. Unless stated otherwise, subscriptions renew automatically for
-     successive terms until cancelled.
-   - Payments are processed either through the Microsoft Store (where Microsoft
-     is the merchant of record) or through our third-party payment processor.
-     Your purchase is also subject to that provider's terms.
+   - Fees, billing frequency, seats, and features are as described on the
+     billing website at the point of purchase. Unless stated there otherwise,
+     subscriptions renew for successive terms until cancelled.
+   - Payments are processed by the payment processor used by that billing
+     website, and your purchase is also subject to that website's terms and the
+     processor's terms. BlissWork does not receive or store your payment card
+     details.
    - Fees are exclusive of taxes; you are responsible for applicable taxes,
      levies, or duties, except taxes on our income.
    - We may change our fees on reasonable prior notice, effective at the start
      of your next billing term.
-   - Except where required by law or the platform's rules, fees are
-     non-refundable. Where the Microsoft Store processes your purchase, refunds
-     and cancellations are handled under Microsoft's policies.
+   - Cancellation, renewal and refund arrangements are those stated on the
+     billing website at the time of purchase. Except where required by law,
+     fees are non-refundable.
 
-You may cancel a subscription at any time; cancellation takes effect at the end
-of the current billing term.
+You may cancel a subscription at any time (cancellation is arranged through the
+billing website); cancellation takes effect at the end of the current billing
+term.
+
+If a paid term or trial ends and is not renewed, the Organisation's access is
+suspended after a short recovery period, and its data may then be scheduled for
+permanent deletion about a week after the end of the paid period; administrators
+are notified before that happens, and renewing in time restores access. See our
+Privacy Policy (Data Retention).
 
 
 ------------------------------------------------------------------------
@@ -155,7 +185,9 @@ them without obligation to you.
 ------------------------------------------------------------------------
 
 The Service relies on and may interoperate with third-party services (such as
-the Microsoft Store, hosting infrastructure, and an email-delivery provider).
+the Microsoft Store (for obtaining the Windows app), hosting infrastructure,
+an email-delivery provider, map and location services, and push-notification
+services).
 Your use of those services may be subject to their own terms and privacy
 policies, and we are not responsible for third-party services.
 
@@ -165,9 +197,11 @@ policies, and we are not responsible for third-party services.
 ------------------------------------------------------------------------
 
 Our handling of personal information is described in our Privacy Policy, which
-is incorporated into these Terms. Where we process personal data on behalf of
+is incorporated into these Terms and is available from within the app and on
+our website. Where we process personal data on behalf of
 your Organisation as a processor, our Data Processing Addendum (DPA) applies and
-is available to business customers on request or on our website.
+is available to business customers on request or on our website. The list of
+sub-processors is in Annex III of the DPA.
 
 
 ------------------------------------------------------------------------
@@ -291,7 +325,7 @@ address below.
 
 AEIV Global Private Limited
 Registered office: 24 B Layout, Bezonbagh, Nagpur, Maharashtra, India, 440014
-General enquiries: siddhant.shende@consultrnr.com
+General enquiries and support: siddhant.shende@consultrnr.com
 
 Grievance Officers (as required under Indian law):
    Names: Mr. Siddhant Shende and Mr. Nitish Goyal

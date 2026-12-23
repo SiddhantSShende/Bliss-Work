@@ -28,6 +28,7 @@ import { prefetchRoutes } from "../lib/lazyRoute";
 import { Rail } from "./Rail";
 import { ChatsList } from "./ChatsList";
 import { TasksList } from "./TasksList";
+import { MAIN_LANDMARK_ID, SkipToMain } from "../features/SkipToMain";
 import { ChannelsList } from "./ChannelsList";
 import { MembersList } from "./MembersList";
 import { MailFolders } from "./MailFolders";
@@ -176,6 +177,7 @@ export function AppShell() {
     // Tailwind class generation — page-scroll is structurally impossible.
     <CallProvider>
     <div className="flex flex-col overflow-hidden brand-mesh" style={{ position: "fixed", inset: 0 }}>
+      <SkipToMain />
       <WsEventBridge />
       <NotificationClickBridge />
       <TaskChatOpenBridge />
@@ -221,7 +223,9 @@ export function AppShell() {
           </aside>
         )}
         <main
-          className={`glass min-w-0 flex-1 overflow-hidden rounded-2xl ${
+          id={MAIN_LANDMARK_ID}
+          tabIndex={-1}
+          className={`glass min-w-0 flex-1 overflow-hidden rounded-2xl focus:outline-none ${
             showMainOnMobile ? "block" : "hidden"
           } md:block`}
         >
@@ -300,7 +304,7 @@ function VerifyEmailBanner() {
       <button
         onClick={resend}
         disabled={sent}
-        className="font-semibold text-accent hover:underline disabled:opacity-60"
+        className="font-semibold text-accent-ink hover:underline disabled:opacity-60"
       >
         {sent ? t("appShell:verifyEmail.resendSent") : t("appShell:verifyEmail.resend")}
       </button>
@@ -355,7 +359,7 @@ function MfaRequiredBanner() {
       </span>
       <button
         onClick={() => nav("/app/settings/security")}
-        className="font-semibold text-accent hover:underline"
+        className="font-semibold text-accent-ink hover:underline"
       >
         {t("appShell:mfaRequired.enableNow")}
       </button>

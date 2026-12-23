@@ -36,7 +36,7 @@ export function LocationBubble({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="relative block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="relative block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink"
           aria-label={t("location.openInMapsAriaLabel", { title })}
         >
           <img
@@ -56,7 +56,7 @@ export function LocationBubble({
 
       <div className="flex items-center gap-2.5 px-3.5 py-2.5">
         {!url && (
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
             <MapPin size={18} />
           </div>
         )}

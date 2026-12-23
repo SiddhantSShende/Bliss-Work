@@ -210,7 +210,7 @@ export function InviteImportDialog({
             </label>
             <select
               id="import-role"
-              className="h-9 rounded-xl border border-border bg-surface px-2 text-sm text-fg"
+              className="h-9 rounded-xl border border-border-strong bg-surface px-2 text-sm text-fg"
               value={role}
               onChange={(e) => setRole(e.target.value as Role)}
             >

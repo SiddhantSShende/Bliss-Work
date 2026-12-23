@@ -80,9 +80,10 @@ function Composer({
           }
         }}
         placeholder={placeholder}
+        aria-label={placeholder}
         rows={1}
         maxLength={MAX_COMMENT_LENGTH}
-        className="app-no-drag min-w-0 flex-1 resize-none rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-sm text-fg placeholder:text-muted focus-visible:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25"
+        className="app-no-drag min-w-0 flex-1 resize-none rounded-lg border border-border-strong bg-surface-2 px-2.5 py-1.5 text-sm text-fg placeholder:text-muted focus-visible:outline-none focus-visible:border-accent-ink focus-visible:ring-2 focus-visible:ring-accent/25"
       />
       <Button
         size="sm"
@@ -124,7 +125,7 @@ function CommentThread({
           {t("comments.reply")}
         </button>
         {comment.replyCount > 0 && !expanded && (
-          <button type="button" className="font-medium text-accent hover:underline" onClick={() => setExpanded(true)}>
+          <button type="button" className="font-medium text-accent-ink hover:underline" onClick={() => setExpanded(true)}>
             {t("comments.replyCount", { count: comment.replyCount })}
           </button>
         )}
@@ -155,7 +156,7 @@ function CommentThread({
             <button
               type="button"
               disabled={isLoadingMore}
-              className="py-1 text-xs font-medium text-accent hover:underline disabled:opacity-50"
+              className="py-1 text-xs font-medium text-accent-ink hover:underline disabled:opacity-50"
               onClick={loadMore}
             >
               {isLoadingMore ? t("comments.loadingMore") : t("comments.loadMoreReplies")}
@@ -243,7 +244,7 @@ export function CommentsPanel({
         {moreToReveal && (
           <button
             type="button"
-            className="w-full py-2 text-xs font-medium text-accent hover:underline"
+            className="w-full py-2 text-xs font-medium text-accent-ink hover:underline"
             onClick={() => setExpanded(true)}
           >
             {t("comments.loadMore")}
@@ -253,7 +254,7 @@ export function CommentsPanel({
           <button
             type="button"
             disabled={isLoadingMore}
-            className="w-full py-2 text-xs font-medium text-accent hover:underline disabled:opacity-50"
+            className="w-full py-2 text-xs font-medium text-accent-ink hover:underline disabled:opacity-50"
             onClick={loadMore}
           >
             {isLoadingMore ? t("comments.loadingMore") : t("comments.loadMore")}

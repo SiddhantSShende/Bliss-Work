@@ -61,7 +61,7 @@ export function ChannelPicker({
           placeholder={t("newMeeting.channelPicker.searchPlaceholder")}
           aria-label={t("newMeeting.channelPicker.searchAriaLabel")}
           autoFocus={autoFocus}
-          className={`w-full rounded-lg border py-2 pl-9 pr-3 text-sm outline-none ${c.input}`}
+          className={`w-full rounded-lg border py-2 pl-9 pr-3 text-sm outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink ${c.input}`}
         />
       </div>
       <div className={`max-h-40 overflow-auto rounded-lg border p-1 ${c.list}`}>
@@ -76,7 +76,7 @@ export function ChannelPicker({
             <button
               type="button"
               onClick={() => void refetch()}
-              className="mt-1 font-medium text-accent hover:underline"
+              className="mt-1 font-medium text-accent-ink hover:underline"
             >
               {t("newMeeting.channelPicker.retry")}
             </button>
@@ -102,7 +102,7 @@ export function ChannelPicker({
                 <span className={`shrink-0 text-xs ${c.muted}`}>
                   {t("newMeeting.channelPicker.members", { count: ch.memberCount })}
                 </span>
-                {on && <Check size={15} className="shrink-0 text-accent" />}
+                {on && <Check size={15} className="shrink-0 text-accent-ink" />}
               </button>
             );
           })

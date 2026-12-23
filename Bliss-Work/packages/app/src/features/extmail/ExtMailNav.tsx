@@ -50,7 +50,7 @@ export function ExtMailNav() {
                 active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"
               }`}
             >
-              <Icon size={14} className={active ? "text-accent" : undefined} />
+              <Icon size={14} className={active ? "text-accent-ink" : undefined} />
               <span className="w-full truncate text-center">{t(`source.${key}`)}</span>
             </button>
           );

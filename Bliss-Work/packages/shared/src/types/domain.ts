@@ -485,6 +485,10 @@ export const MfaPendingDTO = z.object({
   pendingToken: z.string(),
   methods: z.array(z.literal("totp")),
   enrollmentRequired: z.boolean().default(false),
+  /** Set when the challenge came from ACCEPTING AN INVITE: the org just joined. The challenge itself signs
+   *  the person into the org that owns their enrolled factor; the client uses this to carry on to the
+   *  org they actually came for. */
+  joinedOrgId: z.string().nullish(),
 });
 export type MfaPendingDTO = z.infer<typeof MfaPendingDTO>;
 

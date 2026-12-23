@@ -167,7 +167,7 @@ export function MonitoringSection({ api }: { api: AdminApi }) {
                 type="button"
                 onClick={() => setRange(r.key)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  range === r.key ? "bg-accent-soft text-accent" : "text-muted hover:text-fg"
+                  range === r.key ? "bg-accent-soft text-accent-ink" : "text-muted hover:text-fg"
                 }`}
               >
                 {r.label}

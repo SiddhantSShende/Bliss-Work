@@ -79,7 +79,7 @@ function Content({ id }: { id: string }) {
   if (q.isLoading)
     return (
       <Centered>
-        <Loader2 size={18} className="animate-spin text-accent" />
+        <Loader2 size={18} className="animate-spin text-accent-ink" />
         <span>{t("detail.loading")}</span>
       </Centered>
     );

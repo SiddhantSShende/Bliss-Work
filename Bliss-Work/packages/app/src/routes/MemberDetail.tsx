@@ -247,7 +247,7 @@ export function MemberDetail() {
         {tab === "timeline" && canSeeActivity && (
           <div className="space-y-4">
             {isSelf && (
-              <p className="rounded-xl bg-accent-soft px-4 py-3 text-sm text-accent">
+              <p className="rounded-xl bg-accent-soft px-4 py-3 text-sm text-accent-ink">
                 {t("members:detail.selfActivityBanner")}
               </p>
             )}

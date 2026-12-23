@@ -214,7 +214,7 @@ function ChangePasswordModal({ open, onClose }: { open: boolean; onClose: () => 
     >
       <form onSubmit={submit} className="flex flex-col gap-3.5">
         <div className="flex flex-col gap-1.5">
-          <Input
+          <Input aria-label={t("account:changePassword.currentPasswordLabel")}
             type="password"
             value={currentPassword}
             onChange={(e) => {
@@ -231,9 +231,9 @@ function ChangePasswordModal({ open, onClose }: { open: boolean; onClose: () => 
             <span className="text-xs text-danger">{t("account:changePassword.errors.currentPasswordIncorrect")}</span>
           )}
         </div>
-        <PasswordField value={newPassword} onChange={setNewPassword} />
+        <PasswordField value={newPassword} onChange={setNewPassword} ariaLabel={t("a11y:labels.newPassword")} />
         <div className="flex flex-col gap-1.5">
-          <Input
+          <Input aria-label={t("account:changePassword.confirmPasswordLabel")}
             type="password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
@@ -320,7 +320,7 @@ function StepUpModal({
       title={action === "disable" ? t("account:mfaSettings.stepUp.titles.disable") : t("account:mfaSettings.stepUp.titles.regenerate")}
     >
       <form onSubmit={submit} className="flex flex-col gap-3">
-        <Input
+        <Input aria-label={t("a11y:labels.password")}
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
@@ -330,13 +330,15 @@ function StepUpModal({
           required
         />
         <Input
+          aria-label={useBackupCode ? t("account:mfaSettings.stepUp.backupCodePlaceholder") : t("account:mfaSettings.stepUp.authCodePlaceholder")}
+          autoComplete="one-time-code"
           inputMode={useBackupCode ? "text" : "numeric"}
           value={code}
           onChange={(e) => setCode(e.target.value)}
           placeholder={useBackupCode ? t("account:mfaSettings.stepUp.backupCodePlaceholder") : t("account:mfaSettings.stepUp.authCodePlaceholder")}
           required
         />
-        <button type="button" onClick={() => setUseBackupCode((v) => !v)} className="self-start text-xs font-medium text-accent hover:underline">
+        <button type="button" onClick={() => setUseBackupCode((v) => !v)} className="self-start text-xs font-medium text-accent-ink hover:underline">
           {useBackupCode ? t("account:mfaSettings.stepUp.useAuthCodeInstead") : t("account:mfaSettings.stepUp.useBackupCodeInstead")}
         </button>
         <Button

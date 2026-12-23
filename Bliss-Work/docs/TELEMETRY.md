@@ -14,6 +14,8 @@ Owned by `telemetry-svc` (Python/FastAPI, port 8006, database `telemetrydb`).
 
 **Last verified:** 2026-11-05 against the working tree (code and migrations only — not a running system, not a Windows desktop).
 
+**Updated 2026-12-23:** the organisation switch now also gates the raw client-reported capture events (§11), and Sections 1, 7 and 10 carry factual corrections. The Python and Rust implementations were changed together; the Rust half has **not been compiled or run** (§11.5).
+
 ---
 
 ## 1. What is collected
@@ -24,7 +26,7 @@ Owned by `telemetry-svc` (Python/FastAPI, port 8006, database `telemetrydb`).
 | Messages sent, tasks allocated / acknowledged / completed / reviewed, forwards, blocks | `messaging.events.v1`, `task.events.v1` | **server-observed** |
 | Section visited and dwell time, focus/blur, idle, heartbeat | client beacon (`POST /telemetry/beacon`) | self-reported |
 | Refused screen-capture attempts (`screenshot.attempted`, category `security`) | client beacon, from whichever host detected it | self-reported |
-| Foreground application (executable name) and OS idle time — **Windows desktop only** | `apps/desktop/src/main/activity-tracker.ts` → renderer → the same beacon, as `app.focus` / `os.idle` events (§7) | self-reported |
+| Foreground application (executable name) and OS idle time — **Windows desktop only** | `apps/desktop/src/main/activity-tracker.ts` → renderer → the same beacon, as `app.focus` / `os.idle` events (§7). **Stored only while the organisation's tracking switch is on (§11)** | self-reported |
 | Active / idle / away / in-meeting **intervals** from keyboard and pointer activity — times and state tokens only | the cursor engine in every client → `POST /telemetry/intervals` (§10) | self-reported, and **primary** wherever it exists |
 
 `source` is stored on every row and rendered distinctly in the UI and the
@@ -342,20 +344,29 @@ not Markdown; they may reference production data and must be reviewed before bei
 - **What.** `activity-tracker.ts` polls the foreground window (every 3 s) and the
   OS idle counter, and closes *spans*. A span on the wire is `{kind: "app", name,
   startedAt, endedAt, durationMs}` or `{kind: "idle", …}` — the executable name,
-  **never its path, a window title, a URL or content** (`activity-outbox.ts`
-  `toWire`).
+  **never a window title, a URL or content** (`activity-outbox.ts` `toWire`).
+  *Correction 2026-12-23:* the previous wording said "never its path". That was
+  imprecise. The main process **reads** the full executable path
+  (`foreground-win32.ts`, `QueryFullProcessImageNameW`) and uses name plus path
+  locally to decide whether two samples are the same application
+  (`activity-spans.ts`). The path is **never uploaded**: `toWire` copies only the
+  name, the timestamps and the duration. Read on the machine, not sent.
 - **How it travels.** Main never talks to the backend. Spans wait in a bounded
   in-memory outbox (500 spans, oldest dropped); the renderer collects them
   (`activity:drain`) and feeds its `TelemetryQueue`, which sends them through
   the ordinary **session-authenticated** `POST /telemetry/beacon`
   (`packages/app/src/lib/activitySpans.ts`). Spans are tagged with their owner
   and are discarded, not handed on, if a different user signs in.
-- **Control.** Tracking starts when a user is signed in and stops on sign-out
-  (`ipc-auth.ts`). **No per-machine consent switch exists in the code** — the
-  earlier "opt-in per machine" design went with the removed agent. Members are
-  told by `ActivityNotice` and can see their own record under My activity.
-  Whether that notice-only basis is acceptable for the markets BlissWork is sold
-  in is a legal/product decision this document cannot make: **needs owner review**.
+- **Control.** The tracker starts when a user is signed in and stops on sign-out
+  (`ipc-auth.ts`). There is no per-machine or per-member consent switch in the
+  code; the earlier "opt-in per machine" design went with the removed agent. What
+  governs capture is the **organisation's tracking switch** (§10): since
+  2026-12-23 the server stores `app.focus` / `os.idle` only while that switch is
+  on (§11). Members are told by `ActivityNotice` and can see their own record
+  under My activity. The organisation's established position is notice-based,
+  organisation-controlled capture with no per-member consent step and no
+  universal employee opt-out; this document records that position and the code
+  implements it (§11.4).
 - **No pairing tokens.** There are no agent secrets, no pairing endpoints and no
   token revocation on `user.removed` / `user.deactivated`: the consumer
   deliberately ignores membership-lifecycle events (`event_map.py`).
@@ -387,7 +398,7 @@ Every client runs one shared engine (`packages/shared/src/activity/`) that turns
 
 - **Stored:** state, source, start/end, confidence, evidence *tokens* (`pointer`, `click`, `key`, `os_idle`, …), an away reason, an optional task id, a platform label. **Never:** coordinates or paths, screenshots, keystroke or clipboard contents, window titles, URLs. The schema has no column for them and the API rejects unknown fields.
 - **Where it lands:** `activity_intervals` (forced RLS, migration `0013`); reconciled day totals go in new `activity_daily.rec_*` columns. Days that were never reconciled keep reading their legacy columns unchanged, and a range containing both is labelled `mixed`.
-- **Org control:** `GET`/`PUT /telemetry/settings` (read: any member; write: org admin) — an on/off switch and the idle threshold (60–3600 s). Off stops new measurement for everyone in the org; nothing already recorded is touched. **The switch defaults to ON** (`org_tracking_settings`: no row means enabled, `interval_tracking_enabled DEFAULT true`, threshold 300 s), so every org is measured until an admin turns it off; there is no per-member or per-machine consent step (verified 2026-11-05 in migration `0013` and the code — see the open consent decision in §7). The column is `interval_tracking_enabled` (the companion document calls it `enabled`).
+- **Org control:** `GET`/`PUT /telemetry/settings` (read: any member; write: org admin) — an on/off switch and the idle threshold (60–3600 s). Off stops new measurement for everyone in the org (since 2026-12-23 this includes raw client-reported monitoring events, §11); nothing already recorded is touched. **The switch defaults to ON** (`org_tracking_settings`: no row means enabled, `interval_tracking_enabled DEFAULT true`, threshold 300 s), so every org is measured until an admin turns it off; *There is no per-member or per-machine consent step; since 2026-12-23 the org switch gates raw capture too, not only derived intervals (§11).* The column is `interval_tracking_enabled` (the companion document calls it `enabled`).
 - **Limits:** 60 requests/min per user, 200 intervals per request, **10,000 stored intervals per user per 24 h** (`MAX_INTERVALS_PER_USER_DAY`); `FIRST_BEAT_MAX_CREDIT_MS` (120000) and `MAX_NEW_SESSIONS_PER_MINUTE` (10) bound what a brand-new legacy session may claim.
 - **Volume and late delivery.** A seeded 8-hour device-day measured about
   960–1,920 legacy-derived rows versus 57–105 cursor-primary rows; this is a
@@ -403,6 +414,55 @@ Every client runs one shared engine (`packages/shared/src/activity/`) that turns
 
 
 ---
+
+## 11. Organisation switch and raw capture (2026-12-23)
+
+*Implemented in `services/telemetry-svc` (Python, tested against a disposable Postgres) and `rust-services/telemetry-svc` (Rust, the deployed one; **written but not compiled or run**, §11.5). Not deployed. Not run on Windows.*
+
+### 11.1 Lifecycle, as found
+
+1. **Capture (Windows only).** `activity-tracker.ts` samples the foreground window and OS idle time every 3 s. `activity-spans.ts` emits a *closed* span only when the application changes, idle starts or a rollover happens (idle threshold default 300 s). The executable name is uploaded; the path and window title are not (§7).
+2. **Transport.** In-memory outbox (500 spans) → renderer `activity:drain` → `TelemetryQueue` → `POST /telemetry/beacon`. The client does not read the `accepted` count, so a server that silently drops events causes no error and no retry.
+3. **Ingest.** `routes/ingest.py` (Python) / `beacon.rs` (Rust) → `insert_events` → `activity_events` (day-partitioned; `detail_enc` encrypted with the per-org key) → derived `legacy_os` rows in `activity_intervals` → rollups into `activity_daily` (§3).
+4. **Retention.** Raw events 90 days (partitions dropped nightly); derived intervals 30 days; cursor-primary intervals 90 days; daily rollups indefinitely (§3).
+5. **The gap found at HEAD (confirmed by reading the code).** The org switch (`interval_tracking_enabled`) gated only the *derived* intervals. With it off, raw `app.focus` / `os.idle` events were still stored.
+6. **Not a writer today.** `app_usage_daily` and `activity_sessions` have no writer in the current code (only tests insert into them).
+
+### 11.2 The ingest rule
+
+`classify(action, category, state)` in `app/tracking.py` and `src/tracking.rs` (same logic):
+
+| Org switch | Event | Result |
+|---|---|---|
+| on | anything | stored (unchanged behaviour) |
+| off | `app.focus`, `os.idle` | dropped, whatever `category` the client claims |
+| off | category `security` | stored |
+| off | `attachment.opened`, `attachment.downloaded` | **mirror only**: the derived `file.*` security row is written and audit-forwarded as before; the engagement row is not stored |
+| off | everything else | dropped |
+
+- **Fail closed.** If the org-setting lookup fails the org is treated as OFF. The lookup runs in its own savepoint so one failure cannot abort the ingest transaction.
+- A dropped event never reaches `activity_events`, derived intervals or rollups. Derived `legacy_*` intervals are gated on the same org flag.
+- **Backwards compatible.** The beacon response shape is unchanged. Dropped events are dropped silently: HTTP 200, `accepted` simply smaller. The service logs `beacon_tracking_events_filtered` with counts only, never content.
+
+### 11.3 Residual behaviour to know about
+
+- With the org switch off, `user_sessions` rows and their `active_ms` / `idle_ms` counters are still accrued by the beacon (session bookkeeping, not application identity).
+- Old clients that report OS-derived `activeMs` / `idleMs` batch counters still have that time credited to the session, because the counters travel outside the event list.
+- **Client side (Phase 1).** The Windows desktop app now reads the same org switch (`GET /telemetry/settings`, `enabled`) and, while it is off, stops the main-process foreground/idle sampler (`activity:capture`) and discards anything the sampler still held, so nothing is collected or uploaded. Until the setting has been read once, finished spans stay in the host's memory and are not sent. The setting is re-read every 5 minutes, so an administrator's change takes effect on a running desktop app within about 5 minutes; if the server cannot be reached the last known value is kept (default ON), which matches the cursor-activity engine. The server rule above remains the backstop (an old client, or the minutes before a change is seen, still cannot store anything).
+- **Defect found and fixed in the same path.** At HEAD (introduced 2026-12-05) every periodic `activity:drain` also stopped the foreground tracker, which then restarted only at the next access-token refresh, so Windows capture ran for a fraction of the time. Only the final sign-out drain stops it now. This was verified by unit tests and code reading, **not on a Windows machine**; the owner should compare captured hours before and after on a real device.
+- Nothing already recorded is erased when the switch is turned off (retention in §3 applies).
+
+### 11.4 Established organisational position (implemented, not open)
+
+- **Basis and controls.** Activity tracking is an enterprise feature governed by the organisation's switch: notice (ActivityNotice + My activity + the Privacy Policy), role-based access (a member reads their own record, only `org_admin` reads others), no per-member consent step, no universal employee opt-out. Engineering did not and does not alter this.
+- **Retention.** As implemented and documented in §3 (raw events 90 days, sessions 90 days, derived intervals 30 days, daily rollups kept); account deletion and organisation deletion behave as `docs/legal/ACCOUNT_DELETION_BEHAVIOUR.md` and the organisation-deletion matrix describe.
+
+### 11.5 Verification status
+
+- **Python:** `tests/test_tracking_policy.py` (pure rule) passes; the existing integration suite is unchanged.
+- **Rust:** not compiled or run on this host (no toolchain image). `tracking.rs` (new, with unit tests), the `beacon.rs` edit and the `tests/beacon.rs` edit must be compiled and run (`cargo test -p telemetry-svc`) before this ships.
+- **Client:** `telemetry.test.tsx` (org switch OFF/ON/unknown/unreachable/changes later, periodic vs final drain) and `main/ipc-auth.activity.test.ts` (6 tests) pass in a scratch tree; `tsc` clean for app and desktop.
+- **Not done:** Windows validation; a run against a real client; production deployment.
 
 ## Merged record: Cursor-primary activity measurement
 

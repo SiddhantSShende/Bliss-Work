@@ -1,0 +1,43 @@
+{
+  "section": {
+    "title": "Delete my account",
+    "description": "Permanently erase your personal data and sign out everywhere. This cannot be undone.",
+    "button": "Delete my account"
+  },
+  "dialog": {
+    "title": "Delete your account?",
+    "intro": "This permanently erases your name, email address, profile photo and password, signs you out on every device, and removes you from all your workspaces. It happens immediately, cannot be undone, and has no grace period.",
+    "kept": "Messages and tasks you wrote stay in your workspaces, shown as “Deleted user”. Security records that identify you only by an anonymous ID are kept.",
+    "activityHint": "Desktop activity that your workspace recorded in the Windows app is not erased when you delete your account. The Privacy Policy explains how long it is kept.",
+    "checking": "Checking whether your account can be deleted…",
+    "checkFailed": "We could not check your account. Try again.",
+    "retry": "Try again",
+    "passwordLabel": "Your password",
+    "codeLabel": "Authentication code",
+    "backupCodeLabel": "Backup code",
+    "useBackupCode": "Use a backup code instead",
+    "useAuthCode": "Use an authentication code instead",
+    "confirmLabel": "To confirm, type {{phrase}}",
+    "cancel": "Cancel",
+    "submit": "Delete my account permanently"
+  },
+  "blocked": {
+    "title": "You cannot delete your account yet",
+    "owner_transfer_required": "You own “{{org}}”, which still has other members. Transfer ownership to another member first.",
+    "last_admin": "You are the only admin of “{{org}}”. Make another member an admin first.",
+    "sole_member": "You are the only member of “{{org}}”. Delete that workspace first, then delete your account.",
+    "workspace_deletion_pending": "“{{org}}” is already scheduled for deletion and you are its only member. You can delete your account once that deletion has completed.",
+    "switchHint": "If it is not your current workspace, switch to it first.",
+    "openOrg": "Open organization settings"
+  },
+  "errors": {
+    "wrongPassword": "That password is not correct.",
+    "wrongCredentials": "The password or code is not correct.",
+    "locked": "Too many attempts. Wait a few minutes and try again.",
+    "confirmation": "Type the confirmation phrase exactly as shown.",
+    "generic": "Your account could not be deleted. Nothing was changed. Try again, or contact support."
+  },
+  "toasts": {
+    "deleted": "Your account has been deleted."
+  }
+}

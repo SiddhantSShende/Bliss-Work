@@ -49,7 +49,7 @@ export function LeaveOrgStepUpModal({
     <Modal open={open} onClose={() => !busy && onClose()} title={t("org:leaveOrgButton.stepUp.title")}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <p className="text-sm leading-relaxed text-muted">{t("org:leaveOrgButton.stepUp.description")}</p>
-        <Input
+        <Input aria-label={t("a11y:labels.password")}
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
@@ -59,6 +59,8 @@ export function LeaveOrgStepUpModal({
           required
         />
         <Input
+          aria-label={useBackupCode ? t("account:mfaSettings.stepUp.backupCodePlaceholder") : t("account:mfaSettings.stepUp.authCodePlaceholder")}
+          autoComplete="one-time-code"
           inputMode={useBackupCode ? "text" : "numeric"}
           value={code}
           onChange={(e) => setCode(e.target.value)}
@@ -72,7 +74,7 @@ export function LeaveOrgStepUpModal({
         <button
           type="button"
           onClick={() => setUseBackupCode((v) => !v)}
-          className="self-start text-xs font-medium text-accent hover:underline"
+          className="self-start text-xs font-medium text-accent-ink hover:underline"
         >
           {useBackupCode
             ? t("account:mfaSettings.stepUp.useAuthCodeInstead")

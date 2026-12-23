@@ -1,6 +1,8 @@
 import { app, Menu, shell, dialog, type BrowserWindow, type MenuItemConstructorOptions } from "electron";
 import { appIcon } from "./assets";
 import { mainT } from "./i18n";
+import { openExternalSafely } from "./harden";
+import { LEGAL_URLS } from "@taskboard/shared";
 
 /**
  * Standard application menu. Hidden behind autoHideMenuBar on Windows/Linux
@@ -87,6 +89,11 @@ export function buildAppMenu(opts: {
       role: "help",
       submenu: [
         { label: mainT("menu.webHelp"), click: () => void shell.openExternal("https://app.blissworknetwork.com") },
+        { type: "separator" },
+        // Public legal documents, available without signing in (MSA-14).
+        // Through the same https-only allow-list as every other external open.
+        { label: mainT("menu.privacyPolicy"), click: () => openExternalSafely(LEGAL_URLS.privacyPolicy, "menu:privacy") },
+        { label: mainT("menu.termsOfService"), click: () => openExternalSafely(LEGAL_URLS.termsOfService, "menu:terms") },
         { type: "separator" },
         { label: mainT("menu.aboutItem"), click: about },
       ],

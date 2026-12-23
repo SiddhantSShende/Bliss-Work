@@ -1,0 +1,15 @@
+{
+  "nav": {
+    "label": "Mentions légales"
+  },
+  "links": {
+    "privacyPolicy": "Politique de confidentialité",
+    "termsOfService": "Conditions d'utilisation",
+    "opensInBrowser": "(s'ouvre dans votre navigateur)"
+  },
+  "agreement": "En continuant, vous acceptez les <terms>Conditions d'utilisation</terms> et reconnaissez avoir pris connaissance de la <privacy>Politique de confidentialité</privacy>.",
+  "settings": {
+    "title": "Mentions légales",
+    "description": "Comment BlissWork traite les données personnelles, et les conditions d'utilisation du service."
+  }
+}

@@ -140,7 +140,7 @@ export function OverviewSection({ api, filters }: { api: AdminApi; filters: Admi
               <div key={row.key} className="rounded-xl border border-border/60 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-medium text-fg">
-                    {row.key === "android" ? <Globe2 className="h-4 w-4 text-muted" /> : <Database className="h-4 w-4 text-accent" />}
+                    {row.key === "android" ? <Globe2 className="h-4 w-4 text-muted" /> : <Database className="h-4 w-4 text-accent-ink" />}
                     {row.platform}
                   </div>
                   {row.available ? (

@@ -14,6 +14,7 @@ import { checkPassword } from "../lib/password";
 import { CaptchaField, useCaptcha } from "../features/Captcha";
 import { describeCreateOrgError } from "./createOrgError";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher";
+import { LegalLinks, SignupLegalNotice } from "../features/LegalLinks";
 
 export function Onboarding() {
   const { t } = useTranslation("auth");
@@ -62,13 +63,13 @@ export function Onboarding() {
     <AuthLayout title={t("onboarding.title")} subtitle={t("onboarding.subtitle", { brand: "BlissWork" })}>
       <form onSubmit={submit} className="flex flex-col gap-3.5">
         <Field label={t("onboarding.orgNameLabel")}>
-          <Input value={form.orgName} onChange={(e) => setForm({ ...form, orgName: e.target.value })} placeholder={t("onboarding.orgNamePlaceholder")} required />
+          <Input value={form.orgName} onChange={(e) => setForm({ ...form, orgName: e.target.value })} placeholder={t("onboarding.orgNamePlaceholder")} name="organization" autoComplete="organization" required />
         </Field>
         <Field label={t("onboarding.yourNameLabel")}>
-          <Input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} placeholder={t("onboarding.yourNamePlaceholder")} required />
+          <Input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} placeholder={t("onboarding.yourNamePlaceholder")} name="name" autoComplete="name" required />
         </Field>
         <Field label={t("onboarding.emailLabel")}>
-          <Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder={t("onboarding.emailPlaceholder")} required />
+          <Input type="email" name="email" autoComplete="username" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder={t("onboarding.emailPlaceholder")} required />
         </Field>
         <Field label={t("onboarding.passwordLabel")}>
           <PasswordField value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
@@ -83,9 +84,10 @@ export function Onboarding() {
         >
           {busy ? t("onboarding.creating") : t("onboarding.createOrganization")}
         </Button>
+        <SignupLegalNotice />
         <p className="mt-1 text-center text-sm text-muted">
           {t("onboarding.alreadyHaveAccount")}{" "}
-          <Link to="/login" className="font-medium text-accent hover:underline">
+          <Link to="/login" className="font-medium text-accent-ink hover:underline">
             {t("onboarding.signIn")}
           </Link>
         </p>
@@ -195,7 +197,7 @@ export function AuthLayout({
             <div className="mb-5 flex items-center gap-2.5 lg:hidden">
               <Logo size={34} />
               <span className="text-lg font-semibold tracking-tight text-fg">
-                Bliss<span className="text-accent">Work</span>
+                Bliss<span className="text-accent-ink">Work</span>
               </span>
             </div>
             <h1 className="text-2xl font-semibold tracking-tight text-fg">{title}</h1>
@@ -208,7 +210,10 @@ export function AuthLayout({
           </div>
         </Card>
 
-        <p className="relative z-10 mb-auto mt-5 text-center text-xs text-muted lg:hidden">
+        {/* Privacy Policy / Terms of Service — public, so shown on every signed-out screen. */}
+        <LegalLinks className="relative z-10 mt-4 lg:mb-auto" />
+
+        <p className="relative z-10 mb-auto mt-3 text-center text-xs text-muted lg:hidden">
           <Trans
             i18nKey="auth:onboarding.authLayout.poweredBy"
             components={{ company: <span className="font-semibold text-fg/70" /> }}

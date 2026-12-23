@@ -103,5 +103,14 @@
   "pendingSeats": {
     "title": "Seat purchase pending",
     "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
+  },
+  "disclosure": {
+    "title": "결제 방식 안내",
+    "seller": "구독은 {{seller}}에서 판매하고 청구합니다. BlissWork는 카드 정보나 결제 정보를 받거나 저장하지 않습니다.",
+    "checkout": "'{{upgrade}}', '{{renew}}', '{{addSeats}}'를 누르면 판매자의 웹사이트가 웹 브라우저에서 열립니다. 가격, 청구 기간, 세금, 갱신 및 해지 조건은 결제 전에 해당 사이트에 표시됩니다.",
+    "renewal": "유료 구독은 해지할 때까지 각 청구 기간이 끝날 때마다 자동으로 갱신됩니다.",
+    "cancel": "해지하거나 청구서와 결제 내역을 보려면 '{{manage}}' 또는 '{{history}}'을 선택하세요. 판매자의 페이지가 열립니다. 해지는 이미 결제한 기간이 끝날 때 적용되며, 그때까지 워크스페이스는 계속 작동합니다.",
+    "afterExpiry": "체험판 또는 구독이 종료되고 갱신되지 않으면 워크스페이스는 짧은 유예 기간 동안 계속 작동하다가 정지됩니다. 멤버는 사용할 수 없지만 관리자는 이 페이지를 계속 열 수 있습니다. 그래도 갱신되지 않으면 데이터가 영구적으로 삭제됩니다. 삭제 전에 갱신하면 워크스페이스가 복원됩니다. 날짜는 해당되는 시점에 이 페이지에 표시됩니다.",
+    "noticeCheckout": "결제 화면은 브라우저에서 {{seller}}의 웹사이트로 열립니다. 가격과 갱신 조건은 결제 전에 그곳에 표시됩니다."
   }
 }

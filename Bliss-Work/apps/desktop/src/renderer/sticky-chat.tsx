@@ -171,8 +171,9 @@ function StickyChatApp() {
           <textarea
             ref={taRef}
             rows={1}
+            aria-label={t("window.chat.replyPlaceholder")}
             placeholder={t("window.chat.replyPlaceholder")}
-            className="max-h-[80px] min-h-[36px] flex-1 resize-none rounded-xl border border-border bg-surface px-3 py-1.5 text-[13px] leading-relaxed text-fg placeholder:text-muted/70 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+            className="max-h-[80px] min-h-[36px] flex-1 resize-none rounded-xl border border-border bg-surface px-3 py-1.5 text-[13px] leading-relaxed text-fg placeholder:text-muted focus-visible:border-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
             value={text}
             onChange={(e) => {
               setText(e.target.value);

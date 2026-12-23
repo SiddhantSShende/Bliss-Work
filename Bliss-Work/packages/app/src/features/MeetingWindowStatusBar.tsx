@@ -65,7 +65,7 @@ export function MeetingWindowStatusBar() {
         onClick={() => config.hangUpMeetingWindow?.(status.callId)}
         title={t("statusBar.leaveMeeting")}
         aria-label={t("statusBar.leaveMeeting")}
-        className="flex h-7 w-7 items-center justify-center rounded-full bg-danger text-white transition-colors hover:brightness-110"
+        className="flex h-7 w-7 items-center justify-center rounded-full bg-danger text-danger-fg transition-colors hover:brightness-110"
       >
         <PhoneOff size={13} />
       </button>

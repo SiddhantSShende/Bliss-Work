@@ -48,6 +48,11 @@ _TABLES = (
     "beacon_batches",
     "client_event_claims",
     "activity_intervals",
+    # Added after the 2026-12 deletion audit: three org-scoped tables (migration 0014) that no foreign key
+    # cascades to, so before this they outlived the organization.
+    "activity_devices",
+    "activity_ingest_counters",
+    "meeting_stints",
     "org_tracking_settings",
     # Last. Once this row is gone the org's encrypted columns are unreadable,
     # so deleting it before the rows above would only make a partial failure

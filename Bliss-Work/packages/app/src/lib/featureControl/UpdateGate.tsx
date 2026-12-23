@@ -7,6 +7,7 @@ import { useRuntime } from "../runtime";
 import { signOut } from "../signOut";
 import { useFeatureControl } from "./FeatureControlProvider";
 import { pickText } from "./effective";
+import { useNoticeFocus } from "../useNoticeFocus";
 
 /**
  * Below the minimum supported version, with enforcement set to 'restrict': replace the signed-in app with update
@@ -43,8 +44,11 @@ function UpdateRequired() {
     }
   };
 
+  // This notice REPLACES the app, so there is nothing else to protect: focus goes straight to the first action.
+  const gateRef = useNoticeFocus(true, { always: true });
+
   return (
-    <div className="flex h-full min-h-screen items-center justify-center bg-bg p-6" role="alertdialog" aria-labelledby="upd-title" data-testid="update-required">
+    <div ref={gateRef} className="flex h-full min-h-screen items-center justify-center bg-bg p-6" role="alertdialog" aria-labelledby="upd-title" data-testid="update-required">
       <div className="flex max-w-lg flex-col items-center gap-4 text-center">
         <EmptyState icon={<DownloadCloud size={26} />} title={t("update.requiredTitle")} hint={serverMessage ?? t("update.requiredBody")} />
         <p id="upd-title" className="sr-only">{t("update.requiredTitle")}</p>
@@ -53,11 +57,11 @@ function UpdateRequired() {
         {stillOld && !checking && <p role="status" className="text-sm text-warning">{t("update.stillRequired")}</p>}
         <div className="flex flex-wrap items-center justify-center gap-2">
           {storeUrl && (
-            <Button size="sm" onClick={() => window.open(storeUrl, "_blank", "noopener,noreferrer")}>
+            <Button size="sm" data-notice-primary onClick={() => window.open(storeUrl, "_blank", "noopener,noreferrer")}>
               {t("update.openStore")}
             </Button>
           )}
-          <Button size="sm" variant="subtle" disabled={checking} onClick={() => void check()}>
+          <Button size="sm" variant="subtle" disabled={checking} onClick={() => void check()} data-notice-primary={storeUrl ? undefined : ""}>
             {checking ? t("update.checking") : t("update.checkAgain")}
           </Button>
           <Button

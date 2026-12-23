@@ -1,0 +1,15 @@
+{
+  "nav": {
+    "label": "Legal"
+  },
+  "links": {
+    "privacyPolicy": "Privacy Policy",
+    "termsOfService": "Terms of Service",
+    "opensInBrowser": "(opens in your browser)"
+  },
+  "agreement": "By continuing you agree to the <terms>Terms of Service</terms> and acknowledge the <privacy>Privacy Policy</privacy>.",
+  "settings": {
+    "title": "Legal",
+    "description": "How BlissWork handles personal data, and the terms for using the service."
+  }
+}

@@ -31,7 +31,7 @@ export function ListHeader({ title, action }: { title: string; action?: React.Re
  *  theme — its colours are the accent tokens, which the active theme supplies. */
 export function NavIconTile({ children }: { children: React.ReactNode }) {
   return (
-    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
       {children}
     </span>
   );

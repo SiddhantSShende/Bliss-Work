@@ -40,6 +40,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@taskboard/ui";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 
 export interface ConversationMenuProps {
   /** Which surface this is. Decides the trigger's label and the profile row's
@@ -120,6 +121,7 @@ export function ConversationMenu({
   };
 
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
 
   /** Every row except More either navigates, opens a panel or fires a request;
    *  none of them wants the menu left behind. */

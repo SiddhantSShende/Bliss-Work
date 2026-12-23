@@ -117,7 +117,7 @@ export function ExportActivityDialog({
                 value={fromDate}
                 max={toDate || undefined}
                 onChange={(e) => setFromDate(e.target.value)}
-                className="rounded-lg border border-border bg-surface px-2 py-1"
+                className="rounded-lg border border-border-strong bg-surface px-2 py-1"
               />
             </label>
             <label className="flex items-center gap-2">
@@ -127,7 +127,7 @@ export function ExportActivityDialog({
                 value={toDate}
                 min={fromDate || undefined}
                 onChange={(e) => setToDate(e.target.value)}
-                className="rounded-lg border border-border bg-surface px-2 py-1"
+                className="rounded-lg border border-border-strong bg-surface px-2 py-1"
               />
             </label>
           </div>

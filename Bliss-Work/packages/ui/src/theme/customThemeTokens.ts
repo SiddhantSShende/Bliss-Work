@@ -27,7 +27,7 @@ import { readableForeground, relativeLuminance, type CustomTheme } from "./custo
  */
 const LIGHT_NEUTRALS = {
   "--color-surface": "#ffffff",
-  "--color-muted": "#71717a",
+  "--color-muted": "#6c6c75",
   "--color-fg": "#18181b",
 } as const;
 
@@ -167,6 +167,10 @@ export function customThemeStyle(theme: CustomTheme, dark = false): Record<strin
     "--color-accent-soft": dark
       ? `color-mix(in srgb, ${accent} 34%, ${DARK_NEUTRALS["--color-bg"]})`
       : `color-mix(in srgb, ${accent} 12%, white)`,
+    // Accent as text/focus ring. A preset carries a hand-adjusted value; a Custom accent is the
+    // user's own pick, so it is used as chosen (their contrast decision, as for --color-accent).
+    // Setting it here also stops a preset's `.dark` value leaking into a Custom dark theme.
+    "--color-accent-ink": accent,
     "--color-brand-from": accent,
     "--color-brand-mid": middle,
     "--color-brand-to": last,

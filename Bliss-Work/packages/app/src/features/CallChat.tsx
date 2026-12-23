@@ -104,8 +104,8 @@ export function CallChat({
             value={to}
             onChange={(e) => setTo(e.target.value)}
             aria-label={t("chat.toAriaLabel")}
-            className={`min-w-0 flex-1 rounded-lg border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent ${
-              privateTo ? "border-warning/60 text-warning" : "border-border text-fg"
+            className={`min-w-0 flex-1 rounded-lg border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent-ink ${
+              privateTo ? "border-warning/60 text-warning" : "border-border-strong text-fg"
             }`}
           >
             <option value={EVERYONE}>{t("chat.everyone")}</option>
@@ -162,7 +162,7 @@ export function CallChat({
                 ? t("chat.privateAriaLabel", { name: privateTo })
                 : t("chat.everyoneAriaLabel")
             }
-            className="max-h-[100px] min-h-[44px] min-w-0 flex-1 resize-none rounded-2xl border border-border bg-surface-2 px-3 py-2.5 text-sm text-fg outline-none placeholder:text-muted/70 focus:border-accent"
+            className="max-h-[100px] min-h-[44px] min-w-0 flex-1 resize-none rounded-2xl border border-border-strong bg-surface-2 px-3 py-2.5 text-sm text-fg outline-none placeholder:text-muted focus:border-accent-ink"
           />
           <Button
             size="icon"
@@ -218,7 +218,7 @@ function ChatBubble({
         )}
       >
         <div className="flex items-baseline justify-between gap-2 text-[11px] text-muted">
-          <span className={cn("truncate font-medium", mine ? "text-fg" : "text-accent")}>
+          <span className={cn("truncate font-medium", mine ? "text-fg" : "text-accent-ink")}>
             {mine ? t("chat.you") : entry.fromName}
           </span>
           <span className="shrink-0 tabular-nums">

@@ -25,7 +25,7 @@ function AppearancePanel() {
       aria-pressed={theme === id}
       className={`flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
         theme === id
-          ? "border-accent bg-accent-soft text-accent"
+          ? "border-accent bg-accent-soft text-accent-ink"
           : "border-border bg-surface-2 text-muted hover:text-fg"
       }`}
     >

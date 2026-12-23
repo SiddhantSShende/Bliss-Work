@@ -64,7 +64,7 @@ export function ResetPassword() {
       <AuthLayout title={t("resetPassword.expired.title")} subtitle={t("resetPassword.expired.subtitle")}>
         <Link
           to="/forgot-password"
-          className="block text-center text-sm font-medium text-accent hover:underline"
+          className="block text-center text-sm font-medium text-accent-ink hover:underline"
         >
           {t("resetPassword.expired.requestNewLink")}
         </Link>

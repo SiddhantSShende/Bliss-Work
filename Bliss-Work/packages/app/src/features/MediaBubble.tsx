@@ -126,7 +126,7 @@ function VisualTile({
       onClick={onOpen}
       aria-label={t("mediaBubble.openFile", { name: item.name })}
       style={style}
-      className="group relative w-full overflow-hidden rounded-xl bg-surface-2 ring-1 ring-border/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group relative w-full overflow-hidden rounded-xl bg-surface-2 ring-1 ring-border/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink"
     >
       {url ? (
         <img
@@ -210,7 +210,7 @@ function FileCard({
 
   const content = (
     <>
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
         <FileIcon size={18} />
       </div>
       <div className="min-w-0 flex-1">
@@ -255,7 +255,7 @@ function FileCard({
             onClick={onDownload}
             aria-label={t("mediaBubble.downloadFile", { name: item.name })}
             title={t("mediaBubble.download")}
-            className="shrink-0 rounded-lg p-1.5 text-accent transition-colors hover:bg-accent-soft"
+            className="shrink-0 rounded-lg p-1.5 text-accent-ink transition-colors hover:bg-accent-soft"
           >
             <Download size={16} />
           </button>

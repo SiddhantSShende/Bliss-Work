@@ -19,7 +19,7 @@ function newOperationId(): string {
   });
 }
 
-const CONTROL = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-accent";
+const CONTROL = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-accent-ink";
 
 /**
  * The Owner's only way to step down: pick a successor, choose their own role
@@ -213,7 +213,7 @@ export function TransferOwnershipDialog({
             </label>
             <button
               type="button"
-              className="text-xs text-accent underline"
+              className="text-xs text-accent-ink underline"
               onClick={() => {
                 setUseBackup((v) => !v);
                 setOtp("");

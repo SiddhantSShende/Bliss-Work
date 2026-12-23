@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "버전 {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\n항상 위에 표시되는 스티커 메모로 팀 메시지와 태스크를 한곳에서.",
     "ok": "확인",
-    "webHelp": "웹에서 BlissWork 사용"
+    "webHelp": "웹에서 BlissWork 사용",
+    "privacyPolicy": "개인정보 처리방침",
+    "termsOfService": "서비스 약관"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

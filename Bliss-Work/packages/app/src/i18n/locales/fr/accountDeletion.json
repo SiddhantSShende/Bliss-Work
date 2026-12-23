@@ -1,0 +1,43 @@
+{
+  "section": {
+    "title": "Supprimer mon compte",
+    "description": "Efface définitivement vos données personnelles et vous déconnecte partout. Cette action est irréversible.",
+    "button": "Supprimer mon compte"
+  },
+  "dialog": {
+    "title": "Supprimer votre compte ?",
+    "intro": "Cela efface définitivement votre nom, votre adresse e-mail, votre photo de profil et votre mot de passe, vous déconnecte de tous vos appareils et vous retire de tous vos espaces de travail. L’opération est immédiate, irréversible et sans délai de grâce.",
+    "kept": "Les messages et les tâches que vous avez rédigés restent dans vos espaces de travail, affichés comme « Utilisateur supprimé ». Les journaux de sécurité qui ne vous identifient que par un identifiant anonyme sont conservés.",
+    "activityHint": "L’activité de bureau enregistrée par votre espace de travail dans l’application Windows n’est pas effacée lorsque vous supprimez votre compte. La politique de confidentialité explique combien de temps elle est conservée.",
+    "checking": "Vérification de la possibilité de supprimer votre compte…",
+    "checkFailed": "Nous n’avons pas pu vérifier votre compte. Réessayez.",
+    "retry": "Réessayer",
+    "passwordLabel": "Votre mot de passe",
+    "codeLabel": "Code d’authentification",
+    "backupCodeLabel": "Code de secours",
+    "useBackupCode": "Utiliser plutôt un code de secours",
+    "useAuthCode": "Utiliser plutôt un code d’authentification",
+    "confirmLabel": "Pour confirmer, saisissez {{phrase}}",
+    "cancel": "Annuler",
+    "submit": "Supprimer mon compte définitivement"
+  },
+  "blocked": {
+    "title": "Vous ne pouvez pas encore supprimer votre compte",
+    "owner_transfer_required": "Vous êtes propriétaire de « {{org}} », qui compte encore d’autres membres. Transférez d’abord la propriété à un autre membre.",
+    "last_admin": "Vous êtes le seul administrateur de « {{org}} ». Nommez d’abord un autre membre administrateur.",
+    "sole_member": "Vous êtes le seul membre de « {{org}} ». Supprimez d’abord cet espace de travail, puis votre compte.",
+    "workspace_deletion_pending": "La suppression de « {{org}} » est déjà programmée et vous en êtes le seul membre. Vous pourrez supprimer votre compte une fois cette suppression terminée.",
+    "switchHint": "S’il ne s’agit pas de votre espace de travail actuel, basculez d’abord vers celui-ci.",
+    "openOrg": "Ouvrir les paramètres de l’organisation"
+  },
+  "errors": {
+    "wrongPassword": "Ce mot de passe est incorrect.",
+    "wrongCredentials": "Le mot de passe ou le code est incorrect.",
+    "locked": "Trop de tentatives. Patientez quelques minutes et réessayez.",
+    "confirmation": "Saisissez la phrase de confirmation exactement comme indiqué.",
+    "generic": "Votre compte n’a pas pu être supprimé. Rien n’a été modifié. Réessayez ou contactez le support."
+  },
+  "toasts": {
+    "deleted": "Votre compte a été supprimé."
+  }
+}

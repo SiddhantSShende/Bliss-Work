@@ -23,7 +23,7 @@ import { isSameDay, occurrenceOf, occursOn, startOfMonth } from "../lib/meetingC
 const CHIPS_PER_DAY = 3;
 
 const CHIP_TONE: Record<string, string> = {
-  upcoming: "bg-accent-soft text-accent hover:bg-accent/20",
+  upcoming: "bg-accent-soft text-accent-ink hover:bg-accent/20",
   live: "bg-success/12 text-success hover:bg-success/20",
   past: "bg-surface-2 text-muted hover:bg-surface-2/70",
 };
@@ -153,7 +153,7 @@ function DayCell({
           <button
             type="button"
             onClick={() => onPickDay(day)}
-            className="px-1 text-[10px] font-semibold text-muted hover:text-accent"
+            className="px-1 text-[10px] font-semibold text-muted hover:text-accent-ink"
           >
             {t("monthGrid.more", { count: hidden })}
           </button>

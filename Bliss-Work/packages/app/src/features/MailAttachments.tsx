@@ -242,7 +242,7 @@ export function MailAttachmentTray({
             ) : f.id ? (
               <Paperclip size={14} className="shrink-0 text-muted" />
             ) : (
-              <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
+              <Loader2 size={14} className="shrink-0 animate-spin text-accent-ink" />
             )}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-fg">{f.filename}</span>
@@ -267,7 +267,7 @@ export function MailAttachmentTray({
 
 /** Shared look of the Preview / Open / Download actions on a card. */
 const ACTION_CLASS =
-  "inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 font-medium text-accent hover:bg-accent-soft";
+  "inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 font-medium text-accent-ink hover:bg-accent-soft";
 
 /** MailAttachmentDTO, reshaped for the same viewer chat attachments open in —
  *  it only needs the fields it actually renders. */
@@ -427,7 +427,7 @@ export function MailAttachmentCards({ mailId, attachments }: { mailId: string; a
 function fileGlyph(mime: string, filename: string): { Icon: typeof FileIcon; tone: string } {
   const ext = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
   if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext))
-    return { Icon: ImageIcon, tone: "bg-accent-soft text-accent" };
+    return { Icon: ImageIcon, tone: "bg-accent-soft text-accent-ink" };
   if (mime.includes("spreadsheet") || mime.includes("excel") || ["xlsx", "xls", "csv"].includes(ext))
     return { Icon: FileSpreadsheet, tone: "bg-success/12 text-success" };
   if (mime.includes("pdf") || ext === "pdf")

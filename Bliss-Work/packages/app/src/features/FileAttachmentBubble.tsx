@@ -36,7 +36,7 @@ export function FileAttachmentBubble(props: FileAttachmentBubbleProps) {
       }`}
     >
       <div className="flex items-center gap-2">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
           <FileIcon size={18} />
         </div>
         <div className="min-w-0 flex-1">
@@ -137,7 +137,7 @@ function Btn({
 }) {
   const cls =
     variant === "accent"
-      ? "bg-white text-accent hover:bg-white/90"
+      ? "bg-white text-accent-ink hover:bg-white/90"
       : "border border-current text-current hover:bg-white/10";
   return (
     <button

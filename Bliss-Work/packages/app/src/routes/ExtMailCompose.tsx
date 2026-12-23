@@ -27,7 +27,7 @@ const POLL_MS = 1500;
 const POLL_LIMIT = 20;
 
 const FIELD =
-  "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/40";
+  "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent-ink";
 
 function parse(raw: string): { ok: MailAddr[]; bad: string[] } {
   const ok: MailAddr[] = [];
@@ -187,7 +187,7 @@ export function ExtMailCompose() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted">
         <p>{t("compose.noAccounts")}</p>
-        <Link to="/app/mail/accounts" className="font-medium text-accent">
+        <Link to="/app/mail/accounts" className="font-medium text-accent-ink">
           {t("compose.connect")}
         </Link>
       </div>

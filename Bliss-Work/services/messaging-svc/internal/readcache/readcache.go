@@ -331,3 +331,44 @@ func Del(ctx context.Context, c *Cache, keys ...string) {
 	defer cancel()
 	_ = c.rdb.Del(ctx, keys...).Err()
 }
+
+// OrgKeyPatterns lists the SCAN match patterns that cover every cache entry this package keeps for one
+// organisation: display names (UserKey) and single-mail responses (MailKey). Both lead with the org id on purpose
+// (see UserKey), which is what makes erasing an organisation's cache a prefix scan.
+func OrgKeyPatterns(orgID string) []string {
+	return []string{"mc:up:" + orgID + ":*", "mc:mail:" + orgID + ":*"}
+}
+
+// DelOrg removes every cached entry of one organisation and returns how many it removed. Used when the
+// organisation is deleted: the TTLs would expire the entries within minutes anyway, but "deleted" should not mean
+// "readable from Redis for another ten minutes". Best-effort like Del: a nil or unreachable cache returns (0, nil
+// or err) and the caller logs; correctness never depends on it because the rows are gone and the DEK is destroyed.
+//
+// SCAN (never KEYS), in bounded pages, and UNLINK so a large org does not block Redis.
+func DelOrg(ctx context.Context, c *Cache, orgID string) (int, error) {
+	if !c.Enabled() || orgID == "" {
+		return 0, nil
+	}
+	removed := 0
+	for _, pattern := range OrgKeyPatterns(orgID) {
+		var cursor uint64
+		for {
+			sctx, cancel := context.WithTimeout(ctx, timeout)
+			keys, next, err := c.rdb.Scan(sctx, cursor, pattern, 500).Result()
+			if err == nil && len(keys) > 0 {
+				var n int64
+				n, err = c.rdb.Unlink(sctx, keys...).Result()
+				removed += int(n)
+			}
+			cancel()
+			if err != nil {
+				return removed, err
+			}
+			cursor = next
+			if cursor == 0 {
+				break
+			}
+		}
+	}
+	return removed, nil
+}

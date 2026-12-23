@@ -82,7 +82,7 @@ function Leading({
   if (kind === "people" || kind === "chats") return <Avatar name={title} src={avatarUrl} />;
   const Icon = kind === "channels" ? Hash : ListTodo;
   return (
-    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent">
+    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
       <Icon size={17} />
     </span>
   );

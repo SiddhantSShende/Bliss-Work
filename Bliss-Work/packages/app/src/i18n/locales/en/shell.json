@@ -85,7 +85,7 @@
     "member": "Member"
   },
   "activityNotice": {
-    "message": "Your activity in {{brand}} is recorded so you and your workspace admins can review it.",
+    "message": "Your activity in {{brand}} is recorded so you and your workspace admins can review it. In the Windows desktop app, when your workspace has activity tracking switched on, this includes the name of the application in front and whether your computer is idle.",
     "seeRecorded": "See what's recorded"
   },
   "listPane": {

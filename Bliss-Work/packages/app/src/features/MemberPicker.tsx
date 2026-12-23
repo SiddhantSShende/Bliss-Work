@@ -53,7 +53,7 @@ export function MemberPicker({
     <div className="space-y-2 rounded-xl border border-border/60 p-3">
       <div className="relative">
         <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-        <Input
+        <Input aria-label={t("org:memberPicker.searchPlaceholder")}
           className="h-9 pl-9"
           placeholder={t("org:memberPicker.searchPlaceholder")}
           value={q}
@@ -65,7 +65,7 @@ export function MemberPicker({
         <button
           type="button"
           onClick={toggleAll}
-          className="text-xs font-medium text-accent hover:text-accent-strong"
+          className="text-xs font-medium text-accent-ink hover:text-accent-strong"
         >
           {allSelected ? t("org:memberPicker.clearAll") : t("org:memberPicker.selectAll")}
         </button>

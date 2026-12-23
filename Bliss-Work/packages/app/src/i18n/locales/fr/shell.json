@@ -86,7 +86,7 @@
     "member": "Membre"
   },
   "activityNotice": {
-    "message": "Votre activité dans {{brand}} est enregistrée afin que vous et les administrateurs de votre espace de travail puissiez la consulter.",
+    "message": "Votre activité dans {{brand}} est enregistrée afin que vous et les administrateurs de votre espace de travail puissiez la consulter. Dans l'application de bureau pour Windows, lorsque votre espace de travail a activé le suivi de l'activité, cela inclut le nom de l'application au premier plan et l'inactivité éventuelle de votre ordinateur.",
     "seeRecorded": "Voir ce qui est enregistré"
   },
   "listPane": {

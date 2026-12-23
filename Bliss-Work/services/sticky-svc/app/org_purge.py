@@ -20,4 +20,4 @@ _TABLES = ("sticky_pins",)
 
 
 async def purge_org(org_id: str) -> None:
-    await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES)
+    await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES, outbox=True)

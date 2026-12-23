@@ -56,6 +56,8 @@ import {
 
 /** Flush cadence while the tab is visible. */
 const FLUSH_MS = 30_000;
+/** How often the desktop re-reads the workspace tracking switch: an admin turning it off takes effect within this. */
+const ORG_TRACKING_REFRESH_MS = 5 * 60_000;
 /**
  * No pointer/key/scroll for this long, while visible, and you are idle. Five
  * minutes is the interval at which "away from the keyboard" starts to mean
@@ -179,11 +181,38 @@ export function TelemetryBridge() {
     // Cleared on unmount: a collection still in flight when the user signs out
     // must not drop the old user's spans into whatever happens next.
     let live = true;
-    const drainSpans = async () => {
-      if (!osAccounting || !config.drainActivitySpans) return;
+    // The workspace's tracking switch (desktop OS capture only; the cursor engine reads it itself). Defaults ON
+    // like the server and keeps the last known value when the server cannot be reached, so an outage never
+    // stops measuring. While it is OFF the host sampler is stopped and anything it still holds is discarded
+    // here, so nothing the server would drop is collected or uploaded.
+    let orgTracking = true;
+    let sentToHost: boolean | null = null;
+    let orgTrackingKnown = !osAccounting || !config.setActivityCapture;
+    const refreshOrgTracking = async () => {
+      if (!osAccounting || !config.setActivityCapture) return;
       try {
-        const spans = await config.drainActivitySpans();
-        if (live) ingestActivitySpans(queue, spans);
+        const next = (await api.trackingSettings()).enabled;
+        if (!live) return;
+        orgTracking = next;
+        // Always tell the host after the first read: it may still hold the previous workspace's "off".
+        if (next !== sentToHost) {
+          await config.setActivityCapture(next);
+          sentToHost = next;
+        }
+      } catch {
+        // Keep the last known value.
+      } finally {
+        orgTrackingKnown = true;
+      }
+    };
+    const drainSpans = async (final = false) => {
+      if (!osAccounting || !config.drainActivitySpans) return;
+      // Until the workspace setting has been read once, leave finished spans with the host rather than send
+      // what may have to be discarded (a sign-out drain is never held back).
+      if (!orgTrackingKnown && !final) return;
+      try {
+        const spans = await config.drainActivitySpans(final);
+        if (live && orgTracking) ingestActivitySpans(queue, spans);
       } catch {
         // The window is reloading or the host is busy: the spans stay with main
         // and the next tick collects them. Telemetry never throws.
@@ -334,8 +363,9 @@ export function TelemetryBridge() {
       flushTimer = window.setInterval(sync, hidden ? HIDDEN_FLUSH_MS : FLUSH_MS);
     };
     document.addEventListener("visibilitychange", retuneHeartbeat);
-    activeDrain = drainSpans;
-    void drainSpans(); // whatever main finished before this window was ready
+    activeDrain = () => drainSpans(true);
+    const orgTrackingTimer = osAccounting && config.setActivityCapture ? window.setInterval(() => void refreshOrgTracking(), ORG_TRACKING_REFRESH_MS) : undefined;
+    void refreshOrgTracking().then(() => drainSpans()); // read the switch first, then whatever main finished before this window was ready
 
     return () => {
       live = false;
@@ -346,6 +376,7 @@ export function TelemetryBridge() {
       window.removeEventListener("online", onOnline);
       window.clearInterval(flushTimer);
       if (idleTimer !== undefined) window.clearInterval(idleTimer);
+      if (orgTrackingTimer !== undefined) window.clearInterval(orgTrackingTimer);
       window.clearInterval(heartbeatTimer);
       unsubscribe();
       teardownSession();

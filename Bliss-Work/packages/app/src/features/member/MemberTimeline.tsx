@@ -160,7 +160,7 @@ function Row({ entry }: { entry: TimelineEntry }) {
             // so revealing it never shifts the row.
             <span
               tabIndex={0}
-              className="rounded opacity-0 outline-none transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent"
+              className="rounded opacity-0 outline-none transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent-ink"
             >
               <Badge tone="neutral">{duration}</Badge>
             </span>

@@ -60,7 +60,7 @@ export function NewChatDialog({ open, onClose }: { open: boolean; onClose: () =>
     <Modal open={open} onClose={onClose} title={t("newChat.title")}>
       <div className="relative mb-3">
         <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-        <Input className="pl-9" placeholder={t("newChat.searchPlaceholder")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <Input aria-label={t("newChat.searchPlaceholder")} className="pl-9" placeholder={t("newChat.searchPlaceholder")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
       </div>
       <div className="max-h-72 overflow-auto">
         {results.length === 0 ? (

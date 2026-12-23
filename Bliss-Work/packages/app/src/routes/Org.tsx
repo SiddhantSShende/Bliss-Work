@@ -68,7 +68,7 @@ export function Org() {
         <div className="mx-auto max-w-xl space-y-6">
           <section>
             <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-fg">
-              <Building2 size={16} className="text-accent" /> {t("org:orgPage.yourOrganizations")}
+              <Building2 size={16} className="text-accent-ink" /> {t("org:orgPage.yourOrganizations")}
             </h2>
             {isLoading ? (
               <div className="flex items-center gap-2 p-4 text-sm text-muted">
@@ -80,7 +80,7 @@ export function Org() {
                   const active = o.orgId === user?.orgId;
                   return (
                     <div key={o.orgId} className="glass flex items-center gap-3 rounded-2xl p-4">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
                         <Building2 size={18} />
                       </div>
                       <div className="min-w-0 flex-1">

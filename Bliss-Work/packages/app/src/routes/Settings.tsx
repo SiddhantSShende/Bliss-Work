@@ -11,7 +11,7 @@
  * they sync across devices.
  */
 import { useEffect, useState } from "react";
-import { Bell, BellOff, CreditCard, Eye, EyeOff, Info, Mail, MonitorSmartphone, Palette, RefreshCw, ShieldCheck } from "lucide-react";
+import { Bell, BellOff, CreditCard, Eye, EyeOff, Info, Mail, MonitorSmartphone, Palette, RefreshCw, Scale, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button, PageHeader, useTheme, themeName } from "@taskboard/ui";
@@ -22,12 +22,15 @@ import { useSession } from "../store/session";
 import { useGoBack } from "../lib/useGoBack";
 import { loadDesktopNotifs, saveDesktopNotifs } from "../lib/notificationPrefs";
 import { SettingsSupport } from "../features/SettingsSupport";
+import { DeleteAccountSection } from "../features/DeleteAccountSection";
+import { LegalLinks } from "../features/LegalLinks";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@taskboard/shared";
 import { ThemeMenu } from "./SettingsTheme";
 
-const CONTACT_EMAIL = "mailto:siddhant.shende@consultrnr.com";
+const CONTACT_EMAIL = SUPPORT_MAILTO;
 
 export function Settings() {
-  const { t } = useTranslation(["settings", "common", "subscription"]);
+  const { t } = useTranslation(["settings", "common", "subscription", "legal"]);
   const { theme, customThemeActive } = useTheme();
   const { api, config } = useRuntime();
   const isOrgAdmin = Boolean(useSession((s) => s.user)?.roles.includes("org_admin"));
@@ -92,11 +95,24 @@ export function Settings() {
             description={
               <a
                 href={CONTACT_EMAIL}
-                className="break-all text-accent hover:underline"
+                className="break-all text-accent-ink hover:underline"
               >
-                siddhant.shende@consultrnr.com
+                {SUPPORT_EMAIL}
               </a>
             }
+          />
+
+          {/* Privacy Policy + Terms of Service (public pages, open in the browser). */}
+          <SettingRow
+            icon={<Scale size={18} />}
+            title={t("legal:settings.title")}
+            description={
+              <>
+                <span className="block">{t("legal:settings.description")}</span>
+                <LegalLinks className="mt-1.5 [&_ul]:justify-start" />
+              </>
+            }
+            action={null}
           />
 
           <SettingRow
@@ -187,6 +203,9 @@ export function Settings() {
               }
             />
           )}
+
+          {/* Self-service account deletion (MSA-10): the privacy policy promises it, so it lives where an account is managed. */}
+          <DeleteAccountSection />
 
           <AboutRow />
         </div>
@@ -292,7 +311,7 @@ function SettingRow({
 }) {
   return (
     <div className="glass flex h-full items-center gap-4 rounded-2xl p-4">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
         {icon}
       </div>
       <div className="min-w-0 flex-1">

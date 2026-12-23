@@ -43,7 +43,7 @@ export function VisitorsSection({ api }: { api: AdminApi }) {
           <ul className="space-y-2">
             {(data.data.instrumentationNeeded ?? []).map((item) => (
               <li key={item} className="flex gap-2 rounded-lg border border-border/50 p-3 text-sm text-fg">
-                <Radar className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <Radar className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" />
                 {item}
               </li>
             ))}
@@ -102,7 +102,7 @@ export function DownloadsSection({ api }: { api: AdminApi }) {
           <ul className="space-y-2">
             {(data.data.instrumentationNeeded ?? []).map((item) => (
               <li key={item} className="flex gap-2 rounded-lg border border-border/50 p-3 text-sm text-fg">
-                <DownloadCloud className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <DownloadCloud className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" />
                 {item}
               </li>
             ))}
@@ -114,7 +114,7 @@ export function DownloadsSection({ api }: { api: AdminApi }) {
             installer endpoint records attempts and the app records first launch after consent, the panel shows no
             download or installation figure.
           </p>
-          <Link to="/admin/dashboard/integrations" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+          <Link to="/admin/dashboard/integrations" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-accent-ink hover:underline">
             Review integrations <ArrowRight className="h-3 w-3" />
           </Link>
         </Panel>
@@ -143,7 +143,7 @@ export function SocialSection({ api }: { api: AdminApi }) {
           <Card key={account.provider} className="p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold capitalize text-fg">
-                <MessageCircle className="h-4 w-4 text-accent" />
+                <MessageCircle className="h-4 w-4 text-accent-ink" />
                 {account.provider}
               </div>
               <StatusBadge status={account.status} />

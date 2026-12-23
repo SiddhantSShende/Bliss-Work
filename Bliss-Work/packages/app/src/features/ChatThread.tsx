@@ -22,6 +22,7 @@ import { ForwardBadge } from "./ForwardBadge";
 import { MessageStatusBadge } from "./MessageStatusBadge";
 import { MessageActions, ReactionChips } from "./MessageActions";
 import { renderMessageBody } from "./messageBody";
+import { IncomingMessageAnnouncer } from "./IncomingMessageAnnouncer";
 
 export interface ThreadMessage {
   id: string;
@@ -136,7 +137,7 @@ function SeenBy({ receipts }: { receipts: ChannelReadReceiptDTO[] }) {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="ml-1 font-medium text-accent hover:underline"
+        className="ml-1 font-medium text-accent-ink hover:underline"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={t("thread.seenBy.ariaLabel", { count: receipts.length })}
@@ -502,6 +503,8 @@ export function ChatThread({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" {...dropzone}>
+      {/* New incoming messages are announced here (the list below holds the whole history, so it is not itself live). */}
+      <IncomingMessageAnnouncer threadId={threadId} messages={messages} meId={meId} fallbackName={peerName} />
       <div
         ref={listRef}
         onScroll={handleScroll}
@@ -515,7 +518,7 @@ export function ChatThread({
               type="button"
               onClick={onLoadOlder}
               disabled={loadingOlder}
-              className="rounded-pill px-3 py-1 text-[11px] font-medium text-muted transition-colors hover:text-accent disabled:opacity-60"
+              className="rounded-pill px-3 py-1 text-[11px] font-medium text-muted transition-colors hover:text-accent-ink disabled:opacity-60"
             >
               {loadingOlder ? t("thread.loadHistory.loading") : t("thread.loadHistory.load")}
             </button>
@@ -523,7 +526,7 @@ export function ChatThread({
         )}
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-muted">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent-ink">
               <MessageSquare size={24} />
             </div>
             <div className="text-sm">{t("shared.emptyMessages")}</div>
@@ -584,7 +587,7 @@ export function ChatThread({
               return (
                 <div key={m.id}>
                   {dayChip}
-                  <SystemPill icon={<Hash size={12} className="text-accent" />} at={m.at}>
+                  <SystemPill icon={<Hash size={12} className="text-accent-ink" />} at={m.at}>
                     {m.body}
                   </SystemPill>
                 </div>
@@ -709,7 +712,7 @@ export function ChatThread({
                         rather than only in the menu, so "pinned for everyone"
                         is visible to everyone without opening anything. */}
                     {m.pinned && !m.deletedForAll && (
-                      <div className="mb-0.5 flex items-center gap-1 px-1 text-[11px] font-medium text-accent">
+                      <div className="mb-0.5 flex items-center gap-1 px-1 text-[11px] font-medium text-accent-ink">
                         <Pin size={11} /> {t("thread.pinned")}
                       </div>
                     )}
@@ -738,7 +741,7 @@ export function ChatThread({
                         <>
                           <Link
                             to={`/app/mail/task/${m.taskId}`}
-                            className="mb-0.5 flex items-center gap-1 px-1 text-[11px] font-medium text-accent hover:underline"
+                            className="mb-0.5 flex items-center gap-1 px-1 text-[11px] font-medium text-accent-ink hover:underline"
                           >
                             <ListTodo size={11} /> {t("thread.task", { title })}
                           </Link>

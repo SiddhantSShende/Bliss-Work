@@ -20,6 +20,7 @@ import { qk } from "../lib/queryBridge";
 import { onMeetingJoinRequest, useMeetingSession, useResumableMeeting } from "../lib/MeetingSession";
 import { closeMeetingTab } from "../lib/callWindow";
 import { isCallOver } from "../lib/meetingView";
+import { useNoticeFocus } from "../lib/useNoticeFocus";
 import { useSession } from "../store/session";
 import { CallRoom } from "./CallRoomLazy";
 import { IncomingMeetingNotice } from "./IncomingMeetingNotice";
@@ -107,6 +108,9 @@ function RejoinPrompt() {
     staleTime: 0,
   });
 
+  const shown = !!callId && !dismissed && !!call && !isCallOver(call);
+  const noticeRef = useNoticeFocus(shown, { key: callId ?? undefined });
+
   // A call that has since ended is not something to offer a way back into.
   if (!callId || dismissed || !call || isCallOver(call)) {
     return null;
@@ -114,12 +118,13 @@ function RejoinPrompt() {
 
   return (
     <div
+      ref={noticeRef}
       role="alertdialog"
       aria-label={t("host.rejoin.ariaLabel")}
       className="fixed bottom-4 left-1/2 z-[var(--z-notification)] w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl bg-surface p-4 shadow-widget ring-1 ring-border"
     >
       <div className="flex items-start gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
           <Video size={16} />
         </div>
         <div className="min-w-0 flex-1">
@@ -146,6 +151,7 @@ function RejoinPrompt() {
         </Button>
         <Button
           size="sm"
+          data-notice-primary
           onClick={() => {
             setDismissed(true);
             // Leaving this one goes wherever the tab belongs: a meeting tab

@@ -74,6 +74,7 @@ export const IPC_CHANNEL_ROLES = {
   "auth:refresh-token": MAIN,
   "auth:set-refresh-token": MAIN,
   "activity:drain": MAIN,
+  "activity:capture": MAIN,
   "activity:os-input": MAIN,
   "notifications:get-desktop-enabled": MAIN,
   "notifications:set-desktop-enabled": MAIN,

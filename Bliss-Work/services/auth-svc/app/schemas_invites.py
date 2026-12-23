@@ -83,3 +83,8 @@ class InviteVerifyResponse(BaseModel):
     email: str | None = None
     orgName: str | None = None
     valid: bool
+    # Why a link is not usable (only when `valid` is false): "expired", "revoked", "accepted",
+    # "superseded" (a newer invite replaced it) or "invalid" (no such link). Additive — a client that
+    # ignores it keeps today's behaviour. The link IS the credential (256-bit random), so telling its
+    # holder which of these applies leaks nothing a guesser could use.
+    reason: str | None = None

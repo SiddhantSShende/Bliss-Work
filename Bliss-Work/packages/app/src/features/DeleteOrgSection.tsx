@@ -103,7 +103,7 @@ export function DeleteOrgSection() {
           openButton below (position/content/behavior unchanged either way):
           the heading now wears the button's old pill-chip look, and the
           button now wears the heading's old plain danger-text look. */}
-      <h2 className="mb-2 inline-flex h-8 items-center gap-2 rounded-xl bg-accent-soft px-3 text-[13px] font-medium tracking-[-0.01em] text-accent">
+      <h2 className="mb-2 inline-flex h-8 items-center gap-2 rounded-xl bg-accent-soft px-3 text-[13px] font-medium tracking-[-0.01em] text-accent-ink">
         <AlertTriangle size={16} /> {t("org:deleteOrgSection.dangerZone.heading")}
       </h2>
       {!open ? (

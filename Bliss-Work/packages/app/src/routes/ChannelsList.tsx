@@ -12,6 +12,7 @@ import { ListHeader, NavIconTile, rowClass, relTime } from "../features/ListPane
 import { AddChannelDialog } from "../features/AddChannelDialog";
 import { toggleConversationPref, useConversationPrefs } from "../lib/conversationPrefs";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { listPreview, withSenderLabel } from "../lib/chatEnvelope";
 import { useJoinChannel } from "../lib/useJoinChannel";
 import { LeaveChannelDialog } from "../features/LeaveChannelDialog";
@@ -152,7 +153,7 @@ export function ChannelsList() {
               placeholder={t("channelsList.searchPlaceholder")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              className="h-9 w-full rounded-lg border border-border bg-surface-2 pl-9 pr-3 text-sm text-fg outline-none placeholder:text-muted focus:border-accent"
+              className="h-9 w-full rounded-lg border border-border-strong bg-surface-2 pl-9 pr-3 text-sm text-fg outline-none placeholder:text-muted focus:border-accent-ink"
             />
           </label>
           <div className="flex items-center" role="tablist" aria-label={t("channelsList.filtersAriaLabel")}>
@@ -165,7 +166,7 @@ export function ChannelsList() {
                 onClick={() => setFilter(value)}
                 className={`relative flex-1 px-2 py-1.5 text-xs font-medium capitalize transition-colors ${
                   filter === value
-                    ? "text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-gradient-to-r after:from-brand-from after:to-brand-to"
+                    ? "text-accent-ink after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-gradient-to-r after:from-brand-from after:to-brand-to"
                     : "text-muted hover:text-fg"
                 }`}
               >
@@ -307,7 +308,7 @@ function ChannelRow({
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
-              {shortcut && <Pin size={11} aria-label={t("common.pinnedLabel")} className="text-accent" />}
+              {shortcut && <Pin size={11} aria-label={t("common.pinnedLabel")} className="text-accent-ink" />}
               {muted && <BellOff size={11} aria-label={t("common.mutedLabel")} />}
               {relTime(c.lastMessageAt)}
             </span>
@@ -367,6 +368,7 @@ function ChannelListMenu({
   const close = () => setOpen(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
   const pick = (run: () => void) => (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();

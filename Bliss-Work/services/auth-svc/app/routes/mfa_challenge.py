@@ -37,7 +37,10 @@ router = APIRouter(prefix="/auth/mfa", tags=["mfa"])
 
 @router.post("/challenge/verify", response_model=SessionDTO, dependencies=[Depends(enforce_origin)])
 async def verify_challenge(body: MfaChallengeRequest, request: Request, response: Response) -> SessionDTO:
-    generic = HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect code")
+    generic = mfa_service.mfa_error(
+        mfa_service.MFA_INCORRECT_CODE, "incorrect code", status_code=status.HTTP_401_UNAUTHORIZED
+    )
+    refusal: HTTPException | None = None
     now = datetime.now(timezone.utc)
     session: SessionDTO | None = None
     raw_refresh: str | None = None
@@ -49,7 +52,11 @@ async def verify_challenge(body: MfaChallengeRequest, request: Request, response
         await service.set_bypass_rls(conn)  # pre-org-context, same as /auth/login
         resolved = await mfa_service.peek_mfa_pending(conn, body.pendingToken)
         if resolved is None:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired session")
+            raise mfa_service.mfa_error(
+                mfa_service.MFA_SESSION_EXPIRED,
+                "invalid or expired session",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
         user_id, org_id = resolved
         await service.set_org_guc(conn, org_id)
 
@@ -60,7 +67,8 @@ async def verify_challenge(body: MfaChallengeRequest, request: Request, response
             retry = max(1, int((ident.locked_until - now).total_seconds()))
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
-                "account temporarily locked due to failed attempts; try again later",
+                {"code": mfa_service.MFA_LOCKED,
+                 "message": "account temporarily locked due to failed attempts; try again later"},
                 headers={"Retry-After": str(retry)},
             )
 
@@ -71,9 +79,22 @@ async def verify_challenge(body: MfaChallengeRequest, request: Request, response
                     text("SELECT mfa_totp_secret_enc FROM users WHERE id = :id"), {"id": user_id}
                 )
             ).scalar()
-            if secret_enc is not None:
+            if secret_enc is None:
+                # No factor is enrolled for this membership (it was reset, or enrollment never completed):
+                # nothing any code could match. Said as such rather than as a wrong code.
+                refusal = mfa_service.mfa_error(
+                    mfa_service.MFA_NOT_ENROLLED,
+                    "two-factor authentication is not set up for this account; sign in again to set it up",
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                )
+            else:
                 secret = await cryptor().decrypt(conn, org_id, secret_enc)
-                ok = await mfa_service.verify_totp_replay_safe(conn, user_id, secret, body.totpCode)
+                outcome = await mfa_service.verify_totp_replay_safe_detail(
+                    conn, user_id, secret, body.totpCode
+                )
+                ok = outcome == mfa_service.TOTP_OK
+                if not ok:
+                    refusal = mfa_service.mfa_code_error(outcome, status_code=status.HTTP_401_UNAUTHORIZED)
         elif body.backupCode:
             ok = await mfa_service.verify_and_consume_backup_code(conn, user_id, body.backupCode)
 
@@ -102,10 +123,11 @@ async def verify_challenge(body: MfaChallengeRequest, request: Request, response
         if locked_secs > 0:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
-                "account temporarily locked due to failed attempts; try again later",
+                {"code": mfa_service.MFA_LOCKED,
+                 "message": "account temporarily locked due to failed attempts; try again later"},
                 headers={"Retry-After": str(locked_secs)},
             )
-        raise generic
+        raise refusal or generic
 
     assert session is not None and raw_refresh is not None
     set_refresh_cookie(response, raw_refresh)

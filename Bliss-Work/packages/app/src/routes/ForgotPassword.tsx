@@ -53,7 +53,7 @@ export function ForgotPassword() {
               button: (
                 <button
                   type="button"
-                  className="font-medium text-accent hover:underline"
+                  className="font-medium text-accent-ink hover:underline"
                   onClick={() => setSent(false)}
                 />
               ),
@@ -62,7 +62,7 @@ export function ForgotPassword() {
         </p>
         <Link
           to="/login"
-          className="mt-4 block text-center text-sm font-medium text-accent hover:underline"
+          className="mt-4 block text-center text-sm font-medium text-accent-ink hover:underline"
         >
           {t("forgotPassword.backToSignIn")}
         </Link>
@@ -93,7 +93,7 @@ export function ForgotPassword() {
         <Button type="submit" loading={busy} size="lg" className="mt-1 w-full">
           {busy ? t("forgotPassword.sending") : t("forgotPassword.sendResetLink")}
         </Button>
-        <Link to="/login" className="text-center text-sm font-medium text-accent hover:underline">
+        <Link to="/login" className="text-center text-sm font-medium text-accent-ink hover:underline">
           {t("forgotPassword.backToSignIn")}
         </Link>
       </form>

@@ -30,13 +30,14 @@ export function WorkloadMatrixTable({
   return (
     <div className="@container overflow-x-auto rounded-xl border border-border/60">
       <table className="w-full text-sm">
+        <caption className="sr-only">{t("a11y:tables.workload")}</caption>
         <thead>
           <tr className="border-b border-border/60 text-left text-xs text-muted @max-[22rem]:text-[11px]">
-            <th className="w-[30%] max-w-0 truncate px-1.5 py-2 font-medium @max-[22rem]:w-[26%]">{t("tasks:analyticsHub.overview.workloadTable.person")}</th>
-            <th className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.assigned")}</th>
-            <th className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.completed")}</th>
-            <th className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.ignored")}</th>
-            <th className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.inProgress")}</th>
+            <th scope="col" className="w-[30%] max-w-0 truncate px-1.5 py-2 font-medium @max-[22rem]:w-[26%]">{t("tasks:analyticsHub.overview.workloadTable.person")}</th>
+            <th scope="col" className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.assigned")}</th>
+            <th scope="col" className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.completed")}</th>
+            <th scope="col" className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.ignored")}</th>
+            <th scope="col" className={numericHead}>{t("tasks:analyticsHub.overview.workloadTable.inProgress")}</th>
           </tr>
         </thead>
         <tbody>

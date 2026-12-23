@@ -152,10 +152,11 @@ export function OrgSwitcher() {
       <button
         onClick={() => setOpen((o) => !o)}
         title={t("org:orgSwitcher.switchTitle")}
+        aria-haspopup="dialog"
         aria-expanded={open}
         className="flex items-center gap-1.5 rounded-xl border border-border/70 bg-surface/60 px-2.5 py-1.5 text-sm font-medium text-fg transition-colors hover:bg-surface-2"
       >
-        <Building2 size={15} className="shrink-0 text-accent" />
+        <Building2 size={15} className="shrink-0 text-accent-ink" />
         <span className="max-w-[9rem] truncate">{label}</span>
         <ChevronsUpDown size={13} className="shrink-0 text-muted" />
       </button>
@@ -165,9 +166,11 @@ export function OrgSwitcher() {
           panelRef={panelRef}
           align="start"
           gap={4}
+          role="dialog"
+          aria-label={t("org:orgSwitcher.switchTitle")}
           className="w-64 overflow-y-auto rounded-xl border border-border bg-surface shadow-card"
         >
-          <label className="flex items-center gap-2 border-b border-border px-3 py-2">
+          <label className="flex items-center gap-2 border-b border-border px-3 py-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent-ink">
             <Search size={14} className="shrink-0 text-muted" />
             <input
               type="search"
@@ -207,7 +210,7 @@ export function OrgSwitcher() {
                   onClick={() => onSelect(o.orgId)}
                   className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2 disabled:opacity-50"
                 >
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
                     <Building2 size={14} />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -219,7 +222,7 @@ export function OrgSwitcher() {
                   {busyOrgId === o.orgId ? (
                     <span className="text-[11px] text-muted">{t("org:orgSwitcher.switchingLabel")}</span>
                   ) : (
-                    active && <Check size={15} className="shrink-0 text-accent" />
+                    active && <Check size={15} className="shrink-0 text-accent-ink" />
                   )}
                 </button>
               );
@@ -229,7 +232,7 @@ export function OrgSwitcher() {
             <button
               onClick={() => void orgQuery.fetchNextPage()}
               disabled={orgQuery.isFetchingNextPage}
-              className="flex w-full items-center justify-center gap-2 border-t border-border px-3 py-2 text-sm font-medium text-accent hover:bg-surface-2 disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 border-t border-border px-3 py-2 text-sm font-medium text-accent-ink hover:bg-surface-2 disabled:opacity-60"
             >
               {orgQuery.isFetchingNextPage && <LoaderCircle size={14} className="animate-spin" />}
               {orgQuery.isFetchingNextPage ? t("org:orgSwitcher.loading") : t("org:orgSwitcher.loadMore")}

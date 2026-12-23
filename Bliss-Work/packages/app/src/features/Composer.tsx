@@ -87,7 +87,7 @@ export function Composer({
       {replyPreview && (
         <div className="flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2">
           <div className="min-w-0 flex-1 border-l-2 border-accent pl-2">
-            <div className="text-[11px] font-medium text-accent">
+            <div className="text-[11px] font-medium text-accent-ink">
               {t("replyingTo", { who: replyPreview.who ?? t("thisMessage") })}
             </div>
             <div className="line-clamp-2 break-words text-xs text-muted">{replyPreview.text}</div>
@@ -181,7 +181,8 @@ export function Composer({
       <textarea
         ref={taRef}
         rows={1}
-        className="max-h-[140px] min-h-[44px] min-w-0 flex-1 resize-none rounded-2xl border border-border bg-surface px-4 py-2.5 text-sm leading-relaxed text-fg placeholder:text-muted/70 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+        aria-label={t("a11y:labels.message")}
+        className="max-h-[140px] min-h-[44px] min-w-0 flex-1 resize-none rounded-2xl border border-border-strong bg-surface px-4 py-2.5 text-sm leading-relaxed text-fg placeholder:text-muted focus-visible:border-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
         placeholder={
           dragging
             ? t("placeholder.dropFiles")

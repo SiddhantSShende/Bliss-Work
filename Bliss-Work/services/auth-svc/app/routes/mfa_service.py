@@ -101,11 +101,20 @@ async def resolve_enrollment_actor(
 async def resolve_actor_for_enrollment(
     conn: AsyncConnection, *, authorization: str | None, pending_token: str | None
 ) -> tuple[str, str]:
-    """Entry point for mfa_totp.py's enrollment
-    routes: tries the normal Bearer header first (an invalid one 401s here,
-    same as any other authenticated route — it does NOT silently fall back),
-    and only consults the restricted enrollment credential when no Bearer
-    token was sent at all."""
+    """Entry point for mfa_totp.py's enrollment routes.
+
+    An EXPLICIT `pending_token` wins over an ambient Bearer. The web client attaches whatever access
+    token it holds to every request, so an org switch into a membership that must enroll arrives with BOTH:
+    the Bearer of the org being left and the pending token of the one being entered. Resolving the Bearer
+    first (as this used to) enrolled the SOURCE membership and left the target's challenge unsatisfied — a
+    secret saved against the wrong user while the person looked at "enrolled". With no pending token the
+    ordinary Bearer path is unchanged: an invalid Bearer 401s here like on any authenticated route and does
+    NOT fall back to anything.
+    """
+    if pending_token:
+        return await resolve_enrollment_actor(
+            conn, principal_user_id=None, principal_org_id=None, pending_token=pending_token
+        )
     if authorization:
         principal = await verify_bearer(authorization)
         return await resolve_enrollment_actor(
@@ -115,7 +124,7 @@ async def resolve_actor_for_enrollment(
             pending_token=None,
         )
     return await resolve_enrollment_actor(
-        conn, principal_user_id=None, principal_org_id=None, pending_token=pending_token
+        conn, principal_user_id=None, principal_org_id=None, pending_token=None
     )
 
 
@@ -180,6 +189,12 @@ def totp_otpauth_url(secret: str, *, account_name: str) -> str:
     )
 
 
+def _now() -> float:
+    """Wall-clock seconds (UTC epoch) the TOTP window is anchored to. One seam so tests can move time
+    without touching `time.time`, which the JWT signer and everything else also reads."""
+    return time.time()
+
+
 # +/- one 30s step either side of "now" — ~90s of clock skew / typing slack.
 _TOTP_VALID_WINDOW = 1
 
@@ -189,7 +204,7 @@ def _totp_matching_counter(secret: str, code: str) -> int | None:
     None. Returning the COUNTER rather than a bool is what lets the caller
     enforce monotonic anti-replay against `users.mfa_totp_last_counter`."""
     totp = pyotp.TOTP(secret)
-    now_counter = int(time.time()) // totp.interval
+    now_counter = int(_now()) // totp.interval
     match: int | None = None
     for offset in range(-_TOTP_VALID_WINDOW, _TOTP_VALID_WINDOW + 1):
         counter = now_counter + offset
@@ -203,14 +218,52 @@ def _totp_matching_counter(secret: str, code: str) -> int | None:
     return match
 
 
-async def verify_totp_replay_safe(conn: AsyncConnection, user_id: str, secret: str, code: str) -> bool:
-    """Atomic check-then-update of `users.mfa_totp_last_counter`. MUST run
-    inside a transaction that holds the row lock through to commit — the
-    FOR UPDATE is what makes two concurrent requests replaying the SAME
-    captured code serialize instead of both passing the comparison before
-    either commits (see docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 7). Also
-    doubles as enroll-confirm's first-ever check: with no prior counter
-    (NULL -> -1), any matching code passes and seeds the column.
+# Machine-readable reasons a second-factor attempt is refused (the `code` of the error envelope). The page keys its
+# wording on these, so "incorrect code" is only ever said when the code really was incorrect.
+MFA_INCORRECT_CODE = "mfa_incorrect_code"
+MFA_CODE_ALREADY_USED = "mfa_code_already_used"
+MFA_SESSION_EXPIRED = "mfa_session_expired"
+MFA_NOT_ENROLLED = "mfa_not_enrolled"
+MFA_LOCKED = "mfa_locked"
+
+
+def mfa_error(code: str, message: str, *, status_code: int) -> HTTPException:
+    return HTTPException(status_code, {"code": code, "message": message})
+
+
+def mfa_code_error(outcome: str, *, status_code: int) -> HTTPException:
+    """The refusal for a TOTP outcome other than TOTP_OK."""
+    if outcome == TOTP_REPLAYED:
+        return mfa_error(
+            MFA_CODE_ALREADY_USED,
+            "that code was already used; wait for the next code and try again",
+            status_code=status_code,
+        )
+    return mfa_error(MFA_INCORRECT_CODE, "incorrect code", status_code=status_code)
+
+
+TOTP_OK = "ok"
+TOTP_INCORRECT = "incorrect"
+TOTP_REPLAYED = "replayed"
+
+
+async def verify_totp_replay_safe_detail(
+    conn: AsyncConnection, user_id: str, secret: str, code: str
+) -> str:
+    """Atomic check-then-update of `users.mfa_totp_last_counter`, saying WHY a code failed.
+
+    Returns TOTP_OK, TOTP_REPLAYED (the code is valid for this secret but its time step was already
+    spent, so it can never be accepted again — the user needs the NEXT code), or TOTP_INCORRECT (does
+    not match any step in the tolerance window: wrong digits, the wrong authenticator entry, or a
+    clock too far off). Telling a replayed code from a wrong one reveals nothing to someone who does
+    not already hold a valid code, and it stops a user who double-submitted from being told their
+    (correct) code is "incorrect".
+
+    MUST run inside a transaction that holds the row lock through to commit — the FOR UPDATE is what
+    makes two concurrent requests replaying the SAME captured code serialize instead of both passing
+    the comparison before either commits (see docs/AUTH_AUTHZ_REMEDIATION_PLAN.md, Phase 7). Also
+    doubles as enroll-confirm's first-ever check: with no prior counter (NULL -> -1), any matching code
+    passes and seeds the column.
     """
     row = (
         await conn.execute(
@@ -222,13 +275,20 @@ async def verify_totp_replay_safe(conn: AsyncConnection, user_id: str, secret: s
         int(row.mfa_totp_last_counter) if row and row.mfa_totp_last_counter is not None else -1
     )
     counter = _totp_matching_counter(secret, code)
-    if counter is None or counter <= last_counter:
-        return False
+    if counter is None:
+        return TOTP_INCORRECT
+    if counter <= last_counter:
+        return TOTP_REPLAYED
     await conn.execute(
         text("UPDATE users SET mfa_totp_last_counter = :c WHERE id = :id"),
         {"c": counter, "id": user_id},
     )
-    return True
+    return TOTP_OK
+
+
+async def verify_totp_replay_safe(conn: AsyncConnection, user_id: str, secret: str, code: str) -> bool:
+    """Boolean form of `verify_totp_replay_safe_detail` for callers that only need accept/reject."""
+    return await verify_totp_replay_safe_detail(conn, user_id, secret, code) == TOTP_OK
 
 
 # ── Backup codes ─────────────────────────────────────────────────────────────
@@ -386,15 +446,13 @@ async def verify_totp_or_fail(
     ident = await identity_for_user(conn, user_id)
     if ident is not None:
         _raise_if_locked(ident)
-    if await verify_totp_replay_safe(conn, user_id, secret, code):
+    outcome = await verify_totp_replay_safe_detail(conn, user_id, secret, code)
+    if outcome == TOTP_OK:
         return
+    failure = mfa_code_error(outcome, status_code=status.HTTP_400_BAD_REQUEST)
     if ident is not None:
-        raise service.FailedAttempt(
-            ident,
-            HTTPException(status.HTTP_400_BAD_REQUEST, "incorrect code"),
-            locked_detail=_TOTP_CODE_LOCKED,
-        )
-    raise HTTPException(status.HTTP_400_BAD_REQUEST, "incorrect code")
+        raise service.FailedAttempt(ident, failure, locked_detail=_TOTP_CODE_LOCKED)
+    raise failure
 
 
 async def verify_step_up(

@@ -3,6 +3,7 @@ import { Check, Moon, MoreVertical, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, THEMES, customThemeGradient, darkCounterpart, useTheme, type CustomTheme, type ThemeDef } from "@taskboard/ui";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { AnchoredPopover } from "../features/AnchoredPopover";
 
 /** 3-dot menu next to "Theme": pick Light/Dark appearance and one of the
@@ -20,6 +21,7 @@ export function ThemeMenu() {
     setEditing(false);
   };
   const wrap = usePopupDismiss<HTMLDivElement>(open || editing, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
   // THEMES only lists each family's light id (see themes.ts), so comparing
   // `theme` straight against `opt.id` would leave every row unchecked while
   // in Dark mode. Reduce `theme` to its light-mode id first — the family the
@@ -106,7 +108,7 @@ export function ThemeMenu() {
             >
               <ThemeSwatch theme={opt} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{opt.name}</span>
-              {opt.id === activeFamily && <Check size={16} className="shrink-0 text-accent" />}
+              {opt.id === activeFamily && <Check size={16} className="shrink-0 text-accent-ink" />}
             </button>
           ))}
           <div className="my-1 h-px bg-border/60" />
@@ -120,13 +122,13 @@ export function ThemeMenu() {
             >
               <span className="h-9 w-14 shrink-0 rounded-md border border-border" style={{ background: customThemeGradient(customTheme.colors) }} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{t("settings:theme.custom.label")}</span>
-              {customThemeActive && <Check size={16} className="shrink-0 text-accent" />}
+              {customThemeActive && <Check size={16} className="shrink-0 text-accent-ink" />}
             </button>
           )}
           <button
             type="button"
             onClick={beginEditing}
-            className="mt-1 flex w-full items-center justify-center rounded-lg border border-dashed border-border px-2 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent-soft"
+            className="mt-1 flex w-full items-center justify-center rounded-lg border border-dashed border-border px-2 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-soft"
           >
             {customTheme ? t("settings:theme.custom.edit") : t("settings:theme.custom.create")}
           </button>
@@ -169,7 +171,7 @@ function CustomThemeBuilder({
               key={count}
               type="button"
               onClick={() => setColorCount(count)}
-              className={`h-7 w-7 rounded-md border text-xs ${colors.length === count ? "border-accent bg-accent-soft text-accent" : "border-border text-muted"}`}
+              className={`h-7 w-7 rounded-md border text-xs ${colors.length === count ? "border-accent bg-accent-soft text-accent-ink" : "border-border text-muted"}`}
             >
               {count}
             </button>
@@ -184,7 +186,7 @@ function CustomThemeBuilder({
               type="color"
               value={color}
               onChange={(event) => setColors((current) => current.map((value, colorIndex) => colorIndex === index ? event.target.value : value))}
-              className="h-10 w-full cursor-pointer rounded-lg border border-border bg-surface p-1"
+              className="h-10 w-full cursor-pointer rounded-lg border border-border-strong bg-surface p-1"
             />
           </label>
         ))}

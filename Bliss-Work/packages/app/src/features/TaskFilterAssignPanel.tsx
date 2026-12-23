@@ -69,9 +69,9 @@ export function TaskFilterAssignPanel({
             aria-selected={tab === id}
             aria-controls={`${baseId}-panel-${id}`}
             onClick={() => select(id)}
-            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink ${
               tab === id
-                ? "border-accent/40 bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent"
+                ? "border-accent/40 bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink"
                 : "border-transparent text-muted hover:text-fg"
             }`}
           >
@@ -92,7 +92,7 @@ export function TaskFilterAssignPanel({
           placeholder={t(`createTaskDialog.assign.${tab}Search`)}
           aria-label={t(`createTaskDialog.assign.${tab}SearchLabel`)}
           maxLength={100}
-          className="h-9 w-full rounded-xl border border-border bg-surface-2 pl-9 pr-3 text-sm text-fg placeholder:text-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+          className="h-9 w-full rounded-xl border border-border-strong bg-surface-2 pl-9 pr-3 text-sm text-fg placeholder:text-muted focus-visible:border-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
         />
       </div>
 
@@ -184,7 +184,7 @@ function ChannelList({
     >
       {list.items.map((c) => (
         <Row key={c.id} checked={filter.channelIds.has(c.id)} onToggle={() => onToggle(c.id)}>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
             <Hash size={16} aria-hidden />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{c.name}</span>

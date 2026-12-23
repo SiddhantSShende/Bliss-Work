@@ -241,7 +241,7 @@ export function CallSidebar({
           label={t("sidebar.end")}
           onClick={onEnd}
           title={t("sidebar.endCall")}
-          className="bg-danger text-white hover:bg-danger hover:brightness-90 hover:text-white"
+          className="bg-danger text-danger-fg hover:bg-danger hover:brightness-90 hover:text-danger-fg"
         />
         {onEndForEveryone && (
           <SidebarButton

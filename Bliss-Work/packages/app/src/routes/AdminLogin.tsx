@@ -126,7 +126,7 @@ export function AdminLogin() {
         <main className="relative w-full max-w-[420px]">
           <div className="mb-7 flex flex-col items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10">
-              <ShieldCheck size={24} className="text-accent" aria-hidden />
+              <ShieldCheck size={24} className="text-accent-ink" aria-hidden />
             </div>
             <div className="text-center">
               <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-fg sm:text-[24px]">
@@ -161,7 +161,7 @@ export function AdminLogin() {
                     required
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? "admin-login-error" : undefined}
-                    className="h-12 border-border bg-surface-2 pl-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
+                    className="h-12 border-border bg-surface-2 pl-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent-ink focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
                   />
                 </div>
               </div>
@@ -187,7 +187,7 @@ export function AdminLogin() {
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? "admin-login-error" : undefined}
                     data-custom-reveal=""
-                    className="h-12 border-border bg-surface-2 pl-11 pr-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
+                    className="h-12 border-border bg-surface-2 pl-11 pr-11 text-[15px] text-fg placeholder:text-muted transition-all duration-150 focus-visible:border-accent-ink focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25"
                   />
                   <button
                     type="button"

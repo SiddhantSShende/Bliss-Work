@@ -242,12 +242,12 @@ function ScheduledTaskCard({
   return (
     <GlassCard data-testid="task-card" className="flex min-w-0 flex-col p-3">
       <div className="flex min-w-0 items-start gap-2">
-        <CalendarClock size={17} className="mt-0.5 shrink-0 text-accent" />
+        <CalendarClock size={17} className="mt-0.5 shrink-0 text-accent-ink" />
         <div className="min-w-0 flex-1">
           <div className="line-clamp-2 break-words font-semibold text-fg">{schedule.title}</div>
-          <div className="mt-1 text-xs font-medium uppercase tracking-wide text-accent">{t("myTasksBoard.scheduled")}</div>
+          <div className="mt-1 text-xs font-medium uppercase tracking-wide text-accent-ink">{t("myTasksBoard.scheduled")}</div>
           {editing ? (
-            <Input type="datetime-local" value={editValue} min={new Date().toISOString().slice(0, 16)} onChange={(event) => setEditValue(event.target.value)} />
+            <Input aria-label={t("myTasksBoard.scheduled")} type="datetime-local" value={editValue} min={new Date().toISOString().slice(0, 16)} onChange={(event) => setEditValue(event.target.value)} />
           ) : (
             <div className="mt-1 text-sm text-muted">{date}</div>
           )}

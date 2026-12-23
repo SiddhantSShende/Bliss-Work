@@ -43,9 +43,9 @@ export function RankedBars({
       {rows.map((d) => (
         <li key={d.key} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-2">
           <span className="truncate text-sm text-fg" title={d.label}>{d.label}</span>
-          <span className="h-3 w-full overflow-hidden rounded-bar" style={{ background: "var(--color-chart-grid)" }}>
+          <span className="h-3 w-full overflow-hidden rounded-bar forced-color-adjust-none" style={{ background: "var(--color-chart-grid)" }}>
             <span
-              className="block h-full rounded-bar"
+              className="block h-full rounded-bar forced-color-adjust-none"
               style={{
                 width: `${Math.max(2, normalize(d.value, max) * 100)}%`,
                 background: "var(--color-chart-ink)",

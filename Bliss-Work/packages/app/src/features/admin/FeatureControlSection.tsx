@@ -162,7 +162,7 @@ export function FeatureControlSection({ api }: { api: AdminApi }) {
             Scope
             <select
               aria-label="Scope"
-              className="mt-1 block rounded-lg border border-border bg-surface-2 px-2 py-1.5 text-sm text-fg"
+              className="mt-1 block rounded-lg border border-border-strong bg-surface-2 px-2 py-1.5 text-sm text-fg"
               value={scope}
               onChange={(e) => setScope(e.target.value as Scope)}
             >
@@ -175,7 +175,7 @@ export function FeatureControlSection({ api }: { api: AdminApi }) {
               Organisation
               <select
                 aria-label="Organisation"
-                className="mt-1 block min-w-64 rounded-lg border border-border bg-surface-2 px-2 py-1.5 text-sm text-fg"
+                className="mt-1 block min-w-64 rounded-lg border border-border-strong bg-surface-2 px-2 py-1.5 text-sm text-fg"
                 value={orgId}
                 onChange={(e) => setOrgId(e.target.value)}
               >
@@ -219,7 +219,7 @@ export function FeatureControlSection({ api }: { api: AdminApi }) {
           {scope === "organization" && effective.data && (
             <Panel title="Effective for this organisation" description={`What ${orgName(orgId)}'s desktop clients are served right now, and why.`}>
               <table className="w-full text-xs">
-                <thead><tr className="text-left text-muted"><th className="py-1">Feature</th><th>State</th><th>Because</th></tr></thead>
+                <thead><tr className="text-left text-muted"><th scope="col" className="py-1">Feature</th><th scope="col">State</th><th scope="col">Because</th></tr></thead>
                 <tbody>
                   {Object.entries(effective.data.explain).map(([id, e]) => (
                     <tr key={id} className="border-t border-border/50">
@@ -312,7 +312,7 @@ function Editor({
         description="Shared: applies to Desktop, Android and iOS unless a platform layer below says otherwise. 'Inherit' removes this scope's opinion. A kill switch overrides everything below it and is itself reversible."
       >
         <table className="w-full text-xs">
-          <thead><tr className="text-left text-muted"><th className="py-1">Feature</th><th>Setting</th><th>Kill switch</th></tr></thead>
+          <thead><tr className="text-left text-muted"><th scope="col" className="py-1">Feature</th><th scope="col">Setting</th><th scope="col">Kill switch</th></tr></thead>
           <tbody>
             {cat.features.map((f) => (
               <tr key={f.id} className="border-t border-border/50 align-top">
@@ -360,7 +360,7 @@ function Editor({
           description={`Applied only to the ${PLATFORM_LABEL[p]} app, after the shared setting above. Features not wired into the ${PLATFORM_LABEL[p]} app are marked and have no effect there yet.`}
         >
           <table className="w-full text-xs">
-            <thead><tr className="text-left text-muted"><th className="py-1">Feature</th><th>{PLATFORM_LABEL[p]} setting</th><th>{PLATFORM_LABEL[p]} kill switch</th></tr></thead>
+            <thead><tr className="text-left text-muted"><th scope="col" className="py-1">Feature</th><th scope="col">{PLATFORM_LABEL[p]} setting</th><th scope="col">{PLATFORM_LABEL[p]} kill switch</th></tr></thead>
             <tbody>
               {cat.features.filter((f) => f.platforms.includes(p)).map((f) => {
                 const killedHere = draft.platformKills[p].includes(f.id);
@@ -592,7 +592,7 @@ function History({
         <p className="text-xs text-muted">No revisions yet — every feature is at its default.</p>
       ) : (
         <table className="w-full text-xs">
-          <thead><tr className="text-left text-muted"><th className="py-1">Version</th><th>When</th><th>Who</th><th>What / why</th><th /></tr></thead>
+          <thead><tr className="text-left text-muted"><th scope="col" className="py-1">Version</th><th scope="col">When</th><th scope="col">Who</th><th scope="col">What / why</th><th scope="col" /></tr></thead>
           <tbody>
             {state.data!.revisions.map((r) => (
               <tr key={r.id} className="border-t border-border/50 align-top">

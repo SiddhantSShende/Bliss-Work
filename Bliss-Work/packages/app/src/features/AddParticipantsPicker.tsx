@@ -74,7 +74,7 @@ export function AddParticipantsPicker({
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${tab === id ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`}
           >
             {label}
-            {count > 0 && <span className="ml-1.5 rounded-pill bg-accent-soft px-1.5 text-xs text-accent">{count}</span>}
+            {count > 0 && <span className="ml-1.5 rounded-pill bg-accent-soft px-1.5 text-xs text-accent-ink">{count}</span>}
           </button>
         ))}
       </div>
@@ -169,7 +169,7 @@ function SelectedChip({
         type="button"
         aria-label={removeLabel}
         onClick={onRemove}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-pill text-muted hover:bg-border hover:text-fg"
+        className="-my-1 -mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-pill text-muted hover:bg-border hover:text-fg"
       >
         <X size={11} aria-hidden />
       </button>

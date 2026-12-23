@@ -1,0 +1,43 @@
+{
+  "section": {
+    "title": "Mein Konto löschen",
+    "description": "Ihre persönlichen Daten dauerhaft löschen und sich überall abmelden. Das lässt sich nicht rückgängig machen.",
+    "button": "Mein Konto löschen"
+  },
+  "dialog": {
+    "title": "Konto löschen?",
+    "intro": "Dadurch werden Ihr Name, Ihre E-Mail-Adresse, Ihr Profilfoto und Ihr Passwort dauerhaft gelöscht, Sie werden auf allen Geräten abgemeldet und aus allen Ihren Arbeitsbereichen entfernt. Das geschieht sofort, lässt sich nicht rückgängig machen und hat keine Karenzzeit.",
+    "kept": "Nachrichten und Aufgaben, die Sie verfasst haben, bleiben in Ihren Arbeitsbereichen und werden als „Gelöschter Benutzer“ angezeigt. Sicherheitsprotokolle, die Sie nur über eine anonyme ID identifizieren, bleiben erhalten.",
+    "activityHint": "Desktop-Aktivitäten, die Ihr Workspace in der Windows-App erfasst hat, werden beim Löschen Ihres Kontos nicht gelöscht. Die Datenschutzerklärung erläutert, wie lange sie gespeichert werden.",
+    "checking": "Es wird geprüft, ob Ihr Konto gelöscht werden kann…",
+    "checkFailed": "Ihr Konto konnte nicht geprüft werden. Bitte versuchen Sie es erneut.",
+    "retry": "Erneut versuchen",
+    "passwordLabel": "Ihr Passwort",
+    "codeLabel": "Authentifizierungscode",
+    "backupCodeLabel": "Backup-Code",
+    "useBackupCode": "Stattdessen einen Backup-Code verwenden",
+    "useAuthCode": "Stattdessen einen Authentifizierungscode verwenden",
+    "confirmLabel": "Geben Sie zur Bestätigung {{phrase}} ein",
+    "cancel": "Abbrechen",
+    "submit": "Mein Konto endgültig löschen"
+  },
+  "blocked": {
+    "title": "Sie können Ihr Konto noch nicht löschen",
+    "owner_transfer_required": "Sie sind Inhaber von „{{org}}“, das noch weitere Mitglieder hat. Übertragen Sie zuerst die Inhaberschaft auf ein anderes Mitglied.",
+    "last_admin": "Sie sind der einzige Administrator von „{{org}}“. Machen Sie zuerst ein anderes Mitglied zum Administrator.",
+    "sole_member": "Sie sind das einzige Mitglied von „{{org}}“. Löschen Sie zuerst diesen Arbeitsbereich und danach Ihr Konto.",
+    "workspace_deletion_pending": "„{{org}}“ ist bereits zur Löschung vorgemerkt und Sie sind das einzige Mitglied. Sie können Ihr Konto löschen, sobald diese Löschung abgeschlossen ist.",
+    "switchHint": "Falls es nicht Ihr aktueller Arbeitsbereich ist, wechseln Sie zuerst dorthin.",
+    "openOrg": "Organisationseinstellungen öffnen"
+  },
+  "errors": {
+    "wrongPassword": "Dieses Passwort ist nicht korrekt.",
+    "wrongCredentials": "Das Passwort oder der Code ist nicht korrekt.",
+    "locked": "Zu viele Versuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+    "confirmation": "Geben Sie den Bestätigungstext genau wie angezeigt ein.",
+    "generic": "Ihr Konto konnte nicht gelöscht werden. Es wurde nichts geändert. Versuchen Sie es erneut oder wenden Sie sich an den Support."
+  },
+  "toasts": {
+    "deleted": "Ihr Konto wurde gelöscht."
+  }
+}

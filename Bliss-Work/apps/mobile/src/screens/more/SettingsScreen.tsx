@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, Bell, Eye, HelpCircle, Info, Palette, ShieldCheck } from 'lucide-react-native';
+import { SUPPORT_EMAIL, LEGAL_URLS } from '@taskboard/shared';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -15,7 +16,7 @@ import { ThemePickerModal } from './ThemePickerModal';
 import { NotificationsSheet } from '../chats/NotificationsSheet';
 import { padForBar, useBarInset } from '../../navigation/barInset';
 
-const SUPPORT_EMAIL = 'siddhant.shende@consultrnr.com';
+// Support address and public legal URLs are shared with web/desktop (packages/shared/src/legal.ts).
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'Settings'>;
 
@@ -119,6 +120,28 @@ export function SettingsScreen({ navigation }: Props) {
           action={
             <Pressable onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`)} style={styles.linkBtn} accessibilityRole="button">
               <Text style={styles.linkBtnText}>Contact</Text>
+            </Pressable>
+          }
+        />
+        <SettingRow
+          colors={colors}
+          icon={<ShieldCheck size={18} color={colors.muted} />}
+          title="Privacy Policy"
+          description="How BlissWork handles personal data. Opens in your browser."
+          action={
+            <Pressable onPress={() => void Linking.openURL(LEGAL_URLS.privacyPolicy)} style={styles.linkBtn} accessibilityRole="link" accessibilityLabel="Privacy Policy">
+              <Text style={styles.linkBtnText}>Read</Text>
+            </Pressable>
+          }
+        />
+        <SettingRow
+          colors={colors}
+          icon={<Info size={18} color={colors.muted} />}
+          title="Terms of Service"
+          description="The terms for using BlissWork. Opens in your browser."
+          action={
+            <Pressable onPress={() => void Linking.openURL(LEGAL_URLS.termsOfService)} style={styles.linkBtn} accessibilityRole="link" accessibilityLabel="Terms of Service">
+              <Text style={styles.linkBtnText}>Read</Text>
             </Pressable>
           }
         />

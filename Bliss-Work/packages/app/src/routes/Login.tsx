@@ -36,8 +36,18 @@ export function Login() {
   const needsCaptcha = captchaForced || !isCaptchaExemptPlatform(platform);
   const captcha = useCaptcha(needsCaptcha);
 
+  // The failure is ALSO written into the form (role="alert", wired to the fields with
+  // aria-invalid/aria-describedby): a toast alone times out and is not tied to the inputs,
+  // which fails WCAG 3.3.1 for a screen-reader or keyboard user (A-17).
+  const [formError, setFormError] = useState<string | null>(null);
+  const report = (title: string, opts?: { description?: string }) => {
+    toast.error(title, opts);
+    setFormError(opts?.description ? `${title} ${opts.description}` : title);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     const captchaId = needsCaptcha ? captcha.captchaId : null;
     if (needsCaptcha && !captchaId) return;
     setBusy(true);
@@ -64,27 +74,27 @@ export function Login() {
       // not 8001), a CORS rejection and a 500 all look identical to fetch's
       // caller. Only 401 is actually about the credentials.
       if (err instanceof ApiError && err.status === 401) {
-        toast.error(t("login.errors.invalidCredentials"));
+        report(t("login.errors.invalidCredentials"));
       } else if (err instanceof ApiError && err.status === 400 && !needsCaptcha) {
         setCaptchaForced(true);
-        toast.error(t("login.errors.securityCheckRequiredTitle"), {
+        report(t("login.errors.securityCheckRequiredTitle"), {
           description: t("login.errors.securityCheckRequiredDescription"),
         });
       } else if (err instanceof ApiError && err.status === 400) {
-        toast.error(t("login.errors.incorrectSecurityCheckTitle"), {
+        report(t("login.errors.incorrectSecurityCheckTitle"), {
           description: t("login.errors.incorrectSecurityCheckDescription"),
         });
       } else if (err instanceof ApiError && err.status === 429) {
-        toast.error(t("login.errors.tooManyAttemptsTitle"), {
+        report(t("login.errors.tooManyAttemptsTitle"), {
           description: t("login.errors.tooManyAttemptsDescription"),
         });
       } else if (err instanceof ApiError) {
-        toast.error(t("login.errors.signInFailedTitle"), {
+        report(t("login.errors.signInFailedTitle"), {
           description: t("login.errors.signInFailedDescription", { status: err.status }),
         });
       } else {
         // fetch itself threw: DNS, connection refused, TLS, CORS preflight.
-        toast.error(t("login.errors.cantReachServerTitle"), {
+        report(t("login.errors.cantReachServerTitle"), {
           description: t("login.errors.cantReachServerDescription"),
         });
       }
@@ -110,8 +120,12 @@ export function Login() {
             />
             <Input
               type="email"
+              name="email"
+              autoComplete="username"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
+              aria-invalid={formError ? true : undefined}
+              aria-describedby={formError ? "login-error" : undefined}
               placeholder={t("login.emailPlaceholder")}
               className="pl-10"
               autoFocus
@@ -128,8 +142,12 @@ export function Login() {
             />
             <Input
               type={reveal ? "text" : "password"}
+              name="password"
+              autoComplete="current-password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
+              aria-invalid={formError ? true : undefined}
+              aria-describedby={formError ? "login-error" : undefined}
               placeholder="••••••••"
               className="pl-10 pr-10"
               required
@@ -147,11 +165,16 @@ export function Login() {
           </div>
         </Field>
         <div className="-mt-1 text-right">
-          <Link to="/forgot-password" className="text-sm font-medium text-accent hover:underline">
+          <Link to="/forgot-password" className="text-sm font-medium text-accent-ink hover:underline">
             {t("login.forgotPassword")}
           </Link>
         </div>
         {needsCaptcha && <CaptchaField captcha={captcha} />}
+        {formError && (
+          <p id="login-error" role="alert" className="text-sm font-medium text-danger">
+            {formError}
+          </p>
+        )}
         <Button
           type="submit"
           loading={busy}
@@ -163,7 +186,7 @@ export function Login() {
         </Button>
         <p className="text-center text-sm text-muted">
           {t("login.needWorkspace")}{" "}
-          <Link to="/onboarding" className="font-medium text-accent hover:underline">
+          <Link to="/onboarding" className="font-medium text-accent-ink hover:underline">
             {t("login.createOne")}
           </Link>
         </p>

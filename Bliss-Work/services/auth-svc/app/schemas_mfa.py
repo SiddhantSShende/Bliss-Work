@@ -23,6 +23,11 @@ class MfaPendingDTO(BaseModel):
     # True once past the org's mfa_grace_period_ends_at with no enrollment —
     # the client must route straight into enrollment, not a challenge screen.
     enrollmentRequired: bool = False
+    # Set only when this challenge was minted by accepting an invitation: the org the person just joined.
+    # The challenge signs them into the org that OWNS the enrolled factor (the new membership has none), so
+    # the client uses this to take them on to the org they actually came for, through the ordinary
+    # MFA-gated org switch. Additive and optional.
+    joinedOrgId: str | None = None
 
 
 class MfaChallengeRequest(BaseModel):

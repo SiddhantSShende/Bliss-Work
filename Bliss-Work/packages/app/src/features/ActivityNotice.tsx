@@ -16,7 +16,9 @@ import { Eye, X } from "lucide-react";
  * link into the member's own record stays permanently in Settings, so dismissing
  * hides the reminder, never the access.
  */
-const SEEN_KEY = "tb:activity-notice-seen";
+// Bumped (…-2) when the wording started to name the foreground application and idle state
+// (MSA-07/MSA-08): everyone who dismissed the shorter text sees the accurate one once.
+const SEEN_KEY = "tb:activity-notice-seen-2";
 
 export function ActivityNotice() {
   const { t } = useTranslation(["shell", "common"]);
@@ -42,7 +44,7 @@ export function ActivityNotice() {
   };
 
   return (
-    <div className="mx-2 mt-2 flex items-start gap-2 rounded-xl bg-accent-soft px-3 py-2.5 text-xs leading-relaxed text-accent">
+    <div className="mx-2 mt-2 flex items-start gap-2 rounded-xl bg-accent-soft px-3 py-2.5 text-xs leading-relaxed text-accent-ink">
       <Eye size={14} className="mt-0.5 shrink-0" />
       <p className="min-w-0 flex-1">
         {t("shell:activityNotice.message", { brand: "BlissWork" })}{" "}

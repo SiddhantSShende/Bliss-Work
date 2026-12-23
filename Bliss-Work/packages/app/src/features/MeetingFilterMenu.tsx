@@ -16,6 +16,7 @@ import { useRef } from "react";
 import { Check, Filter } from "lucide-react";
 import type { CallDTO } from "@taskboard/shared";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { AnchoredPopover } from "./AnchoredPopover";
 import {
   meetingKindLabel,
@@ -41,6 +42,7 @@ export function MeetingFilterMenu({
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => onOpenChange(false);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
   const active = isFiltering(value);
 
   const toggleKind = (kind: CallDTO["kind"]) => {
@@ -59,7 +61,7 @@ export function MeetingFilterMenu({
         aria-expanded={open}
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition-colors ${
           active
-            ? "border-accent/40 bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent"
+            ? "border-accent/40 bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink"
             : "border-border bg-surface text-fg hover:bg-surface-2"
         }`}
       >
@@ -100,7 +102,7 @@ export function MeetingFilterMenu({
             <button
               type="button"
               onClick={() => onChange(NO_MEETING_FILTER)}
-              className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium text-accent hover:bg-accent-soft"
+              className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium text-accent-ink hover:bg-accent-soft"
             >
               {t("filterMenu.clear")}
             </button>

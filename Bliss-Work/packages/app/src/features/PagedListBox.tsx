@@ -89,7 +89,7 @@ export function PagedListBox({
           <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-muted">
             <AlertCircle size={18} aria-hidden />
             {copy.error}
-            <button type="button" onClick={onRetry} className="rounded-lg px-2 py-1 font-medium text-accent hover:bg-accent-soft">
+            <button type="button" onClick={onRetry} className="rounded-lg px-2 py-1 font-medium text-accent-ink hover:bg-accent-soft">
               {copy.retry}
             </button>
           </div>
@@ -106,7 +106,7 @@ export function PagedListBox({
             {isError && (
               <li className="flex items-center justify-center gap-2 py-3 text-xs text-muted" role="alert">
                 {copy.error}
-                <button type="button" onClick={onRetry} className="font-medium text-accent hover:underline">
+                <button type="button" onClick={onRetry} className="font-medium text-accent-ink hover:underline">
                   {copy.retry}
                 </button>
               </li>

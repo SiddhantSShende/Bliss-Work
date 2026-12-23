@@ -61,7 +61,7 @@ export function ChatSearchBar({
           }}
           placeholder={effectivePlaceholder}
           aria-label={t("chatSearchBar.ariaLabel")}
-          className={`w-full rounded-lg border border-border bg-surface-2 py-1.5 pl-9 text-sm text-fg outline-none focus:border-accent ${value ? "pr-9" : "pr-3"}`}
+          className={`w-full rounded-lg border border-border-strong bg-surface-2 py-1.5 pl-9 text-sm text-fg outline-none focus:border-accent-ink ${value ? "pr-9" : "pr-3"}`}
         />
         {value && (
           <button

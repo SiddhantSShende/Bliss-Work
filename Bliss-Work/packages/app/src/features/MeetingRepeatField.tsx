@@ -17,7 +17,7 @@ import type { PickerTone } from "./pickerTone";
 
 /** The same control chrome as the title input in NewMeetingDialog; the colours come
  *  from the tone (see meetingTone.ts). */
-const CONTROL = "rounded-lg border px-3 py-2 text-sm outline-none";
+const CONTROL = "rounded-lg border px-3 py-2 text-sm outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink";
 
 const REPEAT_OPTIONS: readonly { value: RepeatKind; key: string }[] = [
   { value: "NONE", key: "none" },

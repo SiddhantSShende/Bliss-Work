@@ -86,7 +86,7 @@
     "member": "Miembro"
   },
   "activityNotice": {
-    "message": "Tu actividad en {{brand}} se registra para que tú y los administradores de tu espacio de trabajo puedan revisarla.",
+    "message": "Su actividad en {{brand}} se registra para que usted y los administradores de su espacio de trabajo puedan revisarla. En la aplicación de escritorio para Windows, cuando su espacio de trabajo tiene activado el seguimiento de la actividad, esto incluye el nombre de la aplicación en primer plano y si su equipo está inactivo.",
     "seeRecorded": "Ver qué se registra"
   },
   "listPane": {

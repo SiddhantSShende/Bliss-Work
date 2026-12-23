@@ -67,7 +67,8 @@ export function buildPlatformConfig(bridge: Bridge, endpoints: Endpoints, queues
     openAttachment: (url, fileName) => bridge.openAttachment(url, fileName),
     hasPreciseLocation: () => bridge.hasPreciseLocation(),
     osActivityTracking: bridge.osActivityTracking,
-    drainActivitySpans: bridge.osActivityTracking ? () => bridge.drainActivitySpans() : undefined,
+    drainActivitySpans: bridge.osActivityTracking ? (final) => bridge.drainActivitySpans(final) : undefined,
+    setActivityCapture: bridge.osActivityTracking ? (enabled) => bridge.setActivityCapture(enabled) : undefined,
     readOsInput: bridge.readOsInput ? () => bridge.readOsInput!() : undefined,
     activityPlatform: bridge.activityPlatform,
     // Forwarded only when the host actually has one, so `config.openLocationSettings`

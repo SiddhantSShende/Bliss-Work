@@ -10,6 +10,10 @@
 //! every field length is bounded. Time credited to the session is decided by the server (see
 //! `sessions.rs`), and a retried batch (`clientEventId`) is not credited twice (`beacon_batches`).
 //!
+//! What may be stored is decided by `tracking::classify` (audit MSA-08): with the org's tracking switch off, only
+//! security/audit records are stored (the OS-capture actions `app.focus` / `os.idle` never). Dropped events are
+//! silent (no error, not in `accepted`) and feed nothing downstream.
+//!
 //! In ONE tenant-scoped transaction: claim the batch, open/touch the session, insert the events and
 //! their security mirrors, restate the beacon as legacy-derived intervals (skipped when the org has
 //! interval tracking off, so switching it off really does stop it), close the session if `ended`, commit.
@@ -46,7 +50,8 @@ use crate::api::{ApiState, TelemetryCryptor, WriteLimits, authenticate, parse_cl
 use crate::audit::{file_audit_event, forward_file_events};
 use crate::intervals::INTERVAL_NAMESPACE;
 use crate::sessions::{Beat, close, open_or_touch_detail};
-use crate::settings::{AuditError, client_ip, header, load_settings, read_json};
+use crate::settings::{AuditError, client_ip, header, read_json};
+use crate::tracking::{Disposition, classify, load_state};
 use crate::validate::{
     Errors, bool_field, custom_error, index_loc, int_field, loc_of, object_at, required_string,
     string_field, value_error,
@@ -232,7 +237,7 @@ pub async fn process_beacon(
             "beacon_reserved_action_dropped"
         );
     }
-    let rows: Vec<ActivityRow> = offered
+    let candidates: Vec<ActivityRow> = offered
         .iter()
         .map(|event| ActivityRow {
             org_id: org,
@@ -259,9 +264,37 @@ pub async fn process_beacon(
             client_event_id: event.client_event_id.clone(),
         })
         .collect();
+    // What may be STORED is decided here, before anything is written, from the org's tracking switch, read now
+    // (a switch-off applies to the next request). See `tracking::classify` for the rule. A dropped event is dropped silently: no error, not counted in `accepted`, and (because
+    // every later step starts from `rows`) never an interval, a rollup input or a session. Only counts are
+    // logged, never what the events said.
+    let tracking = load_state(&mut tx, org).await;
+    let mut rows: Vec<ActivityRow> = Vec::with_capacity(candidates.len());
+    // File open/download sources kept ONLY as their derived security row (org tracking off).
+    let mut audit_only: Vec<ActivityRow> = Vec::new();
+    let mut dropped = 0usize;
+    for row in candidates {
+        match classify(&row.action, &row.category, tracking) {
+            Disposition::Store => rows.push(row),
+            Disposition::MirrorOnly => audit_only.push(row),
+            Disposition::Drop => dropped += 1,
+        }
+    }
+    if dropped > 0 || !audit_only.is_empty() {
+        tracing::info!(
+            dropped,
+            audit_only = audit_only.len(),
+            org_enabled = tracking.org_enabled,
+            "beacon_tracking_events_filtered"
+        );
+    }
     // One security row per file open/download, written in the SAME call so the pair lands (or is
     // skipped as a retry) together.
-    let mirrors: Vec<ActivityRow> = rows.iter().filter_map(security_mirror_of).collect();
+    let mirrors: Vec<ActivityRow> = rows
+        .iter()
+        .chain(audit_only.iter())
+        .filter_map(security_mirror_of)
+        .collect();
     let mut all = rows.clone();
     all.extend(mirrors.iter().cloned());
     let inserted = insert_events(&mut tx, cryptor, limits, &all).await?;
@@ -275,7 +308,7 @@ pub async fn process_beacon(
     // The same beacon, restated as intervals so it can be reconciled with the cursor engine's. Built
     // from what the server CREDITED, never from what the client claimed, and only from events that
     // actually landed (a retried batch derives nothing twice).
-    if load_settings(&mut tx, org).await?.enabled {
+    if tracking.org_enabled {
         let batch_key = beacon
             .client_event_id
             .clone()

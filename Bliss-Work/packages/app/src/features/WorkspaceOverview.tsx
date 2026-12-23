@@ -116,7 +116,7 @@ export function WorkspaceOverview() {
           value={projectId}
           onChange={(e) => setProjectId(e.target.value)}
           aria-label={t("tasks:analyticsHub.overview.projectFilterLabel")}
-          className="h-9 max-w-[12rem] rounded-xl border border-border bg-surface px-3 text-sm text-fg focus-visible:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25"
+          className="h-9 max-w-[12rem] rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg focus-visible:outline-none focus-visible:border-accent-ink focus-visible:ring-2 focus-visible:ring-accent/25"
         >
           <option value="">{t("tasks:analyticsHub.overview.allProjects")}</option>
           {projects.map((p) => (

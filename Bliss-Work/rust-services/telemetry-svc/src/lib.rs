@@ -20,5 +20,6 @@ pub mod sessions;
 pub mod settings;
 pub mod timeline;
 pub mod trace;
+pub mod tracking;
 pub mod validate;
 pub mod workers;

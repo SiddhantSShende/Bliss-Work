@@ -33,6 +33,8 @@ const (
 	TypeNotificationCreated   = "notification.created"
 	TypeNotificationRead      = "notification.read"
 	TypeOrgDeleted            = "org.deleted"
+	// TypeUserAnonymised: the person deleted their account (auth-svc, one per membership).
+	TypeUserAnonymised = "user.anonymised"
 	// The Owner is told about their organization's scheduled deletion (auth-svc
 	// app/org_delete_notices.py). Read-only here: these events never change
 	// ownership or the deletion itself.

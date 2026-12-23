@@ -354,6 +354,8 @@ class TaskSvcConsumer:
             await self._handle_user_created(event)
         elif event_type in ("user.deactivated", "user.reactivated", "user.removed"):
             await self._handle_membership_changed(event, active=event_type == "user.reactivated")
+        elif event_type == "user.anonymised":
+            await self._handle_user_anonymised(event)
         elif event_type == "channel.member.joined":
             await self._handle_channel_member_joined(event)
         elif event_type == "org.deleted":
@@ -458,6 +460,57 @@ class TaskSvcConsumer:
             )
             await db.commit()
             log.info("user_projection_membership_changed", user_id=user_id, active=active)
+
+    async def _handle_user_anonymised(self, event: dict) -> None:
+        """Account deletion in auth-svc → replace the mirror's name with the tombstone and drop the user's roster state.
+
+        Tasks, comments and reviews the person wrote stay (they belong to the workspace and other members' work
+        depends on them); they now render as the tombstone name. The projection row is kept and inactive.
+
+        Ordering: auth-svc emits user.removed and user.anonymised in ONE transaction, so their occurredAt can be the
+        same millisecond and the strict `<` guard used for membership events would drop the tombstone. A tombstone
+        must always win over earlier names, and nothing may overwrite it later (a delayed user.created is older than
+        the stored source_occurred_at, which only ever moves forward here), so the write is unconditional on the
+        name and monotonic on the timestamp.
+        """
+        event_id = event.get("eventId")
+        org_id = event.get("orgId")
+        user_id = event.get("userId")
+        occurred_at = event.get("occurredAt")
+        if not (event_id and org_id and user_id and occurred_at):
+            return
+        username = str(event.get("username") or "")
+        display_name = str(event.get("displayName") or "")
+        occurred_at = datetime.fromisoformat(str(occurred_at).replace("Z", "+00:00"))
+
+        async with session() as db:
+            await set_bypass_rls(db)
+            if await _claim(db, event_id) is False:
+                return
+            await db.execute(
+                text(
+                    "INSERT INTO user_projection "
+                    "(user_id, org_id, username, display_name, active, source_occurred_at) "
+                    "VALUES (:uid, :org, :username, :display_name, false, CAST(:occurred_at AS timestamptz)) "
+                    "ON CONFLICT (user_id) DO UPDATE SET "
+                    "username = EXCLUDED.username, display_name = EXCLUDED.display_name, active = false, "
+                    "source_occurred_at = GREATEST(user_projection.source_occurred_at, EXCLUDED.source_occurred_at)"
+                ),
+                {
+                    "uid": user_id,
+                    "org": org_id,
+                    "username": username,
+                    "display_name": display_name,
+                    "occurred_at": occurred_at,
+                },
+            )
+            # The admin's "hide from Available" curation rows naming this person (as hidden user or as the curator).
+            await db.execute(
+                text("DELETE FROM availability_hidden WHERE org_id = :org AND (user_id = :uid OR hidden_by = :uid)"),
+                {"org": org_id, "uid": user_id},
+            )
+            await db.commit()
+            log.info("user_projection_anonymised", user_id=user_id)
 
     async def _handle_channel_member_joined(self, event: dict) -> None:
         """Retroactive task assignment.

@@ -206,7 +206,7 @@ export function ForwardToDialog({
     >
       {preview && (
         <div className="mb-3 flex items-start gap-2 rounded-xl bg-surface-2 p-2.5 text-xs text-muted">
-          <Forward size={14} className="mt-0.5 shrink-0 text-accent" />
+          <Forward size={14} className="mt-0.5 shrink-0 text-accent-ink" />
           <span className="line-clamp-2 break-words">
             {sourceMessageIds.length > 1 && t("forwardTo.messagesPrefix", { count: sourceMessageIds.length })}
             {readablePrefix(preview) || preview}
@@ -219,7 +219,7 @@ export function ForwardToDialog({
           size={15}
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
         />
-        <Input
+        <Input aria-label={t("forwardTo.searchPlaceholder")}
           className="h-9 pl-9"
           placeholder={t("forwardTo.searchPlaceholder")}
           value={query}
@@ -233,7 +233,7 @@ export function ForwardToDialog({
           <span>{t("forwardTo.selectedCount", { count: selected.size })}</span>
           <button
             type="button"
-            className="font-medium text-accent hover:text-accent-strong"
+            className="font-medium text-accent-ink hover:text-accent-strong"
             onClick={() => setSelected(new Set())}
           >
             {t("forwardTo.clearSelection")}
@@ -260,11 +260,11 @@ export function ForwardToDialog({
                   type="button"
                   aria-pressed={on}
                   onClick={() => toggle(key)}
-                  className={`${row} ${on ? "bg-accent-soft text-accent" : "text-fg hover:bg-surface-2"}`}
+                  className={`${row} ${on ? "bg-accent-soft text-accent-ink" : "text-fg hover:bg-surface-2"}`}
                 >
                   <Avatar name={u.displayName || u.username} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{u.displayName || u.username}</span>
-                  {on && <Check size={15} className="shrink-0 text-accent" />}
+                  {on && <Check size={15} className="shrink-0 text-accent-ink" />}
                 </button>
               );
             })}
@@ -285,11 +285,11 @@ export function ForwardToDialog({
                   type="button"
                   aria-pressed={on}
                   onClick={() => toggle(key)}
-                  className={`${row} ${on ? "bg-accent-soft text-accent" : "text-fg hover:bg-surface-2"}`}
+                  className={`${row} ${on ? "bg-accent-soft text-accent-ink" : "text-fg hover:bg-surface-2"}`}
                 >
                   <Hash size={15} className="shrink-0 text-muted" />
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                  {on && <Check size={15} className="shrink-0 text-accent" />}
+                  {on && <Check size={15} className="shrink-0 text-accent-ink" />}
                 </button>
               );
             })}

@@ -140,7 +140,7 @@ export function ScheduleCallDialog({
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={200}
                 placeholder={scope.kind === "channel" ? t("schedule.placeholderChannel") : t("schedule.placeholderDirect")}
-                className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-fg outline-none focus:border-accent"
+                className="rounded-lg border border-border-strong bg-surface-2 px-3 py-2 text-sm text-fg outline-none focus:border-accent-ink"
               />
             </label>
 
@@ -180,7 +180,7 @@ export function ScheduleCallDialog({
                   type="datetime-local"
                   value={when}
                   onChange={(e) => setWhen(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-surface-2 py-2 pl-12 pr-3 text-sm text-fg outline-none focus:border-accent"
+                  className="w-full rounded-lg border border-border-strong bg-surface-2 py-2 pl-12 pr-3 text-sm text-fg outline-none focus:border-accent-ink"
                 />
               </div>
             </label>

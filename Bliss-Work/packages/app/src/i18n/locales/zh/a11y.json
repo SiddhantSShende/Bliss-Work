@@ -1,0 +1,44 @@
+{
+  "skipToMain": "跳到主要内容",
+  "nav": {
+    "main": "主导航"
+  },
+  "labels": {
+    "message": "消息",
+    "mailSubject": "主题",
+    "reviewFeedback": "反馈",
+    "password": "密码",
+    "newPassword": "新密码",
+    "monthlyRule": "每月重复规则",
+    "dayOfMonth": "每月几号",
+    "weekOfMonth": "每月第几周",
+    "weekday": "星期几",
+    "occurrenceCount": "重复次数",
+    "endDate": "结束日期"
+  },
+  "lightbox": {
+    "zoom": "缩放图片"
+  },
+  "notifications": {
+    "withUnread": "通知，{{count}} 条未读"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "新消息"
+  },
+  "tables": {
+    "workload": "按人员划分的工作量"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "要撤销 {{scope}} 豁免吗？",
+      "body": "此操作立即生效，并记录到审计日志。现有使用计数将保留。",
+      "reasonLabel": "撤销原因",
+      "reasonRequired": "必须填写撤销原因。",
+      "done": "豁免已撤销",
+      "failed": "无法撤销豁免。",
+      "cancel": "取消",
+      "confirm": "撤销"
+    }
+  }
+}

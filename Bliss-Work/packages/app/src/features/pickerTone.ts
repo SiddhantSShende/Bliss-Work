@@ -21,7 +21,7 @@ export interface PickerClasses {
 
 export const PICKER_TONES: Record<PickerTone, PickerClasses> = {
   theme: {
-    input: "border-border bg-surface-2 text-fg focus:border-accent",
+    input: "border-border bg-surface-2 text-fg focus:border-accent-ink",
     icon: "text-muted",
     list: "border-border",
     muted: "text-muted",
@@ -32,7 +32,7 @@ export const PICKER_TONES: Record<PickerTone, PickerClasses> = {
   },
   light: {
     input:
-      "border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:border-accent focus:ring-1 focus:ring-accent",
+      "border-gray-300 bg-white text-gray-900 placeholder:text-muted focus:border-accent-ink focus:ring-1 focus:ring-accent-ink",
     icon: "text-gray-400",
     list: "border-gray-200 bg-white",
     muted: "text-gray-500",

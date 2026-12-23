@@ -55,7 +55,7 @@ export function PlatformsSection({ api, filters }: { api: AdminApi; filters: Adm
           <div key={platform.key} className="rounded-2xl border border-border/70 bg-surface p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-fg">
-                {platform.key === "desktop" ? <MonitorSmartphone className="h-4 w-4 text-accent" /> : <Globe2 className="h-4 w-4 text-accent" />}
+                {platform.key === "desktop" ? <MonitorSmartphone className="h-4 w-4 text-accent-ink" /> : <Globe2 className="h-4 w-4 text-accent-ink" />}
                 {platform.platform}
               </div>
               <StatusBadge status={platform.available ? "connected" : "not_connected"} />
@@ -170,7 +170,7 @@ export function ModulesSection({ api, filters }: { api: AdminApi; filters: Admin
         actions={
           <select
             aria-label="Rank modules by"
-            className="h-9 rounded-xl border border-border bg-surface px-3 text-xs text-fg"
+            className="h-9 rounded-xl border border-border-strong bg-surface px-3 text-xs text-fg"
             value={rankBy}
             onChange={(event) => setRankBy(event.target.value)}
           >
@@ -277,17 +277,17 @@ export function GeoSection({ api, filters }: { api: AdminApi; filters: AdminFilt
 
       <div className="grid gap-3 md:grid-cols-3">
         <div className="rounded-2xl border border-border/70 bg-surface p-4">
-          <MapPinned className="h-5 w-5 text-accent" />
+          <MapPinned className="h-5 w-5 text-accent-ink" />
           <p className="mt-2 text-sm font-semibold text-fg">Country / region / city</p>
           <p className="mt-1 text-xs text-muted">Not available — no licensed GeoIP database is configured.</p>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface p-4">
-          <Globe2 className="h-5 w-5 text-accent" />
+          <Globe2 className="h-5 w-5 text-accent-ink" />
           <p className="mt-2 text-sm font-semibold text-fg">Network prefixes</p>
           <p className="mt-1 text-xs text-muted">Coarse /24 (IPv4) or /48 (IPv6) buckets already stored in plaintext.</p>
         </div>
         <div className="rounded-2xl border border-border/70 bg-surface p-4">
-          <LockKeyhole className="h-5 w-5 text-accent" />
+          <LockKeyhole className="h-5 w-5 text-accent-ink" />
           <p className="mt-2 text-sm font-semibold text-fg">Full IP addresses</p>
           <p className="mt-1 text-xs text-muted">{data.data.fullIpAccess.reason}</p>
         </div>

@@ -56,7 +56,7 @@ export function TaskPinToggle({ taskId }: { taskId: string }) {
     <button
       type="button"
       className={`app-no-drag inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-        pinned ? "bg-accent-soft text-accent hover:bg-accent-soft/70" : "text-muted hover:bg-surface-2 hover:text-fg"
+        pinned ? "bg-accent-soft text-accent-ink hover:bg-accent-soft/70" : "text-muted hover:bg-surface-2 hover:text-fg"
       }`}
       title={label}
       aria-label={label}

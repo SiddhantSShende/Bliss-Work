@@ -96,7 +96,7 @@ export function CreateReviewDialog({
 
         <div>
           <div className="mb-1.5 text-sm font-medium text-fg">{t("createReviewDialog.feedback")}</div>
-          <Textarea
+          <Textarea aria-label={t("a11y:labels.reviewFeedback")}
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={4000}

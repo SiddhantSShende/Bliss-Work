@@ -97,3 +97,62 @@ async def test_purge_org_is_idempotent_on_an_org_with_nothing_to_delete():
     # A redelivered org.deleted event, or one for an org with no telemetry data
     # at all, must be a harmless no-op — not an error.
     await purge_org(str(uuid.uuid4()))
+
+
+# ── Drift guard + "a deleted org stays deleted" (added with migration 0016_purged_orgs_guard) ───────────
+async def _org_tables_in_schema() -> set[str]:
+    from app.db import session, set_bypass_rls
+
+    async with session() as db:
+        await set_bypass_rls(db)
+        rows = (
+            await db.execute(
+                text(
+                    "SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid "
+                    "AND a.attname = 'org_id' AND NOT a.attisdropped "
+                    "WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition "
+                    "AND c.relnamespace = 'public'::regnamespace AND c.relname <> 'purged_orgs'"
+                )
+            )
+        ).scalars().all()
+    return set(rows)
+
+
+async def test_every_org_scoped_table_is_in_the_purge_list():
+    from app.org_purge import _TABLES
+
+    missing = sorted(await _org_tables_in_schema() - set(_TABLES))
+    assert not missing, (
+        f"org-scoped tables {missing} are not purged by org.deleted, so they outlive their organization. "
+        "Add them to _TABLES (children before parents, org_keys last)."
+    )
+
+
+async def _insert_sqlstate(table: str, org_id: str):
+    from sqlalchemy.exc import DBAPIError
+
+    from app.db import session, set_bypass_rls
+
+    async with session() as db:
+        await set_bypass_rls(db)
+        try:
+            # Only org_id is supplied: the guard trigger is BEFORE INSERT, so for a deleted org it fires first
+            # (23514); for a live org the missing NOT NULL columns are reported instead (23502).
+            await db.execute(text(f"INSERT INTO {table} (org_id) VALUES (:o)"), {"o": org_id})
+            await db.commit()
+            return None
+        except DBAPIError as exc:
+            await db.rollback()
+            return getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+
+
+async def test_a_purged_org_cannot_be_recreated_by_a_late_write():
+    from app.org_purge import purge_org
+
+    org = str(uuid.uuid4())
+    assert await _insert_sqlstate("activity_sessions", org) == "23502"  # a live org: only the NOT NULL columns object
+    await purge_org(org)
+    assert await _insert_sqlstate("activity_sessions", org) == "23514"  # purged: refused, and 23514 is a PERMANENT error
+    await purge_org(org)  # a redelivered org.deleted is still a harmless no-op
+    other = str(uuid.uuid4())
+    assert await _insert_sqlstate("activity_sessions", other) == "23502"  # another org is unaffected

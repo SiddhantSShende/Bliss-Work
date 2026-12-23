@@ -93,7 +93,7 @@ export function MailAddressField({
       <span className="text-[13px] font-medium text-fg/80">{label}</span>
       <div
         onClick={() => inputRef.current?.focus()}
-        className="flex min-h-11 w-full flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-2 text-sm focus-within:ring-2 focus-within:ring-accent/40"
+        className="flex min-h-11 w-full flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-2 text-sm focus-within:ring-2 focus-within:ring-accent-ink"
       >
         {value.map((addr) => {
           const bad = !isValidMailAddress(addr);
@@ -102,7 +102,7 @@ export function MailAddressField({
               key={addr}
               title={bad ? t("addressField.invalidAddressTitle") : addr}
               className={`inline-flex max-w-full items-center gap-1 rounded-pill px-2 py-0.5 text-xs ${
-                bad ? "bg-danger/12 text-danger" : "bg-accent-soft text-accent"
+                bad ? "bg-danger/12 text-danger" : "bg-accent-soft text-accent-ink"
               }`}
             >
               {bad && <AlertCircle size={11} className="shrink-0" />}

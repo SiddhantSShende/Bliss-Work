@@ -85,7 +85,7 @@
     "member": "Mitglied"
   },
   "activityNotice": {
-    "message": "Ihre Aktivität in {{brand}} wird erfasst, damit Sie und die Admins Ihres Arbeitsbereichs sie einsehen können.",
+    "message": "Ihre Aktivität in {{brand}} wird aufgezeichnet, damit Sie und die Administratoren Ihres Arbeitsbereichs sie einsehen können. In der Windows-Desktop-App gehören dazu, wenn Ihr Arbeitsbereich die Aktivitätserfassung eingeschaltet hat, der Name der Anwendung im Vordergrund und ob Ihr Computer inaktiv ist.",
     "seeRecorded": "Erfasste Daten ansehen"
   },
   "listPane": {

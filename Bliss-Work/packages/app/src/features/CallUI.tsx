@@ -138,8 +138,8 @@ function RoundButton({
 }) {
   const tones = {
     neutral: "bg-white/15 hover:bg-white/25 text-white",
-    green: "bg-success hover:brightness-90 text-white",
-    red: "bg-danger hover:brightness-90 text-white",
+    green: "bg-success hover:brightness-90 text-success-fg",
+    red: "bg-danger hover:brightness-90 text-danger-fg",
   };
   return (
     <button

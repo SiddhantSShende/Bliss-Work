@@ -30,13 +30,28 @@ async def purge_org_tables(
     log: Logger,
     org_id: str,
     tables: tuple[str, ...],
+    *,
+    outbox: bool = False,
 ) -> None:
     """Delete `org_id`'s rows from each of `tables`, in the given order, in one
     transaction, and log which tables actually had rows removed.
 
     Idempotent: re-running this for an org that is already gone — a redelivery
-    after a consumer-group rebalance — is a harmless no-op DELETE per table.
+    after a consumer-group rebalance — is a harmless no-op DELETE per table
+    (and a no-op tombstone insert).
     """
+    # Tombstone FIRST, in its own committed transaction (see migrations/*_purged_orgs_guard.sql): from this
+    # moment the database refuses every INSERT/UPDATE that would put a row back for this org, so a delayed
+    # event, a background job or a stale access token cannot recreate what the deletes below remove. It
+    # commits before the deletes so that a crash part-way leaves the org guarded AND still to be purged
+    # (the redelivered event finishes the job); the reverse order could leave a purged org unguarded.
+    async with session() as db:
+        await set_bypass_rls(db)
+        await db.execute(
+            text("INSERT INTO purged_orgs (org_id) VALUES (:org) ON CONFLICT (org_id) DO NOTHING"),
+            {"org": org_id},
+        )
+        await db.commit()
     async with session() as db:
         # Acting on an org we were TOLD about rather than one derived from a
         # request, so there is no request org to scope to — bypass, or every
@@ -50,5 +65,15 @@ async def purge_org_tables(
             )
             if result.rowcount:
                 deleted[table] = result.rowcount
+        if outbox:
+            # The outbox has no org_id column; the event payload carries it. Published rows are plaintext JSON
+            # copies of what the tables above held, and unpublished ones would announce changes to an
+            # organization that no longer exists, so both go.
+            result = await db.execute(
+                text("DELETE FROM outbox WHERE payload->>'orgId' = :org"),
+                {"org": org_id},
+            )
+            if result.rowcount:
+                deleted["outbox"] = result.rowcount
         await db.commit()
     log.warning("org_purged", org_id=org_id, deleted=deleted)

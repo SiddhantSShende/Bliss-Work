@@ -466,6 +466,18 @@ async def set_status_tx(
     if member.status == new_status:
         return member  # idempotent
 
+    if new_status == "active" and (
+        await conn.execute(
+            text("SELECT anonymised_at IS NOT NULL FROM users WHERE id = :id AND org_id = :org"),
+            {"id": user_id, "org": principal.org_id},
+        )
+    ).scalar():
+        # A deleted account (routes/account_deletion_service.py) has no credential, name or address left: reactivating it
+        # would only seat and bill a ghost. migrations/0048 refuses it in the database too; this is the readable answer.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "this account was deleted by its owner and cannot be reactivated — invite them again instead"
+        )
+
     if new_status != "active":
         admins = await _active_admin_ids(conn, principal.org_id)
         if would_orphan_org(admins, user_id):

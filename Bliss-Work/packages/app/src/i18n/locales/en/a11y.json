@@ -1,0 +1,44 @@
+{
+  "skipToMain": "Skip to main content",
+  "nav": {
+    "main": "Main navigation"
+  },
+  "labels": {
+    "message": "Message",
+    "mailSubject": "Subject",
+    "reviewFeedback": "Feedback",
+    "password": "Password",
+    "newPassword": "New password",
+    "monthlyRule": "Monthly repeat rule",
+    "dayOfMonth": "Day of the month",
+    "weekOfMonth": "Week of the month",
+    "weekday": "Day of the week",
+    "occurrenceCount": "Number of occurrences",
+    "endDate": "End date"
+  },
+  "lightbox": {
+    "zoom": "Zoom image"
+  },
+  "notifications": {
+    "withUnread": "Notifications, {{count}} unread"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "New messages"
+  },
+  "tables": {
+    "workload": "Workload by person"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "Revoke {{scope}} exemption?",
+      "body": "This takes effect immediately and is written to the audit log. Existing usage counts are retained.",
+      "reasonLabel": "Why is this being revoked?",
+      "reasonRequired": "A revocation reason is required.",
+      "done": "Exemption revoked",
+      "failed": "Could not revoke the exemption.",
+      "cancel": "Cancel",
+      "confirm": "Revoke"
+    }
+  }
+}

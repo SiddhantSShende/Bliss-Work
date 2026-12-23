@@ -43,7 +43,7 @@ const TIME_PICKER_TONES: Record<TimePickerTone, {
     trigger: "border-gray-300 bg-white text-gray-900",
     chevron: "text-gray-400",
     panel: "border-gray-200 bg-white shadow-lg",
-    readoutActive: "bg-accent/10 text-accent",
+    readoutActive: "bg-accent/10 text-accent-ink",
     readoutInactive: "text-gray-900",
     colon: "text-gray-300",
     periodBorder: "border-gray-300",
@@ -56,7 +56,7 @@ const TIME_PICKER_TONES: Record<TimePickerTone, {
     trigger: "border-border bg-surface-2 text-fg",
     chevron: "text-muted",
     panel: "border-border bg-surface shadow-card",
-    readoutActive: "bg-accent-soft text-accent",
+    readoutActive: "bg-accent-soft text-accent-ink",
     readoutInactive: "text-fg",
     colon: "text-muted/50",
     periodBorder: "border-border",
@@ -190,14 +190,14 @@ export function TimePicker({
 
   return (
     <div ref={wrap} className="relative">
-      <Clock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-accent" />
+      <Clock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-accent-ink" />
       <button
         type="button"
         aria-label={t("newMeeting.time.triggerAriaLabel", { label })}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => (open ? cancel() : openPicker())}
-        className={`w-full rounded-lg border py-2 pl-9 pr-7 text-left text-sm outline-none focus:border-accent focus:ring-1 focus:ring-accent ${c.trigger}`}
+        className={`w-full rounded-lg border py-2 pl-9 pr-7 text-left text-sm outline-none focus:border-accent-ink focus:ring-1 focus:ring-accent-ink ${c.trigger}`}
       >
         {displayValue(value)}
       </button>

@@ -132,7 +132,12 @@ export interface PlatformConfig {
    * them). Present exactly when `osActivityTracking` is. Resolves to `unknown`
    * because it crosses an IPC boundary and the caller validates it.
    */
-  drainActivitySpans?: () => Promise<unknown>;
+  drainActivitySpans?: (final?: boolean) => Promise<unknown>;
+  /**
+   * Tell the host whether the workspace has activity tracking switched ON. `false` stops its foreground/idle
+   * sampler (nothing is collected or uploaded); `true` lets it run. Present exactly when `osActivityTracking` is.
+   */
+  setActivityCapture?: (enabled: boolean) => Promise<void>;
   /**
    * Read the operating system's own "seconds since the last keyboard/pointer
    * input" and any lock/suspend signals since the last read (see

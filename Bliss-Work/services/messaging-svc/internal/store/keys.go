@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/task-board/messaging-svc/internal/crypto"
+	"github.com/task-board/messaging-svc/internal/readcache"
 )
 
 // firstKeyCloseTimeout bounds closing the one-off connection; the request's own
@@ -79,4 +80,11 @@ func (s *Store) RotateOrgDEK(ctx context.Context, orgID string) (oldVersion, new
 // immediately rather than lingering until DEKCacheTTLSecond expires.
 func (s *Store) PurgeOrgDEKs(orgID string) {
 	s.crypto.PurgeOrgDEKs(orgID)
+}
+
+// PurgeOrgCache erases the org's read-cache entries (display names, mail responses) from Redis. Best-effort:
+// the entries are TTL-bound (minutes) and unreadable once the rows and the DEK are gone, so a failure is
+// reported to the caller to log, never to fail or retry the purge over.
+func (s *Store) PurgeOrgCache(ctx context.Context, orgID string) (int, error) {
+	return readcache.DelOrg(ctx, s.cache, orgID)
 }

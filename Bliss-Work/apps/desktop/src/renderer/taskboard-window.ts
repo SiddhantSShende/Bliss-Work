@@ -43,7 +43,8 @@ declare global {
       hasPreciseLocation: () => Promise<boolean>;
       /** The main process owns idle/active accounting on this platform. */
       osActivityTracking: boolean;
-      drainActivitySpans: () => Promise<unknown>;
+      drainActivitySpans: (final?: boolean) => Promise<unknown>;
+      setActivityCapture: (enabled: boolean) => Promise<void>;
       /** Absent where the OS idle counter is not trustworthy (Linux). */
       readOsInput?: () => Promise<unknown>;
       activityPlatform: "windows" | "macos" | "linux";

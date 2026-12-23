@@ -345,6 +345,11 @@ func (c *Consumer) handle(ctx context.Context, tx pgx.Tx, value []byte) error {
 		return c.purgeOrg(ctx, tx, ev.OrgID)
 	}
 
+	// Account deletion: erase the person's push registrations and their own inbox.
+	if ev.Type == events.TypeUserAnonymised {
+		return c.userAnonymised(ctx, tx, value)
+	}
+
 	// The Owner's deletion notices (requested / cancelled / expiring). Same
 	// topic, different shape: re-reads the raw bytes.
 	if ev.Type == events.TypeBillingNotice {
@@ -1046,6 +1051,42 @@ func deref(s *string) string {
 	return *s
 }
 
+// userAnonymised applies account deletion (auth-svc user.anonymised, one event per membership).
+//
+// Erased: the person's FCM device registrations (a device token identifies a physical install and is personal
+// data; auth-svc's own token table is a different store) and the notifications addressed TO them in the
+// workspace the event names. Idempotent by construction, so it is not dedup-guarded: a redelivery deletes nothing.
+//
+// NOT erased, and said so in docs/legal/ACCOUNT_DELETION_BEHAVIOUR.md: notifications other people received whose
+// text quotes this person's name or message text. They carry no actor id to find them by.
+func (c *Consumer) userAnonymised(ctx context.Context, tx pgx.Tx, value []byte) error {
+	var ev struct {
+		UserID string `json:"userId"`
+		OrgID  string `json:"orgId"`
+	}
+	if err := json.Unmarshal(value, &ev); err != nil {
+		c.log.Warn("unparseable user.anonymised", "error", err)
+		return errMalformed
+	}
+	if _, err := uuid.Parse(ev.UserID); err != nil {
+		c.log.Warn("user.anonymised without a valid userId, dead-lettering")
+		return errMalformed
+	}
+	if _, err := uuid.Parse(ev.OrgID); err != nil {
+		c.log.Warn("user.anonymised without a valid orgId, dead-lettering")
+		return errMalformed
+	}
+	// A device token belongs to the person, not the workspace: all of them go (the last membership's event
+	// finds nothing left). Notifications are per workspace.
+	if _, err := tx.Exec(ctx, `DELETE FROM device_tokens WHERE user_id = $1`, ev.UserID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM notifications WHERE recipient_id = $1 AND org_id = $2`, ev.UserID, ev.OrgID); err != nil {
+		return err
+	}
+	return nil
+}
+
 // purgeOrg deletes every notification belonging to a deleted organization.
 //
 // Idempotent, and deliberately not dedup-guarded: re-running it over an org
@@ -1056,17 +1097,22 @@ func (c *Consumer) purgeOrg(ctx context.Context, tx pgx.Tx, orgID string) error 
 		c.log.Warn("org.deleted with no orgId")
 		return nil
 	}
+	// Tombstone first (migration 009_purged_orgs_guard): from here the database refuses every write that
+	// would put a row back for this org. Same transaction as the deletes below — the consumer wraps the whole
+	// event in one — so the org is guarded exactly when it is purged.
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO purged_orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING`, orgID); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM notifications WHERE org_id = $1`, orgID)
 	if err != nil {
 		return err
 	}
-	// Unpublished outbox rows for this org must go too, or a notification
-	// enqueued just before the org was deleted still gets published to
-	// notification.events.v1 afterward — see 003_outbox_org_purge.sql. Only
-	// unpublished rows: a published one already left the outbox's job behind
-	// and is retention's concern, not purge's.
+	// The org's outbox rows must go too: unpublished ones, or a notification enqueued just before the org was
+	// deleted still gets published to notification.events.v1 afterward (see 003_outbox_org_purge.sql); and
+	// published ones, which are plaintext JSON copies of notification content the org owned.
 	outboxTag, err := tx.Exec(ctx,
-		`DELETE FROM outbox WHERE org_id = $1 AND published_at IS NULL`, orgID)
+		`DELETE FROM outbox WHERE org_id = $1`, orgID)
 	if err != nil {
 		return err
 	}

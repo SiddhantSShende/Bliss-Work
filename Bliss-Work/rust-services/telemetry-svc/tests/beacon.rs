@@ -460,7 +460,10 @@ async fn switching_interval_tracking_off_stops_the_derived_intervals_and_orgs_st
         &h,
         &auth,
         &who(org, user),
-        json!({"activeMs": 10_000, "events": [{"action": "page.view"}]}),
+        // The security record is the one client event that is still stored with the org switch off
+        // (audit MSA-07/08), which keeps the cross-org RLS check below meaningful.
+        json!({"activeMs": 10_000, "events": [{"action": "page.view"},
+                {"action": "screenshot.attempted", "category": "security"}]}),
         base(),
     )
     .await

@@ -37,12 +37,12 @@ describe("header Get App and Invite", () => {
     const bell = screen.getByRole("button", { name: "Notifications" });
     for (const name of ["Get App", "Invite"]) {
       const button = screen.getByRole("button", { name });
-      for (const cls of ["h-9", "w-9", "rounded-xl", "focus-visible:ring-2", "focus-visible:ring-accent/40"]) {
+      for (const cls of ["h-9", "w-9", "rounded-xl", "focus-visible:ring-2", "focus-visible:ring-accent-ink"]) {
         expect(button, `${name} ${cls}`).toHaveClass(cls);
         expect(bell, `bell ${cls}`).toHaveClass(cls);
       }
       // Tinted from the brand gradient TOKENS — no colour is named here.
-      expect(button).toHaveClass("from-brand-from/15", "to-brand-to/15", "text-accent");
+      expect(button).toHaveClass("from-brand-from/15", "to-brand-to/15", "text-accent-ink");
     }
   });
 

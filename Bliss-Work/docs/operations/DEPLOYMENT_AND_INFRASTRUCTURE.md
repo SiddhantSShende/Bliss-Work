@@ -127,7 +127,7 @@ Observed 2026-11-05 ~08:50–09:20 UTC. **Prepared and validated offline only �
 - ~~`.env.example` points at `docs/INTEGRATIONS-SETUP.md`~~ — corrected 2026-11-05; it now points at `DEPLOY.md`.
 - The `INFRASTRUCTURE.md` "Status: what has actually landed" section is point-in-time (2026-10-08).
 - **Release tooling vs. topology:** `infra/deploy/targets.conf` still encodes the 2026-11-20 two-host layout (§8.3). **Open:** the `local` gate row names a path on the old VPS.
-- **Possible committed credential in `INFRASTRUCTURE.md`** (audit R7, §8.9): **not reproduced** — a 2026-12-04 re-check of the file (line 11 is ordinary prose; a scan for password/token assignments, URL credentials and high-entropy tokens found nothing) did not find it. The original finding may refer to an earlier revision; check `git log -p -S` on the file before declaring it closed, and rotate the credential regardless if the audit's original location is in git history.
+- **Committed credential-like string in `INFRASTRUCTURE.md`** (audit R7, §8.9): **CONFIRMED present, 2026-12-23** (the 2026-12-04 "not reproduced" conclusion was wrong). Line 11 of `Bliss-Work/INFRASTRUCTURE.md` had a 15-character password-like string appended to the word "infrastructure-layer". It is in every revision since commit `3bcc7778` and nowhere else in the tree. Whether it is a live credential cannot be established from the repository (it was not tried anywhere). The working-tree copy was cleaned on 2026-12-23 (uncommitted); **git history still contains it** (history rewriting was out of scope). **Owner action: treat it as exposed and rotate whatever it belonged to; decide whether to purge history.** The value is deliberately not reproduced in any document.
 - Postgres `5432` is published and gated in `DOCKER-USER` (a `ufw` rule cannot filter a published Docker port) — see `OPERATIONS.md` §7.
 
 ## 7. Which domain is served from where (read before §8)
@@ -346,7 +346,7 @@ Rust in the repo; that is no longer true — §10.)
 | R4 | Web image was domain-specific | Fixed in repo (`resolveBase.ts`, relative Dockerfile defaults). **Deployed: Unknown** |
 | R5 | Registry is a private LAN address, unusable as distribution to a remote host | Still true; export/import and `ssh` transport exist instead |
 | R6 | Two deploy pipelines would double divergence | Still two (GitHub SSH build-on-host; Jenkins). Jenkins since redesigned (§9). **Open** |
-| R7 | A credential-like string was reported in `INFRASTRUCTURE.md` (line 11, mid-sentence) | **Not reproduced 2026-12-04** (no credential pattern or high-entropy token found in the current file; value never copied here). **Open: confirm against git history; if it was ever committed, rotate whatever it belonged to** |
+| R7 | A credential-like string was reported in `INFRASTRUCTURE.md` (line 11, mid-sentence) | **Confirmed 2026-12-23** (15 characters appended to "infrastructure-layer", present since commit `3bcc7778`; removed from the working tree, still in git history; value never copied here). **Open: owner rotates whatever it belonged to; decides on history purge** |
 | R8 | TLS over IPv6 from the old VPS to itself failed (`curl` without `-4`); cause not investigated | **Unknown** |
 | R9 | The old VPS's snap-Docker daemon could not resolve DNS (`127.0.0.53` stub permission denied), so `prod-deploy`/`release-build` could fail at the build step (before any service is touched) | Old-VPS condition; **not re-checked** |
 

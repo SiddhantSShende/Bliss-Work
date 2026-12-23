@@ -27,6 +27,8 @@ const (
 	TypeUserDeactivated     = "user.deactivated"
 	TypeUserReactivated     = "user.reactivated"
 	TypeUserRemoved         = "user.removed"
+	// TypeUserAnonymised: account deletion in auth-svc (one per membership). Carries the tombstone name only.
+	TypeUserAnonymised = "user.anonymised"
 	// TypeOrgDeleted is keyed by orgId rather than userId — see the topic note
 	// in packages/shared/src/types/events.ts.
 	TypeOrgDeleted             = "org.deleted"
@@ -517,6 +519,19 @@ type MembershipChanged struct {
 	OccurredAt string `json:"occurredAt"`
 	UserID     string `json:"userId"`
 	ActorID    string `json:"actorId,omitempty"`
+}
+
+// UserAnonymised carries user.anonymised: the person deleted their account. The name is replaced by a tombstone
+// (auth-svc sends displayName "Deleted user" and a random username); there is no email, and the projection's copy
+// must be erased, not merely overwritten with an empty value.
+type UserAnonymised struct {
+	Type        string `json:"type"`
+	EventID     string `json:"eventId"`
+	OrgID       string `json:"orgId"`
+	OccurredAt  string `json:"occurredAt"`
+	UserID      string `json:"userId"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
 }
 
 // ChannelMembershipChanged carries every channel moderation event:

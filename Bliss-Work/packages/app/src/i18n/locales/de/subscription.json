@@ -103,5 +103,14 @@
   "pendingSeats": {
     "title": "Seat purchase pending",
     "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
+  },
+  "disclosure": {
+    "title": "So funktioniert die Abrechnung",
+    "seller": "Abonnements werden von {{seller}} verkauft und abgerechnet. BlissWork erhält oder speichert Ihre Karten- oder Zahlungsdaten nicht.",
+    "checkout": "„{{upgrade}}“, „{{renew}}“ und „{{addSeats}}“ öffnen die Website des Verkäufers in Ihrem Webbrowser. Preis, Abrechnungszeitraum, Steuern sowie Verlängerungs- und Kündigungsbedingungen werden dort vor der Zahlung angezeigt.",
+    "renewal": "Kostenpflichtige Abonnements verlängern sich am Ende jedes Abrechnungszeitraums automatisch, bis sie gekündigt werden.",
+    "cancel": "Zum Kündigen oder um Rechnungen und den Zahlungsverlauf einzusehen, wählen Sie „{{manage}}“ oder „{{history}}“. Dadurch wird die Seite des Verkäufers geöffnet. Eine Kündigung wird am Ende des bereits bezahlten Zeitraums wirksam; bis dahin funktioniert Ihr Arbeitsbereich weiter.",
+    "afterExpiry": "Wenn eine Testphase oder ein Abonnement endet und nicht verlängert wird, funktioniert Ihr Arbeitsbereich noch kurze Zeit weiter und wird dann gesperrt: Mitglieder können ihn nicht mehr nutzen, Administratoren können diese Seite aber weiterhin öffnen. Wird er weiterhin nicht verlängert, werden seine Daten endgültig gelöscht. Eine Verlängerung vor der Löschung stellt den Arbeitsbereich wieder her. Die Termine werden auf dieser Seite angezeigt, sobald sie gelten.",
+    "noticeCheckout": "Der Bezahlvorgang öffnet sich in Ihrem Browser auf der Website von {{seller}}. Preis und Verlängerungsbedingungen werden dort vor der Zahlung angezeigt."
   }
 }

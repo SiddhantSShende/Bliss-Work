@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "版本 {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\n团队消息与任务协作，支持置顶便签。",
     "ok": "确定",
-    "webHelp": "BlissWork 网页版"
+    "webHelp": "BlissWork 网页版",
+    "privacyPolicy": "隐私政策",
+    "termsOfService": "服务条款"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

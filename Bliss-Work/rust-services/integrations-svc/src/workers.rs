@@ -414,6 +414,20 @@ pub async fn purge_org(
     cryptor: &IntegrationCryptor,
     org: Uuid,
 ) -> Result<BTreeMap<&'static str, u64>, WorkerError> {
+    // Tombstone FIRST, in its own committed transaction (migration *_purged_orgs_guard): from here the database
+    // refuses every INSERT / UPDATE that would put a row back for this org, so a delayed event, a background job
+    // or a stale access token cannot recreate what the deletes below remove. Committed before the deletes so a
+    // crash part-way leaves the org guarded AND still to be purged (the redelivered event finishes the job).
+    let mut guard = db
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(|error| db_err(error))?;
+    sqlx::query("INSERT INTO purged_orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
+        .bind(org)
+        .execute(guard.conn())
+        .await
+        .map_err(|error| db_err(error))?;
+    guard.commit().await.map_err(|error| db_err(error))?;
     let mut tx = db
         .begin_system(SystemPurpose::CrossOrgWorker)
         .await
@@ -429,6 +443,16 @@ pub async fn purge_org(
         if result.rows_affected() > 0 {
             deleted.insert(table, result.rows_affected());
         }
+    }
+    // The outbox has no org_id column; the event payload carries it. Published rows are plaintext JSON copies of what
+    // the tables above held, and unpublished ones would announce changes to an organization that no longer exists.
+    let outbox = sqlx::query("DELETE FROM outbox WHERE payload->>'orgId' = $1")
+        .bind(org.to_string())
+        .execute(tx.conn())
+        .await
+        .map_err(|error| db_err(error))?;
+    if outbox.rows_affected() > 0 {
+        deleted.insert("outbox", outbox.rows_affected());
     }
     tx.commit().await.map_err(db_err)?;
     tracing::warn!(org_id = %org, deleted = ?deleted, "org_purged");

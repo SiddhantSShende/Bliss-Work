@@ -31,6 +31,7 @@ from .logging_setup import get_logger
 from .internal_ids import uuid_path_segment
 from .log_safety import recipient_ref, redact_email_addresses
 from .mailer import Mailer, PermanentSMTPError, is_valid_email
+from .templates_account import render_account_deleted_email
 from .templates_billing import render_billing_notice_email
 from .templates import (
     render_email_verification_email,
@@ -56,8 +57,11 @@ _ORG_NOTICE_TYPES = frozenset({ORG_DELETE_REQUESTED, ORG_DELETE_CANCELLED, ORG_D
 # recipient (auth-svc app/billing/notify.py). The recipient's address is fetched
 # like the secrets; it is never on the Kafka event.
 BILLING_NOTICE = "billing.notice"
+# Confirmation to the address a self-deleted account HAD (auth-svc account_deletion_service.py). The address is on the outbox
+# row only, fetched like the secrets, and redacted by auth-svc 24 h after the deletion.
+ACCOUNT_DELETED = "account.deleted"
 _HANDLED_TYPES = frozenset(
-    {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED, SUPPORT_REQUESTED, BILLING_NOTICE}
+    {INVITE_CREATED, PASSWORD_RESET_REQUESTED, EMAIL_VERIFICATION_REQUESTED, SUPPORT_REQUESTED, BILLING_NOTICE, ACCOUNT_DELETED}
 ) | _ORG_NOTICE_TYPES
 # Fallback only — auth-svc always sets `recipient` on the event itself; this
 # exists so a malformed/old event can't silently lose the destination.
@@ -297,6 +301,8 @@ class EmailWorker:
                 await self._send_org_delete_notice(event, str(event_type))
             elif event_type == BILLING_NOTICE:
                 await self._send_billing_notice(event)
+            elif event_type == ACCOUNT_DELETED:
+                await self._send_account_deleted(event)
             else:  # EMAIL_VERIFICATION_REQUESTED
                 await self._send_email_verification(event)
         except Exception as exc:  # noqa: BLE001 - poison-message handling below
@@ -580,6 +586,27 @@ class EmailWorker:
         await self._mark_sent(str(event_id), recipient_id)
         self._log.info("billing_notice_email_sent", event_id=event_id, kind=event.get("kind"),
                        recipient_ref=recipient_ref(str(email)))
+
+    async def _send_account_deleted(self, event: dict) -> None:
+        """Confirm a self-service account deletion to the address the account had. Same posture as the other notices: a
+        transient SMTP failure raises (redelivered); no usable address is permanent and is marked handled. The address is
+        never logged (recipient_ref only) and never reaches the DLQ envelope (_SECRET_URL_FIELDS)."""
+        email = event.get("recipientEmail")
+        event_id = event.get("eventId")
+        user_id = event.get("userId")
+        if not email or not is_valid_email(str(email)):
+            self._log.warning("account_deleted_no_recipient", event_id=event_id)
+            await self._mark_sent(str(event_id), user_id)
+            return
+        text_body, html_body = render_account_deleted_email(
+            web_origin=self._settings.web_origin, support_email=self._settings.support_contact_email
+        )
+        await self._mailer.send(
+            to=email, subject="Your BlissWork account has been deleted", text_body=text_body, html_body=html_body,
+            from_name="BlissWork", reply_to=self._settings.support_contact_email,
+        )
+        await self._mark_sent(str(event_id), user_id)
+        self._log.info("account_deleted_email_sent", event_id=event_id, recipient_ref=recipient_ref(str(email)))
 
     async def _record_notice_outcome(self, event: dict, error: str | None, *, failed: bool) -> None:
         """Delivery status for deletion notices: count the attempt, remember the

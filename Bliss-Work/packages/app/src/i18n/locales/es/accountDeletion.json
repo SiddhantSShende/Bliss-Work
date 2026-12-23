@@ -1,0 +1,43 @@
+{
+  "section": {
+    "title": "Eliminar mi cuenta",
+    "description": "Borra de forma permanente tus datos personales y cierra la sesión en todas partes. No se puede deshacer.",
+    "button": "Eliminar mi cuenta"
+  },
+  "dialog": {
+    "title": "¿Eliminar tu cuenta?",
+    "intro": "Esto borra de forma permanente tu nombre, correo electrónico, foto de perfil y contraseña, cierra tu sesión en todos los dispositivos y te quita de todos tus espacios de trabajo. Ocurre de inmediato, no se puede deshacer y no hay periodo de gracia.",
+    "kept": "Los mensajes y las tareas que escribiste permanecen en tus espacios de trabajo, mostrados como «Usuario eliminado». Se conservan los registros de seguridad que te identifican únicamente mediante un ID anónimo.",
+    "activityHint": "La actividad de escritorio que tu espacio de trabajo registró en la aplicación de Windows no se borra al eliminar tu cuenta. La Política de privacidad explica cuánto tiempo se conserva.",
+    "checking": "Comprobando si se puede eliminar tu cuenta…",
+    "checkFailed": "No pudimos comprobar tu cuenta. Inténtalo de nuevo.",
+    "retry": "Intentar de nuevo",
+    "passwordLabel": "Tu contraseña",
+    "codeLabel": "Código de autenticación",
+    "backupCodeLabel": "Código de respaldo",
+    "useBackupCode": "Usar un código de respaldo",
+    "useAuthCode": "Usar un código de autenticación",
+    "confirmLabel": "Para confirmar, escribe {{phrase}}",
+    "cancel": "Cancelar",
+    "submit": "Eliminar mi cuenta definitivamente"
+  },
+  "blocked": {
+    "title": "Todavía no puedes eliminar tu cuenta",
+    "owner_transfer_required": "Eres el propietario de «{{org}}», que aún tiene otros miembros. Transfiere primero la propiedad a otro miembro.",
+    "last_admin": "Eres el único administrador de «{{org}}». Nombra primero administrador a otro miembro.",
+    "sole_member": "Eres el único miembro de «{{org}}». Elimina primero ese espacio de trabajo y después tu cuenta.",
+    "workspace_deletion_pending": "«{{org}}» ya está programado para eliminarse y eres su único miembro. Podrás eliminar tu cuenta cuando esa eliminación haya terminado.",
+    "switchHint": "Si no es tu espacio de trabajo actual, cámbiate primero a él.",
+    "openOrg": "Abrir la configuración de la organización"
+  },
+  "errors": {
+    "wrongPassword": "Esa contraseña no es correcta.",
+    "wrongCredentials": "La contraseña o el código no es correcto.",
+    "locked": "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+    "confirmation": "Escribe la frase de confirmación exactamente como se muestra.",
+    "generic": "No se pudo eliminar tu cuenta. No se cambió nada. Inténtalo de nuevo o contacta con soporte."
+  },
+  "toasts": {
+    "deleted": "Tu cuenta ha sido eliminada."
+  }
+}

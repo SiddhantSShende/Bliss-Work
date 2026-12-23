@@ -28,6 +28,18 @@ ADMIN_ALLOWLIST: tuple[tuple[str, re.Pattern], ...] = tuple(
         ("GET", r"^/auth/orgs/mine$"),                # the org picker's real route: GET /auth/orgs is not a route
         ("POST", r"^/auth/refresh$"),
         ("POST", r"^/auth/logout$"),
+        # The second factor an org switch asked for. Credentialed by the one-time pending token in the BODY,
+        # never by the Bearer, and the Bearer here belongs to the org being LEFT: a suspended source org must
+        # not be able to refuse a code for the (healthy) org being entered. The switch itself is allowlisted
+        # just above, so without this an admin of a suspended org could start a switch it could never finish
+        # (the UI reported the 403 as "incorrect code"). The destination org's own standing is enforced by
+        # `build_session` and the shared guard, not here.
+        ("POST", r"^/auth/mfa/challenge/verify$"),
+        # The client's own kill-switch / minimum-version / feature document (read-only booleans). It gates the
+        # application itself (UpdateRequiredGate, kill switches), not the org's data, so a suspended org's
+        # admin must still be able to fetch it; refusing it just logged `featureControl:refresh_failed`
+        # on every poll and left the app on stale defaults while they renewed.
+        ("GET", r"^/config/client$"),
         ("POST", r"^/auth/orgs/[^/]+/switch$"),
         ("GET", r"^/auth/sessions$"),
         ("GET", r"^/\.well-known/[^/]+$"),

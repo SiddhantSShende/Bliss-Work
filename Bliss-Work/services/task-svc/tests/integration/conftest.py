@@ -135,6 +135,7 @@ async def db_app(database_url):
             "idempotency_keys",
             "org_keys",
             "user_projection",
+            "purged_orgs",  # the deleted-org tombstone: tests re-use fixed org ids after purging them
         ):
             await conn.execute(text(f"DELETE FROM {table}"))
 

@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "Version {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\nTeam-Messaging und Aufgaben mit immer sichtbaren Haftnotizen.",
     "ok": "OK",
-    "webHelp": "BlissWork im Web"
+    "webHelp": "BlissWork im Web",
+    "privacyPolicy": "Datenschutzerklärung",
+    "termsOfService": "Nutzungsbedingungen"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

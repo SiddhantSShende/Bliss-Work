@@ -543,12 +543,30 @@ pub async fn process_message(db: &Db, message: &ReceivedMessage) -> Result<(), P
             Some(Ok(id)) => id,
             _ => return Err(ProcessError::Permanent("rejected_by_db")),
         };
+        // Tombstone FIRST, in its own committed transaction (migration 007_purged_orgs_guard): from here the
+        // database refuses every write that would put a row back for this org (see purge_org_tables.py).
+        let mut guard = db
+            .begin_system(SystemPurpose::CrossOrgWorker)
+            .await
+            .map_err(ProcessError::transient)?;
+        sqlx::query("INSERT INTO purged_orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
+            .bind(org_id)
+            .execute(guard.conn())
+            .await
+            .map_err(ProcessError::database)?;
+        guard.commit().await.map_err(ProcessError::transient)?;
         let mut tx = db
             .begin_system(SystemPurpose::CrossOrgWorker)
             .await
             .map_err(ProcessError::transient)?;
         sqlx::query("DELETE FROM sticky_pins WHERE org_id = $1")
             .bind(org_id)
+            .execute(tx.conn())
+            .await
+            .map_err(ProcessError::database)?;
+        // The outbox has no org_id column; the event payload carries it.
+        sqlx::query("DELETE FROM outbox WHERE payload->>'orgId' = $1")
+            .bind(org_id.to_string())
             .execute(tx.conn())
             .await
             .map_err(ProcessError::database)?;

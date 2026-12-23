@@ -54,7 +54,7 @@ export function VerifyEmail() {
   if (!token || valid === false)
     return (
       <AuthLayout title={t("verifyEmail.failed.title")} subtitle={t("verifyEmail.failed.subtitle")}>
-        <Link to="/app" className="block text-center text-sm font-medium text-accent hover:underline">
+        <Link to="/app" className="block text-center text-sm font-medium text-accent-ink hover:underline">
           {t("verifyEmail.backToApp")}
         </Link>
       </AuthLayout>
@@ -63,7 +63,7 @@ export function VerifyEmail() {
   if (status === "ok")
     return (
       <AuthLayout title={t("verifyEmail.verified.title")} subtitle={t("verifyEmail.verified.subtitle")}>
-        <Link to="/app" className="block text-center text-sm font-medium text-accent hover:underline">
+        <Link to="/app" className="block text-center text-sm font-medium text-accent-ink hover:underline">
           {t("verifyEmail.verified.continueToApp", { brand: "BlissWork" })}
         </Link>
       </AuthLayout>

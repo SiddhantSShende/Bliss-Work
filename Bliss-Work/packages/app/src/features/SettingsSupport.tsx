@@ -103,7 +103,7 @@ function OnPremOption({ api }: { api: SettingsApi }) {
           <TextAreaField label={t("settings:support.onPrem.form.securityRequirements")} rows={3} value={values.securityRequirements} onChange={(securityRequirements) => setValues({ ...values, securityRequirements })} className="sm:col-span-2" />
           <TextAreaField label={t("settings:support.onPrem.form.additionalDetails")} rows={3} value={values.additionalDetails} onChange={(additionalDetails) => setValues({ ...values, additionalDetails })} className="sm:col-span-2" />
         </fieldset>
-        {validationError && <p role="alert" className="text-sm text-red-500">{t(`settings:support.validation.${validationError}`)}</p>}
+        {validationError && <p role="alert" className="text-sm text-danger">{t(`settings:support.validation.${validationError}`)}</p>}
         <EmailFeedback email={email} />
         <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} />
         <p className="text-xs text-muted">{t("settings:support.onPrem.form.pricingNote")}</p>
@@ -186,7 +186,7 @@ function CustomizationOption({ api }: { api: SettingsApi }) {
           <TextField label={t("settings:support.customization.form.budget")} value={values.budgetUsd} onChange={(budgetUsd) => setValues({ ...values, budgetUsd })} placeholder={t("settings:support.customization.form.budgetPlaceholder")} />
           <TextAreaField label={t("settings:support.customization.form.additionalInformation")} rows={3} value={values.additionalInformation} onChange={(additionalInformation) => setValues({ ...values, additionalInformation })} className="sm:col-span-2" />
         </fieldset>
-        {validationError && <p role="alert" className="text-sm text-red-500">{t(`settings:support.validation.${validationError}`)}</p>}
+        {validationError && <p role="alert" className="text-sm text-danger">{t(`settings:support.validation.${validationError}`)}</p>}
         <EmailFeedback email={email} />
         <SubmitButton pending={email.isSending} retry={email.retryPending} sent={email.sent} />
         <p className="text-xs text-muted">{t("settings:support.customization.form.reviewNote")}</p>
@@ -233,12 +233,12 @@ function EmailFeedback({ email }: { email: ReturnType<typeof useSupportEmail> })
   return (
     <>
       {email.error && (
-        <p role="alert" className="text-sm text-red-500">
+        <p role="alert" className="text-sm text-danger">
           {t("settings:support.common.submitError", { error: email.error })}
         </p>
       )}
       {email.sent && (
-        <p role="status" className="flex items-center gap-2 text-sm text-emerald-500">
+        <p role="status" className="flex items-center gap-2 text-sm text-success">
           <CheckCircle2 size={16} /> {t("settings:support.common.submittedStatus")}
         </p>
       )}
@@ -289,7 +289,7 @@ function SupportPanel({
         onClick={() => setOpen(true)}
         className="flex h-full w-full items-center gap-4 p-4 text-left transition-colors hover:bg-surface-2/40"
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">{icon}</span>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">{icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-fg">{title}</span>
           <span className="mt-0.5 block text-xs text-muted">{description}</span>
@@ -339,7 +339,7 @@ function TextField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         maxLength={type === "email" ? 254 : 200}
-        className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+        className="mt-1 w-full rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-accent-ink focus:outline-none"
       />
     </label>
   );
@@ -368,7 +368,7 @@ function SelectField({
         value={value}
         required={required}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
+        className="mt-1 w-full rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-fg focus:border-accent-ink focus:outline-none"
       >
         <option value="">{t("settings:support.common.selectPlaceholder")}</option>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -403,7 +403,7 @@ function TextAreaField({
         maxLength={10000}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+        className="mt-1 w-full resize-y rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-accent-ink focus:outline-none"
       />
     </label>
   );

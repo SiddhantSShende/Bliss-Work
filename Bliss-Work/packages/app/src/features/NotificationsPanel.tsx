@@ -136,7 +136,7 @@ export function NotificationsPanel({
             >
               <div
                 data-category={notificationCategory(n.kind)}
-                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-ink"
               >
                 <CategoryIcon category={notificationCategory(n.kind)} />
               </div>
@@ -153,7 +153,7 @@ export function NotificationsPanel({
                 </button>
               </div>
               {!isRead(n) && (
-                <button className="shrink-0 text-xs font-medium text-accent hover:underline" onClick={() => markRead(n.id)}>
+                <button className="shrink-0 text-xs font-medium text-accent-ink hover:underline" onClick={() => markRead(n.id)}>
                   {t("notifications.row.markRead")}
                 </button>
               )}
@@ -226,7 +226,7 @@ function NotificationText({
     return (
       <span className="block break-words text-sm">
         <span className="block font-semibold text-fg">{t("notifications.message.title")}</span>
-        <span className="block font-medium text-accent">{`${sender ?? t("notifications.message.someone")}${where}`}</span>
+        <span className="block font-medium text-accent-ink">{`${sender ?? t("notifications.message.someone")}${where}`}</span>
         <span className="block text-muted">{t("notifications.message.body")}</span>
       </span>
     );

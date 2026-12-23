@@ -103,5 +103,14 @@
   "pendingSeats": {
     "title": "Seat purchase pending",
     "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
+  },
+  "disclosure": {
+    "title": "Como funciona a faturação",
+    "seller": "As subscrições são vendidas e faturadas por {{seller}}. O BlissWork não recebe nem guarda os dados do seu cartão ou de pagamento.",
+    "checkout": "«{{upgrade}}», «{{renew}}» e «{{addSeats}}» abrem o site do vendedor no seu navegador. O preço, o período de faturação, os impostos e as condições de renovação e cancelamento são apresentados aí antes de pagar.",
+    "renewal": "As subscrições pagas renovam-se automaticamente no fim de cada período de faturação até serem canceladas.",
+    "cancel": "Para cancelar, ou para ver as faturas e o histórico de pagamentos, escolha «{{manage}}» ou «{{history}}». Abre-se a página do vendedor. Um cancelamento produz efeito no fim do período que já pagou, e o seu espaço de trabalho continua a funcionar até lá.",
+    "afterExpiry": "Se um período de teste ou uma subscrição terminar e não for renovado, o seu espaço de trabalho continua a funcionar durante um curto período de tolerância e depois é suspenso: os membros não o podem usar, mas os administradores continuam a poder abrir esta página. Se continuar sem ser renovado, os seus dados são eliminados definitivamente. Renovar antes da eliminação restaura o espaço de trabalho. As datas são mostradas nesta página quando se aplicarem.",
+    "noticeCheckout": "O pagamento abre-se no seu navegador, no site de {{seller}}. O preço e as condições de renovação são apresentados aí antes de pagar."
   }
 }

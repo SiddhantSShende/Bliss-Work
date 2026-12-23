@@ -25,6 +25,7 @@ import { useRuntime } from "../lib/runtime";
 import { useSession } from "../store/session";
 import { useGoBack } from "../lib/useGoBack";
 import { Modal } from "../features/Modal";
+import { BillingDisclosure } from "../features/BillingDisclosure";
 import { startHandover } from "../lib/billingHandover";
 import { hasPaidPlan, isComplimentary, isLiveComplimentary, subscriptionIndicator } from "../lib/subscriptionIndicator";
 import { useReturnConfirmation, useSubscriptionStatus } from "../lib/useSubscription";
@@ -94,7 +95,7 @@ export function Subscription() {
             <EmptyState icon={<AlertTriangle size={24} />} title={t("subscription:states.error")} />
           ) : (
             <>
-              <Notice s={s} fmt={fmt} t={t} />
+              <Notice s={s} fmt={fmt} t={t} seller={s.billedBy || "AEIV Global"} />
               {s.pendingSeatRequest && (
                 <div role="status" className="flex items-start gap-3 rounded-xl border border-border bg-surface-2 p-3 text-sm text-fg">
                   <Loader2 size={18} className="mt-0.5 shrink-0 text-muted" />
@@ -200,6 +201,7 @@ export function Subscription() {
                   </>
                 )}
               </Card>
+              <BillingDisclosure seller={s.billedBy || "AEIV Global"} />
               <AddSeatsDialog
                 open={addSeatsOpen}
                 currentLimit={s.memberLimit ?? 0}
@@ -227,7 +229,7 @@ function needsRenewal(s: SubscriptionStatusDTO): boolean {
 
 type T = ReturnType<typeof useTranslation>["t"];
 
-function Notice({ s, fmt, t }: { s: SubscriptionStatusDTO; fmt: (iso?: string | null) => string; t: T }) {
+function Notice({ s, fmt, t, seller }: { s: SubscriptionStatusDTO; fmt: (iso?: string | null) => string; t: T; seller: string }) {
   const level = subscriptionIndicator(s);
   const lines: string[] = [];
   const dates = { date: fmt(s.status === "TRIAL_ACTIVE" ? s.trialEndsAt : s.periodEnd), suspend: fmt(s.suspendAt), delete: fmt(s.deleteAt) };
@@ -239,11 +241,12 @@ function Notice({ s, fmt, t }: { s: SubscriptionStatusDTO; fmt: (iso?: string | 
   const tone = level === "suspended" ? "border-danger/40 bg-danger/10" : "border-amber-500/40 bg-amber-500/10";
   return (
     <div role="status" className={`flex items-start gap-3 rounded-xl border p-3 text-sm text-fg ${tone}`}>
-      <AlertTriangle size={18} className={`mt-0.5 shrink-0 ${level === "suspended" ? "text-danger" : "text-amber-500"}`} />
+      <AlertTriangle size={18} className={`mt-0.5 shrink-0 ${level === "suspended" ? "text-danger" : "text-warning"}`} />
       <div className="space-y-1">
         {shown.map((l) => (
           <div key={l}>{l}</div>
         ))}
+        {!isLiveComplimentary(s) && <div className="text-xs text-muted">{t("subscription:disclosure.noticeCheckout", { seller })}</div>}
       </div>
     </div>
   );
@@ -257,7 +260,7 @@ function ReturnBanner({ phase, seatsPending, t }: { phase: "confirming" | "confi
       ) : phase === "confirmed" ? (
         <CheckCircle2 size={18} className="text-success" />
       ) : (
-        <AlertTriangle size={18} className="text-amber-500" />
+        <AlertTriangle size={18} className="text-warning" />
       )}
       {t(phase === "unconfirmed" && seatsPending ? "subscription:return.unconfirmedSeats" : `subscription:return.${phase}`)}
     </div>

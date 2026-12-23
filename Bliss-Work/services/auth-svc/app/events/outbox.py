@@ -30,6 +30,10 @@ SECRET_EVENT_TYPES = frozenset(
         # Billing notices go to one recipient each and carry that recipient's
         # email address (PII): stripped before Kafka like the Owner notices.
         "billing.notice",
+        # Account-deletion confirmation: carries the address that was just erased from the account (PII), so it is
+        # stripped before Kafka, pulled by email-worker over the authenticated internal call, and redacted from the
+        # outbox row once its `expiresAt` (24 h) passes — the old address is kept no longer than that.
+        "account.deleted",
     }
 )
 

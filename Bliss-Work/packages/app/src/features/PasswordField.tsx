@@ -11,10 +11,13 @@ export function PasswordField({
   value,
   onChange,
   show: showRequirements = true,
+  ariaLabel,
 }: {
   value: string;
   onChange: (v: string) => void;
   show?: boolean;
+  /** Accessible name, for a use that is not already inside a `<label>`/`Field`. */
+  ariaLabel?: string;
 }) {
   const { t } = useTranslation("account");
   const [reveal, setReveal] = useState(false);
@@ -30,6 +33,10 @@ export function PasswordField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="••••••••"
+          // A NEW password: tells the browser/password manager to offer a generated one and to
+          // save it, and stops it autofilling the saved current password here (WCAG 1.3.5 / 3.3.8).
+          autoComplete="new-password"
+          aria-label={ariaLabel}
           className="pr-10"
           required
           minLength={10}

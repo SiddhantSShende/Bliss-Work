@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "Versión {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\nMensajería de equipo y tareas con notas adhesivas siempre visibles.",
     "ok": "Aceptar",
-    "webHelp": "BlissWork en la web"
+    "webHelp": "BlissWork en la web",
+    "privacyPolicy": "Política de privacidad",
+    "termsOfService": "Términos del servicio"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

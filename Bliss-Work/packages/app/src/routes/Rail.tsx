@@ -16,6 +16,7 @@ import {
 import { useLocation } from "react-router-dom";
 import { ProfileMenu } from "../features/ProfileMenu";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { useTrackedNavigate } from "../lib/navPending";
 import { AnchoredPopover } from "../features/AnchoredPopover";
 import { useSession } from "../store/session";
@@ -148,7 +149,7 @@ export function Rail({
     const moreActive = BOTTOM_MORE.some((it) => it.key === section);
     const moreBadge = BOTTOM_MORE.reduce((sum, it) => sum + (badges[it.key] ?? 0), 0);
     return (
-      <nav className={`glass flex items-center justify-around rounded-2xl px-1 py-1 ${className}`}>
+      <nav aria-label={t("a11y:nav.main")} className={`glass flex items-center justify-around rounded-2xl px-1 py-1 ${className}`}>
         {buttons(BOTTOM_PRIMARY)}
         <MoreTab
           active={moreActive || billing.onBilling}
@@ -162,6 +163,7 @@ export function Rail({
 
   return (
     <nav
+      aria-label={t("a11y:nav.main")}
       className={`glass relative z-30 flex min-h-0 shrink-0 flex-col items-center overflow-hidden py-4 ${
         drawer ? "w-full rounded-none px-2" : "w-[72px] rounded-2xl px-3"
       } ${className}`}
@@ -211,6 +213,7 @@ function MoreTab({
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   const popupRef = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
 
   return (
     <div ref={popupRef} className="relative flex-1">
@@ -221,6 +224,7 @@ function MoreTab({
         bottom
         badge={badge}
         dot={billing && billing.level !== "ok" ? billing.level : undefined}
+        menuOpen={open}
         onClick={() => setOpen((v) => !v)}
       />
       {open && (
@@ -273,6 +277,7 @@ function RailBtn({
   iconOnly = false,
   badge = 0,
   dot,
+  menuOpen,
   onClick,
 }: {
   icon: React.ReactNode;
@@ -287,6 +292,8 @@ function RailBtn({
   /** A status dot (billing): amber = action soon, red = overdue/suspended. "ok" draws nothing.
    *  Decorative — the state is spoken by `label`, which becomes the tooltip + accessible name. */
   dot?: IndicatorLevel;
+  /** Present only on a button that opens a menu (the bottom bar's "More"): sets aria-haspopup/aria-expanded. */
+  menuOpen?: boolean;
   onClick: () => void;
 }) {
   const { t } = useTranslation("shell");
@@ -297,6 +304,8 @@ function RailBtn({
       title={title}
       aria-label={iconOnly ? title : undefined}
       aria-current={active ? "page" : undefined}
+      aria-haspopup={menuOpen === undefined ? undefined : "menu"}
+      aria-expanded={menuOpen}
       className={`relative flex flex-col items-center gap-1 rounded-xl transition-all active:scale-95 ${
         bottom ? "text-[11px] font-bold" : "text-sm font-semibold"
       } ${
@@ -318,7 +327,7 @@ function RailBtn({
             data-testid="billing-dot"
             data-level={dot}
             aria-hidden="true"
-            className={`pointer-events-none absolute -right-1.5 -top-1 flex h-3 w-3 items-center justify-center rounded-full text-[8px] font-bold leading-none text-white shadow-[0_0_0_2px_var(--color-surface)] ${
+            className={`pointer-events-none absolute -right-1.5 -top-1 flex h-3 w-3 items-center justify-center rounded-full text-[8px] font-bold leading-none text-danger-fg shadow-[0_0_0_2px_var(--color-surface)] ${
               dot === "reminder" ? "bg-amber-500" : "bg-danger"
             }`}
           >
@@ -328,7 +337,7 @@ function RailBtn({
         {badge > 0 && (
           <span
             aria-label={t("railBtn.unreadAriaLabel", { count: badge })}
-            className="pointer-events-none absolute -right-2 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold leading-none text-white shadow-[0_0_0_2px_var(--color-surface)]"
+            className="pointer-events-none absolute -right-2 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold leading-none text-danger-fg shadow-[0_0_0_2px_var(--color-surface)]"
           >
             {badge > 99 ? "99+" : badge}
           </span>

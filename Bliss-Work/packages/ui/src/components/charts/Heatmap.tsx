@@ -57,10 +57,14 @@ export function Heatmap({
                   return (
                     <td
                       key={h}
-                      className="h-4 w-4 rounded-bar"
+                      className="h-4 w-4 rounded-bar forced-color-adjust-none"
                       style={{ background: RAMP[rampIndex(ms, max, RAMP.length)] }}
                       title={`${day} ${String(h).padStart(2, "0")}:00 — ${formatMs(ms)}`}
-                    />
+                    >
+                      {/* The cell's value as text: the colour alone (and the title tooltip) is
+                          invisible to a screen reader and to forced-colour mode. */}
+                      <span className="sr-only">{formatMs(ms)}</span>
+                    </td>
                   );
                 })}
               </tr>
@@ -72,7 +76,7 @@ export function Heatmap({
         <figcaption className="mt-2 flex items-center gap-1.5 text-[10px] text-muted">
           <span>Less</span>
           {RAMP.map((c) => (
-            <span key={c} className="h-3 w-3 rounded-bar" style={{ background: c }} />
+            <span key={c} className="h-3 w-3 rounded-bar forced-color-adjust-none" style={{ background: c }} />
           ))}
           <span>More · up to {formatMs(max)}</span>
         </figcaption>

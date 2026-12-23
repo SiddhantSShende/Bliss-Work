@@ -1,0 +1,15 @@
+{
+  "nav": {
+    "label": "法律信息"
+  },
+  "links": {
+    "privacyPolicy": "隐私政策",
+    "termsOfService": "服务条款",
+    "opensInBrowser": "(在浏览器中打开)"
+  },
+  "agreement": "继续即表示您同意<terms>服务条款</terms>,并确认已阅读<privacy>隐私政策</privacy>。",
+  "settings": {
+    "title": "法律信息",
+    "description": "了解 BlissWork 如何处理个人数据,以及使用本服务的条款。"
+  }
+}

@@ -143,6 +143,7 @@ async def db_app(database_url):
             "outbox",
             "webhook_events",
             "org_keys",
+            "purged_orgs",  # the deleted-org tombstone: tests re-use fixed org ids after purging them
         ):
             await conn.execute(text(f"DELETE FROM {table}"))
 

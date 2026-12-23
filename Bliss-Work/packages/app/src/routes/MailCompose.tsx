@@ -204,7 +204,7 @@ function Composer() {
   if (draftId && resumed.isLoading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 size={18} className="animate-spin text-accent" /> {t("compose.openingDraft")}
+        <Loader2 size={18} className="animate-spin text-accent-ink" /> {t("compose.openingDraft")}
       </div>
     );
   }
@@ -224,7 +224,7 @@ function Composer() {
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
         <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg">
-          <PenSquare size={16} className="text-accent" /> {heading}
+          <PenSquare size={16} className="text-accent-ink" /> {heading}
         </div>
         <button
           onClick={() => nav(-1)}
@@ -323,7 +323,7 @@ function Composer() {
                   </span>
                 )}
               </span>
-              <Input
+              <Input aria-label={t("a11y:labels.mailSubject")}
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder={t("compose.subjectPlaceholder")}

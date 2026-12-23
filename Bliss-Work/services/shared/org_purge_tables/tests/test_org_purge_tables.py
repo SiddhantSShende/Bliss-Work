@@ -62,9 +62,10 @@ async def test_deletes_every_table_and_logs_only_nonzero_counts():
 
     await purge_org_tables(lambda: _CtxWrapper(db), set_bypass_rls, log, "org-1", ("a", "b", "c"))
 
-    assert db.executed == ["a", "b", "c"]
+    # The tombstone is written first (and committed on its own), then every table in order.
+    assert db.executed == ["purged_orgs", "a", "b", "c"]
     assert db.committed is True
-    assert bypassed == [db]
+    assert bypassed == [db, db]
     assert log.events == [("org_purged", {"org_id": "org-1", "deleted": {"a": 3, "c": 1}})]
 
 
@@ -78,3 +79,20 @@ async def test_no_rows_anywhere_is_a_harmless_no_op():
     await purge_org_tables(lambda: _CtxWrapper(db), set_bypass_rls, log, "org-2", ("a", "b"))
 
     assert log.events == [("org_purged", {"org_id": "org-2", "deleted": {}})]
+
+
+async def test_outbox_rows_are_removed_only_when_asked_and_after_the_tables():
+    db = FakeSession({"a": 1, "outbox": 4})
+    log = RecordingLogger()
+
+    async def set_bypass_rls(conn):
+        return None
+
+    await purge_org_tables(lambda: _CtxWrapper(db), set_bypass_rls, log, "org-3", ("a",), outbox=True)
+
+    assert db.executed == ["purged_orgs", "a", "outbox"]
+    assert log.events == [("org_purged", {"org_id": "org-3", "deleted": {"a": 1, "outbox": 4}})]
+
+    db2 = FakeSession({})
+    await purge_org_tables(lambda: _CtxWrapper(db2), set_bypass_rls, log, "org-4", ("a",))
+    assert "outbox" not in db2.executed

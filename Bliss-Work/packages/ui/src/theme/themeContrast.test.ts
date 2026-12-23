@@ -127,3 +127,98 @@ describe("the formerly insufficient presets", () => {
     expect(resting(family, true).fg).toBe(BLACK);
   });
 });
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Text and UI-component contrast beyond the accent button (WCAG 1.4.3 / 1.4.11).
+
+   Every pair below is one a primitive or call site actually renders, for every
+   shipped family in both modes. A token edit that drops any of them under its
+   floor fails here. MEASURED ON THE TOKENS ONLY: this does not see a one-off
+   `text-white` on an arbitrary background, a gradient, an image, or a Custom
+   theme's own colours (those are the user's pick). See docs/ACCESSIBILITY_REMEDIATION.md.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+type Rgb = [number, number, number]; // linear-light 0..1
+
+function oklchToLinear(L: number, C: number, hDeg: number): Rgb {
+  const a = C * Math.cos((hDeg * Math.PI) / 180);
+  const b = C * Math.sin((hDeg * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  return [
+    clamp(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    clamp(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    clamp(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+  ];
+}
+
+/** A token value → linear RGB. Handles #rrggbb, oklch(L C H) and var(--other) (resolved in the same cascade). */
+function colour(t: Record<string, string>, token: string): Rgb {
+  let v = t[token];
+  for (let hops = 0; v?.startsWith("var("); hops++) {
+    if (hops > 4) throw new Error(`${token}: var() loop`);
+    v = t[v.slice(4, -1).trim()];
+  }
+  if (!v) throw new Error(`${token} is not defined`);
+  if (v.startsWith("#")) return linear(v);
+  const m = v.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/);
+  if (!m) throw new Error(`${token}: unsupported value ${v}`);
+  return oklchToLinear(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
+const encode = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+const decode = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+/** `fg` at `alpha` over `bg`, blended in sRGB the way the browser composites `bg-x/12`. */
+const over = (fg: Rgb, bg: Rgb, alpha: number): Rgb =>
+  fg.map((c, i) => decode(encode(c) * alpha + encode(bg[i]!) * (1 - alpha))) as Rgb;
+const ratio = (a: Rgb, b: Rgb): number => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+};
+const WHITE_RGB: Rgb = [1, 1, 1];
+
+describe.each(COMBOS)("$id text and control contrast", ({ family, dark }) => {
+  const t = resolve(family, dark);
+  const c = (token: string) => colour(t, token);
+  const grounds = ["--color-surface", "--color-surface-2", "--color-bg"] as const;
+
+  it.each([...grounds, "--color-bubble-sent"] as const)("muted text (and placeholders, which use it at full strength) reads on %s: 4.5:1", (g) => {
+    expect(ratio(c("--color-muted"), c(g))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([...grounds, "--color-accent-soft"] as const)("accent as text (accent-ink) reads on %s: 4.5:1", (g) => {
+    expect(ratio(c("--color-accent-ink"), c(g))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(["success", "warning", "danger"] as const)("%s as text reads on every ground and on its own badge tint: 4.5:1", (k) => {
+    const colourRgb = c(`--color-${k}`);
+    for (const g of grounds) {
+      expect(ratio(colourRgb, c(g)), `${k} on ${g}`).toBeGreaterThanOrEqual(4.5);
+      const tint = k === "warning" ? 0.15 : 0.12; // Badge in primitives.tsx: bg-success/12, bg-warning/15, bg-danger/12
+      expect(ratio(colourRgb, over(colourRgb, c(g), tint)), `${k} on its tint over ${g}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(["success", "danger"] as const)("button text on a %s fill (Button.tsx) is 4.5:1", (k) => {
+    expect(ratio(c(`--color-${k}-fg`), c(`--color-${k}`))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(grounds)("the form-control boundary (border-strong) is 3:1 on %s (1.4.11)", (g) => {
+    expect(ratio(c("--color-border-strong"), c(g))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(grounds)("the focus ring (accent-ink) is 3:1 on %s (2.4.11/1.4.11)", (g) => {
+    expect(ratio(c("--color-accent-ink"), c(g))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("the contrast measurement itself", () => {
+  it("reproduces the audited failures on the ORIGINAL light tokens, so a pass above is meaningful", () => {
+    // Values from before this change (a11y_windows.md): success 2.50, warning 1.90, danger 4.04 on white.
+    expect(ratio(oklchToLinear(0.7, 0.15, 158), WHITE_RGB)).toBeCloseTo(2.5, 1);
+    expect(ratio(oklchToLinear(0.8, 0.15, 80), WHITE_RGB)).toBeCloseTo(1.9, 1);
+    expect(ratio(oklchToLinear(0.62, 0.21, 25), WHITE_RGB)).toBeCloseTo(4.04, 1);
+  });
+});

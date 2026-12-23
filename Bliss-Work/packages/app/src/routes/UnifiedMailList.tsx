@@ -153,7 +153,7 @@ export function UnifiedMailList() {
           placeholder={t("list.search")}
           aria-label={t("list.search")}
           maxLength={200}
-          className="mt-2 h-8 w-full rounded-lg border border-border bg-surface px-2.5 text-xs text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="mt-2 h-8 w-full rounded-lg border border-border-strong bg-surface px-2.5 text-xs text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent-ink"
         />
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
           <span className="font-medium text-fg/70">
@@ -166,7 +166,7 @@ export function UnifiedMailList() {
         {q.isError && (
           <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
             <p className="text-sm text-muted">{t("list.loadError")}</p>
-            <button type="button" className="text-xs font-medium text-accent" onClick={() => void q.refetch()}>
+            <button type="button" className="text-xs font-medium text-accent-ink" onClick={() => void q.refetch()}>
               {t("list.retry")}
             </button>
           </div>

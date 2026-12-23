@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../components/Logo';
+import { LegalLinks } from '../../components/LegalLinks';
 import { FocusScrollContext } from '../../components/FocusScrollContext';
 import { keyboardPadTarget } from '../../lib/androidKeyboardAvoid';
 import { spacing, type ThemeColors } from '../../constants/theme';
@@ -112,6 +113,7 @@ export function AuthScreenLayout({
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
           <View style={styles.form}>{children}</View>
+          <LegalLinks />
         </Pressable>
       </ScrollView>
     </FocusScrollContext.Provider>

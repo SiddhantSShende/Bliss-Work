@@ -43,7 +43,7 @@ export function MailDraftList({ search }: { search: string }) {
   if (q.isLoading) {
     return (
       <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted">
-        <Loader2 size={14} className="animate-spin text-accent" /> {t("draftList.loading")}
+        <Loader2 size={14} className="animate-spin text-accent-ink" /> {t("draftList.loading")}
       </div>
     );
   }

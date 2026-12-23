@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { IconButton } from "@taskboard/ui";
 import { AnchoredPopover } from "../features/AnchoredPopover";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { useLanguage } from "./LanguageProvider";
 
 /**
@@ -23,6 +24,7 @@ export function LanguageSwitcher() {
   const close = () => setOpen(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
   const current = availableLocales.find((l) => l.code === locale);
 
   return (
@@ -58,7 +60,7 @@ export function LanguageSwitcher() {
               className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-surface-2"
             >
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{opt.nativeName}</span>
-              {opt.code === locale && <Check size={16} className="shrink-0 text-accent" />}
+              {opt.code === locale && <Check size={16} className="shrink-0 text-accent-ink" />}
             </button>
           ))}
         </AnchoredPopover>

@@ -60,7 +60,7 @@ export function AlertsSection({ api, filters }: { api: AdminApi; filters: AdminF
           <>
             <select
               aria-label="Filter alerts by status"
-              className="h-9 rounded-xl border border-border bg-surface px-3 text-xs text-fg"
+              className="h-9 rounded-xl border border-border-strong bg-surface px-3 text-xs text-fg"
               value={status}
               onChange={(event) => setStatus(event.target.value)}
             >

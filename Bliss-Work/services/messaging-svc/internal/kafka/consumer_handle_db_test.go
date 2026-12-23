@@ -377,3 +377,81 @@ func TestTaskHandleSafely_RecoversPanicAndReturnsFalse(t *testing.T) {
 		t.Fatal("handleSafely() = true after a panic; want false")
 	}
 }
+
+// ── Account deletion: user.anonymised ────────────────────────────────────────
+
+func projectionRow(t *testing.T, verify *pgxpool.Pool, userID string) (username, display string, email *string, active bool) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := verify.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
+		t.Fatalf("bypass: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT username, display_name, email, active FROM user_projection WHERE user_id = $1`, userID).
+		Scan(&username, &display, &email, &active); err != nil {
+		t.Fatalf("select projection: %v", err)
+	}
+	return
+}
+
+func TestHandle_UserAnonymised_ReplacesNameErasesEmailKeepsRow(t *testing.T) {
+	s, verify := handleTestStore(t)
+	c := &AuthConsumer{store: s, log: testLogger()}
+	userID := uuid.Must(uuid.NewV7()).String()
+	orgID := uuid.Must(uuid.NewV7()).String()
+
+	created, _ := json.Marshal(events.UserCreated{
+		Type: events.TypeUserCreated, EventID: uuid.Must(uuid.NewV7()).String(),
+		UserID: userID, OrgID: orgID, Username: "alice", DisplayName: "Alice Example", Email: "Alice@Example.com",
+	})
+	if !c.handle(context.Background(), created) {
+		t.Fatal("user.created not handled")
+	}
+	if _, _, email, _ := projectionRow(t, verify, userID); email == nil || *email != "alice@example.com" {
+		t.Fatalf("precondition: email not stored: %v", email)
+	}
+
+	evtID := uuid.Must(uuid.NewV7()).String()
+	anon, _ := json.Marshal(events.UserAnonymised{
+		Type: events.TypeUserAnonymised, EventID: evtID, UserID: userID, OrgID: orgID,
+		Username: "deleted-0123456789abcdef", DisplayName: "Deleted user",
+	})
+	if !c.handle(context.Background(), anon) {
+		t.Fatal("user.anonymised not handled")
+	}
+	u, d, email, active := projectionRow(t, verify, userID)
+	if u != "deleted-0123456789abcdef" || d != "Deleted user" || email != nil || active {
+		t.Fatalf("projection = (%q, %q, email=%v, active=%v); want tombstone, NULL email, inactive", u, d, email, active)
+	}
+	if !bypassQueryExists(t, verify, `SELECT EXISTS (SELECT 1 FROM consumed_events WHERE event_id = $1)`, evtID) {
+		t.Fatal("event not marked consumed after a successful write")
+	}
+
+	// Redelivery of the same event, and a distinct second one: both leave the same result.
+	if !c.handle(context.Background(), anon) {
+		t.Fatal("redelivery not acknowledged")
+	}
+	again, _ := json.Marshal(events.UserAnonymised{
+		Type: events.TypeUserAnonymised, EventID: uuid.Must(uuid.NewV7()).String(), UserID: userID, OrgID: orgID,
+		Username: "deleted-0123456789abcdef", DisplayName: "Deleted user",
+	})
+	if !c.handle(context.Background(), again) {
+		t.Fatal("second anonymise not acknowledged")
+	}
+	if u2, d2, e2, a2 := projectionRow(t, verify, userID); u2 != u || d2 != d || e2 != nil || a2 {
+		t.Fatal("projection changed on a repeat")
+	}
+}
+
+func TestHandle_UserAnonymised_IncompleteEventIsSkippedNotRetried(t *testing.T) {
+	s, _ := handleTestStore(t)
+	c := &AuthConsumer{store: s, log: testLogger()}
+	bad, _ := json.Marshal(events.UserAnonymised{Type: events.TypeUserAnonymised, EventID: uuid.Must(uuid.NewV7()).String()})
+	if !c.handle(context.Background(), bad) {
+		t.Fatal("an event with no userId/orgId must be skipped (offset committed), never retried forever")
+	}
+}

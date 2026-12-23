@@ -27,8 +27,12 @@ from .logging_setup import log
 _TABLES = (
     "task_assignees",
     "task_channels",
+    # Comments and project/channel links cascade off tasks/projects, but are listed explicitly: a purge that
+    # relies on a cascade stops working the day someone drops the foreign key.
+    "task_comments",
     "tasks",
     "task_schedules",
+    "project_channels",
     "projects",
     "availability_hidden",
     "user_projection",
@@ -39,7 +43,7 @@ _TABLES = (
 
 
 async def purge_org(org_id: str) -> None:
-    await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES)
+    await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES, outbox=True)
     # org_keys is committed-gone now — drop this process's cached plaintext
     # DEK for the org too, or it stays decryptable from memory until
     # data_dek_cache_ttl_seconds expires despite the crypto-shred.

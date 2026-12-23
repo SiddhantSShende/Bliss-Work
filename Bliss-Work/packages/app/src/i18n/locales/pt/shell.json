@@ -86,7 +86,7 @@
     "member": "Membro"
   },
   "activityNotice": {
-    "message": "Sua atividade no {{brand}} é registrada para que você e os administradores do seu espaço de trabalho possam revisá-la.",
+    "message": "Sua atividade no {{brand}} é registrada para que você e os administradores do seu espaço de trabalho possam revisá-la. No aplicativo de desktop para Windows, quando o seu espaço de trabalho tem o acompanhamento de atividade ativado, isso inclui o nome do aplicativo em primeiro plano e se o computador está ocioso.",
     "seeRecorded": "Ver o que é registrado"
   },
   "listPane": {

@@ -33,6 +33,7 @@ from .middleware import (
     SecurityHeadersMiddleware,
 )
 from .rate_limit import SensitiveRateLimitMiddleware, limiter, rate_limit_handler
+from .routes import account_deletion as account_deletion_routes
 from .routes import aeiv_webhook as aeiv_webhook_routes
 from .routes import auth as auth_routes
 from .routes import billing as billing_routes
@@ -234,6 +235,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(org_routes.router)
     app.include_router(ownership_routes.router)
     app.include_router(password_reset_routes.router)
+    app.include_router(account_deletion_routes.router)
     app.include_router(email_verify_routes.router)
     app.include_router(mfa_totp_routes.router)
     app.include_router(mfa_challenge_routes.router)

@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Loader2, X } from "lucide-react";
 import type { MediaItem } from "../../lib/chatEnvelope";
@@ -7,6 +6,7 @@ import type { DocumentMode } from "../../lib/attachmentCapability";
 import { PdfFrame } from "./PdfFrame";
 import { SheetGrid } from "./SheetGrid";
 import { useDocumentPreview, type PreviewFailure } from "./useDocumentPreview";
+import { useDialogBehavior } from "../Modal";
 
 /**
  * The in-app viewer for Word, PowerPoint and Excel files, CSV and .txt files that
@@ -18,8 +18,8 @@ import { useDocumentPreview, type PreviewFailure } from "./useDocumentPreview";
  * if the surface passed `onDownload`, offers Download through that surface's own
  * audited download path.
  *
- * Its own overlay, matching Lightbox's chrome (Escape closes, focus returns to
- * the opener, `aria-modal`), and deliberately without a download button of its
+ * Its own overlay, matching Lightbox's chrome (the shared `useDialogBehavior`:
+ * Escape closes, Tab is trapped, focus moves in and returns to the opener; `aria-modal`), and deliberately without a download button of its
  * own — like the Lightbox, one audited download path per surface.
  */
 export function DocumentViewer({
@@ -38,20 +38,12 @@ export function DocumentViewer({
   const { t } = useTranslation("common");
   const preview = useDocumentPreview(url, mode);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      previouslyFocused?.focus?.();
-    };
-  }, [onClose]);
+  const panelRef = useDialogBehavior(true, onClose);
 
   return (
     <div
+      ref={panelRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={item.name}
@@ -65,6 +57,7 @@ export function DocumentViewer({
         </div>
         <button
           onClick={onClose}
+          data-dialog-close
           title={t("lightbox.close")}
           aria-label={t("lightbox.close")}
           className="shrink-0 rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-white"

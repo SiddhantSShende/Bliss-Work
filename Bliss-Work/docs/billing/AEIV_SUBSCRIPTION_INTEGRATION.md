@@ -805,6 +805,7 @@ Never without owner authorisation; nothing here has been run on production. No u
 - The shipped `blisswork-billing-sync` timer is not installed and the executor has no unit at all; `scheduler` suspends without asking AEIV when no AEIV credentials are configured.
 
 ## Related documentation
+- [../STORE_PAYMENTS_COMPLIANCE.md](../STORE_PAYMENTS_COMPLIANCE.md) - Microsoft Store policy 10.8 mapping, in-app disclosure, Store-build switch, Partner Center steps and owner blockers (2026-12-23).
 - [DONATIONS.md](DONATIONS.md) - donations are not supported (removal notice).
 - [../../infra/systemd/README.md](../../infra/systemd/README.md) - timer installation and the full unit list.
 - [../BACKUPS.md](../BACKUPS.md) - signed backup manifests, restore evidence, the subscription-deletion backup gate runbook and organisation-level recovery.

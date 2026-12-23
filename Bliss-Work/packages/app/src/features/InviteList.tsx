@@ -39,7 +39,7 @@ export function InviteList({
         const expired = new Date(inv.expiresAt).getTime() <= now;
         return (
           <div key={inv.id} className="flex items-center gap-3 rounded-xl border border-border bg-surface/60 p-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
               <Mail size={16} />
             </span>
             <div className="min-w-0 flex-1">

@@ -653,18 +653,18 @@ export function CreateTaskDialog({
                     )}
                     {frequency === "MONTHLY" && (
                       <div className="flex flex-wrap items-center gap-2 text-sm">
-                        <select className="rounded-lg border border-border bg-surface px-2 py-1.5" value={monthlyRule} onChange={(e) => setMonthlyRule(e.target.value as typeof monthlyRule)}>
+                        <select aria-label={t("a11y:labels.monthlyRule")} className="rounded-lg border border-border-strong bg-surface px-2 py-1.5" value={monthlyRule} onChange={(e) => setMonthlyRule(e.target.value as typeof monthlyRule)}>
                           <option value="DAY_OF_MONTH">{t("createTaskDialog.allocation.dayOfMonth")}</option>
                           <option value="WEEKDAY_PATTERN">{t("createTaskDialog.allocation.weekdayPattern")}</option>
                         </select>
                         {monthlyRule === "DAY_OF_MONTH" ? (
-                          <Input className="h-9 w-20" type="number" min={1} max={31} value={monthlyDay} onChange={(e) => setMonthlyDay(e.target.value)} />
+                          <Input aria-label={t("a11y:labels.dayOfMonth")} className="h-9 w-20" type="number" min={1} max={31} value={monthlyDay} onChange={(e) => setMonthlyDay(e.target.value)} />
                         ) : (
                           <>
-                            <select className="rounded-lg border border-border bg-surface px-2 py-1.5" value={monthlyOrdinal} onChange={(e) => setMonthlyOrdinal(e.target.value)}>
+                            <select aria-label={t("a11y:labels.weekOfMonth")} className="rounded-lg border border-border-strong bg-surface px-2 py-1.5" value={monthlyOrdinal} onChange={(e) => setMonthlyOrdinal(e.target.value)}>
                               {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{t(`createTaskDialog.allocation.ordinal.${n}`)}</option>)}
                             </select>
-                            <select className="rounded-lg border border-border bg-surface px-2 py-1.5" value={monthlyWeekday} onChange={(e) => setMonthlyWeekday(e.target.value)}>
+                            <select aria-label={t("a11y:labels.weekday")} className="rounded-lg border border-border-strong bg-surface px-2 py-1.5" value={monthlyWeekday} onChange={(e) => setMonthlyWeekday(e.target.value)}>
                               {weekdayLabels.map((label, day) => <option key={label} value={day}>{label}</option>)}
                             </select>
                           </>
@@ -679,8 +679,8 @@ export function CreateTaskDialog({
                         </label>
                       ))}
                     </div>
-                    {endCondition === "AFTER_OCCURRENCES" && <Input className="h-9" type="number" min={1} value={occurrenceCount} onChange={(e) => setOccurrenceCount(e.target.value)} />}
-                    {endCondition === "ON_DATE" && <Input className="h-9" type="date" min={scheduledDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} />}
+                    {endCondition === "AFTER_OCCURRENCES" && <Input aria-label={t("a11y:labels.occurrenceCount")} className="h-9" type="number" min={1} value={occurrenceCount} onChange={(e) => setOccurrenceCount(e.target.value)} />}
+                    {endCondition === "ON_DATE" && <Input aria-label={t("a11y:labels.endDate")} className="h-9" type="date" min={scheduledDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} />}
                   </>
                 )}
               </div>

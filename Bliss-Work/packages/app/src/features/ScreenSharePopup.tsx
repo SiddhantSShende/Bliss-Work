@@ -63,7 +63,7 @@ export function ScreenSharePopup({
               <span className="relative inline-flex h-2 w-2 rounded-full bg-danger" />
             </span>
             <ScreenShare size={16} className="text-danger" />
-            {audio && <Volume2 size={14} className="text-accent" aria-hidden />}
+            {audio && <Volume2 size={14} className="text-accent-ink" aria-hidden />}
           </motion.button>
         ) : (
           <motion.div
@@ -85,7 +85,7 @@ export function ScreenSharePopup({
               {audio && (
                 // System audio is its own thing, named as such: the microphone is a
                 // separate control and is not part of what this reports.
-                <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-accent">
+                <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-accent-ink">
                   <Volume2 size={12} className="shrink-0" aria-hidden />
                   <span className="truncate">{t("screenShare.audio.on")}</span>
                 </div>
@@ -113,7 +113,7 @@ export function ScreenSharePopup({
               onClick={onStop}
               title={t("screenShare.stopSharingTitle")}
               aria-label={t("screenShare.stopSharingTitle")}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg bg-danger px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:brightness-90"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg bg-danger px-2.5 py-1.5 text-xs font-semibold text-danger-fg transition-colors hover:brightness-90"
             >
               <Square size={12} fill="currentColor" />
               {t("screenShare.stop")}

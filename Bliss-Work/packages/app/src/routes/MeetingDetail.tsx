@@ -383,7 +383,7 @@ function RecordingLink({ callId }: { callId: string }) {
       href={data.url}
       target="_blank"
       rel="noreferrer"
-      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-accent-soft hover:text-accent"
+      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-accent-soft hover:text-accent-ink"
     >
       <PlayCircle size={14} /> {t("detail.recording.watch")}
     </a>

@@ -69,7 +69,7 @@ export function EditMeetingSeriesDialog({
           <button
             type="button"
             onClick={() => void refetch()}
-            className="text-sm font-medium text-accent hover:underline"
+            className="text-sm font-medium text-accent-ink hover:underline"
           >
             {t("series.edit.retry")}
           </button>
@@ -179,7 +179,7 @@ function EditForm({ series, onClose }: { series: MeetingSeriesDTO; onClose: () =
           onChange={(e) => setTitle(e.target.value)}
           placeholder={t("newMeeting.titlePlaceholder")}
           maxLength={200}
-          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-accent focus:ring-1 focus:ring-accent"
+          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-muted focus:border-accent-ink focus:ring-1 focus:ring-accent-ink"
         />
         {attempted && titleError && <span className="text-xs text-danger">{titleError}</span>}
       </label>

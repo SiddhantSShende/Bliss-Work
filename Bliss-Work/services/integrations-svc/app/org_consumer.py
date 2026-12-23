@@ -83,7 +83,7 @@ def _by_topic(batches: dict) -> dict[str, list]:
 
 async def purge_org(org_id: str) -> None:
     """Delete one org's integration rows. Idempotent."""
-    await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES)
+    await purge_org_tables(session, set_bypass_rls, log, org_id, _TABLES, outbox=True)
     # org_keys is committed-gone now — drop this process's cached plaintext
     # DEK for the org too, or it stays decryptable from memory until
     # data_dek_cache_ttl_seconds expires despite the crypto-shred.

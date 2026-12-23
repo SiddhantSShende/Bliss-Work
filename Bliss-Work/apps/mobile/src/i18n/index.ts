@@ -22,7 +22,9 @@ export type Locale = (typeof AVAILABLE_LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = 'en';
 
 const enResources: Record<string, object> = {
+  a11y: require('../../../../packages/app/src/i18n/locales/en/a11y.json'),
   account: require('../../../../packages/app/src/i18n/locales/en/account.json'),
+  accountDeletion: require('../../../../packages/app/src/i18n/locales/en/accountDeletion.json'),
   activityMeasurement: require('../../../../packages/app/src/i18n/locales/en/activityMeasurement.json'),
   appShell: require('../../../../packages/app/src/i18n/locales/en/appShell.json'),
   auth: require('../../../../packages/app/src/i18n/locales/en/auth.json'),
@@ -37,6 +39,7 @@ const enResources: Record<string, object> = {
   desktop: require('../../../../packages/app/src/i18n/locales/en/desktop.json'),
   extmail: require('../../../../packages/app/src/i18n/locales/en/extmail.json'),
   featureControl: require('../../../../packages/app/src/i18n/locales/en/featureControl.json'),
+  legal: require('../../../../packages/app/src/i18n/locales/en/legal.json'),
   mail: require('../../../../packages/app/src/i18n/locales/en/mail.json'),
   meetings: require('../../../../packages/app/src/i18n/locales/en/meetings.json'),
   members: require('../../../../packages/app/src/i18n/locales/en/members.json'),

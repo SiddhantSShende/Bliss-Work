@@ -67,7 +67,7 @@ export function MeetingAddSection({
         aria-controls={ids[value]}
         onClick={() => setTab(value)}
         className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-          on ? "bg-accent/15 text-accent" : `${mt.muted} hover:bg-black/5`
+          on ? "bg-accent/15 text-accent-ink" : `${mt.muted} hover:bg-black/5`
         }`}
       >
         <Icon size={15} aria-hidden />
@@ -130,7 +130,7 @@ function SearchBox({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={label}
-        className={`w-full rounded-lg border py-2 pl-9 pr-3 text-sm outline-none ${c.input}`}
+        className={`w-full rounded-lg border py-2 pl-9 pr-3 text-sm outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink ${c.input}`}
       />
     </div>
   );
@@ -208,7 +208,7 @@ function PeopleList({
               <Avatar name={u.displayName} src={u.avatarUrl} size="sm" className={c.avatar} />
               <span className={`min-w-0 flex-1 truncate text-sm ${c.text}`}>{u.displayName}</span>
               <span className={`shrink-0 truncate text-xs ${c.muted}`}>@{u.username}</span>
-              {on && <Check size={15} className="shrink-0 text-accent" />}
+              {on && <Check size={15} className="shrink-0 text-accent-ink" />}
             </button>
           );
         })}
@@ -289,7 +289,7 @@ function ChannelsList({
               <span className={`shrink-0 text-xs ${c.muted}`}>
                 {t("newMeeting.channelPicker.members", { count: ch.memberCount })}
               </span>
-              {on && <Check size={15} className="shrink-0 text-accent" />}
+              {on && <Check size={15} className="shrink-0 text-accent-ink" />}
             </button>
           );
         })}

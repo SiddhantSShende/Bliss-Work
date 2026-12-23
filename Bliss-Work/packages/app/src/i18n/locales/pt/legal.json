@@ -1,0 +1,15 @@
+{
+  "nav": {
+    "label": "Informações legais"
+  },
+  "links": {
+    "privacyPolicy": "Política de Privacidade",
+    "termsOfService": "Termos de Serviço",
+    "opensInBrowser": "(abre no seu navegador)"
+  },
+  "agreement": "Ao continuar, você concorda com os <terms>Termos de Serviço</terms> e reconhece a <privacy>Política de Privacidade</privacy>.",
+  "settings": {
+    "title": "Informações legais",
+    "description": "Como o BlissWork trata dados pessoais e os termos de uso do serviço."
+  }
+}

@@ -103,5 +103,14 @@
   "pendingSeats": {
     "title": "Seat purchase pending",
     "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
+  },
+  "disclosure": {
+    "title": "计费方式说明",
+    "seller": "订阅由 {{seller}} 销售并计费。BlissWork 不会接收或存储您的银行卡或支付信息。",
+    "checkout": "“{{upgrade}}”“{{renew}}”和“{{addSeats}}”会在您的网络浏览器中打开卖方的网站。价格、计费周期、税费以及续订和取消条款会在付款前显示在该网站上。",
+    "renewal": "付费订阅会在每个计费周期结束时自动续订，直至取消。",
+    "cancel": "如需取消，或查看发票和付款记录，请选择“{{manage}}”或“{{history}}”，这会打开卖方的页面。取消将在您已付费的周期结束时生效，在此之前工作区仍可继续使用。",
+    "afterExpiry": "如果试用或订阅结束且未续订，您的工作区会在短暂的宽限期内继续可用，随后被暂停：成员无法使用，但管理员仍可打开此页面。如果仍未续订，其数据将被永久删除。在删除前续订可恢复工作区。相关日期生效后会显示在此页面上。",
+    "noticeCheckout": "结账页面会在您的浏览器中打开 {{seller}} 的网站。价格和续订条款会在付款前显示在该网站上。"
   }
 }

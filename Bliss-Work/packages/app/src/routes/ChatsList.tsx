@@ -14,6 +14,7 @@ import { NewChatDialog } from "../features/NewChatDialog";
 import { usePresence } from "../lib/usePresence";
 import { toggleConversationPref, useConversationPrefs } from "../lib/conversationPrefs";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { useSelectedChat } from "../lib/selectedChat";
 import { useOpenSelfChat } from "../lib/useSelfChat";
 import { listPreview, readablePrefix, withSenderLabel } from "../lib/chatEnvelope";
@@ -39,6 +40,7 @@ function ChatListMenu({
   const close = () => setOpen(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
   const pick = (run: () => void) => (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -224,7 +226,7 @@ export function ChatsList() {
             placeholder={t("chatsList.searchPlaceholder")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="h-9 w-full rounded-lg border border-border bg-surface-2 pl-9 pr-3 text-sm text-fg outline-none placeholder:text-muted focus:border-accent"
+            className="h-9 w-full rounded-lg border border-border-strong bg-surface-2 pl-9 pr-3 text-sm text-fg outline-none placeholder:text-muted focus:border-accent-ink"
           />
         </label>
         <div className="flex items-center" role="tablist" aria-label={t("chatsList.filtersAriaLabel")}>
@@ -237,7 +239,7 @@ export function ChatsList() {
               onClick={() => setFilter(value)}
               className={`relative flex-1 px-2 py-1.5 text-xs font-medium capitalize transition-colors ${
                 filter === value
-                  ? "text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-gradient-to-r after:from-brand-from after:to-brand-to"
+                  ? "text-accent-ink after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-gradient-to-r after:from-brand-from after:to-brand-to"
                   : "text-muted hover:text-fg"
               }`}
             >
@@ -314,7 +316,7 @@ export function ChatsList() {
                     <span className="truncate font-medium text-fg">{displayNameOf(c)}</span>
                     <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
                       {prefs.hasShortcut("chat", c.id) && (
-                        <Pin size={11} aria-label={t("common.pinnedLabel")} className="text-accent" />
+                        <Pin size={11} aria-label={t("common.pinnedLabel")} className="text-accent-ink" />
                       )}
                       {muted && <BellOff size={11} aria-label={t("common.mutedLabel")} />}
                       {relTime(c.lastMessageAt)}

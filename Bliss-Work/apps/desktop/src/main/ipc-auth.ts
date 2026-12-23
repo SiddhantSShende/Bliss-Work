@@ -25,6 +25,9 @@ export interface AuthIpcDeps {
 /** Session token mirroring, activity-span collection, and the sign-out
  *  teardown of everything that belongs to the user who just left. */
 export function registerAuthIpc(deps: AuthIpcDeps): void {
+  // The workspace's tracking switch, pushed by the renderer ("activity:capture"). Defaults to ON, like the
+  // server's setting; the renderer turns it off as soon as it learns the workspace has tracking disabled.
+  let captureAllowed = true;
   ipcMain.on("auth:token", (e, token: unknown) => {
     if (!deps.fromMainWindow(e)) return;
     if (typeof token !== "string" && token !== null) return;
@@ -39,7 +42,7 @@ export function registerAuthIpc(deps: AuthIpcDeps): void {
     if (!sessionUserId || sessionUserId !== previousUserId) deps.activityTracker?.stop(); // closes the old user's span, tagged with them
     if (sessionUserId) {
       deps.setActivityOwner(sessionUserId);
-      deps.activityTracker?.start();
+      if (captureAllowed) deps.activityTracker?.start();
     }
     postToWsProcess({ type: "token", token });
   });
@@ -48,13 +51,24 @@ export function registerAuthIpc(deps: AuthIpcDeps): void {
   // telemetry timer. Only the signed-in user's are returned; anyone else's are
   // dropped (see activity-outbox.ts). Always an array, and empty where there is no
   // tracker, so the renderer needs no platform check of its own.
-  ipcMain.handle("activity:drain", (e) => {
+  ipcMain.handle("activity:drain", (e, final: unknown) => {
     if (!deps.fromMainWindow(e)) return [];
-    // Stop the foreground tracker first so the final open span is closed
-    // and included in the outbox drain — preventing the last span from being
-    // lost to the memory-only outbox after sign-out (see signOut.ts ordering).
-    deps.activityTracker?.stop();
+    // Only the FINAL drain (sign-out) stops the foreground tracker, so the open span is closed and
+    // included — preventing the last span from being lost to the memory-only outbox (see signOut.ts
+    // ordering). The periodic drain must NOT stop it: stopping on every drain left the tracker off from
+    // the first 30 s tick until the next token refresh restarted it.
+    if (final === true) deps.activityTracker?.stop();
     return deps.activityOutbox.drain(deps.getSessionUserId());
+  });
+
+  // The workspace's tracking switch. Off: stop sampling now (the open span is closed into the outbox, which
+  // the renderer then discards) and do not restart on token refreshes. On: resume for a signed-in user.
+  ipcMain.handle("activity:capture", (e, enabled: unknown) => {
+    if (!deps.fromMainWindow(e)) return;
+    if (typeof enabled !== "boolean") return;
+    captureAllowed = enabled;
+    if (!enabled) deps.activityTracker?.stop();
+    else if (deps.getSessionUserId()) deps.activityTracker?.start();
   });
 
   // The cursor-activity engine's OS source: seconds since the last input, whether

@@ -130,7 +130,7 @@ function MailDetailContent({ mailId }: { mailId: string }) {
   if (q.isLoading) {
     return (
       <Centered>
-        <Loader2 size={18} className="animate-spin text-accent" />
+        <Loader2 size={18} className="animate-spin text-accent-ink" />
         <span>{t("detail.loadingMail")}</span>
       </Centered>
     );
@@ -373,7 +373,7 @@ function Action({
       className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
         tone === "danger"
           ? "text-muted hover:bg-surface-2 hover:text-danger"
-          : "text-fg/80 hover:bg-accent-soft hover:text-accent"
+          : "text-fg/80 hover:bg-accent-soft hover:text-accent-ink"
       }`}
     >
       {icon}

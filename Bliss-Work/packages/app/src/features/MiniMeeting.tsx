@@ -330,7 +330,7 @@ function MiniButton({
       onClick={onClick}
       className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
         solidDanger
-          ? "bg-danger text-white hover:brightness-90"
+          ? "bg-danger text-danger-fg hover:brightness-90"
           : danger
             ? "bg-danger/10 text-danger hover:bg-danger/20"
             : "text-muted hover:bg-surface-2 hover:text-fg"

@@ -6,6 +6,7 @@ import { AnchoredPopover } from "./AnchoredPopover";
 import { useRuntime } from "../lib/runtime";
 import { PLATFORMS, PLATFORM_ORDER, detectPlatform, type PlatformId } from "../lib/downloads";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 
 /**
  * "Get the App" desktop-download control for the WEB app (app.blissworknetwork.com).
@@ -38,6 +39,7 @@ export function GetAppButton({
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
 
   // Desktop users already have the app — never show it there.
   if (config.kind !== "web") return null;
@@ -71,7 +73,7 @@ export function GetAppButton({
                 className={cn(
                   "group flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-center transition-colors",
                   recommended
-                    ? "border-accent/60 bg-accent-soft text-accent ring-1 ring-accent/25"
+                    ? "border-accent/60 bg-accent-soft text-accent-ink ring-1 ring-accent/25"
                     : "border-border bg-surface/60 text-fg hover:border-muted/40 hover:bg-surface-2",
                 )}
               >
@@ -134,7 +136,7 @@ export function GetAppButton({
                     className={cn(
                       "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-surface-2",
                       a.experimental ? "text-warning" : "text-fg",
-                      i === 0 && detected === id && !a.experimental && "text-accent",
+                      i === 0 && detected === id && !a.experimental && "text-accent-ink",
                     )}
                   >
                     <OsIcon id={id} />

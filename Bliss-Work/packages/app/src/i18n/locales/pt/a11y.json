@@ -1,0 +1,44 @@
+{
+  "skipToMain": "Ir para o conteúdo principal",
+  "nav": {
+    "main": "Navegação principal"
+  },
+  "labels": {
+    "message": "Mensagem",
+    "mailSubject": "Assunto",
+    "reviewFeedback": "Feedback",
+    "password": "Senha",
+    "newPassword": "Nova senha",
+    "monthlyRule": "Regra de repetição mensal",
+    "dayOfMonth": "Dia do mês",
+    "weekOfMonth": "Semana do mês",
+    "weekday": "Dia da semana",
+    "occurrenceCount": "Número de ocorrências",
+    "endDate": "Data de término"
+  },
+  "lightbox": {
+    "zoom": "Ampliar imagem"
+  },
+  "notifications": {
+    "withUnread": "Notificações, {{count}} não lidas"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "Novas mensagens"
+  },
+  "tables": {
+    "workload": "Carga de trabalho por pessoa"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "Revogar a isenção de {{scope}}?",
+      "body": "Isso entra em vigor imediatamente e é registrado no log de auditoria. As contagens de uso existentes são mantidas.",
+      "reasonLabel": "Por que isto está sendo revogado?",
+      "reasonRequired": "É necessário informar um motivo para a revogação.",
+      "done": "Isenção revogada",
+      "failed": "Não foi possível revogar a isenção.",
+      "cancel": "Cancelar",
+      "confirm": "Revogar"
+    }
+  }
+}

@@ -220,7 +220,7 @@ func (c *AuthConsumer) handle(ctx context.Context, value []byte) bool {
 
 	switch head.Type {
 	case events.TypeUserCreated, events.TypeUserDeactivated,
-		events.TypeUserReactivated, events.TypeUserRemoved:
+		events.TypeUserReactivated, events.TypeUserRemoved, events.TypeUserAnonymised:
 	default:
 		return true
 	}
@@ -236,6 +236,26 @@ func (c *AuthConsumer) handle(ctx context.Context, value []byte) bool {
 		return skipIfPermanent(c.log, "auth", "dedup check failed", err, "eventId", head.EventID)
 	}
 	if done {
+		return true
+	}
+
+	if head.Type == events.TypeUserAnonymised {
+		// Account deletion. Unlike removal, the name is NOT kept: the projection is overwritten with the
+		// tombstone and the stored email address is erased (messages stay, attributed to "Deleted user").
+		var evt events.UserAnonymised
+		if err := json.Unmarshal(value, &evt); err != nil {
+			return skipMalformed(c.log, "auth", "auth consumer decode user.anonymised", "err", err)
+		}
+		if evt.UserID == "" || evt.OrgID == "" {
+			return skipMalformed(c.log, "auth", "auth consumer user.anonymised without userId/orgId")
+		}
+		if err := c.store.AnonymiseUser(ctx, evt.UserID, evt.OrgID, evt.Username, evt.DisplayName); err != nil {
+			return skipIfPermanent(c.log, "auth", "user_projection anonymise failed", err, "userId", evt.UserID, "eventId", head.EventID)
+		}
+		if _, err := c.store.MarkConsumed(ctx, head.EventID); err != nil {
+			return skipIfPermanent(c.log, "auth", "dedup insert failed", err, "eventId", head.EventID)
+		}
+		c.log.Info("user_projection anonymised", "userId", evt.UserID)
 		return true
 	}
 
@@ -302,6 +322,10 @@ func (c *AuthConsumer) purgeOrg(ctx context.Context, value []byte) bool {
 	// cached plaintext DEKs for the org too, or they stay decryptable from
 	// memory for up to DEKCacheTTLSecond despite the crypto-shred.
 	c.store.PurgeOrgDEKs(evt.OrgID)
+	if n, err := c.store.PurgeOrgCache(ctx, evt.OrgID); err != nil {
+		// TTL-bound (minutes) and unreadable by now: log, never fail or retry the purge over a cache.
+		c.log.Warn("org cache purge failed", "orgId", evt.OrgID, "removed", n, "err", err)
+	}
 	if err := c.blobs.RemoveOrg(evt.OrgID); err != nil {
 		if errors.Is(err, blob.ErrBadKey) {
 			// Not a UUID: no retry can make it one.

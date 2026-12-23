@@ -58,7 +58,7 @@ function StickyApp() {
   if (collapsed) {
     return (
       <div {...moveProps} className="app-drag flex h-full items-center gap-2 rounded-2xl border border-border bg-surface px-3 shadow-widget">
-        <Pin size={15} className="shrink-0 text-accent" />
+        <Pin size={15} className="shrink-0 text-accent-ink" />
         <span
           className={`min-w-0 flex-1 truncate text-sm font-medium ${task ? "text-fg" : "text-muted"}`}
         >

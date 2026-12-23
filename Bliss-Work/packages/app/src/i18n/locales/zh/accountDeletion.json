@@ -1,0 +1,43 @@
+{
+  "section": {
+    "title": "删除我的账户",
+    "description": "永久删除您的个人数据并在所有设备上退出登录。此操作无法撤销。",
+    "button": "删除我的账户"
+  },
+  "dialog": {
+    "title": "删除您的账户？",
+    "intro": "这将永久删除您的姓名、电子邮件地址、头像和密码，在所有设备上退出登录，并将您从所有工作区中移除。操作立即生效，无法撤销，也没有缓冲期。",
+    "kept": "您撰写的消息和任务会留在您的工作区中，显示为“已删除的用户”。仅以匿名 ID 标识您的安全记录会被保留。",
+    "activityHint": "您的工作区在 Windows 应用中记录的桌面活动不会因删除账户而被清除。隐私政策说明了其保留时长。",
+    "checking": "正在检查您的账户是否可以删除…",
+    "checkFailed": "无法检查您的账户。请重试。",
+    "retry": "重试",
+    "passwordLabel": "您的密码",
+    "codeLabel": "验证码",
+    "backupCodeLabel": "备用代码",
+    "useBackupCode": "改用备用代码",
+    "useAuthCode": "改用验证码",
+    "confirmLabel": "请输入 {{phrase}} 以确认",
+    "cancel": "取消",
+    "submit": "永久删除我的账户"
+  },
+  "blocked": {
+    "title": "您暂时无法删除账户",
+    "owner_transfer_required": "您是“{{org}}”的所有者，其中还有其他成员。请先将所有权转让给其他成员。",
+    "last_admin": "您是“{{org}}”唯一的管理员。请先让其他成员成为管理员。",
+    "sole_member": "您是“{{org}}”唯一的成员。请先删除该工作区，再删除您的账户。",
+    "workspace_deletion_pending": "“{{org}}”已安排删除，您是其唯一成员。该删除完成后，您即可删除账户。",
+    "switchHint": "如果它不是您当前的工作区，请先切换到该工作区。",
+    "openOrg": "打开组织设置"
+  },
+  "errors": {
+    "wrongPassword": "密码不正确。",
+    "wrongCredentials": "密码或验证码不正确。",
+    "locked": "尝试次数过多。请等待几分钟后重试。",
+    "confirmation": "请按显示的内容准确输入确认短语。",
+    "generic": "无法删除您的账户。未做任何更改。请重试，或联系支持人员。"
+  },
+  "toasts": {
+    "deleted": "您的账户已删除。"
+  }
+}

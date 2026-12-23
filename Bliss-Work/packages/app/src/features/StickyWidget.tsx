@@ -554,7 +554,7 @@ function ActionBtn({
   const tones = {
     accent: "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg hover:brightness-105 shadow-soft",
     ghost: "border border-border text-fg hover:bg-surface-2",
-    danger: "bg-danger text-white hover:brightness-110 shadow-soft",
+    danger: "bg-danger text-danger-fg hover:brightness-110 shadow-soft",
   };
   return (
     <button

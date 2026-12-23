@@ -103,5 +103,14 @@
   "pendingSeats": {
     "title": "Seat purchase pending",
     "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
+  },
+  "disclosure": {
+    "title": "How billing works",
+    "seller": "Subscriptions are sold and billed by {{seller}}. BlissWork does not receive or store your card or payment details.",
+    "checkout": "{{upgrade}}, {{renew}} and {{addSeats}} open the seller's website in your web browser. The price, billing period, taxes, renewal terms and cancellation terms are shown there before you pay.",
+    "renewal": "Paid subscriptions renew automatically at the end of each billing period until they are cancelled.",
+    "cancel": "To cancel, or to see invoices and payment history, choose {{manage}} or {{history}}. They open the seller's page. A cancellation takes effect at the end of the period you have already paid for, and your workspace keeps working until then.",
+    "afterExpiry": "If a trial or subscription ends and is not renewed, your workspace keeps working for a short grace period and is then suspended: members cannot use it, but administrators can still open this page. If it is still not renewed, its data is permanently deleted. Renewing before deletion restores the workspace. The dates are shown on this page once they apply.",
+    "noticeCheckout": "Checkout opens in your browser on {{seller}}'s website. The price and renewal terms are shown there before you pay."
   }
 }

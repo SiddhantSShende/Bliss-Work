@@ -1,0 +1,44 @@
+{
+  "skipToMain": "メインコンテンツへスキップ",
+  "nav": {
+    "main": "メインナビゲーション"
+  },
+  "labels": {
+    "message": "メッセージ",
+    "mailSubject": "件名",
+    "reviewFeedback": "フィードバック",
+    "password": "パスワード",
+    "newPassword": "新しいパスワード",
+    "monthlyRule": "毎月の繰り返しルール",
+    "dayOfMonth": "月の日付",
+    "weekOfMonth": "月の第何週",
+    "weekday": "曜日",
+    "occurrenceCount": "繰り返し回数",
+    "endDate": "終了日"
+  },
+  "lightbox": {
+    "zoom": "画像をズーム"
+  },
+  "notifications": {
+    "withUnread": "通知、未読{{count}}件"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "新着メッセージ"
+  },
+  "tables": {
+    "workload": "担当者別の作業量"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "{{scope}}の免除を取り消しますか？",
+      "body": "この操作は即座に反映され、監査ログに記録されます。既存の使用回数は保持されます。",
+      "reasonLabel": "取り消す理由",
+      "reasonRequired": "取り消しの理由が必要です。",
+      "done": "免除を取り消しました",
+      "failed": "免除を取り消せませんでした。",
+      "cancel": "キャンセル",
+      "confirm": "取り消す"
+    }
+  }
+}

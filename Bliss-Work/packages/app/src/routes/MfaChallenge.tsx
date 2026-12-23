@@ -12,6 +12,7 @@ import { AuthLayout, Field } from "./Onboarding";
 import { TotpEnrollPanel } from "../features/TotpEnrollPanel";
 import { BackupCodesView } from "../features/BackupCodesView";
 import { safeRedirect } from "../lib/safeRedirect";
+import { useSwitchOrg } from "../features/OrgSwitcher";
 
 interface ChallengeState {
   pendingToken: string;
@@ -21,6 +22,9 @@ interface ChallengeState {
    *  Absent from the org-switch caller (OrgSwitcher.tsx), which always wants
    *  the default /app landing. */
   redirect?: string;
+  /** Set when this challenge came from accepting an invitation: the org that was joined. The challenge signs the
+   *  person into the org that owns their enrolled factor; they are then taken on to this one. */
+  joinOrgId?: string;
 }
 
 /**
@@ -36,6 +40,7 @@ export function MfaChallenge() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const setSession = useSession((s) => s.setSession);
+  const switchOrg = useSwitchOrg();
   const loc = useLocation();
   const state = loc.state as ChallengeState | null;
 
@@ -46,6 +51,14 @@ export function MfaChallenge() {
     setSession({ user: session.user, accessToken: session.accessToken, expiresIn: session.expiresIn });
     broadcastSession(session);
     qc.clear(); // scoped to whichever org this session belongs to
+    // Came here by accepting an invitation: the factor just verified belongs to ANOTHER org, so this session
+    // is not in the org they joined. Carry on there through the ordinary org switch (which applies that org's
+    // own MFA rules and, if it owes a challenge, routes back here). If it fails they are still signed in, in
+    // the org the factor belongs to, with the switcher one click away.
+    if (state?.joinOrgId && state.joinOrgId !== session.user.orgId) {
+      void switchOrg(state.joinOrgId).catch(() => nav(safeRedirect(state?.redirect), { replace: true }));
+      return;
+    }
     // replace: true for the same reason as Login.tsx's own post-auth nav —
     // this page must not stay in history once the session is adopted.
     nav(safeRedirect(state?.redirect), { replace: true });
@@ -113,6 +126,7 @@ function ChallengeForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return; // a second Enter / click while one is in flight would spend the pending token twice
     setBusy(true);
     try {
       const session = await api.mfaChallengeVerify(
@@ -120,16 +134,29 @@ function ChallengeForm({
       );
       onSuccess(session);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        toast.error(t("mfaChallenge.errors.tooManyAttemptsTitle"), {
-          description: t("mfaChallenge.errors.tooManyAttemptsDescription"),
-        });
-      } else {
-        toast.error(useBackupCode ? t("mfaChallenge.errors.incorrectBackupCode") : t("mfaChallenge.errors.incorrectCode"));
-      }
+      toast.error(...describe(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  /** One message per real cause. "Incorrect code" is only ever said when the server said the code was incorrect:
+   *  a refused request (suspended org, expired session, outage) is not a wrong digit, and telling someone their
+   *  correct code is wrong sends them round re-typing it while the real problem goes unnoticed. */
+  const describe = (err: unknown): [string, { description?: string }?] => {
+    const status = err instanceof ApiError ? err.status : 0;
+    const dc = err instanceof ApiError ? err.domainCode : undefined;
+    if (status === 429) {
+      return [t("mfaChallenge.errors.tooManyAttemptsTitle"), { description: t("mfaChallenge.errors.tooManyAttemptsDescription") }];
+    }
+    if (dc === "mfa_code_already_used") return [t("mfaChallenge.errors.codeAlreadyUsed")];
+    if (dc === "mfa_session_expired") return [t("mfaChallenge.errors.sessionExpired")];
+    if (dc === "mfa_not_enrolled") return [t("mfaChallenge.errors.notEnrolled")];
+    if (dc === "mfa_incorrect_code" || (status === 401 && dc === undefined)) {
+      return [useBackupCode ? t("mfaChallenge.errors.incorrectBackupCode") : t("mfaChallenge.errors.incorrectCode")];
+    }
+    if (!(err instanceof ApiError) || status >= 500 || err.clientTimeout) return [t("mfaChallenge.errors.unavailable")];
+    return [t("mfaChallenge.errors.couldNotVerify"), err.requestId ? { description: err.requestId } : undefined];
   };
 
   return (
@@ -160,7 +187,7 @@ function ChallengeForm({
               setUseBackupCode((v) => !v);
               setCode("");
             }}
-            className="font-medium text-accent hover:underline"
+            className="font-medium text-accent-ink hover:underline"
           >
             {useBackupCode ? t("mfaChallenge.challenge.useAuthCodeInstead") : t("mfaChallenge.challenge.useBackupCodeInstead")}
           </button>

@@ -34,6 +34,7 @@ from .invites_service import (
     InviteAtAnotherSite,
     accept_invite_tx,
     create_invite_tx,
+    invite_unusable_reason,
 )
 from .members_service import require_live_admin
 
@@ -199,8 +200,9 @@ async def verify_invite(
                 {"hash": token_hash},
             )
         ).first()
-    if row is None or row.status != "pending" or row.expires_at <= now:
-        return InviteVerifyResponse(valid=False)
+    reason = invite_unusable_reason(row.status if row else None, row.expires_at if row else None, now)
+    if reason is not None:
+        return InviteVerifyResponse(valid=False, reason=reason)
     return InviteVerifyResponse(email=row.email, orgName=row.org_name, valid=True)
 
 

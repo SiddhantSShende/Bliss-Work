@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Ban, Check, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Input, Textarea } from "@taskboard/ui";
@@ -20,6 +21,7 @@ import {
 } from "./ui";
 import { useAdminData } from "./ui";
 import type { AdminFilters } from "./OverviewSection";
+import { useDialogBehavior } from "../Modal";
 
 const SCOPES = ["module", "feature", "user", "workspace"] as const;
 type Scope = (typeof SCOPES)[number];
@@ -116,7 +118,7 @@ export function ExemptionsSection({ api, filters }: { api: AdminApi; filters: Ad
       </div>
 
       <div className="rounded-xl border border-accent/25 bg-accent-soft/40 p-3 text-xs text-fg">
-        <ShieldCheck className="mr-1 inline h-4 w-4 text-accent" />
+        <ShieldCheck className="mr-1 inline h-4 w-4 text-accent-ink" />
         Precedence: <span className="font-semibold">{data.data?.stats.precedence ?? "feature > module > user > workspace"}</span>.
         A user/workspace grant covers all modules; module covers all features in that module; feature covers exactly one feature.
         Same-target overlapping live grants are rejected, and every create/revoke is written to the hash-chained audit log.
@@ -143,7 +145,7 @@ export function ExemptionsSection({ api, filters }: { api: AdminApi; filters: Ad
             <label className="mb-1 block text-[11px] font-medium text-muted" htmlFor="exemption-scope-filter">Scope</label>
             <select
               id="exemption-scope-filter"
-              className="h-11 rounded-xl border border-border bg-surface px-3 text-sm text-fg"
+              className="h-11 rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg"
               value={scope}
               onChange={(event) => {
                 setPage(1);
@@ -158,7 +160,7 @@ export function ExemptionsSection({ api, filters }: { api: AdminApi; filters: Ad
             <label className="mb-1 block text-[11px] font-medium text-muted" htmlFor="exemption-status-filter">Status</label>
             <select
               id="exemption-status-filter"
-              className="h-11 rounded-xl border border-border bg-surface px-3 text-sm text-fg"
+              className="h-11 rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg"
               value={status}
               onChange={(event) => {
                 setPage(1);
@@ -353,7 +355,7 @@ function ExemptionForm({ api, onCreated, onCancel }: { api: AdminApi; onCreated:
           <label className="text-xs font-medium text-muted">
             Scope
             <select
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-fg"
+              className="mt-1 h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg"
               value={form.scope}
               onChange={(event) => update("scope", event.target.value as Scope)}
             >
@@ -446,38 +448,50 @@ function RevokeDialog({
   onClose: () => void;
   onRevoked: () => void;
 }) {
+  const { t } = useTranslation("a11y");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const titleId = useId();
+  // Escape, Tab trap, focus in on open and restored on close — shared with Modal (A-09).
+  // Escape does nothing while the request is in flight.
+  const panelRef = useDialogBehavior(true, busy ? () => {} : onClose);
 
   const submit = async () => {
     if (reason.trim().length < 3) {
-      setError("A revocation reason is required.");
+      setError(t("exemptions.revoke.reasonRequired"));
       return;
     }
     setBusy(true);
     try {
       await api.post(`/exemptions/${exemption.id}/revoke`, { reason: reason.trim() });
-      toast.success("Exemption revoked");
+      toast.success(t("exemptions.revoke.done"));
       onRevoked();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not revoke the exemption.");
+      setError(err instanceof Error ? err.message : t("exemptions.revoke.failed"));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Revoke exemption">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-card">
-        <h3 className="text-base font-semibold text-fg">Revoke {exemption.scope} exemption?</h3>
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div ref={panelRef} tabIndex={-1} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-card">
+        <h3 id={titleId} className="text-base font-semibold text-fg">{t("exemptions.revoke.title", { scope: exemption.scope })}</h3>
         <p className="mt-1 break-all text-xs text-muted">{exemption.target}</p>
-        <p className="mt-2 text-sm text-muted">This takes effect immediately and is written to the audit log. Existing usage counts are retained.</p>
-        <Textarea className="mt-3" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why is this being revoked?" />
-        {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+        <p className="mt-2 text-sm text-muted">{t("exemptions.revoke.body")}</p>
+        <Textarea
+          className="mt-3"
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          aria-label={t("exemptions.revoke.reasonLabel")}
+          aria-invalid={error ? true : undefined}
+          placeholder={t("exemptions.revoke.reasonLabel")}
+        />
+        {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" loading={busy} onClick={() => void submit()}>Revoke</Button>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>{t("exemptions.revoke.cancel")}</Button>
+          <Button variant="danger" loading={busy} onClick={() => void submit()}>{t("exemptions.revoke.confirm")}</Button>
         </div>
       </div>
     </div>

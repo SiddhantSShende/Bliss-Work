@@ -23,7 +23,7 @@ export const GlassCard = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDiv
 GlassCard.displayName = "GlassCard";
 
 const field =
-  "w-full rounded-lg border border-border bg-surface px-3.5 text-sm text-fg placeholder:text-muted/70 transition-colors focus-visible:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25";
+  "w-full rounded-lg border border-border-strong bg-surface px-3.5 text-sm text-fg placeholder:text-muted transition-colors focus-visible:outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink";
 
 export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => (
@@ -42,7 +42,7 @@ Textarea.displayName = "Textarea";
 
 const tones = {
   neutral: "bg-surface-2 text-muted border-border",
-  accent: "bg-accent-soft text-accent border-transparent",
+  accent: "bg-accent-soft text-accent-ink border-transparent",
   success: "bg-success/12 text-success border-transparent",
   danger: "bg-danger/12 text-danger border-transparent",
   warning: "bg-warning/15 text-warning border-transparent",
@@ -155,10 +155,10 @@ export const IconButton = forwardRef<
   <button
     ref={ref}
     className={cn(
-      "relative inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+      "relative inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink",
       tone === "soft" &&
-        "bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent hover:from-brand-from/15 hover:to-brand-to/15 hover:text-accent hover:brightness-[0.97] active:scale-95",
-      active && "bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent",
+        "bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink hover:from-brand-from/15 hover:to-brand-to/15 hover:text-accent-ink hover:brightness-[0.97] active:scale-95",
+      active && "bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink",
       className,
     )}
     {...props}

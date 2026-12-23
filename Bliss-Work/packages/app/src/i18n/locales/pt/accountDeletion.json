@@ -1,0 +1,43 @@
+{
+  "section": {
+    "title": "Excluir minha conta",
+    "description": "Apaga permanentemente seus dados pessoais e encerra a sessão em todos os lugares. Não é possível desfazer.",
+    "button": "Excluir minha conta"
+  },
+  "dialog": {
+    "title": "Excluir sua conta?",
+    "intro": "Isso apaga permanentemente seu nome, e-mail, foto de perfil e senha, encerra sua sessão em todos os dispositivos e remove você de todos os seus espaços de trabalho. Acontece imediatamente, não pode ser desfeito e não há período de carência.",
+    "kept": "As mensagens e tarefas que você escreveu permanecem nos seus espaços de trabalho, exibidas como “Usuário excluído”. Os registros de segurança que identificam você apenas por um ID anônimo são mantidos.",
+    "activityHint": "A atividade de desktop que o seu espaço de trabalho registou no aplicativo do Windows não é apagada quando você exclui a conta. A Política de Privacidade explica por quanto tempo ela é mantida.",
+    "checking": "Verificando se sua conta pode ser excluída…",
+    "checkFailed": "Não foi possível verificar sua conta. Tente novamente.",
+    "retry": "Tentar novamente",
+    "passwordLabel": "Sua senha",
+    "codeLabel": "Código de autenticação",
+    "backupCodeLabel": "Código de backup",
+    "useBackupCode": "Usar um código de backup",
+    "useAuthCode": "Usar um código de autenticação",
+    "confirmLabel": "Para confirmar, digite {{phrase}}",
+    "cancel": "Cancelar",
+    "submit": "Excluir minha conta permanentemente"
+  },
+  "blocked": {
+    "title": "Você ainda não pode excluir sua conta",
+    "owner_transfer_required": "Você é o proprietário de “{{org}}”, que ainda tem outros membros. Transfira primeiro a propriedade para outro membro.",
+    "last_admin": "Você é o único administrador de “{{org}}”. Torne outro membro administrador primeiro.",
+    "sole_member": "Você é o único membro de “{{org}}”. Exclua primeiro esse espaço de trabalho e depois a sua conta.",
+    "workspace_deletion_pending": "A exclusão de “{{org}}” já está agendada e você é o único membro. Você poderá excluir sua conta quando essa exclusão for concluída.",
+    "switchHint": "Se não for o seu espaço de trabalho atual, mude primeiro para ele.",
+    "openOrg": "Abrir configurações da organização"
+  },
+  "errors": {
+    "wrongPassword": "Essa senha não está correta.",
+    "wrongCredentials": "A senha ou o código não está correto.",
+    "locked": "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
+    "confirmation": "Digite a frase de confirmação exatamente como mostrada.",
+    "generic": "Não foi possível excluir sua conta. Nada foi alterado. Tente novamente ou entre em contato com o suporte."
+  },
+  "toasts": {
+    "deleted": "Sua conta foi excluída."
+  }
+}

@@ -150,7 +150,7 @@ export function ProjectCreationDialog({
               placeholder={t("createTaskDialog.assign.channelsSearch")}
               aria-label={t("createTaskDialog.assign.channelsSearchLabel")}
               maxLength={100}
-              className="h-9 w-full rounded-xl border border-border bg-surface-2 pl-9 pr-3 text-sm text-fg placeholder:text-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+              className="h-9 w-full rounded-xl border border-border-strong bg-surface-2 pl-9 pr-3 text-sm text-fg placeholder:text-muted focus-visible:border-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
             />
           </div>
           <PagedListBox
@@ -162,7 +162,7 @@ export function ProjectCreationDialog({
           >
             {list.items.map((c) => (
               <Row key={c.id} checked={selectedChannels.has(c.id)} onToggle={() => toggleChannel(c)}>
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
                   <Hash size={16} aria-hidden />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{c.name}</span>

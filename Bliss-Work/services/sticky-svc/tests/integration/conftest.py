@@ -128,7 +128,7 @@ async def db_app(database_url):
         # request checks that connection out next runs with RLS disabled. Only
         # the transaction-scoped form is meaningful here, matching app/db.py.
         await conn.execute(text("SELECT set_config('app.bypass_rls', 'on', true)"))
-        for table in ("sticky_pins", "consumed_events"):
+        for table in ("sticky_pins", "consumed_events", "purged_orgs"):
             await conn.execute(text(f"DELETE FROM {table}"))
 
     yield

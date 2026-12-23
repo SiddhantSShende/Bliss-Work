@@ -92,7 +92,7 @@ export function AuditSection({ api, filters }: { api: AdminApi; filters: AdminFi
           <label className="text-xs font-medium text-muted">
             Outcome
             <select
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-fg"
+              className="mt-1 h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg"
               value={outcome}
               onChange={(event) => { setPage(1); setOutcome(event.target.value); }}
             >

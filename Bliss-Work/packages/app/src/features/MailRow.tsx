@@ -128,7 +128,7 @@ export function MailRow({
         className={`mt-3.5 h-2 w-2 shrink-0 rounded-full ${isUnread ? "bg-unread" : "bg-transparent"}`}
       />
       {isTask ? (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-ink">
           <ListTodo size={16} />
         </div>
       ) : isMail && !item.peerUserId ? (
@@ -314,7 +314,7 @@ function Quick({
   const tones = {
     muted: "text-muted hover:bg-surface hover:text-fg",
     danger: "text-muted hover:bg-surface hover:text-danger",
-    accent: "text-accent hover:bg-accent-soft",
+    accent: "text-accent-ink hover:bg-accent-soft",
   };
   return (
     <button

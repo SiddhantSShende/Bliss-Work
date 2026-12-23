@@ -8,6 +8,7 @@ import type { PlatformConfig } from "./platform";
 import { RuntimeProvider, useRuntime } from "./lib/runtime";
 import { ThemeSync, publishThemePrefs } from "./lib/themeSync";
 import { LanguageProvider } from "./i18n/LanguageProvider";
+import { ReducedMotionProvider } from "./lib/ReducedMotionProvider";
 import { createAppQueryClient } from "./lib/appQueryClient";
 import { installQueryPerf } from "./lib/queryPerf";
 import { installConnectionHealth } from "./lib/connectionHealth";
@@ -144,6 +145,7 @@ export function App({ config }: { config: PlatformConfig }) {
   const Router = config.router === "hash" ? HashRouter : BrowserRouter;
   return (
     <ErrorBoundary>
+      <ReducedMotionProvider>
       <QueryClientProvider client={queryClient}>
         <RuntimeProvider config={config}>
           {/* Unlike ThemeProvider below, this has no per-route forced value
@@ -376,6 +378,7 @@ export function App({ config }: { config: PlatformConfig }) {
             <MeetingWindowStatusBar />
           </RuntimeProvider>
       </QueryClientProvider>
+      </ReducedMotionProvider>
     </ErrorBoundary>
   );
 }

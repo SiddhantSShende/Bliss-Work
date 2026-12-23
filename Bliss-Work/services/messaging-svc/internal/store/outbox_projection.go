@@ -43,6 +43,28 @@ func (s *Store) UpsertUser(ctx context.Context, userID, orgID, username, display
 	return nil
 }
 
+// AnonymiseUser applies account deletion to the projection: the name becomes the tombstone, the email address is
+// erased (NULL, not ''), and the row goes inactive. The row itself stays so messages and channels keep resolving
+// their sender, now as "Deleted user". Idempotent. Unlike UpsertUser the NULL is explicit: UpsertUser's COALESCE
+// deliberately keeps an old address when the event carries none.
+//
+// The read cache is invalidated AFTER the commit, for the same reason as in UpsertUser: the cache holds the name.
+func (s *Store) AnonymiseUser(ctx context.Context, userID, orgID, username, displayName string) error {
+	if err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`INSERT INTO user_projection (user_id, org_id, username, display_name, email, active)
+			 VALUES ($1, $2, $3, $4, NULL, false)
+			 ON CONFLICT (user_id) DO UPDATE
+			 SET username = EXCLUDED.username, display_name = EXCLUDED.display_name, email = NULL, active = false`,
+			userID, orgID, username, displayName)
+		return err
+	}); err != nil {
+		return err
+	}
+	readcache.Del(ctx, s.cache, readcache.UserKey(orgID, userID))
+	return nil
+}
+
 // SetUserActive flips user_projection.active for a membership lifecycle event
 // (user.deactivated / user.reactivated / user.removed).
 //

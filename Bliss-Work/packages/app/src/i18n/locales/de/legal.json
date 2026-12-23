@@ -1,0 +1,15 @@
+{
+  "nav": {
+    "label": "Rechtliches"
+  },
+  "links": {
+    "privacyPolicy": "Datenschutzerklärung",
+    "termsOfService": "Nutzungsbedingungen",
+    "opensInBrowser": "(öffnet sich in Ihrem Browser)"
+  },
+  "agreement": "Wenn Sie fortfahren, stimmen Sie den <terms>Nutzungsbedingungen</terms> zu und bestätigen, die <privacy>Datenschutzerklärung</privacy> zur Kenntnis genommen zu haben.",
+  "settings": {
+    "title": "Rechtliches",
+    "description": "Wie BlissWork mit personenbezogenen Daten umgeht, und die Nutzungsbedingungen des Dienstes."
+  }
+}

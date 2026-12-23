@@ -49,7 +49,7 @@ export function MessageStatusBadge({
       {/* Separates the label from the timestamp the caller renders beside it,
           so the row reads "14:32 · Seen" rather than "14:32Seen". */}
       <span aria-hidden className="opacity-50">·</span>
-      <span className={status === "SEEN" ? "font-medium text-accent" : "opacity-90"}>
+      <span className={status === "SEEN" ? "font-medium text-accent-ink" : "opacity-90"}>
         {label}
       </span>
     </span>

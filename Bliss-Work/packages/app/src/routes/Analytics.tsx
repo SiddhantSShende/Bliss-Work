@@ -21,7 +21,7 @@ export function Analytics() {
         subtitle={t("tasks:analyticsHub.hint")}
         action={<span className="text-sm text-fg">{t("tasks:analyticsHub.overviewTitle")}</span>}
       />
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
         {projectId ? (
           <ProjectAnalyticsSection projectId={projectId} />
         ) : channelId ? (
@@ -29,7 +29,7 @@ export function Analytics() {
         ) : (
           <WorkspaceOverview />
         )}
-      </main>
+      </div>
     </div>
   );
 }

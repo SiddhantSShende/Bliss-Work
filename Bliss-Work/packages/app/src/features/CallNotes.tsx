@@ -82,7 +82,7 @@ export function CallNotes({
           rows={2}
           placeholder={t("notes.placeholder")}
           aria-label={t("notes.ariaLabel")}
-          className="w-full resize-none rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-fg outline-none placeholder:text-muted/70 focus:border-accent"
+          className="w-full resize-none rounded-xl border border-border-strong bg-surface-2 px-3 py-2 text-sm text-fg outline-none placeholder:text-muted focus:border-accent-ink"
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-[11px] text-muted">{t("notes.enterToAdd")}</span>

@@ -31,6 +31,55 @@ from ..security.passwords import PASSWORD_POLICY_MESSAGE, password_meets_policy
 
 INVITE_TTL = timedelta(hours=72)
 
+# A response that never reached the browser (dropped connection, a double-clicked button, a proxy retry)
+# must not leave the person facing "this invite is no longer valid" for an invite they HAVE accepted.
+# Within this window the same link + the same credentials replays the outcome of the first acceptance
+# (it creates nothing: no user, no role, no membership, no second invite row change). Past it, an
+# accepted link is just an accepted link and the person signs in normally.
+INVITE_REPLAY_WINDOW = timedelta(minutes=15)
+
+# Machine-readable reasons an invite cannot be used. Carried as `reason` by GET /auth/invites/verify and as
+# the `code` of the 400 POST /auth/invites/accept answers with, so the page can say what actually happened
+# instead of calling every failure "expired". 400 and the old message text are kept for older clients.
+REASON_EXPIRED = "expired"
+REASON_REVOKED = "revoked"
+REASON_ACCEPTED = "accepted"
+REASON_SUPERSEDED = "superseded"
+REASON_INVALID = "invalid"
+
+_REASON_MESSAGES = {
+    REASON_EXPIRED: "this invite has expired; ask an administrator to send a new one",
+    REASON_REVOKED: "this invite was cancelled by an administrator",
+    REASON_ACCEPTED: "this invite has already been accepted; sign in to continue",
+    REASON_SUPERSEDED: "a newer invite replaced this one; use the link in the latest invitation email",
+    REASON_INVALID: "invalid or expired invite",
+}
+
+
+def invite_unusable_reason(invite_status: str | None, expires_at: datetime | None, now: datetime) -> str | None:
+    """Why this invite row cannot be accepted right now, or None when it can. A missing row is `invalid`."""
+    if invite_status is None:
+        return REASON_INVALID
+    if invite_status == "accepted":
+        return REASON_ACCEPTED
+    if invite_status == "revoked":
+        return REASON_REVOKED
+    if invite_status == "superseded":
+        return REASON_SUPERSEDED
+    if invite_status != "pending":
+        return REASON_INVALID
+    if expires_at is None or expires_at <= now:
+        return REASON_EXPIRED
+    return None
+
+
+def invite_error(reason: str) -> HTTPException:
+    """The 400 for an unusable invite: `{code: invite_<reason>, message}` (see errors._http_exception_handler)."""
+    return HTTPException(
+        status.HTTP_400_BAD_REQUEST,
+        {"code": f"invite_{reason}", "message": _REASON_MESSAGES.get(reason, _REASON_MESSAGES[REASON_INVALID])},
+    )
+
 
 class InviteAtAnotherSite(Exception):
     """This invite belongs to an org whose data lives at another site.
@@ -230,13 +279,14 @@ async def accept_invite_tx(
     if decision.route is Route.REDIRECT:
         raise InviteAtAnotherSite(decision.home_site or "")
     if decision.route is Route.GONE:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired invite")
+        raise invite_error(REASON_EXPIRED)
 
     invite = (
         await conn.execute(
             text(
                 """
-                SELECT id, org_id, email, role_id, status, expires_at, invited_by
+                SELECT id, org_id, email, role_id, status, expires_at, invited_by,
+                       accepted_at, accepted_user_id
                 FROM invites
                 WHERE token_hash = :hash
                 FOR UPDATE
@@ -246,8 +296,16 @@ async def accept_invite_tx(
         )
     ).first()
 
-    if invite is None or invite.status != "pending" or invite.expires_at <= now:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired invite")
+    if invite is None:
+        raise invite_error(REASON_INVALID)
+    if invite.status == "accepted":
+        # Idempotent retry of an acceptance that already committed: same answer, nothing created.
+        replayed = await _replay_accepted_invite(conn, invite, body, request, now)
+        if replayed is not None:
+            return replayed
+    reason = invite_unusable_reason(invite.status, invite.expires_at, now)
+    if reason is not None:
+        raise invite_error(reason)
 
     org_id = str(invite.org_id)
     # Bind RLS to the invite's org and drop the bypass before any write/crypto.
@@ -283,7 +341,7 @@ async def accept_invite_tx(
         ).first()
         if issuer_is_admin is None:
             log.warning("admin_invite_refused_issuer_not_admin", invite_id=str(invite.id), org_id=org_id)
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired invite")
+            raise invite_error(REASON_INVALID)
     c = cryptor()
     email_enc = await c.encrypt(conn, org_id, str(invite.email))
     email_bidx = c.blind_index(str(invite.email))
@@ -438,6 +496,7 @@ async def accept_invite_tx(
         )
     )
     if mfa_pending is not None:
+        mfa_pending = mfa_pending.model_copy(update={"joinedOrgId": org_id})
         await service.write_audit(
             conn,
             org_id=org_id,
@@ -464,4 +523,82 @@ async def accept_invite_tx(
             session_id=family_id, ip=ip, user_agent=user_agent, request_id=request_id
         ),
     )
+    return session, raw_refresh, user_id
+
+
+async def _replay_accepted_invite(
+    conn: AsyncConnection, invite, body: AcceptInviteRequest, request: Request, now: datetime
+) -> tuple[SessionDTO | MfaPendingDTO, str | None, str] | None:
+    """Answer a repeat of an acceptance that already committed, or None to let the caller refuse it as
+    `invite_accepted`.
+
+    Only inside INVITE_REPLAY_WINDOW of the first acceptance, only for an ACTIVE membership the same
+    identity owns, and only after the identity's password is verified under the SAME lockout and failed-
+    attempt accounting as any other password check — so this is exactly as strong as signing in. It writes
+    nothing to users / user_roles / invites; the outcome is whatever a fresh sign-in into the membership
+    would be (a session, or the MFA challenge the first answer carried).
+    """
+    if invite.accepted_user_id is None or invite.accepted_at is None:
+        return None
+    if now - invite.accepted_at > INVITE_REPLAY_WINDOW:
+        return None
+    org_id = str(invite.org_id)
+    c = cryptor()
+    email_bidx = c.blind_index(str(invite.email))
+    ident = (
+        await conn.execute(
+            text(
+                "SELECT id, password_hash, failed_login_count, locked_until "
+                "FROM identities WHERE email_bidx = :b"
+            ),
+            {"b": email_bidx},
+        )
+    ).first()
+    if ident is None:
+        return None
+    # The membership the first acceptance created must still be this identity's and still active.
+    await conn.execute(text("SELECT set_config('app.bypass_rls', 'off', true)"))
+    await service.set_org_guc(conn, org_id)
+    member = (
+        await conn.execute(
+            text("SELECT id, status, identity_id FROM users WHERE id = :u AND org_id = :o"),
+            {"u": str(invite.accepted_user_id), "o": org_id},
+        )
+    ).first()
+    if member is None or member.status != "active" or str(member.identity_id) != str(ident.id):
+        return None
+    if ident.locked_until is not None and ident.locked_until > now:
+        retry = max(1, int((ident.locked_until - now).total_seconds()))
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "account temporarily locked due to failed logins; try again later",
+            headers={"Retry-After": str(retry)},
+        )
+    if not await service.verify_password_async(ident.password_hash, body.password):
+        raise service.FailedAttempt(
+            ident,
+            HTTPException(status.HTTP_401_UNAUTHORIZED, "incorrect password for this account"),
+            locked_detail="account temporarily locked due to failed logins; try again later",
+        )
+
+    user_id = str(member.id)
+    ip, user_agent, request_id = request_context(request)
+    roles = await service.roles_for_user(conn, user_id)
+    pending = await mfa_service.pending_for_new_membership(conn, str(ident.id), user_id, org_id, roles)
+    if pending is not None:
+        pending = pending.model_copy(update={"joinedOrgId": org_id})
+        log.info("invite_accept_replayed", user_id=user_id, org_id=org_id, outcome="mfa_pending")
+        return pending, None, user_id
+    session, raw_refresh, family_id = await service.build_session(conn, user_id)
+    await service.write_audit(
+        conn,
+        org_id=org_id,
+        actor_id=user_id,
+        action="invite.accept_replayed",
+        target=str(invite.id),
+        meta=session_events.context_meta(
+            session_id=family_id, ip=ip, user_agent=user_agent, request_id=request_id
+        ),
+    )
+    log.info("invite_accept_replayed", user_id=user_id, org_id=org_id, outcome="session")
     return session, raw_refresh, user_id

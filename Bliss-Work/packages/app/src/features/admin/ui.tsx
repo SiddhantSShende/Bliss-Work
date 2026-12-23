@@ -159,7 +159,7 @@ export function SectionHeading({
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         {eyebrow && (
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">{eyebrow}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent-ink">{eyebrow}</p>
         )}
         <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg">{title}</h2>
         {description && <p className="mt-1 max-w-3xl text-sm text-muted">{description}</p>}
@@ -370,7 +370,7 @@ export function DataTable({ children }: { children: React.ReactNode }) {
 
 export function Th({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <th className={`border-b border-border/70 bg-surface-2/60 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted ${className}`}>
+    <th scope="col" className={`border-b border-border/70 bg-surface-2/60 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted ${className}`}>
       {children}
     </th>
   );

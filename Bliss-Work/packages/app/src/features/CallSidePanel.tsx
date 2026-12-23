@@ -145,7 +145,7 @@ function TabButton({
       {badge > 0 && (
         <span
           aria-hidden
-          className="absolute -right-1.5 -top-1.5 min-w-[15px] rounded-full bg-danger px-1 text-[9px] font-bold leading-[15px] text-white"
+          className="absolute -right-1.5 -top-1.5 min-w-[15px] rounded-full bg-danger px-1 text-[9px] font-bold leading-[15px] text-danger-fg"
         >
           {badge > 9 ? "9+" : badge}
         </span>

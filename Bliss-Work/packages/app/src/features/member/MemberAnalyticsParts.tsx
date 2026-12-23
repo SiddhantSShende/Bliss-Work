@@ -35,7 +35,7 @@ export function SummaryCard({
     <Card className="flex items-center justify-between gap-3 p-5">
       <div className="flex min-w-0 flex-col gap-1.5">
         <div className="flex items-center gap-2 text-muted">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
             {icon}
           </span>
           <span className="text-sm font-medium">{label}</span>
@@ -71,7 +71,7 @@ export function SectionCard({
   return (
     <Card className={`flex min-w-0 flex-col p-5 ${className}`}>
       <div className="mb-5 flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
           {icon}
         </span>
         <div className="min-w-0">
@@ -205,7 +205,7 @@ export function WorkRhythmBody({ data, from, to }: { data: ActivitySummaryDTO; f
     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" title={`${activeDays} active day(s) with recorded activity`}>
       {blocks.map((block) => (
         <div key={block.label} className="rounded-xl bg-accent-soft/60 p-3">
-          <div className="mb-2 flex items-center gap-2 text-accent">{block.icon}<span className="text-[11px] font-medium text-muted">{block.label}</span></div>
+          <div className="mb-2 flex items-center gap-2 text-accent-ink">{block.icon}<span className="text-[11px] font-medium text-muted">{block.label}</span></div>
           <div className="text-base font-semibold tabular-nums text-fg">{block.value}</div>
         </div>
       ))}
@@ -236,7 +236,7 @@ export function PatternsWorthLookBody({ anomalies }: { anomalies: AnomalyIndicat
                 onClick={() => setOpen(expanded ? null : a.code)}
                 className="flex w-full items-center gap-3 rounded-lg text-left"
               >
-                {a.level === "review" ? <AlertTriangle size={16} className="shrink-0 text-warning" /> : <Info size={16} className="shrink-0 text-accent" />}
+                {a.level === "review" ? <AlertTriangle size={16} className="shrink-0 text-warning" /> : <Info size={16} className="shrink-0 text-accent-ink" />}
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-fg">{title}</span>
                   <span className="block text-xs text-muted">{a.level === "review" ? "Review required" : "For information"} · {a.days} affected day(s)</span>

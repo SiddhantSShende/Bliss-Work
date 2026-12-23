@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button, cn } from "@taskboard/ui";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 
 /**
  * The single call control in a chat header.
@@ -46,6 +47,7 @@ export function CallMenu({
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
 
   /** Every row closes the menu first: each one either navigates away, opens a
    *  dialog, or fires a request, and none of them wants the panel left behind. */

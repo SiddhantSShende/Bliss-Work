@@ -21,7 +21,7 @@ def make_app(principal, suspended_orgs=("o1",)):
         return JSONResponse({"ok": True})
 
     paths = ["/auth/billing/status", "/auth/billing/handover", "/auth/me", "/auth/orgs", "/auth/orgs/mine", "/auth/logout", "/auth/refresh",
-             "/auth/orgs/o1/switch", "/auth/members", "/auth/invites", "/auth/org/delete", "/auth/invites/batch",
+             "/auth/orgs/o1/switch", "/auth/mfa/challenge/verify", "/config/client", "/auth/mfa/disable", "/auth/members", "/auth/invites", "/auth/org/delete", "/auth/invites/batch",
              "/auth/members/u1/role", "/auth/members/extra", "/auth/sessions", "/healthz"]
     routes = [Route(p, ok, methods=["GET", "POST", "PATCH", "DELETE"]) for p in paths]
     app = Starlette(routes=routes)
@@ -52,6 +52,8 @@ async def call(app, method, path):
 @pytest.mark.parametrize("method,path", [
     ("GET", "/auth/billing/status"), ("POST", "/auth/billing/handover"), ("GET", "/auth/me"), ("GET", "/auth/orgs"), ("GET", "/auth/orgs/mine"),
     ("POST", "/auth/logout"), ("POST", "/auth/refresh"), ("POST", "/auth/orgs/o1/switch"), ("GET", "/healthz"),
+    # Completing the org switch the line above starts, and the client's own config document.
+    ("POST", "/auth/mfa/challenge/verify"), ("GET", "/config/client"),
 ])
 async def test_admins_of_a_suspended_org_keep_billing_identity_and_signout(method, path):
     assert (await call(make_app(P()), method, path)).status_code == 200
@@ -60,6 +62,9 @@ async def test_admins_of_a_suspended_org_keep_billing_identity_and_signout(metho
 @pytest.mark.parametrize("method,path", [
     ("GET", "/auth/members"), ("POST", "/auth/invites"), ("POST", "/auth/org/delete"), ("POST", "/auth/invites/batch"),
     ("PATCH", "/auth/members/u1/role"), ("DELETE", "/auth/members"),
+    ("POST", "/auth/mfa/disable"),          # next door to the challenge, and still not for a suspended org
+    ("POST", "/config/client"),             # only the GET document is allowlisted
+    ("GET", "/auth/mfa/challenge/verify"),  # only the POST that completes a switch
 ])
 async def test_everything_else_is_blocked_for_them_with_a_clear_code(method, path):
     r = await call(make_app(P()), method, path)

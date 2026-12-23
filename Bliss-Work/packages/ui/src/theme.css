@@ -30,6 +30,10 @@
   --color-surface: #ffffff;
   --color-surface-2: #f4f4f5;
   --color-border: #e4e4e7;
+  /* Boundary of a form control (input, textarea, select). --color-border is a decorative
+     hairline (1.27:1 on white); WCAG 1.4.11 asks 3:1 for the edge that identifies a
+     control, so inputs use this one. Neutral and shared by every light family. */
+  --color-border-strong: #85858f;
   /* Chat/channel message-bubble backgrounds: neutral and light/dark-only.
      Deliberately NOT redeclared in any .bluePurple/.rose/.purple/.teal/.lime
      block below, and never set by a Custom theme (customThemeTokens.ts only
@@ -38,7 +42,7 @@
      .dark override changes these, so every theme's bubbles look the same. */
   --color-bubble-sent: #eef0f3;
   --color-bubble-received: #ffffff;
-  --color-muted: #6b7280;
+  --color-muted: #666d7b;
   --color-fg: #111827;
   --color-accent: #2563eb;
   --color-accent-strong: #1d4ed8;
@@ -47,6 +51,13 @@
      hand-tune it: themeContrast.test.ts fails on any value that differs. */
   --color-accent-fg: #ffffff;
   --color-accent-soft: #eff6ff;
+  /* The accent AS TEXT or a focus ring on a surface (text-accent-ink, ring-accent-ink).
+     --color-accent is a FILL: its --color-accent-fg is whichever of black/white contrasts
+     more, which pins the fill to mid luminance, and mid luminance is too light to read as
+     text on white. Same hue, adjusted to >= 4.5:1 on surface/surface-2/bg/accent-soft.
+     Falls back to the accent itself so a Custom theme (which sets only --color-accent)
+     behaves as before. themeContrast.test.ts holds every family to the 4.5:1. */
+  --color-accent-ink: var(--color-accent);
   --color-brand-from: #60a5fa;
   /* The gradient's middle stop (`via-brand-mid` beside from/to on every brand
      surface). A preset has two stops, so its middle is their blend — in the same
@@ -55,9 +66,15 @@
      its own. */
   --color-brand-mid: color-mix(in oklab, var(--color-brand-from) 50%, var(--color-brand-to));
   --color-brand-to: #2563eb;
-  --color-success: oklch(0.7 0.15 158);
-  --color-danger: oklch(0.62 0.21 25);
-  --color-warning: oklch(0.8 0.15 80);
+  /* Same hue as before, darkened until the colour reads as TEXT (4.5:1) on white,
+     surface-2 and its own 12-15% badge tint — was 2.50 / 4.04 / 1.90:1 — and carries
+     white button text (--color-*-fg). Dark mode keeps its light values below, with
+     black button text, so neither mode uses a colour that fails either role. */
+  --color-success: #007346;
+  --color-danger: #c3031f;
+  --color-warning: #805a02;
+  --color-success-fg: #ffffff;
+  --color-danger-fg: #ffffff;
   /* Unread indicator dots. Fixed blue regardless of the selected theme family
      — like success/danger/warning below, this is semantic (an unread mark),
      not brand colour, so it is NOT redefined in .rose/.purple/.teal. Value is
@@ -169,8 +186,9 @@
   --color-surface: #0f172a;
   --color-surface-2: #16213a;
   --color-border: #1e3a5f;
+  --color-border-strong: #6275a0;
   /* See the light block's --color-bubble-* comment above — same rule here. */
-  --color-bubble-sent: #3f3f46;
+  --color-bubble-sent: #37373d;
   --color-bubble-received: #27272a;
   --color-muted: #94a3b8;
   --color-fg: #f8fafc;
@@ -178,11 +196,14 @@
   --color-accent-strong: #60a5fa;
   --color-accent-fg: #000000;
   --color-accent-soft: #172554;
+  --color-accent-ink: #4a8efe;
   --color-brand-from: #60a5fa;
   --color-brand-to: #3b82f6;
   --color-success: oklch(0.75 0.15 158);
-  --color-danger: oklch(0.68 0.2 25);
+  --color-danger: oklch(0.72 0.2 25);
   --color-warning: oklch(0.82 0.15 80);
+  --color-success-fg: #000000;
+  --color-danger-fg: #000000;
   /* See the light block's --color-unread comment above. */
   --color-unread: #3b82f6;
 
@@ -248,12 +269,13 @@
      shared neutrals now — see @theme/:root above — so they are not
      redeclared per family here. Only the accent/brand tokens below vary. */
   --color-surface: #ffffff;
-  --color-muted: #71717a;
+  --color-muted: #6c6c75;
   --color-fg: #18181b;
   --color-accent: #6366f1;
   --color-accent-strong: #4f46e5;
   --color-accent-fg: #000000;
   --color-accent-soft: #eef2ff;
+  --color-accent-ink: #5a5be5;
   --color-brand-from: #3b82f6;
   --color-brand-to: #a855f7;
 
@@ -279,6 +301,7 @@
   --color-accent-strong: #a5b4fc;
   --color-accent-fg: #000000;
   --color-accent-soft: #312e81;
+  --color-accent-ink: #919dfe;
   --color-brand-from: #60a5fa;
   --color-brand-to: #c084fc;
 
@@ -302,12 +325,13 @@
      neutrals now — see @theme/:root above — so they are not redeclared
      per family here. Only the accent/brand tokens below vary. */
   --color-surface: #ffffff;
-  --color-muted: #71717a;
+  --color-muted: #6c6c75;
   --color-fg: #18181b;
   --color-accent: #e11d48;
   --color-accent-strong: #be123c;
   --color-accent-fg: #ffffff;
   --color-accent-soft: #fff1f2;
+  --color-accent-ink: #da0f43;
   --color-brand-from: #fb7185;
   --color-brand-to: #e11d48;
 
@@ -333,6 +357,7 @@
   --color-accent-strong: #fb7185;
   --color-accent-fg: #000000;
   --color-accent-soft: #4c0519;
+  --color-accent-ink: #fb4764;
   --color-brand-from: #fb7185;
   --color-brand-to: #f43f5e;
 
@@ -356,12 +381,13 @@
      neutrals now — see @theme/:root above — so they are not redeclared
      per family here. Only the accent/brand tokens below vary. */
   --color-surface: #ffffff;
-  --color-muted: #71717a;
+  --color-muted: #6c6c75;
   --color-fg: #18181b;
   --color-accent: #7c3aed;
   --color-accent-strong: #6d28d9;
   --color-accent-fg: #ffffff;
   --color-accent-soft: #f5f3ff;
+  --color-accent-ink: #7c3aed;
   --color-brand-from: #c084fc;
   --color-brand-to: #7c3aed;
 
@@ -387,6 +413,7 @@
   --color-accent-strong: #c084fc;
   --color-accent-fg: #000000;
   --color-accent-soft: #3b0764;
+  --color-accent-ink: #b46bff;
   --color-brand-from: #c084fc;
   --color-brand-to: #a855f7;
 
@@ -412,7 +439,7 @@
      neutrals now — see @theme/:root above — so they are not redeclared
      per family here. Only the accent/brand tokens below vary. */
   --color-surface: #ffffff;
-  --color-muted: #64748b;
+  --color-muted: #5e6e84;
   /* Neutral near-black, matching every other family — this used to be a
      dark teal (#164e63), which tinted ordinary body text with the accent
      hue instead of keeping it a plain, readable dark colour. */
@@ -421,6 +448,7 @@
   --color-accent-strong: #0891b2;
   --color-accent-fg: #000000;
   --color-accent-soft: #ecfeff;
+  --color-accent-ink: #01798e;
   --color-brand-from: #22d3ee;
   --color-brand-to: #06b6d4;
 
@@ -455,6 +483,7 @@
   --color-accent-strong: #22d3ee;
   --color-accent-fg: #000000;
   --color-accent-soft: #083344;
+  --color-accent-ink: #06b6d4;
   --color-brand-from: #22d3ee;
   --color-brand-to: #06b6d4;
 
@@ -478,12 +507,13 @@
      neutrals now — see @theme/:root above — so they are not redeclared
      per family here. Only the accent/brand tokens below vary. */
   --color-surface: #ffffff;
-  --color-muted: #71717a;
+  --color-muted: #6c6c75;
   --color-fg: #18181b;
   --color-accent: #65a30d;
   --color-accent-strong: #4d7c0f;
   --color-accent-fg: #000000;
   --color-accent-soft: #f7fee7;
+  --color-accent-ink: #4a7b01;
   --color-brand-from: #a3e635;
   --color-brand-to: #65a30d;
 
@@ -509,6 +539,7 @@
   --color-accent-strong: #a3e635;
   --color-accent-fg: #000000;
   --color-accent-soft: #1a2e05;
+  --color-accent-ink: #84cc16;
   --color-brand-from: #bef264;
   --color-brand-to: #65a30d;
 
@@ -786,4 +817,70 @@ body {
 input[data-custom-reveal]::-ms-reveal,
 input[data-custom-reveal]::-ms-clear {
   display: none;
+}
+
+/* ── Accessibility: Windows High Contrast (forced colours) and reduced motion ─
+   WHY: almost every control draws its focus ring as a box-shadow (Tailwind
+   `ring-*`), and the brand surfaces are gradients/translucent fills. Windows
+   High Contrast drops box-shadows and recolours backgrounds, so a ring-only
+   focus indicator disappears. The block below draws a real 2px system-colour
+   outline on every :focus-visible (this also covers controls that use
+   `outline-none` with a ring) and gives meaning-bearing fills an edge once
+   their colour is taken away.
+   Rules here are UNLAYERED on purpose: they must beat the utility layer.
+   They are a static safeguard, not proof — verify in Windows contrast themes
+   (docs/ACCESSIBILITY_REMEDIATION.md has the manual plan). */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  /* A gradient is background-IMAGE, which the UA does not recolour: it would
+     sit behind the forced text colour. Flatten it and draw an edge instead. */
+  :is(button, a, [role="button"])[class*="bg-gradient-to"] {
+    background-image: none;
+    border: 1px solid ButtonBorder;
+  }
+  .glass,
+  .brand-mesh,
+  .meeting-mesh,
+  .auth-hero {
+    background-image: none;
+  }
+  .brand-mesh::before, .brand-mesh::after,
+  .meeting-mesh::before, .meeting-mesh::after,
+  .auth-hero::before, .auth-hero::after,
+  .auth-grid {
+    display: none;
+  }
+  /* State carried only by a fill (selected tab/row, pressed toggle, current page). */
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-current="page"],
+  [aria-current="true"],
+  [role="switch"][aria-checked="true"] {
+    background-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  /* Disabled stays distinguishable without opacity. */
+  /* Chart SVGs carry their data in fill/stroke; the UA would repaint them to system colours and erase the series. */
+  svg[role="img"] {
+    forced-color-adjust: none;
+  }
+  :disabled, [aria-disabled="true"] {
+    color: GrayText;
+  }
+}
+
+/* Reduced motion for the Tailwind animation utilities (pulse/ping/bounce). The
+   keyframe animations above already have their own guards; framer-motion is
+   handled by <MotionConfig reducedMotion="user"> at the app root. Loading
+   spinners (`animate-spin`) are kept: they convey "busy" and are not decorative. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce {
+    animation: none;
+  }
 }

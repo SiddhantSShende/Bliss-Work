@@ -27,7 +27,12 @@ export const osActivityTracking = hasOsActivityTracking();
  *  span or an idle span, each with its start and duration — an executable
  *  name, never a path). Resolves to an empty array where main has no tracker.
  *  Untyped on purpose: the renderer validates what crosses this boundary. */
-export const drainActivitySpans = (): Promise<unknown> => ipcRenderer.invoke("activity:drain");
+export const drainActivitySpans = (final = false): Promise<unknown> => ipcRenderer.invoke("activity:drain", final === true);
+
+/** The workspace's tracking switch, as the renderer last read it. `false` stops the
+ *  main-process foreground/idle sampler (nothing is collected or uploaded); `true`
+ *  lets it run for a signed-in user. The renderer owns the setting; main only obeys. */
+export const setActivityCapture = (enabled: boolean): Promise<void> => ipcRenderer.invoke("activity:capture", enabled === true);
 
 /** The OS's seconds-since-last-input plus lock/suspend signals since the last
  *  read (main/os-input.ts). UNDEFINED where that counter is not trustworthy

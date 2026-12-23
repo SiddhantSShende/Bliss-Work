@@ -60,7 +60,7 @@ export function ForwardBadge({
   const { t } = useTranslation("chatList");
   return (
     <SystemPill
-      icon={<Forward size={12} className="text-accent" />}
+      icon={<Forward size={12} className="text-accent-ink" />}
       at={at}
       title={
         platform

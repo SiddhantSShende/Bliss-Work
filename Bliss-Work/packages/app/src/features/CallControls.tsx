@@ -188,7 +188,7 @@ export function CallControls({
         variant={variant}
         title={t("controls.endCall")}
         onClick={onEnd}
-        className="bg-danger text-white hover:brightness-90"
+        className="bg-danger text-danger-fg hover:brightness-90"
       >
         <PhoneOff size={skin.icon} />
       </Control>

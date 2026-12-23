@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, ChevronLeft, ChevronRight, FileIcon, Loader2, X } from "lucide-react";
+import { AlertCircle, ChevronLeft, ChevronRight, FileIcon, Loader2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { MediaItem } from "../lib/chatEnvelope";
 import { canPreviewDocInApp, prettySize } from "../lib/chatEnvelope";
 import { useBlobUrl } from "../lib/useBlobUrl";
+import { useDialogBehavior } from "./Modal";
 
 /**
  * Full-screen viewer for the images, videos and previewable documents (PDF,
@@ -14,8 +15,10 @@ import { useBlobUrl } from "../lib/useBlobUrl";
  *
  * Built on its own overlay rather than the shared `Modal` because a lightbox
  * wants edge-to-edge black with no card chrome, but it reproduces the same
- * accessibility behaviour: Escape to close, focus restored on exit, and
- * `aria-modal` so screen readers treat the page behind it as inert.
+ * accessibility behaviour: it uses the shared `useDialogBehavior` — Escape to close,
+ * Tab trapped inside, focus moved in on open and restored on exit — and `aria-modal`
+ * so screen readers treat the page behind it as inert. Image zoom is a toggle button
+ * (`aria-pressed`) as well as a click on the image (A-04/A-09).
  */
 export function Lightbox({
   items,
@@ -31,8 +34,10 @@ export function Lightbox({
   onIndexChange: (next: number) => void;
 }) {
   const { t } = useTranslation("common");
+  const { t: ta } = useTranslation("a11y");
   const [zoomed, setZoomed] = useState(false);
   const current = items[index];
+  const panelRef = useDialogBehavior(true, onClose);
 
   const go = useCallback(
     (delta: number) => {
@@ -45,20 +50,14 @@ export function Lightbox({
   );
 
   useEffect(() => {
+    // Escape, the focus trap and focus restore belong to useDialogBehavior above.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowRight") go(1);
+      if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
     };
     window.addEventListener("keydown", onKey);
-    // Restore focus to whatever opened the lightbox, so keyboard users are not
-    // dumped at the top of the document on close.
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      previouslyFocused?.focus?.();
-    };
-  }, [go, onClose]);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go]);
 
   if (!current) return null;
   const url = urlFor(current.id);
@@ -68,6 +67,8 @@ export function Lightbox({
 
   return (
     <div
+      ref={panelRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={current.name}
@@ -92,8 +93,21 @@ export function Lightbox({
               its message (ChatThread → MessageActions → useChatMedia.downloadItem),
               which is also what records "downloaded" — a second button here
               would be a second, separately-audited path to the same thing. */}
+          {isImage && url && (
+            <button
+              type="button"
+              onClick={() => setZoomed((z) => !z)}
+              title={ta("lightbox.zoom")}
+              aria-label={ta("lightbox.zoom")}
+              aria-pressed={zoomed}
+              className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-white"
+            >
+              {zoomed ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
+            </button>
+          )}
           <button
             onClick={onClose}
+            data-dialog-close
             title={t("lightbox.close")}
             aria-label={t("lightbox.close")}
             className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-white"

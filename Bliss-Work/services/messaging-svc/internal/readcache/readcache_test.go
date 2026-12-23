@@ -122,3 +122,30 @@ func TestTTLIsABackstopNotTheMechanism(t *testing.T) {
 			"seconds; if it does not, fix that rather than shortening this.", UserTTL)
 	}
 }
+
+func TestOrgKeyPatternsCoverEveryKeyKindOfTheOrgAndOnlyThatOrg(t *testing.T) {
+	org, other := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	patterns := OrgKeyPatterns(org)
+	match := func(key string) bool {
+		for _, p := range patterns {
+			prefix := p[:len(p)-1] // every pattern is "<prefix>*"
+			if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+				return true
+			}
+		}
+		return false
+	}
+	if !match(UserKey(org, "u1")) || !match(MailKey(org, "m1", "u1")) {
+		t.Fatalf("the org's own keys must match %v", patterns)
+	}
+	if match(UserKey(other, "u1")) || match(MailKey(other, "m1", "u1")) {
+		t.Fatalf("another org's keys must not match %v", patterns)
+	}
+}
+
+func TestDelOrgOnANilOrDisabledCacheIsANoOp(t *testing.T) {
+	var c *Cache
+	if n, err := DelOrg(context.Background(), c, "11111111-1111-1111-1111-111111111111"); n != 0 || err != nil {
+		t.Fatalf("got %d, %v", n, err)
+	}
+}

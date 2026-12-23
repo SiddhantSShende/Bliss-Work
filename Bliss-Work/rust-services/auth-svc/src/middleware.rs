@@ -324,6 +324,13 @@ fn admin_allowlist() -> &'static [(Method, Regex)] {
             (Method::POST, r"^/auth/refresh$"),
             (Method::POST, r"^/auth/logout$"),
             (Method::POST, r"^/auth/orgs/[^/]+/switch$"),
+            // The second factor an org switch asked for: credentialed by the pending token in the BODY, while the
+            // Bearer sent with it belongs to the org being LEFT. The switch is allowlisted just above; without
+            // this a suspended source org could start a switch it could never finish (parity with the Python
+            // `billing/suspension.py` allowlist, incident 2026-12-23).
+            (Method::POST, r"^/auth/mfa/challenge/verify$"),
+            // The client's own kill-switch / minimum-version document (read-only); not the org's data.
+            (Method::GET, r"^/config/client$"),
             (Method::GET, r"^/auth/sessions$"),
             (Method::GET, r"^/\.well-known/[^/]+$"),
             (Method::GET, r"^/(healthz|readyz)$"),
@@ -464,6 +471,15 @@ mod tests {
         assert!(admin_path_allowed(&Method::POST, "/auth/orgs/abc/switch"));
         assert!(!admin_path_allowed(&Method::POST, "/auth/me"));
         assert!(admin_path_allowed(&Method::GET, "/.well-known/jwks.json"));
+    }
+
+    #[test]
+    fn the_challenge_that_completes_a_switch_and_the_client_config_are_allowlisted_only_as_such() {
+        assert!(admin_path_allowed(&Method::POST, "/auth/mfa/challenge/verify"));
+        assert!(!admin_path_allowed(&Method::GET, "/auth/mfa/challenge/verify"));
+        assert!(!admin_path_allowed(&Method::POST, "/auth/mfa/disable"));
+        assert!(admin_path_allowed(&Method::GET, "/config/client"));
+        assert!(!admin_path_allowed(&Method::POST, "/config/client"));
     }
 
     #[test]

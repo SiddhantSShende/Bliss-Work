@@ -62,7 +62,7 @@ export function RenameChannelDialog({
         }}
         className="flex flex-col gap-3.5"
       >
-        <Input
+        <Input aria-label={t("renameChannel.placeholder")}
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}

@@ -132,7 +132,7 @@ export function ExportTasksDialog({ open, onClose }: { open: boolean; onClose: (
                   value={fromDate}
                   max={toDate || undefined}
                   onChange={(e) => setFromDate(e.target.value)}
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus-visible:border-accent focus-visible:outline-none"
+                  className="rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-fg focus-visible:border-accent-ink focus-visible:outline-none"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-muted">
@@ -142,7 +142,7 @@ export function ExportTasksDialog({ open, onClose }: { open: boolean; onClose: (
                   value={toDate}
                   min={fromDate || undefined}
                   onChange={(e) => setToDate(e.target.value)}
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus-visible:border-accent focus-visible:outline-none"
+                  className="rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-fg focus-visible:border-accent-ink focus-visible:outline-none"
                 />
               </label>
             </div>

@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "वर्शन {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\nटीम मैसेजिंग + टास्क, हमेशा ऊपर रहने वाले स्टिकी नोट के साथ।",
     "ok": "ठीक है",
-    "webHelp": "वेब पर BlissWork"
+    "webHelp": "वेब पर BlissWork",
+    "privacyPolicy": "गोपनीयता नीति",
+    "termsOfService": "सेवा की शर्तें"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

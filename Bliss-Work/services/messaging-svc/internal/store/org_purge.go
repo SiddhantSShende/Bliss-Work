@@ -46,6 +46,9 @@ var orgPurgeTables = []string{
 	"mail_recipients",
 	"mail_deliveries",
 	"mail_messages",
+	// Task discussions point at a conversation / channel / thread (CASCADE or SET NULL); listed before them
+	// and explicitly, per this file's rule about cascades.
+	"task_discussions",
 	// Inbox and threads.
 	"inbox_items",
 	"thread_members",
@@ -85,6 +88,8 @@ var orgPurgeTables = []string{
 	// encrypted column here, they are not covered by the crypto-shred either.
 	"attachments",
 	"user_projection",
+	// Parked consumer failures: ids, event types and (org-DEK-encrypted) payloads of events for this org.
+	"consumer_dead_letters",
 	// Last. Once this is gone the org's *_enc columns are unreadable, so
 	// dropping it before the rows above would only make a partial failure
 	// harder to reason about.
@@ -160,6 +165,18 @@ func (s *Store) purgeInBatches(ctx context.Context, table, whereSQL string, args
 func (s *Store) PurgeOrg(ctx context.Context, orgID string) (map[string]int64, error) {
 	deleted := make(map[string]int64)
 
+	// Tombstone FIRST, committed on its own (migration 0054): from here the database refuses every INSERT /
+	// UPDATE that would put a row back for this org, so a delayed event, a background job or a stale token
+	// cannot recreate what the deletes below remove. Committed before the deletes so a crash part-way leaves
+	// the org guarded AND still to be purged (the redelivered event finishes the job).
+	if err := s.withBypass(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`INSERT INTO purged_orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING`, orgID)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("tombstone purged org: %w", err)
+	}
+
 	// message_delivery carries no org_id and has no foreign key, so it can
 	// only be reached THROUGH the org's messages. It must therefore go first:
 	// once `messages` is deleted the ids are gone and these rows would be
@@ -212,6 +229,17 @@ func (s *Store) PurgeOrg(ctx context.Context, orgID string) (map[string]int64, e
 		if n > 0 {
 			deleted[table] = n
 		}
+	}
+
+	// The outbox has no org_id column; the event payload carries it. Published rows are plaintext JSON copies
+	// of what the tables above held, and unpublished ones would announce changes to an organization that no
+	// longer exists, so both go.
+	n, err = s.purgeInBatches(ctx, "outbox", "payload->>'orgId' = $1", orgID)
+	if err != nil {
+		return nil, fmt.Errorf("purge outbox: %w", err)
+	}
+	if n > 0 {
+		deleted["outbox"] = n
 	}
 	return deleted, nil
 }

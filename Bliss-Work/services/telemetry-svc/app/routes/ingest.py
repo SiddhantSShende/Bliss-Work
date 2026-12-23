@@ -19,11 +19,12 @@ from ..audit_forward import AuditForwardError, file_audit_event, forward_file_ev
 from ..auth import Principal, require_principal
 from ..db import session, set_org_context
 from ..ingest import SECURITY_MIRROR_ACTIONS, ActivityRow, clamp_occurred_at, insert_events, security_mirror_of
-from ..intervals import get_settings, legacy_from_counters, legacy_from_event, write_derived
+from ..intervals import legacy_from_counters, legacy_from_event, write_derived
 from ..logging_setup import log
 from ..rate_limit import limiter
 from ..schemas import Beacon, BeaconAck
 from .. import sessions as sess
+from .. import tracking as trk
 
 router = APIRouter(prefix="/telemetry", tags=["ingest"])
 
@@ -96,7 +97,7 @@ async def beacon(
         offered = [e for e in body.events if e.action not in SECURITY_MIRROR_ACTIONS]
         if len(offered) != len(body.events):
             log.info("beacon_reserved_action_dropped", dropped=len(body.events) - len(offered))
-        rows = [
+        candidates = [
             ActivityRow(
                 org_id=principal.org_id,
                 user_id=principal.user_id,
@@ -114,9 +115,31 @@ async def beacon(
             )
             for e in offered
         ]
+        # What may be STORED is decided here, before anything is written, from the org's tracking switch,
+        # read now (a switch-off applies to the next request). See tracking.classify for the rule. A dropped event is dropped silently: no error, not counted in
+        # `accepted`, and — because every later step starts from `rows` — never an interval, a rollup
+        # input or a session. Only a count is logged, never what the events said.
+        state = await trk.load_state(db, principal.org_id)
+        rows: list[ActivityRow] = []
+        audit_only: list[ActivityRow] = []  # file open/download sources kept ONLY as their security row
+        dropped = 0
+        for r in candidates:
+            verdict = trk.classify(r.action, r.category, state)
+            if verdict == "store":
+                rows.append(r)
+            elif verdict == "mirror_only":
+                audit_only.append(r)
+            else:
+                dropped += 1
+        if dropped or audit_only:
+            log.info(
+                "beacon_tracking_events_filtered",
+                dropped=dropped, audit_only=len(audit_only),
+                org_enabled=state.org_enabled,
+            )
         # One security row per file open/download, written in the SAME call so the
         # pair lands (or is skipped as a retry) together.
-        mirrors = [m for m in (security_mirror_of(r) for r in rows) if m is not None]
+        mirrors = [m for m in (security_mirror_of(r) for r in rows + audit_only) if m is not None]
         inserted = await insert_events(db, rows + mirrors)
         # `accepted` is what the client OFFERED that landed; the derived rows are
         # ours and must not make a 1-event batch report 2.
@@ -128,7 +151,7 @@ async def beacon(
         # from what the client claimed, and only from events that actually landed
         # (a retried batch derives nothing twice). Skipped when the org has
         # interval tracking off, so switching it off really does stop it.
-        if (await get_settings(db, principal.org_id)).enabled:
+        if state.org_enabled:
             batch_key = body.clientEventId or f"{session_id}@{int(now.timestamp() * 1000)}"
             derived = legacy_from_counters(
                 touched.prev_seen, now, touched.credited_active_ms, touched.credited_idle_ms, batch_key

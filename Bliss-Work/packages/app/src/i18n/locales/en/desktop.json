@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "Version {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\nTeam messaging + tasks with always-on-top sticky notes.",
     "ok": "OK",
-    "webHelp": "BlissWork on the Web"
+    "webHelp": "BlissWork on the Web",
+    "privacyPolicy": "Privacy Policy",
+    "termsOfService": "Terms of Service"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

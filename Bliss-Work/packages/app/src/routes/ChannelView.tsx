@@ -558,9 +558,9 @@ export function ChannelView() {
             <ChevronLeft size={20} />
           </button>
           {channel.isLocked ? (
-            <Lock size={16} className="shrink-0 text-accent" />
+            <Lock size={16} className="shrink-0 text-accent-ink" />
           ) : (
-            <Hash size={18} className="shrink-0 text-accent" />
+            <Hash size={18} className="shrink-0 text-accent-ink" />
           )}
           <span className="truncate font-semibold text-fg">{channel.name}</span>
           {channel.isLocked && (

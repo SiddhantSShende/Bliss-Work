@@ -9,6 +9,7 @@ import { useSession } from "../store/session";
 import { useRuntime } from "../lib/runtime";
 import { signOut } from "../lib/signOut";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { usePopoverPosition } from "../lib/usePopoverPosition";
 
 /** Avatar-anchored account popover in the top navbar. */
@@ -22,6 +23,7 @@ export function ProfileMenu({ variant = "navbar" }: { variant?: "navbar" | "rail
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   const ref = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
   const style = usePopoverPosition({
     anchor: ref,
     panelRef,
@@ -128,6 +130,7 @@ function MenuItem({
 }) {
   return (
     <button
+      role="menuitem"
       onClick={onClick}
       className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition-colors hover:bg-surface-2 ${
         danger ? "text-danger" : "text-fg"

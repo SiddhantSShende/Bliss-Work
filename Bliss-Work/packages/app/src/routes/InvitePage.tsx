@@ -85,7 +85,7 @@ export function InvitePage() {
               <Field label={t("invitePage.roleLabel")}>
                 <select
                   aria-label={t("invitePage.roleLabel")}
-                  className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+                  className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg focus-visible:border-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
                   value={role}
                   onChange={(e) => setRole(e.target.value as Role)}
                 >

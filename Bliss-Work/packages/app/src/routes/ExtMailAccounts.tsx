@@ -21,7 +21,7 @@ import { domainCodeOf, extKeys, useExtMail } from "../lib/extMail";
 import { relTime } from "../features/ListPane";
 
 const FIELD =
-  "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/40";
+  "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent-ink";
 
 function bytesLabel(n: number): string {
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -212,7 +212,7 @@ function AccountCard({ account: a, onChanged, onOAuth }: { account: ExtAccountDT
             onChange={(e) => setDays(e.target.value)}
             onBlur={() => dayOk && d !== a.retentionDays && patch.mutate({ retentionDays: d })}
             aria-invalid={!dayOk}
-            className="h-7 w-16 rounded-md border border-border bg-surface px-1.5 text-xs text-fg"
+            className="h-7 w-16 rounded-md border border-border-strong bg-surface px-1.5 text-xs text-fg"
           />
           {t("accounts.days")}
         </label>

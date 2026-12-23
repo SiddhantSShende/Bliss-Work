@@ -141,6 +141,7 @@ export function OrgActivity() {
               <h4 className="text-sm font-semibold text-fg">{t("org:orgActivity.sections.allMembers")}</h4>
               <div className="overflow-x-auto rounded-xl border border-border/60">
                 <table className="w-full text-sm">
+                  <caption className="sr-only">{t("org:orgActivity.sections.allMembers")}</caption>
                   <thead>
                     <tr className="border-b border-border/60 text-left text-xs text-muted">
                       <Th>{t("org:orgActivity.table.member")}</Th><Th right>{t("org:orgActivity.table.active")}</Th><Th right>{t("org:orgActivity.table.idle")}</Th>
@@ -154,7 +155,20 @@ export function OrgActivity() {
                         className="cursor-pointer border-b border-border/40 last:border-0 hover:bg-surface-2"
                         onClick={() => nav(`/app/members/${m.userId}`)}
                       >
-                        <td className="px-3 py-2 text-fg">{nameOf(m.userId)}</td>
+                        <td className="px-3 py-2 text-fg">
+                          {/* The row's click is a mouse shortcut; this button is the keyboard and
+                              screen-reader path to the same place (A-04). */}
+                          <button
+                            type="button"
+                            className="text-left font-medium text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              nav(`/app/members/${m.userId}`);
+                            }}
+                          >
+                            {nameOf(m.userId)}
+                          </button>
+                        </td>
                         <Td>{formatMs(m.totalActiveMs)}</Td>
                         <Td>{formatMs(m.totalIdleMs)}</Td>
                         <Td>{m.sessions}</Td>
@@ -175,7 +189,7 @@ export function OrgActivity() {
 }
 
 function Th({ children, right }: { children: React.ReactNode; right?: boolean }) {
-  return <th className={`px-3 py-2 font-medium ${right ? "text-right" : ""}`}>{children}</th>;
+  return <th scope="col" className={`px-3 py-2 font-medium ${right ? "text-right" : ""}`}>{children}</th>;
 }
 
 function Td({ children }: { children: React.ReactNode }) {

@@ -285,7 +285,7 @@ function InternalMailList() {
               icon the folder column already shows beside the same word buys
               nothing. */}
           <span className="inline-flex items-center gap-1.5 font-medium text-fg/70">
-            <FolderOpen size={13} className="text-accent" /> {spec.label}
+            <FolderOpen size={13} className="text-accent-ink" /> {spec.label}
           </span>
           {/* How many rows the two filters actually left. Without it a folder
               that pages in slowly is indistinguishable from an empty one. */}
@@ -306,7 +306,7 @@ function InternalMailList() {
             <Link
               to={{ pathname: "/app/mail/all", search: mailSearch(folder) }}
               title={t("list.showAllMailTitle")}
-              className="inline-flex items-center gap-1 rounded-pill bg-accent-soft px-2 py-0.5 font-medium text-accent transition-colors hover:brightness-95"
+              className="inline-flex items-center gap-1 rounded-pill bg-accent-soft px-2 py-0.5 font-medium text-accent-ink transition-colors hover:brightness-95"
             >
               {peerName} <X size={11} />
             </Link>

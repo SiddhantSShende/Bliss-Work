@@ -282,7 +282,7 @@ function StepButton({
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="px-2 py-1.5 text-muted transition-colors hover:text-accent"
+      className="px-2 py-1.5 text-muted transition-colors hover:text-accent-ink"
     >
       {children}
     </button>

@@ -103,5 +103,14 @@
   "pendingSeats": {
     "title": "Seat purchase pending",
     "body": "Additional seats requested: {{count}} (on {{date}}). They are added only after AEIV confirms the payment, which can take a few minutes. Nothing changes until then."
+  },
+  "disclosure": {
+    "title": "請求の仕組み",
+    "seller": "サブスクリプションは {{seller}} が販売し、請求します。BlissWork はお客様のカード情報や支払い情報を受け取ることも保存することもありません。",
+    "checkout": "「{{upgrade}}」「{{renew}}」「{{addSeats}}」を選ぶと、販売元の Web サイトがお使いの Web ブラウザーで開きます。価格、請求期間、税金、更新条件、解約条件は、お支払いの前にそのサイトで表示されます。",
+    "renewal": "有料のサブスクリプションは、解約するまで各請求期間の終了時に自動的に更新されます。",
+    "cancel": "解約する場合や請求書・支払い履歴を確認する場合は、「{{manage}}」または「{{history}}」を選んでください。販売元のページが開きます。解約はすでにお支払い済みの期間の終了時に有効となり、それまでワークスペースは引き続き利用できます。",
+    "afterExpiry": "試用期間またはサブスクリプションが終了して更新されない場合、ワークスペースは短い猶予期間のあいだ利用でき、その後停止されます。メンバーは利用できなくなりますが、管理者はこのページを開くことができます。それでも更新されない場合、データは完全に削除されます。削除前に更新すれば、ワークスペースは復元されます。日付は、該当するようになった時点でこのページに表示されます。",
+    "noticeCheckout": "お支払い画面は、お使いのブラウザーで {{seller}} の Web サイトに開きます。価格と更新条件は、お支払いの前にそこで表示されます。"
   }
 }

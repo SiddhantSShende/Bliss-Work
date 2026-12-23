@@ -79,7 +79,7 @@ export function UsersSection({ api, filters }: { api: AdminApi; filters: AdminFi
             <label className="mb-1 block text-[11px] font-medium text-muted" htmlFor="user-status">Status</label>
             <select
               id="user-status"
-              className="h-11 rounded-xl border border-border bg-surface px-3 text-sm text-fg"
+              className="h-11 rounded-xl border border-border-strong bg-surface px-3 text-sm text-fg"
               value={status}
               onChange={(event) => {
                 setPage(1);
@@ -149,7 +149,7 @@ function UserRowView({ user }: { user: UserRow }) {
     <tr className="hover:bg-surface-2/40">
       <Td>
         <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-ink">
             {(user.displayName || user.username || "?").slice(0, 1).toUpperCase()}
           </span>
           <div className="min-w-0">
@@ -268,13 +268,23 @@ export function WorkspacesSection({ api, filters }: { api: AdminApi; filters: Ad
                   onClick={() => setSelected(selected === workspace.id ? null : workspace.id)}
                 >
                   <Td>
-                    <div className="flex items-center gap-2">
-                      {selected === workspace.id ? <ChevronDown className="h-4 w-4 text-muted" /> : <ChevronRight className="h-4 w-4 text-muted" />}
-                      <div>
-                        <p className="font-medium text-fg">{workspace.name}</p>
-                        <p className="text-[11px] text-muted">{workspace.slug}</p>
-                      </div>
-                    </div>
+                    {/* The row's click is a mouse shortcut; this button is the keyboard and
+                        screen-reader path to the same toggle (A-04). */}
+                    <button
+                      type="button"
+                      aria-expanded={selected === workspace.id}
+                      className="flex items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelected(selected === workspace.id ? null : workspace.id);
+                      }}
+                    >
+                      {selected === workspace.id ? <ChevronDown aria-hidden="true" className="h-4 w-4 text-muted" /> : <ChevronRight aria-hidden="true" className="h-4 w-4 text-muted" />}
+                      <span>
+                        <span className="block font-medium text-fg">{workspace.name}</span>
+                        <span className="block text-[11px] text-muted">{workspace.slug}</span>
+                      </span>
+                    </button>
                   </Td>
                   <Td><StatusBadge status={workspace.plan} /></Td>
                   <Td>{workspace.members.toLocaleString()} <span className="text-xs text-muted">({workspace.activeMembers} active)</span></Td>
@@ -293,7 +303,7 @@ export function WorkspacesSection({ api, filters }: { api: AdminApi; filters: Ad
                     )}
                   </Td>
                   <Td><span className="text-xs text-muted">{formatDate(workspace.createdAt)}</span></Td>
-                  <Td><span className="text-[11px] text-accent">{selected === workspace.id ? "Close" : "Open"}</span></Td>
+                  <Td><span className="text-[11px] text-accent-ink">{selected === workspace.id ? "Close" : "Open"}</span></Td>
                 </tr>
               ))}
             </tbody>

@@ -39,6 +39,7 @@ import { useRuntime } from "../lib/runtime";
 import { qk } from "../lib/queryBridge";
 import { createRingtone } from "../lib/ringtone";
 import { useUserLabels } from "../lib/userLabel";
+import { useNoticeFocus } from "../lib/useNoticeFocus";
 
 interface Incoming {
   callId: string;
@@ -254,6 +255,8 @@ export function IncomingMeetingNotice() {
     );
   }, [incoming, heading, organizer, adhoc, ringing, call?.media, config]);
 
+  const noticeRef = useNoticeFocus(!!incoming && !config.showMeetingInvitePopup, { key: incoming?.callId });
+
   if (!incoming || config.showMeetingInvitePopup) return null;
 
   const dismiss = () => setIncoming(null);
@@ -279,15 +282,19 @@ export function IncomingMeetingNotice() {
   // call row itself, whereas a guess here turned an accepted voice call into
   // one with the camera on.
   const acceptCall = () => join(call ? (call.media === "audio" ? "voice" : "video") : undefined);
+  const announcement = adhoc
+    ? t("incomingNotice.ariaLabelCall", { title: heading })
+    : t("incomingNotice.ariaLabel", { title: incoming.title });
 
   return (
     <div
+      ref={noticeRef}
       role="alertdialog"
-      aria-label={
-        adhoc ? t("incomingNotice.ariaLabelCall", { title: heading }) : t("incomingNotice.ariaLabel", { title: incoming.title })
-      }
+      aria-label={announcement}
       className="fixed bottom-4 right-4 z-[var(--z-notification)] w-60 rounded-2xl bg-surface p-4 shadow-widget ring-1 ring-border"
     >
+      {/* Announced even when focus is NOT moved here (see useNoticeFocus). */}
+      <span role="alert" className="sr-only">{announcement}</span>
       <div className="flex flex-col items-center gap-2 text-center">
         <Logo size={30} />
         {/* Falls back defensively even though every caller (queryBridge's
@@ -310,6 +317,7 @@ export function IncomingMeetingNotice() {
               label={t("incomingNotice.accept")}
               title={t("incomingNotice.accept")}
               tone="accent"
+              primary
               onClick={acceptCall}
             />
             <NoticeAction
@@ -327,6 +335,7 @@ export function IncomingMeetingNotice() {
               label={t("incomingNotice.video")}
               title={t("incomingNotice.joinWithCamera")}
               tone="accent"
+              primary
               onClick={() => join("video")}
             />
             <NoticeAction
@@ -370,20 +379,30 @@ function NoticeAction({
   label,
   title,
   tone,
+  primary,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
   title: string;
   tone: "accent" | "danger";
+  /** The action focus lands on when the notice takes focus (useNoticeFocus). */
+  primary?: boolean;
   onClick: () => void;
 }) {
   const tones = {
-    accent: "bg-accent-soft text-accent hover:brightness-95",
+    accent: "bg-accent-soft text-accent-ink hover:brightness-95",
     danger: "bg-danger/10 text-danger hover:bg-danger/20",
   };
   return (
-    <button type="button" onClick={onClick} title={title} aria-label={title} className="flex flex-col items-center gap-1">
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      data-notice-primary={primary ? "" : undefined}
+      className="flex flex-col items-center gap-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink"
+    >
       <span className={`flex h-10 w-10 items-center justify-center rounded-full transition ${tones[tone]}`}>
         {icon}
       </span>

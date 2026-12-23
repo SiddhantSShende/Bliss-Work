@@ -66,7 +66,7 @@ export function SheetGrid({
                 setShown(FIRST_ROWS);
               }}
               className={`max-w-[12rem] shrink-0 truncate rounded-t-md px-3 py-1.5 text-xs ${
-                i === active ? "bg-accent-soft font-medium text-accent" : "text-muted hover:bg-surface-2"
+                i === active ? "bg-accent-soft font-medium text-accent-ink" : "text-muted hover:bg-surface-2"
               }`}
               title={s.name}
             >
@@ -85,7 +85,7 @@ export function SheetGrid({
               <tr>
                 <th className="w-10 border border-border px-2 py-1" aria-hidden="true" />
                 {Array.from({ length: cols }, (_, c) => (
-                  <th key={c} className="min-w-[4rem] border border-border px-2 py-1 font-medium text-muted">
+                  <th scope="col" key={c} className="min-w-[4rem] border border-border px-2 py-1 font-medium text-muted">
                     {columnLabel(c)}
                   </th>
                 ))}
@@ -114,7 +114,7 @@ export function SheetGrid({
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-2 text-xs text-muted">
         {hidden > 0 && (
-          <button type="button" onClick={() => setShown((n) => n + MORE_ROWS)} className="text-accent underline underline-offset-2">
+          <button type="button" onClick={() => setShown((n) => n + MORE_ROWS)} className="text-accent-ink underline underline-offset-2">
             {t("documentViewer.showMoreRows")}
           </button>
         )}

@@ -27,6 +27,7 @@ import {
   openLocationSettings,
   osActivityTracking,
   drainActivitySpans,
+  setActivityCapture,
   readOsInput,
   activityPlatform,
   openCameraSettings,
@@ -88,6 +89,7 @@ const api = {
 
   osActivityTracking,
   drainActivitySpans,
+  setActivityCapture,
   readOsInput,
   activityPlatform,
 

@@ -73,13 +73,21 @@ def test_users_are_deleted_after_everything_that_references_them():
             assert i < users_at, f"{s!r} reads users but runs after they are deleted"
 
 
-def test_identities_are_cleared_but_never_deleted():
+def test_shared_identities_are_cleared_and_only_orphaned_ones_are_deleted():
     # One identity is the credential shared across every org a person belongs
     # to. Deleting it here would lock them out of workspaces this org has no
-    # authority over — the same boundary members.py refuses to cross.
-    joined = " ".join(purge_orgs.PURGE_STATEMENTS)
+    # authority over — the same boundary members.py refuses to cross. So the
+    # delete is guarded: it may only remove an identity with NO membership left
+    # in any other org (that login can reach nothing and is this org's member
+    # data). It must also run before `users` is deleted, or it cannot find them.
+    stmts = purge_orgs.PURGE_STATEMENTS
+    joined = " ".join(stmts)
     assert "UPDATE identities" in joined
-    assert "DELETE FROM identities" not in joined
+    deletes = [s for s in stmts if s.startswith("DELETE FROM identities")]
+    assert len(deletes) == 1
+    assert "NOT EXISTS" in deletes[0] and "o.org_id <> :org" in deletes[0]
+    users_at = next(i for i, s in enumerate(stmts) if s.startswith("DELETE FROM users"))
+    assert stmts.index(deletes[0]) < users_at
 
 
 def test_the_purge_job_exits_non_zero_when_it_fails(monkeypatch):

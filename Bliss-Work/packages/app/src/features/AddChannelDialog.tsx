@@ -107,7 +107,7 @@ export function AddChannelDialog({ open, onClose }: { open: boolean; onClose: ()
             type="button"
             onClick={() => setTab("create")}
             className={`rounded-xl border px-3 py-2 text-sm font-medium transition ${
-              tab === "create" ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:bg-surface-2"
+              tab === "create" ? "border-accent bg-accent-soft text-accent-ink" : "border-border text-muted hover:bg-surface-2"
             }`}
           >
             {t("addChannel.tabs.create")}
@@ -116,7 +116,7 @@ export function AddChannelDialog({ open, onClose }: { open: boolean; onClose: ()
             type="button"
             onClick={() => setTab("browse")}
             className={`rounded-xl border px-3 py-2 text-sm font-medium transition ${
-              tab === "browse" ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:bg-surface-2"
+              tab === "browse" ? "border-accent bg-accent-soft text-accent-ink" : "border-border text-muted hover:bg-surface-2"
             }`}
           >
             {t("addChannel.tabs.browse")}
@@ -129,7 +129,7 @@ export function AddChannelDialog({ open, onClose }: { open: boolean; onClose: ()
           <div className="flex flex-col gap-3">
             <div className="relative">
               <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-              <Input
+              <Input aria-label={t("addChannel.searchPlaceholder")}
                 className="pl-9"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -188,7 +188,7 @@ function AddChannelRow({
   const Icon = c.isLocked ? Lock : Globe;
   return (
     <div className="flex items-center gap-3 rounded-xl p-2 hover:bg-surface-2">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
         <Icon size={16} />
       </span>
       <div className="min-w-0 flex-1">
@@ -196,7 +196,7 @@ function AddChannelRow({
           <span className="truncate text-sm font-medium text-fg">{c.name}</span>
           <span
             className={`shrink-0 rounded-pill px-1.5 py-0.5 text-[10px] font-semibold ${
-              c.isLocked ? "bg-warning/15 text-warning" : "bg-accent-soft text-accent"
+              c.isLocked ? "bg-warning/15 text-warning" : "bg-accent-soft text-accent-ink"
             }`}
           >
             {c.isLocked ? t("addChannel.row.private") : t("addChannel.row.public")}

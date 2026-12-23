@@ -528,7 +528,7 @@ function FloatingNote({
               <PinNavButton direction="next" onClick={onNext} />
             </>
           )}
-          <Pin size={14} className="shrink-0 text-accent" />
+          <Pin size={14} className="shrink-0 text-accent-ink" />
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg">
             {task.title || t("card.untitledTask")}
           </span>
@@ -570,7 +570,7 @@ function FloatingNote({
         )}
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-start gap-1.5">
-            <Pin size={13} className="mt-0.5 shrink-0 text-accent" />
+            <Pin size={13} className="mt-0.5 shrink-0 text-accent-ink" />
             <span className="min-w-0 line-clamp-2 text-sm font-semibold text-fg">
               {task.title || t("card.untitledTask")}
             </span>
@@ -683,8 +683,8 @@ function PinNavButton({
       onClick={onClick}
       title={label}
       aria-label={label}
-      className={`app-no-drag absolute top-1/2 z-10 flex h-6 w-5 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg ${
-        previous ? "-left-5" : "-right-5"
+      className={`app-no-drag absolute top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg ${
+        previous ? "-left-6" : "-right-6"
       }`}
     >
       {previous ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
@@ -709,7 +709,7 @@ function ActionButton({
 }) {
   const tones = {
     accent: "bg-gradient-to-br from-brand-from via-brand-mid to-brand-to text-accent-fg hover:brightness-105",
-    danger: "bg-danger text-white hover:brightness-110",
+    danger: "bg-danger text-danger-fg hover:brightness-110",
     ghost: "border border-border text-fg hover:bg-surface-2",
   } as const;
   return (

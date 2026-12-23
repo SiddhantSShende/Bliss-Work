@@ -94,7 +94,7 @@ function StepButton({ label, onClick, children }: { label: string; onClick: () =
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-accent"
+      className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-accent-ink"
     >
       {children}
     </button>

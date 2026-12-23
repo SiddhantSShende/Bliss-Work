@@ -10,7 +10,9 @@
     "aboutMessage": "BlissWork",
     "aboutDetail": "バージョン {{version}}\nElectron {{electron}} · Chromium {{chrome}}\n\n常に最前面に表示できる付箋を備えた、チームメッセージとタスクのアプリです。",
     "ok": "OK",
-    "webHelp": "Web版BlissWork"
+    "webHelp": "Web版BlissWork",
+    "privacyPolicy": "プライバシーポリシー",
+    "termsOfService": "利用規約"
   },
   "tray": {
     "tooltipIdle": "BlissWork",

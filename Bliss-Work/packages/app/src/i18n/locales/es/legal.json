@@ -1,0 +1,15 @@
+{
+  "nav": {
+    "label": "Aspectos legales"
+  },
+  "links": {
+    "privacyPolicy": "Política de privacidad",
+    "termsOfService": "Términos del servicio",
+    "opensInBrowser": "(se abre en tu navegador)"
+  },
+  "agreement": "Al continuar, aceptas los <terms>Términos del servicio</terms> y reconoces haber leído la <privacy>Política de privacidad</privacy>.",
+  "settings": {
+    "title": "Aspectos legales",
+    "description": "Cómo trata BlissWork los datos personales y las condiciones de uso del servicio."
+  }
+}

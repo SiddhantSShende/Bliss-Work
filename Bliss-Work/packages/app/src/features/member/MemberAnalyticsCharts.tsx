@@ -105,7 +105,7 @@ export function WorkHeatmap({
                     key={slot}
                     role="cell"
                     aria-label={`${day} ${range}: ${formatMs(ms)}`}
-                    className="h-6 rounded-bar"
+                    className="h-6 rounded-bar forced-color-adjust-none"
                     style={{ background: ramp[rampStep(ms, max)] }}
                     title={`${day} ${range} — ${formatMs(ms)}`}
                   />

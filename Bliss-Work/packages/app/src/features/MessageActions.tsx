@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { ReactionDTO } from "@taskboard/shared";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { usePopoverPosition } from "../lib/usePopoverPosition";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmojiGrid, EmojiPopup, QUICK_REACTIONS } from "./EmojiPicker";
@@ -150,6 +151,7 @@ export function MessageActions({
     // clicking inside either one reads as an outside click and closes it.
     [popupRef, menuRef],
   );
+  useMenuKeyboard(menu, menuRef, () => setMenu(false));
   // Prefers above (today's default), flipping to below only when the message
   // is close enough to the top of the scroll container that the menu would
   // not fit above it. Aligned to the trigger's right edge for `mine`
@@ -186,6 +188,7 @@ export function MessageActions({
           onClick={() => { setMenu((v) => !v); setEmoji(false); }}
           title={t("messageActions.more.title")}
           aria-label={t("messageActions.more.ariaLabel")}
+          aria-haspopup="menu"
           aria-expanded={menu}
           className="rounded-lg p-1 text-muted hover:bg-surface-2 hover:text-fg"
         >
@@ -397,7 +400,7 @@ export function ReactionChips({
             aria-pressed={r.mine}
             className={`inline-flex items-center gap-1 rounded-pill px-1.5 py-0.5 text-[11px] leading-none transition-colors ${
               r.mine
-                ? "bg-accent-soft text-accent ring-1 ring-accent/40"
+                ? "bg-accent-soft text-accent-ink ring-1 ring-accent/40"
                 : "bg-surface-2 text-muted hover:text-fg"
             }`}
           >

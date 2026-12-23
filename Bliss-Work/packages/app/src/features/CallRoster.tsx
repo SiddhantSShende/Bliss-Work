@@ -90,14 +90,14 @@ export function CallRoster({
       </header>
 
       <div className="shrink-0 border-b border-border/70 p-3">
-        <label className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-2.5 py-1.5">
+        <label className="flex items-center gap-2 rounded-lg border border-border-strong bg-surface-2 px-2.5 py-1.5 focus-within:border-accent-ink focus-within:ring-1 focus-within:ring-accent-ink">
           <Search size={14} className="shrink-0 text-muted" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("roster.searchPlaceholder")}
             aria-label={t("roster.searchAriaLabel")}
-            className="w-full min-w-0 bg-transparent text-xs text-fg outline-none placeholder:text-muted/70"
+            className="w-full min-w-0 bg-transparent text-xs text-fg outline-none placeholder:text-muted"
           />
         </label>
       </div>
@@ -123,7 +123,7 @@ export function CallRoster({
                     {p.name}
                     {p.isLocal && <span className="text-muted">{t("roster.youSuffix")}</span>}
                   </span>
-                  {p.speaking && <SpeakingWave className="text-accent" />}
+                  {p.speaking && <SpeakingWave className="text-accent-ink" />}
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-muted">
                   {p.sharing && (
@@ -149,7 +149,7 @@ export function CallRoster({
                   aria-pressed={pinned === p.identity}
                   className={cn(
                     "rounded-md p-1 transition-colors hover:bg-border/60 hover:text-fg",
-                    pinned === p.identity ? "text-accent opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                    pinned === p.identity ? "text-accent-ink opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                   )}
                 >
                   <Pin size={13} className={cn(pinned === p.identity && "fill-current")} />

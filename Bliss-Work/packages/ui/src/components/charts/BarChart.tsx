@@ -83,7 +83,9 @@ export function BarChart({
                 {contextPct > 0 && (
                   <div
                     // Square data-end: bars are plain rectangles.
-                    className="w-full"
+                    // forced-color-adjust-none: in Windows High Contrast the UA would
+                    // repaint every background to Canvas and the data would vanish.
+                    className="w-full forced-color-adjust-none"
                     style={{
                       height: `${contextPct}%`,
                       background: "var(--color-chart-context)",
@@ -95,7 +97,7 @@ export function BarChart({
                   />
                 )}
                 <div
-                  className="w-full"
+                  className="w-full forced-color-adjust-none"
                   style={{
                     height: `${Math.max(valuePct, d.value > 0 ? 1 : 0)}%`,
                     background: "var(--color-chart-ink)",
@@ -106,6 +108,16 @@ export function BarChart({
           );
         })}
       </div>
+      {/* Text alternative for the bars (role="img" above hides them from assistive
+          technology): every column's own tooltip text, read as a list. */}
+      <ul className="sr-only" data-chart-text-alternative>
+        {data.map((d) => (
+          <li key={d.label}>
+            {d.title ?? d.label}:{" "}
+            {d.context ? strings.chartActiveIdle(format(d.value), format(d.context)) : format(d.value)}
+          </li>
+        ))}
+      </ul>
       {/* Labelled selectively — only the first, last and peak columns. A value
           on every column is unread noise, and the tooltip carries the rest. */}
       <div className="mt-1.5 flex w-full gap-[2px] text-[10px] text-muted">
@@ -124,7 +136,7 @@ export function BarChart({
 function Key({ color, label }: { color: string; label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className="h-2 w-4 rounded-bar" style={{ background: color }} />
+      <span className="h-2 w-4 rounded-bar forced-color-adjust-none" style={{ background: color }} />
       {label}
     </span>
   );

@@ -1,0 +1,44 @@
+{
+  "skipToMain": "मुख्य सामग्री पर जाएँ",
+  "nav": {
+    "main": "मुख्य नेविगेशन"
+  },
+  "labels": {
+    "message": "संदेश",
+    "mailSubject": "विषय",
+    "reviewFeedback": "प्रतिक्रिया",
+    "password": "पासवर्ड",
+    "newPassword": "नया पासवर्ड",
+    "monthlyRule": "मासिक दोहराव नियम",
+    "dayOfMonth": "महीने का दिन",
+    "weekOfMonth": "महीने का सप्ताह",
+    "weekday": "सप्ताह का दिन",
+    "occurrenceCount": "दोहराव की संख्या",
+    "endDate": "समाप्ति तिथि"
+  },
+  "lightbox": {
+    "zoom": "छवि ज़ूम करें"
+  },
+  "notifications": {
+    "withUnread": "सूचनाएँ, {{count}} अपठित"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "नए संदेश"
+  },
+  "tables": {
+    "workload": "व्यक्ति के अनुसार कार्यभार"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "{{scope}} छूट रद्द करें?",
+      "body": "यह तुरंत प्रभावी होगा और ऑडिट लॉग में दर्ज किया जाएगा। मौजूदा उपयोग गणना सुरक्षित रहेगी।",
+      "reasonLabel": "इसे रद्द क्यों किया जा रहा है?",
+      "reasonRequired": "रद्द करने का कारण आवश्यक है।",
+      "done": "छूट रद्द की गई",
+      "failed": "छूट रद्द नहीं की जा सकी।",
+      "cancel": "वापस जाएँ",
+      "confirm": "रद्द करें"
+    }
+  }
+}

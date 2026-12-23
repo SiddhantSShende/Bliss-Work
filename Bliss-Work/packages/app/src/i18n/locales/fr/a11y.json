@@ -1,0 +1,44 @@
+{
+  "skipToMain": "Aller au contenu principal",
+  "nav": {
+    "main": "Navigation principale"
+  },
+  "labels": {
+    "message": "Message",
+    "mailSubject": "Objet",
+    "reviewFeedback": "Commentaires",
+    "password": "Mot de passe",
+    "newPassword": "Nouveau mot de passe",
+    "monthlyRule": "Règle de répétition mensuelle",
+    "dayOfMonth": "Jour du mois",
+    "weekOfMonth": "Semaine du mois",
+    "weekday": "Jour de la semaine",
+    "occurrenceCount": "Nombre d'occurrences",
+    "endDate": "Date de fin"
+  },
+  "lightbox": {
+    "zoom": "Zoomer sur l'image"
+  },
+  "notifications": {
+    "withUnread": "Notifications, {{count}} non lues"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "Nouveaux messages"
+  },
+  "tables": {
+    "workload": "Charge de travail par personne"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "Révoquer l'exemption {{scope}} ?",
+      "body": "Cette action prend effet immédiatement et est enregistrée dans le journal d'audit. Les compteurs d'utilisation existants sont conservés.",
+      "reasonLabel": "Pourquoi est-elle révoquée ?",
+      "reasonRequired": "Un motif de révocation est requis.",
+      "done": "Exemption révoquée",
+      "failed": "Impossible de révoquer l'exemption.",
+      "cancel": "Annuler",
+      "confirm": "Révoquer"
+    }
+  }
+}

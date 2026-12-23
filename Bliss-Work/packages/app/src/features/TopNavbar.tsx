@@ -140,11 +140,11 @@ export function TopNavbar({
       >
         <div className={`relative w-full max-w-md ${noDrag}`}>
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input
+          <input aria-label={t("topNavbar.searchPlaceholder")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={t("topNavbar.searchPlaceholder")}
-            className={`h-9 w-full rounded-xl border border-border bg-surface/70 pl-9 text-sm text-fg placeholder:text-muted/70 transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${q ? "pr-9" : "pr-3"}`}
+            className={`h-9 w-full rounded-xl border border-border-strong bg-surface/70 pl-9 text-sm text-fg placeholder:text-muted transition-colors focus-visible:border-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${q ? "pr-9" : "pr-3"}`}
           />
           {q && (
             <button
@@ -184,11 +184,17 @@ export function TopNavbar({
           <Search size={18} />
         </IconButton>
         <div className="relative">
-          <IconButton onClick={onOpenNotifs} title={t("topNavbar.notifications")}>
+          {/* The name carries the unread count: the badge below is a bare number that a screen reader
+              would otherwise read as a stray "3" after the button (A-20). */}
+          <IconButton
+            onClick={onOpenNotifs}
+            title={t("topNavbar.notifications")}
+            aria-label={unread > 0 ? t("a11y:notifications.withUnread", { count: unread }) : t("topNavbar.notifications")}
+          >
             <Bell size={18} />
           </IconButton>
           {badge && (
-            <span className="pointer-events-none absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold text-white">
+            <span aria-hidden="true" className="pointer-events-none absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold text-danger-fg">
               {badge}
             </span>
           )}

@@ -65,7 +65,7 @@ export function ConnectionNotice() {
           }
           void retryConnectionFailures(client).finally(() => setRetrying(false));
         }}
-        className="font-semibold text-accent hover:underline disabled:opacity-60"
+        className="font-semibold text-accent-ink hover:underline disabled:opacity-60"
       >
         {t("connection.retryNow")}
       </button>

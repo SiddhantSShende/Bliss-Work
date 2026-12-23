@@ -420,7 +420,7 @@ export function NewMeetingDialog({
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t("newMeeting.titlePlaceholder")}
               maxLength={200}
-              className={`w-full rounded-lg border px-3 py-2 text-sm outline-none ${c.control}`}
+              className={`w-full rounded-lg border px-3 py-2 text-sm outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink ${c.control}`}
             />
             {attempted && errors.title && <span className="text-xs text-danger">{errors.title}</span>}
           </label>
@@ -527,7 +527,7 @@ function DateTimeFields({
         <div className="relative">
           <Calendar
             size={15}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-accent"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-accent-ink"
           />
           <input
             type="date"
@@ -535,7 +535,7 @@ function DateTimeFields({
             value={date}
             min={minDate}
             onChange={(e) => onDateChange(e.target.value)}
-            className={`w-full rounded-lg border py-2 pl-9 pr-2 text-sm outline-none max-[420px]:pl-8 max-[420px]:pr-1 ${c.control}`}
+            className={`w-full rounded-lg border py-2 pl-9 pr-2 text-sm outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink max-[420px]:pl-8 max-[420px]:pr-1 ${c.control}`}
           />
         </div>
         <TimePicker label={label} value={time} onChange={onTimeChange} minTime={minTime} tone={tone} />

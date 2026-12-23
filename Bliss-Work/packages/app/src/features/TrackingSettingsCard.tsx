@@ -31,7 +31,7 @@ export function TrackingSettingsCard() {
   return (
     <Card className="space-y-3 p-5">
       <div className="flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
           <Gauge size={17} />
         </span>
         <div className="min-w-0">
@@ -53,7 +53,7 @@ export function TrackingSettingsCard() {
         <label className="inline-flex items-center gap-2 text-fg">
           {t("admin.threshold")}
           <select
-            className="rounded-lg border border-border bg-surface px-2 py-1"
+            className="rounded-lg border border-border-strong bg-surface px-2 py-1"
             value={minutes}
             disabled={!data.enabled || save.isPending}
             onChange={(e) => save.mutate({ enabled: data.enabled, idleThresholdSeconds: Number(e.target.value) * 60 })}

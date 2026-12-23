@@ -978,7 +978,7 @@ export function CallRoom({
   if (endedBeforeJoin || (status === "failed" && failStage === "ended")) {
     return (
       <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
           <AlertCircle size={24} />
         </div>
         <div className="max-w-sm">
@@ -1110,7 +1110,7 @@ export function CallRoom({
                   onClick={togglePreviewMic}
                   title={previewMicOn ? t("preJoin.muteMic") : t("preJoin.unmuteMic")}
                   aria-label={previewMicOn ? t("preJoin.muteMic") : t("preJoin.unmuteMic")}
-                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${previewMicOn ? "bg-surface-2 text-fg hover:bg-border" : "bg-danger text-white hover:brightness-110"}`}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${previewMicOn ? "bg-surface-2 text-fg hover:bg-border" : "bg-danger text-danger-fg hover:brightness-110"}`}
                 >
                   {previewMicOn ? <Mic size={17} /> : <MicOff size={17} />}
                 </button>
@@ -1119,7 +1119,7 @@ export function CallRoom({
                   onClick={togglePreviewCam}
                   title={previewCamOn ? t("preJoin.cameraOff") : t("preJoin.cameraOn")}
                   aria-label={previewCamOn ? t("preJoin.cameraOff") : t("preJoin.cameraOn")}
-                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${previewCamOn ? "bg-surface-2 text-fg hover:bg-border" : "bg-danger text-white hover:brightness-110"}`}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${previewCamOn ? "bg-surface-2 text-fg hover:bg-border" : "bg-danger text-danger-fg hover:brightness-110"}`}
                 >
                   {previewCamOn ? <Video size={17} /> : <VideoOff size={17} />}
                 </button>
@@ -1167,7 +1167,7 @@ export function CallRoom({
     // can normally be in.
     return (
       <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
           <Clock size={24} />
         </div>
         <div className="max-w-sm">
@@ -1213,7 +1213,7 @@ export function CallRoom({
   if (status === "switch_required") {
     return (
       <div className="meeting-mesh fixed inset-0 z-[100] flex flex-col items-center justify-center gap-5 p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-from/15 to-brand-to/15 text-accent-ink">
           <AlertCircle size={24} />
         </div>
         <div className="max-w-sm">
@@ -1478,15 +1478,15 @@ export function CallRoom({
                           stage even if it were offered. */}
                       {stage.sharing ? (
                         <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-pill bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
-                          <ScreenShare size={12} className="text-accent" />
+                          <ScreenShare size={12} className="text-accent-ink" />
                           {t("room.stage.presenting")}
                         </span>
                       ) : pinned === stage.identity ? (
                         <UnpinButton name={stage.name} onClick={() => setPinned(null)} />
                       ) : (
                         <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-pill bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
-                          <Mic size={12} className="text-accent" />
-                          <SpeakingWave className="text-accent" />
+                          <Mic size={12} className="text-accent-ink" />
+                          <SpeakingWave className="text-accent-ink" />
                           {t("room.stage.speaking")}
                         </span>
                       )}

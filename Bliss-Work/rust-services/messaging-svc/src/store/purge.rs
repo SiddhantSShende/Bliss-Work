@@ -19,7 +19,7 @@ use crate::apierror::StoreError;
 pub const PURGE_BATCH_SIZE: i64 = 2000;
 
 /// `orgPurgeTables` (migrations 0001-0048), in the legacy order.
-pub const ORG_PURGE_TABLES: [&str; 40] = [
+pub const ORG_PURGE_TABLES: [&str; 42] = [
     "message_reactions",
     "message_hides",
     "message_stars",
@@ -43,6 +43,8 @@ pub const ORG_PURGE_TABLES: [&str; 40] = [
     "mail_recipients",
     "mail_deliveries",
     "mail_messages",
+    // Task discussions point at a conversation / channel / thread; listed before them (see org_purge.go).
+    "task_discussions",
     "inbox_items",
     "thread_members",
     "threads",
@@ -62,6 +64,8 @@ pub const ORG_PURGE_TABLES: [&str; 40] = [
     "call_series",
     "attachments",
     "user_projection",
+    // Parked consumer failures: ids, event types and (org-DEK-encrypted) payloads of events for this org.
+    "consumer_dead_letters",
     "org_keys",
 ];
 
@@ -97,6 +101,14 @@ impl Store {
     /// (`message_delivery`, the call participant tables) are reached through their parents first.
     pub async fn purge_org(&self, org: Uuid) -> Result<BTreeMap<&'static str, i64>, StoreError> {
         let mut deleted: BTreeMap<&'static str, i64> = BTreeMap::new();
+        // Tombstone FIRST, committed on its own (migration 0054_purged_orgs_guard): from here the database refuses
+        // every write that would put a row back for this org. See org_purge.go for the reasoning.
+        let mut guard = self.begin_bypass().await?;
+        sqlx::query("INSERT INTO purged_orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
+            .bind(org)
+            .execute(guard.conn())
+            .await?;
+        guard.commit().await?;
         let special: [(&'static str, &str); 3] = [
             (
                 "message_delivery",
@@ -119,6 +131,17 @@ impl Store {
             if count > 0 {
                 deleted.insert(table, count);
             }
+        }
+        // The outbox has no org_id column; the event payload carries it.
+        let mut tx = self.begin_bypass().await?;
+        let outbox = sqlx::query("DELETE FROM outbox WHERE payload->>'orgId' = $1")
+            .bind(org.to_string())
+            .execute(tx.conn())
+            .await?
+            .rows_affected() as i64;
+        tx.commit().await?;
+        if outbox > 0 {
+            deleted.insert("outbox", outbox);
         }
         Ok(deleted)
     }
@@ -217,7 +240,7 @@ mod tests {
         assert!(position("channel_messages") < position("channels"));
         assert!(position("calls") < position("call_series"));
         assert_eq!(ORG_PURGE_TABLES.last(), Some(&"org_keys"));
-        assert_eq!(ORG_PURGE_TABLES.len(), 40);
+        assert_eq!(ORG_PURGE_TABLES.len(), 42);
         // External-mail children precede their parents, all precede `messages`' successors, and nothing is listed twice.
         let ext = [
             "ext_mail_attachments",

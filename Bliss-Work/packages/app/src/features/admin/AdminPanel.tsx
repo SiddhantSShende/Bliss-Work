@@ -203,7 +203,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
                         className={({ isActive }) =>
                           `flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors ${
                             isActive
-                              ? "bg-accent-soft font-semibold text-accent"
+                              ? "bg-accent-soft font-semibold text-accent-ink"
                               : "text-muted hover:bg-surface-2 hover:text-fg"
                           }`
                         }
@@ -270,7 +270,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
               <label className="block text-[10px] font-medium text-muted" htmlFor="admin-range">Date range</label>
               <select
                 id="admin-range"
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-fg"
+                className="h-8 rounded-lg border border-border-strong bg-surface px-2 text-xs text-fg"
                 value={preset}
                 onChange={(event) => setPreset(event.target.value)}
               >
@@ -285,17 +285,17 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
               <>
                 <div>
                   <label className="block text-[10px] font-medium text-muted" htmlFor="admin-from">From</label>
-                  <input id="admin-from" type="date" className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-fg" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} />
+                  <input id="admin-from" type="date" className="h-8 rounded-lg border border-border-strong bg-surface px-2 text-xs text-fg" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} />
                 </div>
                 <div>
                   <label className="block text-[10px] font-medium text-muted" htmlFor="admin-to">To</label>
-                  <input id="admin-to" type="date" className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-fg" value={customTo} onChange={(event) => setCustomTo(event.target.value)} />
+                  <input id="admin-to" type="date" className="h-8 rounded-lg border border-border-strong bg-surface px-2 text-xs text-fg" value={customTo} onChange={(event) => setCustomTo(event.target.value)} />
                 </div>
               </>
             )}
             <div>
               <label className="block text-[10px] font-medium text-muted" htmlFor="admin-platform">Platform</label>
-              <select id="admin-platform" className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-fg" value={platform} onChange={(event) => setPlatform(event.target.value)}>
+              <select id="admin-platform" className="h-8 rounded-lg border border-border-strong bg-surface px-2 text-xs text-fg" value={platform} onChange={(event) => setPlatform(event.target.value)}>
                 <option value="">All platforms</option>
                 <option value="website">Website</option>
                 <option value="desktop">Desktop</option>
@@ -304,7 +304,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
             </div>
             <div>
               <label className="block text-[10px] font-medium text-muted" htmlFor="admin-workspace">Workspace</label>
-              <select id="admin-workspace" className="h-8 max-w-48 rounded-lg border border-border bg-surface px-2 text-xs text-fg" value={workspace} onChange={(event) => setWorkspace(event.target.value)}>
+              <select id="admin-workspace" className="h-8 max-w-48 rounded-lg border border-border-strong bg-surface px-2 text-xs text-fg" value={workspace} onChange={(event) => setWorkspace(event.target.value)}>
                 <option value="">All workspaces</option>
                 {(workspaceOptions.data?.items ?? []).map((item) => (
                   <option key={item.id} value={item.id}>{item.name}</option>
@@ -313,7 +313,7 @@ export function AdminPanel({ api, email, onLogout }: AdminPanelProps) {
             </div>
             <div>
               <label className="block text-[10px] font-medium text-muted" htmlFor="admin-currency">Currency</label>
-              <select id="admin-currency" className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-fg" value={currency} onChange={(event) => setCurrency(event.target.value)}>
+              <select id="admin-currency" className="h-8 rounded-lg border border-border-strong bg-surface px-2 text-xs text-fg" value={currency} onChange={(event) => setCurrency(event.target.value)}>
                 <option value="">All currencies</option>
                 <option value="INR">INR</option>
                 <option value="USD">USD</option>

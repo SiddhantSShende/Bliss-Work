@@ -24,7 +24,7 @@ use crate::api::TelemetryCryptor;
 /// Ordered so nothing is deleted while something else still references it; `org_keys` LAST (once it is gone
 /// the org's encrypted columns are unreadable, so deleting it earlier would only make a partial failure
 /// harder to reason about).
-pub const PURGE_TABLES: [&str; 12] = [
+pub const PURGE_TABLES: [&str; 15] = [
     "activity_events",
     "activity_sessions",
     "user_sessions",
@@ -35,6 +35,10 @@ pub const PURGE_TABLES: [&str; 12] = [
     "beacon_batches",
     "client_event_claims",
     "activity_intervals",
+    // Added after the 2026-12 deletion audit: three org-scoped tables (migration 0014) that no foreign key cascades to.
+    "activity_devices",
+    "activity_ingest_counters",
+    "meeting_stints",
     "org_tracking_settings",
     "org_keys",
 ];
@@ -50,6 +54,20 @@ pub async fn purge_org(
     cryptor: &TelemetryCryptor,
     org: Uuid,
 ) -> Result<BTreeMap<&'static str, u64>, PurgeError> {
+    // Tombstone FIRST, in its own committed transaction (migration *_purged_orgs_guard): from here the database
+    // refuses every INSERT / UPDATE that would put a row back for this org, so a delayed event, a background job
+    // or a stale access token cannot recreate what the deletes below remove. Committed before the deletes so a
+    // crash part-way leaves the org guarded AND still to be purged (the redelivered event finishes the job).
+    let mut guard = db
+        .begin_system(SystemPurpose::CrossOrgWorker)
+        .await
+        .map_err(|error| PurgeError(error.to_string()))?;
+    sqlx::query("INSERT INTO purged_orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
+        .bind(org)
+        .execute(guard.conn())
+        .await
+        .map_err(|error| PurgeError(error.to_string()))?;
+    guard.commit().await.map_err(|error| PurgeError(error.to_string()))?;
     let mut tx = db
         .begin_system(SystemPurpose::CrossOrgWorker)
         .await
@@ -90,6 +108,9 @@ mod tests {
             "client_event_claims",
             "beacon_batches",
             "activity_intervals",
+            "activity_devices",
+            "activity_ingest_counters",
+            "meeting_stints",
         ] {
             assert!(PURGE_TABLES.contains(&table), "{table}");
         }

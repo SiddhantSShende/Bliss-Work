@@ -19,6 +19,7 @@ import { Clock, MoreHorizontal, Phone, PlayCircle, Repeat, Users, Video } from "
 import { Avatar, Badge, Button } from "@taskboard/ui";
 import type { CallDTO } from "@taskboard/shared";
 import { usePopupDismiss } from "../lib/usePopupDismiss";
+import { useMenuKeyboard } from "../lib/useMenuKeyboard";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { dayLabel, startOfDay, timeLabel } from "../lib/meetingTime";
 import { occurrenceOf } from "../lib/meetingCalendar";
@@ -65,7 +66,7 @@ export function MeetingRow({
       >
         <span
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-            bucket === "live" ? "bg-success/12 text-success" : "bg-accent-soft text-accent"
+            bucket === "live" ? "bg-success/12 text-success" : "bg-accent-soft text-accent-ink"
           }`}
           aria-hidden
         >
@@ -171,6 +172,7 @@ function RowMenu({
   const panelRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   const wrap = usePopupDismiss<HTMLDivElement>(open, close, [panelRef]);
+  useMenuKeyboard(open, panelRef, close);
 
   const pick = (run: () => void) => () => {
     setOpen(false);

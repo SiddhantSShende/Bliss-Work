@@ -222,7 +222,7 @@ function MediaGrid({
             rel="noopener noreferrer"
             title={`${item.name}${senderName ? ` · ${senderName}` : ""}${at ? ` · ${relativeTime(at)}` : ""}`}
             aria-label={t("chatAssets.openItem", { name: item.name })}
-            className="group relative aspect-square overflow-hidden rounded-xl bg-surface-2 ring-1 ring-border/60 transition hover:ring-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="group relative aspect-square overflow-hidden rounded-xl bg-surface-2 ring-1 ring-border/60 transition hover:ring-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ink"
             // Only a genuine navigation (a resolved URL) counts as an open —
             // an unresolved tile's href is empty and goes nowhere. Always
             // "opened", never "downloaded": images/video are in the server's
@@ -307,7 +307,7 @@ function DocList({
         }`;
         const row = (
           <>
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
               <FileText size={16} />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
@@ -337,7 +337,7 @@ function DocList({
                   onClick={() => onDownload(asset)}
                   aria-label={t("chatAssets.downloadItem", { name: item.name })}
                   title={t("chatAssets.downloadItem", { name: item.name })}
-                  className="shrink-0 rounded-lg p-1.5 text-accent transition-colors hover:bg-accent-soft"
+                  className="shrink-0 rounded-lg p-1.5 text-accent-ink transition-colors hover:bg-accent-soft"
                 >
                   <Download size={16} />
                 </button>
@@ -396,7 +396,7 @@ function LinkList({ assets }: { assets: LinkAsset[] }) {
             rel="noopener noreferrer"
             className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-surface-2"
           >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
               <Link2 size={16} />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">

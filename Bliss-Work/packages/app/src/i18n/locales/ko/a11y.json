@@ -1,0 +1,44 @@
+{
+  "skipToMain": "본문으로 건너뛰기",
+  "nav": {
+    "main": "주 탐색"
+  },
+  "labels": {
+    "message": "메시지",
+    "mailSubject": "제목",
+    "reviewFeedback": "피드백",
+    "password": "비밀번호",
+    "newPassword": "새 비밀번호",
+    "monthlyRule": "월간 반복 규칙",
+    "dayOfMonth": "월의 날짜",
+    "weekOfMonth": "월의 몇째 주",
+    "weekday": "요일",
+    "occurrenceCount": "반복 횟수",
+    "endDate": "종료일"
+  },
+  "lightbox": {
+    "zoom": "이미지 확대/축소"
+  },
+  "notifications": {
+    "withUnread": "알림, 읽지 않음 {{count}}개"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "새 메시지"
+  },
+  "tables": {
+    "workload": "담당자별 업무량"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "{{scope}} 예외를 취소하시겠습니까?",
+      "body": "즉시 적용되며 감사 로그에 기록됩니다. 기존 사용량 집계는 유지됩니다.",
+      "reasonLabel": "취소 사유",
+      "reasonRequired": "취소 사유가 필요합니다.",
+      "done": "예외가 취소되었습니다",
+      "failed": "예외를 취소할 수 없습니다.",
+      "cancel": "취소",
+      "confirm": "취소하기"
+    }
+  }
+}

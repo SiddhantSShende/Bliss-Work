@@ -70,13 +70,52 @@ from .. import service
 PURGE_STATEMENTS: tuple[str, ...] = (
     "UPDATE identities SET last_user_id = NULL "
     "WHERE last_user_id IN (SELECT id FROM users WHERE org_id = :org)",
+    # A person whose ONLY membership was this org is left with a login (credential hash + email blind index)
+    # that can reach nothing: it is this org's member data and goes with it. An identity that still has a
+    # membership in another org is shared with that org and stays. Must run before `users` is deleted.
+    "DELETE FROM identities WHERE id IN "
+    "(SELECT identity_id FROM users WHERE org_id = :org AND identity_id IS NOT NULL) "
+    "AND NOT EXISTS (SELECT 1 FROM users o WHERE o.identity_id = identities.id AND o.org_id <> :org)",
     "DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE org_id = :org)",
     "DELETE FROM user_tokens WHERE user_id IN (SELECT id FROM users WHERE org_id = :org)",
     # mfa_backup_codes REFERENCES users(id) with no CASCADE, so it must be
     # removed before the final DELETE FROM users below.
     "DELETE FROM mfa_backup_codes WHERE user_id IN (SELECT id FROM users WHERE org_id = :org)",
     "DELETE FROM user_roles WHERE org_id = :org",
+    # Invite routing entries are keyed by the hex token hash; remove them before the invites that name them.
+    # (The `org` routing row stays: an org id and a site name, no personal data, and the placement backfill
+    # would only re-create it from the retained orgs stub.)
+    "DELETE FROM routing_directory WHERE key_type = 'invite' AND key_value IN "
+    "(SELECT encode(token_hash, 'hex') FROM invites WHERE org_id = :org)",
     "DELETE FROM invites WHERE org_id = :org",
+    "DELETE FROM invite_batches WHERE org_id = :org",
+    # Subscription, billing-mirror and plan records for the org. AEIV (the merchant) keeps its own books and is
+    # told through the aeiv_deletion_notices row written below; these are only our local mirror of them.
+    "DELETE FROM subscription_payments WHERE org_id = :org",
+    "DELETE FROM subscription_transitions WHERE org_id = :org",
+    "DELETE FROM subscription_seat_requests WHERE org_id = :org",
+    # NOT deleted, scrubbed: billing/events.py `_expected_after_deletion` recognises AEIV's expected echo of THIS deletion
+    # (`subscription.cancelled` / `subscription.deleted`) by the recorded (org, AEIV subscription id, last event version).
+    # Without that row the echo is filed as an orphan and pages the platform. Everything else on the row (customer id, plan,
+    # dates, payment reference, grants) is cleared; what remains is two opaque ids and a version counter.
+    "UPDATE organization_subscriptions SET aeiv_customer_id = NULL, plan_type = NULL, trial_started_at = NULL, "
+    "trial_ends_at = NULL, current_period_start = NULL, current_period_end = NULL, next_billing_date = NULL, "
+    "grace_ends_at = NULL, suspend_at = NULL, delete_at = NULL, last_payment_reference = NULL, "
+    "complimentary_grant_id = NULL, payment_verified_subscription_id = NULL, grants_access = false, "
+    "cancel_at_period_end = false, over_limit = false WHERE org_id = :org",
+    "DELETE FROM billing_event_attempts WHERE org_id = :org",
+    "DELETE FROM billing_events WHERE org_id = :org",
+    "DELETE FROM billing_notifications WHERE org_id = :org",
+    "DELETE FROM billing_handover_tokens WHERE org_id = :org",
+    "DELETE FROM complimentary_grants WHERE org_id = :org",
+    "DELETE FROM org_owner_assignments WHERE org_id = :org",
+    "DELETE FROM feature_config_revisions WHERE org_id = :org",
+    # Support-granted exemptions for the workspace or for any of its members (before `users` is deleted).
+    "DELETE FROM admin_exemptions WHERE workspace_id = :org OR user_id IN (SELECT id FROM users WHERE org_id = :org)",
+    # Event payloads are plaintext JSON copies of what the rows above held (names, e-mail addresses of
+    # invitees, owner notice fields). Unpublished rows would announce changes to a workspace that no longer
+    # exists. The `org.deleted` announcement is enqueued AFTER these statements, so it is not caught here.
+    "DELETE FROM outbox WHERE payload->>'orgId' = :org",
     "SELECT audit_purge_org(CAST(:org AS uuid))",  # the only audit_log delete path (0031)
     # Last of the user-referencing deletes: everything above reaches its rows
     # THROUGH users, so removing them first would orphan those rows permanently.
@@ -172,15 +211,15 @@ async def purge_one(conn, org_id: str, slug: str | None, requested_by: str | Non
     # every org a person belongs to, and destroying it here would lock them out
     # of workspaces this org has no say over. Rows pointing INTO this org are
     # cleared instead.
-    for stmt in PURGE_STATEMENTS:
-        await conn.execute(text(stmt), {"org": org_id})
-
-
     # Tell AEIV (it owns the Razorpay subscription): a durable, retried notice written in THIS transaction, delivered by
-    # billing-sync (app/billing/aeiv_deletion_notice.py). Both deletion paths come through here.
+    # billing-sync (app/billing/aeiv_deletion_notice.py). Both deletion paths come through here. It MUST be queued before
+    # the statements below: whether AEIV has ever heard of the org is decided from the subscription / billing rows they delete.
     from ..billing import aeiv_deletion_notice  # late: keeps this module importable without the billing package
 
     await aeiv_deletion_notice.enqueue(conn, org_id)
+
+    for stmt in PURGE_STATEMENTS:
+        await conn.execute(text(stmt), {"org": org_id})
 
     # Announce last, in the SAME transaction, so the event and the shred commit
     # together — no window where consumers purge an org that then rolls back.

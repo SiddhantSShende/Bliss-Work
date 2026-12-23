@@ -72,7 +72,7 @@ export function PinButton(props: {
       onClick={toggle}
       className={`rounded-lg p-1.5 transition-colors ${
         pinned
-          ? "bg-accent-soft text-accent"
+          ? "bg-accent-soft text-accent-ink"
           : "text-muted hover:bg-surface-2 hover:text-fg"
       }`}
       title={pinned ? t("pinButton.unpin") : t("pinButton.pin")}

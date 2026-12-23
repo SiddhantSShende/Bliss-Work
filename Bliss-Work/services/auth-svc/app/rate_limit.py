@@ -125,6 +125,9 @@ _SENSITIVE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     # exactly like /auth/mfa/disable, so it gets the same tight budget (the
     # identity lockout in change_password_tx is the per-account backstop).
     ("POST", "/auth/password/change"): (5, 60),
+    # Self-service account deletion (MSA-10): irreversible AND a password/second-factor guessing surface, so the same tight
+    # per-IP budget as password change; the identity lockout (service.record_failed_attempts) is the per-account backstop.
+    ("POST", "/auth/account/delete"): (5, 60),
     # Support form: fixed destination, so it isn't a credential-guessing
     # surface, but an authenticated endpoint that queues an outbound email
     # still needs a budget tighter than the global default or it's a spam/

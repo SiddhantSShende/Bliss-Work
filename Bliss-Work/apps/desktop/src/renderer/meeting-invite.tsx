@@ -174,7 +174,7 @@ function InviteAction({
   onClick: () => void;
 }) {
   const tones = {
-    accent: "bg-accent-soft text-accent hover:brightness-95",
+    accent: "bg-accent-soft text-accent-ink hover:brightness-95",
     danger: "bg-danger/10 text-danger hover:bg-danger/20",
   };
   return (

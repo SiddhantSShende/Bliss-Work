@@ -22,6 +22,7 @@ import {
   type JsonResponseLimits,
   parseRetryAfter,
 } from "./core";
+import { AccountDeletionPreflight, type DeleteAccountRequest } from "./accountDeletion";
 import { SubscriptionClient, type HandoverPurpose } from "./subscriptionClient";
 import { StickyClient, type StickyPinStateResult } from "./stickyClient";
 import { FeatureControlClient, type ClientConfigFetch, type ClientConfigRequest } from "./featureControlClient";
@@ -140,6 +141,7 @@ import type { ClientPlatform } from "../policy/clientPlatform";
 // consumers (`import { ApiError } from "@taskboard/shared"`, via this
 // package's index.ts barrel) still reach them through this module.
 export type { ApiConfig, StickyPinStateResult };
+export * from "./accountDeletion";
 export { ApiError, parseRetryAfter };
 
 /**
@@ -226,6 +228,16 @@ function sortAndFilterOrgs(orgs: OrgMembershipDTO[], search: string): OrgMembers
 const USERS_BY_IDS_CHUNK = 200;
 /** Concurrent chunk requests; see usersByIds. */
 const USERS_BY_IDS_PARALLEL = 4;
+
+/** Why an invite link cannot be used (only when `valid` is false). Unknown strings from a newer server are kept
+ *  as-is and treated as "invalid" by the page. */
+export const InviteVerifyResult = z.object({
+  email: z.string().nullish(),
+  orgName: z.string().nullish(),
+  valid: z.boolean(),
+  reason: z.string().nullish(),
+});
+export type InviteVerifyResult = z.infer<typeof InviteVerifyResult>;
 
 export class ApiClient {
   private readonly core: CoreTransport;
@@ -386,7 +398,7 @@ export class ApiClient {
       this.cfg.authBase,
       `/auth/invites/verify?token=${encodeURIComponent(token)}`,
       {},
-      z.object({ email: z.string(), orgName: z.string(), valid: z.boolean() }),
+      InviteVerifyResult,
     );
   }
   /** Returns either a session, or an MfaPendingDTO when the identity being
@@ -981,6 +993,19 @@ export class ApiClient {
    *  second factor (the caller already holds a valid session). */
   changePassword(body: { currentPassword: string; newPassword: string }) {
     return this.req<void>(this.cfg.authBase, "/auth/password/change", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  /** What stands between this person and deleting their account (workspaces they must hand over or delete first) and
+   *  whether a second factor will be asked for. Read-only; the delete call re-decides on the server. */
+  accountDeletionPreflight() {
+    return this.req(this.cfg.authBase, "/auth/account/delete/preflight", {}, AccountDeletionPreflight);
+  }
+  /** Delete (anonymise) the caller's account everywhere, immediately and irreversibly. 204 on success — and on a repeat.
+   *  Errors carry `domainCode` (see ACCOUNT_DELETION_CODES); a 409 carries `details.blockers`. */
+  deleteAccount(body: DeleteAccountRequest) {
+    return this.req<void>(this.cfg.authBase, "/auth/account/delete", {
       method: "POST",
       body: JSON.stringify(body),
     });

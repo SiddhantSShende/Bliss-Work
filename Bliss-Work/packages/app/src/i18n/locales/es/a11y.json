@@ -1,0 +1,44 @@
+{
+  "skipToMain": "Saltar al contenido principal",
+  "nav": {
+    "main": "Navegación principal"
+  },
+  "labels": {
+    "message": "Mensaje",
+    "mailSubject": "Asunto",
+    "reviewFeedback": "Comentarios",
+    "password": "Contraseña",
+    "newPassword": "Nueva contraseña",
+    "monthlyRule": "Regla de repetición mensual",
+    "dayOfMonth": "Día del mes",
+    "weekOfMonth": "Semana del mes",
+    "weekday": "Día de la semana",
+    "occurrenceCount": "Número de repeticiones",
+    "endDate": "Fecha de finalización"
+  },
+  "lightbox": {
+    "zoom": "Ampliar imagen"
+  },
+  "notifications": {
+    "withUnread": "Notificaciones, {{count}} sin leer"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "Mensajes nuevos"
+  },
+  "tables": {
+    "workload": "Carga de trabajo por persona"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "¿Revocar la exención de {{scope}}?",
+      "body": "Surte efecto de inmediato y se registra en el registro de auditoría. Se conservan los contadores de uso existentes.",
+      "reasonLabel": "¿Por qué se revoca?",
+      "reasonRequired": "Se requiere un motivo de revocación.",
+      "done": "Exención revocada",
+      "failed": "No se pudo revocar la exención.",
+      "cancel": "Cancelar",
+      "confirm": "Revocar"
+    }
+  }
+}

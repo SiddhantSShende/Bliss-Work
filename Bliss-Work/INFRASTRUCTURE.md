@@ -8,7 +8,7 @@ headers, error envelopes, panic recovery, DB retry, request-id correlation,
 pagination, and a comprehensive test suite.
 
 **That is not enough to serve 1 billion DAU.** No single Postgres / Kafka /
-Redis cluster does. The work in this document is the infrastructure-layerSiddhant@2005*#
+Redis cluster does. The work in this document is the infrastructure-layer
 follow-up. None of it is achievable inside the application repository alone —
 it requires platform tooling, deployment automation, and SRE involvement.
 

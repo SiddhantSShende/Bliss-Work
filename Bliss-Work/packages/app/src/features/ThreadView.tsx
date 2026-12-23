@@ -140,7 +140,7 @@ export function ThreadView({
 
       {messages.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-muted">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent-ink">
             <MessageSquare size={24} />
           </div>
           <div className="text-sm">{t("shared.emptyMessages")}</div>

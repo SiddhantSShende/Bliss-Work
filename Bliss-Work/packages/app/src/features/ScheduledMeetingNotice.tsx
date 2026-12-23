@@ -30,6 +30,7 @@ import { qk } from "../lib/queryKeys";
 import { useRuntime } from "../lib/runtime";
 import { onScheduledMeetingAnnounced, type ScheduledMeeting } from "../lib/scheduledMeetingNotice";
 import { useUserLabels } from "../lib/userLabel";
+import { useNoticeFocus } from "../lib/useNoticeFocus";
 
 /** Longer than IncomingMeetingNotice's 12s: this one asks to be read, not
  *  answered, and nobody is being kept waiting on a ring. */
@@ -151,6 +152,8 @@ export function ScheduledMeetingNotice() {
   const hostUserId = call?.participants.find((p) => p.role === "HOST")?.userId;
   const { nameOf } = useUserLabels(hostUserId ? [hostUserId] : []);
 
+  const noticeRef = useNoticeFocus(!!notice, { key: notice?.callId });
+
   if (!notice) return null;
 
   const title = notice.title || t("scheduledNotice.untitledMeeting");
@@ -165,12 +168,14 @@ export function ScheduledMeetingNotice() {
 
   return (
     <div
+      ref={noticeRef}
       role="alertdialog"
       aria-label={t("scheduledNotice.ariaLabel", { title })}
       className={`fixed right-4 z-[var(--z-notification)] w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-surface shadow-widget ring-1 ring-accent/25 transition-[bottom] duration-200 ${
         yielding ? "bottom-[14rem]" : "bottom-4"
       }`}
     >
+      <span role="status" className="sr-only">{t("scheduledNotice.ariaLabel", { title })}</span>
       <div className="relative flex items-center gap-2.5 overflow-hidden bg-gradient-to-br from-brand-from via-brand-mid to-brand-to px-4 py-3 text-accent-fg">
         {/* A soft highlight, so the header reads as a lit surface and not a flat bar. */}
         <span aria-hidden className="pointer-events-none absolute -right-6 -top-10 h-28 w-28 rounded-full bg-white/15" />
@@ -202,13 +207,13 @@ export function ScheduledMeetingNotice() {
             )}
             {organizer && (
               <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted">
-                <UserRound size={13} className="shrink-0 text-accent" aria-hidden />
+                <UserRound size={13} className="shrink-0 text-accent-ink" aria-hidden />
                 <span className="truncate">{t("scheduledNotice.hostedBy", { organizer })}</span>
               </div>
             )}
           </div>
         </div>
-        <Button size="lg" className="w-full" onClick={join}>
+        <Button size="lg" className="w-full" onClick={join} data-notice-primary>
           <Video size={17} aria-hidden />
           {t("scheduledNotice.join")}
         </Button>

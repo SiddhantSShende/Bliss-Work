@@ -104,7 +104,7 @@ export function MembersList() {
       <div className="px-2 pt-2">
         <div className="relative">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <Input
+          <Input aria-label={t("members:list.searchPlaceholder")}
             className="h-9 pl-9"
             placeholder={t("members:list.searchPlaceholder")}
             value={q}
@@ -162,7 +162,7 @@ export function MembersList() {
                 disabled={busy}
                 title={t("members:list.messageButton", { name: u.displayName })}
                 aria-label={t("members:list.messageButton", { name: u.displayName })}
-                className="shrink-0 rounded-lg p-2 text-muted opacity-0 transition hover:bg-surface-2 hover:text-accent focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-50 md:opacity-60"
+                className="shrink-0 rounded-lg p-2 text-muted opacity-0 transition hover:bg-surface-2 hover:text-accent-ink focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-50 md:opacity-60"
               >
                 <MessageSquare size={16} />
               </button>

@@ -143,7 +143,7 @@ export function TaskParticipants({
               <Badge tone={participantTone(participant.status)}>{participant.status.toLowerCase()}</Badge>
               {removable(participant) && (
                 <IconButton
-                  className="h-5 w-5"
+                  className="h-6 w-6"
                   title={t("participants.withdraw")}
                   aria-label={t("participants.withdrawUser", { name: participant.displayName || participant.username })}
                   disabled={busy}

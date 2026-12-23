@@ -9,13 +9,14 @@ const mocks = vi.hoisted(() => ({
   gate: Promise.resolve() as Promise<void>,
   /** What `canSendAuthedNow` answers: false = the token is expired / session dead. */
   canSend: true,
-  api: { sendBeacon: vi.fn() },
+  api: { sendBeacon: vi.fn(), trackingSettings: vi.fn() },
   config: { authBase: "", persistToken: () => {}, getRefreshToken: () => null } as {
     authBase: string;
     persistToken: () => void;
     getRefreshToken: () => string | null;
     osActivityTracking?: boolean;
-    drainActivitySpans?: () => Promise<unknown>;
+    drainActivitySpans?: (final?: boolean) => Promise<unknown>;
+    setActivityCapture?: (enabled: boolean) => Promise<void>;
   },
 }));
 
@@ -69,6 +70,9 @@ beforeEach(() => {
   mocks.canSend = true;
   mocks.config.osActivityTracking = undefined;
   mocks.config.drainActivitySpans = undefined;
+  mocks.config.setActivityCapture = undefined;
+  mocks.api.trackingSettings.mockReset();
+  mocks.api.trackingSettings.mockResolvedValue({ enabled: true, idleThresholdSeconds: 300 });
   setVisibility("visible");
   useSession.setState({ status: "authed" });
 });
@@ -397,6 +401,86 @@ describe("TelemetryBridge — desktop: main-process spans are the accounting", (
     await vi.advanceTimersByTimeAsync(2 * MIN);
     expect(sum("activeMs")).toBe(0);
     expect(payloads.length).toBeGreaterThan(0);
+  });
+});
+
+describe("TelemetryBridge — desktop: the workspace tracking switch governs OS capture", () => {
+  beforeEach(() => {
+    mocks.config.osActivityTracking = true;
+  });
+  const capture = () => {
+    const fn = vi.fn(async (_enabled: boolean) => {});
+    mocks.config.setActivityCapture = fn;
+    return fn;
+  };
+
+  it("switch OFF: tells the host to stop sampling, and discards what it still held — nothing is uploaded", async () => {
+    mocks.api.trackingSettings.mockResolvedValue({ enabled: false, idleThresholdSeconds: 300 });
+    const setCapture = capture();
+    const drain = drainOf([app("chrome.exe", 0, 10), idleSpan(10, 20)]);
+    mount();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(setCapture).toHaveBeenCalledWith(false);
+    expect(drain).toHaveBeenCalled(); // the host's outbox is still emptied...
+    expect(events("app.focus")).toHaveLength(0); // ...but nothing reaches a beacon
+    expect(events("os.idle")).toHaveLength(0);
+    expect(sum("activeMs") + sum("idleMs")).toBe(0);
+  });
+
+  it("switch ON: tells the host to run (it may still hold a previous workspace's OFF) and uploads as before", async () => {
+    const setCapture = capture();
+    drainOf([app("chrome.exe", 0, 10)]);
+    mount();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(setCapture).toHaveBeenCalledTimes(1);
+    expect(setCapture).toHaveBeenCalledWith(true);
+    expect(events("app.focus")).toHaveLength(1);
+  });
+
+  it("holds finished spans back until the switch has been read once (nothing is sent that may have to be discarded)", async () => {
+    let release!: (v: unknown) => void;
+    mocks.api.trackingSettings.mockReturnValue(new Promise((r) => (release = r)));
+    capture();
+    const drain = drainOf([app("chrome.exe", 0, 10)]);
+    mount();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(drain).not.toHaveBeenCalled();
+    release({ enabled: false, idleThresholdSeconds: 300 });
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(events("app.focus")).toHaveLength(0);
+  });
+
+  it("an unreachable server keeps measuring (fail-open, like the cursor engine) and does not tell the host to stop", async () => {
+    mocks.api.trackingSettings.mockRejectedValue(new Error("offline"));
+    const setCapture = capture();
+    drainOf([app("chrome.exe", 0, 10)]);
+    mount();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(setCapture).not.toHaveBeenCalled();
+    expect(events("app.focus")).toHaveLength(1);
+  });
+
+  it("an admin switching it off later stops capture at the next re-read, and switching it back on resumes it", async () => {
+    const setCapture = capture();
+    drainOf();
+    mount();
+    await vi.advanceTimersByTimeAsync(MIN);
+    mocks.api.trackingSettings.mockResolvedValue({ enabled: false, idleThresholdSeconds: 300 });
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(setCapture).toHaveBeenLastCalledWith(false);
+    mocks.api.trackingSettings.mockResolvedValue({ enabled: true, idleThresholdSeconds: 300 });
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(setCapture).toHaveBeenLastCalledWith(true);
+  });
+
+  it("the periodic drain does NOT ask the host to stop its tracker; only the sign-out drain does", async () => {
+    const drain = drainOf();
+    mount();
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    expect(drain.mock.calls.length).toBeGreaterThan(1);
+    for (const call of drain.mock.calls) expect((call as unknown[])[0] ?? false).toBe(false);
+    await endTelemetrySession();
+    expect((drain.mock.calls.at(-1) as unknown[])[0]).toBe(true);
   });
 });
 

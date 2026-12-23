@@ -38,7 +38,7 @@ export const MEETING_TONES: Record<PickerTone, MeetingClasses> = {
     body: "text-gray-700",
     muted: "text-gray-500",
     control:
-      "border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:border-accent focus:ring-1 focus:ring-accent",
+      "border-gray-300 bg-white text-gray-900 placeholder:text-muted focus:border-accent-ink focus:ring-1 focus:ring-accent-ink",
     cancel: "border-gray-300 bg-white text-gray-700 hover:bg-gray-50",
     dayOff: "border-gray-300 bg-white text-gray-700 hover:bg-gray-50",
   },
@@ -57,7 +57,7 @@ export const MEETING_TONES: Record<PickerTone, MeetingClasses> = {
     body: "text-fg/80",
     muted: "text-muted",
     control:
-      "border-border bg-surface text-fg placeholder:text-muted/70 focus:border-accent focus:ring-2 focus:ring-accent/25",
+      "border-border bg-surface text-fg placeholder:text-muted focus:border-accent-ink focus:ring-2 focus:ring-accent/25",
     cancel: "border-border bg-surface text-fg hover:bg-surface-2",
     dayOff: "border-border bg-surface-2 text-muted hover:bg-surface hover:text-fg",
   },

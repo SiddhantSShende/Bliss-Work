@@ -53,7 +53,7 @@ export function InviteePicker({
           placeholder={t("org:inviteePicker.searchPlaceholder")}
           aria-label={t("org:inviteePicker.searchAriaLabel")}
           autoFocus={autoFocus}
-          className={`w-full rounded-lg border py-2 pl-9 pr-3 text-sm outline-none ${c.input}`}
+          className={`w-full rounded-lg border py-2 pl-9 pr-3 text-sm outline-none focus-visible:border-accent-ink focus-visible:ring-1 focus-visible:ring-accent-ink ${c.input}`}
         />
       </div>
       <div className={`max-h-40 overflow-auto rounded-lg border p-1 ${c.list}`}>
@@ -84,7 +84,7 @@ export function InviteePicker({
                   {u.id === me.id && <span className={`ml-1 ${c.muted}`}>{t("org:inviteePicker.you")}</span>}
                 </span>
                 <span className={`shrink-0 truncate text-xs ${c.muted}`}>@{u.username}</span>
-                {on && <Check size={15} className="shrink-0 text-accent" />}
+                {on && <Check size={15} className="shrink-0 text-accent-ink" />}
               </button>
             );
           })

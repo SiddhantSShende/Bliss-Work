@@ -81,7 +81,7 @@ export function PickerScrollList({
       ) : isError && isEmpty ? (
         <div className="px-2 py-3 text-sm" role="alert">
           <p className="text-danger">{text.error}</p>
-          <button type="button" onClick={onRetry} className="mt-1 font-medium text-accent hover:underline">
+          <button type="button" onClick={onRetry} className="mt-1 font-medium text-accent-ink hover:underline">
             {text.retry}
           </button>
         </div>
@@ -99,7 +99,7 @@ export function PickerScrollList({
           {isError && (
             <div className="px-2 py-2 text-center text-xs" role="alert">
               <span className="text-danger">{text.error}</span>{" "}
-              <button type="button" onClick={onRetry} className="font-medium text-accent hover:underline">
+              <button type="button" onClick={onRetry} className="font-medium text-accent-ink hover:underline">
                 {text.retry}
               </button>
             </div>

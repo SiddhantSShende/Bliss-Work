@@ -1,0 +1,44 @@
+{
+  "skipToMain": "Zum Hauptinhalt springen",
+  "nav": {
+    "main": "Hauptnavigation"
+  },
+  "labels": {
+    "message": "Nachricht",
+    "mailSubject": "Betreff",
+    "reviewFeedback": "Feedback",
+    "password": "Passwort",
+    "newPassword": "Neues Passwort",
+    "monthlyRule": "Monatliche Wiederholungsregel",
+    "dayOfMonth": "Tag des Monats",
+    "weekOfMonth": "Woche des Monats",
+    "weekday": "Wochentag",
+    "occurrenceCount": "Anzahl der Wiederholungen",
+    "endDate": "Enddatum"
+  },
+  "lightbox": {
+    "zoom": "Bild zoomen"
+  },
+  "notifications": {
+    "withUnread": "Benachrichtigungen, {{count}} ungelesen"
+  },
+  "chat": {
+    "incoming": "{{sender}}: {{text}}",
+    "logLabel": "Neue Nachrichten"
+  },
+  "tables": {
+    "workload": "Arbeitsbelastung nach Person"
+  },
+  "exemptions": {
+    "revoke": {
+      "title": "{{scope}}-Ausnahme widerrufen?",
+      "body": "Dies wirkt sofort und wird im Audit-Protokoll festgehalten. Bestehende Nutzungszähler bleiben erhalten.",
+      "reasonLabel": "Warum wird dies widerrufen?",
+      "reasonRequired": "Ein Widerrufsgrund ist erforderlich.",
+      "done": "Ausnahme widerrufen",
+      "failed": "Die Ausnahme konnte nicht widerrufen werden.",
+      "cancel": "Abbrechen",
+      "confirm": "Widerrufen"
+    }
+  }
+}

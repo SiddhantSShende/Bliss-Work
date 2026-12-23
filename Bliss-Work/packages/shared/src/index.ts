@@ -14,3 +14,4 @@ export * from "./api/subscriptionClient";
 export * from "./api/featureControlClient";
 export * from "./api/responseLimits";
 export * from "./activity";
+export * from "./legal";

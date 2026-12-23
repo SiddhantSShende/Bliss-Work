@@ -115,15 +115,15 @@ export function MeetingPreview({
       </span>
       <p className="truncate text-sm font-semibold text-gray-900">{heading}</p>
       <div className="flex items-center gap-2 text-sm text-gray-700">
-        <Calendar size={14} className="shrink-0 text-accent" aria-hidden />
+        <Calendar size={14} className="shrink-0 text-accent-ink" aria-hidden />
         <span className="truncate">{when}</span>
       </div>
       <div className="flex items-center gap-2 text-sm text-gray-700">
-        <Users size={14} className="shrink-0 text-accent" aria-hidden />
+        <Users size={14} className="shrink-0 text-accent-ink" aria-hidden />
         <span className="truncate">{who}</span>
       </div>
       <div className="flex items-center gap-2 text-sm text-gray-700">
-        <Video size={14} className="shrink-0 text-accent" aria-hidden />
+        <Video size={14} className="shrink-0 text-accent-ink" aria-hidden />
         <span>{t("newMeeting.preview.onlineMeeting")}</span>
       </div>
     </div>
@@ -145,7 +145,7 @@ function Row({
 }) {
   return (
     <div className="grid grid-cols-[1rem_4.25rem_minmax(0,1fr)] items-start gap-x-2">
-      <span aria-hidden="true" className="pt-0.5 text-accent">
+      <span aria-hidden="true" className="pt-0.5 text-accent-ink">
         {icon}
       </span>
       <dt className={`pt-0.5 text-xs ${tone.muted}`}>{label}</dt>

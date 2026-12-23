@@ -1,17 +1,30 @@
 BLISSWORK PRIVACY POLICY
 
-Version 1.0  |  Last updated: 3 July 2026
+Version 2.0  |  Last updated: 23 December 2026
 
 BlissWork is offered internationally. This Privacy Policy applies to all users
 of the Service worldwide, regardless of the country from which you access it,
 and explains how AEIV Global Private Limited, a company incorporated in India
 ("AEIV Global", "we", "us", or "our"), collects, uses, discloses, and protects
 your personal information when you use BlissWork -- our team collaboration
-platform, including its web application and desktop application distributed
-through the Microsoft Store (the "Service").
+platform, including its web application, its Windows, macOS and Linux desktop
+applications (including the Windows app distributed through the Microsoft
+Store), and its mobile application (the "Service").
 
 By creating an account or using the Service, you agree to the practices
 described in this Policy. If you do not agree, please do not use the Service.
+
+In short:
+   - BlissWork stores the messages, tasks, files and meeting data your team
+     creates, and the account details needed to sign you in.
+   - In the Windows desktop app, when your workspace has activity tracking
+     turned on, BlissWork also records which application is in front and
+     whether the computer is idle, so that your workspace has an activity
+     record. Your workspace's administrators control that setting, and you
+     can see your own record in the app (Section 3).
+   - We do not sell your personal information and we do not use it for
+     advertising.
+   - You can delete your account yourself from Settings (Section 11).
 
 
 ------------------------------------------------------------------------
@@ -24,24 +37,29 @@ acts as the data controller (or "Data Fiduciary" under India's Digital Personal
 Data Protection Act, 2023).
 
 For content you and your colleagues create inside a workspace (such as
-messages), the organisation that owns the workspace is the controller, and AEIV
-Global acts as a data processor on that organisation's behalf, processing such
-data only per our agreement with them. Business customers may request a Data
-Processing Addendum (DPA) by contacting us.
+messages, tasks, files and the workspace activity record described in
+Section 3), the organisation that owns the workspace is the controller, and
+AEIV Global acts as a data processor on that organisation's behalf, processing
+such data only per our agreement with them. Your organisation decides who its
+administrators are and whether workspace-wide activity measurement is turned
+on; it is responsible for any notices or permissions it owes you. Business
+customers may request a Data Processing Addendum (DPA) by contacting us.
 
 
 ------------------------------------------------------------------------
 2. INFORMATION WE COLLECT
 ------------------------------------------------------------------------
 
-We collect only the information needed to provide a secure collaboration
-service:
+We collect the information needed to provide a secure collaboration service:
 
 a) Account and profile information
    - Your name and display name
    - Username and email address
+   - Your profile photo, if you add one
    - A securely hashed version of your password (using the Argon2id algorithm
      -- we never store or have access to your plaintext password)
+   - If you turn on two-factor authentication: the secret for your
+     authenticator app and hashed backup codes
 
 b) Organisation information
    - Organisation name and identifier
@@ -53,60 +71,198 @@ c) Invitations
      assigned role to deliver the invitation. You confirm that you have a
      proper basis to share that person's email address with us.
 
-d) Content and activity data
-   - Messages you send, conversation membership, and read receipts, so your
-     team's conversations synchronise across devices
+d) Content you create
+   - Messages in channels and direct conversations, internal mail, tasks and
+     task comments, read receipts, and the files and images you attach. Files
+     are stored on our servers and are available to the people who have
+     access to the conversation or task they were shared in.
+   - Meetings and calls: audio, video and screen sharing are carried live
+     through our own media servers and are not recorded by us. If a meeting
+     organiser records a meeting, the recording is saved on the organiser's own
+     device.
+   - Location, only when you choose to share it in a conversation (see
+     Section 4).
 
 e) Presence data
-   - Real-time online/connection status, so colleagues can see who is currently
-     active
+   - Real-time online/connection status, so colleagues can see who is
+     currently active
 
-f) Authentication and session data
-   - A single essential authentication cookie named "refresh_token", set as HttpOnly,
-     Secure, and SameSite, used solely to keep you signed in. We do NOT use
-     advertising, marketing, or third-party analytics cookies.
+f) Authentication, session and device data
+   - A single essential authentication cookie named "refresh_token", set as
+     HttpOnly, Secure, and SameSite, used solely to keep you signed in on the
+     web. In the desktop app the equivalent sign-in token is stored on your
+     computer using the operating system's secure storage (on Windows, the
+     Windows data-protection facility).
    - Short-lived access tokens used to authenticate your requests
+   - A list of your signed-in sessions (device/browser type, approximate time
+     and IP address), which you can see and sign out from in Settings
+   - On mobile, a push-notification token that identifies your device to the
+     push service, so we can deliver notifications to it
 
 g) Security and audit logs
    - Records of account and administrative actions (who did what, and when),
      maintained in a tamper-evident form for security and accountability
+   - Records of when a file is opened or downloaded (who, which file, when)
+   - In the desktop app, a record that a screenshot attempt was detected
+     (see Section 3)
 
 h) Technical and log data
    - Standard server logs including IP address, browser/device type, and
      timestamps, generated automatically when you use the Service and used for
-     security, diagnostics, and reliability
+     security, diagnostics, and reliability. IP address and user agent are also
+     stored (encrypted) with activity records.
 
-i) Payment information (for paid subscriptions)
-   - See Section 6. We do not store your full payment card details on our
-     servers.
+i) Subscription information
+   - For workspace administrators who start a paid subscription: the
+     subscription plan, number of seats, period dates and payment reference
+     identifiers reported back to us by AEIV's billing site. See Section 7. We
+     do not receive or store payment card numbers.
 
 j) Support communications
    - Any information you provide when you contact us for support
+
+k) Activity data
+   - See Section 3 for exactly what is recorded about how the Service is used,
+     including the optional Windows desktop capture.
 
 We do NOT collect special categories of sensitive data, and we do not require
 any information beyond what is necessary to operate the Service.
 
 
 ------------------------------------------------------------------------
-3. HOW WE USE YOUR INFORMATION AND LEGAL BASES
+3. ACTIVITY RECORDING, SCREENSHOT ATTEMPTS AND YOUR CONTROLS
+------------------------------------------------------------------------
+
+BlissWork includes a workspace activity record that shows how people use the
+Service and (in the Windows desktop app) the computer. This section describes
+all of it. It is monitoring of the kind employers may use, so please read it.
+
+3.1 Windows desktop activity capture (controlled by your workspace)
+
+   What is recorded. Only in the BlissWork desktop app for Windows, while you
+   are signed in and your workspace has activity tracking turned on:
+      - the name of the program that is in front (the executable file name,
+        for example "chrome.exe"), and when it came to the front and when it
+        left;
+      - whether the computer was idle (no keyboard or mouse input for the idle
+        threshold), locked, or asleep.
+   The app checks this about every three seconds. The app reads the full
+   location of the program on your computer to tell two programs apart, but
+   only the file name and the times are sent to us.
+
+   What is NOT recorded. Window titles, document names, web addresses or
+   sites you visit, the contents of your screen, keystrokes, the clipboard,
+   the contents of files, or the folder where a program is installed (it is
+   not sent to us).
+
+   Why, and how organisations use it. So that the workspace's activity record
+   (the member activity page, workload analytics and exports) can show time
+   spent per application and active versus idle time. Workspace
+   administrators use it to understand application usage, activity patterns
+   and idle time across their team.
+
+   Who decides. Your workspace -- not BlissWork, and not each person
+   individually -- decides whether activity tracking is on. Administrators can
+   turn it off for the whole workspace at any time. When it is off, the
+   desktop app stops recording application and idle information on your device
+   (it re-checks the workspace setting about every five minutes, so a change can
+   take a few minutes to reach a running app) and our servers do not store
+   application and idle records from the app. Records already stored are kept
+   until the retention periods below end. The app
+   shows a notice (and a description of what is recorded) to every member, and
+   the workspace is responsible for any further notices or permissions it owes
+   you under the law that applies to it (Section 1).
+
+   Who can see it. You (under My activity) and the administrators of your
+   workspace. Other members cannot see your record.
+
+   Your controls. You can see everything recorded about you under Settings >
+   Your activity. There is currently no switch in the app for an individual to
+   turn the capture off or to erase these records; to ask for that, contact
+   your workspace administrators or us (Section 14).
+
+   Where it is stored and how long. On BlissWork's servers, in the workspace's
+   own protected area. Raw application and idle events are kept for 90 days.
+   Session records are kept for 90 days. Interval records are kept for 30 to 90
+   days depending on how they were produced. Daily per-application usage
+   totals built from these records have no automatic end date today; they
+   remain until they are erased on request or the workspace is deleted.
+
+3.2 Activity measured in the web and desktop apps
+
+   In the web and desktop apps (on every operating system), the app measures when you are active
+   or idle from keyboard and pointer activity inside the app window (times
+   and states only -- not what you type and not where you click), which
+   sections of the app you visit and for how long, and when you sign in, sign
+   out or switch workspace. When you send a message or act on a task, the
+   activity record notes the event; for messages it keeps a short preview (up
+   to the first 120 characters), stored encrypted, to label the entry. These
+   records are visible to you and to workspace administrators, and follow the
+   retention in Section 8. Administrators can turn the workspace's activity
+   measurement off; records the Service creates simply because an action
+   happened (such as a sign-in or a message being sent) are part of the product
+   and are not affected by that switch.
+
+3.3 Screenshot attempts
+
+   The desktop app asks the operating system to exclude its windows from screen
+   capture (you can turn this off in Settings) and, while a BlissWork window
+   is focused, watches for the Print Screen key. If an attempt is detected, the
+   app tells you and a security record is made of the time and the account.
+   This cannot detect or prevent every way of capturing a screen, and it does
+   not capture the screen itself.
+
+
+------------------------------------------------------------------------
+4. LOCATION AND DEVICE PERMISSIONS
+------------------------------------------------------------------------
+
+BlissWork reads your location only when you choose to share it in a
+conversation. To work out where you are, your device's location service is
+used. In the Windows desktop app this may be provided by the Windows location
+service or by Chromium's network location provider, which sends nearby
+Wi-Fi/network information to Google's location service. If your device cannot
+provide a location, our server can estimate a coarse location from your IP
+address by sending that IP address to our map provider (Geoapify).
+
+To show the place name and a map image for a shared location, our servers send
+the coordinates to a map provider (Geoapify or MapTiler). The shared location
+is then stored as part of the message like any other content.
+
+Camera, microphone and screen sharing are used only when you join or start a
+call or meeting and share them. The desktop app grants the camera, microphone
+and location features to BlissWork's own pages without a separate in-app
+prompt; you can control them in your operating system's privacy settings
+(on Windows, Settings > Privacy & security). Screen sharing uses the system
+picker, so you choose what is shared.
+
+
+------------------------------------------------------------------------
+5. HOW WE USE YOUR INFORMATION AND LEGAL BASES
 ------------------------------------------------------------------------
 
 We use your information to:
    - Provide, maintain, and secure the Service (authenticating you, delivering
-     messages and invitations, showing presence, syncing your data)
+     messages, tasks and invitations, showing presence, syncing your data,
+     connecting calls)
    - Maintain audit trails and prevent fraud, abuse, and unauthorised access
+   - Provide the workspace activity record described in Section 3
    - Provide customer support and respond to your requests
    - Send essential service communications (e.g. security, account, and
      transactional notices)
    - Comply with legal obligations and enforce our terms
-   - Process payments and manage subscriptions (where applicable)
+   - Manage subscriptions (where applicable)
    - Improve the reliability and performance of the Service
 
 Where the GDPR / UK GDPR applies, our legal bases are: performance of a
 contract (to provide the Service), legitimate interests (to secure and improve
-the Service and prevent abuse), consent (where required, which you may withdraw
-at any time), and compliance with a legal obligation. Under India's DPDP Act,
-we process personal data based on your consent or for legitimate uses as
+the Service and prevent abuse), consent (where we ask for it, which you may withdraw at
+any time), and compliance with a legal obligation. For the workspace activity
+record (Section 3), including Windows desktop activity capture, the
+organisation that owns the workspace decides whether it is on and is
+responsible for its own lawful basis and for any notices or consents it owes
+you. Under India's DPDP Act, we
+process personal data based on your consent or for legitimate uses as
 permitted by law.
 
 We do NOT sell your personal information, and we do NOT use it for advertising
@@ -119,34 +275,68 @@ your consent before doing so.
 
 
 ------------------------------------------------------------------------
-4. COOKIES
+6. COOKIES AND LOCAL STORAGE
 ------------------------------------------------------------------------
 
-BlissWork uses a single essential authentication cookie ("refresh_token") to
-keep you securely signed in. Because it is strictly necessary to the Service, it
-does not require consent under applicable law. We do not use analytics,
-advertising, or social-media tracking cookies.
+On the web, BlissWork uses a single essential authentication cookie
+("refresh_token") to keep you securely signed in. Because it is strictly
+necessary to the Service, it does not require consent under applicable law. We
+do not use analytics, advertising, or social-media tracking cookies, and the
+Service contains no third-party analytics or advertising software.
+
+The app also stores a few settings in your browser's or device's local storage
+-- for example your language and theme choices and whether you have dismissed a
+notice. These stay on your device and are not used to track you.
 
 
 ------------------------------------------------------------------------
-5. HOW WE SHARE INFORMATION
+7. HOW WE SHARE INFORMATION
 ------------------------------------------------------------------------
 
 We share personal information only in these limited circumstances:
 
-   - Within your organisation: your display name, presence, messages, and
-     activity are visible to other members of your workspace, as inherent to a
-     collaboration tool.
+   - Within your organisation: your display name, presence, messages, shared
+     files and locations, tasks, and the activity record described in
+     Section 3 are visible to other members and to administrators of your
+     workspace as described in that section, as inherent to a collaboration
+     tool.
 
-   - Service providers (processors): we use trusted third parties who process
-     data on our behalf under contract, including a transactional email
-     provider (to deliver invitation and account emails), our cloud
-     hosting/infrastructure provider, and -- for paid plans -- a payment
-     processor. These providers are bound to use your data only as we instruct.
+   - Service providers (processors): we use third parties who process data on
+     our behalf under contract, and the data they receive is limited to what
+     the feature needs:
+        * our cloud hosting/infrastructure provider (hosting and storage of
+          Service data);
+        * an email delivery provider (invitation, verification, security and
+          other account emails);
+        * Geoapify and MapTiler (map and place-name lookups for locations you
+          share: coordinates; and, for the fallback described in Section 4,
+          your IP address to Geoapify);
+        * Google (public STUN servers that help devices connect for calls and
+          file transfers, which see the IP addresses of the devices
+          connecting; and, on the Windows desktop app, Chromium's network
+          location provider when you share your location); and
+        * Google Firebase Cloud Messaging, which delivers push notifications to
+          mobile devices.
+     Voice and video calls are carried by media servers we operate ourselves.
+     These providers are bound to use your data only as we instruct, or under
+     their own terms where they act independently (for example Google's STUN and
+     location services).
 
-   - Distribution platform: the desktop app is distributed via the Microsoft
-     Store; Microsoft's own privacy terms govern any data it collects through
-     the store.
+   - AEIV's billing site: subscriptions are sold and billed by AEIV Global
+     through its own billing website, not inside BlissWork (see Section 9).
+     When a workspace administrator starts a purchase or opens billing, we send
+     AEIV the workspace identifier and name and that administrator's user
+     identifier and email address. AEIV reports subscription status and
+     payment-reference information back to us, and we tell AEIV when a
+     workspace has been deleted.
+
+   - Links you choose to follow: if you use a feature that opens another
+     service (for example a messaging app's share link or a map link), what you
+     send there is governed by that service's terms.
+
+   - Distribution platform: the Windows desktop app may be distributed via the
+     Microsoft Store; Microsoft's own privacy terms govern any data it collects
+     through the store.
 
    - Legal and safety: where required by law, court order, or to protect the
      rights, safety, and security of our users, the public, or AEIV Global.
@@ -164,30 +354,95 @@ order or subpoena), or where strictly necessary to protect the rights, safety,
 and security of our users, the public, or AEIV Global. Where we are legally
 permitted to do so, we will notify the affected organisation before disclosing.
 
-
-------------------------------------------------------------------------
-6. PAYMENTS AND SUBSCRIPTIONS
-------------------------------------------------------------------------
-
-BlissWork may offer paid subscriptions. When it does, payments will be
-processed either through the Microsoft Store (where Microsoft acts as merchant
-of record and processes your payment information under its own privacy policy)
-or through a third-party payment processor (such as Stripe or Paddle). In both
-cases, payment card processing is handled by the PCI-DSS-compliant provider,
-and we do NOT store your full card number on our systems. We retain only
-limited billing records (such as plan, transaction identifiers, and invoices)
-required for accounting and legal compliance.
+A current list of the providers we use is available on request (Section 14).
 
 
 ------------------------------------------------------------------------
-7. INTERNATIONAL DATA TRANSFERS
+8. DATA RETENTION AND DELETION
+------------------------------------------------------------------------
+
+We keep personal information for as long as your account or workspace exists
+and then only as long as necessary to comply with our legal obligations,
+resolve disputes, and enforce our agreements. Specifically:
+
+   Account, profile and workspace content
+      Until you or your workspace administrators delete it, or the workspace is
+      deleted. We do not apply a fixed automatic expiry to messages, tasks or
+      files.
+   Desktop activity records (Section 3.1)
+      Raw events 90 days; session records 90 days; interval records 30 to 90
+      days; daily per-application totals with no automatic end date (until
+      erased on request or the workspace is deleted).
+   Other activity records (Section 3.2)
+      Raw events 90 days; session records 90 days; interval records 30 to 90
+      days; daily totals kept without an automatic end date.
+   Security and audit logs
+      Kept for as long as the workspace exists (and for legal, security and
+      accounting purposes), because they are the record of who did what.
+   Billing and entitlement records
+      Kept as required for accounting, tax and legal purposes.
+   Sessions and sign-in tokens
+      Sign-in sessions expire after 30 days without renewal, or earlier when
+      you sign out or an administrator or you revoke them.
+   Backups
+      Encrypted backups are kept on a rolling cycle (currently up to 14 days);
+      deleted data disappears from backups as they expire.
+
+When an organisation is deleted, its owner confirms the deletion and there is a
+short grace period (currently 7 days) in which it can be cancelled. After that,
+its encryption keys are destroyed (crypto-shredding), which makes its encrypted
+data permanently unreadable, and the rest of its records are removed in every
+part of the service: members' accounts and sign-in details that were used only
+in that workspace, tasks and projects, messages, channels and files, connected
+integrations and their stored credentials, sticky notes, desktop activity
+records, notifications and queued events, subscription records held by us, and
+cached copies. Copies in backups expire as described above, and event streams
+drop their copies after their short retention period. We keep only a minimal
+record that the workspace existed and was deleted (its identifier, short name,
+who asked for the deletion and when), so that a late message cannot bring the
+workspace back and so that we can show the deletion took place.
+
+A workspace whose paid subscription or trial lapses is suspended, and may then
+be scheduled for permanent deletion about a week after the end of its paid
+period; administrators are notified before that happens. Renewing in time
+restores access.
+
+How to delete your data:
+   - Delete your account: see Section 11. It is done by you, in the app, and
+     takes effect immediately.
+   - Erase your recorded Windows desktop activity: ask us (Section 14) or
+     your workspace administrators (Section 3.1).
+   - Delete a workspace/organisation: the owner may delete the entire
+     organisation (as described above).
+   - Other data: contact us (Section 14) and we will help.
+
+
+------------------------------------------------------------------------
+9. PAYMENTS AND SUBSCRIPTIONS
+------------------------------------------------------------------------
+
+BlissWork does not take payments inside the app and does not collect card
+details. Paid subscriptions are offered by AEIV Global through its own billing
+website. When a workspace administrator chooses to upgrade, renew, add seats,
+or view billing history, the app opens that website in your web browser, where
+the purchase is made and paid for; the payment is processed by the payment
+processor used by that site, under its own terms and privacy notice. We
+retain only limited billing records (such as plan, seats, period dates,
+transaction reference identifiers and invoices) required for accounting and
+legal compliance. Payments are not processed through the Microsoft Store.
+
+Billing, renewal, cancellation and refund terms are those shown on AEIV's
+billing site at the time of purchase and in our Terms of Service.
+
+
+------------------------------------------------------------------------
+10. INTERNATIONAL DATA TRANSFERS
 ------------------------------------------------------------------------
 
 BlissWork is used around the world, and your information may be processed in,
 and transferred to, countries other than the one in which you live -- including
 India, where AEIV Global is based, and the regions where our infrastructure
-providers operate. Your information is processed on secure servers provided by
-a third-party hosting provider.
+and service providers operate.
 
 Wherever your personal information is transferred across borders, we apply
 appropriate safeguards recognised under applicable law to ensure it remains
@@ -202,69 +457,7 @@ You may contact us to request more information about these safeguards.
 
 
 ------------------------------------------------------------------------
-8. DATA RETENTION AND DELETION
-------------------------------------------------------------------------
-
-We retain your personal information for as long as your account or organisation
-remains active, and thereafter only as long as necessary to comply with our
-legal obligations, resolve disputes, and enforce our agreements. When an
-organisation is deleted, its encryption keys are destroyed (crypto-shredding),
-rendering its data permanently unreadable. Residual copies in encrypted backups
-are purged on our routine backup-rotation cycle.
-
-How to delete your data:
-   - Delete your account: you may delete your individual account at any time
-     from your account settings, or by contacting us. This removes your profile
-     and personal details from our active systems.
-   - Delete a workspace/organisation: an organisation administrator may delete
-     the entire organisation. This permanently destroys the organisation's
-     encryption keys (crypto-shredding), so its messages and data can no longer
-     be read by anyone, including us.
-   - Timing: deletions take effect on our active systems promptly, and the
-     corresponding data is then removed from encrypted backups as those backups
-     expire on our routine rotation cycle. We retain limited records only where
-     required by law (for example, tax or accounting records).
-
-
-------------------------------------------------------------------------
-9. HOW WE PROTECT YOUR DATA
-------------------------------------------------------------------------
-
-Security is core to BlissWork:
-
-   - Encryption at rest: sensitive fields (including email addresses, display
-     names, and message content) are encrypted using AES-256-GCM, with
-     encryption scoped per organisation.
-
-   - Encryption in transit: all data is transmitted over TLS.
-
-   - Strict tenant isolation: each organisation's data is isolated at the
-     database level (row-level security), so one organisation cannot access
-     another's data.
-
-   - Password protection: passwords are hashed with Argon2id and are never
-     stored in plaintext.
-
-   - Tamper-evident audit logs and crypto-shredding for verifiable, permanent
-     deletion.
-
-No system is perfectly secure, but we maintain administrative, technical, and
-organisational measures appropriate to the sensitivity of the data.
-
-Breach notification: if we become aware of a security incident that compromises
-your personal information, we will notify the affected organisations and users,
-and the relevant supervisory authorities, without undue delay and as required
-by applicable law (including the GDPR and India's DPDP Act, 2023).
-
-Reporting a vulnerability: we welcome responsible disclosure. If you believe you
-have found a security issue, please email siddhant.shende@consultrnr.com. We
-will acknowledge your report and work with you to resolve it, and we ask that
-you give us a reasonable opportunity to fix the issue before disclosing it
-publicly.
-
-
-------------------------------------------------------------------------
-10. YOUR RIGHTS
+11. YOUR RIGHTS AND HOW TO EXERCISE THEM
 ------------------------------------------------------------------------
 
 Wherever you live, you may have some or all of the following rights over your
@@ -278,28 +471,121 @@ personal information:
    - Withdraw consent at any time, without affecting prior lawful processing
    - Lodge a complaint with your data protection authority
 
-To exercise any right, contact us at siddhant.shende@consultrnr.com. We will
-respond within the timeframes required by applicable law. We will not
-discriminate against you for exercising your rights.
+What you can do yourself in the app:
+
+   - See and correct your profile: Profile and Settings.
+   - See what is recorded about your activity: My activity (Settings).
+   - Ask for your Windows desktop activity records to be erased: contact
+     your workspace administrators or us (Section 14).
+   - See and sign out your sessions: Settings > Active sessions.
+   - Export: you can export tasks and activity records to a spreadsheet from
+     the app. A full copy of the personal information we hold about you is
+     not yet a self-service download; ask us (Section 14) and we will provide
+     it.
+   - Delete your account: Settings > "Delete my account".
+
+Deleting your account.
+   You must enter your current password (and an authenticator code if you use
+   two-factor authentication) and type a confirmation. If you are the last
+   administrator of a workspace that still has other members, you must first
+   transfer ownership; if you are the only member of a workspace, use the
+   delete-workspace option instead. When you confirm:
+      - all your sessions are signed out immediately;
+      - your account is anonymised immediately -- there is no waiting period.
+        Your display name, email address and username are replaced with
+        non-identifying placeholders, your profile photo file is removed, your
+        password hash and two-factor secrets and backup codes are erased, and
+        your workspace memberships end;
+      - we send a confirmation email to your old address before your email is
+        removed.
+   Copies held by other parts of the service. Our messaging and task services
+   keep their own copy of your display name (messaging also of your email
+   address), and our notification service keeps your mobile push-notification
+   registrations and your own notification inbox. Anonymising your account
+   replaces or erases these copies automatically, normally within minutes
+   (they are updated by an event the account service sends; if that service is
+   unavailable it can take longer). Three things are NOT removed automatically:
+   (1) accounts you connected to third-party services (such as email or chat
+   integrations) -- disconnect them in the app before you delete your account,
+   or ask us (Section 14); (2) notifications other people received that quote
+   your name or a message of yours; and (3) the records described under "What
+   is kept" below. We remove (1) on request.
+
+   What is kept: content you created in a workspace (such as messages, tasks
+   and files shared in channels) stays with the workspace, because the
+   workspace owns it, and is shown as written by "Deleted user". Security and
+   audit log entries and billing and entitlement records belonging to the
+   workspace are kept as required for legal and operational reasons. Activity
+   records are keyed by an internal identifier that no longer maps to your
+   name; they can still hold technical details such as an approximate network
+   address and a device description, and they remain until they age out under
+   Section 8. To have your recorded
+   desktop activity erased as well, ask us (Section 14) or your workspace
+   administrators.
+
+For anything else, or if you cannot use the app, contact us (Section 14). We
+will respond within the timeframes required by applicable law. We will not
+discriminate against you for exercising your rights. If your workspace's
+administrator controls the data (Section 1), we may need to refer your request
+to them.
 
 
 ------------------------------------------------------------------------
-11. REGION-SPECIFIC DISCLOSURES
+12. HOW WE PROTECT YOUR DATA
+------------------------------------------------------------------------
+
+   - Encryption in transit: data between the apps and our servers is
+     transmitted over TLS.
+
+   - Encryption at rest of sensitive fields: email addresses, display names
+     and message content are encrypted at the field level using AES-256-GCM,
+     with encryption keys scoped per organisation. Uploaded files are protected
+     by access controls (short-lived signed download links and a membership
+     check on every request) but are not separately encrypted by the
+     application.
+
+   - Strict tenant isolation: each organisation's data is isolated at the
+     database level (row-level security), so one organisation cannot access
+     another's data.
+
+   - Password protection: passwords are hashed with Argon2id and are never
+     stored in plaintext. Two-factor authentication is available.
+
+   - Tamper-evident audit logs and crypto-shredding for verifiable, permanent
+     deletion of an organisation's encrypted data.
+
+No system is perfectly secure, but we maintain administrative, technical, and
+organisational measures appropriate to the sensitivity of the data.
+
+Breach notification: if we become aware of a security incident that compromises
+your personal information, we will notify the affected organisations and users,
+and the relevant supervisory authorities, without undue delay and as required
+by applicable law (including the GDPR and India's DPDP Act, 2023).
+
+Reporting a vulnerability: we welcome responsible disclosure. If you believe you
+have found a security issue, please email the security contact in Section 14.
+We will acknowledge your report and work with you to resolve it, and we ask that
+you give us a reasonable opportunity to fix the issue before disclosing it
+publicly.
+
+
+------------------------------------------------------------------------
+13. REGION-SPECIFIC DISCLOSURES
 ------------------------------------------------------------------------
 
 Because BlissWork is used internationally, the following region-specific rights
 apply in addition to the rights above:
 
 India (Digital Personal Data Protection Act, 2023):
-   You are a "Data Principal" and AEIV Global is the "Data Fiduciary." You have
+   You are a "Data Principal" and AEIV Global is the "Data Fiduciary". You have
    the right to access, correct, and erase your data, to grievance redressal,
    and to nominate another individual to exercise your rights in the event of
    death or incapacity. You may address any grievance to our Grievance Officer
-   (Section 13).
+   (Section 14).
 
 European Economic Area & United Kingdom (GDPR / UK GDPR):
-   You have the rights listed in Section 10 and may lodge a complaint with your
-   local supervisory authority. Our legal bases are described in Section 3.
+   You have the rights listed in Section 11 and may lodge a complaint with your
+   local supervisory authority. Our legal bases are described in Section 5.
 
 United States -- California (CCPA/CPRA) and other state laws:
    In the preceding 12 months we have collected the categories of personal
@@ -320,18 +606,15 @@ Other jurisdictions:
 
 
 ------------------------------------------------------------------------
-12. CHILDREN'S PRIVACY
+14. CHILDREN'S PRIVACY AND CONTACT US
 ------------------------------------------------------------------------
 
-BlissWork is a workplace product intended for use by individuals aged 18 and
-older and is not directed to children. We do not knowingly collect personal
-information from children. If you believe a child has provided us data, contact
-us and we will delete it.
+Children. BlissWork is a workplace product intended for use by individuals aged
+18 and older and is not directed to children. We do not knowingly collect
+personal information from children. If you believe a child has provided us
+data, contact us and we will delete it.
 
-
-------------------------------------------------------------------------
-13. CONTACT US
-------------------------------------------------------------------------
+Contact.
 
 AEIV Global Private Limited
 Registered office: 24 B Layout, Bezonbagh, Nagpur, Maharashtra, India, 440014
@@ -344,10 +627,11 @@ Grievance Officers (as required under the DPDP Act, 2023):
 
 
 ------------------------------------------------------------------------
-14. CHANGES TO THIS POLICY
+15. CHANGES TO THIS POLICY
 ------------------------------------------------------------------------
 
 We may update this Policy from time to time. We will revise the "Last updated"
 date above and, for material changes, notify account administrators by email or
-in-app notice. Your continued use of the Service after an update constitutes
-acceptance of the revised Policy.
+in-app notice. If a change affects what the Windows desktop capture records, we will
+say so in the app. Your continued use of the Service after
+an update constitutes acceptance of the revised Policy.
