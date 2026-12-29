@@ -58,7 +58,7 @@ export function looksLikeRefreshToken(value: string): boolean {
  *
  * Why: refresh tokens are only meaningful to the backend (database) that minted
  * them. The desktop's API origin has changed between builds — `PROD_ORIGIN` was
- * communication.rnrtechs.com in ac10fa2f (2026-11-25 04:27) and
+ * a different host in ac10fa2f (2026-11-25 04:27) and
  * app.blissworknetwork.com again from 14801cce (10:12) — and the mirror file
  * survives upgrades. A token minted by one deployment and presented to the other
  * is answered `code: "unknown"` (terminal: the client ends the session), and it

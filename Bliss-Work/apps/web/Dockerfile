@@ -86,7 +86,7 @@ COPY apps/web/ apps/web/
 #    service URLs below are set, but they no longer name a host. A value that
 #    starts with "/" is resolved against the origin the page is served from
 #    when the app starts (apps/web/src/resolveBase.ts), so ONE image, one
-#    digest, serves app.blissworknetwork.com, communication.rnrtechs.com or any
+#    digest, serves app.blissworknetwork.com or any
 #    other domain whose edge routes /api/*, /ws and /graphql to this stack
 #    (infra/caddy/Caddyfile*). Nothing here is a secret: every value ships in a
 #    public bundle.

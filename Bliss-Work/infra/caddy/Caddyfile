@@ -9,10 +9,8 @@
 # option with per-site `tls /etc/caddy/cert.pem /etc/caddy/key.pem` directives
 # and mount the cert + key into the container.
 #
-# The edge site answers for BOTH {$DOMAIN} and the legacy communication.rnrtechs.com,
-# kept alive for already-shipped desktop/mobile clients with that host hardcoded. Its
-# DNS record must keep resolving here too; do not remove it without a coordinated
-# desktop/mobile release first.
+# The edge site answers for {$DOMAIN} only (app.blissworknetwork.com). The former
+# legacy host was retired on 2026-12-29; see docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md.
 {
 	email {$ACME_EMAIL}
 	# Bearer credentials never reach the logs. The browser WebSocket API cannot set
@@ -111,11 +109,8 @@
 	fail_duration 30s
 }
 
-# ── Edge site: canonical {$DOMAIN} + legacy communication.rnrtechs.com ────────
-# ONE site block answers for both hostnames (Caddy de-duplicates an address repeated
-# in one list), so {$DOMAIN} may equal the legacy name without an "ambiguous site
-# definition" error. Browsers on the legacy name are redirected — see 7a below.
-{$DOMAIN}, communication.rnrtechs.com {
+# ── Edge site: canonical {$DOMAIN} ───────────────────────────────────────────
+{$DOMAIN} {
 	encode zstd gzip
 
 	# ── Block introspection/observability endpoints from the public internet ────
@@ -311,12 +306,12 @@
 		}
 	}
 
-	# 7a) Legacy hostname, browsers only: send the SPA shell to the canonical DOMAIN.
-	#     Every route above stays live on both hosts (desktop/mobile hardcode the
-	#     legacy name). The `!=` clause is load-bearing: while DOMAIN IS the legacy
-	#     name the matcher is false and the request falls through to the SPA below.
-	@legacy_browser expression `{http.request.host} == "communication.rnrtechs.com" && "{$DOMAIN}" != "communication.rnrtechs.com"`
-	redir @legacy_browser https://{$DOMAIN}{uri} permanent
+	# Public legal pages (static files shipped in apps/web/public: /privacy, /terms, /dpa).
+	# nginx answers a bare directory URL with `301 -> http://<host>:8080/<dir>/` (its own scheme and internal
+	# port), a broken address behind this proxy. Rewrite to the trailing-slash form INTERNALLY so nginx serves
+	# the page directly and never redirects. Exact-path matchers: /privacy/ is not re-matched.
+	@legalpages path /privacy /terms /dpa
+	rewrite @legalpages {path}/
 
 	# Static SPA assets are served by nginx on the private network.
 	# CSP is set on the SPA shell ONLY (not the global header block) so JSON/API
@@ -353,7 +348,7 @@ blissworknetwork.com {
 	encode zstd gzip
 
 	# Desktop app installers → nginx static file server, exactly as the
-	# communication.rnrtechs.com block above. The installers used to live inside
+	# edge site block above. The installers used to live inside
 	# /srv/blisswork (= the site's dist/) and were served incidentally by
 	# file_server; they now live in their own directory that a website rebuild
 	# can't wipe, so this host has to route /downloads/* explicitly.

@@ -53,8 +53,8 @@ function expectLegalLinks(scope: ReturnType<typeof within>) {
 
 describe("public legal URLs", () => {
   it("are https (the desktop allow-list opens nothing else) and unchanged from the published pages", () => {
-    expect(LEGAL_URLS.privacyPolicy).toBe("https://blissworknetwork.com/privacy");
-    expect(LEGAL_URLS.termsOfService).toBe("https://blissworknetwork.com/terms");
+    expect(LEGAL_URLS.privacyPolicy).toBe("https://app.blissworknetwork.com/privacy");
+    expect(LEGAL_URLS.termsOfService).toBe("https://app.blissworknetwork.com/terms");
     for (const url of Object.values(LEGAL_URLS)) expect(new URL(url).protocol).toBe("https:");
   });
 });

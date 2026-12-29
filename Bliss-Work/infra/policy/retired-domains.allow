@@ -1,0 +1,22 @@
+# Historical evidence that may still NAME a retired BlissWork hostname.
+# Format:  path (repo-root-relative) | reason       -- a reason is mandatory.
+# Everything not listed here is active source/config and must stay clean
+# (enforced by scripts/check-retired-domains.py, run in CI by
+# .github/workflows/retired-domains.yml). Prefer rewording a document over adding it
+# here; add a file only when the old name is the evidence itself.
+#
+# Dated audit / incident / migration records written before the 2026-12-29 retirement:
+Bliss-Work/docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md | §8 is the preserved 2026-11/12 dual-domain topology audit; carries a RETIRED banner
+Bliss-Work/docs/operations/INCIDENTS_AND_HARDENING.md | dated 2026-11-26 incident findings (ACME failures for the old names)
+Bliss-Work/docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md | the retirement record itself (inventory, evidence, operator checklist)
+Bliss-Work/docs/TECHNICAL_AUDIT_AND_REMEDIATION.md | dated technical audit
+Bliss-Work/docs/BUG_AUDIT_2026-12.md | dated bug audit
+Bliss-Work/docs/production-readiness-audit/02_COMPLETE_FINDINGS_REGISTER.md | dated audit findings register
+Bliss-Work/docs/production-readiness-audit/03_SECURITY_AUDIT.md | dated audit
+Bliss-Work/docs/production-readiness-audit/04_CODE_QUALITY_AND_TECHNICAL_DEBT.md | dated audit
+Bliss-Work/docs/production-readiness-audit/12_SERVICE_INVENTORY_AND_ARCHITECTURE.md | dated audit
+Bliss-Work/docs/migration/rust/MIGRATION_STATUS.md | dated migration status record
+Bliss-Work/docs/migration/rust/SERVICE_MIGRATIONS.md | dated migration record
+Bliss-Work/docs/architecture/WS_TICKET_FINAL_DESIGN.md | dated design record that analysed both hosts' proxy chains
+Bliss-Work/docs/desktop-ota/DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md | dated completion report
+Bliss-Work/docs/cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md | dated cleanup report quoting a past anchor

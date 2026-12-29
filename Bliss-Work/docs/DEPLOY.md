@@ -61,16 +61,16 @@ only `deploy-prod.yml` additionally waits on CI.
  └──────┬───────┘       │
         ▼               ▼
  web app + backend       installed apps self-update
- live at communication  on next launch
- .rnrtechs.com
+ live at app.blissworknetwork.com
+                         on next launch
 ```
 
 Nothing deploys from a feature branch or a pull request. `workflow_run` never
 fires for `pull_request` events, and `deploy-prod.yml` is gated on
 `conclusion == 'success'`, so a red CI run leaves it **skipped**. `release.yml`
-and `deploy-site.yml` are NOT gated on CI — they fire directly on push, so a
-release or site deploy is never blocked by an unrelated CI failure elsewhere in
-the monorepo. (`release.yml` used to be CI-gated too, back when `ci.yml` was
+is NOT gated on CI — it fires directly on push, so a release is never blocked by
+an unrelated CI failure elsewhere in the monorepo. (`deploy-site.yml` is disabled
+since 2026-12-29: the marketing website moved to its own repository.) (`release.yml` used to be CI-gated too, back when `ci.yml` was
 never discovered at all and the gate could never fire; see the comment in
 `release.yml` for why that gate was not reinstated once `ci.yml` was fixed.)
 
@@ -321,12 +321,12 @@ prefix (see `infra/caddy/Caddyfile`'s routing table) and compare `version`
 against the commit you expect:
 
 ```bash
-curl https://communication.rnrtechs.com/api/auth/healthz
-curl https://communication.rnrtechs.com/api/tasks/healthz
-curl https://communication.rnrtechs.com/api/notifications/healthz
-curl https://communication.rnrtechs.com/api/messaging/healthz
-curl https://communication.rnrtechs.com/api/integrations/healthz
-curl https://communication.rnrtechs.com/api/telemetry/healthz
+curl https://app.blissworknetwork.com/api/auth/healthz
+curl https://app.blissworknetwork.com/api/tasks/healthz
+curl https://app.blissworknetwork.com/api/notifications/healthz
+curl https://app.blissworknetwork.com/api/messaging/healthz
+curl https://app.blissworknetwork.com/api/integrations/healthz
+curl https://app.blissworknetwork.com/api/telemetry/healthz
 ```
 
 `ws-gateway`, `delivery-svc` and `graph-gw` are not proxied under `/api/*` —
@@ -344,7 +344,7 @@ sudo docker compose -f docker-compose.prod.yml exec ws-gateway wget -qO- http://
 (`/api/system/version`, backend `/healthz` versions, JWKS, websocket route) and records `.deploy/releases/<tag>/status.json`.
 `deploy-prod.yml` runs it when the repository variable `RELEASE_MODE=sync`; the default is the single-host deploy above.
 The web image is domain-agnostic (origin-relative URLs, `apps/web/src/resolveBase.ts`), so one image serves every domain.
-Details, the audit of the two domains and the remaining manual steps: [`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §8](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md#8-dual-domain-release-appblissworknetworkcom--communicationrnrtechscom).
+BlissWork now has one application domain, `app.blissworknetwork.com`; the former second domain was retired on 2026-12-29 ([`operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md`](operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md)). The multi-domain release tooling still exists and still takes a list of targets; the earlier two-domain audit is kept as history in [`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §8](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md).
 
 ## Desktop app
 
@@ -363,9 +363,8 @@ generates checksums, and publishes the release. The VM receives no VPS
 publishing credentials or code-signing secrets.
 
 The hosted job continues to publish to `/home/ubuntu/BlissWork/downloads` on the
-VPS. nginx still serves that directory at `/downloads/` for both
-`communication.rnrtechs.com` and `blissworknetwork.com`; public URLs and
-updater feeds do not change.
+VPS. nginx serves that directory at `/downloads/` for both
+`app.blissworknetwork.com` and `blissworknetwork.com`.
 
 The production Compose `desktop-builder` service and its dedicated caches,
 node_modules, downloads, and backup mounts are retired. Production deployment
@@ -423,7 +422,7 @@ There is no fallback to the retired VPS builder.
 ### The update feed
 
 `/downloads/` **is** the feed. `apps/desktop/package.json` declares
-`publish: { provider: generic, url: https://communication.rnrtechs.com/downloads }`,
+`publish: { provider: generic, url: https://app.blissworknetwork.com/downloads }`,
 electron-builder bakes that into `app-update.yml` inside the package, and
 `apps/desktop/src/main/updater.ts` polls it on launch.
 
@@ -466,7 +465,7 @@ release pipeline can push a malicious auto-installed update with a hash that
 [`github.com/AE-4pvt/blisswork-update-manifest`](https://github.com/AE-4pvt/blisswork-update-manifest)
 (public — unlike this repo — specifically so the desktop app can fetch its
 `manifest.json` with no embedded token) via `raw.githubusercontent.com`.
-Genuinely separate infrastructure from `communication.rnrtechs.com`: a
+Genuinely separate infrastructure from the BlissWork application host: a
 different host, different DNS, different credentials.
 
 Required after **every** installer publish, once `latest*.yml` is live:
@@ -569,7 +568,7 @@ Then in **Settings → Secrets and variables → Actions**, add:
 
 The VM's local interface uses a private address. Do not use that address as
 `VPS_HOST` unless the GitHub runner can reach the private network. Configure the
-provider's public IP/NAT and DNS so `communication.rnrtechs.com` reaches this VM
+provider's public IP/NAT and DNS so `app.blissworknetwork.com` reaches this VM
 on TCP 80/443, and so `VPS_HOST` reaches it on SSH (TCP 22). The production
 workflow now fails rather than reporting success when `VPS_HOST` is unset.
 
@@ -606,7 +605,7 @@ version; keep all three versions aligned if the CSS toolchain is upgraded. Do
 not bypass `npm ci` or substitute `npm install` in production.
 
 **Desktop app never updates.** In order:
-1. `curl -i https://communication.rnrtechs.com/downloads/latest.yml` — expect 200,
+1. `curl -i https://app.blissworknetwork.com/downloads/latest.yml` — expect 200,
    `Cache-Control: no-cache`, and a version **higher** than the installed one.
 2. Unpack the installed app and check `resources/app-update.yml` names the generic
    URL. An app installed before the GitHub→generic switch carries the old feed and

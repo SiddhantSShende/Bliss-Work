@@ -164,7 +164,7 @@ DESKTOP_VERSION=0.3.28 make desktop-release-local
 DESKTOP_VERSION=0.3.28 make desktop-verify-published
 ```
 
-Read-only. Fetches `https://communication.rnrtechs.com/downloads/` and checks: public
+Read-only. Fetches `https://app.blissworknetwork.com/downloads/` and checks: public
 `latest.yml` and `latest-linux.yml` both carry the expected version; public `latest.yml`
 equals the on-disk one; the downloaded Windows installer is a PE file whose **sha512 matches
 `latest.yml`**, whose **sha256 matches the public `SHA256SUMS.txt`**, and which is
@@ -173,7 +173,7 @@ byte-identical to `downloads/BlissWork-windows-x64.exe`. Prints the installer sh
 Additional spot checks:
 
 ```bash
-curl -s https://communication.rnrtechs.com/downloads/latest.yml          # eyeball version/sha512/releaseDate
+curl -s https://app.blissworknetwork.com/downloads/latest.yml          # eyeball version/sha512/releaseDate
 ls -1 ../downloads-backup | tail -3                                         # the previous release's snapshot exists
 grep -H '^version:' ../downloads-backup/$(ls -1 ../downloads-backup | tail -1)/latest.yml   # = previous version
 sudo -n docker ps --format '{{.Names}} {{.Status}}' | grep -v builder        # service uptimes unchanged

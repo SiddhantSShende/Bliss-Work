@@ -52,7 +52,7 @@ def test_local_and_electron_origins_allowed(o):
     [
         "https://evil.example.com",
         "http://attacker.test",
-        "https://communication.rnrtechs.com.evil.com",  # suffix-confusion attempt
+        "https://app.blissworknetwork.com.evil.com",  # suffix-confusion attempt
     ],
 )
 def test_foreign_origin_rejected(o):

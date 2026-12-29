@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# READ-ONLY dependency check for region-bridge. Run it on EACH host that might participate (this VM, communication.rnrtechs.com's VPS, any other
+# READ-ONLY dependency check for region-bridge. Run it on EACH host that might participate (this VM, any other
 # site) and paste the output back. It never starts, stops, restarts, creates or deletes anything, never reads secrets (it prints container names,
 # images, ports, volume NAMES and counts only), and does not touch Kafka or NATS data: the optional Kafka/NATS sections use metadata commands only
 # and run only if you pass the matching flag.

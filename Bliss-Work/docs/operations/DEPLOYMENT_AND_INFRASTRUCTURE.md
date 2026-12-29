@@ -145,6 +145,8 @@ topology; see [§8.3](#83-targets-file) for the resulting stale configuration.
 
 ## 8. Dual-domain release (`app.blissworknetwork.com` + `communication.rnrtechs.com`)
 
+> **RETIRED 2026-12-29 — historical record.** BlissWork now has one application domain, `app.blissworknetwork.com`. The second domain above, and `blisswork.rnrtechs.com`, were removed from source, Caddy, CI and release targets; their VPS no longer exists and their DNS records are an owner action. Everything below describes the topology *as it was* and is kept as evidence, not as current instructions. Current state, client-migration strategy and the operator checklist: [`RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md`](RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md).
+
 **Purpose.** Keep both public domains on one release: build every image once, put the exact same images on each domain's host, deploy with the
 existing `make prod-deploy`, verify each domain over HTTPS and record the result. There is no second deployment system: `release-*` targets
 (`Makefile.release`, included by the `Makefile`) only choose *which images* `prod-deploy` uses (`PRELOADED=1`) and verify the outcome.
@@ -195,7 +197,7 @@ needs key auth, passwordless `sudo docker` and `make` there) or `manual` (where 
 `follower` (failure ⇒ release `partial`). Targets run top to bottom; the host that built the release goes first as the gate. No credentials belong
 in the file.
 
-**Current content (re-read 2026-12-04):** `communication|communication.rnrtechs.com|local|/home/ubuntu/BlissWork/Bliss-Work|gate` and
+**Content on 2026-12-04 (superseded 2026-12-29: `targets.conf` now holds the single line `app|app.blissworknetwork.com|manual||gate`):** `communication|communication.rnrtechs.com|local|/home/ubuntu/BlissWork/Bliss-Work|gate` and
 `app|app.blissworknetwork.com|manual||follower`. This reflects the 2026-11-20 topology (§7): on this VM the `local` gate path does not exist and
 the gate would be the *old* VPS's domain. **Unresolved:** the file must be re-pointed (this VM's domain as the `local` gate; the old VPS as `manual`
 or `ssh`) before `release-sync` is usable here; no source records an owner decision on that.

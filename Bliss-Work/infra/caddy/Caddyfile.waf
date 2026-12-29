@@ -103,14 +103,8 @@
 	fail_duration 30s
 }
 
-# ── Edge site: canonical {$DOMAIN} + legacy communication.rnrtechs.com ────────
-# ONE site block answers for both hostnames, so the two can never drift apart and
-# {$DOMAIN} may equal the legacy name (before the domain cutover, or after rolling
-# it back) without Caddy rejecting the config as an "ambiguous site definition".
-# The legacy name stays a full edge host (same WAF, same API/WS/download routes)
-# because already-shipped desktop and mobile apps have it hardcoded; only a
-# BROWSER loading the SPA shell on it is redirected — see step 7a below.
-{$DOMAIN}, communication.rnrtechs.com {
+# ── Edge site: canonical {$DOMAIN} ───────────────────────────────────────────
+{$DOMAIN} {
 	encode zstd gzip
 
 	# One explicit `route` so WE control handler order (route does NOT auto-sort).
@@ -367,19 +361,12 @@
 			import upstream ws-gateway 8080
 		}
 
-		# 7a) Legacy hostname, browsers only. The canonical web origin may be a
-		#     different host (docs/OPERATIONS.md section 9). A browser loading the
-		#     SPA shell on communication.rnrtechs.com is sent there, because the
-		#     bundle it would otherwise receive calls the canonical domain's API.
-		#     Every route ABOVE stays live on both hosts: the desktop and mobile
-		#     apps call the legacy name directly (PROD_ORIGIN in apps/desktop/src/
-		#     shared/endpoints.ts and apps/mobile/src/constants/endpoints.ts).
-		#     The `!=` clause is load-bearing: while DOMAIN IS the legacy name
-		#     there is no other host to send browsers to, the matcher is false and
-		#     the request falls through to the SPA below (redirecting a host to
-		#     itself would loop forever).
-		@legacy_browser expression `{http.request.host} == "communication.rnrtechs.com" && "{$DOMAIN}" != "communication.rnrtechs.com"`
-		redir @legacy_browser https://{$DOMAIN}{uri} permanent
+		# 6b) Public legal pages (static files shipped in apps/web/public: /privacy, /terms, /dpa).
+		#     nginx answers a bare directory URL with `301 -> http://<host>:8080/<dir>/` (its own scheme and
+		#     internal port), a broken address behind this proxy. Rewrite to the trailing-slash form INTERNALLY
+		#     so nginx serves the page directly and never redirects. Exact-path matchers: /privacy/ is not re-matched.
+		@legalpages path /privacy /terms /dpa
+		rewrite @legalpages {path}/
 
 		# 7b) Everything else → the SPA served by nginx on the private network.
 		#    CSP is set HERE (terminal SPA branch of the route), NOT in the global

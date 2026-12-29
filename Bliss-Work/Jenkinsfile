@@ -284,7 +284,7 @@ pipeline {
         RELEASE_BRANCH  = 'Prod-Sid'
 
         // ---- Production (Deployment) VM (only used if DEPLOY_TO_PROD is on) ----
-        PROD_HOST       = 'communication.rnrtechs.com'
+        PROD_HOST       = 'app.blissworknetwork.com'
         PROD_REPO_DIR   = '/home/ubuntu/BlissWork/Bliss-Work'
 
         // ---- Docker ----

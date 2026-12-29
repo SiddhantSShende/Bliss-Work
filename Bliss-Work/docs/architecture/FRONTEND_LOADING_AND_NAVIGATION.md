@@ -233,7 +233,7 @@ Org 1 — fired within ~10 ms of each other (no waterfall), no duplicates (React
 
 **Inconclusive. No Mac was available in any phase.** What is established: chunk loads are 4–115 ms cold over `file://` on this build; the two ~15 s paths above are real, reproduced and fixed. What is **not** established:
 which (if either) the Mac mini was taking. Likely contributors that cannot be assessed here: an **x64 build running under Rosetta** on Apple silicon (macOS 26 almost certainly implies Apple silicon — *to confirm*), and the network path from that Mac to
-`communication.rnrtechs.com`. A native arm64 build must be made on a Mac or CI: a Linux cross-built arm64 zip has a stale Electron Framework signature (fuse flip) and will not launch on Apple silicon (project note, not re-verified here) —
+`app.blissworknetwork.com`. A native arm64 build must be made on a Mac or CI: a Linux cross-built arm64 zip has a stale Electron Framework signature (fuse flip) and will not launch on Apple silicon (project note, not re-verified here) —
 see `MACOS_RELEASE_DECISION.md` (section "Merged record: macOS Apple Silicon release runbook").
 
 Package prepared for the run (not published): `~/scratch-mac-pkg/pkg-x64/BlissWork-mac-x64.zip`, x86_64, v0.1.0, SHA-256 `94ef21bb7609b05f698f0a46455451cca2d324ddafc17d0027c3156fa28f941b`, unsigned (needs
@@ -249,7 +249,7 @@ file /Applications/BlissWork.app/Contents/MacOS/BlissWork     # binary architect
 # Rosetta: Activity Monitor > CPU tab > "Kind" column for BlissWork and its Helper processes
 #   "Intel" on an Apple-silicon Mac = running under Rosetta; "Apple" = native.
 networksetup -getdnsservers Wi-Fi; scutil --proxy | head -20    # DNS / proxy / VPN in play
-curl -sS -o /dev/null -w "dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s\n" https://communication.rnrtechs.com/
+curl -sS -o /dev/null -w "dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s\n" https://app.blissworknetwork.com/
 ```
 Record `x86_64 binary + hw.optional.arm64=1` as "x64 under Rosetta". Also record Electron/Chromium from
 Help → About (or `strings` of the framework), and the backend you are signed into.

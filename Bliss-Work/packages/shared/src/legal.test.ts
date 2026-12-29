@@ -16,9 +16,9 @@ const terms = doc("BlissWork-Terms-of-Service.txt");
 const dpa = doc("BlissWork-DPA.txt");
 
 describe("legal constants", () => {
-  it("keep today's values (centralised, not changed)", () => {
-    expect(LEGAL_URLS.privacyPolicy).toBe("https://blissworknetwork.com/privacy");
-    expect(LEGAL_URLS.termsOfService).toBe("https://blissworknetwork.com/terms");
+  it("point the legal links at the canonical application host (SUPPORT_EMAIL is unchanged)", () => {
+    expect(LEGAL_URLS.privacyPolicy).toBe("https://app.blissworknetwork.com/privacy");
+    expect(LEGAL_URLS.termsOfService).toBe("https://app.blissworknetwork.com/terms");
     expect(SUPPORT_EMAIL).toBe("siddhant.shende@consultrnr.com");
     expect(SUPPORT_MAILTO).toBe(`mailto:${SUPPORT_EMAIL}`);
   });

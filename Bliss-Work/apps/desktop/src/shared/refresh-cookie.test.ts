@@ -3,14 +3,14 @@ import { decodeMirror, encodeMirror, looksLikeRefreshToken, parseRefreshCookie, 
 
 const TOKEN = "Kq3x9-_aBcD1eFgH2iJkL3mNoP4qRsT5uVwXyZ67890";
 const APP = "https://app.blissworknetwork.com";
-const OLD = "https://communication.rnrtechs.com";
+const OLD = "https://retired-origin.example.test";
 
 describe("mirror envelope", () => {
   it("round-trips a token for the origin it was written for", () => {
     expect(decodeMirror(encodeMirror(APP, TOKEN), APP)).toBe(TOKEN);
   });
 
-  it("treats a token minted for another origin as no mirror (the rnrtechs -> blissworknetwork upgrade)", () => {
+  it("treats a token minted for another origin as no mirror (an upgrade from a build that used a different API origin)", () => {
     expect(decodeMirror(encodeMirror(OLD, TOKEN), APP)).toBeNull();
   });
 

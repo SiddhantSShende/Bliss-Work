@@ -39,6 +39,24 @@ defaults:
 
 jobs:
   # ───────────────────────────────────────────────────────────────────────────
+  # RETIRED DOMAINS — BlissWork's only application domain is
+  # app.blissworknetwork.com. Fails if a retired RnR Techs hostname (or an
+  # encoded/obfuscated form, or the retired VPS address) reappears in active
+  # source, config, workflows or deploy files. deploy-prod.yml only fires after
+  # CI succeeds, so this also gates deployment. Needs nothing but python3 + git.
+  # Historical evidence is exempted per file in infra/policy/retired-domains.allow.
+  # ───────────────────────────────────────────────────────────────────────────
+  retired-domains:
+    name: Retired domains guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Guard self-tests (detection, encodings, allowlist rules)
+        run: python3 -m unittest scripts/check_retired_domains_test.py
+      - name: No retired hostname in active source or configuration
+        run: python3 scripts/check-retired-domains.py --strict-allowlist
+
+  # ───────────────────────────────────────────────────────────────────────────
   # LINT — static analysis across all three language ecosystems.
   # ───────────────────────────────────────────────────────────────────────────
   lint-python:

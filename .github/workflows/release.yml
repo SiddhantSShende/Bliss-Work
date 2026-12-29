@@ -12,9 +12,9 @@ name: Release Desktop
 #
 # Builds the BlissWork desktop installers on hosted platform runners and a
 # repository-scoped Windows build VM, CODE-SIGNS them, publishes SHA-256
-# checksums, and deploys to our VPS download host (NOT GitHub Releases — the
+# checksums, and deploys to our download host (NOT GitHub Releases — the
 # marketing site + web app link to
-# https://communication.rnrtechs.com/downloads/<stable-name>).
+# https://app.blissworknetwork.com/downloads/<stable-name>).
 #
 # ── Auto-update ──────────────────────────────────────────────────────────────
 # That same directory IS the electron-updater feed. `apps/desktop/package.json`
@@ -191,6 +191,13 @@ jobs:
       - name: Fetch the live update feed
         if: ${{ inputs.build_only != true && !startsWith(github.ref, 'refs/tags/v') }}
         run: |
+          # Tripwire: never deploy to, or read the update feed from, the retired VPS (whatever the secret says).
+          R4="51.68.""220.117"; R6="2001:41d0:801:2000::""e41"
+          for a in "$VPS_HOST" $(getent ahosts "$VPS_HOST" | awk '{print $1}' | sort -u); do
+            if [ "$a" = "$R4" ] || [ "$a" = "$R6" ]; then
+              echo "::error::VPS_HOST ($VPS_HOST) is the retired VPS ($a). Repoint the VPS_HOST secret. See docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md"; exit 1
+            fi
+          done
           install -m 700 -d ~/.ssh
           printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
@@ -582,6 +589,13 @@ jobs:
           VPS_PATH: ${{ secrets.VPS_PATH }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
+          # Tripwire: never deploy to, or read the update feed from, the retired VPS (whatever the secret says).
+          R4="51.68.""220.117"; R6="2001:41d0:801:2000::""e41"
+          for a in "$VPS_HOST" $(getent ahosts "$VPS_HOST" | awk '{print $1}' | sort -u); do
+            if [ "$a" = "$R4" ] || [ "$a" = "$R6" ]; then
+              echo "::error::VPS_HOST ($VPS_HOST) is the retired VPS ($a). Repoint the VPS_HOST secret. See docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md"; exit 1
+            fi
+          done
           install -m 700 -d ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
@@ -644,7 +658,7 @@ jobs:
         if: env.VPS_HOST != ''
         run: |
           set -euo pipefail
-          BASE=https://communication.rnrtechs.com/downloads
+          BASE=https://app.blissworknetwork.com/downloads
           VERSION="${{ needs.version.outputs.version }}"
           fail=0
 
@@ -704,7 +718,7 @@ jobs:
           [ "$fail" -eq 0 ] || exit 1
           echo "Live host is serving $VERSION."
 
-      # Everything above checks communication.rnrtechs.com. The marketing site is
+      # Everything above checks app.blissworknetwork.com. The marketing site is
       # a SECOND download surface on a different host, with its own copy of the
       # filename list — so it can serve different (or missing) files while the
       # web app looks perfectly healthy. Check both hosts agree, byte for byte.

@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { resolveHttpBase, resolveWsUrl } from "./resolveBase";
 
 const https = { origin: "https://app.blissworknetwork.com", protocol: "https:", host: "app.blissworknetwork.com" };
-const other = { origin: "https://communication.rnrtechs.com", protocol: "https:", host: "communication.rnrtechs.com" };
+const other = { origin: "https://other-edge.example.test", protocol: "https:", host: "other-edge.example.test" };
 const dev = { origin: "http://localhost:5173", protocol: "http:", host: "localhost:5173" };
 
 describe("resolveHttpBase", () => {
   it("resolves an origin-relative path against the serving origin", () => {
     expect(resolveHttpBase("/api/auth", https)).toBe("https://app.blissworknetwork.com/api/auth");
-    expect(resolveHttpBase("/api/auth", other)).toBe("https://communication.rnrtechs.com/api/auth");
+    expect(resolveHttpBase("/api/auth", other)).toBe("https://other-edge.example.test/api/auth");
   });
 
   it("gives the same bundle a different base on each domain", () => {
@@ -38,7 +38,7 @@ describe("resolveHttpBase", () => {
 describe("resolveWsUrl", () => {
   it("uses wss on https pages and the page host", () => {
     expect(resolveWsUrl("/ws", https)).toBe("wss://app.blissworknetwork.com/ws");
-    expect(resolveWsUrl("/ws", other)).toBe("wss://communication.rnrtechs.com/ws");
+    expect(resolveWsUrl("/ws", other)).toBe("wss://other-edge.example.test/ws");
   });
 
   it("uses ws on http pages (dev) and keeps the port", () => {

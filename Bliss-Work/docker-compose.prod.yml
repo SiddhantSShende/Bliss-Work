@@ -304,9 +304,9 @@ services:
     volumes:
       - web_dist:${WEB_DIST_TARGET:-/usr/share/nginx/html}:ro
       - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      # Desktop app installers, served at communication.rnrtechs.com/downloads/*
+      # Desktop app installers, served at app.blissworknetwork.com/downloads/*
       # AND blissworknetwork.com/downloads/* (both hosts proxy /downloads/* here
-      # via Caddy), so there's a single installer set on the VPS. Read-only.
+      # via Caddy), so there's a single installer set. Read-only.
       #
       # Deliberately NOT inside Bliss-Website/dist: that directory is Vite build
       # output, and `npm run build` empties it — a website rebuild used to delete
@@ -352,8 +352,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "80:80"     # ACME HTTP-01 challenge + HTTP→HTTPS redirect (communication.rnrtechs.com, blissworknetwork.com)
-      - "443:443"   # HTTPS (communication.rnrtechs.com, blissworknetwork.com)
+      - "80:80"     # ACME HTTP-01 challenge + HTTP→HTTPS redirect (blissworknetwork.com)
+      - "443:443"   # HTTPS (blissworknetwork.com)
       - "443:443/udp" # HTTP/3 (QUIC)
       - "192.168.30.200:8088:8088" # app.blissworknetwork.com, private-only, behind the shared nginx-proxy at 192.168.30.2
     environment:
@@ -380,7 +380,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./infra/caddy/Caddyfile.internal:/etc/caddy/Caddyfile:ro  # adds app.blissworknetwork.com on :8088 behind the shared proxy; communication.rnrtechs.com/blissworknetwork.com unchanged. Caddyfile.waf kept on disk as the rollback artifact.
+      - ./infra/caddy/Caddyfile.internal:/etc/caddy/Caddyfile:ro  # adds app.blissworknetwork.com on :8088 behind the shared proxy; blissworknetwork.com unchanged; the legacy-domain site block was removed. Caddyfile.waf kept on disk as the rollback artifact.
       - ./infra/caddy/coraza:/etc/caddy/coraza:ro            # WAF engine config + CRS tuning
       - /home/ubuntu/BlissWork/Bliss-Website/dist:/srv/blisswork:ro  # BlissWork marketing site (static SPA)
       - caddy_data:/data     # persisted certs + ACME account (DO NOT lose this)

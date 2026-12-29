@@ -1,5 +1,15 @@
 name: Deploy Site
 
+# ── DISABLED 2026-12-29 ──────────────────────────────────────────────────────
+# The marketing website moved to its own repository, so `Bliss-Website/` and
+# `scripts/deploy-site.sh` no longer exist on this branch or on the production VM; this
+# workflow could only fail on every push to Prod-Sid, or, if VPS_HOST still reached a host
+# holding the old checkout, publish a stale site. The push trigger is removed and the job is
+# gated off. The website's own repository owns its deploy and must carry the same retired-
+# domain guard (scripts/check-retired-domains.py). See
+# docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md. Delete this file once nothing
+# references it.
+
 # ── Why this file lives at the repository root ───────────────────────────────
 # Same reason as Bliss-Work/.github/workflows/release.yml: GitHub Actions only
 # reads `.github/workflows/` at the true repo root, and this monorepo's root
@@ -10,8 +20,8 @@ name: Deploy Site
 # with no local path dependency.
 #
 # Auto-deploys the BlissWork marketing site to the production VPS on every push
-# to `Prod-Sid`. Push to Prod-Sid → this fires → https://blisswork.rnrtechs.com
-# is live.
+# to `Prod-Sid`. Push to Prod-Sid → this fires → the site is live on the
+# canonical host, https://app.blissworknetwork.com.
 #
 # All the logic lives in `scripts/deploy-site.sh`, in the repo, so a deploy is
 # reviewable in a PR and reproducible by hand when GitHub is down. This workflow
@@ -36,8 +46,6 @@ name: Deploy Site
 # exist.
 
 on:
-  push:
-    branches: [Prod-Sid]
   workflow_dispatch:
 
 # Never cancel a deploy in flight: the publish step rsyncs into the directory
@@ -52,7 +60,8 @@ permissions:
 
 jobs:
   deploy:
-    name: Deploy to production
+    name: Deploy to production (DISABLED)
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -96,7 +105,7 @@ jobs:
         if: env.VPS_HOST != ''
         run: |
           set -euo pipefail
-          BASE=https://blisswork.rnrtechs.com
+          BASE=https://app.blissworknetwork.com
           curl -fsS "$BASE/" >/dev/null
           # /downloads/* is routed to nginx, NOT served from dist/. If this 404s,
           # the Caddy route or the nginx mount regressed — see Bliss-Work

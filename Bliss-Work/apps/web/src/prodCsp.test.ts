@@ -79,7 +79,7 @@ describe("envTargetsLoopback", () => {
     ).toBe(false);
   });
   it("is false for split-host production URLs", () => {
-    expect(envTargetsLoopback({ VITE_AUTH_BASE: "https://communication.rnrtechs.com/api/auth", VITE_WS_URL: "wss://app.blissworknetwork.com/ws" })).toBe(false);
+    expect(envTargetsLoopback({ VITE_AUTH_BASE: "https://other-edge.example.test/api/auth", VITE_WS_URL: "wss://app.blissworknetwork.com/ws" })).toBe(false);
   });
   it.each([
     { VITE_AUTH_BASE: "http://localhost:8001" },

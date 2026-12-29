@@ -33,7 +33,7 @@ commit, push, restart, migration, or Store submission.
 - [ ] Never set `restrict` above the newest published Store version (RUNBOOK §3).
 
 ## E. Legacy domains
-- [ ] Builds/installers pointing at the legacy origin (`communication.rnrtechs.com` era) are separate clients: they will not call this endpoint unless they carry this client **and** their API base serves auth-svc with `0044`. Verify per origin.
+- [ ] Builds/installers pointing at the legacy origin (the retired legacy-domain era, before 2026-11-25) are separate clients: they will not call this endpoint unless they carry this client **and** their API base serves auth-svc with `0044`. Verify per origin.
 
 ## F. Rollback
 - [ ] Config: Admin Panel → History → Roll back. Feature off-switch for the whole mechanism: publish nothing / roll global to v-initial.

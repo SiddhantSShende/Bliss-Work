@@ -80,6 +80,13 @@ jobs:
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
+          # Tripwire: never deploy to, or read the update feed from, the retired VPS (whatever the secret says).
+          R4="51.68.""220.117"; R6="2001:41d0:801:2000::""e41"
+          for a in "$VPS_HOST" $(getent ahosts "$VPS_HOST" | awk '{print $1}' | sort -u); do
+            if [ "$a" = "$R4" ] || [ "$a" = "$R6" ]; then
+              echo "::error::VPS_HOST ($VPS_HOST) is the retired VPS ($a). Repoint the VPS_HOST secret. See docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md"; exit 1
+            fi
+          done
           install -m 700 -d ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy

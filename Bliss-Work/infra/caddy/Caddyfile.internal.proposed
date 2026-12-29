@@ -17,12 +17,8 @@
 #     TLS.
 #
 # WHAT STAYED, byte-for-byte, and why:
-#   * `communication.rnrtechs.com` — shipped desktop/mobile clients have this
-#     hardcoded as PROD_ORIGIN and call it directly, not through a browser.
-#     The shared edge has NO vhost for this hostname (confirmed: a Host-header
-#     probe against 192.168.30.2 gets no response at all), so it must keep
-#     being served directly, publicly, by THIS Caddy on :80/:443, with its own
-#     Let's Encrypt cert, exactly as before.
+#   * (The former legacy-domain site block was removed on 2026-12-29; see
+#     docs/operations/RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md.)
 #   * `blissworknetwork.com` / `www.blissworknetwork.com` (marketing SPA) —
 #     the shared edge already redirects these to HTTPS and its cert covers
 #     them, implying it will eventually proxy them too, but that integration
@@ -52,14 +48,13 @@
 # {$DOMAIN} is no longer referenced anywhere in this file (app.blissworknetwork.com
 # is hardcoded into the http://:8088 block's own comments instead, since it's
 # no longer parameterized by a site address). {$ACME_EMAIL} is still required —
-# communication.rnrtechs.com and blissworknetwork.com still obtain real certs.
+# blissworknetwork.com still obtains a real cert.
 # ─────────────────────────────────────────────────────────────────────────────
 {
 	# ── ACME is OFF (proposed 2026-11-26, pending review) ────────────────────────
 	# TLS for every public name is terminated UPSTREAM, so this Caddy never needs a
 	# certificate of its own and its ACME attempts can only fail:
 	#   * app.blissworknetwork.com   -> shared nginx-proxy 192.168.30.2 (holds the cert) -> http://:8088
-	#   * communication.rnrtechs.com -> its own front host (valid Let's Encrypt cert, expires 2027-02-04)
 	#   * blissworknetwork.com       -> the shared nginx edge (valid cert, expires 2027-02-10)
 	# Evidence: this Caddy has NEVER stored a certificate (its /data holds only ACME account
 	# keys and challenge tokens), every start logs failed tls-alpn-01/http-01 validations
@@ -68,7 +63,7 @@
 	# redirect and every route are unchanged, so behaviour on the wire is identical
 	# (today :443 has no certificate either); the failed Let's Encrypt validations stop.
 	# If Caddy ever has to hold a real certificate, remove this line AND put a real
-	# mailbox in ACME_EMAIL (.env.prod currently has the placeholder your-email@rnrtechs.com).
+	# mailbox in ACME_EMAIL (.env.prod currently has a placeholder address).
 	auto_https disable_certs
 	# Bearer credentials never reach the logs (same block as Caddyfile.internal, which is
 	# what production mounts today): /ws?token=<access JWT> would otherwise land in the
@@ -276,6 +271,13 @@ http://:8088 {
 			import upstream ws-gateway 8080
 		}
 
+		# 6b) Public legal pages (static files shipped in apps/web/public: /privacy, /terms, /dpa).
+		#     nginx answers a bare directory URL with `301 -> http://<host>:8080/<dir>/` (its own scheme and
+		#     internal port), a broken address behind this proxy. Rewrite to the trailing-slash form INTERNALLY
+		#     so nginx serves the page directly and never redirects. Exact-path matchers: /privacy/ is not re-matched.
+		@legalpages path /privacy /terms /dpa
+		rewrite @legalpages {path}/
+
 		# 7) Everything else → the SPA served by nginx on the private network.
 		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		reverse_proxy nginx:80
@@ -285,138 +287,6 @@ http://:8088 {
 	# shared nginx-proxy (the actual TLS terminator for this hostname) instead.
 	# Every other header is unchanged from Caddyfile.waf.
 	header {
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		-Server
-	}
-}
-
-# ── Legacy domain (communication.rnrtechs.com) — UNCHANGED from Caddyfile.waf ──
-# Still public, still gets its own Let's Encrypt cert, still serves the full
-# API/WS/download/LiveKit surface, because shipped desktop/mobile apps call it
-# directly and the shared edge has no vhost for it.
-communication.rnrtechs.com {
-	encode zstd gzip
-
-	route {
-		@ws path /ws /ws/*
-		reverse_proxy @ws {
-			import upstream ws-gateway 8080
-		}
-
-		@livekit path /livekit /livekit/*
-		handle @livekit {
-			uri strip_prefix /livekit
-			reverse_proxy host.docker.internal:7880
-		}
-
-		@downloads path /downloads /downloads/*
-		reverse_proxy @downloads nginx:80
-
-		@media path /api/messaging/api/v1/attachments /api/messaging/media/* /api/messaging/recordings/*
-		handle @media {
-			uri strip_prefix /api/messaging
-			reverse_proxy {
-				import upstream messaging-svc 8004
-			}
-		}
-
-		coraza_waf {
-			load_owasp_crs
-			directives `
-				Include /etc/caddy/coraza/coraza.conf
-				Include @crs-setup.conf.example
-				Include /etc/caddy/coraza/crs-setup.conf
-				Include @owasp_crs/*.conf
-				Include /etc/caddy/coraza/rules/*.conf
-			`
-		}
-
-		@introspection path */metrics */openapi.json */docs */docs/* */redoc */redoc/*
-		respond @introspection 404
-
-		@internal path */internal/*
-		respond @internal 404
-
-		# No Razorpay receiver of BlissWork's may ever be public: AEIV owns the ONE webhook registered in the Razorpay
-		# dashboard. (billing-svc's own POST /webhooks/razorpay is gone with the service; this deny rule is kept as
-		# defence in depth.) Matched like @internal, regardless of the /api/<svc> prefix.
-		@rzdirect path */webhooks/razorpay */webhooks/razorpay/*
-		respond @rzdirect 404
-
-		handle_path /api/auth/* {
-			reverse_proxy {
-				import upstream auth-svc 8001
-			}
-		}
-		handle_path /api/tasks/* {
-			reverse_proxy {
-				import upstream task-svc 8002
-			}
-		}
-		handle_path /api/notifications/* {
-			reverse_proxy {
-				import upstream notification-svc 8003
-			}
-		}
-		handle_path /api/messaging/* {
-			reverse_proxy {
-				import upstream messaging-svc 8004
-			}
-		}
-		handle_path /api/integrations/* {
-			reverse_proxy {
-				import upstream integrations-svc 8005
-			}
-		}
-		handle_path /api/telemetry/* {
-			reverse_proxy {
-				import upstream telemetry-svc 8006
-			}
-		}
-		handle_path /api/sticky/* {
-			reverse_proxy {
-				import upstream sticky-svc 8008
-			}
-		}
-		# billing-svc (legacy prepaid credits) is DECOMMISSIONED. Its former /api/billing/* proxy is now a tombstone so a stale
-		# client gets a clean 404 instead of the SPA's index.html. Keep in lock-step across all four Caddyfiles.
-		handle /api/billing/* {
-			respond 404
-		}
-		handle /graphql {
-			reverse_proxy {
-				import upstream graph-gw 8007
-			}
-		}
-		handle /ext/* {
-			reverse_proxy {
-				import upstream integrations-svc 8005
-			}
-		}
-
-		handle /.well-known/jwks.json {
-			reverse_proxy {
-				import upstream auth-svc 8001
-			}
-		}
-
-		@turn path /turn-credentials
-		reverse_proxy @turn {
-			import upstream ws-gateway 8080
-		}
-
-		@presence path /presence /presence/query
-		reverse_proxy @presence {
-			import upstream ws-gateway 8080
-		}
-
-		redir https://app.blissworknetwork.com{uri} permanent
-	}
-
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
