@@ -27,7 +27,7 @@ down() {
 up() {
   if docker inspect $PG >/dev/null 2>&1 && [ -f "$STATE" ]; then echo "already up" >&2; cat "$STATE"; return 0; fi
   down
-  local pw; pw() { head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9'; }
+  pw() { head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9'; }
   local ADMIN_PW APP_PW BYP_PW; ADMIN_PW=$(pw); APP_PW=$(pw); BYP_PW=$(pw)
   docker network create --internal --label $LABEL $NET >/dev/null
   docker run -d --name $PG --network $NET --label $LABEL --memory 1g --cpus 2 --pids-limit 256 --cap-drop ALL \

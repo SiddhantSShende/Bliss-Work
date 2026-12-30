@@ -1370,6 +1370,18 @@ async fn run() -> Result<(), String> {
         // dev-host build). Refuse clearly instead of failing obscurely on the first command.
         return Err("REDIS_CLUSTER_URLS lists several nodes, but the Rust gateway has no Redis Cluster client yet (bliss-redis is single-node); see docs/migration/rust/ws-gateway-migration.md".to_owned());
     }
+    // The production refusal below must run before ANY Redis/TLS option is read or
+    // acted on, not merely before a connection is opened. `open_with_tls` is documented
+    // as never connecting today, but that is an accident of its current implementation,
+    // not a guarantee — a future change there must not have to remember this ordering.
+    let environment = std::env::var("TB_ENV").unwrap_or_else(|_| "development".to_owned());
+    if bliss_config::py::is_production(&environment) {
+        return Err(
+            "Rust gateway is not production-ready: it has never been compiled, tested or validated against the Go \
+             gateway (see docs/migration/rust/ws-gateway-migration.md); remove this refusal only after that"
+                .to_owned(),
+        );
+    }
     // `REDIS_CA_CERT` (a PEM path) and `REDIS_TLS_SKIP_VERIFY=1` (testing only), as the Go gateway reads them.
     let redis_tls = bliss_redis::TlsOptions {
         root_ca_pem: match std::env::var("REDIS_CA_CERT") {
@@ -1387,15 +1399,7 @@ async fn run() -> Result<(), String> {
     let jwks_url = std::env::var("JWKS_URL")
         .unwrap_or_else(|_| "http://auth-svc:8001/.well-known/jwks.json".to_owned());
     let issuer = std::env::var("JWT_ISSUER").unwrap_or_else(|_| "task-board".to_owned());
-    let environment = std::env::var("TB_ENV").unwrap_or_else(|_| "development".to_owned());
     let push_allow_legacy = env_bool("WS_GATEWAY_PUSH_ALLOW_LEGACY_AUTH");
-    if bliss_config::py::is_production(&environment) {
-        return Err(
-            "Rust gateway is not production-ready: it has never been compiled, tested or validated against the Go \
-             gateway (see docs/migration/rust/ws-gateway-migration.md); remove this refusal only after that"
-                .to_owned(),
-        );
-    }
     // Verify keys, one per caller role. An invalid configured key is fatal: silently ignoring it would
     // leave the role on the weaker unsigned path.
     let mut verify_keys = std::collections::HashMap::new();

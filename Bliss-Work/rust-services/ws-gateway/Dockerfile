@@ -20,8 +20,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp app
 WORKDIR /app
-COPY --chown=app:app --from=build /out/ws-gateway /app/ws-gateway
-COPY --chown=app:app --from=build /out/outbox-redrive /app/outbox-redrive
-COPY --chown=app:app --from=build /out/delivery-svc /app/delivery-svc
+COPY --from=build /out/ws-gateway /app/ws-gateway
+COPY --from=build /out/outbox-redrive /app/outbox-redrive
+COPY --from=build /out/delivery-svc /app/delivery-svc
 USER app
 ENTRYPOINT ["/app/ws-gateway"]

@@ -1,0 +1,165 @@
+{
+ "total": 20248,
+ "by_kind": {
+  "SAST": 20000,
+  "SCA": 183,
+  "SCA-OSV": 52,
+  "NEW": 13
+ },
+ "by_status": {
+  "FALSE_POSITIVE_VERIFIED": 19670,
+  "FIXED_TESTED": 284,
+  "OPEN": 143,
+  "BLOCKED_EXTERNAL": 95,
+  "FIXED_NOT_TESTED": 44,
+  "NOT_REPRODUCIBLE": 12
+ },
+ "by_severity": {
+  "low": 8915,
+  "high": 6897,
+  "unknown": 3733,
+  "medium": 659,
+  "critical": 28,
+  "moderate": 16
+ },
+ "by_engine": {
+  "bandit": 8796,
+  "detect-secrets": 6715,
+  "ruff-security": 1911,
+  "graudit": 1751,
+  "kics": 338,
+  "shellcheck": 260,
+  "AxeBOM-SCA": 183,
+  "hadolint": 79,
+  "gosec": 56,
+  "osv-scanner": 52,
+  "gitleaks": 31,
+  "trufflehog": 24,
+  "opengrep": 16,
+  "checkov": 13,
+  "manual": 13,
+  "trivy-config": 9,
+  "semgrep": 1
+ },
+ "by_category": {
+  "test": 16075,
+  "prod": 1930,
+  "docs": 1872,
+  "i18n/asset": 123,
+  "pillow": 44,
+  "golang.org/x/crypto": 38,
+  "pyjwt": 15,
+  "exceljs": 12,
+  "minimatch": 11,
+  "golang.org/x/net": 11,
+  "golang.org/x/net@0.55.0": 11,
+  "python-multipart": 7,
+  "node-forge@1.4.4": 7,
+  "domutils": 6,
+  "domutils@3.2.2": 6,
+  "lettre@0.11.24": 5,
+  "github.com/klauspost/compress": 4,
+  "semver": 4,
+  "pyjwt@2.14.0": 4,
+  "css-what": 3,
+  "google.golang.org/grpc": 3,
+  "css-what@6.2.2": 3,
+  "serde_json@1.0.154": 3,
+  "ansi-regex": 2,
+  "github.com/go-chi/chi/v5": 2,
+  "go.opentelemetry.io/otel/sdk": 2,
+  "golang.org/x/sys": 2,
+  "postcss": 2,
+  "golang.org/x/net@0.62.0": 2,
+  "opentelemetry-api@1.44.0": 2,
+  "pytest@8.3.4": 2,
+  "rsa@0.9.10": 2,
+  "y18n": 1,
+  "plist": 1,
+  "ejs": 1,
+  "rsa": 1,
+  "pytest": 1,
+  "go.opentelemetry.io/otel/trace": 1,
+  "go.opentelemetry.io/otel": 1,
+  "parse5": 1,
+  "vite": 1,
+  "ws": 1,
+  "golang.org/x/text": 1,
+  "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc": 1,
+  "go.opentelemetry.io/otel/exporters/otlp/otlptrace": 1,
+  "actions/download-artifact": 1,
+  "github.com/emersion/go-smtp": 1,
+  "chrono@0.4.45": 1,
+  "golang.org/x/text@0.39.0": 1,
+  "libsqlite3-sys@0.30.1": 1,
+  "pillow@13.0.0": 1,
+  "ttf-parser@0.25.1": 1,
+  "apps/web non-root image failed to start (nginx cache dirs)": 1,
+  "telemetry-svc rollup_timezone interpolated into SQL unvalidated": 1,
+  "Grafana anonymous role Admin in dev compose": 1,
+  "Prior-phase doc claimed actions/download-artifact unused": 1,
+  "auth-svc test_recovery_after_the_deletion_has_run_cannot_resurrect_the_organisation fails (pre-existing, identical on clean HEAD and with pytest 9)": 1,
+  "Rust migration_checksums tests fail: stale py_migration_checksums.json (pre-existing)": 1,
+  "pytest 8.3.4 dev-only advisory; needs pytest-asyncio 1.x": 1,
+  "shared packages kafka_lazy_producer/outbox_dlq/prune_events async tests were silently SKIPPED (unmarked async tests under pytest 8); prune_events tests were stale": 1,
+  "shared packages kafka_security/org_purge_tables/resilience: pytest collection error in the isolated harness (before and after)": 1,
+  "sticky-svc lacked a production fail-closed config test": 1,
+  "deployed nginx/Caddy port switch 80->8080 would 502 between nginx and caddy recreation; Makefile verify used port 80": 1,
+  "app workspace noOfficeReaders test fails in reduced copy": 1,
+  "telemetry-svc: 2 tests permanently skipped because app.otlp_logs / app.sessionizer modules do not exist (pre-existing silent test hole)": 1
+ },
+ "status_by_kind": {
+  "NEW": {
+   "FIXED_TESTED": 6,
+   "FIXED_NOT_TESTED": 1,
+   "FALSE_POSITIVE_VERIFIED": 1,
+   "BLOCKED_EXTERNAL": 2,
+   "OPEN": 3
+  },
+  "SAST": {
+   "FALSE_POSITIVE_VERIFIED": 19645,
+   "FIXED_TESTED": 101,
+   "BLOCKED_EXTERNAL": 71,
+   "OPEN": 140,
+   "FIXED_NOT_TESTED": 43
+  },
+  "SCA": {
+   "FALSE_POSITIVE_VERIFIED": 21,
+   "FIXED_TESTED": 140,
+   "NOT_REPRODUCIBLE": 12,
+   "BLOCKED_EXTERNAL": 10
+  },
+  "SCA-OSV": {
+   "BLOCKED_EXTERNAL": 12,
+   "FIXED_TESTED": 37,
+   "FALSE_POSITIVE_VERIFIED": 3
+  }
+ },
+ "sast_status_by_severity": {
+  "high": {
+   "FALSE_POSITIVE_VERIFIED": 6786,
+   "FIXED_TESTED": 9,
+   "BLOCKED_EXTERNAL": 4,
+   "OPEN": 2
+  },
+  "medium": {
+   "FALSE_POSITIVE_VERIFIED": 334,
+   "OPEN": 89,
+   "FIXED_TESTED": 77,
+   "BLOCKED_EXTERNAL": 67,
+   "FIXED_NOT_TESTED": 34
+  },
+  "low": {
+   "OPEN": 45,
+   "FALSE_POSITIVE_VERIFIED": 8840,
+   "FIXED_TESTED": 6,
+   "FIXED_NOT_TESTED": 8
+  },
+  "unknown": {
+   "FIXED_NOT_TESTED": 1,
+   "FALSE_POSITIVE_VERIFIED": 3685,
+   "OPEN": 4,
+   "FIXED_TESTED": 9
+  }
+ }
+}

@@ -44,7 +44,6 @@ fi
 
 # Check for requirements files
 req_file="$service_path/requirements.txt"
-dev_req_file="$service_path/requirements-dev.txt"
 if [ ! -f "$req_file" ]; then
   echo "requirements.txt not found: $req_file" >&2
   exit 1

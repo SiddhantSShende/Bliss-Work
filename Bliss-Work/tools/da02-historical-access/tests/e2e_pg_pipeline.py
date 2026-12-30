@@ -56,13 +56,13 @@ for ad in w["admins"]:
 sql("authdb", "\n".join(a))
 sql("messagingdb", "\n".join(f"INSERT INTO channel_members (channel_id, org_id, user_id, joined_at) VALUES ('{ch[m['channel_id']]}','{org['A'] if 'A-' in m['channel_id'] else org['B']}','{U(m['user_id'])}','{m['joined_at']}');" for m in w["channel_members"]))
 
-out = tempfile.mktemp(suffix=".json")
+out = os.path.join(tempfile.mkdtemp(prefix="da02-"), "out.json")  # private 0700 dir: no predictable-name race (was tempfile.mktemp)
 env = dict(os.environ, PG_CONTAINER=N, PGUSER_RO="taskboard")
 r = subprocess.run(["bash", os.path.join(HERE, "..", "da02_extract_readonly.sh"), out], env=env, capture_output=True, text=True)
 print(r.stdout.strip() or r.stderr.strip())
 if r.returncode:
     sys.exit(f"extract failed: {r.stderr}")
-data = json.load(open(out)); os.remove(out)
+data = json.load(open(out)); os.remove(out); os.rmdir(os.path.dirname(out))
 res = classify(data)
 want = classify({**w, "role_changes": [{"org_id": "A", "user_id": ad["user_id"], "at": ad["since"], "from": ["member"], "to": "org_admin"} for ad in w["admins"] if ad.get("since")], "admins": [{"org_id": ad["org_id"], "user_id": ad["user_id"]} for ad in w["admins"]]})
 mism = 0

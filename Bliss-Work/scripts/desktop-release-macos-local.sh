@@ -32,7 +32,6 @@
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-REPO_ROOT="$(pwd)"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "✗ This releases the signed, notarized macOS build and must run ON a real Mac." >&2
@@ -100,7 +99,9 @@ probe_downloads_mount() {
   fi
 
   local probe="$DOWNLOADS/.release-probe.$$.$RANDOM"
-  local payload="probe-$$-$RANDOM-$(date +%s)"
+  local payload stamp
+  stamp="$(date +%s)"
+  payload="probe-$$-$RANDOM-${stamp}"
   if ! timeout "$MOUNT_CHECK_TIMEOUT" bash -c "printf '%s' '$payload' > '$probe'" 2>/dev/null; then
     ( timeout 5 rm -f "$probe" 2>/dev/null & )
     echo "✗ write probe to $DOWNLOADS timed out or failed ($label)." >&2

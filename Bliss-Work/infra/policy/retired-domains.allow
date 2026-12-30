@@ -18,5 +18,6 @@ Bliss-Work/docs/production-readiness-audit/12_SERVICE_INVENTORY_AND_ARCHITECTURE
 Bliss-Work/docs/migration/rust/MIGRATION_STATUS.md | dated migration status record
 Bliss-Work/docs/migration/rust/SERVICE_MIGRATIONS.md | dated migration record
 Bliss-Work/docs/architecture/WS_TICKET_FINAL_DESIGN.md | dated design record that analysed both hosts' proxy chains
+Bliss-Work/docs/security/SECURITY_PHASE_B_VALIDATION_2026-12-29.md | dated validation record written before the retirement
 Bliss-Work/docs/desktop-ota/DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md | dated completion report
 Bliss-Work/docs/cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md | dated cleanup report quoting a past anchor

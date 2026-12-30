@@ -39,6 +39,7 @@ return #KEYS
 
 impl Rx {
     pub fn open(url: &str, timeout: Duration) -> Result<Self, RxError> {
+        bliss_redis::refuse_insecure_url_in_production(url).map_err(|e| RxError(e.to_string()))?;
         let client =
             redis::Client::open(url).map_err(|_| RxError("invalid redis URL".to_owned()))?;
         Ok(Self {

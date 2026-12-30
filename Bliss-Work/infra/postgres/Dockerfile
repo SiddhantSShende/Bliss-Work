@@ -26,3 +26,13 @@ RUN apk add --no-cache pgbackrest
 # Sanity: fail the build rather than ship an image that silently lacks the
 # binary archive_command depends on.
 RUN pgbackrest version
+
+# The base image's own entrypoint already drops from root to `postgres` via
+# gosu for every server/init path; declaring it here too costs nothing extra
+# and makes a `docker inspect` of this image report a non-root default user.
+# Verified in disposable volumes (fresh volume, restart, a data directory made
+# by the stock root-entrypoint image, SIGTERM shutdown) — see
+# docs/security/SECURITY_PHASE_B_VALIDATION_2026-12-29.md. KNOWN LIMIT: a
+# bind-mounted data directory NOT already owned by uid 70 now fails to start
+# (the root-run entrypoint used to chown it); named volumes are unaffected.
+USER postgres

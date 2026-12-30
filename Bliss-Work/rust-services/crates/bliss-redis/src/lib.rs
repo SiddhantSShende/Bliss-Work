@@ -74,6 +74,38 @@ fn install_crypto_provider() {
     });
 }
 
+/// `TB_ENV` (trimmed, lower-cased) is `production` or `prod` (same rule as `bliss_config::py::is_production`,
+/// which this crate does not depend on).
+fn is_production_env(tb_env: &str) -> bool {
+    matches!(tb_env.trim().to_lowercase().as_str(), "production" | "prod")
+}
+
+/// True when the URL itself turns certificate verification off (`rediss://host/#insecure`).
+fn url_disables_verification(url: &str) -> bool {
+    matches!(
+        redis::IntoConnectionInfo::into_connection_info(url).map(|info| info.addr().clone()),
+        Ok(redis::ConnectionAddr::TcpTls { insecure: true, .. })
+    )
+}
+
+/// For callers that open their own `redis::Client` instead of going through [`Redis`]: refuses a
+/// `rediss://…#insecure` URL (certificate verification off) when `TB_ENV` is `production`/`prod`.
+pub fn refuse_insecure_url_in_production(url: &str) -> Result<(), RedisError> {
+    let tb_env = std::env::var_os("TB_ENV")
+        .map(|v| v.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    refuse_insecure_url_in_env(url, &tb_env)
+}
+
+fn refuse_insecure_url_in_env(url: &str, tb_env: &str) -> Result<(), RedisError> {
+    if is_production_env(tb_env) && url_disables_verification(url) {
+        return Err(RedisError(
+            "insecure TLS verification (a `#insecure` URL) is not permitted when TB_ENV is production".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub struct Redis {
     client: redis::Client,
     cfg: RedisConfig,
@@ -95,7 +127,30 @@ pub struct TlsOptions {
 
 impl Redis {
     /// As [`Redis::open`], with the extra TLS settings above. Never connects.
+    ///
+    /// Refuses `insecure` (certificate verification off) when `TB_ENV` is `production`/`prod`
+    /// (trimmed, case-insensitive), mirroring the Go gateway's `REDIS_TLS_SKIP_VERIFY` refusal, so no
+    /// caller of this crate can disable verification in production by configuration alone.
     pub fn open_with_tls(cfg: RedisConfig, tls: TlsOptions) -> Result<Self, RedisError> {
+        let tb_env = std::env::var_os("TB_ENV")
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self::open_with_tls_in_env(cfg, tls, &tb_env)
+    }
+
+    /// [`Redis::open_with_tls`] with the `TB_ENV` value passed in (tests cannot set process
+    /// environment: `unsafe_code` is forbidden).
+    fn open_with_tls_in_env(
+        cfg: RedisConfig,
+        tls: TlsOptions,
+        tb_env: &str,
+    ) -> Result<Self, RedisError> {
+        if is_production_env(tb_env) && (tls.insecure || url_disables_verification(&cfg.url)) {
+            return Err(RedisError(
+                "insecure TLS verification (REDIS_TLS_SKIP_VERIFY or a `#insecure` URL) is not permitted when TB_ENV is production"
+                    .to_owned(),
+            ));
+        }
         if tls.root_ca_pem.is_none() && !tls.insecure {
             return Self::open(cfg);
         }
@@ -133,7 +188,22 @@ impl Redis {
     }
 
     /// Parse the URL. Never connects.
+    ///
+    /// A `rediss://…#insecure` URL (verification off) is refused when `TB_ENV` is production.
     pub fn open(cfg: RedisConfig) -> Result<Self, RedisError> {
+        let tb_env = std::env::var_os("TB_ENV")
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self::open_in_env(cfg, &tb_env)
+    }
+
+    fn open_in_env(cfg: RedisConfig, tb_env: &str) -> Result<Self, RedisError> {
+        if is_production_env(tb_env) && url_disables_verification(&cfg.url) {
+            return Err(RedisError(
+                "insecure TLS verification (a `#insecure` URL) is not permitted when TB_ENV is production"
+                    .to_owned(),
+            ));
+        }
         install_crypto_provider();
         let client = redis::Client::open(cfg.url.as_str())
             .map_err(|_| RedisError("invalid redis URL".to_owned()))?;
@@ -837,5 +907,103 @@ impl Redis {
         Ok(Subscription {
             stream: Box::pin(stream),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_url_guard_refuses_insecure_only_in_production() {
+        let bad = "rediss://cache.example:6380/#insecure";
+        assert!(refuse_insecure_url_in_env(bad, "production").is_err());
+        assert!(refuse_insecure_url_in_env(bad, " Prod ").is_err());
+        assert!(refuse_insecure_url_in_env(bad, "development").is_ok());
+        assert!(refuse_insecure_url_in_env("rediss://cache.example:6380/", "production").is_ok());
+        assert!(refuse_insecure_url_in_env("redis://cache.example:6379/", "production").is_ok());
+    }
+
+    fn cfg(url: &str) -> RedisConfig {
+        RedisConfig::guard(url)
+    }
+
+    fn insecure() -> TlsOptions {
+        TlsOptions {
+            root_ca_pem: None,
+            insecure: true,
+        }
+    }
+
+    fn refusal(result: Result<Redis, RedisError>) -> Option<String> {
+        result.err().map(|e| e.to_string())
+    }
+
+    /// F-5 regression: insecure verification is refused in production, whatever the spelling of TB_ENV.
+    #[test]
+    fn insecure_tls_is_refused_in_production() {
+        for env in [
+            "production",
+            "prod",
+            "PRODUCTION",
+            "Prod",
+            " production ",
+            "\tprod\n",
+        ] {
+            let message = refusal(Redis::open_with_tls_in_env(
+                cfg("rediss://redis.example:6380"),
+                insecure(),
+                env,
+            ));
+            let message = message.unwrap_or_else(|| panic!("TB_ENV={env:?} was not refused"));
+            assert!(message.contains("not permitted"), "{message}");
+            assert!(!message.contains("redis.example"), "{message}");
+        }
+    }
+
+    /// Other values (including an unset variable) keep the previous behaviour: insecure still builds a client.
+    #[test]
+    fn insecure_tls_is_unchanged_outside_production() {
+        for env in ["", "development", "dev", "staging", "test", "productionish", "prod-like"] {
+            assert!(
+                Redis::open_with_tls_in_env(cfg("rediss://redis.example:6380"), insecure(), env)
+                    .is_ok(),
+                "TB_ENV={env:?} must not be refused"
+            );
+        }
+    }
+
+    /// Verified TLS (no insecure flag, with or without a private CA) is never refused, in production too.
+    #[test]
+    fn verified_tls_and_plain_urls_are_not_refused_in_production() {
+        let default = TlsOptions::default();
+        assert!(
+            Redis::open_with_tls_in_env(cfg("rediss://redis.example:6380"), default, "production")
+                .is_ok()
+        );
+        assert!(
+            Redis::open_with_tls_in_env(
+                cfg("redis://redis.example:6379"),
+                TlsOptions::default(),
+                "prod"
+            )
+            .is_ok()
+        );
+    }
+
+    /// The `#insecure` URL fragment is the same switch spelled in the URL; refused in production.
+    #[test]
+    fn insecure_url_fragment_is_refused_in_production() {
+        let url = "rediss://redis.example:6380/#insecure";
+        assert!(refusal(Redis::open_in_env(cfg(url), "production")).is_some());
+        assert!(
+            refusal(Redis::open_with_tls_in_env(
+                cfg(url),
+                TlsOptions::default(),
+                "prod"
+            ))
+            .is_some()
+        );
+        assert!(Redis::open_in_env(cfg(url), "development").is_ok());
     }
 }

@@ -6,6 +6,7 @@ describe('describeDownloadError', () => {
     expect(describeDownloadError('NOT_FOUND')).toMatch(/no longer available/i);
     expect(describeDownloadError('NETWORK')).toMatch(/internet/i);
     expect(describeDownloadError('INCOMPLETE')).toMatch(/nothing was saved/i);
+    expect(describeDownloadError('TOO_LARGE')).toMatch(/larger than expected/i);
   });
   it('explains storage, permission and access problems', () => {
     expect(describeDownloadError('STORAGE')).toMatch(/space|Downloads/);

@@ -135,6 +135,7 @@ RUN npm run build -w @taskboard/web
 # wired.
 FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
 
+# Root-owned and read-only to the unprivileged nginx user: nginx only READS the docroot (no --chown).
 COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html
 
 # Release identity, served at GET /api/system/version (Caddy rewrites that path
@@ -147,3 +148,24 @@ ARG RELEASE_VERSION=
 RUN printf '{"application":"BlissWork","version":"%s","commit":"%s"}\n' \
       "${RELEASE_VERSION:-$VITE_BUILD_SHA}" "$VITE_BUILD_SHA" \
       > /usr/share/nginx/html/version.json
+
+# The base image only ever creates these paths at container startup, as root
+# (master process starting as root, dropping to the `nginx` worker user per
+# the `user nginx;` directive). Running the master itself as `nginx` from the
+# start skips that step, so nginx's own mkdir of /var/cache/nginx/*_temp and
+# its pid file both hit a root-owned, non-writable directory and nginx fails
+# to start (confirmed by actually running the image: "mkdir() \"/var/cache/
+# nginx/client_temp\" failed (13: Permission denied)"). Pre-create and chown
+# the exact paths nginx itself needs to write at runtime.
+RUN mkdir -p /var/cache/nginx/client_temp /var/cache/nginx/proxy_temp \
+             /var/cache/nginx/fastcgi_temp /var/cache/nginx/uwsgi_temp \
+             /var/cache/nginx/scgi_temp \
+ && touch /var/run/nginx.pid \
+ && chown -R nginx:nginx /var/cache/nginx /var/run/nginx.pid
+
+# Run as the unprivileged `nginx` user the base image already creates. Safe
+# only because infra/nginx/default.conf binds 8080 (non-root cannot bind <1024);
+# the matching upstream port change lives in infra/caddy/Caddyfile*. Verified
+# end-to-end by building this image and running it standalone — see
+# docs/security/AXEBOM_PHASE_11_APPS_WEB_DOCKERFILE_VERIFICATION_2026-12-29.md.
+USER nginx

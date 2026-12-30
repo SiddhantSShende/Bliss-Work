@@ -177,14 +177,19 @@ x-svc-defaults: &svc-defaults
   #   • cap_drop ALL: drop the entire default capability set.
   #   • read_only root + tmpfs /tmp: an exploit can't persist to disk; the only
   #     writable path is an in-memory /tmp (mounted secrets stay read-only).
-  # NOTE: `no-new-privileges` is intentionally NOT set — on this host's Docker it
-  # makes execve fail with EPERM for BOTH the Python venv console-script and the
-  # Go static binaries (an overlayfs/no_new_privs interaction). It's redundant
-  # here anyway: non-root uid 10001 + cap_drop ALL leaves nothing to escalate to.
+  #   • no-new-privileges: ENABLED. An earlier note here said it made execve fail
+  #     with EPERM on this host's Docker (venv console script + Go static binaries).
+  #     That could not be reproduced on 2026-12-29 (Docker 29.1.3, kernel 7.0.0-48,
+  #     overlayfs, AppArmor+seccomp default): all 14 app-tier images — and a real
+  #     doc-converter LibreOffice conversion — start and behave identically with and
+  #     without it (docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md).
+  #     If an older Docker/runtime reproduces the EPERM, drop this one line.
   # No per-service PID/CPU/memory limits (the VM is the boundary); doc-converter,
   # the untrusted-input sandbox, keeps its own pids/cpu/memory limits.
   cap_drop:
     - ALL
+  security_opt:
+    - no-new-privileges:true
   read_only: true
   tmpfs:
     - /tmp
@@ -297,6 +302,10 @@ services:
     # with --no-deps (Makefile deploy_web_publish) and never names web-builder.
     image: ${NGINX_IMAGE:-nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10}
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): master chowns temp dirs; workers run as nginx; listens on 8080.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
     depends_on:
       web-builder:
@@ -350,6 +359,10 @@ services:
     build: ./infra/caddy
     image: ${REGISTRY_PREFIX:-task-board}/caddy-waf:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): binds 80/443 only; non-root migration (B3) is separate.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
     ports:
       - "80:80"     # ACME HTTP-01 challenge + HTTP→HTTPS redirect (blissworknetwork.com)
@@ -444,6 +457,10 @@ services:
   coturn:
     image: coturn/coturn:4.6-alpine@sha256:e2bca2f79a4269d7240de5872ab60a9305013ad37296d2acf14f9510874346be
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): turnserver carries a file capability: it will not exec if NET_BIND_SERVICE is outside the bounding set.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     network_mode: host
     command: >-
       -n --log-file=stdout --no-cli --no-tlsv1 --no-tlsv1_1
@@ -532,6 +549,9 @@ services:
     # serving legacy /rtc, so cached clients keep working across the rollout.
     image: livekit/livekit-server:v1.13.5@sha256:3497163e15c48fef6e7830c78716f9e9d5edc28abf7aa90b61c86e93bbc306b1
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): all ports > 1024, TURN disabled.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     network_mode: host
     command: ["--config", "/etc/livekit/livekit.yaml"]
     environment:
@@ -586,6 +606,10 @@ services:
   postgres:
     image: postgres:17-alpine@sha256:dc17045ccfd343b49600570ea734b9c4991cf1c3f3302e67df51e3b402dd55c4
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): root entrypoint chown/chmod PGDATA then drops to postgres.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     # IN-TRANSIT TLS (PROD-ONLY): even though Postgres is internal to the compose
     # network, prod encrypts client↔DB traffic so a compromised co-tenant /
     # sidecar / packet capture on the bridge can't read credentials or row data.
@@ -701,6 +725,10 @@ services:
   redis:
     image: redis:7.4-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): root entrypoint chowns /data then drops to redis.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     # CALL RECORDING ONLY (profile `recording`, see `livekit-egress`): the host-networked
     # SFU cannot resolve `redis`, so it must reach the SAME instance egress uses at
     # 127.0.0.1:6379. That needs the loopback-only publish below, which changes this
@@ -839,6 +867,9 @@ services:
   kafka:
     image: apache/kafka:3.9.0@sha256:fbc7d7c428e3755cf36518d4976596002477e4c052d1f80b5b9eafd06d0fff2f
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): image already runs as uid 1000.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -1178,6 +1209,11 @@ services:
   clamav:
     image: clamav/clamav:stable
     restart: unless-stopped
+    # Hardening (2026-12-29, docs/security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md): root entrypoint chowns the signature DB then drops to clamav;
+    # healthy with exactly these capabilities on a disposable volume.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     networks: [extmail-scan]
     volumes:
       - clamav_db:/var/lib/clamav
@@ -1213,9 +1249,9 @@ services:
   #     Only messaging-svc also joins it, and reaches this at http://doc-converter:9000.
   #   • no published port, no volume.
   #
-  # `no-new-privileges` is intentionally NOT set, for the reason documented on
-  # x-svc-defaults (it breaks execve on this host); uid 10001 + cap_drop ALL leaves
-  # nothing to escalate to. NOTE RLIMIT_NPROC is not used in the image either: it
+  # `no-new-privileges` is set (see x-svc-defaults for why the old EPERM note was withdrawn);
+  # verified with a real LibreOffice DOCX→PDF conversion under cap_drop ALL + read_only.
+  # NOTE RLIMIT_NPROC is not used in the image either: it
   # counts per host UID and every service here is 10001 — the pids limit below is
   # the per-container bound.
   #
@@ -1237,6 +1273,8 @@ services:
       - /tmp:size=512m
     cap_drop:
       - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9000/healthz', timeout=2).status == 200 else 1)"]
       interval: 10s
@@ -1559,8 +1597,10 @@ services:
         reservations: { memory: 160M }
 
   otel-collector:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: otel/opentelemetry-collector-contrib:0.115.1
+    image: otel/opentelemetry-collector-contrib:0.115.1@sha256:d2da12c4336a79758826700be9e21ecf4a9f7d945b7f8a58ba55ee3fa45427c8
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
@@ -1568,9 +1608,17 @@ services:
     networks: [taskboard]
 
   prometheus:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: prom/prometheus:v3.1.0
+    image: prom/prometheus:v3.1.0@sha256:6559acbd5d770b15bb3c954629ce190ac3cbbdb2b7f1c30f0385c4e05104e218
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       # Bounded retention: this shares a disk with Postgres and the media
@@ -1600,9 +1648,17 @@ services:
   # actually page someone) needs somewhere to scrape a synthetic-call result
   # from at all times, not only when the observability profile is opted into.
   pushgateway:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: prom/pushgateway:v1.9.0
+    image: prom/pushgateway:v1.9.0@sha256:98a458415f8f5afcfd45622d289a0aa67063563bec0f90d598ebc76783571936
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9091/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     # Container keeps its native port 9091 — that's what prometheus.yml's
     # pushgateway scrape target uses in-network. Published on host 9099, NOT
     # 9091: the prometheus service above already owns host port 9091
@@ -1622,6 +1678,8 @@ services:
   #
   # All are read-only and stay on the private network — none publish a port.
   postgres-exporter:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
     # v0.16.0 predates PG17 (its bgwriter collector still queries
     # pg_stat_bgwriter.checkpoints_timed/checkpoints_req, which PG17 moved to
@@ -1643,8 +1701,10 @@ services:
     networks: [taskboard]
 
   redis-exporter:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: oliver006/redis_exporter:v1.67.0
+    image: oliver006/redis_exporter:v1.67.0@sha256:120f7ec77293459ccfdad66bb1db75ab72e8bfeab99f58b1cc2564cadcd7a9e7
     restart: unless-stopped
     environment:
       REDIS_ADDR: "redis://redis:6379"
@@ -1654,9 +1714,19 @@ services:
     networks: [taskboard]
 
   kafka-exporter:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: danielqsj/kafka-exporter:v1.8.0
+    image: danielqsj/kafka-exporter:v1.8.0@sha256:9b67b273d1e54052e7ce77c46ecd1c6619fdee7e2ed26717e6272806fbc94150
     restart: unless-stopped
+    healthcheck:
+      # Ready = the exporter answers AND it sees at least one broker (kafka_brokers >= 1), so a dead Kafka
+      # makes this unhealthy instead of being masked by a live-but-blind exporter.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9308/metrics | grep -Eq '^kafka_brokers [1-9]'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     command: ["--kafka.server=kafka:9092"]
     depends_on:
       kafka: { condition: service_healthy }
@@ -1701,9 +1771,17 @@ services:
     networks: [taskboard]
 
   alertmanager:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
     volumes:
       # PROD config, not alertmanager.yml (that one is the dev sink, which
@@ -1725,9 +1803,17 @@ services:
     networks: [taskboard]
 
   tempo:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: grafana/tempo:2.6.1
+    image: grafana/tempo:2.6.1@sha256:ef4384fce6e8ad22b95b243d8fc165628cda655376fd50e7850536ad89d71d50
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     command: ["-config.file=/etc/tempo/tempo.yaml"]
     volumes:
       - ./infra/observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
@@ -1735,18 +1821,34 @@ services:
     networks: [taskboard]
 
   loki:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: grafana/loki:3.3.2
+    image: grafana/loki:3.3.2@sha256:8af2de1abbdd7aa92b27c9bcc96f0f4140c9096b507c77921ffddf1c6ad6c48f
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     command: ["-config.file=/etc/loki/local-config.yaml"]
     volumes:
       - lokidata:/loki
     networks: [taskboard]
 
   grafana:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: *default-logging
-    image: grafana/grafana:11.4.0
+    image: grafana/grafana:11.4.0@sha256:d8ea37798ccc41061a62ab080f2676dda6bf7815558499f901bdb0f533a456fb
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on: [prometheus, loki, tempo]
     environment:
       # NOT anonymous-admin, unlike the dev stack. Bound to localhost, but a
@@ -2032,6 +2134,7 @@ services:
       - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/bridge.crt:/etc/nats/certs/bridge.crt:ro
       - ${NATS_CERTS_DIR:-./infra/nats/certs/region-a}/bridge.key:/etc/nats/certs/bridge.key:ro
     cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp]
     deploy:

@@ -1,4 +1,5 @@
 const { getDefaultConfig } = require('expo/metro-config');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const projectRoot = __dirname;
@@ -34,18 +35,41 @@ const upstreamResolve = config.resolver.resolveRequest;
 const sharedI18n = path.resolve(workspaceRoot, 'packages/app/src/i18n/index.ts');
 const mobileI18n = path.resolve(projectRoot, 'src/i18n/index.ts');
 
-// The lockfile holds two copies of these (apps/mobile's own, the ones autolinked into the Android/iOS
-// binary, and a hoisted newer one at the repo root that packages like @react-navigation resolve to).
+// The lockfile can hold two copies of these (apps/mobile's own, the ones autolinked into the Android/iOS
+// binary, and a hoisted newer one at the repo root that packages like @react-navigation resolve to), OR
+// npm can hoist all of them to the workspace root so apps/mobile/node_modules does not contain them at all.
 // The native-view libraries register views by name at startup, so loading both throws
 // "Tried to register two views with the same name RNCSafeAreaProvider / RNSVGCircle ..."; two copies of
-// react would split hooks/context. Pin every import of them to the app's own copy.
-const SINGLETONS = ['react', 'react-native-safe-area-context', 'react-native-screens', 'react-native-svg'];
-const singletonRoot = (name) => path.resolve(projectRoot, 'node_modules', name);
+// react would split hooks/context. Pin every import (root and subpaths) to ONE copy: the first directory
+// found walking node_modules up from projectRoot — exactly Node's lookup from the app root. That prefers
+// the workspace-local install when present and transparently uses the root-hoisted install when not.
+const SINGLETONS = [
+  'react-native-safe-area-context',
+  'react-native-screens',
+  'react-native-svg',
+  'react-native',
+  'react',
+];
+const singletonDirCache = new Map();
+const singletonDir = (name) => {
+  const cached = singletonDirCache.get(name);
+  if (cached) return cached;
+  for (let dir = projectRoot; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'node_modules', name);
+    if (fs.existsSync(path.join(candidate, 'package.json'))) {
+      singletonDirCache.set(name, candidate);
+      return candidate;
+    }
+    if (path.dirname(dir) === dir) break;
+  }
+  throw new Error(`metro.config: singleton "${name}" not found in node_modules from ${projectRoot} upwards`);
+};
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   const singleton = SINGLETONS.find((n) => moduleName === n || moduleName.startsWith(`${n}/`));
   if (singleton) {
-    return (upstreamResolve ?? context.resolveRequest)(context, moduleName.replace(singleton, singletonRoot(singleton)), platform);
+    const target = singletonDir(singleton) + moduleName.slice(singleton.length);
+    return (upstreamResolve ?? context.resolveRequest)(context, target, platform);
   }
   const m = /^@taskboard\/app\/lib\/(\w+)$/.exec(moduleName);
   if (m && SHARED_APP_LIB.has(m[1])) {

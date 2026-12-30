@@ -139,7 +139,7 @@ cat <<EOF
 
 Next steps:
   1. Mount ca.crt/server.crt/server.key into the region's nats-* containers at
-     /etc/nats/certs/ — see the `crossregion` profile in docker-compose.prod.yml.
+     /etc/nats/certs/ — see the \`crossregion\` profile in docker-compose.prod.yml.
   2. Point the region-bridge service at bridge.crt/bridge.key/ca.crt via
      NATS_TLS_CERT / NATS_TLS_KEY / NATS_TLS_CA.
   3. Set NATS_CLUSTER_PASSWORD / NATS_GATEWAY_PASSWORD in .env.prod (openssl

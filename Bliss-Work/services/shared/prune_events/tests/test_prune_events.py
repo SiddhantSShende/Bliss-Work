@@ -29,6 +29,11 @@ class FakeConn:
         self.executed = 0
 
     async def execute(self, _stmt, _params=None):
+        # prune_events issues one RLS-bypass `set_config` per connection before each DELETE/COUNT; the
+        # assertions below count the DELETEs only (this fake predates the bypass and the tests were
+        # silently skipped under pytest-asyncio 0.25, so the drift went unnoticed).
+        if "bypass_rls" in str(_stmt):
+            return FakeResult(rowcount=0, _scalar=0)
         n = self._batches[min(self.executed, len(self._batches) - 1)]
         self.executed += 1
         return FakeResult(rowcount=n, _scalar=sum(self._batches))

@@ -301,6 +301,8 @@ class IncomingCallModule(private val ctx: ReactApplicationContext) : ReactContex
         putExtra(EXTRA_CALL_ID, callId)
         putExtra(EXTRA_KIND, kind)
         putExtra(EXTRA_ACTION, action)
+        // Proof this intent was built by this app: MainActivity is exported, so it ignores call extras without it.
+        putExtra(IntentTrust.EXTRA_TOKEN, IntentTrust.sign(ctx, "call", callId, kind, action))
       }
 
     private fun ensureChannel(ctx: Context) {
@@ -361,6 +363,9 @@ class IncomingCallModule(private val ctx: ReactApplicationContext) : ReactContex
       val kind = intent.getStringExtra(EXTRA_KIND) ?: "direct"
       // Handle each launch once: the same intent is redelivered on recreation.
       intent.removeExtra(EXTRA_CALL_ID)
+      // MainActivity is exported: only act (show over the lock screen, turn the screen on, tell JS) for an intent
+      // our own incoming-call PendingIntent built. A foreign app's extras are dropped before any of that.
+      if (!IntentTrust.verify(activity, intent.getStringExtra(IntentTrust.EXTRA_TOKEN), "call", callId, kind, action)) return
       setShowOverLockScreen(activity, true)
       // Answering silences the ring immediately; 'open' keeps ringing until the
       // call controller says the ring is over.

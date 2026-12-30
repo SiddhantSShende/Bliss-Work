@@ -45,7 +45,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Errors are rejected with a short CODE the JS side maps to words: EXPIRED (401/403/410 — the signed link
  * ran out), NOT_FOUND, HTTP_<status>, NETWORK, INCOMPLETE, STORAGE, PERMISSION, CANCELLED, BAD_URL,
- * ALREADY_RUNNING.
+ * ALREADY_RUNNING, TOO_LARGE.
+ *
+ * Hardening (security finding F-12): only https links are accepted (a signed link is always https; http and every
+ * other scheme are BAD_URL), and the number of bytes written is bounded by maxAllowedBytes() — a declared
+ * Content-Length over the bound is refused before anything is written, and a body that runs past it (including a
+ * chunked body with no length) is aborted and cleaned up as TOO_LARGE, so a wrong or hostile link cannot fill Downloads.
  */
 class AttachmentDownloadModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
 
@@ -88,7 +93,9 @@ class AttachmentDownloadModule(private val reactContext: ReactApplicationContext
 
   private fun run(id: String, url: String, rawName: String, rawMime: String, expectedBytes: Long, cancel: AtomicBoolean, promise: Promise) {
     val parsed = try { URL(url) } catch (e: Exception) { throw DownloadFailure("BAD_URL", "Invalid download link.") }
-    if (parsed.protocol != "https" && parsed.protocol != "http") throw DownloadFailure("BAD_URL", "Invalid download link.")
+    // https only: the signed link is minted by our API over https; a cleartext or other-scheme link is never legitimate.
+    if (!parsed.protocol.equals("https", ignoreCase = true)) throw DownloadFailure("BAD_URL", "Invalid download link.")
+    val maxBytes = maxAllowedBytes(expectedBytes)
 
     val name = safeFileName(rawName)
     val mime = resolveMime(name, rawMime)
@@ -114,6 +121,7 @@ class AttachmentDownloadModule(private val reactContext: ReactApplicationContext
         else -> throw DownloadFailure("HTTP_$status", "The server answered $status.")
       }
       val headerLength = conn.contentLengthLong
+      if (headerLength > maxBytes) throw DownloadFailure("TOO_LARGE", "The file is larger than expected.")
       val total = if (headerLength > 0) headerLength else if (expectedBytes > 0) expectedBytes else -1L
 
       var finalName = name
@@ -151,6 +159,7 @@ class AttachmentDownloadModule(private val reactContext: ReactApplicationContext
             if (n < 0) break
             sink.write(buffer, 0, n)
             written += n
+            if (written > maxBytes) throw DownloadFailure("TOO_LARGE", "The file is larger than expected.")
             val now = System.nanoTime()
             if (now - lastEmit > 100_000_000L) {
               lastEmit = now
@@ -207,6 +216,24 @@ class AttachmentDownloadModule(private val reactContext: ReactApplicationContext
   }
 
   companion object {
+    /** Absolute ceiling for one download: 10x the default server upload limit (MEDIA_MAX_BYTES = 100 MiB, which operators may raise). */
+    const val ABSOLUTE_MAX_BYTES = 1024L * 1024L * 1024L
+
+    /** Slack over the size the app expects, for metadata that is a little off: the larger of double the size or +8 MiB. */
+    private const val MIN_SLACK_BYTES = 8L * 1024L * 1024L
+
+    /**
+     * The most bytes one download may write. With a known size (the attachment's own size from the message) it is the
+     * larger of 2x that size and that size + 8 MiB, never above ABSOLUTE_MAX_BYTES; with an unknown size (0 or less)
+     * it is ABSOLUTE_MAX_BYTES. A legitimate attachment never exceeds the server's upload limit, which is below both.
+     */
+    fun maxAllowedBytes(expectedBytes: Long): Long {
+      // Also guards the arithmetic below against overflow for an absurd declared size.
+      if (expectedBytes <= 0L || expectedBytes >= ABSOLUTE_MAX_BYTES / 2) return ABSOLUTE_MAX_BYTES
+      val padded = maxOf(expectedBytes * 2, expectedBytes + MIN_SLACK_BYTES)
+      return minOf(padded, ABSOLUTE_MAX_BYTES)
+    }
+
     /** Keep the name people gave the file; only drop what the file system can't hold. Extension is preserved. */
     fun safeFileName(raw: String): String {
       val base = raw.substringAfterLast('/').substringAfterLast('\\')

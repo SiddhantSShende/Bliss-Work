@@ -40,7 +40,7 @@ RF="${REPLICATION_FACTOR:-1}"
 NOTIFICATION_PARTITIONS="${NOTIFICATION_PARTITIONS:-${PARTITIONS}}"
 
 echo "Waiting for Kafka at ${BROKER}..."
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if /opt/kafka/bin/kafka-topics.sh --bootstrap-server "${BROKER}" --list >/dev/null 2>&1; then
     break
   fi

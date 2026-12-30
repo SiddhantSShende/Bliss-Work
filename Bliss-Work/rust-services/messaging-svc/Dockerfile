@@ -26,12 +26,12 @@ RUN apt-get update \
  && mkdir -p /app /migrations /var/lib/blisswork/media \
  && chown -R app:app /app /migrations /var/lib/blisswork
 WORKDIR /app
-COPY --chown=app:app --from=build /out/messaging-svc /app/messaging-svc
-COPY --chown=app:app --from=build /out/prune-event-tables /app/prune-event-tables
-COPY --chown=app:app --from=build /out/gc-attachments /app/gc-attachments
-COPY --chown=app:app --from=build /out/redrive-dead-letters /app/redrive-dead-letters
-COPY --chown=app:app --from=build /out/backfill-threads /app/backfill-threads
-COPY --chown=app:app services/messaging-svc/migrations /migrations
+COPY --from=build /out/messaging-svc /app/messaging-svc
+COPY --from=build /out/prune-event-tables /app/prune-event-tables
+COPY --from=build /out/gc-attachments /app/gc-attachments
+COPY --from=build /out/redrive-dead-letters /app/redrive-dead-letters
+COPY --from=build /out/backfill-threads /app/backfill-threads
+COPY services/messaging-svc/migrations /migrations
 VOLUME ["/var/lib/blisswork/media"]
 USER app
 EXPOSE 8004

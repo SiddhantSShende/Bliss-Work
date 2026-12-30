@@ -151,7 +151,7 @@
 		#     site: a static installer has no injection surface. nginx serves
 		#     them from /srv/downloads (see infra/nginx/default.conf).
 		@downloads path /downloads /downloads/*
-		reverse_proxy @downloads nginx:80
+		reverse_proxy @downloads nginx:8080
 
 		# 1c) Chat attachment upload + download → messaging-svc. Placed BEFORE
 		#     coraza_waf (and terminal), for the same reason as the installers
@@ -242,7 +242,7 @@
 		# ports or config. Kept in lock-step with infra/caddy/Caddyfile.
 		handle /api/system/version {
 			rewrite * /version.json
-			reverse_proxy nginx:80
+			reverse_proxy nginx:8080
 		}
 
 		# AEIV billing webhook (server-to-server). The public URL is the one AEIV is
@@ -378,7 +378,7 @@
 		#    a blob: iframe, and a header CSP is enforced independently of the
 		#    <meta> one (default-src 'self' does not cover blob:).
 		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# Security headers. HSTS is safe because every route is HTTPS-only here.
@@ -407,7 +407,7 @@ blissworknetwork.com {
 	# returning the index.html shell under an *.exe filename.
 	@downloads path /downloads /downloads/*
 	handle @downloads {
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# Everything else is the SPA.

@@ -1,5 +1,5 @@
 # ── Build stage ──────────────────────────────────────────────────────────────
-FROM golang:1.26-alpine@sha256:3ad57304ad93bbec8548a0437ad9e06a455660655d9af011d58b993f6f615648 AS build
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS build
 WORKDIR /src
 
 # ── BUILD CONTEXT IS THE REPOSITORY ROOT, not services/ws-gateway ───────────
@@ -49,10 +49,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
 
 # ── Final stage ──────────────────────────────────────────────────────────────
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
-RUN apk add --no-cache wget ca-certificates
-
-# Unprivileged runtime user/group.
-RUN adduser -D -u 10001 app
+# Unprivileged runtime user/group (created in the same layer as the package install).
+RUN apk add --no-cache wget ca-certificates \
+ && adduser -D -u 10001 app
 
 COPY --from=build /out/ws-gateway /usr/local/bin/ws-gateway
 COPY --from=build /out/delivery-svc /usr/local/bin/delivery-svc

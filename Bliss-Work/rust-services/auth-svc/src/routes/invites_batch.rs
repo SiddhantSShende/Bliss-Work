@@ -298,6 +298,11 @@ pub fn parse_multipart(
         } else {
             next
         };
+        // A part with no body and no CRLF before the next delimiter ends before it starts (`data_end < data_start`):
+        // malformed, so refuse the whole body (the caller reports the file as missing) instead of panicking on the slice.
+        if data_end < data_start {
+            return None;
+        }
         let disposition = headers
             .lines()
             .find(|l| l.to_lowercase().starts_with("content-disposition"))?
@@ -562,6 +567,24 @@ mod tests {
             ("file", Some("a.csv"))
         );
         assert_eq!(parts[0].2, b"email\r\na@b.co");
+    }
+
+    /// F-1 regression: a part whose body is empty and has no CRLF before the next
+    /// delimiter used to make `data_end < data_start` and panic on the slice. It must
+    /// now be refused as an unparsable body (`None`) rather than panic.
+    #[test]
+    fn multipart_empty_part_body_does_not_panic() {
+        let body = b"--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.csv\"\r\n\r\n--XX--\r\n";
+        assert!(parse_multipart("multipart/form-data; boundary=XX", body).is_none());
+    }
+
+    /// An empty part that is well formed (CRLF before the delimiter) still parses, as an empty file.
+    #[test]
+    fn multipart_well_formed_empty_part_still_parses_as_empty() {
+        let body = b"--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.csv\"\r\n\r\n\r\n--XX--\r\n";
+        let parts = parse_multipart("multipart/form-data; boundary=XX", body).expect("parts");
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].2.is_empty());
     }
 
     #[test]

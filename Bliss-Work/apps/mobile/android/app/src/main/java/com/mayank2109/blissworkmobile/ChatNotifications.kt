@@ -455,6 +455,8 @@ object ChatNotifications {
       data = Uri.parse("blisswork-chat://open/${thread.kind}/${thread.id}")
       putThreadExtras(thread)
       putExtra(EXTRA_OPEN, true)
+      // Proof this intent was built by this app: MainActivity is exported, so a tap without it is ignored.
+      putExtra(IntentTrust.EXTRA_TOKEN, IntentTrust.sign(ctx, "chat", thread.kind, thread.id))
     }
 
   private fun Intent.putThreadExtras(thread: ChatThread) {

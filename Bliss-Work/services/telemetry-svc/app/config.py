@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import ssl
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
@@ -185,6 +186,15 @@ class Settings(BaseSettings):
     vault_token: str = ""
 
     tb_env: str = "development"
+
+    @model_validator(mode="after")
+    def _validate_rollup_timezone(self) -> "Settings":
+        # rollup_timezone is interpolated into SQL text by the rollup and prune jobs
+        # (AT TIME ZONE '<tz>' cannot take a bind parameter), so it must be a plain
+        # IANA name: letters, digits and _ + - / only. Anything else fails startup.
+        if not re.fullmatch(r"[A-Za-z0-9_+\-/]{1,64}", self.rollup_timezone):
+            raise ValueError("ROLLUP_TIMEZONE must be an IANA timezone name (e.g. UTC, Asia/Kolkata)")
+        return self
 
     @model_validator(mode="after")
     def _validate_interval_retention(self) -> "Settings":

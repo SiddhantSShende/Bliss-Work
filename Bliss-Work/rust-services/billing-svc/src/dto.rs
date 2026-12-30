@@ -383,15 +383,26 @@ fn parse_datetime_string(
     if b.len() < 10 {
         return Err(bad("input is too short"));
     }
-    let year = digits(&text[0..4]).ok_or_else(|| bad("invalid character in year"))?;
+    // `str::get` is `None` when a range does not fall on char boundaries (a multi-byte character in the first ten
+    // bytes), where `&text[a..b]` would panic: such input is simply an invalid date.
+    let year = text
+        .get(0..4)
+        .and_then(digits)
+        .ok_or_else(|| bad("invalid character in year"))?;
     if b[4] != b'-' {
         return Err(bad("invalid character in year"));
     }
-    let month = digits(&text[5..7]).ok_or_else(|| bad("invalid character in month"))?;
+    let month = text
+        .get(5..7)
+        .and_then(digits)
+        .ok_or_else(|| bad("invalid character in month"))?;
     if b[7] != b'-' {
         return Err(bad("invalid character in month"));
     }
-    let day = digits(&text[8..10]).ok_or_else(|| bad("invalid character in day"))?;
+    let day = text
+        .get(8..10)
+        .and_then(digits)
+        .ok_or_else(|| bad("invalid character in day"))?;
     if !(1..=12).contains(&month) {
         return Err(bad("month value is outside expected range of 1-12"));
     }
@@ -486,6 +497,22 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    /// F-2 regression: a multi-byte character straddling a byte-offset slice boundary in the
+    /// first ten bytes used to panic in `parse_datetime_string`; it must be a parse error.
+    #[test]
+    fn created_at_non_ascii_prefix_is_an_error_not_a_panic() {
+        for s in [
+            "aaa\u{e9}123456",
+            "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+            "2026-1\u{e9}-23",
+            "2026-11-\u{e9}3T00:00:00Z",
+            "2026-11-23\u{e9}00:00:00Z",
+        ] {
+            let err = parse_datetime_local_date(&json!(s)).unwrap_err();
+            assert_eq!(err.kind, "datetime_parsing", "input {s:?}");
+        }
     }
 
     #[test]

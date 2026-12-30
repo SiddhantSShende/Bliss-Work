@@ -11,3 +11,8 @@ dependencies = ["sqlalchemy"]
 
 [tool.setuptools]
 py-modules = ["prune_events"]
+
+[tool.pytest.ini_options]
+# async tests are unmarked: without this, pytest 9 fails them ("async def functions are not natively supported")
+# and pytest 8 + pytest-asyncio 0.25 silently SKIPPED them.
+asyncio_mode = "auto"

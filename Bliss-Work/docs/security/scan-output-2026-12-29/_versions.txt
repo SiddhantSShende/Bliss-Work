@@ -1,0 +1,4 @@
+osv-scanner version: 2.8.1
+osv-scalibr version: 0.5.4
+v8.30.1
+Version: 0.77.0

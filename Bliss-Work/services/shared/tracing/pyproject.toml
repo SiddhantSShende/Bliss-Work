@@ -11,7 +11,7 @@ dependencies = [
     # Only opentelemetry.propagate / opentelemetry.trace (the core API) are
     # used here — every consuming service already pulls this transitively via
     # opentelemetry-sdk, pinned to the same release train.
-    "opentelemetry-api==1.44.0",
+    "opentelemetry-api==1.46.0",
 ]
 
 [tool.setuptools]

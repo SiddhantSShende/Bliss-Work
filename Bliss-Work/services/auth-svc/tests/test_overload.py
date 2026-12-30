@@ -157,6 +157,20 @@ async def test_a_hostile_request_id_cannot_break_out_of_the_json_body():
     await busy
 
 
+async def test_control_and_8bit_bytes_in_request_id_are_dropped_not_echoed():
+    app, gate, _ = gated_app()
+    mw = AdmissionControlMiddleware(app, max_inflight=1)
+    busy = asyncio.create_task(mw(scope(), _receive, Sink()))
+    await asyncio.sleep(0.01)
+    sink = Sink()
+    await mw(scope(headers=[(b"x-request-id", b"ab\tc\x01d\x7fe\xe9f\"g\\h")]), _receive, sink)
+    parsed = json.loads(sink.body)  # strict JSON: a raw TAB / control byte would make this raise
+    assert parsed["error"]["requestId"] == 'abcdef"g\\h'  # printable ASCII kept; json.dumps escapes quote/backslash
+    assert sink.headers["x-request-id"] == 'abcdef"g\\h'
+    gate.set()
+    await busy
+
+
 async def test_loop_lag_monitor_sees_a_blocked_loop_and_recovers():
     m = LoopLagMonitor(interval=0.02, threshold=0.1)
     m.start()

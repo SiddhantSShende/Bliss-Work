@@ -36,3 +36,9 @@ RUN cargo install --locked cargo-deny cargo-audit \
 # caller's uid, which has no passwd entry, so HOME must be a writable path.
 ENV HOME=/tmp CARGO_HOME=/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 WORKDIR /work
+
+# Default to non-root for anyone who runs this image directly (without
+# tools/dev/cargo.sh's `--user $(id -u):$(id -g)`). `docker run --user` always
+# overrides a Dockerfile USER, so this changes nothing for the documented
+# wrapper-script path and only raises the default for ad-hoc invocations.
+USER 1000:1000

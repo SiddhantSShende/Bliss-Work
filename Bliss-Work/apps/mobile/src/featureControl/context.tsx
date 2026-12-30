@@ -11,7 +11,7 @@ import type { ControllerState } from '@taskboard/app/lib/featureControl/controll
 import type { ClientConfigNotice } from '@taskboard/app/lib/featureControl/schema';
 
 export interface MobileFeatureControlValue {
-  /** False without a provider: nothing fetched, everything at its fallback (enabled). */
+  /** False without a provider: nothing fetched, every feature at its catalogue fallback (`DEFAULT_FEATURES`). */
   active: boolean;
   platform: 'android' | 'ios';
   features: FeatureMap;
@@ -57,7 +57,7 @@ export function useMobileFeatureControl(): MobileFeatureControlValue {
   return useContext(Ctx);
 }
 
-/** Is this registered capability on? Safe anywhere; without a provider it is on. */
+/** Is this registered capability on? Safe anywhere; without a provider it returns the catalogue fallback. */
 export function useMobileFeature(id: FeatureId): boolean {
   return useContext(Ctx).features[id];
 }

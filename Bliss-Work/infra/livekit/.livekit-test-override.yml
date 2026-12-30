@@ -6,11 +6,24 @@ services:
     image: livekit/livekit-server:v1.8.0
     restart: unless-stopped
     command: ["--dev", "--bind", "0.0.0.0"]
+    # Same hardening and probe the production livekit service uses (docker-compose.prod.yml):
+    # the server binds ports above 1024 only, so it needs no capability.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
     environment:
       LIVEKIT_KEYS: "devkey: devsecretdevsecretdevsecretdevsecret32"
     ports:
       - "127.0.0.1:7880:7880"
 
+  # Overlay on the dev stack's messaging-svc: cap_drop / no-new-privileges / healthcheck are inherited from
+  # the base service (docker-compose.yml, via x-svc-defaults). Do NOT repeat them here: compose rejects the
+  # merged list when an identical item appears twice (`security_opt items at 0 and 1 are equal`).
   messaging-svc:
     environment:
       LIVEKIT_API_KEY: devkey

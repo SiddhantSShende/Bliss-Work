@@ -21,6 +21,7 @@ Health, readiness and metrics endpoints are never refused: an overloaded pod mus
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 from collections import deque
@@ -174,12 +175,20 @@ class AdmissionControlMiddleware:
         rid = ""
         for k, v in scope["headers"]:
             if k == b"x-request-id":
-                rid = v.decode("latin-1")[:128]
+                # Echoed back in a header and a JSON body: keep printable ASCII only (no control
+                # characters, no 8-bit bytes), then let json.dumps do the string escaping.
+                rid = "".join(c for c in v.decode("latin-1")[:128] if " " <= c <= "~")
                 break
         rid = rid or uuid.uuid4().hex
-        body = (
-            '{"error":{"code":"service_overloaded","message":"service is temporarily overloaded, '
-            'retry shortly","requestId":"%s"}}' % rid.replace('"', "").replace("\\", "")
+        body = json.dumps(
+            {
+                "error": {
+                    "code": "service_overloaded",
+                    "message": "service is temporarily overloaded, retry shortly",
+                    "requestId": rid,
+                }
+            },
+            separators=(",", ":"),
         ).encode()
         await send(
             {

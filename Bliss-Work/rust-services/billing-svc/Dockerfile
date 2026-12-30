@@ -24,8 +24,8 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp app \
  && mkdir -p /app /migrations && chown app:app /app /migrations
 WORKDIR /app
-COPY --chown=app:app --from=build /out/billing-svc /app/billing-svc
-COPY --chown=app:app services/billing-svc/migrations /migrations
+COPY --from=build /out/billing-svc /app/billing-svc
+COPY services/billing-svc/migrations /migrations
 USER app
 EXPOSE 8010
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

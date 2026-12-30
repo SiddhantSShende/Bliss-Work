@@ -100,9 +100,9 @@ install_docker_user_allowlist \
 
 cat <<NOTE
 
-Now add the port publish itself — it is NOT in the `crossregion` profile of
+Now add the port publish itself — it is NOT in the \`crossregion\` profile of
 docker-compose.prod.yml by default (see the note above its nats-a-1 service). Make it a
-documented one-line `ports:` edit to whichever nats-a-N service the peer dials
+documented one-line \`ports:\` edit to whichever nats-a-N service the peer dials
 ("${GATEWAY_PORT}:${GATEWAY_PORT}"), applied at deploy time. Do this AFTER the
 allowlist above is live, never before.
 

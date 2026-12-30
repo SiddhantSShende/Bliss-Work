@@ -11,7 +11,7 @@ N="bwlab-roles-$$"; pass=0; fail=0
 cleanup() { docker rm -f "$N" >/dev/null 2>&1 || true; }; trap cleanup EXIT
 docker run -d --rm --name "$N" --network none --tmpfs /var/lib/postgresql/data:rw,size=256m \
   -v "$REPO/infra/postgres/init:/docker-entrypoint-initdb.d:ro" -e POSTGRES_USER=taskboard -e POSTGRES_PASSWORD=labadmin postgres:17-alpine -c fsync=off >/dev/null
-for i in $(seq 1 90); do docker exec "$N" pg_isready -U taskboard >/dev/null 2>&1 && [ "$(docker logs "$N" 2>&1 | grep -c 'ready to accept connections')" -ge 2 ] && break; sleep 1; done
+for _ in $(seq 1 90); do docker exec "$N" pg_isready -U taskboard >/dev/null 2>&1 && [ "$(docker logs "$N" 2>&1 | grep -c 'ready to accept connections')" -ge 2 ] && break; sleep 1; done
 ok() { if [ "$2" = "$3" ]; then echo "PASS - $1"; pass=$((pass+1)); else echo "FAIL - $1 (got '$2', want '$3')"; fail=$((fail+1)); fi; }
 adm() { docker exec -e PGPASSWORD=labadmin "$N" psql -h 127.0.0.1 -U taskboard -d postgres -qAt -v ON_ERROR_STOP=1 -c "$1"; }
 ROLES="auth task messaging notification email integrations telemetry sticky billing"

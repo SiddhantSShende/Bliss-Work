@@ -1,0 +1,14 @@
+# Phase F2 — fixes for the language-coverage findings (2026-12-29)
+
+Written by the coordinator after the implementing agent was stopped by a VM restart before it wrote its report. Everything below was re-verified by the coordinator after the restart; nothing is deployed.
+
+| Finding | Change | Test evidence | Status |
+|---|---|---|---|
+| F-1 auth-svc `parse_multipart` panic | `if data_end < data_start { return None; }` in `rust-services/auth-svc/src/routes/invites_batch.rs` | new `multipart_empty_part_body_does_not_panic` and `multipart_well_formed_empty_part_still_parses_as_empty`; `cargo test -p auth-svc --lib` = 177 passed, 1 ignored | FIXED_TESTED (fail-before not re-demonstrated by me; the agent's pre-fix reproduction is in the F report) |
+| F-2 billing-svc `parse_datetime_string` | `text.get(a..b).and_then(digits)` instead of `&text[a..b]` | new `created_at_non_ascii_prefix_is_an_error_not_a_panic` (5 inputs → `datetime_parsing` error); `cargo test -p billing-svc --lib` = 51 passed | FIXED_TESTED |
+| F-5 bliss-redis insecure TLS | `Redis::open_with_tls` refuses `insecure` or a `#insecure` URL when `TB_ENV` is `production`/`prod` (trim, case-insensitive); testable core `open_with_tls_in_env` | 4 new tests pass (`insecure_tls_is_refused_in_production`, `insecure_url_fragment_is_refused_in_production`, `verified_tls_and_plain_urls_are_not_refused_in_production`, `insecure_tls_is_unchanged_outside_production`); `cargo test -p ws-gateway` = 204 + 8 + 1 passed | FIXED_TESTED |
+| F-12 attachment downloader | https only; byte ceiling `maxAllowedBytes` (max(2×expected, expected+8 MiB), absolute 1 GiB, 1 GiB when unknown) → `TOO_LARGE` before/while writing | JS error-mapping tests in `apps/mobile` (`downloadErrors.test.ts`) pass; Kotlin not compiled | FIXED_NOT_TESTED |
+| F-11 / F-13 exported MainActivity trusts extras | new `IntentTrust.kt` (HMAC-SHA256 token, random 256-bit key in private SharedPreferences, constant-time compare) signed into the app's own call and chat PendingIntents (`IncomingCallModule`, `ChatNotifications`) and verified before `setShowOverLockScreen`/`chatNotificationTap` | source-assertion jest test `androidNativeHardening.test.ts` passes; full `apps/mobile` jest after the restart: 133 of 134 suites pass (the one failing suite, `featureControl/provider.test.tsx`, 3 tests, was failing identically before these edits in the same harness). Kotlin can not be compiled here and no device was available | FIXED_NOT_TESTED — needs a device test of incoming call (foreground, background, after process death), notification tap, and a foreign-app intent |
+
+Not changed: F-4 (SEC-01, Go-only ticket implementation), F-9, F-14 (needs release build), F-15, F-16 (needs a signing certificate), F-17, F-18, F-19.
+Residual risk of the Android change: notifications posted by an older build carry no token; tapping one opens the app but does not deep-link/ring (documented in `IntentTrust.kt`).

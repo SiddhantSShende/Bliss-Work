@@ -134,11 +134,13 @@ class ChatNotificationModule(private val ctx: ReactApplicationContext) : ReactCo
 
     /** From MainActivity.onCreate / onNewIntent: a chat notification was tapped. */
     @JvmStatic
-    fun onActivityIntent(@Suppress("UNUSED_PARAMETER") activity: Activity, intent: Intent?) {
+    fun onActivityIntent(activity: Activity, intent: Intent?) {
       if (intent == null || !intent.getBooleanExtra(ChatNotifications.EXTRA_OPEN, false)) return
       val thread = ChatNotifications.threadFrom(intent) ?: return
       // Handle each tap once: the same intent is redelivered on activity recreation.
       intent.removeExtra(ChatNotifications.EXTRA_OPEN)
+      // MainActivity is exported: only a tap on a notification this app posted (it carries the token) may navigate.
+      if (!IntentTrust.verify(activity, intent.getStringExtra(IntentTrust.EXTRA_TOKEN), "chat", thread.kind, thread.id)) return
       val tap = Tap(thread.kind, thread.id, thread.peerId, thread.peerName, thread.channelName)
       val m = instance?.get()
       if (m != null && m.ctx.hasActiveReactInstance()) {

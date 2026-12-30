@@ -68,7 +68,7 @@ if [ "$1" = "--nats" ]; then
 fi
 
 }
-checks 2>&1 | tee "$T"
+checks "$@" 2>&1 | tee "$T"
 found=$(grep -c '^FOUND:' "$T")
 
 sec "summary"

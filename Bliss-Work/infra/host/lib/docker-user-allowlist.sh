@@ -185,7 +185,9 @@ install_docker_user_allowlist() {
   fi
 
   # ── 4. Splice it into after.rules (replace-or-append, never duplicate) ───
-  local backup="${after_rules}.blisswork-$(date +%Y%m%d%H%M%S).bak"
+  local backup stamp
+  stamp="$(date +%Y%m%d%H%M%S)"
+  backup="${after_rules}.blisswork-${stamp}.bak"
   cp -a "${after_rules}" "${backup}"
   _dul_log "Backed up ${after_rules} → ${backup}"
 

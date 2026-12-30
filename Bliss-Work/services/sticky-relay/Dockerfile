@@ -1,5 +1,5 @@
 # ── Build stage ───────────────────────────────────────────────────────────
-FROM golang:1.26-alpine@sha256:3ad57304ad93bbec8548a0437ad9e06a455660655d9af011d58b993f6f615648 AS build
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS build
 WORKDIR /src
 
 # ── BUILD CONTEXT IS THE REPOSITORY ROOT, not services/sticky-relay ────────
@@ -34,13 +34,14 @@ FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6
 RUN apk add --no-cache wget ca-certificates
 
 # Unprivileged runtime user/group.
-# /app is created and owned by `app` here, and each binary is copied with --chown,
-# rather than a trailing `RUN chown -R /app`: that RUN would store a second full copy
-# of every binary in its own layer (82 MB of dead weight in messaging-svc).
+# /app is created and owned by `app` here. The binaries are copied WITHOUT --chown, so they
+# stay root-owned, mode 0755 (executable, not writable by the runtime user — the process never
+# writes under /app). That also avoids a trailing `RUN chown -R /app`, which would store a
+# second full copy of every binary in its own layer (82 MB of dead weight in messaging-svc).
 RUN adduser -D -u 10001 app && mkdir -p /app && chown app:app /app
 
 WORKDIR /app
-COPY --chown=app:app --from=build /out/sticky-relay /app/sticky-relay
+COPY --from=build /out/sticky-relay /app/sticky-relay
 
 USER app
 

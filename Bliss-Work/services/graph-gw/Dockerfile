@@ -70,9 +70,10 @@ ENV NODE_ENV=production \
     npm_config_update_notifier=false
 
 # Non-root, matching the uid the other service images run as.
-# /workspace is created and owned by appuser here and every COPY below uses
-# --chown, instead of a trailing `RUN chown -R /workspace`: that RUN stored a
-# second full copy of node_modules (344 MB) in its own layer.
+# /workspace is created and owned by appuser here. The COPYs below do NOT use --chown: the
+# application tree stays root-owned and read-only to the runtime user (the service never writes
+# under it; tsx's cache goes to the OS temp dir), and a trailing `RUN chown -R /workspace`
+# would store a second full copy of node_modules (344 MB) in its own layer.
 RUN addgroup -g 10001 -S appuser && adduser -u 10001 -S appuser -G appuser \
     && mkdir -p /workspace && chown appuser:appuser /workspace
 
@@ -84,10 +85,10 @@ WORKDIR /workspace
 # pipeline for one service would make it the only workspace that needs one, and
 # would put a second copy of the DTOs on disk to drift from the first. tsx is a
 # pinned dependency, not a dev convenience, for exactly that reason.
-COPY --chown=appuser:appuser --from=build /workspace/node_modules      ./node_modules
-COPY --chown=appuser:appuser --from=build /workspace/package.json      ./package.json
-COPY --chown=appuser:appuser --from=build /workspace/packages/shared   ./packages/shared
-COPY --chown=appuser:appuser --from=build /workspace/services/graph-gw ./services/graph-gw
+COPY --from=build /workspace/node_modules      ./node_modules
+COPY --from=build /workspace/package.json      ./package.json
+COPY --from=build /workspace/packages/shared   ./packages/shared
+COPY --from=build /workspace/services/graph-gw ./services/graph-gw
 
 USER appuser
 

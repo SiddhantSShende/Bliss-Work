@@ -50,7 +50,7 @@ if [ -z "$MOUNT" ]; then
   exit 1
 fi
 
-read -r FS_SIZE FS_USED FS_AVAIL FS_PCT <<<"$(
+read -r FS_SIZE _ FS_AVAIL FS_PCT <<<"$(
   dkr run --rm -v "$VOLUME:/v" --entrypoint sh alpine:3.20 -c \
     "df -P /v | awk 'NR==2 {gsub(/%/,\"\",\$5); print \$2, \$3, \$4, \$5}'" 2>/dev/null
 )"

@@ -65,7 +65,7 @@ volumes: { media: {} }
 networks: { default: { internal: true } }
 EOF
 C up -d >/dev/null 2>&1 || { echo "cannot start the disposable stack"; exit 2; }
-for i in $(seq 1 90); do C exec -T postgres pg_isready -h 127.0.0.1 -U taskboard >/dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 1 90); do C exec -T postgres pg_isready -h 127.0.0.1 -U taskboard >/dev/null 2>&1 && break; sleep 1; done
 sleep 2
 for r in auth_user task_user messaging_user notification_user email_user integrations_user telemetry_user sticky_user billing_user; do
   psqlx -d postgres -c "CREATE ROLE $r LOGIN PASSWORD 'selftest'" >/dev/null
@@ -226,7 +226,7 @@ check "  ... auth-svc refuses it (backup_restore_failed)" verify_py "$R2" "$A" b
 
 # corrupt media / missing dependency: artifacts RE-SIGNED so their checksums match, but the content is bad -> only a real restore can tell
 resign() {  # dir : rebuild manifest (same id/times) from the files in dir and sign it with the host key
-  local d="$1" old new id created completed
+  local d="$1" old id created completed
   old="$(newest "$d" 'bk-*.manifest.json')"; id="$(basename "$old" .manifest.json)"; ts="${id#bk-}"; ts="${ts%%-*}"
   created="$(jget "$old" 'd["created_at"]')"; completed="$(jget "$old" 'd["completed_at"]')"
   python3 "$S/lib/backup_evidence.py" manifest --dir "$d" --ts "$ts" --backup-id "$id" --created "$created" --completed "$completed" --databases "$DBS" --media included \

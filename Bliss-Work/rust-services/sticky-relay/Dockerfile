@@ -43,7 +43,7 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp app \
  && mkdir -p /app && chown app:app /app
 WORKDIR /app
-COPY --chown=app:app --from=build /out/sticky-relay /app/sticky-relay
+COPY --from=build /out/sticky-relay /app/sticky-relay
 USER app
 
 # Metrics and health only: this service serves no application traffic and is not published to

@@ -11,3 +11,8 @@ dependencies = ["sqlalchemy", "prometheus_client"]
 
 [tool.setuptools]
 py-modules = ["outbox_dlq", "worker_metrics"]
+
+[tool.pytest.ini_options]
+# async tests are unmarked: without this, pytest 9 fails them ("async def functions are not natively supported")
+# and pytest 8 + pytest-asyncio 0.25 silently SKIPPED them.
+asyncio_mode = "auto"

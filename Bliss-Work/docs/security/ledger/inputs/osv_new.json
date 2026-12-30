@@ -1,0 +1,366 @@
+[
+ {
+  "id": "RUSTSEC-2026-0543",
+  "sev": "unknown",
+  "pkg": "chrono@0.4.45",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "\"unmaintained\" advisory, no fixed release; used by integrations-svc and telemetry-svc; replacement is a design decision"
+ },
+ {
+  "id": "GHSA-2xp8-p559-r942",
+  "sev": "moderate",
+  "pkg": "css-what@6.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-4x64-245j-54h4",
+  "sev": "moderate",
+  "pkg": "css-what@6.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-9j36-46c5-8qff",
+  "sev": "moderate",
+  "pkg": "css-what@6.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-42h4-gpjh-8xhf",
+  "sev": "high",
+  "pkg": "domutils@3.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-5pwf-qwq7-cwxj",
+  "sev": "moderate",
+  "pkg": "domutils@3.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-67qx-9g9r-35qr",
+  "sev": "high",
+  "pkg": "domutils@3.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-f3vc-4w2g-4762",
+  "sev": "moderate",
+  "pkg": "domutils@3.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-pvqx-4ghw-x6gp",
+  "sev": "moderate",
+  "pkg": "domutils@3.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GHSA-qx47-vpjg-465w",
+  "sev": "moderate",
+  "pkg": "domutils@3.2.2",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "react-native-svg -> css-select ^5 pin; fix needs css-select 7; only locally generated SVG is rendered"
+ },
+ {
+  "id": "GO-2026-5026",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-5942",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6603",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6610",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6611",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6612",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6617",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6860",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6866",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-7051",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-7052",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.55.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-7051",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.62.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-7052",
+  "sev": "unknown",
+  "pkg": "golang.org/x/net@0.62.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.64.0; build/vet/test green"
+ },
+ {
+  "id": "GO-2026-6629",
+  "sev": "unknown",
+  "pkg": "golang.org/x/text@0.39.0",
+  "status": "FIXED_TESTED",
+  "basis": "v0.44.0; build/vet/test green"
+ },
+ {
+  "id": "RUSTSEC-2026-0665",
+  "sev": "unknown",
+  "pkg": "lettre@0.11.24",
+  "status": "FIXED_TESTED",
+  "basis": "0.11.26 (+email-encoding 0.4.4); workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0666",
+  "sev": "unknown",
+  "pkg": "lettre@0.11.24",
+  "status": "FIXED_TESTED",
+  "basis": "0.11.26 (+email-encoding 0.4.4); workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0667",
+  "sev": "unknown",
+  "pkg": "lettre@0.11.24",
+  "status": "FIXED_TESTED",
+  "basis": "0.11.26 (+email-encoding 0.4.4); workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0668",
+  "sev": "unknown",
+  "pkg": "lettre@0.11.24",
+  "status": "FIXED_TESTED",
+  "basis": "0.11.26 (+email-encoding 0.4.4); workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0669",
+  "sev": "unknown",
+  "pkg": "lettre@0.11.24",
+  "status": "FIXED_TESTED",
+  "basis": "0.11.26 (+email-encoding 0.4.4); workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0459",
+  "sev": "unknown",
+  "pkg": "libsqlite3-sys@0.30.1",
+  "status": "FALSE_POSITIVE_VERIFIED",
+  "basis": "cargo tree -i libsqlite3-sys: nothing to print; lockfile-only (sqlx driver list), never compiled"
+ },
+ {
+  "id": "GHSA-4f24-j528-49r3",
+  "sev": "low",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-8vcw-c7rf-mfwq",
+  "sev": "low",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-9qhm-wq3j-j774",
+  "sev": "high",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-cr65-7wx4-q5vw",
+  "sev": "low",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-j9p8-jr9h-jf4f",
+  "sev": "moderate",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-q5xr-2c22-5qfr",
+  "sev": "high",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-v27q-xm59-5w47",
+  "sev": "moderate",
+  "pkg": "node-forge@1.4.4",
+  "status": "FIXED_TESTED",
+  "basis": "override ^1.5.0 -> 1.6.0; build + typecheck pass; expo build tooling only"
+ },
+ {
+  "id": "GHSA-mf5v-w3w3-f6cg",
+  "sev": "moderate",
+  "pkg": "opentelemetry-api@1.44.0",
+  "status": "FIXED_TESTED",
+  "basis": "OTel Python 1.46.0 + instrumentation 0.67b0; all service suites run"
+ },
+ {
+  "id": "GHSA-xcq7-p3pf-p88h",
+  "sev": "moderate",
+  "pkg": "opentelemetry-api@1.44.0",
+  "status": "FIXED_TESTED",
+  "basis": "OTel Python 1.46.0 + instrumentation 0.67b0; all service suites run"
+ },
+ {
+  "id": "GHSA-rr9w-vmjp-9cg9",
+  "sev": "moderate",
+  "pkg": "pillow@13.0.0",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "no fixed release exists; vulnerable API (ImageMath) is not imported anywhere in this repo"
+ },
+ {
+  "id": "GHSA-42vr-xj54-vc7v",
+  "sev": "moderate",
+  "pkg": "pyjwt@2.14.0",
+  "status": "FIXED_TESTED",
+  "basis": "PyJWT 2.15.0 in 6 services; full suites run"
+ },
+ {
+  "id": "GHSA-x33g-cr3x-6449",
+  "sev": "moderate",
+  "pkg": "pyjwt@2.14.0",
+  "status": "FIXED_TESTED",
+  "basis": "PyJWT 2.15.0 in 6 services; full suites run"
+ },
+ {
+  "id": "PYSEC-2026-4141",
+  "sev": "unknown",
+  "pkg": "pyjwt@2.14.0",
+  "status": "FIXED_TESTED",
+  "basis": "PyJWT 2.15.0 in 6 services; full suites run"
+ },
+ {
+  "id": "PYSEC-2026-4183",
+  "sev": "unknown",
+  "pkg": "pyjwt@2.14.0",
+  "status": "FIXED_TESTED",
+  "basis": "PyJWT 2.15.0 in 6 services; full suites run"
+ },
+ {
+  "id": "GHSA-6w46-j5rx-g56g",
+  "sev": "moderate",
+  "pkg": "pytest@8.3.4",
+  "status": "FIXED_TESTED",
+  "basis": "Phase D/B7: pytest 9.0.3 (the fixed version) + pytest-asyncio 1.5.0 applied to every requirements-dev.txt and the task-svc wheelhouse lock; suites re-run (see SECURITY_PHASE_D_DEPENDENCIES_2026-12-29.md)"
+ },
+ {
+  "id": "PYSEC-2026-1845",
+  "sev": "unknown",
+  "pkg": "pytest@8.3.4",
+  "status": "FIXED_TESTED",
+  "basis": "Phase D/B7: pytest 9.0.3 (the fixed version) + pytest-asyncio 1.5.0 applied to every requirements-dev.txt and the task-svc wheelhouse lock; suites re-run (see SECURITY_PHASE_D_DEPENDENCIES_2026-12-29.md)"
+ },
+ {
+  "id": "GHSA-c38w-74pg-36hr",
+  "sev": "moderate",
+  "pkg": "rsa@0.9.10",
+  "status": "FALSE_POSITIVE_VERIFIED",
+  "basis": "cargo tree -i rsa: nothing to print; lockfile-only, never compiled"
+ },
+ {
+  "id": "RUSTSEC-2023-0071",
+  "sev": "unknown",
+  "pkg": "rsa@0.9.10",
+  "status": "FALSE_POSITIVE_VERIFIED",
+  "basis": "cargo tree -i rsa: nothing to print; lockfile-only, never compiled"
+ },
+ {
+  "id": "RUSTSEC-2026-0649",
+  "sev": "unknown",
+  "pkg": "serde_json@1.0.154",
+  "status": "FIXED_TESTED",
+  "basis": "1.0.157; workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0650",
+  "sev": "unknown",
+  "pkg": "serde_json@1.0.154",
+  "status": "FIXED_TESTED",
+  "basis": "1.0.157; workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0659",
+  "sev": "unknown",
+  "pkg": "serde_json@1.0.154",
+  "status": "FIXED_TESTED",
+  "basis": "1.0.157; workspace tests 1414 pass"
+ },
+ {
+  "id": "RUSTSEC-2026-0192",
+  "sev": "unknown",
+  "pkg": "ttf-parser@0.25.1",
+  "status": "BLOCKED_EXTERNAL",
+  "basis": "\"unmaintained\" advisory, no fix; reachable only via ab_glyph rendering the bundled CAPTCHA font (not attacker-supplied)"
+ }
+]

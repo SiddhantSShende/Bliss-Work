@@ -85,6 +85,13 @@ def col_decrypt(dek: bytes, org_id: str, blob: bytes) -> str:
     return AESGCM(dek).decrypt(n, blob[_HEADER.size + _NONCE :], org_id.encode()).decode("utf-8")
 
 
+def _require(ok: bool, msg: str) -> None:
+    """Verify-before-commit gate. Deliberately NOT `assert`: python -O / PYTHONOPTIMIZE strips
+    asserts, which would silently skip the checks that stop a bad re-wrap from being committed."""
+    if not ok:
+        raise RuntimeError(msg)
+
+
 def col_version(blob: bytes) -> int:
     return _HEADER.unpack(bytes(blob)[: _HEADER.size])[1]
 
@@ -119,7 +126,10 @@ async def migrate_db(db: str, apply: bool) -> None:
         for r in rows:
             dek = unwrap(old_k, r["org_id"], r["wrapped_dek"])
             deks[(r["org_id"], int(r["key_version"]))] = dek
-            assert unwrap(new_k, r["org_id"], wrap(new_k, r["org_id"], dek)) == dek
+            _require(
+                unwrap(new_k, r["org_id"], wrap(new_k, r["org_id"], dek)) == dek,
+                f"{db}: org {r['org_id']}: DEK does not round-trip under the NEW KEK",
+            )
         print(f"  [{db}] {len(rows)} org_keys verified under new KEK")
 
         has_users = bool(
@@ -138,8 +148,9 @@ async def migrate_db(db: str, apply: bool) -> None:
             for u in await conn.fetch("SELECT id::text, org_id::text, email_enc, email_bidx FROM users"):
                 dek = deks[(u["org_id"], col_version(u["email_enc"]))]
                 email = col_decrypt(dek, u["org_id"], u["email_enc"])
-                assert hmac.compare_digest(bytes(u["email_bidx"]), bidx(old_bik, email)), (
-                    f"user {u['id']}: stored bidx != OLD-key bidx"
+                _require(
+                    hmac.compare_digest(bytes(u["email_bidx"]), bidx(old_bik, email)),
+                    f"user {u['id']}: stored bidx != OLD-key bidx",
                 )
             print(f"  [{db}] user emails decrypted; old bidx verified")
 
@@ -155,8 +166,9 @@ async def migrate_db(db: str, apply: bool) -> None:
             ):
                 dek = deks[(i["org_id"], col_version(i["email_enc"]))]
                 email = col_decrypt(dek, i["org_id"], i["email_enc"])
-                assert hmac.compare_digest(bytes(i["email_bidx"]), bidx(old_bik, email)), (
-                    f"identity {i['identity_id']}: stored bidx != OLD-key bidx"
+                _require(
+                    hmac.compare_digest(bytes(i["email_bidx"]), bidx(old_bik, email)),
+                    f"identity {i['identity_id']}: stored bidx != OLD-key bidx",
                 )
                 identity_emails[i["identity_id"]] = email
             total = await conn.fetchval("SELECT count(*) FROM identities")
@@ -190,14 +202,16 @@ async def migrate_db(db: str, apply: bool) -> None:
                     "UPDATE identities SET email_bidx=$1 WHERE id=$2::uuid", bidx(new_bik, email), identity_id
                 )
             for r in await conn.fetch("SELECT org_id::text, key_version, wrapped_dek FROM org_keys"):
-                assert unwrap(new_k, r["org_id"], r["wrapped_dek"]) == deks[
-                    (r["org_id"], int(r["key_version"]))
-                ], f"{db}: post-update DEK mismatch"
+                _require(
+                    unwrap(new_k, r["org_id"], r["wrapped_dek"]) == deks[(r["org_id"], int(r["key_version"]))],
+                    f"{db}: post-update DEK mismatch",
+                )
             for row in await conn.fetch("SELECT id::text, email_bidx FROM identities"):
                 if row["id"] in identity_emails:
-                    assert hmac.compare_digest(
-                        bytes(row["email_bidx"]), bidx(new_bik, identity_emails[row["id"]])
-                    ), f"{db}: identity {row['id']} post-update bidx mismatch"
+                    _require(
+                        hmac.compare_digest(bytes(row["email_bidx"]), bidx(new_bik, identity_emails[row["id"]])),
+                        f"{db}: identity {row['id']} post-update bidx mismatch",
+                    )
             print(f"  [{db}] APPLIED + verified-before-commit")
     finally:
         await conn.close()

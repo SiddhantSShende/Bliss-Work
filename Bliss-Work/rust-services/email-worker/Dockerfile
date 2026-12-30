@@ -26,8 +26,8 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --create-home --home-dir /home/app app \
  && mkdir -p /app /migrations && chown app:app /app /migrations
 WORKDIR /app
-COPY --chown=app:app --from=build /out/email-worker /app/email-worker
-COPY --chown=app:app services/email-worker/migrations /migrations
+COPY --from=build /out/email-worker /app/email-worker
+COPY services/email-worker/migrations /migrations
 USER app
 # No port: a Kafka consumer. Liveness is file heartbeats (legacy `python -m app.healthcheck`).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \

@@ -19,12 +19,20 @@ x-svc-defaults: &svc-defaults
   logging: *default-logging
   env_file: .env
   networks: [taskboard]
+  # Same privilege baseline the production app tier runs with (docker-compose.prod.yml
+  # x-svc-defaults). Every app-tier image here starts as a non-root USER and needs no
+  # capability. Infrastructure containers (postgres, kafka, observability) are not covered.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 services:
   # ── Infrastructure ──────────────────────────────────────────────────────────
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -44,6 +52,9 @@ services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     command: ["redis-server", "--appendonly", "yes"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -61,7 +72,12 @@ services:
   vault:
     image: hashicorp/vault:1.18
     profiles: ["kms"]
-    cap_add: ["IPC_LOCK"]
+    # Minimal set, found by dropping each in turn (docs/security/SECURITY_PHASE_C2_...): the image
+    # entrypoint setcap's the vault binary (IPC_LOCK + SETFCAP) and su-execs to the vault user
+    # (SETUID + SETGID). Dev mode needs no CHOWN.
+    cap_drop: [ALL]
+    cap_add: [IPC_LOCK, SETFCAP, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
     environment:
       VAULT_DEV_ROOT_TOKEN_ID: dev-root
       VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
@@ -79,6 +95,8 @@ services:
   kafka:
     image: apache/kafka:3.9.0
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -104,6 +122,8 @@ services:
 
   kafka-init:
     image: apache/kafka:3.9.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       kafka: { condition: service_healthy }
     environment:
@@ -118,6 +138,8 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:1025:1025" # SMTP
       - "127.0.0.1:8025:8025" # web UI + API
@@ -259,6 +281,7 @@ services:
       - /tmp:size=512m
     cap_drop:
       - ALL
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9000/healthz', timeout=2).status == 200 else 1)"]
       interval: 5s
@@ -417,6 +440,8 @@ services:
     image: nats:2.10-alpine
     profiles: ["crossregion"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["-c", "/etc/nats/nats.conf"]
     ports:
       - "127.0.0.1:4222:4222"   # client
@@ -483,6 +508,8 @@ services:
     image: otel/opentelemetry-collector-contrib:0.115.1
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./infra/observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
@@ -493,6 +520,13 @@ services:
     image: prom/prometheus:v3.1.0
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
     command: ["--config.file=/etc/prometheus/prometheus.yml"]
     volumes:
       - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -514,6 +548,13 @@ services:
     image: prom/pushgateway:v1.9.0
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9091/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
     # Container keeps its native port 9091 — that's what prometheus.yml's
     # pushgateway scrape target uses in-network. Published on host 9099, NOT
     # 9091: this file's own prometheus service two blocks up already owns
@@ -531,6 +572,13 @@ services:
     image: prom/alertmanager:v0.27.0
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
     command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
     volumes:
       - ./infra/observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
@@ -543,6 +591,13 @@ services:
     image: grafana/tempo:2.6.1
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3200/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
     command: ["-config.file=/etc/tempo/tempo.yaml"]
     volumes:
       - ./infra/observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
@@ -554,6 +609,13 @@ services:
     image: grafana/loki:3.3.2
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3100/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
     command: ["-config.file=/etc/loki/local-config.yaml"]
     volumes:
       - lokidata:/loki
@@ -564,10 +626,17 @@ services:
     image: grafana/grafana:11.4.0
     profiles: ["observability"]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
     depends_on: [prometheus, loki, tempo]
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
       GF_SECURITY_ADMIN_PASSWORD: admin
     volumes:
       - ./infra/observability/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
@@ -620,6 +689,9 @@ services:
     container_name: ws-load-test-postgres-1
     image: postgres:17-alpine
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: taskboard
       POSTGRES_PASSWORD: taskboard_dev_pw
@@ -639,6 +711,9 @@ services:
     profiles: ["ws-load"]
     container_name: ws-load-test-redis-1
     image: redis:7.4-alpine
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     command: ["redis-server", "--appendonly", "no"]
     restart: unless-stopped
     networks:
@@ -655,6 +730,8 @@ services:
     container_name: ws-load-test-kafka-1
     image: apache/kafka:3.9.0
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -683,6 +760,8 @@ services:
     profiles: ["ws-load"]
     container_name: ws-load-test-kafka-topic-init-1
     image: apache/kafka:3.9.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - |
@@ -703,6 +782,8 @@ services:
     profiles: ["ws-load"]
     container_name: ws-load-test-jwks-1
     image: python:3.13-slim
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["python", "-I", "-m", "http.server", "8001", "--directory", "/srv/jwks"]
     networks:
       ws-test:
@@ -727,7 +808,16 @@ services:
     profiles: ["ws-load"]
     container_name: ws-load-test-messaging-svc-1
     image: python:3.13-slim
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["python", "-I", "/stub/hydrate-stub.py"]
+    healthcheck:
+      # The stub only implements POST /internal/messages/hydrate, so the truthful probe is
+      # "accepts a TCP connection on its port" (a GET would return 501 either way).
+      test: ['CMD', 'python', '-I', '-S', '-c', 'import socket; socket.create_connection(("127.0.0.1",8004),timeout=4).close()']
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks:
       ws-test:
         aliases: [messaging-svc]
@@ -742,6 +832,8 @@ services:
       dockerfile: services/ws-gateway/Dockerfile
     # Same tag the old standalone file produced, so an image already built is reused.
     image: ws-load-test-ws-gateway:latest
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:${WS_GATEWAY_PORT:-8090}:8080"]
     environment:
       WS_GATEWAY_INTERNAL_TOKEN: dev-internal-token-sticky
@@ -821,6 +913,9 @@ services:
   billing-staging-postgres:
     profiles: ["billing-staging"]
     image: postgres:17-alpine
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: ${BILLING_STAGING_POSTGRES_USER:-billing_staging}
       POSTGRES_PASSWORD: ${BILLING_STAGING_POSTGRES_PASSWORD:-}
@@ -838,6 +933,8 @@ services:
 
   billing-svc-staging:
     profiles: ["billing-staging"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     build:
       # Repository root, not services/billing-svc: the Dockerfile needs the sibling
       # services/shared/* packages as local path dependencies.

@@ -1145,7 +1145,7 @@ deploy_verify_nginx_bundle() {
 			[ -f "$$root$$a" ] || { echo "nginx: index.html references $$a, which is not in the docroot" >&2; exit 1; }
 		done
 		for p in / /app /index.html; do
-			wget -q -O /dev/null "http://127.0.0.1$$p" || { echo "nginx: GET $$p failed" >&2; exit 1; }
+			wget -q -O /dev/null "http://127.0.0.1:8080$$p" || { echo "nginx: GET $$p failed" >&2; exit 1; }
 		done'
 }
 

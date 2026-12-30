@@ -7,6 +7,15 @@ services:
       dockerfile: rust-services/ws-gateway/Dockerfile
     image: ${REGISTRY_PREFIX:-task-board}/ws-gateway-rust:${IMAGE_TAG:-dev}
     entrypoint: ["/app/ws-gateway"]
+    # Same privilege baseline as the production app tier (docker-compose.prod.yml x-svc-defaults).
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # The runtime image has no wget/curl; the binary probes its own /readyz.
+      test: ["CMD", "/app/ws-gateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     environment:
       PORT: "8080"
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -29,6 +38,16 @@ services:
       dockerfile: rust-services/ws-gateway/Dockerfile
     image: ${REGISTRY_PREFIX:-task-board}/delivery-svc-rust:${IMAGE_TAG:-dev}
     entrypoint: ["/app/delivery-svc"]
+    # Same privilege baseline as the production app tier (docker-compose.prod.yml x-svc-defaults).
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # delivery-svc serves /readyz on 8090. Probed with the gateway binary's HTTP/1.0 `healthcheck`
+      # (same image; the runtime has no wget/curl) pointed at that port via $PORT.
+      test: ["CMD-SHELL", "PORT=8090 /app/ws-gateway healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     environment:
       DELIVERY_PORT: "8090"
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -44,3 +63,8 @@ services:
       dockerfile: rust-services/ws-gateway/Dockerfile
     image: ${REGISTRY_PREFIX:-task-board}/ws-outbox-redrive-rust:${IMAGE_TAG:-dev}
     entrypoint: ["/app/outbox-redrive"]
+    # Same privilege baseline as the production app tier (docker-compose.prod.yml x-svc-defaults).
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # No healthcheck: outbox-redrive is a run-to-completion CLI (dry run unless --apply) that
+    # listens on no port, so there is nothing a probe could truthfully check.

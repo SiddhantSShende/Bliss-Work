@@ -20,8 +20,8 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp app \
  && mkdir -p /app /migrations && chown app:app /app /migrations
 WORKDIR /app
-COPY --chown=app:app --from=build /out/task-svc /app/task-svc
-COPY --chown=app:app services/task-svc/migrations /migrations
+COPY --from=build /out/task-svc /app/task-svc
+COPY services/task-svc/migrations /migrations
 USER app
 EXPOSE 8002
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

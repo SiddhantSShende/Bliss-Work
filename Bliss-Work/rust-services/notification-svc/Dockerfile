@@ -20,10 +20,10 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp app \
  && mkdir -p /app /migrations && chown app:app /app /migrations
 WORKDIR /app
-COPY --chown=app:app --from=build /out/notification-svc /app/notification-svc
+COPY --from=build /out/notification-svc /app/notification-svc
 # The retention job keeps its legacy program name: the same binary, selected by argv[0] (see src/main.rs).
-COPY --chown=app:app --from=build /out/notification-svc /app/prune-event-tables
-COPY --chown=app:app services/notification-svc/internal/db/migrations /migrations
+COPY --from=build /out/notification-svc /app/prune-event-tables
+COPY services/notification-svc/internal/db/migrations /migrations
 USER app
 EXPOSE 8003
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

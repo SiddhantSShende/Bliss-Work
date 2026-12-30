@@ -9,8 +9,9 @@
  *   - the identity (`userId:orgId`) is exactly the desktop's, so sign-out, user switch and organisation switch drop and
  *     reload the cache the same way and one tenant's configuration is never shown to another.
  *
- * Without this provider (tests, the launcher quick-action root) every hook returns the all-enabled defaults.
- * Failure mode everywhere is "behave like the app did before remote config": all modules ON.
+ * Without this provider (tests, the launcher quick-action root) every hook returns `DEFAULT_FEATURES` (catalogue fallbacks).
+ * Failure mode everywhere is "behave like the app did before remote config": catalogue fallbacks (every module ON, deferred
+ * `feature.mail.external` OFF — see `effective.ts`).
  */
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState } from 'react-native';

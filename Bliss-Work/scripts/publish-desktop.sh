@@ -201,7 +201,7 @@ mapfile -t old_backups < <(
     -regex '.*/[0-9]{8}T[0-9]{6}Z-[0-9]+' -printf '%f\n' | sort -r | tail -n "+$((BACKUP_RETENTION + 1))"
 )
 for old in "${old_backups[@]}"; do
-  rm -rf -- "$BACKUP/$old"
+  rm -rf -- "${BACKUP:?}/${old:?}"
 done
 echo
 echo "Done. Live now:"

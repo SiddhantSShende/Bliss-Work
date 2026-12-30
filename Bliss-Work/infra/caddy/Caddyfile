@@ -181,7 +181,7 @@
 	# the SPA shell. nginx serves them from /srv/downloads.
 	@downloads path /downloads /downloads/*
 	handle @downloads {
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# Release identity: GET /api/system/version → the version.json baked into the
@@ -190,7 +190,7 @@
 	# ports or config. Kept in lock-step with infra/caddy/Caddyfile.waf.
 	handle /api/system/version {
 		rewrite * /version.json
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# AEIV billing webhook (server-to-server). The public URL is the one AEIV is
@@ -323,7 +323,7 @@
 	# out here blocks that preview on the live site however the meta tag reads.
 	handle {
 		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# Security headers. HSTS is safe because every route is HTTPS-only here.
@@ -358,7 +358,7 @@ blissworknetwork.com {
 	# SPA shell — which would hand the user an HTML page named *.exe.
 	@downloads path /downloads /downloads/*
 	handle @downloads {
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# Everything else is the SPA. Wrapped in `handle` (rather than left as bare

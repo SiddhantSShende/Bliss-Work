@@ -144,7 +144,7 @@ http://:8088 {
 		# 1b) Desktop app installers → nginx static file server. Before
 		#     coraza_waf (terminal) so the WAF never buffers a 100 MB+ binary.
 		@downloads path /downloads /downloads/*
-		reverse_proxy @downloads nginx:80
+		reverse_proxy @downloads nginx:8080
 
 		# 1c) Chat attachment upload + download + recording playback →
 		#     messaging-svc. Before coraza_waf for the same reasons as
@@ -280,7 +280,7 @@ http://:8088 {
 
 		# 7) Everything else → the SPA served by nginx on the private network.
 		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	# Security headers. HSTS intentionally OMITTED — it must be set at the
@@ -303,7 +303,7 @@ blissworknetwork.com {
 
 	@downloads path /downloads /downloads/*
 	handle @downloads {
-		reverse_proxy nginx:80
+		reverse_proxy nginx:8080
 	}
 
 	handle {

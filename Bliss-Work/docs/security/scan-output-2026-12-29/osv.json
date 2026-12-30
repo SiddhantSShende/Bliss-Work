@@ -1,0 +1,1573 @@
+{
+  "results": [
+    {
+      "source": {
+        "path": "/src/Bliss-Work/package-lock.json",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "css-what",
+            "version": "6.2.2",
+            "ecosystem": "npm",
+            "purl": "pkg:npm/css-what@6.2.2?source=PUBLIC_REGISTRY"
+          },
+          "groups": [
+            {
+              "ids": [
+                "GHSA-2xp8-p559-r942"
+              ],
+              "aliases": [
+                "CVE-2026-141400",
+                "GHSA-2xp8-p559-r942"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-4x64-245j-54h4"
+              ],
+              "aliases": [
+                "CVE-2026-141401",
+                "GHSA-4x64-245j-54h4"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-9j36-46c5-8qff"
+              ],
+              "aliases": [
+                "CVE-2026-141399",
+                "GHSA-9j36-46c5-8qff"
+              ],
+              "max_severity": "5.3"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-2xp8-p559-r942/GHSA-2xp8-p559-r942.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "css-what",
+                    "purl": "pkg:npm/css-what"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "2.0.0"
+                        },
+                        {
+                          "fixed": "8.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-141400"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-674"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-10T00:04:17Z",
+                "nvd_published_at": "2026-12-07T21:17:45Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that pass untrusted selectors to css-what's `parse()` are affected. `parse()` handled each nested selector-valued pseudo-class, such as `:is()`, `:not()`, `:has()` or `:where()`, with a recursive call. A selector nested a few thousand levels deep exhausts the JavaScript call stack and makes `parse()` throw a `RangeError`; on Node.js with its default stack size, 6,000 levels (under 40 KB) are enough for css-what 8.0.0. If the application does not catch the error, it can fail the request or terminate the process.\n\n### Affected versions\n\n`\u003e= 2.0.0, \u003c= 8.0.0`, except the empty 6.2.0 package. 1.0.0 keeps nested selector arguments as strings and is not affected.\n\n### Patches\n\nFixed in 8.1.0, which parses nested selectors iteratively.\n\n### Workarounds\n\nCatch errors thrown by `parse()`, and reject untrusted selectors that are longer or more deeply nested than the application needs before parsing them.\n\n### Proof of concept\n\n```js\nimport { parse } from \"css-what\";\nparse(\":not(\".repeat(10000) + \"a\" + \")\".repeat(10000)); // RangeError\n```\n\ncss-what 2.x exports `parse` as the module itself; there, use `import parse from \"css-what\";`.",
+              "id": "GHSA-2xp8-p559-r942",
+              "modified": "2026-12-10T00:15:37.247743659Z",
+              "published": "2026-12-10T00:04:17Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/security/advisories/GHSA-2xp8-p559-r942"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-141400"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/issues/1712"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/pull/1884"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/commit/bcb0bdb6f01e33b84d19ec02e7ca1a5dd28650a1"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/css-what"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/releases/tag/v8.1.0"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "css-what: Deeply nested selectors overflow the parser call stack"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-4x64-245j-54h4/GHSA-4x64-245j-54h4.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "css-what",
+                    "purl": "pkg:npm/css-what"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "3.0.0"
+                        },
+                        {
+                          "fixed": "8.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-141401"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-116"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-10T00:04:39Z",
+                "nvd_published_at": "2026-12-07T21:17:45Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that parse untrusted selectors with css-what and then put them into a stylesheet are affected. The parser accepts raw rule delimiters in names, and `stringify()` removes necessary escapes from names containing those characters. An attacker can use the resulting CSS to change rules outside the intended selector scope.\n\n### Affected versions\n\n`\u003e= 3.0.0, \u003c= 8.0.0`, except the empty 6.2.0 package. The escaped-input form affects this whole range; the raw-name form affects 3.3.0 through 8.0.0.\n\n### Patches\n\nFixed in 8.1.0.\n\n### Workarounds\n\nDo not use successful parsing as a CSS validation check. Avoid emitting untrusted selectors into stylesheets.\n\n### Proof of concept\n\n```js\nimport { parse, stringify } from \"css-what\";\nconsole.log(stringify(parse(\".scope\\\\{\\\\} body\"))); // .scope{} body\nconsole.log(stringify(parse(\".scope }body{color:red}x\"))); // raw rule boundaries\n```",
+              "id": "GHSA-4x64-245j-54h4",
+              "modified": "2026-12-10T00:15:58.362736741Z",
+              "published": "2026-12-10T00:04:39Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/security/advisories/GHSA-4x64-245j-54h4"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-141401"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/commit/b8420ca444cc569d8ec3950bfa1b5a53945d255d"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/commit/b97940b368511f7bc34a905ab9bab5f920b7f1c1"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/css-what"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/releases/tag/v8.1.0"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-9j36-46c5-8qff/GHSA-9j36-46c5-8qff.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "css-what",
+                    "purl": "pkg:npm/css-what"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "3.0.0"
+                        },
+                        {
+                          "fixed": "8.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-141399"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-674"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-10T00:04:02Z",
+                "nvd_published_at": "2026-12-07T21:17:45Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that serialize selector ASTs built from untrusted input with css-what's `stringify()`, for example `stringify(parse(selector))`, are affected. In css-what 8.0.0, `stringify()` recursively processed nested selector-valued pseudo-classes and could throw a `RangeError` even when `parse()` successfully returned an AST. Catching parse errors therefore does not protect the serialization step. If the application does not catch the error, it can fail the request or terminate the process.\n\n### Affected versions\n\n`\u003e= 3.0.0, \u003c= 8.0.0`, except the empty 6.2.0 package. `stringify()` was first published in 3.0.0.\n\n### Patches\n\nFixed in 8.1.0, which serializes nested selectors iteratively.\n\n### Workarounds\n\nCatch errors thrown by `stringify()`, and reject untrusted selectors that are longer or more deeply nested than the application needs before parsing them.\n\n### Proof of concept\n\n```js\nimport { parse, stringify } from \"css-what\";\nconst ast = parse(\":not(\".repeat(2000) + \"a\" + \")\".repeat(2000)); // succeeds\nstringify(ast); // RangeError (the exact depth depends on the stack size)\n```",
+              "id": "GHSA-9j36-46c5-8qff",
+              "modified": "2026-12-10T00:15:58.362222523Z",
+              "published": "2026-12-10T00:04:02Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/security/advisories/GHSA-9j36-46c5-8qff"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-141399"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/pull/1885"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/commit/f65a6cbdff1adecf999d808c1ce81d991f77d769"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/css-what"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/css-what/releases/tag/v8.1.0"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "css-what: Serializing deeply nested selector ASTs exhausts the call stack"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "domutils",
+            "version": "3.2.2",
+            "ecosystem": "npm",
+            "purl": "pkg:npm/domutils@3.2.2?source=PUBLIC_REGISTRY"
+          },
+          "groups": [
+            {
+              "ids": [
+                "GHSA-42h4-gpjh-8xhf"
+              ],
+              "aliases": [
+                "CVE-2026-145165",
+                "GHSA-42h4-gpjh-8xhf"
+              ],
+              "max_severity": "7.5"
+            },
+            {
+              "ids": [
+                "GHSA-5pwf-qwq7-cwxj"
+              ],
+              "aliases": [
+                "CVE-2026-145166",
+                "GHSA-5pwf-qwq7-cwxj"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-67qx-9g9r-35qr"
+              ],
+              "aliases": [
+                "CVE-2026-145164",
+                "GHSA-67qx-9g9r-35qr"
+              ],
+              "max_severity": "7.5"
+            },
+            {
+              "ids": [
+                "GHSA-f3vc-4w2g-4762"
+              ],
+              "aliases": [
+                "CVE-2026-145167",
+                "GHSA-f3vc-4w2g-4762"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-pvqx-4ghw-x6gp"
+              ],
+              "aliases": [
+                "CVE-2026-145158",
+                "GHSA-pvqx-4ghw-x6gp"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-qx47-vpjg-465w"
+              ],
+              "aliases": [
+                "CVE-2026-145168",
+                "GHSA-qx47-vpjg-465w"
+              ],
+              "max_severity": "5.3"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "last_known_affected_version_range": "\u003c= 4.0.2",
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-42h4-gpjh-8xhf/GHSA-42h4-gpjh-8xhf.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "domutils",
+                    "purl": "pkg:npm/domutils"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "1.3.0"
+                        },
+                        {
+                          "fixed": "4.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-145165"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-407"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T18:50:56Z",
+                "nvd_published_at": null,
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\nApplications that pass many nodes of untrusted HTML or XML documents to domutils' `removeSubsets()` are affected. css-select calls it on the context nodes whenever a query is given an array of roots, such as `selectAll(query, nodes)` and cheerio's `.find()`. For each node, `removeSubsets()` searched the whole array for the node and for each of its ancestors, and removed nodes with `splice()`, so its running time grew with the square of the number of nodes, times their depth. With domutils 4.0.2 on Node.js, 5,000 elements inside 5,000 nested elements (50 KB) take 15 seconds and 40,000 sibling elements (280 KB) take 1.5 seconds, blocking the event loop. With cheerio 1.2.0, `$(\"i\").find(\"span\")` takes about 1.5 seconds on 2,200 `\u003ci\u003e\u003cspan\u003e\u003c/span\u003e\u003c/i\u003e` elements inside 2,200 nested elements (50 KB).\n\n### Affected versions\n\n`\u003e= 1.3.0, \u003c= 4.0.2`.\n\n### Patches\n\nFixed in 4.1.0, which looks nodes up in a set and walks each shared ancestor once. There is no fix for domutils 3.x. cheerio 1.2.0 depends on domutils 3 and does not work with domutils 4, so its users need the workarounds until a cheerio release depends on domutils 4.1.0.\n\n### Workarounds\n\nLimit the number of nodes passed to `removeSubsets()` and the depth of untrusted documents. You can skip the call if every node is distinct and none is an ancestor of another.\n\n### Proof of concept\n\n```js\nimport { parseDocument } from \"htmlparser2\";\nimport { getElementsByTagName, removeSubsets } from \"domutils\";\n\nconst doc = parseDocument(\"\u003cb\u003e\".repeat(5_000) + \"\u003ci\u003e\u003c/i\u003e\".repeat(5_000));\nconst nodes = getElementsByTagName(\"i\", doc);\nconsole.time(\"removeSubsets\");\nremoveSubsets(nodes); // about 15 s with domutils 4.0.2\nconsole.timeEnd(\"removeSubsets\");\n```",
+              "id": "GHSA-42h4-gpjh-8xhf",
+              "modified": "2026-12-22T19:00:56.927668639Z",
+              "published": "2026-12-22T18:50:56Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/security/advisories/GHSA-42h4-gpjh-8xhf"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-145165"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/pull/2313"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/2c13c4f8db7838447659608e876099a8d1a28181"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/2c9cac0f3f6905cd91277b82493f1b13d921a1eb"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/domutils"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/releases/tag/v4.1.0"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/domutils-1.3.0-before-4.1.0-denial-of-service-via-removesubsets-inefficient-algorithm"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "last_known_affected_version_range": "\u003c= 4.0.2",
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-5pwf-qwq7-cwxj/GHSA-5pwf-qwq7-cwxj.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "domutils",
+                    "purl": "pkg:npm/domutils"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "1.0.0"
+                        },
+                        {
+                          "fixed": "4.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-145166"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-674"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T18:48:50Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that search untrusted HTML or XML documents with domutils' `findOne()`, `existsOne()` or `getElementById()` are affected. These functions recursed once per level of the document, so a deeply nested document exhausts the JavaScript call stack and makes them throw a `RangeError`. On Node.js with its default stack size, 20,000 nested `\u003cb\u003e` tags (60 KB) are enough for domutils 4.0.2. If the application does not catch the error, it can fail the request or terminate the process.\n\n### Affected versions\n\n`\u003e= 1.0.0, \u003c= 4.0.2`: `getElementById()` from 1.0.0, `findOne()` from 1.1.3 and `existsOne()` from 1.4.0.\n\n### Patches\n\nFixed in 4.1.0, which bounds the recursion and continues deeper searches with an explicit stack.\n\n### Workarounds\n\nCatch errors thrown by these functions and treat the document as invalid, or reject documents nested deeper than the application needs before searching them.\n\n### Proof of concept\n\n```js\nimport { parseDocument } from \"htmlparser2\";\nimport { findOne } from \"domutils\";\n\nfindOne(() =\u003e false, parseDocument(\"\u003cb\u003e\".repeat(20_000)).children);\n// RangeError: Maximum call stack size exceeded\n```",
+              "id": "GHSA-5pwf-qwq7-cwxj",
+              "modified": "2026-12-22T19:00:57.121243412Z",
+              "published": "2026-12-22T18:48:50Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/security/advisories/GHSA-5pwf-qwq7-cwxj"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-145166"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/pull/2406"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/687bf59247f6929ee3ec86fac95dd26dcb28a017"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/ac3ba78ab40b6d7627e3d33fc684ab9719626782"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/domutils"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/blob/v4.0.2/src/querying.ts#L93-L129"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/releases/tag/v4.1.0"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/domutils-1.0.0-before-4.1.0-stack-overflow-via-uncontrolled-recursion-in-findone"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "domutils: Deeply nested documents overflow the call stack in findOne(), existsOne() and getElementById()"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "last_known_affected_version_range": "\u003c= 4.0.2",
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-67qx-9g9r-35qr/GHSA-67qx-9g9r-35qr.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "domutils",
+                    "purl": "pkg:npm/domutils"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "2.8.0"
+                        },
+                        {
+                          "fixed": "4.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-145164"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-770"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T19:48:52Z",
+                "nvd_published_at": null,
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\nApplications that read RSS or Atom feeds from untrusted input with domutils' `getFeed()`, including through htmlparser2's `parseFeed()`, are affected. `getFeed()` collected `item` and `entry` elements at any depth, and the media elements at any depth below each of them. An item nested in another item became an item of its own, and its media were collected again for every item around it, so N nested items around M media elements give N × M media objects. With domutils 4.0.2 on Node.js, a 74 KB feed (N = M = 2,000) produces 4,000,000 media objects, and a 296 KB feed (N = M = 8,000) exhausts the default heap after about 40 seconds and terminates the process, which `try`/`catch` cannot prevent.\n\n### Affected versions\n\n`\u003e= 2.8.0, \u003c= 4.0.2`. `getFeed()` was added in 2.8.0.\n\n### Patches\n\nFixed in 4.1.0, which treats an item nested in another item as part of that item.\n\n### Workarounds\n\nReject feeds that have an `item` or `entry` element inside another one before calling `getFeed()`.\n\n### Proof of concept\n\n```js\nimport { parseDocument } from \"htmlparser2\";\nimport { getFeed } from \"domutils\";\n\nconst n = 400;\nconst xml = \"\u003crss\u003e\u003cchannel\u003e\" + \"\u003citem\u003e\".repeat(n) +\n  '\u003cmedia:content url=\"x\"/\u003e'.repeat(n) + \"\u003c/item\u003e\".repeat(n) +\n  \"\u003c/channel\u003e\u003c/rss\u003e\";\nconst feed = getFeed(parseDocument(xml, { xmlMode: true }).children);\nconsole.log(feed.items.reduce((sum, item) =\u003e sum + item.media.length, 0));\n// 160000 with domutils 4.0.2 (15 KB of input)\n```",
+              "id": "GHSA-67qx-9g9r-35qr",
+              "modified": "2026-12-22T20:00:08.401111262Z",
+              "published": "2026-12-22T19:48:52Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/security/advisories/GHSA-67qx-9g9r-35qr"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-145164"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/pull/2409"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/d57784b5a89b71b56abd63e6d8e625b6f6df185b"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/domutils"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/releases/tag/v4.1.0"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/domutils-2.8.0-before-4.1.0-memory-exhaustion-via-getfeed-nested-feed-items"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "domutils: Nested feed items multiply media objects in getFeed()"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "last_known_affected_version_range": "\u003c= 4.0.2",
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-f3vc-4w2g-4762/GHSA-f3vc-4w2g-4762.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "domutils",
+                    "purl": "pkg:npm/domutils"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "1.1.0"
+                        },
+                        {
+                          "fixed": "4.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-145167"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-674"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T18:49:00Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that extract text from untrusted HTML or XML documents with domutils' `getText()`, `textContent()` or `innerText()` are affected. These functions called themselves once per level of the document, so a deeply nested document exhausts the JavaScript call stack and makes them throw a `RangeError`. On Node.js with its default stack size, 10,000 nested `\u003cb\u003e` tags (30 KB) are enough for domutils 4.0.2. If the application does not catch the error, it can fail the request or terminate the process.\n\n### Affected versions\n\n`\u003e= 1.1.0, \u003c= 4.0.2`: `getText()` from 1.1.0, `textContent()` and `innerText()` from 2.7.0.\n\n### Patches\n\nFixed in 4.1.0, which collects text with an explicit stack instead of recursion.\n\n### Workarounds\n\nCatch errors thrown by these functions and treat the document as invalid, or reject documents nested deeper than the application needs before extracting text.\n\n### Proof of concept\n\n```js\nimport { parseDocument } from \"htmlparser2\";\nimport { getText } from \"domutils\";\n\ngetText(parseDocument(\"\u003cb\u003e\".repeat(10_000) + \"x\").children);\n// RangeError: Maximum call stack size exceeded\n```",
+              "id": "GHSA-f3vc-4w2g-4762",
+              "modified": "2026-12-22T19:00:56.422097083Z",
+              "published": "2026-12-22T18:49:00Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/security/advisories/GHSA-f3vc-4w2g-4762"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-145167"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/pull/2408"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/22fd0ad6c58ef9d2e35363310dc4976c767952eb"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/domutils"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/releases/tag/v4.1.0"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/domutils-1.1.0-before-4.1.0-stack-overflow-via-gettext-uncontrolled-recursion"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "domutils: Deeply nested documents overflow the call stack during text extraction"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "last_known_affected_version_range": "\u003c= 4.0.2",
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-pvqx-4ghw-x6gp/GHSA-pvqx-4ghw-x6gp.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "domutils",
+                    "purl": "pkg:npm/domutils"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "1.5.0"
+                        },
+                        {
+                          "fixed": "4.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-145158"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-407"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T18:48:30Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that call domutils' `compareDocumentPosition()` or `uniqueSort()` on nodes of untrusted HTML or XML documents are affected. `compareDocumentPosition()` built each node's chain of ancestors with `unshift()`, which moves every entry already in the chain, so comparing two nodes took time quadratic in their depth. A single comparison of two nodes below 100,000 nested `\u003cb\u003e` tags (300 KB) takes about 1 second with domutils 4.0.2 on Node.js, blocking the event loop. `uniqueSort()` pays this cost on every comparison it makes.\n\n### Affected versions\n\n`\u003e= 1.5.0, \u003c= 4.0.2`.\n\n### Patches\n\nFixed in 4.1.0, which builds the chains in linear time.\n\n### Workarounds\n\nReject documents nested deeper than the application needs before comparing or sorting their nodes.\n\n### Proof of concept\n\n```js\nimport { parseDocument } from \"htmlparser2\";\nimport { compareDocumentPosition } from \"domutils\";\n\nlet parent = parseDocument(\"\u003cb\u003e\".repeat(100_000) + \"\u003ci\u003e\u003c/i\u003e\u003cu\u003e\u003c/u\u003e\");\nwhile (parent.children.length === 1) parent = parent.children[0];\nconsole.time(\"compare\");\ncompareDocumentPosition(parent.children[0], parent.children[1]); // about 1 s with domutils 4.0.2\nconsole.timeEnd(\"compare\");\n```",
+              "id": "GHSA-pvqx-4ghw-x6gp",
+              "modified": "2026-12-22T19:00:57.071772896Z",
+              "published": "2026-12-22T18:48:30Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/security/advisories/GHSA-pvqx-4ghw-x6gp"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-145158"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/pull/2407"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/560a8d1886b8ac28872432b3bb368c19930a6c8f"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/domutils"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/releases/tag/v4.1.0"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/domutils-1.5.0-before-4.1.0-denial-of-service-via-comparedocumentposition"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "domutils: Comparing the positions of deeply nested nodes takes quadratic time"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "last_known_affected_version_range": "\u003c= 4.0.2",
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-qx47-vpjg-465w/GHSA-qx47-vpjg-465w.json"
+                  },
+                  "package": {
+                    "ecosystem": "npm",
+                    "name": "domutils",
+                    "purl": "pkg:npm/domutils"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "3.1.0"
+                        },
+                        {
+                          "fixed": "4.1.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-145168"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-407"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T18:49:10Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nApplications that search untrusted HTML or XML documents with domutils' `find()` or `findAll()`, or with the helpers built on `find()` (`filter()`, `getElements()`, `getElementsByTagName()`, `getElementsByClassName()` and `getElementsByTagType()`), are affected. These functions kept the child lists still to be searched on a stack that they grew and shrank at its front with `unshift()` and `shift()`, which moves every entry already on it, so searching a deeply nested document took time quadratic in its depth. 100,000 nested `\u003cb\u003e` tags (300 KB) keep `findAll()` busy for about 2 seconds with domutils 4.0.2 on Node.js, blocking the event loop.\n\n### Affected versions\n\n`\u003e= 3.1.0, \u003c= 4.0.2`: `getElementsByClassName()` from 3.2.0, which added it, and the other functions from 3.1.0, which introduced these stacks.\n\n### Patches\n\nFixed in 4.1.0, which grows and shrinks the stacks at their ends.\n\n### Workarounds\n\nReject documents nested deeper than the application needs before searching them, or run the search in a worker that is terminated after a time limit.\n\n### Proof of concept\n\n```js\nimport { parseDocument } from \"htmlparser2\";\nimport { findAll } from \"domutils\";\n\nconst doc = parseDocument(\"\u003cb\u003e\".repeat(100_000));\nconsole.time(\"findAll\");\nfindAll(() =\u003e false, doc.children); // about 2 s with domutils 4.0.2\nconsole.timeEnd(\"findAll\");\n```",
+              "id": "GHSA-qx47-vpjg-465w",
+              "modified": "2026-12-22T19:00:56.565944855Z",
+              "published": "2026-12-22T18:49:10Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/security/advisories/GHSA-qx47-vpjg-465w"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-145168"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/pull/2406"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/commit/9bf76267f13407d77bbad7da06907876af3aed30"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/fb55/domutils"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/fb55/domutils/releases/tag/v4.1.0"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/domutils-3.1.0-before-4.1.0-denial-of-service-via-find-and-findall"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "domutils: Deeply nested documents make find() and findAll() take quadratic time"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "path": "/src/Bliss-Work/rust-services/Cargo.lock",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "chrono",
+            "version": "0.4.45",
+            "ecosystem": "crates.io",
+            "purl": "pkg:cargo/chrono@0.4.45"
+          },
+          "groups": [
+            {
+              "ids": [
+                "RUSTSEC-2026-0543"
+              ],
+              "aliases": [
+                "RUSTSEC-2026-0543"
+              ],
+              "max_severity": ""
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "categories": [],
+                    "cvss": null,
+                    "informational": "unmaintained",
+                    "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0543.json"
+                  },
+                  "ecosystem_specific": {
+                    "affected_functions": null,
+                    "affects": {
+                      "arch": [],
+                      "functions": [],
+                      "os": []
+                    }
+                  },
+                  "package": {
+                    "ecosystem": "crates.io",
+                    "name": "chrono",
+                    "purl": "pkg:cargo/chrono"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0.0.0-0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "database_specific": {
+                "license": "CC0-1.0"
+              },
+              "details": "The chrono crate is unmaintained; all versions are affected.\n\nRecommended alternatives:\n\n- [jiff](https://crates.io/crates/jiff)\n- [time](https://crates.io/crates/time)",
+              "id": "RUSTSEC-2026-0543",
+              "modified": "2026-11-17T10:15:02.344223779Z",
+              "published": "2026-09-14T12:00:00Z",
+              "references": [
+                {
+                  "type": "PACKAGE",
+                  "url": "https://crates.io/crates/chrono"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://rustsec.org/advisories/RUSTSEC-2026-0543.html"
+                },
+                {
+                  "type": "REPORT",
+                  "url": "https://github.com/chronotope/chrono/issues/1768"
+                }
+              ],
+              "schema_version": "1.9.2",
+              "summary": "chrono is unmaintained"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "libsqlite3-sys",
+            "version": "0.30.1",
+            "ecosystem": "crates.io",
+            "purl": "pkg:cargo/libsqlite3-sys@0.30.1"
+          },
+          "groups": [
+            {
+              "ids": [
+                "RUSTSEC-2026-0459"
+              ],
+              "aliases": [
+                "BIT-sqlite-2026-119375",
+                "CVE-2026-119375",
+                "GHSA-72w2-rjgg-q729",
+                "RUSTSEC-2026-0459",
+                "RUSTSEC-2026-0502"
+              ],
+              "max_severity": "6.8"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "categories": [
+                      "memory-exposure"
+                    ],
+                    "cvss": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+                    "informational": null,
+                    "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0459.json"
+                  },
+                  "ecosystem_specific": {
+                    "affected_functions": null,
+                    "affects": {
+                      "arch": [],
+                      "functions": [],
+                      "os": []
+                    }
+                  },
+                  "package": {
+                    "ecosystem": "crates.io",
+                    "name": "libsqlite3-sys",
+                    "purl": "pkg:cargo/libsqlite3-sys"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0.6.0"
+                        },
+                        {
+                          "fixed": "0.39.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "BIT-sqlite-2026-119375",
+                "CVE-2026-119375",
+                "GHSA-72w2-rjgg-q729",
+                "RUSTSEC-2026-0502"
+              ],
+              "database_specific": {
+                "license": "CC0-1.0"
+              },
+              "details": "SQLite versions before 3.54.0 can return uninitialized page-cache memory when a process opens a database file together with a sibling write-ahead-log (`-wal`) file whose page size differs from the database's. A crafted pair of files can make ordinary queries return stale bytes from the process's memory. The attack vector is local and needs the victim to open the files.\n\nAs `libsqlite3-sys` bundles SQLite when it is built from its bundled source (the `bundled` feature, which `rusqlite`'s `bundled` feature enables), it is susceptible to the vulnerability. The releases `0.6.0` to `0.38.2` bundle SQLite `3.13.0` to `3.53.2` and are affected; the earlier releases contain no SQLite source. `libsqlite3-sys` was updated to bundle the patched version of SQLite in `0.39.0` (SQLite `3.54.0`) and `0.39.1` (SQLite `3.54.1`), released with [`rusqlite` 0.41](https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0). `libsqlite3-sys` `0.39` declares Rust 1.88 and `rusqlite` `0.41` declares Rust 1.89.\n\nOnly a process that opens a database file, with its `-wal`, that a less trusted party could have written is exposed. A build that links a system SQLite instead of the bundled source is not affected by the copy in this crate; its exposure is that of the system library's version. The `bundled-sqlcipher` feature builds SQLCipher instead of SQLite; in `0.39.0` and `0.39.1` it depends on `sqlcipher-src =419.0.6`, which bundles SQLite `3.53.4` and is affected.",
+              "id": "RUSTSEC-2026-0459",
+              "modified": "2026-11-17T13:41:05.770775012Z",
+              "published": "2026-10-30T12:00:00Z",
+              "references": [
+                {
+                  "type": "PACKAGE",
+                  "url": "https://crates.io/crates/libsqlite3-sys"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://rustsec.org/advisories/RUSTSEC-2026-0459.html"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-119375"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://sqlite.org/bugs/info/2026-08-17T15:54:41Z"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/sqlite/sqlite/commit/e5bf119821f25be1d7f10ef0a2edbe175289166e"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://sqlite.org/releaselog/3_54_0.html"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0"
+                }
+              ],
+              "schema_version": "1.9.2",
+              "severity": [
+                {
+                  "score": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+                  "type": "CVSS_V4"
+                }
+              ],
+              "summary": "`libsqlite3-sys` via C SQLite CVE-2026-119375"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "rsa",
+            "version": "0.9.10",
+            "ecosystem": "crates.io",
+            "purl": "pkg:cargo/rsa@0.9.10"
+          },
+          "groups": [
+            {
+              "ids": [
+                "RUSTSEC-2023-0071",
+                "GHSA-c38w-74pg-36hr"
+              ],
+              "aliases": [
+                "CVE-2023-49092",
+                "GHSA-4grx-2x9w-596c",
+                "GHSA-c38w-74pg-36hr",
+                "RUSTSEC-2023-0071"
+              ],
+              "max_severity": "5.9"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "categories": [
+                      "crypto-failure"
+                    ],
+                    "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                    "informational": null,
+                    "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2023-0071.json"
+                  },
+                  "ecosystem_specific": {
+                    "affected_functions": null,
+                    "affects": {
+                      "arch": [],
+                      "functions": [],
+                      "os": []
+                    }
+                  },
+                  "package": {
+                    "ecosystem": "crates.io",
+                    "name": "rsa",
+                    "purl": "pkg:cargo/rsa"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0.0.0-0"
+                        },
+                        {
+                          "fixed": "0.10.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2023-49092",
+                "GHSA-4grx-2x9w-596c",
+                "GHSA-c38w-74pg-36hr"
+              ],
+              "database_specific": {
+                "license": "CC0-1.0"
+              },
+              "details": "### Impact\nDue to a non-constant-time implementation, information about the private key is leaked through timing information which is observable over the network. An attacker may be able to use that information to recover the key.\n\n### Patches\nThe `rsa` v0.10 series includes a migration to `crypto-bigint` and constant-time mitigations recommended in `draft-irtf-cfrg-rsa-guidance`. Upgrading to this release should resolve all known constant-time issues.\n\n### References\nThis vulnerability was discovered as part of the \"[Marvin Attack]\", which revealed several implementations of RSA including OpenSSL had not properly mitigated timing sidechannel attacks.\n\n[Marvin Attack]: https://people.redhat.com/~hkario/marvin/",
+              "id": "RUSTSEC-2023-0071",
+              "modified": "2026-11-08T23:15:02.609337046Z",
+              "published": "2023-11-22T12:00:00Z",
+              "references": [
+                {
+                  "type": "PACKAGE",
+                  "url": "https://crates.io/crates/rsa"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://rustsec.org/advisories/RUSTSEC-2023-0071.html"
+                },
+                {
+                  "type": "REPORT",
+                  "url": "https://github.com/RustCrypto/RSA/issues/626"
+                },
+                {
+                  "type": "REPORT",
+                  "url": "https://github.com/RustCrypto/RSA/issues/19#issuecomment-1822995643"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://people.redhat.com/~hkario/marvin/"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/pull/394"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/pull/680"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/pull/702"
+                }
+              ],
+              "schema_version": "1.9.2",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Marvin Attack: potential key recovery through timing sidechannels"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/11/GHSA-c38w-74pg-36hr/GHSA-c38w-74pg-36hr.json"
+                  },
+                  "package": {
+                    "ecosystem": "crates.io",
+                    "name": "rsa",
+                    "purl": "pkg:cargo/rsa"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "0.10.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2023-49092",
+                "GHSA-4grx-2x9w-596c",
+                "RUSTSEC-2023-0071"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-203",
+                  "CWE-385"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2023-11-28T23:28:27Z",
+                "nvd_published_at": "2023-11-28T21:15:08Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\nDue to a non-constant-time implementation, information about the private key is leaked through timing information which is observable over the network. An attacker may be able to use that information to recover the key.\n\n### Patches\nNo patch is yet available, however work is underway to migrate to a fully constant-time implementation.\n\n### Workarounds\nThe only currently available workaround is to avoid using the `rsa` crate in settings where attackers are able to observe timing information, e.g. local use on a non-compromised computer is fine.\n\n### References\nThis vulnerability was discovered as part of the \"Marvin Attack\", which revealed several implementations of RSA including OpenSSL had not properly mitigated timing sidechannel attacks.\n\n- https://rustsec.org/advisories/RUSTSEC-2023-0071.html\n- https://people.redhat.com/~hkario/marvin/\n- https://github.com/RustCrypto/RSA/issues/19",
+              "id": "GHSA-c38w-74pg-36hr",
+              "modified": "2026-12-04T17:15:06.821816299Z",
+              "published": "2023-11-28T23:28:27Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/security/advisories/GHSA-c38w-74pg-36hr"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2023-49092"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/issues/19#issuecomment-1822995643"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/issues/626"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/pull/680"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/RustCrypto/RSA/pull/702"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/RustCrypto/RSA"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://rustsec.org/advisories/RUSTSEC-2023-0071.html"
+                }
+              ],
+              "schema_version": "1.9.2",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Marvin Attack: potential key recovery through timing sidechannels"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "ttf-parser",
+            "version": "0.25.1",
+            "ecosystem": "crates.io",
+            "purl": "pkg:cargo/ttf-parser@0.25.1"
+          },
+          "groups": [
+            {
+              "ids": [
+                "RUSTSEC-2026-0192"
+              ],
+              "aliases": [
+                "RUSTSEC-2026-0192"
+              ],
+              "max_severity": ""
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "categories": [],
+                    "cvss": null,
+                    "informational": "unmaintained",
+                    "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0192.json"
+                  },
+                  "ecosystem_specific": {
+                    "affected_functions": null,
+                    "affects": {
+                      "arch": [],
+                      "functions": [],
+                      "os": []
+                    }
+                  },
+                  "package": {
+                    "ecosystem": "crates.io",
+                    "name": "ttf-parser",
+                    "purl": "pkg:cargo/ttf-parser"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0.0.0-0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "database_specific": {
+                "license": "CC0-1.0"
+              },
+              "details": "The author of `ttf-parser` has stated that the crate is unmaintained and will not receive further fixes (see the referenced issue).\n\n## Alternative(s)\n\n- [`skrifa`](https://crates.io/crates/skrifa), an actively maintained TrueType and OpenType font parsing crate, part of the Google Fonts \"oxidize\" (`fontations`) project.",
+              "id": "RUSTSEC-2026-0192",
+              "modified": "2026-06-29T21:15:04.384453633Z",
+              "published": "2026-06-28T12:00:00Z",
+              "references": [
+                {
+                  "type": "PACKAGE",
+                  "url": "https://crates.io/crates/ttf-parser"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://rustsec.org/advisories/RUSTSEC-2026-0192.html"
+                },
+                {
+                  "type": "REPORT",
+                  "url": "https://github.com/harfbuzz/ttf-parser/issues/217"
+                }
+              ],
+              "schema_version": "1.7.5",
+              "summary": "`ttf-parser` is unmaintained"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "path": "/src/Bliss-Work/services/auth-svc/requirements.txt",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "pillow",
+            "version": "13.0.0",
+            "ecosystem": "PyPI",
+            "purl": "pkg:pypi/pillow@13.0.0"
+          },
+          "groups": [
+            {
+              "ids": [
+                "GHSA-rr9w-vmjp-9cg9"
+              ],
+              "aliases": [
+                "CVE-2026-137940",
+                "GHSA-rr9w-vmjp-9cg9"
+              ],
+              "max_severity": "5.7"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/12/GHSA-rr9w-vmjp-9cg9/GHSA-rr9w-vmjp-9cg9.json"
+                  },
+                  "package": {
+                    "ecosystem": "PyPI",
+                    "name": "pillow",
+                    "purl": "pkg:pypi/pillow"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "last_affected": "13.0.0"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "1.0",
+                    "1.1",
+                    "1.2",
+                    "1.3",
+                    "1.4",
+                    "1.5",
+                    "1.6",
+                    "1.7.0",
+                    "1.7.1",
+                    "1.7.2",
+                    "1.7.3",
+                    "1.7.4",
+                    "1.7.5",
+                    "1.7.6",
+                    "1.7.7",
+                    "1.7.8",
+                    "10.0.0",
+                    "10.0.1",
+                    "10.1.0",
+                    "10.2.0",
+                    "10.3.0",
+                    "10.4.0",
+                    "11.0.0",
+                    "11.1.0",
+                    "11.2.1",
+                    "11.3.0",
+                    "12.0.0",
+                    "12.1.0",
+                    "12.1.1",
+                    "12.2.0",
+                    "12.3.0",
+                    "13.0.0",
+                    "2.0.0",
+                    "2.1.0",
+                    "2.2.0",
+                    "2.2.1",
+                    "2.2.2",
+                    "2.3.0",
+                    "2.3.1",
+                    "2.3.2",
+                    "2.4.0",
+                    "2.5.0",
+                    "2.5.1",
+                    "2.5.2",
+                    "2.5.3",
+                    "2.6.0",
+                    "2.6.1",
+                    "2.6.2",
+                    "2.7.0",
+                    "2.8.0",
+                    "2.8.1",
+                    "2.8.2",
+                    "2.9.0",
+                    "3.0.0",
+                    "3.1.0",
+                    "3.1.0.rc1",
+                    "3.1.0rc1",
+                    "3.1.1",
+                    "3.1.2",
+                    "3.2.0",
+                    "3.3.0",
+                    "3.3.1",
+                    "3.3.2",
+                    "3.3.3",
+                    "3.4.0",
+                    "3.4.1",
+                    "3.4.2",
+                    "4.0.0",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.3.0",
+                    "5.0.0",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.4.0",
+                    "5.4.0.dev0",
+                    "5.4.1",
+                    "6.0.0",
+                    "6.1.0",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "7.0.0",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.1.2",
+                    "7.2.0",
+                    "8.0.0",
+                    "8.0.1",
+                    "8.1.0",
+                    "8.1.1",
+                    "8.1.2",
+                    "8.2.0",
+                    "8.3.0",
+                    "8.3.1",
+                    "8.3.2",
+                    "8.4.0",
+                    "9.0.0",
+                    "9.0.1",
+                    "9.1.0",
+                    "9.1.1",
+                    "9.2.0",
+                    "9.3.0",
+                    "9.4.0",
+                    "9.5.0"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-137940"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-190"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-12-22T00:26:04Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Summary\nImageMath's integer divide and modulo operators guard against a zero divisor but not against `INT32_MIN` divided by `-1`, which overflows and raises a hardware divide exception. A mode-`I` image carrying `INT32_MIN` is obtainable from a crafted TIFF, so an application that runs an ImageMath divide or modulo against a `-1` operand can be crashed.\n\n### Details\nThe macros check only `v2 != 0`:\n\n- `src/_imagingmath.c:86` for `DIV_I`\n- `src/_imagingmath.c:89` for `MOD_I`\n- `src/_imagingmath.c:125-126` instantiate them over `INT32`\n\n`INT32_MIN % -1` and `INT32_MIN / -1` overflow and trap. Mode `I` (signed 32-bit) comes from a TIFF with `SampleFormat=2` and `BitsPerSample=32`:\n\n- `src/PIL/TiffImagePlugin.py:198`\n\n### PoC\n```python\nfrom PIL import Image, ImageMath\n\n# Mode \"I\" holds signed 32-bit pixels and is producible from a crafted TIFF.\na = Image.new(\"I\", (1, 1)); a.putpixel((0, 0), -2147483648)   # INT32_MIN\nb = Image.new(\"I\", (1, 1)); b.putpixel((0, 0), -1)\nImageMath.lambda_eval(lambda args: args[\"a\"] % args[\"b\"], a=a, b=b)\n```\n\nRun it:\n```\n$ python 06_poc.py\nFloating point exception (core dumped)\n```\n\nObserved on a source build of commit `3e2ab96`.\n\nUnder AddressSanitizer:\n```\n==ERROR: AddressSanitizer: FPE on unknown address (pc ... in mod_I)\n    #0 mod_I    src/_imagingmath.c:126\n    #1 _binop   src/_imagingmath.c:247\nSUMMARY: AddressSanitizer: FPE src/_imagingmath.c:126 in mod_I\n```\nLine 126 is the `BINOP(mod_I, MOD_I, INT32)` instantiation of the `MOD_I` macro from line 89.\n\n### Impact\nCWE-190 leading to SIGFPE. Any application that performs an ImageMath divide or modulo with a `-1` operand on pixels from an untrusted mode-`I` image is crashed.",
+              "id": "GHSA-rr9w-vmjp-9cg9",
+              "modified": "2026-12-22T00:45:13.627279936Z",
+              "published": "2026-12-22T00:26:04Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-137940"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/python-pillow/Pillow/pull/10641"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/python-pillow/Pillow"
+                }
+              ],
+              "schema_version": "1.9.3",
+              "severity": [
+                {
+                  "score": "CVSS:4.0/AV:L/AC:H/AT:P/PR:N/UI:P/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+                  "type": "CVSS_V4"
+                }
+              ],
+              "summary": "Pillow: ImageMath integer division and modulo can trigger a hardware exception"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "experimental_config": {
+    "licenses": {
+      "summary": false,
+      "allowlist": null
+    }
+  }
+}

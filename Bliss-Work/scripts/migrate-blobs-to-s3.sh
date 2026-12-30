@@ -71,7 +71,8 @@ urlencode() {
 
 # mc reads this host config from the container environment rather than from
 # alias-set arguments, keeping the access/secret keys out of docker's argv.
-export MC_HOST_tb="${scheme}://$(urlencode "$MEDIA_S3_ACCESS_KEY"):$(urlencode "$MEDIA_S3_SECRET_KEY")@${MEDIA_S3_ENDPOINT}"
+MC_HOST_tb="${scheme}://$(urlencode "$MEDIA_S3_ACCESS_KEY"):$(urlencode "$MEDIA_S3_SECRET_KEY")@${MEDIA_S3_ENDPOINT}"
+export MC_HOST_tb
 
 # `mc` in a throwaway container: no host install, and it never touches the repo.
 # The media volume is mounted READ-ONLY — this script must be incapable of

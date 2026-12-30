@@ -77,6 +77,9 @@ func New(redisURL string) (*Store, error) {
 			opt.TLSConfig.RootCAs = pool
 		}
 		if os.Getenv("REDIS_TLS_SKIP_VERIFY") == "1" {
+			if isProductionEnv() {
+				return nil, fmt.Errorf("REDIS_TLS_SKIP_VERIFY=1 is not permitted when TB_ENV=%s", os.Getenv("TB_ENV"))
+			}
 			opt.TLSConfig.InsecureSkipVerify = true // #nosec G402 — testing only
 		}
 	}
@@ -189,4 +192,18 @@ func (s *Store) tag(id string) string {
 		return "{" + id + "}"
 	}
 	return id
+}
+
+// isProductionEnv reports whether TB_ENV names a production environment,
+// using the same comparison the Rust fleet's is_production() uses: unset or
+// empty is never production, so default/dev behaviour is unaffected by this
+// check. docker-compose.prod.yml passes TB_ENV to ws-gateway through the shared
+// env_file (.env.prod, via x-svc-defaults), so the production refusal is live.
+func isProductionEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("TB_ENV"))) {
+	case "production", "prod":
+		return true
+	default:
+		return false
+	}
 }

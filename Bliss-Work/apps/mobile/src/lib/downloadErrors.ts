@@ -11,6 +11,7 @@ export type DownloadErrorCode =
   | 'STORAGE'
   | 'PERMISSION'
   | 'CANCELLED'
+  | 'TOO_LARGE'
   | 'BAD_URL'
   | 'ALREADY_RUNNING'
   | 'UNAVAILABLE'
@@ -39,6 +40,8 @@ export function describeDownloadError(code: DownloadErrorCode | undefined): stri
       return "This file isn't available to you — it may have been removed, or you may not have access to the conversation it was shared in.";
     case 'UNSUPPORTED':
       return 'Downloading files is only supported on Android.';
+    case 'TOO_LARGE':
+      return 'The file is larger than expected, so the download was stopped. Nothing was saved.';
     case 'BAD_URL':
       return "This file's link is not valid.";
     default:

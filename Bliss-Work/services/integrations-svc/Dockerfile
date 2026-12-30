@@ -45,7 +45,7 @@ COPY services/shared/authz_version services/shared/authz_version
 COPY services/shared/db_pool_metrics services/shared/db_pool_metrics
 COPY services/shared/kafka_stuck_metrics services/shared/kafka_stuck_metrics
 WORKDIR /src/services/integrations-svc
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --no-cache-dir "pip==26.1.2" && pip install --no-cache-dir -r requirements.txt
 
 # ── Final stage: slim runtime with a Python interpreter (healthcheck needs it) ─
 FROM python:3.13-slim@sha256:2b7445fb71ca9cb15e9aab053fe8cb3162796f8e1d92ada12a49c766a811bc1e AS final

@@ -82,6 +82,34 @@ describe("store links are allow-listed per platform", () => {
   ] as const)("%s accepts %s -> %s", (p, url, accepted) => {
     expect(parseClientConfig(withUrl(url, p), p).ok).toBe(accepted);
   });
+
+  it("reports version.storeUrl (path only, value never echoed) for a disallowed link on a matching-platform body", () => {
+    for (const [p, url] of [
+      ["ios", "https://play.google.com/store/apps/details?id=com.secret-app"],
+      ["android", "https://evil.example/SECRET-123"],
+      ["ios", "http://apps.apple.com/app/id1"],
+    ] as const) {
+      const r = parseClientConfig(withUrl(url, p), p);
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.reason).toBe("invalid configuration at version.storeUrl");
+        expect(r.reason).not.toContain(url);
+        expect(r.reason).not.toContain("SECRET-123");
+      }
+    }
+  });
+
+  it("still refuses another platform even when storeUrl itself is valid for the receiving client", () => {
+    // Root-level "wrong platform" check: a payload whose `platform` differs from the client's is refused at (root).
+    const mismatched = { ...ios(), platform: "android", etag: '"fc1-x"' }; // iOS hosts pass on ios, platform lies
+    const r = parseClientConfig(mismatched, "ios");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("invalid configuration at (root)");
+    // The unmodified cross-platform golden fails earlier at `version.storeUrl` (its own store's URL is not allowed here).
+    const cross = parseClientConfig({ ...android(), etag: '"fc1-a"' }, "ios");
+    expect(cross.ok).toBe(false);
+    if (!cross.ok) expect(cross.reason).toBe("invalid configuration at version.storeUrl");
+  });
 });
 
 describe("mobile payload validation", () => {

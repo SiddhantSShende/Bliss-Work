@@ -3,8 +3,10 @@ import { resolve } from 'node:path';
 import { act, create } from 'react-test-renderer';
 import { useSession } from '@taskboard/app/store/session';
 import { CACHE_KEY } from '@taskboard/app/lib/featureControl/cache';
+import { DEFAULT_FEATURES } from '@taskboard/app/lib/featureControl/effective';
 import type { UpdatesAdapter } from '../../updates/updatesAdapter';
 import { HydratedKeyValueStore } from '../hydratedStore';
+import { currentPlatform } from '../context';
 import { MobileFeatureControlProvider, useMobileFeatureControl, type MobileFeatureControlValue } from '../MobileFeatureControlProvider';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn() } }));
@@ -41,6 +43,13 @@ function Probe() {
   latest = useMobileFeatureControl();
   return null;
 }
+// Catalogue fallback (`resolveFeatures(null)`): everything at its fallback EXCEPT deferred `feature.mail.external`
+// (`fallback: false`, docs/architecture/DEFERRED_EXTERNAL_MAIL_V2.md). Never assume every feature defaults to true.
+function expectCatalogueDefaults() {
+  expect(latest.features).toEqual(DEFAULT_FEATURES);
+  expect(latest.features['module.mail']).toBe(true);
+  expect(latest.features['feature.mail.external']).toBe(false);
+}
 const mounted: ReturnType<typeof create>[] = [];
 async function mount(store: HydratedKeyValueStore, ad = adapter()) {
   let r!: ReturnType<typeof create>;
@@ -68,10 +77,10 @@ afterEach(() => {
 });
 
 describe('MobileFeatureControlProvider', () => {
-  it('before sign-in: nothing is fetched and every module is on', async () => {
+  it('before sign-in: nothing is fetched and catalogue fallback defaults apply', async () => {
     await mount(new HydratedKeyValueStore(memStorage()));
     expect(mockApi.clientConfig).not.toHaveBeenCalled();
-    expect(Object.values(latest.features).every(Boolean)).toBe(true);
+    expectCatalogueDefaults();
     expect(latest.version.state).toBe('ok'); // a version but no policy
   });
 
@@ -132,7 +141,7 @@ describe('MobileFeatureControlProvider', () => {
     expect(mockApi.clientConfig.mock.calls[1][0].etag).toBeNull(); // not the previous org's etag
   });
 
-  it('sign-out clears the cache and returns to all-on', async () => {
+  it('sign-out clears the cache and returns to catalogue defaults', async () => {
     mockApi.clientConfig.mockResolvedValue({ status: 'ok', body: golden('ios') });
     const storage = memStorage();
     await mount(new HydratedKeyValueStore(storage));
@@ -140,17 +149,74 @@ describe('MobileFeatureControlProvider', () => {
     await flush();
     await signOutNow();
     await flush();
-    expect(latest.features['module.meetings']).toBe(true);
+    expectCatalogueDefaults();
     expect(storage.data.get(CACHE_KEY)).toBeUndefined();
   });
 
-  it('refuses another platform’s payload (an android body is not applied on iOS) and keeps the defaults', async () => {
-    mockApi.clientConfig.mockResolvedValue({ status: 'ok', body: golden('android') });
+  it('refuses another platform’s payload (wrong storeUrl + wrong platform) and keeps the defaults', async () => {
+    const platform = currentPlatform();
+    const other = platform === 'ios' ? 'android' : 'ios';
+    const body = golden(other);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockApi.clientConfig.mockResolvedValue({ status: 'ok', body });
+      const storage = memStorage();
+      await mount(new HydratedKeyValueStore(storage));
+      await signIn('u1', 'o1');
+      await flush();
+      expect(latest.state.lastError).toBe('invalid_response');
+      // `version.storeUrl` allow-list is validated before the root platform refine, so a cross-store link is the
+      // first reported issue; this warning is the EXPECTED behaviour of refusing the payload, not a test defect.
+      expect(warn).toHaveBeenCalledWith('featureControl:response_invalid', { reason: 'invalid configuration at version.storeUrl' });
+      expectCatalogueDefaults();
+      expect(latest.version.policy).toBeNull();
+      expect(storage.data.get(CACHE_KEY)).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('refuses a same-platform payload whose version.storeUrl is outside this platform’s allow-list', async () => {
+    const platform = currentPlatform();
+    const wrongHostUrl = platform === 'ios' ? 'https://play.google.com/store/apps/details?id=x' : 'https://apps.apple.com/app/id1';
+    for (const storeUrl of [wrongHostUrl, 'https://evil.example/update', 'http://play.google.com/store/apps/details?id=x']) {
+      const body = golden(platform);
+      body.version = { ...body.version, storeUrl };
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        mockApi.clientConfig.mockResolvedValue({ status: 'ok', body });
+        const storage = memStorage();
+        const r = await mount(new HydratedKeyValueStore(storage));
+        await signIn('u1', 'o1');
+        await flush();
+        expect(latest.state.lastError).toBe('invalid_response');
+        expect(latest.version.policy).toBeNull(); // no policy (and no store link) reaches the UI
+        expectCatalogueDefaults();
+        expect(storage.data.get(CACHE_KEY)).toBeUndefined();
+        expect(warn).toHaveBeenCalledWith('featureControl:response_invalid', { reason: 'invalid configuration at version.storeUrl' });
+        for (const call of warn.mock.calls) expect(JSON.stringify(call)).not.toContain(storeUrl);
+        act(() => r.unmount());
+        mounted.splice(mounted.indexOf(r), 1);
+        await signOutNow();
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  });
+
+  it('an omitted feature falls back to its catalogue fallback (feature.mail.external stays OFF even with module.mail ON)', async () => {
+    const platform = currentPlatform();
+    const body = golden(platform);
+    body.features['module.mail'] = true;
+    body.killSwitches = body.killSwitches.filter((k: string) => k !== 'module.mail' && k !== 'feature.mail.external');
+    delete body.features['feature.mail.external'];
+    mockApi.clientConfig.mockResolvedValue({ status: 'ok', body });
     await mount(new HydratedKeyValueStore(memStorage()));
     await signIn('u1', 'o1');
     await flush();
-    expect(latest.state.lastError).toBe('invalid_response');
-    expect(Object.values(latest.features).every(Boolean)).toBe(true);
+    expect(latest.state.lastError).toBeNull();
+    expect(latest.features['module.mail']).toBe(true);
+    expect(latest.features['feature.mail.external']).toBe(false);
   });
 
   it('a corrupt cache entry is discarded and the app behaves as if there were none', async () => {
@@ -159,7 +225,7 @@ describe('MobileFeatureControlProvider', () => {
     await mount(new HydratedKeyValueStore(storage));
     await signIn('u1', 'o1');
     await flush();
-    expect(Object.values(latest.features).every(Boolean)).toBe(true);
+    expectCatalogueDefaults();
     expect(storage.data.get(CACHE_KEY)).toBeUndefined();
   });
 

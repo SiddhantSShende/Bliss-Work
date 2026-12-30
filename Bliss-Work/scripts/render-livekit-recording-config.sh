@@ -35,9 +35,7 @@ out="$here/infra/livekit/livekit.recording.yaml"
 # startup (taking every call down with it) or, worse, accepts with an empty
 # password — an unauthenticated Redis holding the room state.
 missing=()
-for var in REDIS_PASSWORD; do
-  [[ -n "${!var:-}" ]] || missing+=("$var")
-done
+[[ -n "${REDIS_PASSWORD:-}" ]] || missing+=("REDIS_PASSWORD")
 if (( ${#missing[@]} )); then
   echo "render-livekit-recording-config: missing ${missing[*]}" >&2
   echo "  source BOTH env files first: set -a; . ./.env; . ./.env.prod; set +a" >&2

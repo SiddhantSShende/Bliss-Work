@@ -23,8 +23,8 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp app \
  && mkdir -p /app /migrations && chown app:app /app /migrations
 WORKDIR /app
-COPY --chown=app:app --from=build /out/sticky-svc /app/sticky-svc
-COPY --chown=app:app services/sticky-svc/migrations /migrations
+COPY --from=build /out/sticky-svc /app/sticky-svc
+COPY services/sticky-svc/migrations /migrations
 USER app
 EXPOSE 8008
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
