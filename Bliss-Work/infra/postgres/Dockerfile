@@ -19,7 +19,7 @@
 # brief outage for every service. Left as a prepared, reviewable artifact
 # rather than applied automatically.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM postgres:17-alpine@sha256:dc17045ccfd343b49600570ea734b9c4991cf1c3f3302e67df51e3b402dd55c4
+FROM postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
 
 RUN apk add --no-cache pgbackrest
 
