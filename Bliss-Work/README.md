@@ -39,16 +39,17 @@ browser web app and an Electron desktop app from one shared codebase.
 | `sticky-svc` | Python/FastAPI | 8008 | durable record of which task notes belong on a desktop (reads `task.events.v1`) |
 | ~~`billing-svc`~~ | Python/FastAPI | — | **Decommissioned** (legacy prepaid-credit ledger; no longer built or deployed, source retained). Subscriptions are `auth-svc` + AEIV — see [`docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md`](docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md) |
 | `sticky-relay` | Go | — | desktop-note delivery watchdog; nudges clients to re-fetch a dropped `task.assigned` frame |
-| `region-bridge` | Go | 8080 | cross-region event replication over NATS JetStream (replaces Kafka MirrorMaker2 for the WAN hop) |
+| `region-bridge` | Go | 8080 in-container (host 8009 in the dev compose `crossregion` profile; prod compose profile `crossregion`, opt-in) | cross-region event replication over NATS JetStream (replaces Kafka MirrorMaker2 for the WAN hop) |
 | `doc-converter` | Python | 9000 | isolated LibreOffice sandbox that converts Office documents (DOC/DOCX/XLS/XLSX/PPT/PPTX) to a preview artifact |
 | `ws-gateway` | Go | 8080 → host **8090** | WebSocket fan-out (consume-all-and-filter), WebRTC signaling, presence |
+| `delivery-svc` | Go (second binary in the `ws-gateway` module) | — | routed fan-out; prod compose profile `routed`, opt-in (see `docs/OPERATIONS.md` §2) |
 
 Clients connect to the WebSocket at `ws://localhost:8090/ws` (the gateway listens on
 8080 inside the network; the host port is remapped to 8090 to avoid a common clash).
 Postgres, Redis, and Kafka have **no** host port mappings — they're reached only over
 the internal Docker network.
 
-Infra (docker-compose): PostgreSQL 17, Redis 7.4, Kafka 3.9 (KRaft), Mailpit.
+Infra (dev `docker-compose.yml`): PostgreSQL 17, Redis 7.4, Kafka 3.9 (KRaft), Mailpit; opt-in profiles `kms` (Vault), `crossregion` (NATS + region-bridge), `observability`, `ws-load`, `billing-staging`. Production (`docker-compose.prod.yml`) adds LiveKit, coturn, ClamAV and the observability stack.
 
 ### Binding conventions (see the design doc)
 
@@ -60,7 +61,7 @@ Infra (docker-compose): PostgreSQL 17, Redis 7.4, Kafka 3.9 (KRaft), Mailpit.
 
 ## Quick start
 
-Requires Docker and Node 20+ (npm comes with Node).
+Requires Docker and Node **22.13+** (npm comes with Node; root `package.json` `engines.node` is `>=22.13.0`, `.nvmrc` is `22.13.0`, CI pins `22.13.0`. Corrected 2026-12-30: was "Node 20+").
 
 ```bash
 npm install
@@ -79,11 +80,11 @@ Mailpit UI (captured invite emails): http://localhost:8025
 
 ### Shipping updates (production host)
 
-Both apps are built by Docker — no CI service is involved, so nothing can be
-blocked by one being red.
+The web app and backend are built by Docker on the production host via `make prod-deploy`; the desktop app is built separately (below). Corrected 2026-12-30: this section formerly said no CI service is involved. `.github/workflows/deploy-prod.yml` (outer repository root) SSHes to the host and runs `make prod-deploy` automatically after `ci.yml` succeeds on `Prod-Sid` — see `docs/DEPLOY.md` for the pipeline and the manual, CI-independent path.
 
 ```bash
 # Web app + services. Rebuilds the browser bundle and rolls the services.
+# (Also run automatically by deploy-prod.yml after CI passes on Prod-Sid.)
 make prod-deploy
 
 # Desktop app: Linux (AppImage + deb) AND Windows (.exe, built under Wine) inside a
@@ -142,7 +143,8 @@ per-component notes — is [`docs/README.md`](docs/README.md), which also holds 
 ```
 packages/{shared,ui,app}          apps/{web,desktop}
 services/{auth-svc,email-worker,task-svc,notification-svc,messaging-svc,integrations-svc,telemetry-svc,ws-gateway,graph-gw,sticky-svc,sticky-relay,billing-svc,region-bridge,doc-converter,shared}
-infra/{postgres,kafka,nginx,caddy}
+infra/{postgres,kafka,nginx,caddy,redis,nats,livekit,clamav,observability,systemd,host,deploy,policy}
+docker-compose.yml (dev) · docker-compose.prod.yml (prod) · docker-compose.rust.d/<service>.yml (Rust-first deploy fragments)
 rust-services/                    Rust port of the backend, service by service (legacy Go/Python in services/ stays the reference) — see rust-services/README.md
 apps/mobile/                      React Native mobile app — see apps/mobile/README.md
 scripts/   (seed.ts, gen-keys.ts, wait-for.sh, smoke-web.mjs, security-authz.ts)
@@ -150,3 +152,5 @@ Makefile   (make prod-deploy — production deployment, see `make help`)
 ```
 
 Source files target 250 lines or fewer, split by single responsibility; a few older files still exceed this and are tracked for cleanup.
+
+**Last verified:** 2026-12-30 against the tree (HEAD 275ae9a5): service directories and ports in `docker-compose.yml`/`.env.example`, Makefile targets named above (all exist, including `demo`, which still calls the removed root `demo` script), `package.json` scripts and engines, `scripts/` files, workflow names at the outer repository root, and doc links. Not run: the quick start, seed data and desktop release commands.

@@ -1,5 +1,7 @@
 # Final re-scan reconciliation (Agent H) - 2026-12-29 r2
 
+> The triage report it compares against (`SECURITY_PHASE_E_SECRETS_TRIAGE_2026-12-29.md`) was merged into [SECURITY_REMEDIATION_PROGRAMME.md](SECURITY_REMEDIATION_PROGRAMME.md) section 5.3 on 2026-12-30.
+
 > **Superseded numbers (final review A, F-4).** This file was written by the re-scan agent before the later gosec re-run and fixes. The ledger is authoritative: **668 groups (651 FALSE_POSITIVE_VERIFIED, 5 FIXED_TESTED, 11 BLOCKED_EXTERNAL, 1 OPEN)**; gosec ran over all 11 Go modules (35 issues, not "6 of 11 / 3 issues"); three of the originally OPEN rows were fixed afterwards (heredoc backticks x2, web Dockerfile chown) and the single remaining OPEN row is the `media_blobs` rw volume.
 
 Scope: reconcile the final re-scan of the working-tree snapshot (raw outputs in `docs/security/scan-output-2026-12-29/`) against

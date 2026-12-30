@@ -1,6 +1,6 @@
 # 02 — Complete Findings Register
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** the full 196-finding register with evidence, state and remediation per finding; the evidence base for docs 01 and 03-09. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 **196 findings** from 12 investigators (P0 0 · P1 14 · P2 68 · P3 100 · INFO 14). IDs are stable. Duplicates across investigators are cross-referenced in the *Consolidated issues* table, not deleted — each investigator's evidence is preserved.
 
@@ -2639,7 +2639,7 @@ OR current_setting('app.bypass_rls', true) = 'on'   -- 0007_rls.sql:84
 
 #### OBS-02 — Audit and remediation were therefore performed on an isolated export of 56f4525a
 - Severity: INFO | Status: Confirmed | Platform: process | Component: audit method
-- Location: `/home/blisswork/projects/Bliss-Work-remediation` (throwaway git repo, baseline commit of `git archive 56f4525a`)
+- Location: `/home/blisswork/projects/Bliss-Work-remediation` (throwaway git repo, baseline commit of `git archive 56f4525a`) *(Corrected 2026-12-30: `~/projects/Bliss-Work-remediation/` no longer exists; the patch is in `~/archive/projects/`.)*
 - Explanation: Findings carry line references to 56f4525a, the tree the investigators read before 07:21. The tenant-isolation tracer verified its cited paths are identical at 3d28c0ce except billing donation routes. All remediation edits are made in the export and delivered as a patch; the live checkout was not modified (a handful of stray edits made by early remediation agents after the reset were saved to the scratchpad and reverted).
 - Root cause: n/a
 - Impact: fixes are not live and not applied to the production checkout; applying them is an owner decision.

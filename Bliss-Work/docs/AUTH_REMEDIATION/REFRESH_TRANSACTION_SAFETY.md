@@ -1,5 +1,9 @@
 # Refresh-token transaction safety
 
+**Audience.** Auth-svc and client engineers, and anyone judging whether a retry of `/auth/refresh` is safe. **Purpose.** The ordering, failure-point guarantees and client mapping that make "503 never signs you out" true.
+**Path is an interface:** `packages/app/src/lib/refresh.ts`, `services/auth-svc/app/routes/auth.py` and `services/auth-svc/tests/integration/test_auth_http_lifecycle.py` cite this file by path.
+**Status (dated 2026-12-08): fixed in the working tree, uncommitted at the time, not deployed; verified against a throwaway Postgres only.** Deployment state on 2026-12-30 was **not re-checked (Unverified)**. **Last verified 2026-12-30:** referenced files and identifiers exist (`REFRESH_REPLAY_GRACE` in `services/auth-svc/app/service.py`, the `refresh_outcome_unknown` 500 in `routes/auth.py` and `rust-services/auth-svc/src/routes/auth.rs`, `db_error` in `rust-services/auth-svc/src/error.rs`); no test was re-run.
+
 Scope: `POST /auth/refresh` (public URL `/api/auth/auth/refresh`) in the Python auth-svc and its Rust twin.
 Evidence labels used below: **[PG]** = executed against a real Postgres through the real router
 (`services/auth-svc/tests/integration/test_auth_http_lifecycle.py`); **[unit]** = executed without a database;
@@ -76,8 +80,8 @@ Consequences, all [PG]:
 
 `rust-services/auth-svc/src/routes/auth.rs::refresh` opens one transaction, rotates, commits on both the accepted
 and the rejected path, and (new) maps a failing `tx.commit()` to `ApiErr::domain(500, "refresh_outcome_unknown")`.
-DB-unavailable errors map to 503 + `Retry-After: 2` (`error.rs::db_error`). See `FINAL_RELEASE_READINESS.md` for
-whether these were compiled and run in this session.
+DB-unavailable errors map to 503 + `Retry-After: 2` (`error.rs::db_error`). Evidence recorded on 2026-12-08: `tools/dev/cargo.sh test -p auth-svc` 174 passed / 0 failed / 1 ignored, and the Postgres run `auth::` 19/19
+(see `COOKIE_AND_SESSION_AUDIT.md` §9). The compile/run record that was kept in `FINAL_RELEASE_READINESS.md` is not in the tree (never committed); not re-run on 2026-12-30.
 
 ## 6. Residual risks (not removed by this work)
 
@@ -88,3 +92,9 @@ whether these were compiled and run in this session.
    rolled back), **unless** the upstream committed and the proxy lost the response — the same ambiguity as row 7,
    handled by the grace window.
 3. Production behaviour of the edge was not observed (no production access).
+
+## Related documentation
+
+[`COOKIE_AND_SESSION_AUDIT.md`](COOKIE_AND_SESSION_AUDIT.md) (cookie contract, regression evidence, staging plan) ·
+[`../architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](../architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md) §1.3–§1.4 (rotation, replay grace, client outcomes) ·
+[`../architecture/FRONTEND_LOADING_AND_NAVIGATION.md`](../architecture/FRONTEND_LOADING_AND_NAVIGATION.md) §8.

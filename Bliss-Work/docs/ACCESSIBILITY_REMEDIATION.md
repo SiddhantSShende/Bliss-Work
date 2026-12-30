@@ -74,7 +74,7 @@ substitute for axe (not installed; no dependency was added).
 ## What remains (not done)
 
 - Everything in the manual plan below, including whether a Narrator/NVDA user can actually operate chat, menus and dialogs.
-- A-12 desktop sticky prev/next, A-13 MiniMeeting drag, A-15 admin captions, A-16 reflow/zoom, A-18 non-bar charts, A-19.
+- A-12 desktop sticky prev/next, A-13 sticky-note keyboard move (the "MiniMeeting drag" label in earlier drafts was wrong), A-15 admin captions, A-16 reflow/zoom, A-18 non-bar charts, A-19.
 - Admin-console strings hard-coded in English; Heatmap legend "Less/More" hard-coded.
 - New translations (`a11y.json` x 8 locales, German/Spanish/French/Portuguese/Japanese/Korean/Chinese/Hindi) were written by the
   developer/AI, not native speakers: **needs native review**.
@@ -83,10 +83,10 @@ substitute for axe (not installed; no dependency was added).
 
 ## Manual test plan (Windows; required before any conformance claim)
 
-Run on the Store-packaged build (MSIX) and, for the web build, in Edge. Record pass/fail per step with a screenshot or recording.
+Run on the installed desktop build and, for the web build, in Edge. (Corrected 2026-12-30: the original text said "Store-packaged build (MSIX)"; distribution is the signed Electron EXE, see `operations/MICROSOFT_STORE_READINESS.md` §1.) Record pass/fail per step with a screenshot or recording.
 
 1. **Narrator** (Win+Ctrl+Enter), then repeat steps 1-8 with **NVDA** + Edge/Electron:
-   1. Sign in (email, password, CAPTCHA alternative, MFA): every field is announced by name; the error text is read when
+   1. Sign in (email, password, image CAPTCHA, MFA; no CAPTCHA alternative exists, A-01): every field is announced by name; the error text is read when
       sign-in fails; autofill works.
    2. Press Tab once on the app shell: "Skip to main content" appears, Enter moves focus to the main region.
    3. Landmarks list (Narrator Caps+F5 / NVDA D): navigation regions are named, and there is exactly one main (no nested main).
@@ -107,11 +107,55 @@ Run on the Store-packaged build (MSIX) and, for the web build, in Edge. Record p
 3. **Zoom/reflow**: browser zoom 200% and 400% on 1280px wide (equivalent 320 CSS px), Windows text scaling 125% to 225% in the
    Electron app. Nothing is clipped, no horizontal scrolling of the shell, no overlapping controls (A-16 is NOT fixed; expect
    findings).
-4. **Keyboard only**: complete sign-in, send a message, create a task, create a meeting, move a sticky note with Alt+Shift+Arrow,
-   without a mouse; no keyboard trap; focus always visible.
+4. **Keyboard only**: complete sign-in, send a message, create a task, create a meeting, create a sticky note, without a mouse (moving a sticky by keyboard is not
+   possible: A-13 was reverted, so expect a finding); no keyboard trap; focus always visible.
 5. **Reduced motion**: Settings > Accessibility > Visual effects > Animation effects OFF; the app's page/panel transitions and
    pulsing/pinging indicators should stop moving.
 6. **Touch/pen** target sizes on a touch device (A-12 is partial).
 7. **Voice Access** ("click <name>"): controls that were title-only now have names; verify the common ones.
 
 Any failure must be logged as a defect; do not mark the app WCAG 2.2 AA conformant until this plan has been executed and passed.
+
+## UI geometry refinement (2026-12-22): tokens, decisions, verification
+
+Folded from the former `docs/UI_GEOMETRY_REFINEMENT.md` (completion report, 2026-12-22). Scope was geometry/component styling only (no colour theme, API, backend, routing, permission or schema change). It sits in this document because it shares `packages/ui/src/theme.css` with the accessibility work above and carries its own keyboard/contrast findings. **`packages/ui/src/theme.css` is the source of truth for the values; the table is a record of the decision.** Status then: implemented and verified on rendered pages for the web/desktop shared UI; committed in `d8386099` and deployed per the maintainers' notes (**Unverified** by this consolidation).
+
+**What the app contains.** The brief for this work listed GRC modules (Assets, Risk, Control, Audit, Evidence, Policy, Incident, Change, Third-Party, Entity Hierarchy, Data Catalog, Process). None exist in this codebase; the app is Tasks / Chats / Channels / Mail / Meetings / Members / Org / Analytics / Settings / Profile / Admin / auth screens, and only existing pages were touched. The React Native app (`apps/mobile`) has its own styling system and was not changed; the Electron renderer inherits `theme.css`.
+
+**Tokens (`@theme` block of `theme.css`; verified against the file 2026-12-30).** Tailwind v4 builds `rounded-*` from `--radius-*`, so the scale was redefined once instead of editing ~500 call sites.
+
+| Token | Value | Used by |
+|---|---|---|
+| `--radius-xs/sm/md` | 2px | tooltips, kbd, small chrome |
+| `--radius-lg/xl/2xl/3xl` | 4px | buttons, inputs, selects, menus, cards, panels, modals, sheets |
+| `--radius-pill` (`rounded-pill`) | 2px | chips, tags, count badges, tabs, segmented controls |
+| `--radius-bar` (`rounded-bar`) | 0 | progress/meter/chart bars, heatmap cells |
+| `--shadow-soft` | none in the light `:root` block | cards (flat, border-separated) |
+| `--shadow-card` | light two-layer | only overlapping surfaces: menus, popovers, dialogs |
+| `--shadow-widget` | reduced | floating widgets |
+| `.glass` | border, no shadow/inset highlight | shell panels (rail, header, content) |
+
+Correction 2026-12-30: the original report said `--shadow-soft` is "none". That is true only for the light `:root`; the `.dark` block (`theme.css` line ~234) still defines a real `--shadow-soft`/`--shadow-card`/`--shadow-widget`. `rounded-full` was deliberately kept for avatars, status/unread dots, spinners, calendar day markers, the clock dial and round call buttons.
+
+**Changes.** Shared components `Button` (no glow, hover lift or press-scale), `Card`, `GlassCard`, `Input`/`Textarea`, `Badge`, `Avatar` (glow removed), charts `BarChart`/`Heatmap`/`RankedBars`/`StatTile`. About 64 non-test call-site files: 43 pill chips/tabs to `rounded-pill`, 15 progress bars to `rounded-bar`, 17 circular icon buttons/toggles to `rounded-lg`, popovers that relied on `shadow-soft` to `shadow-card`, decorative glows removed. Charts: square line caps/joins, square data-point markers on Activity Pulse for ranges up to 31 days. The light-theme `--glass-border` changed from a 70% white hairline (invisible on white) to `var(--color-border)`; this was the only colour-token edit, dark families keep their tinted hairlines.
+
+**Responsive decision.** Workspace Overview card grid is `lg:grid-cols-2 xl:grid-cols-3` (was `lg:grid-cols-3`): at 1024px three 280px cards were too narrow for the five-column workload table and the scatter chart. A first attempt with `md:grid-cols-2` overflowed at 768px and was replaced. Validated at 390/768/1024/1280/1440/1920; identical to before at 1280px and above.
+
+**Person Workload** (`packages/app/src/features/WorkspaceWorkloadTable.tsx`, the only implementation, used by `WorkspaceOverview`). Columns are exactly Person, Assigned, Completed, Ignored, In progress; the Progress column, bar and tooltip were removed. Person column is `w-[30%] max-w-0 truncate` with a `title` tooltip; numeric columns are right-aligned and `whitespace-nowrap`. Two defects in the first version (overflow at 768px; 41-character names and 5-digit counts forcing a scroll at 1440px) were fixed. Untouched: `completionRate`/`resolutionRate` on the DTO, the backend, API and calculations (the scatter still plots `completionRate`). Unused i18n keys `workloadTable.progress` and `progressTitle` were removed from the 9 `tasks.json` locales.
+
+**Verification (2026-12-22; status PARTIALLY VALIDATED).**
+- Environment: the repo's own `node_modules` was a stale root-owned install (176 lockfile packages missing, 37 at the wrong version, including `react-router-dom`), so tests and rendering ran in a scratch copy with a lockfile-faithful install. Repo fix: `npm ci` as the owner. Production containers were not touched.
+- Static/unit: `tsc --noEmit` (app, ui) clean; ESLint on the 73 changed TS/TSX files clean; Vitest in the scratch copy app 3084/3084 and ui 122/122; in the real tree shared 321/321, ui 122/122, app 1834 tests in 130 files passing with 138 files unable to load (`react-router-dom` unresolved) and 3 failing (`CallRoomChunk.test.tsx` x2 for the same missing module, and `noOfficeReaders.test.ts` "real repository is clean", which flagged an unrelated file under `docs/security/npm-remediation/final/probes/`). `check-locales` 72 to 64 problems; the 64 predate this work (for example `workloadTable.ignored` missing in 8 locales). Tests changed: three that pinned `rounded-full` on the system pill now assert `rounded-pill`; the workload test asserts exactly five headers/cells and no progress bar.
+- Rendered (headless Chromium, API replaced by schema-generated fixtures, no production data): Analytics, Tasks, Chats, Channels, Mail, Members, Meetings, Settings, Profile, New-task dialog, profile/org/language/notification menus and the Admin pages, 390-1920px: no horizontal overflow, no page errors. Dark themes: all six dark families x 7 screens before vs after; text-contrast failure counts identical (the failing items predate the change: gradient logo text, 9px badge counts, initials on gradient). Dark glass borders measure only 1.08-1.22:1 against the panel, below WCAG 1.4.11's 3:1 for UI boundaries (pre-existing; not changed because the brief forbade new colours). The super-admin console has its own light theme.
+- Keyboard (real key events + CDP accessibility tree, light and teal-dark): visible focus change on every Tab stop on analytics, tasks, chats, login; 0 unnamed interactive controls on 13 pages; New task dialog is `role=dialog aria-modal`, traps focus through 30 Tabs, Escape closes and restores focus. Gaps recorded then (before the A-03/A-14/A-20 fixes above, so **re-check**): profile/language `role=menu` popups did not move focus with ArrowDown; org switcher lacked `aria-haspopup`; the notification bell was named only by `title`. No real screen reader was run.
+- Evidence (outside the repo, on the host that ran it, not re-checked): `~/ui-geometry-refinement-2026-12-22/validation/{before,after}/`, `validation/admin-after/`, `validation/analytics-breakpoints/`, `validation/harness/`.
+
+**Not done / limitations.** Fixture limits (emoji render as tofu in headless Chromium; random chat message kinds; Mail pages log duplicate-key warnings from generated ids; empty Meetings "Upcoming" list; Admin fixtures hand-written). The call room (`/call/:id`) and small modals (New chat, mail compose) were rendered only in empty/default state. The Electron shell and React Native app were not run. No real screen-reader testing. The result was not compared with the "approved screenshot" (not available), so pixel parity is unconfirmed; geometry follows the written spec.
+
+## Related documentation
+
+- [operations/MICROSOFT_STORE_READINESS.md](operations/MICROSOFT_STORE_READINESS.md): Store index and verdict; A-01 CAPTCHA decision in [legal/LEGAL_IDENTITY_AND_STORE_BLOCKERS.md](legal/LEGAL_IDENTITY_AND_STORE_BLOCKERS.md) §6.
+- Code that cites this file by path: `packages/app/src/a11y/a11ySourceGuards.test.ts`, `packages/ui/src/theme/accessibilityCss.test.ts`, `packages/ui/src/theme/themeContrast.test.ts`, `packages/ui/src/theme.css`.
+- Former documents (inner-repo-relative): `docs/UI_GEOMETRY_REFINEMENT.md` (tracked; recover with `git show 275ae9a5:Bliss-Work/docs/UI_GEOMETRY_REFINEMENT.md`; also in `~/markdown-cleanup-backup-20261230-pass4.tar.gz`).
+
+Last verified 2026-12-30 (references and token values checked against the tree; behaviour not re-run).

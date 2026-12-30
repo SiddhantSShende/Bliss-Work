@@ -1,5 +1,7 @@
 # Security Final Review A (report/ledger integrity) - 2026-12-29 r2
 
+> **Document names in this review:** on 2026-12-30 the reports it cites were merged. `SECURITY_FINAL_REMEDIATION_REPORT`, `SECURITY_FINAL_INFRASTRUCTURE_STATUS`, `SECURITY_FINAL_RISK_REGISTER`, `SECURITY_FINAL_COVERAGE_REPORT`, `SECURITY_FINAL_INDEPENDENT_SIGNOFF` and `SECURITY_RESIDUAL_BLOCKERS` (r1 and r2) now live in [SECURITY_REMEDIATION_PROGRAMME.md](SECURITY_REMEDIATION_PROGRAMME.md) and [SECURITY_RISK_REGISTER.md](SECURITY_RISK_REGISTER.md). The review's findings and how each was resolved are in the programme document, section 7.3.
+
 Reviewer: independent (did not write the package). Method: `python3 -I` recomputation from `ledger/SECURITY_MASTER_LEDGER_2026-12-29-r2.csv`, file-existence checks, source/config spot checks, secret-shape grep. Read-only; no docker, no builds, production containers not queried or touched, nothing committed.
 
 ## Verdict: AGREE WITH CORRECTIONS

@@ -1,5 +1,7 @@
 # Organisation deletion — coverage by service and datastore
 
+Audience: engineers, privacy/legal reviewers and operators. Scope: deleting a whole organisation (a single person deleting their own account is [legal/ACCOUNT_DELETION_BEHAVIOUR.md](legal/ACCOUNT_DELETION_BEHAVIOUR.md); the two are kept as separate documents because their triggers, events and statuses differ). "New in this change" below means the 2026-12-23 change, committed in `f47bfff4`. Runtime labels ("Rust is the active runtime") were written 2026-12-23; on 2026-12-30 `.deploy/rust-active` on this host lists `doc-converter integrations-svc telemetry-svc sticky-svc sticky-relay email-worker`, consistent with the matrix, but that file is local deploy state (**Unverified** as a statement about production).
+
 Status: **source and disposable-database tests only.** Nothing here was applied to production, no production deletion was
 run, and the Rust twins are **uncompiled** (no toolchain or development host was available). Do not read this as "organisation
 deletion is verified in production".
@@ -81,3 +83,9 @@ ws-gateway Redis, Kafka, backups and logs are time-bounded rather than erased; b
 Python (from the app root): `tools/dev/python-svc-sandbox.sh <auth-svc|task-svc|sticky-svc|integrations-svc|billing-svc> tests/integration/test_org_purge*.py`
 (auth: `tests/integration/test_org_purge_completeness.py`); telemetry: the telemetry sandbox on `tests/integration/test_org_purge.py`.
 Go: `MESSAGING_TEST_DATABASE_URL` / `NOTIFICATION_TEST_DATABASE_URL` against a throwaway Postgres, `go test ./internal/store ./internal/kafka ./internal/consumer ./internal/readcache`.
+
+## Related documentation
+
+[legal/ACCOUNT_DELETION_BEHAVIOUR.md](legal/ACCOUNT_DELETION_BEHAVIOUR.md) · [operations/MICROSOFT_STORE_READINESS.md](operations/MICROSOFT_STORE_READINESS.md) · [TELEMETRY.md](TELEMETRY.md). The six `*_purged_orgs_guard.sql` migrations exist in `services/{task-svc,telemetry-svc,messaging-svc,integrations-svc,notification-svc,sticky-svc}` (checked 2026-12-30: task 022, telemetry 0016, messaging 0054, integrations 0024, notification 009, sticky 007); auth-svc relies on `deleted_orgs` instead.
+
+Last verified 2026-12-30 (cited source/test paths exist; not re-run).

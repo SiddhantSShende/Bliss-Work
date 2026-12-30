@@ -4,6 +4,8 @@ Written in the BlissWork repository because AEIV is a separate application on an
 specification and a test list, not AEIV code: nothing of AEIV's backend is copied here, and nothing below has been implemented or verified on
 the AEIV side. The matching AEIV-repo report (`docs/blisswork-integration/FINAL_SEAT_REMEDIATION.md`) has **not** been written by this session.
 
+**Audience:** the engineers who own the AEIV repository (a separate application on another VM). **Status (2026-12-30):** unchanged specification; whether AEIV implemented any of it is **Unverified** from this repository. Context: wire contract `aeiv-seat-contract-reconciliation-final.md` section 3, BlissWork's implementation and acknowledgement vocabulary `aeiv-seat-final-remediation.md` sections 4-6, operator view `aeiv-seat-purchase.md`. The acknowledgement table in B is intentionally repeated from the remediation record (section 5) so that this specification can be handed to the AEIV repository on its own; if they differ, section 5 of the remediation record (the code's vocabulary, `events.ack_status`) wins.
+
 Source of truth for both sides: `services/auth-svc/tests/fixtures/aeiv_seat_contract_vectors.json` in the BlissWork repo.
 SHA-256 at the time of writing: `2034fa1be2f887e434d646ab27190e626eb0b8565b7b9e09dc8bd59125904e54`. Commit the **identical** file in the AEIV repo
 and make AEIV's tests assert it; compare hashes, not filenames.
@@ -54,3 +56,5 @@ duplicate event id; same `operation_id` under a new event id; out-of-order `vers
 1. BlissWork's real `mint_handover_token` → AEIV's real verifier. **Done here**: 15 variants, results in `docs/aeiv-seat-final-remediation.md` §9.
 2. AEIV's real emitter → BlissWork's real receiver → member limit, duplicate delivery, conflict, correction, reprocess, exactly one increase.
    **Not done**: needs the implemented AEIV source and a database for it; the archive on the BlissWork VM is the pre-implementation snapshot.
+
+**Last verified:** 2026-12-30: fixture path and SHA-256 re-computed against the working tree (`2034fa1b…4e54`, unchanged); AEIV-side statements carried from the 2026-12-22 archive.

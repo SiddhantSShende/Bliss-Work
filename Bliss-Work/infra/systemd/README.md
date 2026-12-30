@@ -1,11 +1,13 @@
 # systemd units (production host)
 
+**Last verified:** 2026-12-30 against the tree (unit files in this directory, `scripts/*.sh` named below, `docker-compose*.yml`). Not verified: which units are installed/enabled on the production host today — that needs host access; the install state recorded below is dated.
+
 Units installed on the production VPS. The copies here are the source of truth —
 `/etc/systemd/system/` is a deployment target, not a place to edit.
 
 ## blisswork-backup.{service,timer}
 
-Daily encrypted dumps of all six service databases via `scripts/backup-db.sh`,
+Daily encrypted dumps of all nine databases (`DATABASES` in `scripts/backup-db.sh`: authdb, taskdb, messagingdb, notificationdb, emaildb, integrationsdb, telemetrydb, stickydb, billingdb; corrected 2026-12-30: was "six service databases") via `scripts/backup-db.sh`,
 at 02:30 UTC with a ≤5min jitter. `Persistent=true`, so a host that was down at
 02:30 runs the backup when it comes back rather than skipping the day.
 
@@ -121,9 +123,7 @@ Full detail, install and rollback: `docs/operations/memory-reservations.md` (VM 
 Hourly check of free space on the filesystem backing the `media_blobs` volume,
 via `scripts/check-media-disk.sh`. **Emails** when it gets tight.
 
-**Why it emails rather than logs:** Prometheus and Alertmanager exist in this
-repo but only under the dev `observability` profile — production runs neither,
-and `journalctl` is not an alert. SMTP is already configured and proven (it
+**Why it emails rather than logs:** when this unit was written (2026-08) Prometheus and Alertmanager existed only under the dev `observability` profile, so production ran neither, and `journalctl` is not an alert. (Corrected 2026-12-30: `docker-compose.prod.yml` now defines prometheus, alertmanager, grafana, loki and tempo and `infra/observability/prometheus/rules/` holds alert rules; whether they are running on the production host is **Unverified** from here.) SMTP is already configured and proven (it
 sends the invite mail), so it is the one channel that reaches a person.
 
 **Why it matters:** Postgres enforces its own limits; a filesystem does not.
@@ -234,8 +234,7 @@ every night instead of an assumption discovered wrong during an incident.
 **What it does, and does not, touch.** Everything happens inside a disposable
 scratch Postgres container — unpublished, no host port, torn down
 unconditionally on exit via a trap. It never touches the real stack, the real
-`postgres` container, or any live volume. It restores all seven service
-databases from the latest same-timestamp backup set, confirms each one has a
+`postgres` container, or any live volume. It restores all nine databases (`DBS` in `scripts/restore-test.sh`; corrected 2026-12-30: was "seven service databases") from the latest same-timestamp backup set, confirms each one has a
 nonzero table count and a nonzero total row count (a schema-only or empty
 restore exits 0 from `psql` just as cleanly as a real one — those checks are
 the actual test), extracts the media tar and counts what came out, and fails
@@ -391,6 +390,21 @@ PURGE_DRY_RUN=1 bash scripts/purge-orgs.sh
 | `PURGE_DRY_RUN` | unset | Report the due orgs and delete nothing. |
 | `ORG_DELETE_GRACE_DAYS` | `7` | Read by auth-svc when a deletion is REQUESTED, not by this job — changing it does not move an already-scheduled purge. |
 
+## Units not described elsewhere in this file
+
+Added 2026-12-30 from the unit files themselves (descriptions and schedules are read from the units; install state on the host is **Unverified**):
+
+| Unit | What it does (from the unit file) | Schedule |
+|---|---|---|
+| `blisswork-backup-freshness.{service,timer}` | `scripts/backup-notify.sh --freshness`: dead-man's switch that checks a fresh signed backup manifest exists | hourly |
+| `blisswork-backup-notify@.service` | template instantiated by `OnFailure=` (`blisswork-onfailure.conf`); `scripts/backup-notify.sh %i` announces the failure of the named unit | on failure |
+| `blisswork-db-firewall.service` | runs `infra/host/db-docker-user-rules.sh apply --ipv6` (allow-list from `DB_ALLOW`) to gate the host-published PostgreSQL port in DOCKER-USER; after `docker.service` | at boot |
+| `blisswork-telemetry-rollup.{service,timer}` | `scripts/telemetry-rollup.sh` — daily member-activity rollup | 01:30 UTC daily |
+| `blisswork-telemetry-prune.{service,timer}` | `scripts/telemetry-prune.sh` — drops expired raw telemetry partitions | 04:30 UTC daily |
+| `blisswork-prune-event-tables.{service,timer}` | `scripts/prune-event-tables.sh` — outbox/idempotency retention (`docs/architecture/OUTBOX_AND_EVENT_PUBLISHING.md`) | 02:05 UTC daily |
+
+The telemetry units still hard-code the original host's `/home/ubuntu/BlissWork/Bliss-Work/scripts/...` path and the snap Docker dependency (`snap.docker.dockerd.service`); render host-correct copies before installing. `install-backup-timers.sh` renders only the backup and restore-test units; `install-reconcile-timers.sh` installs only `blisswork-billing-sync.{service,timer}`.
+
 ## blisswork-billing-sync.{service,timer}
 
 The subscription lifecycle tick + AEIV reconciliation: `scripts/billing-sync.sh` →
@@ -436,9 +450,9 @@ runs), `blisswork-prune-event-tables`, `blisswork-refresh-token-prune`,
 
 ## blisswork-billing-reconciliation-staging.{service,timer}
 
-**Not yet production infrastructure — this unit targets the isolated
+**Not production infrastructure — this unit targets the isolated
 `billing-staging` profile of `docker-compose.yml`, not `docker-compose.prod.yml`.**
-billing-svc has no entry in the production compose file yet (it is still in
+**billing-svc is decommissioned (2026-12-07; legacy prepaid-credit ledger — source retained, not built or deployed; see `docs/architecture/SERVICE_ARCHITECTURE.md` §1), so this unit and the text below are kept for history only and must not be enabled.** billing-svc never had an entry in the production compose file (it was in
 Razorpay test-mode verification); these files are prepared here so the
 convention exists and can be reviewed, not because they have been installed
 or enabled on this host. Do not `cp`/`enable` them against a production

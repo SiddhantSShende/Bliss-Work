@@ -1,6 +1,6 @@
 # 12 — Service Inventory and Architecture
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** investigator fact sheets: runtime topology, Kafka topic map, HTTP call graph, Redis key map, failure matrix, test and CI inventory as of the audit date. Not a replacement for docs/architecture/SERVICE_ARCHITECTURE.md (current design). **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 Compiled from the investigators' read-only inspection. Each lettered block is one investigator's facts; the architecture block (K) holds the Kafka topic map, HTTP call graph, Redis key map, scheduled jobs, flags and failure matrix.
 

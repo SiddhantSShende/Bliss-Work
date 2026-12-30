@@ -1,12 +1,12 @@
 # 13 — Remediation Status
 
-_Audit 2026-12-05 → remediation 2026-12-07 · audited commit `56f4525a` · remediation base `aa98ba6f` · static inspection + read-only host inspection; **nothing was compiled, run or deployed**._
+_Audit 2026-12-05 → remediation 2026-12-07 · audited commit `56f4525a` · remediation base `aa98ba6f` · static inspection + read-only host inspection; **nothing was compiled, run or deployed**._ **Audience:** engineers, security auditors and operators. **Purpose:** per-finding state of the 2026-12-07 remediation patch, review-first edits, owner decisions and remaining host actions. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 ## What this is
 
 The user asked for all findings to be resolved after the audit. Because this is the production host, nothing can be compiled, tested or deployed from here, and some defects live in host state rather than source, remediation was done as **source edits in an isolated export** plus **prepared host artifacts**. The live checkout was not modified.
 
-* Patch (apply deliberately, review first): `/home/blisswork/projects/Bliss-Work-remediation.patch` — made against `aa98ba6f` (current live `Prod-Sid` head). Browse the edited tree at `/home/blisswork/projects/Bliss-Work-remediation/`.
+* Patch (apply deliberately, review first): `/home/blisswork/projects/Bliss-Work-remediation.patch` — made against `aa98ba6f` (current live `Prod-Sid` head). Browse the edited tree at `/home/blisswork/projects/Bliss-Work-remediation/`. *(Location corrected 2026-12-30: the patch is now `/home/blisswork/archive/projects/Bliss-Work-remediation.patch`; the browsable export `Bliss-Work-remediation/` no longer exists in `~/projects/`; `docs/operations/HOST_RUNBOOK_AUDIT_2026-12.md` and the other new files named here exist only inside the patch, not in the working tree.)*
 * Host actions (a human runs them): `docs/operations/HOST_RUNBOOK_AUDIT_2026-12.md` in the patch.
 * **Every changed line is untested.** Static checks only: `ast.parse` (100 Python files), `bash -n` (33 scripts), `node --check`, JSON/YAML parse, `gofmt -l` (70 Go files clean), `rustfmt --check` (81/83 Rust files clean; the other 2 were already unformatted at baseline), `docker compose config -q` on prod + overlays, the repo's own `check-migrations`/`check-locales`.
 

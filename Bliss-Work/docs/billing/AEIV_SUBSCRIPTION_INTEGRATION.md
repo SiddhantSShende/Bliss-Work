@@ -42,7 +42,7 @@ How this was established (sources):
 | Timer `blisswork-billing-sync.{service,timer}` + `scripts/billing-sync.sh` | **Not installed** (audit: only `blisswork-vm-memory.timer` listed); unit files hard-code `/home/ubuntu/BlissWork/...` (re-confirmed in tree) while host user is `blisswork` | See Operational instructions. |
 | Rust `rust-services/auth-svc` (`billing.rs`, `billing_sync.rs`; the donation modules `billing_svc.rs`/`donation.rs` were removed 2026-12-05) | **Not updated**, not deployed | No payment-verification code (grep: 0 hits for `verified_payment`/`snapshot_rules`/`payment_verified`). Makefile pins billing/auth to Python (`Makefile` ~436-452) and now refuses to select Rust auth-svc without an approval record: [RUST_AUTH_SVC_GUARD.md](../migration/rust/RUST_AUTH_SVC_GUARD.md). Do not deploy for payment work. |
 | rust-services/billing-svc | Not relevant to subscriptions (its donation code was removed 2026-12-05); pinned off | |
-| billing-svc (Python) | Out of scope for subscriptions: AEIV subscriptions live entirely in auth-svc/`authdb`; billing-svc legacy INR credit-purchase gateway is separate (flag `RAZORPAY_PURCHASES_ENABLED`) | |
+| billing-svc (Python) | Out of scope for subscriptions: AEIV subscriptions live entirely in auth-svc/`authdb`; billing-svc legacy INR credit-purchase gateway is separate (flag `RAZORPAY_PURCHASES_ENABLED`). **Decommissioned from deploy/edge/CI/client** (committed `b99459f9`, 2026-12-08); verdict, retained pieces and open decisions: [BILLING_SVC_DECOMMISSIONING_REPORT.md](BILLING_SVC_DECOMMISSIONING_REPORT.md) | |
 | AEIV side | **Blocked / Not implemented** (as observable) | See "AEIV-side observations". |
 
 ### AEIV-side observations (public GETs from this VM, status codes/HTML only, 2026-12-04)
@@ -681,9 +681,180 @@ Rollback if enabled: the lifecycle only writes status and notices. To undo that 
 
 2026-12-08 ~12:00-13:10 UTC by the three sessions named above (BlissWork items VERIFIED on the BlissWork VM; AEIV items AEIV-reported); 2026-12-09 the shipped `infra/systemd` units' `snap.docker.dockerd.service` references were re-counted by grep. Nothing was run for the 2026-12-09 consolidation.
 
+## Production-state record, 2026-12-07: subscription operability audit
+
+**Audience:** whoever activates subscriptions or answers for their state. **What this is:** a dated record of one read-only audit (2026-12-07 ~04:50 UTC, host `Blisswork-prod`, repo `aa98ba6f`), kept for the facts it established and how they were established. It is **not** the current state: where "Connectivity audit ... (2026-12-08)" above disagrees (AEIV secrets now configured, running image now `e280d680`, AEIV routes now live), the 2026-12-08 section wins. Everything below that no later section re-checked is **Unknown today** (this record was not re-verified on 2026-12-30). Labels: **FACT** observed in production or source on 2026-12-07; **INFER** reasoned; **UNVERIFIED** not established.
+
+**Method (read-only):** SELECT-only SQL (`default_transaction_read_only=on`); `docker exec` of read-only Python/`env` **name** listings; `docker cp` of the running image's code to a scratch directory; `docker logs`; `systemctl list-*`. Tests ran only in the disposable network-isolated sandbox (`tools/dev/python-svc-sandbox.sh`). No secret value was printed or stored; no timer, container, migration, subscription state, commit, push or deploy was touched.
+
+### Running image versus source (2026-12-07, image `3d28c0ce` built 2026-11-25)
+
+FACT (files extracted from the running container and compared with `git diff 3d28c0ce HEAD`): production ran **older code on a newer schema** (authdb already at 0040-0043 from the rolled-back 2026-12-05 deploy).
+
+| Capability | Running image `3d28c0ce` | Repo HEAD then |
+|---|---|---|
+| Payment-evidence rule (`snapshot_rules.py`, migration 0041 logic) | absent | present |
+| Deletion executor (`billing/deletion.py`, `jobs/billing_deletion.py`) | absent | present |
+| Backup verification gate (`backup_verification.py`) | absent | present |
+| AEIV deletion notice (`aeiv_deletion_notice.py`) | absent | present |
+| Redis suspension flag follows the clock | no: stored status only (`authz_publish.py`) | yes: stored status OR clock |
+| Renewal reminder | 7 days | 3 days (approved rule) |
+| Donation hand-over code | present (`billing_donation.py`) | removed |
+| Expiry (48 h), deletion (7 d), trial (7 d) values | same | same |
+
+Superseded: by 2026-12-08 the running image `e280d680` matched the checkout by file hash (above).
+
+### AEIV credentials: every source searched (2026-12-07; superseded by the 2026-12-08 configuration)
+
+The only mechanism is the environment variables `AEIV_EVENT_SECRETS` (events AEIV signs) and `AEIV_API_SECRETS` (hand-over tokens and pull calls): `config.py` `aeiv_event_secrets`/`aeiv_api_secrets`, `env_file=None`, no `_FILE` variant, no Docker secrets (the node is not a swarm manager), no `/run/secrets`. Searched: running container environment (names), `.env.prod` (names only; `AEIV_BILLING_ORIGIN` and `AEIV_BILLING_PAGE_URL` present, the two secret variables not in the file at all), `docker-compose.prod.yml`, auth-svc mounts (`./keys` read-only holds the JWT pair only, plus the DB CA), other compose files, host `/etc/blisswork`, `/run/secrets`, `/opt/blisswork` (absent). Inside both replicas the application's own parser reported `event secrets parsed: 0`, `api secrets parsed: 0`, `aeiv_client.is_configured(): False`. **Consequences then:** webhook `POST /v1/integrations/aeiv/billing/webhook` (Caddy `@aeivwebhook` route present) logged `aeiv_event_secrets_missing` and answered **503** `unavailable`, nothing stored; `POST /auth/billing/handover` answered **503** `BILLING_NOT_CONFIGURED`; pull/refresh `not_configured`; deletion gate 2 would block with `aeiv_credentials_missing`. Evidence of past activity: 0 rows in `billing_events`, `subscription_payments`, `billing_handover_tokens`, `billing_feed_checkpoints`, `billing_feed_replay`; 0 AEIV log lines in either replica; 0 edge hits on the webhook path in 7 days. **No AEIV event, payment or hand-over had ever reached this production.**
+
+### Contract-behaviour checks (HEAD code, sandbox, 2026-12-07)
+
+About 350 tests across 16 files (pytest printed progress dots only, no totals line); all passed except 2: `test_org_lifecycle_purge_race.py::test_request_delete_still_works_when_nothing_races_it` and `::test_cancel_delete_still_works_when_nothing_races_it` (`CryptoError: cryptor not initialized` in test setup; later shown to fail only when run alone: pass in the full run; INFER harness initialisation, UNVERIFIED whether sandbox-only).
+
+| Question | Result | Test evidence |
+|---|---|---|
+| Event signature verified correctly | yes: HMAC-SHA256 over `t.raw_body`, `kid` lookup, +/-300 s, constant-time compare, malformed headers cannot raise | `test_bad_signatures_get_401_and_store_nothing` |
+| Payment confirmations persisted | yes: stored first (`INSERT ... ON CONFLICT DO NOTHING`), then processed; store failure 503 so AEIV retries; processing failure 200 and the worker retries | `test_store_failure_answers_503_but_processing_failure_answers_200` |
+| Failed events retried | yes, by `billing_sync` step 2 with back-off | `test_missed_webhooks_are_recovered_through_the_event_feed` |
+| Duplicates idempotent | yes: event id, `(subscription, payment_reference)` unique key, version ordering | `test_duplicate_event_is_a_noop_200`, `test_the_same_payment_delivered_under_a_new_event_id_is_recorded_once` |
+| Activation after confirmation | yes (monthly/annual; seats from the verified snapshot) | `test_a_valid_signed_payment_confirmation_activates_and_records_the_payment`, `test_annual_confirmation_sets_a_year_and_the_seat_count` |
+| Unpaid/unverified grants nothing | yes, HEAD only | `test_grants_access_without_payment_evidence_grants_nothing` |
+
+HEAD passed its own contract tests but had never run against a real AEIV delivery in this production, and the running image then lacked the payment-evidence rule.
+
+### Lifecycle automation: what runs, what is installed (2026-12-07; install state Unknown today)
+
+| Job | Designed as | Installed then? |
+|---|---|---|
+| billing-sync (15 min: inbox retry, AEIV pull, lifecycle tick, flags) | host timer `blisswork-billing-sync.timer` -> `scripts/billing-sync.sh` -> `docker exec <auth-svc> python -m app.jobs.billing_sync` | **No** |
+| billing-deletion | script only (`scripts/billing-deletion.sh`, "NOT installed by anything"); **no systemd unit exists for it** (`ls infra/systemd`, re-confirmed 2026-12-30) | **No** (and the code was absent from the running image) |
+| org-purge (daily 05:00 UTC) | `blisswork-org-purge.timer` -> `scripts/purge-orgs.sh` | **No** |
+| nightly backup 02:30, restore-test 03:30, offsite | `blisswork-backup.timer`, `blisswork-restore-test.timer` | **No** |
+
+FACT for "no": `systemctl list-unit-files` showed only `blisswork-vm-memory.{service,timer}`; `systemctl list-timers --all` (21 timers) had no billing, purge or backup entry; user crontab empty; `/etc/cron.d`, `cron.daily`, `cron.hourly` only OS entries; no scheduler container among 31; `journalctl -u 'blisswork-*'` only vm-memory. UNVERIFIED: root's crontab (permission denied; sudo not used). **No in-app scheduler:** `app/main.py` starts exactly two background tasks (`authz_publisher.run`, `audit_archive.run`; re-confirmed 2026-12-30); the publisher runs about every 20 s but in the then-live image republished only the *stored* status, which nothing updated. Properties verified in the sandbox (not exercised in production because nothing ran): failures logged and the unit turns red (`test_a_failing_tick_is_recorded_and_exits_nonzero`); missed runs recovered (`Persistent=true`, status derived from facts + clock; `test_a_run_that_was_missed_is_fully_recovered_by_the_next_one`); concurrent runs refused by `pg_try_advisory_lock` and a crashed run marked `abandoned`; idempotent repeat; health `python -m app.jobs.billing_sync --check` (exit 0 iff a tick completed within 45 min).
+
+**Host defects that would break the documented install on this host (FACT 2026-12-07; the shipped units are unchanged on 2026-12-30):** all unit templates hard-code `/home/ubuntu/BlissWork/Bliss-Work`, `/home/ubuntu/bliss-backup-key.txt` and `Requires=snap.docker.dockerd.service`; this host's user is `blisswork`, the repo is `/home/blisswork/projects/Bliss-Work/Bliss-Work`, Docker is the apt `docker.service`. Following the README (`sudo cp infra/systemd/blisswork-billing-sync.*`) would install units that fail. Only the backup timers have a renderer (`infra/systemd/install-backup-timers.sh`, which states this problem); `install-reconcile-timers.sh` rewrites the checkout path but not the `snap` dependency. `scripts/billing-sync.sh` finds auth-svc by compose labels and works here; `compose ps` in `compose-job.sh` (used by `purge-orgs.sh`, `billing-deletion.sh`) also works. The units also expect `BACKUP_DIR=/var/backups/blisswork`, `/etc/blisswork/backup-signing/manifest-ed25519.pem`, `/etc/blisswork/backup.key` (all missing then).
+
+### The expired-trial organisation (2026-12-07; current state Unknown, re-check before any action)
+
+Facts: org `01a21c8e...` stored `TRIAL_ACTIVE`, plan `trial`, `trial_ends_at` 2026-12-04 10:30:08 UTC, no subscription, no complimentary grant, 1 user (the `org_admin`, no members). The live resolver computed `SUSPENDED`, `access=False` since 2026-12-06 10:30:08, `delete_at` 2026-12-11 10:30:08 (the 2026-12-08 section recomputed the same dates). No Redis `orgsusp:*` keys (scanned through auth-svc's own connection; `authz:ready` present); no `subscription_transitions`; 0 `billing_notifications`, 0 `billing.notice` events ever (the outbox had 86,310 rows, none billing notices). The other org: `ACTIVE`, complimentary annual grant to 2027-11-23, 8 active users, computed `ACTIVE`, consistent.
+
+| Layer | Said (2026-12-07) | Why |
+|---|---|---|
+| Stored status | TRIAL_ACTIVE | nothing writes it (no billing-sync) |
+| Calculated entitlement / `GET /auth/billing/status` | SUSPENDED / no access | pure resolver over facts + clock, per request |
+| Redis flag, hence the shared guard in every service, ws-gateway and the suspended-org middleware | **not blocked** | the then-live publisher flagged only stored `SUSPENDED/DELETION_PENDING/DELETED` |
+| New sessions / refresh | blocked for non-admins by a clock check (`service.org_subscription_blocks`), but this org has no non-admin; **admins are exempt by design** (they must reach the subscription page) | design |
+| Actual access (INFER; no authenticated request was made) | full access for its admin on every service | flag absent, admin exempt, no confinement middleware |
+| Can the admin pay? | **No** | hand-over 503 (no AEIV secrets) |
+| Expiry notices | none sent (trial-final-day, trial-expired) | notices fire only inside `lifecycle.recompute`, called only by billing-sync and event application |
+
+Enforcement notes: per-request enforcement beyond the two session-creation checks and the `/auth/billing/status` read is the Redis flag. The infra README's claim "entitlement is still correct (it is derived on read)" was **inaccurate for enforcement** in the live image. Access tokens live 300 s, flags have a 10 min TTL, and the guard **fails open** if Redis is unavailable (`authz_version.org_suspended`), so a flagged org can keep a valid token for up to 5 minutes; client caches (`useSubscription`) are display only. Desktop, mobile and web share `packages/app`/`packages/shared`; enforcement is entirely server-side (no client `ORG_SUSPENDED` interceptor), so there is no client-specific bypass (UNVERIFIED by a live client). **What happens when anything first starts the lifecycle** (INFER from `scheduler._one`, `lifecycle.recompute`): with AEIV unconfigured the scheduler skips its "ask AEIV first" safety (`ask_aeiv=False`), so the first billing-sync tick moves the org to `SUSPENDED`, sends the trial-expired and suspended notices and creates a deletion job (which the then-live image could not execute); the same happens within about 20 s of deploying HEAD's auth-svc. Notification delivery after generation (auth.events -> notification-svc/email-worker) was not tested.
+
+### Deletion safety in production (2026-12-07)
+
+* The running image had **no billing-driven deletion code**; `organization_deletion_jobs` was written by `lifecycle._sync_deletion_job` but nothing there read it; `jobs/purge_orgs.py` handles only user-requested deletions (`orgs.delete_requested_at`) and was unscheduled; 0 deletion requests, 0 deleted orgs, 0 jobs. **Premature or unverified deletion could not occur then (safe by absence).** The four gates in "Permanent deletion: the four fail-closed gates" were verified by reading `deletion.py` and by the sandbox tests (all `test_aeiv_deletion*`, `test_deletion_safety*`, about 30 tests covering each block reason). The never-paid expired trial org is excluded from that path altogether (`SKIPPED:trial_only_organisation`).
+* **`billingdb` in the deletion backup set** (`REQUIRED_DATABASES`) is analysed as an obsolete coupling (nothing in it is destroyed or needed to recover an organisation; a failed billingdb dump would block every deletion): see [BILLING_SVC_DECOMMISSIONING_REPORT.md](BILLING_SVC_DECOMMISSIONING_REPORT.md) section 16.1; not changed.
+* **Backup status (FACT 2026-12-07):** no backup timer, restore-test timer, signing key (`/etc/blisswork/backup-signing` absent), encryption key (`/etc/blisswork/backup.key`, `/home/ubuntu/bliss-backup-key.txt` absent), no `BACKUP_DIR` in `.env.prod`, no `/backups` mount in the running auth-svc. `/var/backups/blisswork` existed (root:root 0700, created 2026-10-27, directory mtime unchanged; contents unreadable without sudo, UNVERIFIED). The only database dumps found: a one-off `~/rnr-backups/dst-20261125T094737Z/*.dump` (2026-11-25, all nine DBs), not in the signed-manifest format and unable to satisfy the verifier. `./keys/backup-manifest-ed25519.pub.pem` (referenced by compose) did not exist. INFER (UNVERIFIED if another mechanism exists off-host, e.g. hypervisor snapshots): **production had no scheduled backups at all**, a platform-wide gap beyond subscriptions.
+
+### Recovery order (plan recorded 2026-12-07; nothing executed; see also "Activation procedure")
+
+Steps 1-2 must precede any timer: the first tick suspends the expired trial org, whose admin then cannot pay.
+
+| # | Component | Required |
+|---|---|---|
+| 0 | **Owner decisions** | (a) the expired trial organisation: allow time/convert, grant a complimentary period, or accept suspension (policy suspension had already been exceeded by a day); (b) the code that must run is HEAD or newer, not `3d28c0ce` |
+| 1 | **AEIV credentials** | from AEIV: event-signing secrets (`kid:secret`, >= 32 chars each) and API secrets; register `https://app.blissworknetwork.com/api/v1/integrations/aeiv/billing/webhook` at AEIV; set `BLISSWORK_APP_URL`; put them in `.env.prod` as `AEIV_EVENT_SECRETS`, `AEIV_API_SECRETS` (the only supported mechanism); recreate auth-svc; verify `aeiv_client.is_configured()` and a signed test event from AEIV. Never log values. *(done 2026-12-08 on the BlissWork side; AEIV-originated proof still open)* |
+| 2 | **Deploy HEAD auth-svc** (the pending release, after approval) | brings payment evidence, clock-aware flags, 3-day reminder, deletion code; consequence: the expired org is flagged within about 20 s; do after 0(a) |
+| 3 | **billing-sync timer** | rendered unit with this host's paths: `User/WorkingDirectory=/home/blisswork/projects/Bliss-Work/Bliss-Work`, `Requires=docker.service` (not snap), `ExecStart=.../scripts/billing-sync.sh`, `OnCalendar=*:00/15 UTC`, `Persistent=true`, `TimeoutStartSec=600`; needs the docker group (blisswork is a member), healthy auth-svc, the DB advisory lock; first run: check `billing_sync_runs` |
+| 4 | **Monitoring** | Prometheus, Alertmanager and Pushgateway were **not running** (no containers); `billing_sync.yml`, `billing_deletion.yml`, `backup.yml` cannot fire; interim: `--check` plus `journalctl -u blisswork-billing-sync` from a cron/uptime check |
+| 5 | **Backups** (also needed for 6-7) | `/etc/blisswork/backup.key` (root 0600, copy off-host), Ed25519 manifest signing key (private, root) and its public half at `./keys/backup-manifest-ed25519.pub.pem`, `BACKUP_DIR`, `BACKUP_READ_GID` group for auth-svc, off-site target; install via `infra/systemd/install-backup-timers.sh` (dry run first); the compose bind mount of `/backups` into auth-svc; run one backup and one restore-test manually and verify evidence before 6 |
+| 6 | **org-purge timer** | rendered like 3 with `ExecStart=.../scripts/purge-orgs.sh`, 05:00 UTC, strictly after the 02:30 backup (user-requested deletions never complete without it; 0 pending then) |
+| 7 | **billing-deletion** | a rendered unit does not exist; write one only after 1, 2, 5 are proven; keep `BILLING_DELETION_EXECUTE` off until dry runs report `would_delete` only for intended orgs, for several nights |
+| 8 | **Related timers listed as not installed** | `blisswork-redact-expired-secrets` (billing notices carry recipient emails), `prune-event-tables`, `refresh-token-prune`, `restore-test` (per `infra/systemd/README.md`) |
+
+Rollback of any timer: `systemctl disable --now <timer>`; stored status goes stale and nothing is lost.
+
+### Risks and verdict at 2026-12-07
+
+| Severity | Risk |
+|---|---|
+| Critical | No automated backups or restore tests (platform-wide) |
+| High | No customer could subscribe or pay: AEIV not configured (revenue and the only route out of a lapsed trial) |
+| High | Lifecycle never ran: the expired trial org kept full access, no notices; a policy bypass that grows with every org whose trial ends |
+| High | Deploying HEAD auth-svc would instantly flag the expired trial org with no way to pay (needs recovery step 0 first) |
+| Medium | Running code older than the schema and than the audited source (the "derived on read" claim false for enforcement) |
+| Medium | Repo systemd templates cannot be installed as written on this host (paths, snap Docker) |
+| Medium | No monitoring stack: all billing/backup alert rules inert |
+| Medium | org-purge unscheduled |
+| Low | `billingdb` backup requirement is an obsolete coupling that can falsely block deletion |
+| Low | 2 sandbox tests fail on cryptor initialisation (harness) |
+
+Verdicts then: AEIV integration **NOT OPERATIONAL**; lifecycle scheduler **NOT RUNNING** (`billing_sync_runs` 0); expiry notifications **none sent**; suspension designed and tested but **not enforced in production**; deletion pipeline not running (safe by absence); backup verification **NOT OPERATIONAL**; **release-readiness NOT READY** for the subscription system as an operating production feature (promoting HEAD alone would change behaviour, suspension taking effect, without giving users a way to pay). The billing 0014 fix (`aa98ba6f`) is independent and does not activate subscriptions. **Not verified:** an authenticated end-to-end request as the expired org's admin (would create a session); AEIV-side registration; notice delivery after generation; root crontab and `/var/backups/blisswork` contents; Rust auth-svc (blocked from deployment by the Makefile guard); live `.env.prod` values (names and set/empty presence only).
+
+## Production-state record, 2026-12-07: AEIV and Razorpay configuration reconciliation
+
+**Audience:** whoever must explain why subscriptions did not work on 2026-12-07 and which credentials exist where. **What this is:** a dated read-only reconciliation of the "Friday 2026-12-04" configuration work against production. Secret values were never printed or stored: variables were compared by **name, set/empty state and value equality (hash compare, nothing shown)**; transcripts were scanned with masking; public AEIV URLs were probed with unauthenticated GETs (status code and content type only). Superseded in part by "Connectivity audit, credential setup and verification request (2026-12-08)" (AEIV secrets then configured; AEIV routes then live).
+
+**Bottom line (2026-12-07).** (1) Friday did configure things and part of it reached production: the non-secret settings `BLISSWORK_APP_URL`, `AEIV_BILLING_ORIGIN`, `AEIV_BILLING_PAGE_URL` were written to `.env.prod` on 2026-12-04 at 07:56:56 UTC and were inside the running auth-svc containers; BlissWork's own Razorpay key id/secret/webhook secret were in `.env.prod` that day (at least from 05:52 UTC) but were **deleted again on 2026-12-05 at about 07:00 UTC** and in no running container. (2) The two AEIV authentication secrets were never configured anywhere on the VM: the Friday edit's own comment says they were deliberately not set because the AEIV contract/base URL was unconfirmed. (3) Even with the secrets the flow could not complete: AEIV's *production* site did not serve the integration endpoints (HTML 404 on the pull API, no hand-over/`manage` route); AEIV's implementation sat on an uncommitted feature branch. (4) The flow stopped at its very first BlissWork hop, the Subscribe button (`POST /auth/billing/handover` 503, `AEIV_API_SECRETS` empty).
+
+### What was configured on Friday and whether it reached production
+
+Reconstructed from dated `.env.prod` backups left by the sessions (file mtimes, `cp -p` preserved) and masked transcripts.
+
+| Time (UTC) | Event | Evidence |
+|---|---|---|
+| Fri 12-04 <= 05:52:48 | `.env.prod` already held `RAZORPAY_KEY_ID` (a `rzp_live_` key), `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, plus a pasted block (`DATABASE_URL` empty, `PUBLIC_BASE_URL` pointing at a localhost billing path, `PAYMENTS_ENABLED=true`, `ENABLE_HSTS` stored as `NABLE_HSTS`); its comments read like another application's env (`/payments/*`, "Standard Checkout") | backup `~/backups/payment-config-2026-12-04/env.prod.before` (mtime 05:52:48) |
+| Fri 12-04 05:56-07:07 | audits recorded: Razorpay keys present, webhook secret in the file but **absent from the containers** (added after they started), `AEIV_EVENT_SECRETS` unset | session `3dfc85b7` |
+| **Fri 12-04 07:56:56** | the "payment-config" session appended exactly three lines (`BLISSWORK_APP_URL=https://app.blissworknetwork.com`, `AEIV_BILLING_ORIGIN=https://aeivinternational.com`, `AEIV_BILLING_PAGE_URL=https://aeivinternational.com/billing/blisswork`) with a comment that `AEIV_API_SECRETS`, `AEIV_EVENT_SECRETS` and `AEIV_API_BASE` are deliberately NOT set (contract/base URL unconfirmed) | transcript `1709f210`; name-diff of two snapshots: +3 names, no value changes |
+| Fri 12-04 | no git commit on Friday; no deploy or restart (containers were created 12-05) | `git log`; `docker inspect` |
+| **Sat 12-05 ~07:00:20** | one contiguous 19-line block (lines 58-76) **deleted** from `.env.prod`: Razorpay comments, the three `RAZORPAY_*` entries, `DATABASE_URL`, the localhost `PUBLIC_BASE_URL`, `PAYMENTS_ENABLED`, the mistyped HSTS line. No session transcript performs that deletion (only a `sed` at 06:59 changed `PUBLIC_BASE_URL`), so INFER: a manual editor change in the same minutes as the donation-removal work | snapshot diff |
+| Sat 12-05 07:01/07:04 | `PUBLIC_BASE_URL=https://app.blissworknetwork.com` and `DEPLOY_PUBLIC_IPS` re-added; last write 07:04:25 | transcripts |
+| Sat 12-05 07:21 | `make prod-deploy` recreated auth-svc, billing-svc and the rest **after** the last `.env.prod` write; the deploy then rolled back to `3d28c0ce` with the same `.env.prod` | container `Created` 07:21:10 |
+
+Reached production: the three non-secret AEIV settings **yes** (both replicas; `AEIV_API_BASE` unset, so the code default `https://aeivinternational.com/billing/api/integrations/blisswork` applied); the Razorpay credentials **no** (removed before the recreate; billing-svc had no `RAZORPAY_*` variable); AEIV event/API secrets **never**.
+
+### The four credentials, separated (2026-12-07)
+
+| | Credential | Needed for | Stored then | In running containers? |
+|---|---|---|---|---|
+| A | Razorpay **Key ID + Key Secret** (BlissWork's own; `rzp_live_`) | only the removed donation flow; **not used by subscriptions** (AEIV owns Razorpay there) | not in the live `.env.prod`; in plaintext in three owner-only (0600) backup copies: `~/backups/payment-config-2026-12-04/env.prod.before`, `~/backups/capacity-limits-2026-12-05/env.prod.before`, `~/env-backups/.env.prod.bak-pre-publicbaseurl-20261205` (same values in all three); an older different pair in `~/rnr-backups/env.prod.before-extmail.101833` (2026-11-12) | no |
+| B | Razorpay **Webhook Secret** (BlissWork's own) | only for BlissWork verifying a Razorpay webhook it receives directly; by design BlissWork has **no** Razorpay webhook receiver (the account's single registered webhook is AEIV's `https://aeivinternational.com/billing/api/webhooks/razorpay`; the legacy direct receiver is off and Caddy 404s it) | same three backups | no |
+| C | **AEIV -> BlissWork event secret** (`AEIV_EVENT_SECRETS`, `kid:secret`, >= 32 chars; AEIV name `AEIV_TO_BLISSWORK_SECRETS`) | HMAC verification of the webhook | nowhere on the VM | no (parsed 0 in both replicas) |
+| D | **BlissWork -> AEIV API secret** (`AEIV_API_SECRETS`; AEIV name `BLISSWORK_TO_AEIV_SECRETS`) | signs the hand-over token and every pull call | nowhere on the VM | no (parsed 0) |
+
+A and B authenticate BlissWork *to Razorpay* and are unrelated to subscriptions; C and D are the AEIV<->BlissWork pair with different signing schemes. Having A and B on Friday supplied neither C nor D. C and D searches that came up empty (so the answer was not "stored elsewhere on the VM"): all five dated `.env.prod` snapshots, running containers' environment (both replicas and `docker inspect` Config.Env), `docker-compose.prod.yml` (only `env_file` is `.env.prod`; no `secrets:`; no `*_FILE`), auth-svc mounts, host `/etc`, `/opt`, `/srv`, `/run/secrets`, every dotenv under `/home/blisswork`, shell history. The application reads the AEIV secrets **only** from environment variables, so a mounted file would not be read anyway.
+
+**Why auth-svc reported zero secrets (hypotheses answered):** not another service (only auth-svc consumes them; no container had either variable); not stale containers (auth-svc was recreated 12-05 07:21 after the last write 07:04, and the Friday non-secret values were inside it); not the wrong env file (compose labels name this checkout's `.env`/`.env.prod`); not mounted files; names matched for the variables set on Friday (AEIV's names map 1:1 to ours); the audit's assumption of an HMAC `kid:secret` pair per direction matched code and the AEIV-reported contract. **A second `.env.prod` in `~/projects/Bliss-Work-remediation/Bliss-Work/` with non-empty AEIV secret entries was NOT production and not real credentials** (an agent created it on 12-05 07:37 with `cp .env.prod.example .env.prod` for an isolated compose validation: `PUBLIC_BASE_URL=https://app.example.com`, different DB passwords and internal token); another session deleted it on 12-07 04:31. Do not treat any such file as a source of real secrets.
+
+### The payment flow hop by hop on 2026-12-07 (where it stopped)
+
+`Razorpay -> AEIV webhook -> AEIV payment verification -> authenticated AEIV notification -> BlissWork auth-svc -> activation`, preceded by the BlissWork hand-over.
+
+| # | Hop | State on 2026-12-07 |
+|---|---|---|
+| 0 | BlissWork hand-over (`POST /auth/billing/handover`) | **STOPPED HERE:** 503 `billing is not configured on this server` (`AEIV_API_SECRETS` empty) *(resolved 2026-12-08)* |
+| 1 | AEIV honours the signed hand-over (pricing page binding, `manage`, checkout) | **not implemented on AEIV production** then: `/billing/blisswork` 200 but "binding: undefined"; `/billing/blisswork/manage` 404; `/billing/api/integrations/blisswork/session` 404 (HTML) *(AEIV reported the routes live on 2026-12-08 after enabling `BLISSWORK_INTEGRATION_ENABLED`)* |
+| 2 | Razorpay -> AEIV shared webhook `/billing/api/webhooks/razorpay` | route exists (GET 405; AEIV `/billing/api/payments/razorpay/subscription` and `/verify` also 405). Whether Razorpay has it registered, and with which secret: **UNVERIFIED** (dashboard only) |
+| 3 | AEIV payment verification | AEIV's code; **UNVERIFIED** from here |
+| 4 | AEIV signs and sends a notification | **could not happen** then: AEIV production ran commit `0d49d21`; the BlissWork integration lived on branch `feat/blisswork-billing-donations` @ `71a7736` in `/home/Sid/AE4-WEB`, uncommitted and not deployed, no staging; the pull routes returned HTML 404. AEIV also needs `BLISSWORK_WEBHOOK_URL`, its signing secret and `BLISSWORK_INTEGRATION_ENABLED`: UNVERIFIED then |
+| 5 | Reverse proxy -> BlissWork | **works:** live Caddy had `@aeivwebhook` with the 1 MB cap, rewritten to auth-svc; no hit had ever arrived (0 in 7 days; no AEIV log line) |
+| 6 | auth-svc authenticates the event | would answer **503** (`aeiv_event_secrets_missing`, fail-closed); AEIV retries 11 times over about 4 days then parks; a wrong secret gives 401, which AEIV **parks immediately** |
+| 7-8 | Persist/retry/idempotency; activation | correct in code and tests; never exercised in production; the then-running image lacked the payment-evidence rule |
+
+**Exact point of failure then:** hop 0 on the BlissWork side, with independent blockers at hops 1 and 4 on the AEIV side: fixing only BlissWork's secrets would have moved the failure to AEIV's missing endpoints.
+
+### Items still relevant and open (carried; see "Open items and owner decisions (2026-12-08)" for the later state)
+
+* **AEIV webhook registration active?** UNVERIFIED. Two registrations matter and neither is visible from BlissWork: Razorpay's registration of AEIV's shared webhook URL (dashboard) and AEIV's registration of BlissWork's URL (`BLISSWORK_WEBHOOK_URL`). BlissWork's own receiver route is live and reachable at the edge.
+* **Minimum corrective action recorded 2026-12-07:** requesting Razorpay credentials again is **not needed** (A and B exist but are irrelevant to subscriptions). Owner + AEIV: (a) AEIV deploys the integration branch (or confirms the live URL contract and environment); (b) the two secret sets (C, D) generated and exchanged out of band as `kid:secret`, >= 32 chars, matching key ids both sides; (c) AEIV registers `https://app.blissworknetwork.com/api/v1/integrations/aeiv/billing/webhook` as `BLISSWORK_WEBHOOK_URL`, enables the integration, and its return-URL allow-list includes `https://app.blissworknetwork.com/app/settings/billing?billing=return`. BlissWork, after the owner's go-ahead: add `AEIV_EVENT_SECRETS` and `AEIV_API_SECRETS` to `.env.prod` (names exactly as in code), recreate auth-svc only, check `aeiv_client.is_configured()` and a signed test event from AEIV in a non-production environment first; install the billing-sync timer **after** these exist (the first tick suspends the expired trial org); set `AEIV_API_BASE` only if AEIV's real base differs from the default.
+* **Side finding, owner decision open: a live Razorpay secret sits in three plaintext backups** (paths in credential A; 0600, owner only). Nothing needs them since the donation feature was removed. The owner decides whether to keep or destroy those copies and whether to rotate the key (no sign it was printed anywhere; the audit sessions masked it). Not touched. The 12-05 deletion removed the only copy from the live file; if the donation flow were ever wanted again, the values are recoverable from those backups.
+* Unreachable from BlissWork's VM: the AEIV VM and environment (no SSH alias; `/home/Sid` absent), Razorpay's dashboard, AEIV's feature-branch code.
+
 ## Blockers and open items
 
-**Credentials / secrets (Blocked on owner + AEIV):** `AEIV_EVENT_SECRETS`, `AEIV_API_SECRETS` not in prod; exchange both secret sets out of band; set in auth-svc only; `AEIV_API_BASE` deliberately not set (unconfirmed live); register the webhook URL (`${BLISSWORK_APP_URL}/api/v1/integrations/aeiv/billing/webhook`) with AEIV.
+**Credentials / secrets (Blocked on owner + AEIV; state as of 2026-12-04/07. Both secret sets were configured in `.env.prod` and parsed by both replicas on 2026-12-08: see "Connectivity audit, credential setup and verification request (2026-12-08)"; AEIV-originated proof is still open):** `AEIV_EVENT_SECRETS`, `AEIV_API_SECRETS` not in prod then; exchange both secret sets out of band; set in auth-svc only; `AEIV_API_BASE` deliberately not set (unconfirmed live); register the webhook URL (`${BLISSWORK_APP_URL}/api/v1/integrations/aeiv/billing/webhook`) with AEIV.
 **AEIV-side (Blocked, nothing BlissWork can fix):**
 1. Honour the signed `?session=` hand-over and **bind the purchase to `org_id`** (public checkout shows no binding, so AEIV cannot know which organization paid). Critical.
 2. Implement `/billing/blisswork/manage` (404 today).
@@ -798,6 +969,7 @@ Never without owner authorisation; nothing here has been run on production. No u
 - No checkout-to-payment correlation; payment history is only `last_payment_reference`, raw `billing_events` payloads, `subscription_transitions` and (new, undeployed) `subscription_payments`; no amount/currency/invoice columns on the subscription row.
 - Pull responses are unsigned (TLS only).
 - Webhook edge cap 1 MB returns 413 despite the "never 413" rule.
+- Seat purchases (`add_seats` hand-over, `change_payment` receiver, migration 0046) were added after this document's contract sections were written, in the `aeiv-seat-*.md` documents under `docs/`; two statements here predate that work and are **superseded for seat purchase**: "AEIV has no seat-change operation" and the AEIV 1000/175 seat ceilings (AEIV-reported 2026-12-04, not re-verified). Those documents record the same two staleness findings (R-9 in `aeiv-seat-final-verification.md`). Check them before relying on §5 `subscription.updated` or the seat rows of the deviations table.
 - Rust ports do not implement the evidence gate, lifecycle, executor, backup gate or deletion notice (Rust auth-svc is guarded out of `make` deploys).
 - Permanent deletion is irreversible, has never run on real data, and its backup gate has no production evidence; per-organisation recovery is "restore the cluster, then extract" (only full-cluster dumps exist).
 - Trial-only organisations are never erased (U-4); upgrade/downgrade/proration unsupported (U-6); late-payment `period_start` undecided (U-1); a payment delivered after the deletion committed cannot be restored.
@@ -807,14 +979,18 @@ Never without owner authorisation; nothing here has been run on production. No u
 ## Related documentation
 - [../STORE_PAYMENTS_COMPLIANCE.md](../STORE_PAYMENTS_COMPLIANCE.md) - Microsoft Store policy 10.8 mapping, in-app disclosure, Store-build switch, Partner Center steps and owner blockers (2026-12-23).
 - [DONATIONS.md](DONATIONS.md) - donations are not supported (removal notice).
+- [BILLING_SVC_DECOMMISSIONING_REPORT.md](BILLING_SVC_DECOMMISSIONING_REPORT.md) - the legacy prepaid-credit billing-svc: is-it-needed verdict, decommission record, deployment-isolation options, rollback, open owner decisions (including the obsolete `billingdb` entry in the deletion backup set).
 - [../../infra/systemd/README.md](../../infra/systemd/README.md) - timer installation and the full unit list.
 - [../BACKUPS.md](../BACKUPS.md) - signed backup manifests, restore evidence, the subscription-deletion backup gate runbook and organisation-level recovery.
 - [../migration/rust/RUST_AUTH_SVC_GUARD.md](../migration/rust/RUST_AUTH_SVC_GUARD.md) - the three-layer guard that keeps Rust auth-svc out of deploys (independent operational control; not merged here).
+- Merged from (2026-12-30): `SUBSCRIPTION_OPERATIONAL_AUDIT_2026-12-07.md` and `AEIV_FRIDAY_CONFIGURATION_RECONCILIATION_2026-12-07.md` (this directory; now the two sections "Production-state record, 2026-12-07 ..."). Recoverable with `git show 275ae9a5:Bliss-Work/docs/billing/<name>` from the outer repository root (inner-repo-relative path `docs/billing/<name>`); both were tracked.
 - Merged from (third pass 2026-12-05): `BLISSWORK_SUBSCRIPTION_LIFECYCLE_SPEC.md`, `..._LIFECYCLE_IMPLEMENTATION_REPORT.md`, `..._LIFECYCLE_TEST_MATRIX.md`, `BLISSWORK_SUBSCRIPTION_PRODUCTION_REMEDIATION_REPORT.md`, `..._SECURITY_AND_DELETION_VERIFICATION.md`, `BLISSWORK_SUBSCRIPTION_TEST_EVIDENCE.md`, `..._DEPLOYMENT_READINESS.md`, `..._FINAL_GAP_REGISTER.md` (all under `BLISSWORK_REMEDIATION/AEIV/`).
 - Merged from (2026-12-09): `BLISSWORK_AEIV_CONNECTIVITY_AUDIT.md`, `BLISSWORK_AEIV_IMPLEMENTATION_REPORT.md`, `AEIV_BLISSWORK_IMPLEMENTATION_REPORT.md`, `BLISSWORK_TO_AEIV_VERIFICATION_REQUEST.md` (untracked repo-root reports of 2026-12-08; now the section "Connectivity audit, credential setup and verification request (2026-12-08)").
 - Merged from (earlier): `AEIV_SUBSCRIPTION_INTEGRATION_CONTRACT_SPEC.md`, `BLISSWORK_PAYMENT_INTEGRATION_AUDIT.md`, `BLISSWORK_PAYMENT_INTEGRATION_REMEDIATION_REPORT.md`, `BLISSWORK_SUBSCRIPTION_INTEGRATION_CONTINUATION_REPORT.md`; second pass 2026-12-05: repo-root `contract.md` (duplicate of the contract spec), AEIV's `handoff.md` and `remediation.md`, `BLISSWORK_AEIV_CONTRACT_AMBIGUITY_REGISTER.md`, `BLISSWORK_AEIV_CONTRACT_AMENDMENT.md`, `BLISSWORK_AEIV_FINAL_CONTRACT_RECONCILIATION.md`, `BLISSWORK_AEIV_HANDOFF_TEST_CROSSWALK.md`, `BLISSWORK_AEIV_INTEROPERABILITY_TEST_MATRIX.md`, `BLISSWORK_AEIV_RECEIVER_REMEDIATION_REPORT.md`.
 
 ## Last verified
+2026-12-30 (documentation consolidation, read/grep only, nothing built or run): added the two "Production-state record, 2026-12-07" sections; re-checked in the tree that `config.py` declares `aeiv_event_secrets`/`aeiv_api_secrets`, `app/main.py` starts only `authz_publisher.run` and `audit_archive.run` as background tasks, `infra/systemd/` has a billing-sync, org-purge, backup and restore-test unit but **no billing-deletion unit**, 12 `.service` files still reference `snap.docker.dockerd.service` and `/home/ubuntu` paths, `scripts/billing-deletion.sh`/`billing-sync.sh`/`purge-orgs.sh` and `infra/systemd/install-backup-timers.sh` exist, and the billing-svc decommission is committed (`b99459f9`). Production facts in the new sections are 2026-12-07 reads that were **not** re-read.
+
 2026-12-05 (lifecycle, deletion-safety, readiness and gap-register sections) - read/grep only, nothing built or run: `state_machine.resolve`/`Policy`, `policy.py`, `scheduler.py` (pre-suspension pull skipped without AEIV credentials), `deletion.py` (gates, reason codes, `_purge`, metrics), `jobs/billing_deletion.py`, `scripts/billing-deletion.sh` (stale comment; no unit/timer/compose reference), `aeiv_deletion_notice.py`, `backup_verification.py` (schema 2, Ed25519), `config.py` defaults, `authz_publish.sync_org_suspensions`, migrations 0042/0043 + `rollback/0042`, billing 0014, compose backup wiring (~l.845-865), `billing_deletion.yml` (11 alerts, 5 test groups), Makefile Rust guard (parity-approval file absent, no `.deploy/rust-disabled`), `systemctl list-timers` (no billing-sync, deletion or backup timer on this VM), test-function counts. Counts, dates and "ran green" statements come from the 2026-12-04 reports and were not reproduced.
 
 2026-12-05 (contract/AEIV-reconciliation sections) - re-checked by reading and grep only (nothing built or run, no network): `app/billing/events.py` (`_apply_deleted`, `_expected_after_deletion`, reused-reference/seat-increase conflicts, `_event_notices`), `snapshot_rules.py` (payment-reference pattern, expiry calculation and 3-day tolerance, optional `sku`), `config.py` (`AEIV_PAYMENT_REFERENCE_PATTERN`, `BILLING_AEIV_NOTICE_MAX_ATTEMPTS`), `reconcile.pull_snapshot` organisation check, `aeiv_deletion_notice.py`, `backup_verification.py`/`deletion.py` wiring, `routes/billing.py` handover claims, Rust `aeiv.rs` (still org-first, never compiled), Makefile Rust auth-svc guard, test-file function counts; contract.md SHA-256 confirmed equal to the former spec. AEIV-side statements are AEIV-reported and unverified (AEIV repo absent from this VM).

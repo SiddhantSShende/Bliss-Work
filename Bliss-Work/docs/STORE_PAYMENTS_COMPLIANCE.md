@@ -2,6 +2,8 @@
 
 Written 2026-12-23 (Microsoft Store remediation, package B5). Audit findings: MSA-16, MSA-17, MSA-18. Companion documents: [billing/AEIV_SUBSCRIPTION_INTEGRATION.md](billing/AEIV_SUBSCRIPTION_INTEGRATION.md) (wire contract, lifecycle, blockers), [legal/LEGAL_IDENTITY_AND_STORE_BLOCKERS.md](legal/LEGAL_IDENTITY_AND_STORE_BLOCKERS.md) (owner decisions on the legal text).
 
+Audience: engineers and owners answering Microsoft Store policy 10.8 (payments) for the Windows submission. Status 2026-12-30: the verdict below is unchanged; the disclosure UI and the receiver are committed (`f47bfff4`) but their deployment and any live AEIV traffic are **Unverified** here. This file maps policy to implementation; the wire contract, lifecycle and AEIV blockers live in the billing document and are not repeated.
+
 Labels used below: **QUOTED** = Microsoft's wording, copied from Microsoft Store Policies version 7.20 (publish date 2026-09-15, effective 2026-10-22, https://learn.microsoft.com/windows/apps/publish/store-policies, fetched 2026-12-23). **FACT** = verified in this repository (file named). **INTERPRETATION** = this document's reading of the policy; it is not a Microsoft ruling and only certification can confirm it. **OWNER** = needs a decision or action by the owners. **UNVERIFIED** = could not be checked from this host.
 
 ## 1. Verdict
@@ -150,3 +152,9 @@ Cleanup note (not done here, not a payments defect): `packages/app/src/i18n/loca
 ## 10. Verification and limits of this work
 
 Run: auth-svc billing/entitlement/receiver suites in the disposable sandbox (the whole auth-svc suite passed again on 2026-12-23: 2240 passed, 7 skipped); the Subscription disclosure tests in the scratch mirror. Not done: any real transaction, any call to AEIV or Razorpay, any production read, any Windows run of the installed EXE.
+
+## 11. Related documentation
+
+[operations/MICROSOFT_STORE_READINESS.md](operations/MICROSOFT_STORE_READINESS.md) (Store index and verdict) · [billing/AEIV_SUBSCRIPTION_INTEGRATION.md](billing/AEIV_SUBSCRIPTION_INTEGRATION.md) · [legal/LEGAL_IDENTITY_AND_STORE_BLOCKERS.md](legal/LEGAL_IDENTITY_AND_STORE_BLOCKERS.md) (I-1, I-2, I-8) · [billing/BILLING_SVC_DECOMMISSIONING_REPORT.md](billing/BILLING_SVC_DECOMMISSIONING_REPORT.md) (section 6 refers to the decommissioned `billing-svc`; in the tree it is absent from `docker-compose.prod.yml` per the comment near line 1324).
+
+Last verified 2026-12-30: every file and test path cited above exists in the tree (checked by `ls`); policy text and AEIV-side statements were not re-fetched and remain dated 2026-12-23 / 2026-12-04 observations.

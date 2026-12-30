@@ -4,8 +4,9 @@
 and where authorization and tenant isolation are enforced.
 **Scope.** auth-svc, the token contract every service relies on, and the client behaviour in `packages/app` / `packages/shared` /
 `apps/desktop`. The multi-phase hardening plan that produced much of this is `../AUTH_AUTHZ_REMEDIATION_PLAN.md` (kept because
-code, CI and config cite it); this document is the current description.
-**Last verified:** 2026-11-04, against the working tree. Items are marked **[verified]** (read in code/config/migrations today),
+code, CI and config cite it); this document is the current description. Refresh-cookie evidence, the refresh transaction guarantees and the staging browser plan are in
+[`../AUTH_REMEDIATION/`](../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md) (kept because tests and code cite those files by path).
+**Last verified:** 2026-11-04, against the working tree (§1.1–§1.6, §2–§4); §1.4 additions (`unavailable`, `refresh_outcome_unknown`), §1.7 and §5 were merged on 2026-12-30 from the 2026-12-08 / 2026-12-23 remediation reports — their file/identifier references were re-checked in the tree on 2026-12-30, their behavioural claims are as dated in each section and were not re-run. Items are marked **[verified]** (read in code/config/migrations today),
 **[plan]** (stated by the plan, not re-verified), or **[in flux]** (uncommitted work by another session — not documented as implemented).
 
 ## 1. Current implementation
@@ -69,8 +70,14 @@ origin. A request with neither header (native clients) is allowed; `null` (sandb
   drip of identical 401s). Offline, refresh makes no request at all.
 - **When it runs.** Proactively ~60 s before the 300 s token expires (`runtime.tsx`); reactively when an authenticated request 401s — `ApiClient` refreshes once and replays that request once;
   and for the WebSocket re-auth. A failed refresh deliberately does **not** clear the session (it is usually transient); the call sites that know the context decide.
-- **Outcomes.** `refreshSessionDetailed` reports `ok | terminal | rejected | offline | ambiguous | superseded`. `offline` means *no request was sent*. `ambiguous` (connection reset, our 30 s abort, a 5xx,
+- **Outcomes.** `refreshSessionDetailed` reports `ok | terminal | rejected | offline | ambiguous | unavailable | superseded` (`packages/app/src/lib/refresh.ts`). `offline` means *no request was sent*. `ambiguous` (connection reset, our 30 s abort, a 5xx **other than 503**,
   an unreadable 200) means the server **may have rotated the token and the client never saw it**.
+- **503 is not a sign-out (rule, fixed in tree 2026-12-08, not deployed as of that date).** A 503 from `/auth/refresh` maps to `unavailable`: **never sign out, never redirect**; the session and cookie are untouched and the client retries with bounded backoff
+  (3→6→12→…≤30 s; boot screen: 3 automatic retries at 3.5/7/14 s, then "Try again"; a mid-session outage shows a "temporarily unavailable" banner with *Retry now*). This is safe **by construction on the server**: the whole rotation runs in one transaction, so a 503 raised
+  before COMMIT (DB unreachable, pool exhausted, any mid-transaction failure; `Retry-After: 2`) leaves the old token exactly as it was. Only the database-unavailable handler produces a 503 on this route (`services/auth-svc/app/errors.py`; Rust twin `rust-services/auth-svc/src/error.rs::db_error`).
+- **`outcome_unknown` semantics.** If COMMIT itself fails or its acknowledgement is lost, the server answers **500 `refresh_outcome_unknown`** (no `Set-Cookie`, no `Retry-After`) — deliberately *not* 503 — because the rotation may be durable and the new cookie is lost with the response. The client maps it to `ambiguous`:
+  no automatic replay; the user gets "Sign in again". Within the 30 s replay grace (§1.3) exactly one immediate retry with the old cookie would succeed; a second presentation or a retry after 30 s revokes the family (`reused`) — a deliberate trade-off, not a bug. Full failure-point table:
+  [`../AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md`](../AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md). A bare 503 from Caddy with no upstream (no `X-Request-Id`, empty body) carries no information about whether auth-svc saw the request; it is also treated as retry-safe, with the grace window as the backstop.
 - **Never retried.** `/auth/refresh` is not retried automatically or by a button, because replaying a rotated token is exactly what reuse detection punishes (§1.3).
 - **App start (`lib/SessionBootstrap.tsx`).** The one request that gates the whole app. 0–5 s "Loading…"; after 5 s "Still connecting to the server…" (no button — the request is still in flight; its
   abort fires at 30 s). `offline` → "Try again" (safe: nothing was sent). `ambiguous` → "We couldn't confirm your session" with **only** "Sign in again" (a fresh credential check starting a new
@@ -93,6 +100,18 @@ origin. A request with neither header (native clients) is allowed; `null` (sandb
 TOTP enrolment (`/auth/mfa/totp/enroll/{start,confirm}`), single-use backup codes, challenge verify, disable, and an org policy "require MFA for admins" with a 14-day grace period (`mfa_grace_period_days`).
 **WebAuthn/passkeys do not exist**: they were built and then removed (migration `0020_remove_webauthn.sql` drops `mfa_webauthn_credentials`); the plan still lists them as shipped, and the client DTO only knows `methods: ["totp"]`.
 
+**Challenge and enrolment error contract (fixed in tree 2026-12-23, uncommitted, not deployed).** `routes/mfa_service.py` / `routes/mfa_challenge.py` return distinct codes instead of one generic failure: `mfa_incorrect_code`, `mfa_code_already_used` (replay counter), `mfa_session_expired`, `mfa_not_enrolled`, `mfa_locked`
+(constants `MFA_*` in `mfa_service.py`; `_now()` is a test seam). During enrolment the **pending token outranks an ambient Bearer** (previously a request carrying both enrolled the Bearer's user — wrong membership got the secret while the target's challenge stayed open). `MfaPendingDTO` (`schemas_mfa.py`)
+gains `joinedOrgId` so the client can continue into the org the person just joined through the ordinary org switch. TOTP: window ±1 step, last accepted step stored (`mfa_totp_last_counter`). All changes additive; no DB change. The Rust auth-svc does **not** have these error codes (not ported).
+
+### 1.7 Invitations (verify / accept) **[fixed in tree 2026-12-23, uncommitted, not deployed]**
+
+- `GET /auth/invites/verify` returns `valid` plus a typed `reason` when not valid: `expired | revoked | accepted | superseded | invalid` (`routes/invites_service.py`, `schemas_invites.py`). `POST /auth/invites/accept` answers an unusable invite with 400 and `error.code = invite_<reason>` (old status and message text kept for older clients).
+- **Bounded idempotent replay of an accepted link:** within `INVITE_REPLAY_WINDOW` (15 min) of the first acceptance, the same link + the same credentials (password required, same lockout) replays the first outcome for an **active** membership and creates nothing (no user, role, membership or invite change); it is audited as `invite.accept_replayed`. Past the window an accepted link is just an accepted link.
+- Accepting for an identity that already has MFA elsewhere returns an MFA challenge minted for the org that **owns the factor** (`invite_accepted_mfa_pending` in the audit log), not a session in the joined org — hence `joinedOrgId` above.
+- Web: `packages/app/src/routes/InviteAccept.tsx` is a state machine (loading / valid / unusable(reason) / unreachable + retry) with mapped accept errors, `replace` navigation and a double-submit guard; `MfaChallenge.tsx` shows per-cause messages. Strings: `auth.json` in 9 locales; zod types in `packages/shared`.
+- Known gaps: the invite page cannot name the suspended-org condition; the 409 "username vs membership" distinction is matched on message text.
+
 ## 2. Failure and recovery scenarios
 
 | Situation | What happens | User sees |
@@ -100,7 +119,9 @@ TOTP enrolment (`/auth/mfa/totp/enroll/{start,confirm}`), single-use backup code
 | Access token expires mid-use | `ApiClient` 401 → one refresh → one replay of the request | nothing |
 | Refresh answered `unknown/expired/reused/deactivated` | session cleared, breaker opens, toast "session expired" if signed in | sign-in |
 | Offline at launch | no request sent | "You appear to be offline" + Try again |
-| Connection reset / abort / 5xx / unreadable 200 at launch | **ambiguous**: no retry | "We couldn't confirm your session" + Sign in again |
+| Connection reset / abort / 5xx other than 503 / unreadable 200 at launch | **ambiguous**: no retry | "We couldn't confirm your session" + Sign in again |
+| Auth service answers 503 (DB down / pool exhausted / edge with no upstream) | **unavailable**: session and cookie kept, no redirect, bounded retries (§1.4) | "temporarily unavailable — your session is safe" + Try again; mid-session: banner + Retry now |
+| `refresh_outcome_unknown` (500, COMMIT ambiguity) | **ambiguous**: no automatic replay | Sign in again |
 | Auth host hangs at launch | ≤ 30 s, then ambiguous | "Still connecting…" at 5 s, then as above |
 | Two tabs/windows refresh together | Web Lock + BroadcastChannel adoption | nothing |
 | Sign-out in one tab | cache cleared in all via the auth channel | sign-in |
@@ -120,7 +141,71 @@ Resolve `org_id` from the token and ownership from the database inside the trans
   re-verified** for this document; migrations `0015`/`0016` (invite supersession/uniqueness) and `0004`/`0018` (audit chain/ids) exist. Phases 2, 7 (TOTP), 8 and 11 were verified above.
 - Production still depends on the host's `.env.prod` (secrets, `COOKIE_SECURE`) being correct; startup validation is the only guard.
 
+## 5. Incident record: invite / authenticator / org-switch, 2026-12-23 (merged 2026-12-30)
+
+**Status: fixed in the working tree, uncommitted, not deployed (as of 2026-12-23; not re-checked 2026-12-30 — Unverified).** Nothing in production was written during the investigation (reads only: audit log, users/invites/tokens metadata, service logs); no secret, token or code was selected or logged.
+Subject: an invited administrator whose identity has three memberships — **A** (the only one with MFA enrolled), **S** (no MFA; trial ended 2026-12-04, no subscription → org flagged suspended) and **X** (the org they were invited to, created that day).
+Reported: "Invite expired" after accepting; authenticator code "incorrect" while switching organisations; then a run of 403s in the browser console.
+
+### 5.1 Timeline (UTC, 2026-12-23; sources: audit_log, user_tokens, service logs)
+
+| Time | Event |
+|---|---|
+| 04:16:59 | invite #1 accepted → membership X created, invite `accepted`; **no session** (audit row has no `sessionId`); response was an MFA challenge minted for **A** (`invite_accepted_mfa_pending`) |
+| 04:17:17 | TOTP verified, signed into **A** (not X) — `mfa_challenge_ok`; last accepted TOTP step 04:17:00 |
+| later | the (now accepted) link is opened again → `GET /auth/invites/verify` 200 `valid:false` → page says "Invite expired" |
+| 05:00 | admin removed/reactivated/removed the membership and re-invited (invite #2) |
+| 05:14:20 | invite #2 accepted → same user row reactivated, again no session, challenge for A (never completed; superseded 05:38) |
+| 05:38:14–05:43:31 | switches X → S → A. The switch to **A** returns a challenge; every `POST /auth/mfa/challenge/verify` after it is **403**; `failed_login_count` stays 0 |
+
+The invitations were never expired (accepted 13 min after creation, TTL 72 h). Acceptance committed both times; no duplicate identity/membership/role; role `org_admin` assigned once.
+
+### 5.2 Root causes
+
+1. **"Invite expired" shown for a non-expired invite (confirmed).** `verify` returned only `valid:false` for accepted / revoked / replaced / unknown, and the page rendered "Invite expired" for that **and for any failed verify request** (network, 429, 5xx). Contributing: acceptance for an identity that already has MFA elsewhere signs the person into the org that owns the factor, so they went looking for the link again. Which click re-opened the link (Back / email link / reload) cannot be proven from logs — **insufficient evidence**.
+2. **Authenticator "incorrect" while the code was never checked (confirmed).** `SuspendedOrgMiddleware` (auth-svc `billing/suspension.py`) allow-listed `POST /auth/orgs/{id}/switch` for admins of a suspended org but not the challenge that completes it. The web client sends its current Bearer (org **S**, suspended) with the challenge, so the middleware answered `403 ORG_SUSPENDED` **before the handler**: TOTP verification never ran, no failed-attempt counter moved, and the page printed every failure as "Incorrect code". TOTP itself is healthy (verified at 04:17:17; server clock NTP-synced UTC; window ±1 step; replay counter works). The Redis suspension flag for S was **not read directly** (no credential) — it is implied by `organization_subscriptions` plus identical `organization_suspended` rejections in telemetry/messaging/task logs at the same instants.
+3. **`GET /config/client` (feature control) 403s for admins of a suspended org (confirmed)** — same middleware, not allow-listed → `featureControl:refresh_failed`. The controller degrades safely (backoff, stale defaults), but the document gates the app's kill switches / minimum version.
+4. **Enrolment with both a Bearer and a pending token enrolled the Bearer's user (confirmed in code; not hit in this incident).**
+5. 1 and 2 share the "multi-org identity with MFA owned by one membership" shape but are independent defects. The remaining 403s share one cause: **org S is suspended**.
+
+### 5.3 Failure matrix
+
+| Endpoint | Status | Rejection layer | Root cause | Fix |
+|---|---|---|---|---|
+| `POST /auth/mfa/challenge/verify` | 403 (repeated) | auth-svc `SuspendedOrgMiddleware` (before TOTP) | Bearer of suspended source org; path not allow-listed | allow-listed (this change) |
+| `GET /config/client` | 403 | same middleware | not allow-listed | allow-listed (GET only) |
+| `GET /api/v1/unread-counts`, `/api/v1/inbox` (messaging) | 403 `organization_suspended` | shared authz guard | session is in suspended org S | **none — intended enforcement**; org must renew/extend |
+| `/telemetry/settings\|intervals\|beacon` | 403 `organization_suspended` | telemetry-svc guard | same | none — intended |
+| Analytics projects/tasks (task-svc) | 403 `organization_suspended` | task-svc guard | same | none — intended |
+| Invite verify/accept | 200 / 400 | handler | accepted link reported as expired | typed reasons, bounded replay (§1.7) |
+
+Not weakened: the shared guard, org isolation and RBAC are untouched; exactly two (method, path) pairs were added to the auth-svc allow-list (`POST /auth/mfa/challenge/verify`, `GET /config/client`), and the tests assert neighbours (`/auth/mfa/disable`, `POST /config/client`, `GET …/verify`, `/auth/members`, `/auth/invites`) still 403. Re-checked 2026-12-30: the pairs exist in `services/auth-svc/app/billing/suspension.py` and, as **source only, uncompiled, not in prod**, in `rust-services/auth-svc/src/middleware.rs` (with a unit test).
+
+### 5.4 Changes and tests (all additive; DB changes: none)
+
+Python auth-svc (runs in prod): `billing/suspension.py`, `routes/invites_service.py`, `routes/invites.py`, `schemas_invites.py`, `schemas_mfa.py`, `routes/mfa_service.py`, `routes/mfa_challenge.py`. Rust auth-svc: allow-list + unit test only; Rust invite/MFA error codes **not ported**. Web: `InviteAccept.tsx`, `MfaChallenge.tsx`, shared zod types, `auth.json` × 9 locales.
+API changes: verify `reason`; accept 400 `error.code`; challenge/enrol-confirm error codes; `MfaPendingDTO.joinedOrgId`.
+Tests (sandbox, throw-away Postgres 17 + Redis, network-isolated): new `services/auth-svc/tests/integration/test_invite_mfa_org_switch_journey.py` (HTTP, real app, RLS, TOTP: the whole journey; **negative control** — with the allow-list line removed the journey fails with `403 ORG_SUSPENDED`, as in production); updated `tests/test_suspension_middleware.py`;
+web `InviteAccept.states.test.tsx`, `MfaChallenge.errors.test.tsx` plus the existing `InviteAccept.mfa.test.tsx` (all three files exist in `packages/app/src/routes/`). The source report did not record pass/fail counts (**Unverified**); the one failure set it noted belonged to another session's untracked `tests/integration/test_account_deletion.py`.
+
+### 5.5 Open items and owner decisions
+
+- **Org S is suspended** (trial ended 2026-12-04). Until it is renewed/extended the admin legitimately gets 403s for anything inside S (inbox, unread counts, telemetry, tasks, analytics). Switching *out* of S now works. The web app has no screen for a suspended org's admin (no `ORG_SUSPENDED` handling) and the org switcher still offers S. **Owner decision needed.**
+- Enrolment-via-pending-token from a suspended org (`/auth/mfa/totp/enroll/*`) is still blocked by the same middleware; not allow-listed because the path cannot distinguish a pending-token call from a Bearer call.
+- Redis flag for S not read directly; no real-browser/E2E run was done.
+- The same files carried another session's uncommitted CAPTCHA/legal/account-deletion work (`auth.py`, `captcha*`, `InviteAccept.tsx` legal notice); it was neither touched nor reverted.
+
+### 5.6 Recovery runbook for the affected admin (no data change needed)
+
+**Do not reset MFA** — the account, memberships and role are correct. **[AUTH]** Deploy this change (needs authorisation); the admin then signs in, enters the code for the authenticator entry that belongs to org A (if several "BlissWork" entries exist, the one enrolled on 2026-09-23), and continues. To use S, renew/extend S's subscription (owner decision).
+
 ## Related documentation
 
-[`../AUTH_AUTHZ_REMEDIATION_PLAN.md`](../AUTH_AUTHZ_REMEDIATION_PLAN.md) · [`FRONTEND_LOADING_AND_NAVIGATION.md`](FRONTEND_LOADING_AND_NAVIGATION.md) (request lifecycle, retries) ·
+[`../AUTH_AUTHZ_REMEDIATION_PLAN.md`](../AUTH_AUTHZ_REMEDIATION_PLAN.md) · [`../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md`](../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md) (cookie contract, regression evidence, staging plan) ·
+[`../AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md`](../AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md) · [`WS_TICKET_FINAL_DESIGN.md`](WS_TICKET_FINAL_DESIGN.md) (SEC-01, access token in WS URL) · [`FRONTEND_LOADING_AND_NAVIGATION.md`](FRONTEND_LOADING_AND_NAVIGATION.md) (request lifecycle, retries) ·
 [`../SECURITY.md`](../SECURITY.md) · [`../SECURITY.md` §10 (threat model)](../SECURITY.md#10-threat-model) · [`../KEY-ROTATION.md`](../KEY-ROTATION.md)
+
+## Former documents
+
+Merged on 2026-12-30 (inner-repo paths; tracked at commit 275ae9a5 — recover with `git show 275ae9a5:Bliss-Work/docs/AUTH_REMEDIATION/<name>` from the outer repo root):
+`INVITE_MFA_ORG_SWITCH_INCIDENT_2026-12-23.md` → §1.6 (MFA error contract), §1.7, §5. The 503-vs-sign-out rule and `refresh_outcome_unknown` semantics in §1.4 summarise `AUTH_REMEDIATION/REFRESH_TRANSACTION_SAFETY.md`, which is retained.

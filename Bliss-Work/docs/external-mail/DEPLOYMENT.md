@@ -1,8 +1,10 @@
 # External mail — deployment, operations, rollback and test evidence
 
+> **Deferred to Version 2 (status 2026-12-08, re-checked 2026-12-30).** The feature is intentionally disabled (`feature.mail.external` default off; `EXTMAIL_ENABLED=false` in `.env.prod.example`, the compose default and `.env.prod`). Statements below that `EXTMAIL_ENABLED=true` is set in `.env.prod` describe the earlier state (2026-11-25). Running replicas were still `true` on 2026-12-08 until messaging-svc is recreated (owner action; **Unverified today**). Reactivation checklist, retained-files list and open items: [../architecture/DEFERRED_EXTERNAL_MAIL_V2.md](../architecture/DEFERRED_EXTERNAL_MAIL_V2.md).
+
 ## Purpose
 
-How to deploy, configure, operate, disable and roll back the external-mailbox feature (Gmail / Outlook / IMAP in the mail UI), and the test plan with the evidence from the 2026-11-24 verification and how to re-run it. Design and decisions: [ARCHITECTURE.md](ARCHITECTURE.md). This file is cited by `docker-compose.extmail.yml`, the Prometheus rules `infra/observability/prometheus/rules/extmail.yml`, `services/messaging-svc/internal/config/config.go` and migration `0046_ext_mail.sql`; keep the filename.
+How to deploy, configure, operate, disable and roll back the external-mailbox feature (Gmail / Outlook / IMAP in the mail UI), and the test plan with the evidence from the 2026-11-24 verification and how to re-run it. Design and decisions: [ARCHITECTURE.md](ARCHITECTURE.md). This file is cited by `docker-compose.prod.yml` (formerly the overlay `docker-compose.extmail.yml`), the Prometheus rules `infra/observability/prometheus/rules/extmail.yml`, `services/messaging-svc/internal/config/config.go` and migration `0046_ext_mail.sql`; keep the filename.
 
 ## Scope and status
 
@@ -34,8 +36,8 @@ Prod compose needs both env files (`--env-file .env --env-file .env.prod`). `.en
 |---|---|---|
 | `EXTMAIL_ENABLED` | false | **master switch**; off ⇒ no routes, no workers |
 | `EXTMAIL_WORKERS` | true | run sync/send/entitlement workers in this process; false on API replicas, true on **one** dedicated replica (same image) |
-| `EXTMAIL_AUTH_URL` | overlay: `http://auth-svc:8001` | auth-svc base URL. **Required in production** (startup refuses otherwise) |
-| `AUTH_INTERNAL_TOKEN` (→ `EXTMAIL_AUTH_INTERNAL_TOKEN`) | – | auth-svc's shared internal token; the overlay maps it. **Required in production.** A credential: it unlocks every auth-svc `/internal/*` route |
+| `EXTMAIL_AUTH_URL` | compose default `http://auth-svc:8001` | auth-svc base URL. **Required in production** (startup refuses otherwise) |
+| `AUTH_INTERNAL_TOKEN` (→ `EXTMAIL_AUTH_INTERNAL_TOKEN`) | – | auth-svc's shared internal token; `docker-compose.prod.yml` maps it. **Required in production.** A credential: it unlocks every auth-svc `/internal/*` route |
 | `EXTMAIL_ENTITLEMENT_INTERVAL_SECONDS` | 300 | how often each org's entitlement is re-read from auth-svc |
 | `EXTMAIL_ENTITLEMENT_WATCH_SECONDS` | 30 | how often a running sync pass re-checks eligibility |
 | `EXTMAIL_ENTITLEMENT_MAX_AGE_SECONDS` | 86400 | older plan knowledge ⇒ plan-gated mailboxes pause `entitlement_unverified` |
@@ -43,21 +45,21 @@ Prod compose needs both env files (`--env-file .env --env-file .env.prod`). `.en
 | `EXTMAIL_MICROSOFT_CLIENT_ID/_SECRET`, `EXTMAIL_MICROSOFT_TENANT` | –, –, `common` | multi-tenant Entra app |
 | `EXTMAIL_OAUTH_REDIRECT_BASE` | – | public https prefix, e.g. `https://<domain>/api/messaging/ext-mail/oauth/callback`; register `<base>/gmail` and `<base>/microsoft` exactly; https in production |
 | `EXTMAIL_WEB_BASE` | – | app origin for the post-OAuth redirect; required in production |
-| `EXTMAIL_CLAMAV_ADDR` | `clamav:3310` (overlay) | scanner; **required in production** |
+| `EXTMAIL_CLAMAV_ADDR` | `clamav:3310` (compose default) | scanner; **required in production** |
 | `EXTMAIL_FREE_PROVIDERS` | `microsoft` | providers allowed on every plan; everything else needs a paid plan; **`none`** = no free provider (paid-only) |
 | `EXTMAIL_ORG_MAX_BYTES` / `EXTMAIL_ACCOUNT_MAX_BYTES` | 20 GiB / 5 GiB | mirrored-mail quotas (≤ 0 is floored at 1, never "unlimited") |
 | `EXTMAIL_MAX_RETENTION_DAYS` | 365 | org cap on any mailbox's retention |
 | `EXTMAIL_ORG_STAGED_MAX_BYTES` | 512 MiB | staged outgoing attachments per org |
 | `EXTMAIL_SEND_ATTACHMENTS_MAX_BYTES` | 18 MiB | attachments per outgoing message (encoded size must stay under the provider's ~25 MB) |
 | `EXTMAIL_SEND_PER_DAY` | 500 | sends per member per rolling 24 h |
-| `EXTMAIL_DEFAULT_RETENTION_DAYS`, `EXTMAIL_SYNC_INTERVAL_SECONDS`, `EXTMAIL_SYNC_CONCURRENCY`, `EXTMAIL_PER_HOST_CONNECTIONS`, `EXTMAIL_ATTACHMENT_MAX_BYTES`, `EXTMAIL_CONNECT_PER_HOUR` | 90, 300 (floor 30), 4, 2, 25 MiB, 10 | tuning; the attachment cap must be ≤ clamd `StreamMaxLength` (25 MiB). `EXTMAIL_CONNECT_PER_HOUR` is not passed by the overlay (default is fine) |
-| `EXTMAIL_ALLOW_PRIVATE_HOSTS` | false | **dev only**; disables the SSRF guard; startup refuses it in production; deliberately not in the overlay |
+| `EXTMAIL_DEFAULT_RETENTION_DAYS`, `EXTMAIL_SYNC_INTERVAL_SECONDS`, `EXTMAIL_SYNC_CONCURRENCY`, `EXTMAIL_PER_HOST_CONNECTIONS`, `EXTMAIL_ATTACHMENT_MAX_BYTES`, `EXTMAIL_CONNECT_PER_HOUR` | 90, 300 (floor 30), 4, 2, 25 MiB, 10 | tuning; the attachment cap must be ≤ clamd `StreamMaxLength` (25 MiB). `EXTMAIL_CONNECT_PER_HOUR` is not passed by the compose file (default is fine) |
+| `EXTMAIL_ALLOW_PRIVATE_HOSTS` | false | **dev only**; disables the SSRF guard; startup refuses it in production; deliberately not in the compose file |
 
 Mailbox credentials use the existing org-DEK / Vault Transit machinery (`DATA_KEK_PROVIDER=kms`, `vault-transit`); no new key mechanism.
 
 ## ClamAV
 
-`clamav/clamav:stable` on its own compose network (`extmail-scan`) shared only with messaging-svc: clamd's protocol is unauthenticated, so nothing else may reach 3310. The network is not `internal` because freshclam must reach the signature mirrors (outbound internet needed). Memory: ~1.2–1.5 GB resident in the original sizing; the overlay now sets only a memory **reservation** of 960M (a floor from the measured median 952 MiB / peak 1176 MiB on 2026-11-26, not a limit; see `../operations/memory-reservations.md`), and does not prevent an OOM kill. First boot downloads signatures — allow ~5 minutes (`start_period: 300s`). `infra/clamav/clamd.conf` is bind-mounted read-only and sets `AlertEncrypted yes` / `AlertExceedsMax yes` — without it clamd calls archives it could not open "clean". Health: container `healthy` and `extmail_scanner_up == 1`. A scanner that is down means attachments are refused, never served unscanned.
+`clamav/clamav:stable` on its own compose network (`extmail-scan`) shared only with messaging-svc: clamd's protocol is unauthenticated, so nothing else may reach 3310. The network is not `internal` because freshclam must reach the signature mirrors (outbound internet needed). Memory: ~1.2–1.5 GB resident in the original sizing; the compose file now sets only a memory **reservation** of 960M (a floor from the measured median 952 MiB / peak 1176 MiB on 2026-11-26, not a limit; see `../operations/memory-reservations.md`), and does not prevent an OOM kill. First boot downloads signatures — allow ~5 minutes (`start_period: 300s`). `infra/clamav/clamd.conf` is bind-mounted read-only and sets `AlertEncrypted yes` / `AlertExceedsMax yes` — without it clamd calls archives it could not open "clean". Health: container `healthy` and `extmail_scanner_up == 1`. A scanner that is down means attachments are refused, never served unscanned.
 
 ## Operational instructions
 
@@ -67,7 +69,7 @@ Mailbox credentials use the existing org-DEK / Vault Transit machinery (`DATA_KE
 2. Deploy **auth-svc** with the entitlement endpoint. Verify (read-only): `curl -H "X-Internal-Token: …" http://auth-svc:8001/internal/v1/orgs/<org>/entitlement` → JSON with `plan`, `suspended`, `subscriptionType`, `access`; wrong token → 401; unknown org → 404. The edge Caddyfile 404s `*/internal/*` — keep it that way (service-to-service only).
 3. Review `.env.prod`; add the variables above with `EXTMAIL_ENABLED=false`.
 4. **[WRITE]** Bring up the scanner: `docker compose --env-file .env --env-file .env.prod -f docker-compose.prod.yml up -d clamav`; wait for `healthy`.
-5. **[WRITE]** Deploy messaging-svc **and notification-svc** (both rebuild on the jwtauth change) with the overlay, flag still false → migrations 0046/0047 apply; verify `/readyz`.
+5. **[WRITE]** Deploy messaging-svc **and notification-svc** (both rebuild on the jwtauth change) with the current `docker-compose.prod.yml`, flag still false → migrations 0046/0047 apply; verify `/readyz`.
 6. **[WRITE]** Set `EXTMAIL_ENABLED=true`, recreate messaging-svc. Startup fails loudly if a production prerequisite is missing. Verify `GET /api/v1/mail/ext/accounts` as a member → 200 with `entitlements`; logs show "external mail workers starting".
 7. Register OAuth redirect URIs with Google/Microsoft; test with a **test-user** Google account and a Microsoft tenant admin account ([ARCHITECTURE.md](ARCHITECTURE.md) §12).
 8. **[WRITE]** Reload Prometheus so `rules/extmail.yml` loads and confirm `extmail_scanner_up == 1`.
@@ -97,7 +99,7 @@ Standing ops notes: `.env.prod` points at a domain that does not reach this VPS,
 1. **[WRITE]** Set `EXTMAIL_ENABLED=false` (or remove it) and recreate messaging-svc: `/mail/ext/*` routes and the OAuth callback vanish, no sync/sender/entitlement worker runs, and the UI hides itself when `GET /mail/ext/accounts` stops answering.
 2. In-flight `ext_mail_outgoing` rows stay as they are (a `sending` row past DATA becomes `ambiguous` when re-enabled; nothing is re-sent automatically) and resume if re-enabled.
 3. To stop only background activity but keep the API, set `EXTMAIL_WORKERS=false`.
-4. Optionally drop the overlay `-f` to stop ClamAV (volume `clamav_db` can stay); with the flag off nothing needs the scanner.
+4. Optionally stop ClamAV (`docker compose … stop clamav`; volume `clamav_db` can stay) — corrected 2026-12-30: `clamav` is now part of `docker-compose.prod.yml` and `DEPLOY_CORE_SERVICES`, so a deploy restarts it; with the flag off nothing needs the scanner.
 5. To cut one organisation off, suspend it in auth-svc (mailboxes pause as `org_suspended` within one revalidation, 5 min).
 
 ### Rollback

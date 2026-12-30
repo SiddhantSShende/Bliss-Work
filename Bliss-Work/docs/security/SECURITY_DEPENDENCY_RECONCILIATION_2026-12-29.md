@@ -1,5 +1,7 @@
 # Security Dependency Reconciliation — 2026-12-29
 
+> **r1 record (kept because the ledger evidence column cites this path).** Superseded for current status by the r2 pass: 7 vulnerable package versions remain (pytest fixed), see [SECURITY_RISK_REGISTER.md](SECURITY_RISK_REGISTER.md#5-dependency-status) and [SECURITY_REMEDIATION_PROGRAMME.md](SECURITY_REMEDIATION_PROGRAMME.md) section 4.1 (which also lists the corrections to this file: billing-svc has no OTel pins; libsqlite3-sys/rsa are FALSE_POSITIVE_VERIFIED, not NOT_REPRODUCIBLE).
+
 ## Method
 Independent OSV-Scanner run over all 39 manifests, before and after. Before: **16** vulnerable package versions. After: **8** remain.
 
@@ -23,4 +25,4 @@ A separate reviewer re-ran OSV over all 39 manifests: the same 8 vulnerable pack
 | libsqlite3-sys, rsa | in lockfile but **not in the compiled graph** (`cargo tree -i`) | FALSE_POSITIVE_VERIFIED (lockfile-only; not compiled) |
 | css-what 6.2.2, domutils 3.2.2 | react-native-svg → css-select ^5 pin; needs css-select 7; only local QR SVG rendered | BLOCKED_EXTERNAL |
 
-AxeBOM SCA and OSV-only per-advisory dispositions: tables D and E in the [master ledger](SECURITY_MASTER_REMEDIATION_LEDGER_2026-12-29.md).
+AxeBOM SCA and OSV-only per-advisory dispositions: per-component tables (corrected, r2 statuses) in [SECURITY_RISK_REGISTER.md section 5](SECURITY_RISK_REGISTER.md#5-dependency-status); the former master ledger report was merged into [SECURITY_REMEDIATION_PROGRAMME.md](SECURITY_REMEDIATION_PROGRAMME.md) on 2026-12-30.

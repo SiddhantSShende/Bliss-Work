@@ -1,6 +1,6 @@
 # 14 — Isolated Remediation Validation
 
-_2026-12-07 · round 1 halted 04:52 UTC · round 2 05:21–07:41 UTC · patch `/home/blisswork/projects/Bliss-Work-remediation.patch` · raw evidence `/home/blisswork/projects/Bliss-Work-validation-logs/`_
+_2026-12-07 · round 1 halted 04:52 UTC · round 2 05:21–07:41 UTC · patch `/home/blisswork/projects/Bliss-Work-remediation.patch` · raw evidence `/home/blisswork/projects/Bliss-Work-validation-logs/`_ **Audience:** engineers, security auditors and operators. **Purpose:** results of validating the remediation patch on an isolated stack (builds, tests, defects F1-F9, remaining blockers). **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).** *(Corrected 2026-12-30: the patch is now `/home/blisswork/archive/projects/Bliss-Work-remediation.patch` and the raw evidence `/home/blisswork/archive/projects/Bliss-Work-validation-logs/`; the validation worktree `~/projects/Bliss-Work-validation` no longer exists.)*
 
 ## Decision
 

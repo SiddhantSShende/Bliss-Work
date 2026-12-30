@@ -1,5 +1,7 @@
 # Security Infrastructure Hardening Report — 2026-12-29
 
+> **r1 record (kept because the ledger evidence column cites this path).** Superseded by the r2 pass: the "app tier lacks no-new-privileges (EPERM)" statement below did not reproduce and was reversed, and stateful/edge services were hardened and tested in disposable containers (not deployed). Current state: [SECURITY_REMEDIATION_PROGRAMME.md](SECURITY_REMEDIATION_PROGRAMME.md) section 4.3 and [SECURITY_RISK_REGISTER.md](SECURITY_RISK_REGISTER.md) section 6.
+
 All edits are in the working tree; **none deployed**. Running containers are unchanged until an operator redeploys.
 
 ## Applied

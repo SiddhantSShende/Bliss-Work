@@ -1,7 +1,7 @@
 # Desktop OTA — security assessment
 
 Scope: the configuration channel added by this work. Method: code review of every changed/new file, targeted tests
-(DESKTOP_OTA_TEST_REPORT.md), and a diff check of the Electron security surface. **No penetration test, no review on a real
+(`DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md` §6), and a diff check of the Electron security surface. **No penetration test, no review on a real
 Windows/Store build, no production observation.** Findings marked *open* are not fixed.
 
 ## 1. Electron security architecture — unchanged
@@ -11,7 +11,7 @@ isolation, sandbox, CSP (`connect-src` allow-list unchanged — the endpoint is 
 preload surface (the existing `app:version` bridge was reused), fuses, IPC sender validation, local renderer loading and the
 single external-URL gate are as they were. Diffs present in that tree belong to other sessions and are not security-relevant
 (`ipc-sender.ts`: two lint-comment lines removed; two test files: doc-reference text). Desktop suites covering fuses, IPC
-sender policy, window-open hardening and external-URL policy pass (see TEST_REPORT §3).
+sender policy, window-open hardening and external-URL policy pass (see `DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md` §6).
 
 ## 2. Why this is not remote code execution
 
@@ -70,3 +70,16 @@ authorization, only for the advisory `version` block.
 `git diff --stat -- apps/desktop` shows nothing attributable to OTA · desktop `fuses`/`ipc-sender-core`/`harden.window-open`/
 `external-url` tests green · CSP `connect-src` unchanged · no `dangerouslySetInnerHTML`/`eval` in `lib/featureControl` ·
 catalogue drift test green · `test_feature_control*.py` green (incl. org isolation, RLS direct, append-only, no-leakage).
+
+## Related documentation
+
+* `DESKTOP_OTA_IMPLEMENTATION.md` (design, fallback policy §6, limits §8) · `DESKTOP_OTA_API_CONTRACT.md` ·
+  `DESKTOP_OTA_OPERATIONS_RUNBOOK.md` · `DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md` (test evidence §6).
+* Mobile extension (EAS Update trust surface, platform layers): `../mobile-ota/MOBILE_OTA_SECURITY.md`.
+* This file is cited from code (`packages/app/src/lib/featureControl/UpdateGate.tsx`, "version enforcement" = §6) — keep the path and §6 heading.
+* **Former documents:** none merged into this file.
+
+Status notes 2026-12-30: assessment is the 2026-12-07 record. F7 refers to migration `0043`, which is now
+`0043_remove_donation_schema.sql` (and `0045`–`0048` follow `0044`); whether the start-up blocker still applies is
+**Unverified**. F8 remains **Unverified**. The `feature.mail.external` catalogue id is default OFF (External Mail deferral).
+Last verified 2026-12-30 (references only; no re-assessment).

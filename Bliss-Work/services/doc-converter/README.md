@@ -126,3 +126,7 @@ python3 tests/measure.py CONTAINER URL DIR [--concurrency]         # the measure
 ```
 
 CI runs 1–4 (`test-doc-converter` in `.github/workflows/ci.yml`).
+
+## Last verified
+
+2026-12-30 against the tree: `app/errors.py` closed error codes, `app/config.py` defaults (concurrency 2, timeout 90 s, output cap 100 MB), `docker-compose.prod.yml` `doc-converter` (internal network, read-only, `cap_drop`, limits `cpus 2.00 / memory 1280M / pids 256` intentionally retained after the 2026-11-25/26 resource-limit removal), `tests/` file list, `scripts/check-no-office-readers.mjs`, and the `test-doc-converter` job in `.github/workflows/ci.yml` (repository root). The measurements above are from 2026-10-07 and were not re-run. A Rust port exists in `rust-services/doc-converter` (parity status: `docs/migration/rust/MIGRATION_STATUS.md`).

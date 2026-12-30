@@ -43,6 +43,10 @@ name: CodeQL
 on:
   workflow_dispatch:
 
+# Least privilege by default; the analyze job below grants itself exactly what it needs.
+permissions:
+  contents: read
+
 env:
   GO_VERSION: "1.26"
 

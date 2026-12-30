@@ -8,12 +8,14 @@ RECORDING.md). **Section numbers §1–§10 are cited from code and compose comm
 check" at the end). This complements the deployment manifests:
 
 - **`docker-compose.prod.yml`** — single prod host / small scale.
-- **Helm chart** — real horizontal scale, HA, rolling deploys on Kubernetes.
+- **Helm chart** — real horizontal scale, HA, rolling deploys on Kubernetes. **Corrected 2026-12-30: no Helm chart exists in this repository** (it was deleted in commit `3bcc7778`; see `../INFRASTRUCTURE.md`). Treat every "Helm path" mention below as a design to rebuild, not an available deployment.
 
-Services: `auth-svc` (8001), `task-svc` (8002), `email-worker` (Kafka consumer,
-no HTTP), `notification-svc` (8003), `messaging-svc` (8004), `ws-gateway` (8080).
+Services (original six): `auth-svc` (8001), `task-svc` (8002), `email-worker` (Kafka consumer,
+no HTTP), `notification-svc` (8003), `messaging-svc` (8004), `ws-gateway` (8080 in the network; host 8090 in dev).
 Each HTTP service exposes `/healthz` (liveness) and `/readyz` (readiness);
 `email-worker` has neither (liveness = process up).
+
+**Inventory as of 2026-12-30** (ports from `docker-compose.yml`/`docker-compose.prod.yml`): also `integrations-svc` (8005), `telemetry-svc` (8006), `graph-gw` (8007), `sticky-svc` (8008), `sticky-relay` (no HTTP API; metrics port), `doc-converter` (9000, isolated `converter` network), `delivery-svc` (compose profile `routed`), `region-bridge` (profile `crossregion`), plus LiveKit, coturn, ClamAV and the observability stack. `billing-svc` is **decommissioned** (not in compose/deploy; `BILLING_INTERNAL_TOKEN` in §1's table is obsolete — `.env.prod.example` says no service reads it). **Known stale body statements, corrected here instead of inline** (body edits were outside the scope of this accuracy pass): (a) §2 says prod runs the WAF build with `Caddyfile.waf`; prod mounts `infra/caddy/Caddyfile.internal` (see "Known limitations" below); (b) §2 "`max_connections=200`" — the prod compose Postgres now runs `max_connections=1000` (2026-12-05 capacity-limits removal) while `docker-compose.prod.yml` comments still budget against 200; (c) Helm references in §2 and §5 (see above).
 
 ---
 
@@ -929,6 +931,8 @@ somewhere busy.
 [`../INFRASTRUCTURE.md`](../INFRASTRUCTURE.md) (Helm/PgBouncer path). Merged from RECORDING.md.
 
 ## Last verified
+
+**Header and inventory re-check 2026-12-30** against the tree (compose ports/profiles, `.env.prod.example`, absence of a Helm chart); section bodies were not re-verified on that date.
 
 2026-12-04 — consolidated from 2 source documents (OPERATIONS, RECORDING); not re-verified against a live system.
 Cheap tree checks done on 2026-12-04: referenced scripts/compose files exist; env var names occur in the tree; `jwks()`

@@ -1,5 +1,7 @@
 # Account deletion: operational behaviour (finding MSA-10)
 
+Audience: engineers, privacy/legal reviewers and operators. Scope: a single person deleting their own account (organisation-wide deletion is a different subject: [../ORGANISATION_DELETION_COVERAGE.md](../ORGANISATION_DELETION_COVERAGE.md)). Status update 2026-12-30: committed in `f47bfff4`; all file paths cited below were checked against the tree on 2026-12-30; deployment of the code and of migration 0048 is **Unverified** (no production access), and the statements "not deployed" / "not applied" below are dated 2026-12-23.
+
 Status: implemented in auth-svc (Python), the web/desktop app and the shared
 client. Not yet deployed. The Rust auth-svc is NOT ported (it is not deployed;
 see "Known gaps"). This document is the contract the privacy policy text must
@@ -198,3 +200,9 @@ Event contract (verified in `auth-svc/app/events/outbox.py` and the deletion tes
 Tests run on this host (disposable Postgres, no route off-host): task-svc `tests/integration/test_user_projection_ordering.py` (8 passed), messaging-svc `./internal/kafka` and `./internal/events` (pass), notification-svc `./internal/consumer`, `./internal/push` (pass). Retries and partial failures: a failing write leaves the event unconsumed so Kafka redelivers it (`TestHandle_UserCreated_*` pattern, unchanged); the handlers are idempotent. There is **no end-to-end harness** that runs auth-svc and a consumer together; each consumer is tested against the envelope shape above. An end-to-end run against disposable infrastructure remains to do.
 
 Needs a Rust twin before it protects production: `R/task-svc`, `R/messaging-svc` are not the active runtime today, but the active Rust services above are the ones still holding data.
+
+## 9. Related documentation
+
+[../ORGANISATION_DELETION_COVERAGE.md](../ORGANISATION_DELETION_COVERAGE.md) (per-service/datastore matrix for organisation purge; the account-level and organisation-level paths are kept separate on purpose: different triggers, event types `user.anonymised` vs `org.deleted`, and different status) · [LEGAL_IDENTITY_AND_STORE_BLOCKERS.md](LEGAL_IDENTITY_AND_STORE_BLOCKERS.md) (I-13) · [../TELEMETRY.md](../TELEMETRY.md) (section 11 and retention) · [../operations/MICROSOFT_STORE_READINESS.md](../operations/MICROSOFT_STORE_READINESS.md). Code cites this file from `packages/shared/src/api/accountDeletion.ts`, `services/auth-svc/app/routes/account_deletion.py`, `account_deletion_service.py` and `services/notification-svc/internal/consumer/consumer.go`; section numbers 1-8 are stable.
+
+Last verified 2026-12-30 (paths, migration and test file names exist; behaviour not re-run).

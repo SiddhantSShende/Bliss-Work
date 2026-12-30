@@ -1,5 +1,7 @@
 # Desktop OTA — API contract (schema version 1)
 
+Audience: backend, desktop-client and admin-UI engineers. This is the base contract; `docs/mobile-ota/MOBILE_OTA_API_CONTRACT.md` extends it for `platform=android|ios` and everything here still holds for `platform=desktop`.
+
 Machine-readable fixtures shared by the Python and TypeScript test suites:
 `contracts/desktop-ota/client-config.v1.golden.json` (inputs → exact expected body) and `version-policy.matrix.json`.
 
@@ -80,4 +82,16 @@ High-impact (needs `confirmHighImpact:true`): activating a kill switch, disablin
   that as an ordinary failure and keeps defaults.
 * **Schema evolution.** Adding an optional field or a new feature id is non-breaking (clients ignore unknown ids). Changing
   meaning or removing a field requires `schemaVersion` 2; the server can serve v1 and v2 side by side (`SUPPORTED_SCHEMAS`).
-* **Clients older than this feature** never call the endpoint (see INVENTORY §3).
+* **Clients older than this feature** never call the endpoint (see `DESKTOP_OTA_IMPLEMENTATION.md` §8).
+
+Note (2026-12-30): `features` carries the final boolean for every registered id at its catalogue default; `feature.mail.external`
+is registered **default false** (External Mail deferral), so a client with no explicit "on" receives `false` for it.
+
+## Related documentation
+
+* `DESKTOP_OTA_IMPLEMENTATION.md` · `DESKTOP_OTA_SECURITY.md` · `DESKTOP_OTA_OPERATIONS_RUNBOOK.md`. Referenced by code
+  (`services/auth-svc/app/feature_control/resolve.py`) and by the mobile contract — keep the path.
+* Fixtures: `../../contracts/desktop-ota/client-config.v1.golden.json`, `../../contracts/desktop-ota/version-policy.matrix.json`.
+* **Former documents:** none merged into this file.
+
+Last verified 2026-12-30 (endpoint paths and router prefix against `admin_routes.py`; request/response details are the 2026-12-07 record).

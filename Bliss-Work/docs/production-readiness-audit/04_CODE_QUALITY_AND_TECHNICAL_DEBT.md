@@ -1,6 +1,6 @@
 # 04 — Code Quality and Technical Debt
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** code-quality, architecture-coupling and technical-debt findings across Go, Python, Rust, web, desktop and mobile. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 Method note: no linters, complexity tools or dead-code scanners were executed (no installs/builds on the production host). Findings come from reading code. File size alone is not treated as a defect. Marker scan results from the investigators: no TODO/FIXME/HACK/XXX markers in non-test Go source, none in Python services; Rust has stale 'never compiled' status headers (RS-07).
 

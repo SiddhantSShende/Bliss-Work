@@ -4,7 +4,7 @@
 
 > **Update 2026-12-05.** BlissWork's donation feature was removed afterwards. `docs/billing/DONATIONS.md` and `docs/operations/DONATIONS_AEIV_DEPLOYMENT.md` are now short removal notices (their former full text is archived under `BLISSWORK_REMEDIATION/DONATION/HISTORICAL_*.md`), so section anchors cited for them below no longer exist. This file is a historical record of the 2026-12-04 cleanup and is otherwise unchanged.
 
-**Audience:** the repository owner and reviewers. **Purpose:** what was done to the repository's Markdown, the exact numbers, what was preserved, what is still wrong, and what to do next. **Retirement trigger:** delete this file and its two siblings ([MARKDOWN_CLEANUP_FILE_MAPPING.md](MARKDOWN_CLEANUP_FILE_MAPPING.md), [MARKDOWN_CLEANUP_INVENTORY.md](MARKDOWN_CLEANUP_INVENTORY.md)) once the dangling source citations listed in the mapping have been repointed and the change is committed.
+**Audience:** the repository owner and reviewers. **Purpose:** what was done to the repository's Markdown, the exact numbers, what was preserved, what is still wrong, and what to do next. **Retirement trigger:** delete this file and its sibling ([MARKDOWN_CLEANUP_FILE_MAPPING.md](MARKDOWN_CLEANUP_FILE_MAPPING.md)) once the dangling source citations listed in the mapping have been repointed and the change is committed.
 
 ## 1. Executive summary
 
@@ -24,7 +24,7 @@
 
 ## 2. Initial inventory
 
-Scope command and exclusions are in [MARKDOWN_CLEANUP_INVENTORY.md](MARKDOWN_CLEANUP_INVENTORY.md) §1 and were applied identically before and after. Excluded up front (and untouched): dependency/build/cache directories, `.claude/worktrees/` (six agent git worktrees = 704 Markdown copies of other branches, gitignored), and one generated `.pytest_cache/README.md`.
+Scope command and exclusions are in [Appendix A.1](#a1-scope-and-counting-command-identical-for-the-initial-and-final-counts) and were applied identically before and after. Excluded up front (and untouched): dependency/build/cache directories, `.claude/worktrees/` (six agent git worktrees = 704 Markdown copies of other branches, gitignored), and one generated `.pytest_cache/README.md`.
 
 | Metric (keyword classification; the mapping is authoritative) | Initial |
 |---|---:|
@@ -56,7 +56,7 @@ Where the files were: git root 88 (86 `BLISSWORK_*` reports + `AEIV_SUBSCRIPTION
 | Performance documents | 36 | 3 | 91.7 % |
 | Historical / temporary / superseded / obsolete files | 83 | 0 as separate files (folded into dated sections of their owning documents) | 100 % |
 
-Directory-level table and the full final list with sizes: [MARKDOWN_CLEANUP_INVENTORY.md](MARKDOWN_CLEANUP_INVENTORY.md).
+Directory-level table and the final list with sizes: [Appendix A](#appendix-a-counting-method-directory-counts-and-final-inventories-folded-2026-12-30-from-the-former-markdown_cleanup_inventorymd).
 
 Disposition totals: retained 42 (rewritten or touched for links) · merged-and-deleted 274 · deleted as noise 1 · superseded drafts (3) and historical/temporary (79) are inside the merged count. Moved: none (documents were consolidated, not relocated).
 
@@ -159,7 +159,7 @@ The honest limits: figures inside the consolidated documents are the sources' ow
 
 ## 13. Second pass (2026-12-05): incremental rationalisation
 
-**Audience:** the repository owner. **Purpose:** what changed after the first cleanup, what the second pass did, the exact numbers, and what is still open. §§1–12 are the 2026-12-04 record and were not rewritten (the tables there that say "53" were true at that time). Per-file detail: [MARKDOWN_CLEANUP_FILE_MAPPING.md](MARKDOWN_CLEANUP_FILE_MAPPING.md) §3; counts and the final list: [MARKDOWN_CLEANUP_INVENTORY.md](MARKDOWN_CLEANUP_INVENTORY.md) §6.
+**Audience:** the repository owner. **Purpose:** what changed after the first cleanup, what the second pass did, the exact numbers, and what is still open. §§1–12 are the 2026-12-04 record and were not rewritten (the tables there that say "53" were true at that time). Per-file detail: [MARKDOWN_CLEANUP_FILE_MAPPING.md](MARKDOWN_CLEANUP_FILE_MAPPING.md) §3; counts and the final list: [Appendix A.6](#a6-second-pass-2026-12-05).
 
 ### 13.1 Baseline and result
 
@@ -250,3 +250,314 @@ By the classes in the mapping (A essential-new 33, F root-level 5, E service-spe
 **Not done, on purpose.** The committed doc sets `production-readiness-audit/` (14), `mobile-ota/` (10), `desktop-ota/` (8), `performance-remediation/` (7) and `AUTH_REMEDIATION/` (5) were left alone: they are tracked (recoverable from git), listed in the index, and **cited by path from source comments** (e.g. `auth-svc/app/routes/auth.py`, `packages/app/src/lib/refresh.ts`, `apps/mobile/.../gates.tsx`), several in other sessions' uncommitted files. Consolidating them needs a source-side citation task first.
 
 **Recovery.** `/home/blisswork/markdown-cleanup-backup-20261209-pass3.tar.gz` is the **only** copy of the 48 deleted files that were never committed (the 5 tracked root `TASK_AUTH_*` files are also in git history). Commit or archive the retained documents.
+
+## 15. Fourth pass (2026-12-30): consolidation, accuracy validation and governance
+
+**Audience:** engineers, auditors and the owner. **Purpose:** the before/after record of the 2026-12-30 documentation consolidation. Scope: every documentation file in the repository outside dependency/build/cache directories and the git-ignored `.claude/worktrees/` scratch copies (710 files, not documentation of this repository). No application source, migration, schema, environment, Docker/compose, workflow or production configuration was modified; nothing was deployed or restarted.
+
+### 15.1 Executive summary
+
+| Measure | Before | After |
+|---|---:|---:|
+| Documentation files (`.md` + the 3 `.docx` test fixtures; no `.rst/.mdx/.adoc/.pdf` exist) | 189 | **130** (−59, −31%) |
+| Markdown files | 186 | **127** |
+| Documentation bytes | 6,113,312 | 5,901,531 including this §15 and the index additions (−3.5%) |
+| Documents deleted (content merged) | | 63 |
+| Documents created | | 4 (`security/AXEBOM_SCAN_REMEDIATION.md`, `security/CADDY_MIGRATION_PACKAGE.md`, `security/SECURITY_REMEDIATION_PROGRAMME.md`, `security/SECURITY_RISK_REGISTER.md`) |
+| Exact-duplicate files (SHA-256) | 0 | 0 |
+| Broken relative Markdown links / anchors | 1 / 0 | **0 / 0** (1,009 links checked) |
+| Documents missing from `docs/README.md` | ~50 | 0 |
+| Retired-domain guard (`check-retired-domains.py --strict-allowlist`) | failing (2 security docs) | clean (15 allowlisted historical files) |
+
+The reduction is in **file count**, not bytes, by design: the clusters were dominated by dated per-phase reports whose findings, IDs, measurements, rollback steps and "not verified" statements were all retained; only repeated summaries, duplicate ledgers and per-session narrative were dropped. Several destinations are larger than any single source (they now hold what 3–18 files held). Cluster results: security 46 → 20 Markdown files in `docs/security/` (the 16 AxeBOM reports plus 18 `SECURITY_*` reports became 4 documents; 15 `SECURITY_*` records kept because ledger data, compose files, Dockerfiles or CI cite them); AEIV seat 8 → 5; billing 6 → 3 documents (AEIV integration gained two dated production-state sections); performance-remediation 7 → 2; desktop-ota 8 → 5; mobile-ota 10 → 5; auth remediation 6 → 2 (the incident and navigation analysis went into the authentication and frontend architecture documents); production-readiness 14 → 12; operations/misc and Store/legal 2 further merges.
+
+### 15.2 Method and safety
+
+1. Inventory of 189 files with size, last git commit date, citing files and overlap; classification by subject. Prior governance (`docs/README.md`, "Documentation standards") applied unchanged.
+2. Backup before any change: `~/markdown-cleanup-backup-20261230-pass4.tar.gz` (189 files). **It is the only recovery path for the 16 AxeBOM reports** (they were staged-but-never-committed and were removed with `git rm -f`, which also removed their index entries). Everything else deleted was tracked and is recoverable with `git show 275ae9a5:<path>` (outer-repo-relative path).
+3. Eleven workers each owned one disjoint cluster, read every file they merged completely, carried unique facts forward, grep-verified concrete references against the tree, and wrote a per-file report (kept outside the repository). The coordinator then repaired inbound links, rebuilt the index and ran the repository-wide checks.
+4. **Path is an interface.** Any document cited by a non-Markdown file (code comment, compose file, Dockerfile, workflow, test, systemd unit, alert rule, `retired-domains.allow`, or the security ledger CSV/JSONL data) kept its path even where it was a consolidation source. 61 documents are cited that way; none of the 63 deleted documents is cited by any non-Markdown file (re-verified by grep over every tracked and untracked non-Markdown file).
+5. CI runs the retired-domain guard with `--strict-allowlist`: allowlisted files were neither deleted nor stripped of the retired names (e.g. `desktop-ota/DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md` was kept for that reason), and consolidated documents outside the allowlist reword the retired hostnames.
+6. The only git index state touched: removal of the 16 staged AxeBOM files. The pre-existing staged change to `.github/workflows/codeql.yml` was not touched. No commit, stash, reset, clean or checkout was run.
+
+### 15.3 Files removed and where their content went (old path → new location; recovery as in §15.2)
+
+| Removed | Merged into |
+|---|---|
+| 16 × `docs/security/AXEBOM_PHASE_{5B,6,7,7B,7C,9,10}_*_2026-12-28.md`, `AXEBOM_READINESS_ASSESSMENT_2026-12-28.md` (git-root `docs/security/`, now removed) | `Bliss-Work/docs/security/AXEBOM_SCAN_REMEDIATION.md`; `AXEBOM_PHASE_10_CADDY_MIGRATION_PACKAGE_2026-12-28.md` → `security/CADDY_MIGRATION_PACKAGE.md` |
+| 18 × `security/SECURITY_{FALSE_POSITIVE_AND_RISK_REGISTER, FINAL_COVERAGE_REPORT-r2, FINAL_DEPENDENCY_STATUS-r2, FINAL_INDEPENDENT_SIGNOFF (+r2), FINAL_INFRASTRUCTURE_STATUS-r2, FINAL_REASSESSMENT_REPORT, FINAL_REMEDIATION_REPORT-r2, FINAL_REVIEW_B-r2, FINAL_RISK_REGISTER-r2, FINAL_TEST_RESULTS-r2, MASTER_REMEDIATION_LEDGER, PHASE_EXECUTION_REPORT, PHASE_E_{INDEPENDENT_AUDIT,PROD_TRIAGE,SECRETS_TRIAGE}, RESIDUAL_BLOCKERS (+r2)}_2026-12-29.md` | `security/SECURITY_REMEDIATION_PROGRAMME.md` and `security/SECURITY_RISK_REGISTER.md` (section-level map in each document's *Former documents*) |
+| `aeiv-seat-contract-reconciliation.md` | `aeiv-seat-contract-reconciliation-final.md` |
+| `aeiv-seat-final-verification.md`, `aeiv-seat-remediation-baseline.md` | `aeiv-seat-final-remediation.md` |
+| `billing/BILLING_SVC_DEPLOYMENT_ISOLATION_PLAN.md`, `billing/BILLING_SVC_FINAL_RELEASE_READINESS.md` | `billing/BILLING_SVC_DECOMMISSIONING_REPORT.md` §15–§17 |
+| `billing/SUBSCRIPTION_OPERATIONAL_AUDIT_2026-12-07.md`, `billing/AEIV_FRIDAY_CONFIGURATION_RECONCILIATION_2026-12-07.md` | `billing/AEIV_SUBSCRIPTION_INTEGRATION.md` (two dated "Production-state record, 2026-12-07" sections) |
+| `performance-remediation/BLISSWORK_{API_OPTIMIZATION,KAFKA_OPTIMIZATION,MICROSERVICE_EFFICIENCY,PRODUCTION_READINESS_ASSESSMENT,REGRESSION_TEST}_REPORT.md` | `…/BLISSWORK_PERFORMANCE_REMEDIATION_REPORT.md` (§4–§10); Kafka measurement tables in `…/BLISSWORK_BEFORE_AFTER_BENCHMARK.md` §4 |
+| `desktop-ota/DESKTOP_OTA_{ARCHITECTURE_INVENTORY,TEST_REPORT,RELEASE_CHECKLIST}.md` | `DESKTOP_OTA_IMPLEMENTATION.md` §7–§8 · `…_COMPLETION_REPORT.md` §6 · `…_OPERATIONS_RUNBOOK.md` §8 |
+| `mobile-ota/MOBILE_OTA_{ARCHITECTURE_INVENTORY,COMPLETION_REPORT,TEST_REPORT,RUNTIME_COMPATIBILITY,RELEASE_CHECKLIST}.md` | `MOBILE_OTA_IMPLEMENTATION.md` §5–§8 · `MOBILE_OTA_EAS_CONFIGURATION.md` §4–§7 · `MOBILE_OTA_OPERATIONS_RUNBOOK.md` §9 |
+| `AUTH_REMEDIATION/{STAGING_BROWSER_TEST_PLAN,REGRESSION_TEST_REPORT}.md` | `AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md` §8–§9 |
+| `AUTH_REMEDIATION/SETTINGS_NAVIGATION_PERFORMANCE_REPORT.md` | `architecture/FRONTEND_LOADING_AND_NAVIGATION.md` §8 |
+| `AUTH_REMEDIATION/INVITE_MFA_ORG_SWITCH_INCIDENT_2026-12-23.md` | `architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md` §1.7, §5 |
+| `production-readiness-audit/10_PRODUCTION_RELEASE_CHECKLIST.md`, `11_REMEDIATION_ROADMAP.md` | `01_MASTER_PRODUCTION_READINESS_REPORT.md` (verbatim; script-checked line by line) |
+| `operations/COMPOSE_CONSOLIDATION_REPORT.md` | `operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §11 |
+| `UI_GEOMETRY_REFINEMENT.md` | `ACCESSIBILITY_REMEDIATION.md` (UI geometry section) |
+| `cleanup/MARKDOWN_CLEANUP_INVENTORY.md` | Appendix A of this report |
+
+### 15.4 Files retained although they were consolidation candidates, and why
+
+- **Cited by non-Markdown files (path interface):** all other documents listed in the code-cited table of `docs/README.md`, plus the 15 `SECURITY_*` phase records, `AXEBOM_PHASE_11_APPS_WEB_DOCKERFILE_VERIFICATION_2026-12-29.md`, the three AEIV seat documents, `BILLING_SVC_DECOMMISSIONING_REPORT.md`, both performance-remediation reports, `COOKIE_AND_SESSION_AUDIT.md`, `REFRESH_TRANSACTION_SAFETY.md`, `RNRTECHS_DOMAIN_RETIREMENT_2026-12-29.md`, `ACCOUNT_DELETION_BEHAVIOUR.md`, `LEGAL_IDENTITY_AND_STORE_BLOCKERS.md`, `ACCESSIBILITY_REMEDIATION.md`.
+- **Cited by the security ledger data (CSV/JSONL with `path:line`):** `aeiv-seat-upgrade-audit.md` (unchanged; its unique content is also carried elsewhere, so it can be deleted once the ledger is repointed) and `billing/BILLING_SVC_ARCHITECTURE_REVIEW.md` (superseded note appended). Production-readiness reports 02, 06 and 08 keep their line counts for the same reason.
+- **Different subject, not duplicates:** `external-mail/ARCHITECTURE.md` vs `DEPLOYMENT.md` vs `DEFERRED_EXTERNAL_MAIL_V2.md`; `BUG_AUDIT_2026-12.md` (narrative) vs `BUG_AUDIT_2026-12_REGISTER.md` (per-finding status); production-readiness 13 (per-finding status) vs 14 (validation) vs `ENGINEERING_STATUS.md`; 12 (Kafka topic map, Redis key map, failure matrix absent elsewhere); `ORGANISATION_DELETION_COVERAGE.md` vs `ACCOUNT_DELETION_BEHAVIOUR.md`; `aeiv-seat-aeiv-handoff.md` (a specification for another repository).
+- **Large registers and measurement sets** (`production-readiness-audit/02`, `performance/OPTIMISATION_2026-12*.md`, `migration/rust/*`, `TELEMETRY.md`, `WS_TICKET_FINAL_DESIGN.md`): summarising them would lose finding IDs and evidence; not touched beyond banners and corrections.
+
+### 15.5 Accuracy validation
+
+Workers grep/ls-verified every carried-forward path, Makefile target, script, env-var name, migration number, service/port and workflow name; the 12 core documents (outer and inner `README.md`, `SERVICE_ARCHITECTURE.md`, `INFRASTRUCTURE.md`, `rust-services/README.md`, `infra/systemd/README.md`, `doc-converter/README.md`, `apps/mobile/README.md`, `DEPLOY.md`, `OPERATIONS.md` header, `I18N.md`, `KEY-ROTATION.md`) were checked claim by claim (several dozen corrections, each in the document with a dated note). Highlights of discrepancies between documents and the tree, corrected in place:
+
+- Stale "uncommitted / not deployed" statements: the AEIV seat work is in `d8386099`; the performance remediation and billing-svc decommission in `b99459f9`; the security fixes in `275ae9a5`. **Deployment state of each is marked Unknown** — no Docker/production query was made.
+- `SERVICE_ARCHITECTURE.md`: region-bridge *is* in `docker-compose.prod.yml` (opt-in `crossregion` profile); prod mounts `Caddyfile.internal`, not `Caddyfile.waf`; resource caps were removed 2026-11-26; no Helm chart exists in the tree; billing-svc is decommissioned.
+- `systemd/README.md`: backups cover nine databases (not six); five undocumented units added; billing reconciliation unit is history only and must not be enabled.
+- `apps/mobile/README.md`: iOS server push is **Not implemented** (notification-svc sends only to `platform='android'` FCM tokens); device endpoint is `POST /api/v1/devices`.
+- `DEPLOY.md`: image retention keeps 2 tags (1 current + 1 previous), ten workflows (not four), five patches, the `routed` profile, `TB_GOOGLE_API_KEY`; the "Windows build VM at 192.168.30.200" address is this production VM's own private address (`docker-compose.prod.yml:371`) and was withdrawn — the real build-host address is **Unverified**.
+- Node requirement is `>=22.13.0` (not 20+); Rust toolchain 1.100.0, Go 1.26.0 verified.
+- `DESKTOP_OTA_IMPLEMENTATION.md §6` was cited by `controller.ts` but did not exist; added as the fallback-policy table. Migration `0043` is now `remove_donation_schema`, so the old "0043 blocker" is marked re-assess/Unverified.
+- Public legal pages: now served from `apps/web/public`; live state Unverified. Retirement record: `ca59f85c` is in the `origin/Prod-Sid` tracking ref.
+
+### 15.6 Link and reference validation
+
+Relative Markdown links and anchors checked repository-wide with a script that follows GitHub slug rules (kept in the session scratch area, not committed): 785 links before (1 broken: `FEATURE_INVENTORY.md` → `../BILLING_SVC_DECOMMISSIONING_REPORT.md`), 1,009 after, **0 broken, 0 bad anchors**. Repaired: `FEATURE_INVENTORY.md`, `docs/README.md` (2 rows plus 50 newly indexed documents), `DEPLOY.md`, `performance/OPTIMISATION_2026-12_FINDINGS.md`, `performance-remediation/BLISSWORK_PERFORMANCE_REMEDIATION_REPORT.md`, `services/billing-svc/DECOMMISSIONED.md`, `rust-services/billing-svc/DECOMMISSIONED.md`, three notes in `security/SECURITY_PHASE_C_INFRASTRUCTURE_2026-12-29.md` / `SECURITY_POST_REVIEW_CORRECTION_REVIEW_2026-12-29.md`. Remaining plain-text mentions of deleted file names are deliberate *Former documents* provenance entries (with recovery commands), the historical rows of this report and `MARKDOWN_CLEANUP_FILE_MAPPING.md`, and dated records that describe the old state.
+
+### 15.7 Remaining work and open items
+
+1. **Dangling citations from source that cannot be fixed by a documentation change** (path never existed or unrecoverable): `EmojiPickerImpl.tsx` cites `docs/BLISSWORK_PERFORMANCE_REMEDIATION_REPORT.md` (the file is under `performance-remediation/`); two mobile comments cite `docs/mobile-ota/SECURITY.md` and `RELEASE_CHECKLIST.md` (never existed; the content is in `MOBILE_OTA_SECURITY.md` and `MOBILE_OTA_OPERATIONS_RUNBOOK.md` §9); two auth-svc test comments and the merged auth documents cite `FINAL_RELEASE_READINESS.md` and `API_503_ROOT_CAUSE_REPORT.md`, which are in no commit and no backup (**unrecoverable**). Repoint when that code is next edited.
+2. **Decisions needing the owner:** deleting `aeiv-seat-upgrade-audit.md` and `BILLING_SVC_ARCHITECTURE_REVIEW.md` requires repointing the security ledger data first; removing the `DESKTOP_OTA_IMPLEMENTATION_COMPLETION_REPORT.md` retired-domain allowlist entry would allow that report to be reworded and folded.
+3. **Source/config comments that are now stale** (not edited by design): the header of `infra/policy/retired-domains.allow` names a workflow file that does not exist (the guard job is in `ci.yml`); `docker-compose.prod.yml` comments cite "Helm securityContext" though no chart exists; the outer `ci.yml` still lists billing-svc in four matrices.
+4. **Technical verification still required:** the body of `docs/OPERATIONS.md` §2 and §5 (`max_connections=200`, Helm mentions, `Caddyfile.waf` default, `BILLING_INTERNAL_TOKEN` row) is stale and is flagged in its header; production state of every item marked "Deployment: Unknown"; the host-level facts (installed timers, observability stack, runner address); historical performance/capacity figures and test counts were not re-run; whether the Settings `DeleteAccountSection` preflight runs on mount; `OTEL_EXPORTER_OTLP_ENDPOINT` in production.
+5. The large point-in-time sets above remain by design; a further 100 KB of the security ledger evidence could be merged if the ledger is regenerated.
+
+**Recovery summary.** Tracked deletions: `git show 275ae9a5:<outer-repo-relative path>`. The 16 AxeBOM reports: `~/markdown-cleanup-backup-20261230-pass4.tar.gz` only (verify with `tar tzf`; extract into an empty directory).
+
+## Appendix A. Counting method, directory counts and final inventories (folded 2026-12-30 from the former `MARKDOWN_CLEANUP_INVENTORY.md`)
+
+**Audience:** reviewers re-checking the counts. **Purpose:** the machine-verifiable counting record for the first two passes (2026-12-04 and 2026-12-05). It is the 2026-12-04 / 2026-12-05 inventory text unchanged except that headings are renumbered under this appendix, the first-pass final file list (former §5, 53 files, sizes of 2026-12-04) is dropped because the second-pass list in A.6.4 is the same set plus three paths (see the note there), and links to the removed sibling are removed. Third-pass counts are in §14. Counts are historical: the repository has changed since.
+
+### A.1 Scope and counting command (identical for the initial and final counts)
+
+From the git root `/home/blisswork/projects/Bliss-Work`:
+```bash
+find . \( -name node_modules -o -name .git -o -name target -o -name dist -o -name build -o -name .venv -o -name venv \
+   -o -name __pycache__ -o -name .next -o -name coverage -o -name vendor -o -name site-packages \
+   -o -name worktrees -o -name .pytest_cache \) -prune -o -type f \( -name '*.md' -o -name '*.mdx' \) -print | wc -l
+```
+Excluded by design, **before** counting and applied identically to both counts: dependency/build/cache directories; `.claude/worktrees/` (six agent git worktrees and their copies of the repository — 704 Markdown files that are checkouts of other branches, gitignored, not part of this working tree; not touched); `services/task-svc/.pytest_cache/README.md` (a generated pytest cache file, 1 file, not touched). `.mdx` / `.markdown` files: none exist in scope.
+
+| | Count |
+|---|---:|
+| Initial Markdown files in scope | **317** |
+| Final Markdown files in scope | **53** (50 documentation files + the 3 cleanup deliverables) |
+| Reduction | **83.28 %** ((317 − 53) / 317 × 100) |
+| Same, if the generated pytest-cache README is counted on both sides (it is left in place) | 83.02 % (318 → 54) |
+| Reduction excluding the 3 cleanup deliverables | 84.23 % (317 → 50) |
+
+Of the 53 final files, 8 are consolidation documents that did not exist before (outbox, performance profiling, engineering status, technical audit, two billing documents, incidents, service migrations) and 3 are these cleanup records; 42 are the original paths (rewritten or untouched). Initial listing: `tar tzf /home/blisswork/markdown-cleanup-backup-20261204.tar.gz` (318 entries, which includes the excluded pytest-cache file).
+
+### A.2 Directory-level statistics
+
+| Directory | Initial | Final | Reduction |
+|---|---:|---:|---:|
+| `(git root)` | 88 | 1 | 99 % |
+| `Bliss-Work/ (app root)` | 3 | 2 | 33 % |
+| `Bliss-Work/BLISSWORK_REMEDIATION` | 61 | 1 | 98 % |
+| `Bliss-Work/BLISSWORK_SEO` | 6 | 0 | 100 % |
+| `Bliss-Work/BLISSWORK_TECHNICAL_AUDIT` | 15 | 0 | 100 % |
+| `Bliss-Work/apps` | 2 | 2 | 0 % |
+| `Bliss-Work/docs/(top level)` | 29 | 17 | 41 % |
+| `Bliss-Work/docs/architecture` | 12 | 9 | 25 % |
+| `Bliss-Work/docs/billing` | 0 | 2 | n/a (new) |
+| `Bliss-Work/docs/blisswork` | 11 | 0 | 100 % |
+| `Bliss-Work/docs/cleanup` | 0 | 3 | n/a (new) |
+| `Bliss-Work/docs/deployment` | 9 | 0 | 100 % |
+| `Bliss-Work/docs/external-mail` | 4 | 2 | 50 % |
+| `Bliss-Work/docs/incidents` | 2 | 0 | 100 % |
+| `Bliss-Work/docs/macos` | 2 | 1 | 50 % |
+| `Bliss-Work/docs/migration` | 29 | 3 | 90 % |
+| `Bliss-Work/docs/operations` | 24 | 5 | 79 % |
+| `Bliss-Work/docs/performance` | 0 | 1 | n/a (new) |
+| `Bliss-Work/infra` | 1 | 1 | 0 % |
+| `Bliss-Work/rust-services` | 15 | 1 | 93 % |
+| `Bliss-Work/services` | 4 | 2 | 50 % |
+| **Total** | **317** | **53** | **83.3 %** |
+
+### A.3 Classification
+
+Phase 2 class of each initial file (see the mapping for the per-file value). A file counts once.
+
+| Class | Files | Meaning |
+|---|---:|---|
+| KEEP | 42 | retained at its path (untouched, link-repaired, or rewritten as the authoritative consolidation target) |
+| MERGE | 192 | unique content merged into a destination, file removed |
+| TEMPORARY | 64 | phase/progress/readiness/blocker/hand-off/working papers; still-open facts merged, file removed |
+| HISTORICAL | 15 | dated or one-off records; operationally relevant history merged, file removed |
+| SUPERSEDED | 3 | earlier drafts replaced by a later design; unique content merged |
+| OBSOLETE | 1 | removed with no unique content to preserve |
+
+Class was assigned by reading (workers) and by filename rules for the TEMPORARY / HISTORICAL / SUPERSEDED labels. **Duplicates:** no two files were byte-identical (SHA-256 over all 318 files); overlap was by topic — e.g. three `PERFORMANCE_ROOT_CAUSE*`/`PERFORMANCE_OPTIMIZATION*` reports, eight `OUTBOX_*` reports, three `CODE_CLEANUP_*` reports, two `WS_TICKET_FINAL_DESIGN_v*` drafts, five `dual-domain-*` documents — and was resolved by merging, not by deleting.
+
+### A.4 Phase 1 metrics (keyword classification of the initial set)
+
+Heuristic, by path/name keywords (a file belongs to the first matching category). Counts are indicative; the mapping is authoritative.
+
+| Category | Initial | Final |
+|---|---:|---:|
+| README | 25 | 8 |
+| Architecture | 14 | 9 |
+| Implementation/report | 105 | 9 |
+| Audit | 57 | 3 |
+| Performance | 36 | 3 |
+| Deployment/ops | 49 | 14 |
+| Testing | 9 | 0 |
+| Other (reference/guide/notice) | 22 | 7 |
+| **Total** | **317** | **53** |
+
+README files (`README.md`): 25 initially → 8 final (git root, app root, docs index, mobile, systemd, doc-converter, rust-services, rust-target).
+
+### A.5 First-pass final inventory (2026-12-04)
+
+Not reproduced. The 53 files of the first pass are the 54 files in A.6.4 minus `Bliss-Work/docs/migration/rust/RUST_AUTH_SVC_GUARD.md` and `Bliss-Work/tools/donation-archive/README.md` (new in pass 2), plus `Bliss-Work/docs/operations/DONATIONS_AEIV_DEPLOYMENT.md` (folded in pass 2). First-pass sizes differ from the pass-2 sizes below; the 2026-12-04 archive listing (`tar tzf markdown-cleanup-backup-20261204.tar.gz`, 318 entries) is the original record.
+
+### A.6 Second pass (2026-12-05)
+
+Sections A.1–A.5 are the 2026-12-04 record and are unchanged (the "53" there was correct then). Narrative: §13 of this report; per-file dispositions: [MARKDOWN_CLEANUP_FILE_MAPPING.md](MARKDOWN_CLEANUP_FILE_MAPPING.md) §3.
+
+#### A.6.1 Scope and counting
+
+Same command, same exclusions, run from the git root `/home/blisswork/projects/Bliss-Work`; only difference in practice is that `.markdown` was also searched (none exist). Exclusions unchanged: `.git`, `node_modules`, `target`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.next`, `coverage`, `vendor`, `site-packages`, `worktrees` (`.claude/worktrees/`), `.pytest_cache`. No new exclusion was needed and none was added to improve the figure.
+
+| | Count |
+|---|---:|
+| Markdown files after the first pass | 53 (50 documentation + 3 cleanup records) |
+| Files present when the second pass began | 98 |
+| Newly introduced (all untracked; no `.mdx`) | 45 |
+| First-pass files still present | 53 of 53 |
+| Retained first-pass files modified by this pass | 14 (mapping §3.1.8) |
+| Merged and deleted | 44 (43 new + `docs/operations/DONATIONS_AEIV_DEPLOYMENT.md`) |
+| **Final Markdown files** | **54** (51 documentation + 3 cleanup records) |
+| Cumulative reduction ((317 − 54) / 317) | **82.97 %** (83.91 % excluding the 3 records) |
+| Incremental reduction ((53 − 54) / 53) | −1.89 % (one file more than after the first pass) |
+| Reduction from the 98 files at the start of the pass | 44.9 % |
+| Same, if the generated pytest-cache README is counted on both sides | 82.70 % (318 → 55) |
+
+#### A.6.2 Newly introduced files (45) and their fate
+
+| Location | New | Deleted (merged) | Retained |
+|---|---:|---:|---:|
+| git root (`BLISSWORK_AUTONOMOUS_*` 5, `BLISSWORK_PHASE6B_*` 6, `BLISSWORK_TELEMETRY_HEATMAP_*` 2, `contract.md`, `handoff.md`, `remediation.md`) | 16 | 16 | 0 |
+| `Bliss-Work/BLISSWORK_REMEDIATION/AEIV/` (subscription/AEIV 17, backup and recovery 3, donation removal/archival 7) | 24 | 24 | 0 |
+| `Bliss-Work/BLISSWORK_REMEDIATION/DONATION/` (`README.md`, two `HISTORICAL_*`) | 3 | 3 | 0 |
+| `Bliss-Work/docs/migration/rust/RUST_AUTH_SVC_GUARD.md` | 1 | 0 | 1 |
+| `Bliss-Work/tools/donation-archive/README.md` | 1 | 0 | 1 |
+| **Total** | **45** | **43** | **2** |
+
+Plus one first-pass document deleted by folding: `Bliss-Work/docs/operations/DONATIONS_AEIV_DEPLOYMENT.md` (a removal notice). Full paths and reasons: mapping §3.1. Non-Markdown files in the same directories were not touched.
+
+Retained new files: `Bliss-Work/docs/migration/rust/RUST_AUTH_SVC_GUARD.md`, `Bliss-Work/tools/donation-archive/README.md`.
+
+#### A.6.3 Directory-level counts
+
+| Directory | Pass-1 final | Pass-2 start | Pass-2 final |
+|---|---:|---:|---:|
+| `(git root)` | 1 | 17 | 1 |
+| `Bliss-Work/ (app root)` | 2 | 2 | 2 |
+| `Bliss-Work/BLISSWORK_REMEDIATION` | 1 | 1 | 1 |
+| `Bliss-Work/BLISSWORK_REMEDIATION/AEIV` | 0 | 24 | 0 |
+| `Bliss-Work/BLISSWORK_REMEDIATION/DONATION` | 0 | 3 | 0 |
+| `Bliss-Work/apps` | 2 | 2 | 2 |
+| `Bliss-Work/docs/(top level)` | 17 | 17 | 17 |
+| `Bliss-Work/docs/architecture` | 9 | 9 | 9 |
+| `Bliss-Work/docs/billing` | 2 | 2 | 2 |
+| `Bliss-Work/docs/cleanup` | 3 | 3 | 3 |
+| `Bliss-Work/docs/external-mail` | 2 | 2 | 2 |
+| `Bliss-Work/docs/macos` | 1 | 1 | 1 |
+| `Bliss-Work/docs/migration` | 3 | 4 | 4 |
+| `Bliss-Work/docs/operations` | 5 | 5 | 4 |
+| `Bliss-Work/docs/performance` | 1 | 1 | 1 |
+| `Bliss-Work/infra` | 1 | 1 | 1 |
+| `Bliss-Work/rust-services` | 1 | 1 | 1 |
+| `Bliss-Work/services` | 2 | 2 | 2 |
+| `Bliss-Work/tools` | 0 | 1 | 1 |
+| **Total** | **53** | **98** | **54** |
+
+`Bliss-Work/docs/operations` fell from 5 to 4 (the donation deployment notice was folded into `docs/billing/DONATIONS.md`); `Bliss-Work/docs/migration` is now 4 (+ the guard); the git root is back to 1 (`README.md`); `BLISSWORK_REMEDIATION/` keeps only `WS_TICKET_FINAL_DESIGN.md` as Markdown (the `AEIV/` directory was emptied and removed; `DONATION/` keeps only non-Markdown patch/tool history).
+
+#### A.6.4 Final inventory (54 files, sizes on 2026-12-05)
+
+| File | Size (KB) |
+|---|---:|
+| `Bliss-Work/BLISSWORK_REMEDIATION/WS_TICKET_FINAL_DESIGN.md` | 112.4 |
+| `Bliss-Work/INFRASTRUCTURE.md` | 48.6 |
+| `Bliss-Work/README.md` | 10.1 |
+| `Bliss-Work/apps/mobile/README.md` | 13.5 |
+| `Bliss-Work/apps/mobile/src/calls/CALLING.md` | 15.7 |
+| `Bliss-Work/docs/AUTH_AUTHZ_REMEDIATION_PLAN.md` | 63.3 |
+| `Bliss-Work/docs/BACKUPS.md` | 42.3 |
+| `Bliss-Work/docs/CROSS-REGION.md` | 31.3 |
+| `Bliss-Work/docs/DEPLOY.md` | 39.1 |
+| `Bliss-Work/docs/DESKTOP_RELEASE.md` | 58.0 |
+| `Bliss-Work/docs/ENGINEERING_STATUS.md` | 81.3 |
+| `Bliss-Work/docs/FEATURE_INVENTORY.md` | 50.0 |
+| `Bliss-Work/docs/I18N.md` | 28.4 |
+| `Bliss-Work/docs/KEY-ROTATION.md` | 8.1 |
+| `Bliss-Work/docs/OBSERVABILITY-ALERTS.md` | 65.3 |
+| `Bliss-Work/docs/OPERATIONS.md` | 49.5 |
+| `Bliss-Work/docs/PERFORMANCE_REMEDIATION_STATUS.md` | 59.1 |
+| `Bliss-Work/docs/README.md` | 17.7 |
+| `Bliss-Work/docs/SECURITY.md` | 53.0 |
+| `Bliss-Work/docs/TECHNICAL_AUDIT_AND_REMEDIATION.md` | 106.6 |
+| `Bliss-Work/docs/TELEMETRY.md` | 99.6 |
+| `Bliss-Work/docs/USER_MANUAL.md` | 56.5 |
+| `Bliss-Work/docs/architecture/AUTHENTICATION_AND_SESSION_MANAGEMENT.md` | 13.0 |
+| `Bliss-Work/docs/architecture/FRONTEND_LOADING_AND_NAVIGATION.md` | 49.7 |
+| `Bliss-Work/docs/architecture/OUTBOX_AND_EVENT_PUBLISHING.md` | 66.9 |
+| `Bliss-Work/docs/architecture/REDIS_AND_SCALABILITY.md` | 39.5 |
+| `Bliss-Work/docs/architecture/SERVICE_ARCHITECTURE.md` | 22.2 |
+| `Bliss-Work/docs/architecture/WEBSOCKET_ARCHITECTURE.md` | 54.8 |
+| `Bliss-Work/docs/architecture/meeting-lifecycle.md` | 36.6 |
+| `Bliss-Work/docs/architecture/rust-target/README.md` | 91.5 |
+| `Bliss-Work/docs/architecture/rust-target/mixed_fleet_and_rollback_strategy.md` | 37.9 |
+| `Bliss-Work/docs/billing/AEIV_SUBSCRIPTION_INTEGRATION.md` | 117.7 |
+| `Bliss-Work/docs/billing/DONATIONS.md` | 43.9 |
+| `Bliss-Work/docs/cleanup/MARKDOWN_CLEANUP_FILE_MAPPING.md` | 96.2 |
+| `Bliss-Work/docs/cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md` | 22.1 |
+| `Bliss-Work/docs/cleanup/MARKDOWN_CLEANUP_INVENTORY.md` | 8.1 (removed 2026-12-30; folded into this appendix) |
+| `Bliss-Work/docs/external-mail/ARCHITECTURE.md` | 34.7 |
+| `Bliss-Work/docs/external-mail/DEPLOYMENT.md` | 28.1 |
+| `Bliss-Work/docs/macos/MACOS_LINUX_APP_PACKAGING.md` | 51.7 |
+| `Bliss-Work/docs/migration/rust/MIGRATION_STATUS.md` | 110.4 |
+| `Bliss-Work/docs/migration/rust/OWNER_DECISIONS_REGISTER.md` | 87.2 |
+| `Bliss-Work/docs/migration/rust/RUST_AUTH_SVC_GUARD.md` | 3.1 |
+| `Bliss-Work/docs/migration/rust/SERVICE_MIGRATIONS.md` | 265.2 |
+| `Bliss-Work/docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` | 79.0 |
+| `Bliss-Work/docs/operations/INCIDENTS_AND_HARDENING.md` | 44.1 |
+| `Bliss-Work/docs/operations/OWNER_GOVERNANCE.md` | 62.2 |
+| `Bliss-Work/docs/operations/memory-reservations.md` | 24.8 |
+| `Bliss-Work/docs/performance/PERFORMANCE_PROFILING_AND_BENCHMARKS.md` | 57.2 |
+| `Bliss-Work/infra/systemd/README.md` | 27.6 |
+| `Bliss-Work/rust-services/README.md` | 27.1 |
+| `Bliss-Work/services/doc-converter/README.md` | 7.2 |
+| `Bliss-Work/services/messaging-svc/internal/extmail/NOTICE.md` | 1.5 |
+| `Bliss-Work/tools/donation-archive/README.md` | 9.0 |
+| `README.md` | 1.2 |
+
+
+Total size of the 54 files: 2.80 MB (2,796,466 bytes); at the start of the pass the 98 files were 3.34 MB.
+
+#### A.6.5 Verification commands
+
+```bash
+# count (run from the git root)
+find . \( -name node_modules -o -name .git -o -name target -o -name dist -o -name build -o -name .venv -o -name venv \
+   -o -name __pycache__ -o -name .next -o -name coverage -o -name vendor -o -name site-packages \
+   -o -name worktrees -o -name .pytest_cache \) -prune -o -type f \( -name '*.md' -o -name '*.mdx' -o -name '*.markdown' \) -print | wc -l   # 54
+# recover a deleted untracked file (do not extract into the repository root without checking)
+mkdir /tmp/restore && tar -xzf /home/blisswork/markdown-cleanup-backup-20261205-pass2.tar.gz -C /tmp/restore '<path as listed in mapping §3.1>'
+```
+
+The first-pass archive (`markdown-cleanup-backup-20261204.tar.gz`, 318 entries) is the recovery source for the 150 untracked files removed on 2026-12-04; neither archive is inside the repository.

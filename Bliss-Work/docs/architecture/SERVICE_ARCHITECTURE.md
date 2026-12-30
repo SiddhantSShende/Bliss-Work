@@ -3,11 +3,11 @@
 **Purpose.** How BlissWork's backend services are put together: what they are written in, how they talk to each other and to clients, what a representative request does, and the optional GraphQL read-composition gateway (`graph-gw`).
 **Scope.** Service-level structure and request paths. Not covered here: sessions and tokens (`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`), the WebSocket gateway (`WEBSOCKET_ARCHITECTURE.md`), Redis (`REDIS_AND_SCALABILITY.md`), deployment (`../operations/DEPLOYMENT_AND_INFRASTRUCTURE.md`), per-service performance status and the observability matrix (`../PERFORMANCE_REMEDIATION_STATUS.md` §3, §6).
 **Provenance.** Sections 3–4 were written in the 2026-11-02 baseline performance audit (the only write-up of these flows) and carried here on 2026-11-05; section 5 is the former `GRAPH-GATEWAY.md`. Both former files are recoverable with `git show 8e2fe50a:Bliss-Work/docs/<FILE>`.
-**Last verified:** 2026-11-05, working tree. Spot-checked in code that day: chi in `messaging-svc` and `notification-svc` only; no `grpc.NewServer` anywhere; no application `.proto` files; the middleware order in `messaging-svc/internal/api/api.go`; `MaxConns = 10` (primary) and 5 (replica); the JWKS cache in `services/shared/jwtauth` (~5 min refresh). Sections 3–4 were not re-traced end to end, and nothing was checked against a running system.
+**Last verified:** 2026-12-30 against the working tree (HEAD 275ae9a5) for the inventory, compose/Caddy facts, graph-gw configuration defaults and file/test names (corrections are marked "corrected 2026-12-30" below); nothing was checked against a running system. Earlier verification, 2026-11-05: spot-checked in code that day: chi in `messaging-svc` and `notification-svc` only; no `grpc.NewServer` anywhere; no application `.proto` files; the middleware order in `messaging-svc/internal/api/api.go`; `MaxConns = 10` (primary) and 5 (replica); the JWKS cache in `services/shared/jwtauth` (~5 min refresh). Sections 3–4 were not re-traced end to end, and nothing was checked against a running system.
 
 ## 1. Service inventory (counted 2026-11-05)
 
-`services/` holds **14 backend services**: **5 Go** (`messaging-svc`, `notification-svc`, `ws-gateway`, `region-bridge`, `sticky-relay`), **8 Python** (`auth-svc`, `task-svc`, `integrations-svc`, `billing-svc`, `telemetry-svc`, `sticky-svc`, `email-worker`, `doc-converter`) and **1 Node** (`graph-gw`), plus `services/shared/*` libraries. `delivery-svc` is a second binary built from the `ws-gateway` module and run from its image. `region-bridge` is not in `docker-compose.prod.yml`. Clients: `apps/web` (React/Vite), `apps/desktop` (Electron), `apps/mobile` (React Native), with shared route and feature logic in `packages/app`. Which services are actually *running* in production, with their dependencies, tracing and health checks, is `PERFORMANCE_REMEDIATION_STATUS.md` §3 — it was checked against `docker ps` and this document was not.
+`services/` holds **14 backend services**: **5 Go** (`messaging-svc`, `notification-svc`, `ws-gateway`, `region-bridge`, `sticky-relay`), **8 Python** (`auth-svc`, `task-svc`, `integrations-svc`, `billing-svc`, `telemetry-svc`, `sticky-svc`, `email-worker`, `doc-converter`) and **1 Node** (`graph-gw`), plus `services/shared/*` libraries. `delivery-svc` is a second binary built from the `ws-gateway` module and run from its image. `region-bridge` is in `docker-compose.prod.yml` only under the opt-in `crossregion` profile, so it is not part of the default production set (corrected 2026-12-30: was "not in `docker-compose.prod.yml`"). `billing-svc` is **decommissioned** (legacy prepaid-credit ledger; removed from compose/deploy/Caddy/Jenkins, source retained under `services/billing-svc`; subscriptions are `auth-svc` + AEIV — `../billing/AEIV_SUBSCRIPTION_INTEGRATION.md`), so 7 of the 8 Python services are deployed. A Rust port of most backend services is in progress under `rust-services/` (`../migration/rust/MIGRATION_STATUS.md`); `graph-gw` and `region-bridge` have no Rust counterpart. Clients: `apps/web` (React/Vite), `apps/desktop` (Electron), `apps/mobile` (React Native), with shared route and feature logic in `packages/app`. Which services are actually *running* in production, with their dependencies, tracing and health checks, is `PERFORMANCE_REMEDIATION_STATUS.md` §3 — it was checked against `docker ps` and this document was not.
 
 Because most services are Python, performance work has to be split by runtime: Go profiling for the five Go services, and Python-appropriate profiling (`py-spy`, `cProfile`, event-loop-blocking detection) for the eight Python services. No pprof or py-spy infrastructure exists in the repository today.
 
@@ -271,18 +271,16 @@ fails loudly and partially rather than hanging:
 
 #### Deploying
 
-It is in `docker-compose.prod.yml` (2 replicas, 1 CPU / 512 MB each, read-only
-root filesystem, `cap_drop: ALL`, no published ports — reached only through
-Caddy) and in the Helm chart's `values.yaml`, which yields a Deployment,
-Service, HPA (2–6 on 70% CPU) and PDB like every other service.
+It is in `docker-compose.prod.yml` (2 replicas, a 160 MB memory *reservation* and no CPU/memory limit — container caps were removed 2026-11-26; read-only
+root filesystem and `cap_drop: ALL` inherited from `x-svc-defaults`; no published ports — reached only through
+Caddy). (Corrected 2026-12-30: this paragraph formerly cited 1 CPU / 512 MB limits and a Helm chart's `values.yaml` with HPA/PDB; no Helm chart or `values.yaml` exists in the tree. **Unverified:** whether any Helm chart is maintained outside this repository.)
 
 ```bash
 # compose
 sudo docker compose -f docker-compose.prod.yml up -d --build graph-gw
 ```
 
-The edge route lives in `infra/caddy/Caddyfile.waf` (the file prod mounts) as
-`handle /graphql`. **Caddy will not pick it up on a reload** — the Caddyfile is
+The edge route is `handle /graphql` in `infra/caddy/Caddyfile.internal` (the file `docker-compose.prod.yml` mounts as `/etc/caddy/Caddyfile`; `Caddyfile.waf` carries the same route and is kept on disk as the rollback artifact — corrected 2026-12-30: was "`Caddyfile.waf` (the file prod mounts)"). **Caddy will not pick it up on a reload** — the Caddyfile is
 a single-file bind mount, so the container has to be recreated.
 
 #### Deploying it dark
@@ -362,7 +360,7 @@ step, and it is deliberately not in this change.
 ### Tests
 
 ```bash
-npm run test -w @taskboard/graph-gw     # vitest: 4 files, 12 tests (run 2026-11-05, all passed)
+npm run test -w @taskboard/graph-gw     # vitest: 4 files; 12 tests passed when run 2026-11-05 (a static count of `it(`/`test(` on 2026-12-30 finds 13 — not re-run)
 npm run test -w @taskboard/shared       # includes the client transport
 npm run test -w @taskboard/app          # includes the hook and label rules
 cd services/auth-svc && pytest tests/test_directory_batch.py
@@ -373,7 +371,7 @@ The gateway's tests are `src/{loaders,resolvers,metrics,upstream.resourceLimits}
 ## 6. Known limitations
 
 - **No HTTP-path tracing was the baseline finding (F-04); it was refuted later** — tracing exists and is gated on `OTEL_EXPORTER_OTLP_ENDPOINT`, which is unset in the live `.env.prod` (status document, Appendix A). Do not describe request-path latency as measured until it is switched on.
-- Container CPU/memory limits for `messaging-svc` (the busiest service per its own code comments) are the same as lower-traffic services (`cpus: "1.00"`, `384M`); whether that binds has not been measured (baseline F-03). Raise it only from observed `cadvisor` utilisation, after the remaining pool-hold fixes.
+- Container CPU/memory *limits* for `messaging-svc` (baseline F-03 compared `cpus: "1.00"`, `384M` with lower-traffic services) no longer exist: caps were removed 2026-11-26 and `docker-compose.prod.yml` now sets only a 32M memory reservation (corrected 2026-12-30). Whether the service is resource-constrained remains unmeasured; use observed `cadvisor` utilisation.
 - Connection pools are deliberately small, a shared Postgres budget (`messaging-svc` 10/5, `notification-svc` 10; arithmetic in `auth-svc/app/db.py`). Re-measure whether `MaxConns = 10` still binds before raising it; raising it while a connection is held across CPU work only relocates the problem.
 
 ## Related documentation

@@ -1,5 +1,7 @@
 # Security Test and Regression Results — 2026-12-29
 
+> **r1 record (kept because the ledger evidence column cites this path).** Superseded by the r2 results (Rust 1421 passed / 2 failed / 271 ignored; telemetry-svc 283 passed, 23 skipped; the "37 tests in the targeted run" figure below could not be reproduced: 13 for the validator file, 283 for the whole suite), stated once in [SECURITY_REMEDIATION_PROGRAMME.md](SECURITY_REMEDIATION_PROGRAMME.md) section 6.
+
 Every result below was produced in this session in disposable containers. "Baseline" = HEAD dependencies in a clean worktree/lock.
 
 ## Python services (new pins)

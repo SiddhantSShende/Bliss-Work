@@ -1,6 +1,6 @@
 # 07 — Reliability and Resilience
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** failure modes, single points of failure, event-delivery and recovery findings. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 Scope: partial-failure behavior, retries, outbox/consumer semantics, graceful shutdown, health checks, cascading failure. Failure-matrix detail is in the architecture inventory (doc 12).
 

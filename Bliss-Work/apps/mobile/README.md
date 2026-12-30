@@ -30,7 +30,9 @@ see the comment in `src/context/appRuntime.ts` and `src/constants/endpoints.ts` 
 | [`src/calls/CALLING.md`](src/calls/CALLING.md) | In-app calling |
 | [In-app meetings](#in-app-meetings) | In-app meetings |
 
-Whole-repository documentation: [`../../docs/README.md`](../../docs/README.md).
+Whole-repository documentation: [`../../docs/README.md`](../../docs/README.md). OTA/EAS Update configuration: [`../../docs/mobile-ota/`](../../docs/mobile-ota/).
+
+**Last verified:** 2026-12-30 against the tree: `package.json` scripts and `engines.node >=22.13.0`, `app.json` package id, the source files cited below, notification-svc device endpoints/migration `007_device_tokens.sql`, and the FCM env names in `.env.prod.example`. Nothing was run on a device or emulator; the Android push test matrix and the meeting behaviour below are **Unverified** here.
 
 ## Push notifications (Android FCM)
 
@@ -151,11 +153,7 @@ capability (the entitlement file already carries `aps-environment`).
 
 ### Push notifications
 
-The app registers an **Expo push token** with `platform: "ios"` at
-`POST {telemetryBase}/api/v1/telemetry/devices` (same call Android makes). For iOS delivery,
-the Expo project (`extra.eas.projectId` in `app.json`) needs an APNs key uploaded
-(`eas credentials`), and the backend's sender must deliver to that token through Expo's push
-service. The backend source is not in this checkout, so this has not been confirmed.
+**Corrected 2026-12-30 (the previous text was wrong on three counts):** device registration is `POST /api/v1/devices` on notification-svc (`registerDevice` in `packages/shared/src/api/client.ts`; handler `services/notification-svc/internal/httpapi/httpapi.go`), not `/api/v1/telemetry/devices`. `src/hooks/usePushRegistration.ts` returns early unless `Platform.OS === 'android'` and always registers `platform: 'android'`, using the raw device token (`getDevicePushTokenAsync`), not an Expo push token. notification-svc selects only `platform = 'android'` tokens (`internal/push/store.go`) and sends via FCM only, so **iOS server push is not implemented**: no iOS client registration and no APNs/Expo sender exist in this checkout (the backend source is in this checkout; the earlier "not in this checkout" remark was stale). Status: Not implemented.
 
 ### Known iOS limits (by design of the platform or of this change)
 

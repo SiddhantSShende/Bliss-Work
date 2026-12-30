@@ -1,5 +1,9 @@
 # Infrastructure roadmap for Task-Board at scale
 
+**Audience:** platform/SRE owners. **Status of this file:** a scaling roadmap plus a dated log of what landed; capacity figures are arithmetic, not measurements. Where a later change superseded a statement, the correction is marked "corrected 2026-12-30" and the original text is kept as history. Current deployment facts are in `docs/operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` and `docker-compose.prod.yml`.
+
+**Last verified:** 2026-12-30 against the working tree (HEAD 275ae9a5): referenced scripts, shared modules, env var names, `docker-compose.prod.yml` and `.env.prod.example`. Not re-measured: every performance/capacity figure below is historical (2026-08 to 2026-11) and unverified today.
+
 ## Why this document exists
 
 The production-hardening PR that lands these tests + middleware does the
@@ -85,7 +89,7 @@ The notification topic fans out to every subscriber of every event — at
 ## What needs observability
 
 - **OpenTelemetry**: `OTEL_EXPORTER_OTLP_ENDPOINT` is already in `.env.example`
-  but not wired into the application code. To wire:
+  but not wired into the application code. (Corrected 2026-12-30: this describes the original baseline; the Python services now have `app/tracing.py` and `services/shared/tracing`, and the OTEL collector/Tempo are in the compose `observability` profile — see "Observability in production" under Done. Whether production sets the variable is **Unverified**; `docs/PERFORMANCE_REMEDIATION_STATUS.md` records it unset in `.env.prod`.) To wire:
   - Python: `opentelemetry-instrumentation-fastapi` auto-instruments FastAPI,
     SQLAlchemy, httpx. Bootstrap in lifespan startup.
   - Go: `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` for
@@ -224,8 +228,8 @@ and this document previously only made the first one.
   to rebuild, not current state)*. `pgbouncer.enabled: true` in
   `values.yaml`. The compose stack has **no pooler at all**, and compose is what
   the VPS actually runs, so the live system connects services straight to
-  Postgres. That is fine at one replica per service (the pools sum to 68 against
-  `max_connections=200`) and it is a hard ceiling the moment you scale out:
+  Postgres. That is fine at one replica per service (the pools summed to 68 against
+  `max_connections=200`; corrected 2026-12-30: the prod compose Postgres now runs `max_connections=1000` after the 2026-12-05 capacity-limits removal, and `docker-compose.prod.yml` comments budget 128 backends at two replicas) and it is a hard ceiling the moment you scale out:
   ~20 service replicas platform-wide exhausts the budget, which is well below
   what the HPA maxima assume.
 
@@ -311,7 +315,7 @@ instead of relieving it. The work below is staged around removing that.
 - `sendChanCap` cut from 512 to 64. A buffered channel allocates its ring
   eagerly, so 512 cost 12 KB per socket before anything was queued; measured,
   a connection went from **13,855 to 2,079 bytes**. `WS_MAX_CONNECTIONS=50000`
-  against a 384M limit was unreachable — the pod was OOM-killed around 13k, so
+  against a 384M limit (container limits and the WS cap were removed 2026-11-26 / 2026-12-05; `.env.prod.example` now sets `WS_MAX_CONNECTIONS=0`) was unreachable — the pod was OOM-killed around 13k, so
   the cap that exists to refuse connections cleanly never fired. Memory limits
   now move with the cap and both files say so.
 - **Kafka SASL_SSL wired at every client.** All 17 of them across 8 services,
@@ -407,8 +411,8 @@ to, so sharding Redis would have divided none of this work.
 
 Consequently **`WS_ADVERTISE_ADDR` now matters in both fan-out modes**, and node
 registration is unconditional. A multi-pod fleet without it cannot connect a
-call between two users on different pods. It is set unconditionally in the Helm
-values; single-gateway deployments can still leave it unset, since there every
+call between two users on different pods. It was set unconditionally in the Helm
+values (chart since removed; design only); single-gateway deployments can still leave it unset, since there every
 socket is local.
 
 The cost moved rather than vanishing: the publisher pays for the recipient
@@ -534,8 +538,8 @@ layer costs that no amount of infrastructure removes.
   25,000. And because `noeviction` applies to the whole keyspace, filling it
   takes presence, the node registry and the shared rate-limit buckets down with
   the outbox — a presence outage and a replay outage in the same instant, not
-  merely lost catch-up history. Now 2gb/3G, which is as far as a 22 GiB box goes
-  with Postgres at 6144M; past ~8k weekly actives the answer is Redis off-host,
+  merely lost catch-up history. Then set to 2gb/3G, which is as far as a 22 GiB box goes
+  with Postgres at 6144M (corrected 2026-12-30: the `maxmemory`/`noeviction` flags were REMOVED from `docker-compose.prod.yml` on 2026-12-05 at the owner's request, so Redis currently has no ceiling other than the VM); past ~8k weekly actives the answer is Redis off-host,
   not a bigger number. Redis CPU also went 0.50 → 2.00, which is not yet binding
   (presence is ~1.4k ops/sec today) but caps the next 10x if left.
 
@@ -571,7 +575,7 @@ layer costs that no amount of infrastructure removes.
   the transaction, redelivery is idempotent via the existing `event_id` dedup,
   and a poison message is skipped out of the batch rather than failing it.
 
-- **ws-gateway's HPA ceiling was 12 pods**, i.e. 300k sockets — the fleet's real
+- **ws-gateway's HPA ceiling was 12 pods** *(Helm design; chart since removed — no HPA exists in this repository today)*, i.e. 300k sockets — the fleet's real
   limit whatever the cluster size. Now 60. **This achieves nothing on its own**:
   the autoscaler still scales on CPU, which is nearly uncorrelated with how full
   a gateway pod is, so the `podMetric` block has to be enabled for the ceiling
@@ -671,7 +675,7 @@ Four more, smaller, in the same pass:
   `messages.body_enc` holds them encrypted, so the at-rest property did not hold
   for the copy that outlived the original. `idempotency_keys` even had the index
   for a sweeper that was never written. Retention now runs nightly
-  (`prune-event-tables`, Helm CronJobs and a systemd timer), pruning only what
+  (`prune-event-tables` — `scripts/prune-event-tables.sh` run by `infra/systemd/blisswork-prune-event-tables.timer`; the Helm CronJobs no longer exist since the chart was removed), pruning only what
   nothing can still use and never touching unpublished or dead-lettered rows.
 - **Migrations replayed in full on every boot.** No ledger, so every file ran
   every start — `ALTER TABLE messages ADD COLUMN IF NOT EXISTS` takes an ACCESS
@@ -713,7 +717,8 @@ in production.
   starting BEFORE sharding rather than after.
 
 - **A blocking Vault call on the event loop, if you ever enable KMS.**
-  `crypto.py` in auth-svc, task-svc, telemetry-svc and integrations-svc calls
+  *(Corrected 2026-12-30: superseded in the tree. The code now lives in the shared package `services/shared/crypto/crypto.py`, which keeps a pooled lazily-built `httpx.Client` and runs wrap/unwrap through `asyncio.to_thread` when the provider is `blocking`. The text below is the original finding, kept as history; not re-tested.)*
+  `crypto.py` in auth-svc, task-svc, telemetry-svc and integrations-svc called
   `httpx.post` — the SYNCHRONOUS client — to wrap and unwrap per-org data keys.
   Each of those services runs one uvicorn worker, so one event loop per pod, and
   a blocking call on it stalls every other in-flight request on that pod, not

@@ -9,11 +9,17 @@ rust-services/
   Cargo.toml  Cargo.lock  rust-toolchain.toml  rustfmt.toml  clippy.toml  deny.toml
   crates/             shared crates (reference below)
   <service>/          one directory per service (own Dockerfile, tests, parity corpus, deploy overlay)
+                      workspace members today: doc-converter, sticky-relay, sticky-svc, task-svc, integrations-svc,
+                      ws-gateway, telemetry-svc, auth-svc, billing-svc, email-worker, notification-svc, messaging-svc
+                      (`graph-gw` and `region-bridge` have no Rust port). Per-service build/deploy overlays used by
+                      `make prod-deploy` live outside this tree in `../docker-compose.rust.d/<service>.yml`
   tools/
     response-diff/      compare two recorded HTTP exchanges under justified rules
     golden-capture/     capture a running service's real behaviour (raw HTTP/1.1)
     parity-runner/      same scenario -> legacy and Rust -> diff -> report
     loadgen/            closed-loop load for like-for-like old/new measurements
+    ws-loadgen/         WebSocket load generator (Rust crate; added after this README was written)
+    ws-load/            Python/shell harness for WebSocket load, handshake and failure-injection runs (not a cargo member)
     dev/cargo.sh        run cargo inside the pinned toolchain container
   docker/toolchain.Dockerfile
 ```
@@ -214,4 +220,4 @@ Built from the documented Redis usage inventory (see `MIGRATION_STATUS.md`). **L
 ## Related documentation
 Merged into this file (2026-12-04): the READMEs of `bliss-auth`, `bliss-authz`, `bliss-config`, `bliss-crypto`, `bliss-db`, `bliss-internal-auth`, `bliss-kafka`, `bliss-observability`, `bliss-outbox`, `bliss-redis`, `doc-converter` and `sticky-relay`. Earlier text is recoverable from git history (tracked files) or the cleanup backup noted in `docs/cleanup/MARKDOWN_CLEANUP_FINAL_REPORT.md`.
 
-**Last verified:** 2026-12-04 — consolidated from the twelve READMEs above; test counts and verification figures are as recorded in those READMEs and were not re-run (no builds were run in this cleanup).
+**Last verified:** 2026-12-30 against the tree: toolchain pin `1.100.0` (`rust-toolchain.toml`, `tools/dev/cargo.sh` image tag), workspace members in `Cargo.toml` (edition 2024), the `crates/` and `tools/` directory listings, every script/test path cited above, and the Go version (`go 1.26.0` in all `services/*/go.mod`). **Unverified (not re-run):** every test count, corpus size and verification figure — they are as recorded 2026-12-04 from the twelve merged READMEs, and no builds were run. Per-service migration status is in `../docs/migration/rust/MIGRATION_STATUS.md`, not here.

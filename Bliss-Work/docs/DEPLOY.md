@@ -2,6 +2,8 @@
 
 How code gets from a commit to production and to users' desktops.
 
+**Last verified:** 2026-12-30 against the tree (Makefile targets and defaults, `docker-compose*.yml`, `.github/workflows/*` at the outer repository root, `patches/`, scripts and desktop source files named below). Nothing was deployed or run; host-side facts (what is installed on the production VM, the Windows build runner, GitHub secrets/variables) are **Unverified** from the tree.
+
 The standalone integrations setup guide (`INTEGRATIONS-SETUP.md`) no longer exists; the integration OAuth/webhook
 settings are documented inline in `.env.prod.example` (search for `outlook`).
 For backups, key rotation and the WAF see [`OPERATIONS.md`](OPERATIONS.md).
@@ -10,7 +12,7 @@ For backups, key rotation and the WAF see [`OPERATIONS.md`](OPERATIONS.md).
 service added after a host's first boot finds no database/role and crash-loops with an auth error indistinguishable from a bad
 password. `make prod-deploy` therefore runs `scripts/preflight-db-roles.sh` (read-only existence check) *before any service is
 rolled*. A **new** DB-owning service still needs its own `scripts/create-<service>-db.sh` and a call to it in `deploy_provision_db`
-in the Makefile. **billing-svc is decommissioned** (see `BILLING_SVC_DECOMMISSIONING_REPORT.md`): the deploy no longer creates or
+in the Makefile. **billing-svc is decommissioned** (see [`billing/BILLING_SVC_DECOMMISSIONING_REPORT.md`](billing/BILLING_SVC_DECOMMISSIONING_REPORT.md)): the deploy no longer creates or
 requires `billingdb` / `billing_user`; the database is kept, untouched, on existing hosts. Every health gate is capped at **60 s**
 (`HEALTH_TIMEOUT` may lower it, never raise it); a crash-looping container fails the gate immediately and the report names
 the failing service, its health output, its logs and, for database auth failures, the likely cause. The incident that
@@ -19,7 +21,7 @@ taught this is recorded under *Troubleshooting* below.
 ## Compose files: canonical vs supporting
 
 **Canonical root files (exactly two):** `docker-compose.yml` (development; opt-in profiles `ws-load` and `billing-staging`) and
-`docker-compose.prod.yml` (production; opt-in profiles `recording` and `crossregion`). Everything that used to be a separate
+`docker-compose.prod.yml` (production; opt-in profiles `recording`, `crossregion` and `routed` — `routed` was added to this list 2026-12-30 from the file). Everything that used to be a separate
 overlay (extmail, registry, recording, crossregion, ws-load, billing-staging) lives inside one of these two files. Production
 is deployed from `docker-compose.prod.yml` alone (`--env-file .env --env-file .env.prod`).
 
@@ -29,13 +31,13 @@ is deployed from `docker-compose.prod.yml` alone (`--env-file .env --env-file .e
 - `rust-services/<service>/deploy/docker-compose.rust.yml`, `rust-services/ws-gateway/deploy/docker-compose.redrive.yml` and
   `rust-services/doc-converter/tests/parity/docker-compose.parity.yml` — service-local build/parity/test files.
 Do not fold or delete these without changing that mechanism. Root env files are exactly `.env`, `.env.example`, `.env.prod`,
-`.env.prod.example`. Details: `COMPOSE_CONSOLIDATION_REPORT.md`.
+`.env.prod.example`. Details: [`operations/DEPLOYMENT_AND_INFRASTRUCTURE.md` §11](operations/DEPLOYMENT_AND_INFRASTRUCTURE.md#11-compose-layout-and-env-file-policy) (corrected 2026-12-30: the former `COMPOSE_CONSOLIDATION_REPORT.md` was merged there).
 
 ## The pipeline
 
-All four workflows below live in `.github/workflows/` at the **monorepo root**
-(not inside `Bliss-Work/` or `Bliss-Website/`) — GitHub Actions only ever
-discovers workflows there. Each is a separate, directly push-triggered job;
+The workflows live in `.github/workflows/` at the **monorepo root**
+(not inside `Bliss-Work/`) — GitHub Actions only ever
+discovers workflows there. Inventory as of 2026-12-30: `ci.yml`, `deploy-prod.yml`, `release.yml`, `release-macos.yml` (manual), `build-msix.yml` (manual), `codeql.yml` (manual), `security-extra.yml` (push/PR), `infra-policy.yml` (push on compose/infra paths), `rust-services.yml` (push on Rust paths) and `deploy-site.yml` (manual only). The four in the diagram below are the deploy/release path. Each is a separate, directly push-triggered job;
 only `deploy-prod.yml` additionally waits on CI.
 
 ```
@@ -113,7 +115,7 @@ What `make prod-deploy` does, in order:
    to an operator; it never describes that path as a successful rollback.
    `latest` aliases and `.deploy/last-good` are advanced only after health and
    smoke checks pass; the marker is atomically replaced.
-8. **Prunes** all but the 3 most recent image tags per service.
+8. **Prunes** all but the newest `KEEP_IMAGE_TAGS` image tags per service — default **2** (current + 1 previous; `MAX_CURRENT_IMAGES`/`MAX_PREVIOUS_IMAGES` in the Makefile). (Corrected 2026-12-30: was "3 most recent".)
 
 Compose is always called with **both** `--env-file .env --env-file .env.prod`.
 `.env` alone is not enough: `${LIVEKIT_API_KEY}` / `${LIVEKIT_API_SECRET}` are
@@ -285,7 +287,7 @@ above). A second, stale copy of six workflows (`build-images.yml`,
 `store-release.yml`) used to sit one directory too deep, in
 `Bliss-Work/.github/workflows/` — GitHub had never once discovered or run
 them from there. That copy has been deleted; a workflow that needs to exist
-belongs at the repo root, next to the four that are actually live.
+belongs at the repo root, next to the ones that are actually live (historical wording: "four" when written; the root now also holds `codeql.yml` and `security-extra.yml` — see the inventory under "The pipeline" — and the other four names above did not come back).
 
 **The Jenkins pipeline's branch guard now matches the real branch.**
 `Jenkinsfile`'s `RELEASE_BRANCH` was hard-coded to `main`, a branch that has
@@ -350,7 +352,7 @@ BlissWork now has one application domain, `app.blissworknetwork.com`; the former
 
 `.github/workflows/release.yml` builds the Windows x64 NSIS `.exe` on the
 repository-scoped self-hosted Windows runner on the build VM
-(`192.168.30.200`, label `blisswork-release`). Linux and macOS stay on their
+(runner label `blisswork-release`; the build VM's address is not recorded in the tree — corrected 2026-12-30: this document previously gave `192.168.30.200`, which `docker-compose.prod.yml` shows is this production VM's own private address, so that was almost certainly wrong. **Unverified** from the tree). Linux and macOS stay on their
 existing GitHub-hosted runners; Store AppX/MSIX packaging remains in
 `.github/workflows/build-msix.yml` on its supported hosted Windows runner.
 
@@ -521,6 +523,8 @@ install path with `--ignore-scripts`, add the same step or the patches silently 
 |---|---|---|
 | `zod+4.6.7.patch` | Zod 4.5.4–4.6.7 ship two descriptive comments (`regexes.js` `anchor()` doc, `util.js` `NUMBER_FORMAT_RANGES`) containing the literal text `@__PURE__`. Rollup treats any comment containing that token as a PURE annotation, cannot attach it to a call, and prints `INVALID_ANNOTATION` for each (twice per desktop build: main + renderer). The patch rewords those four comments (`.js` + `.cjs`) to "PURE-annotated"; the real `/*@__PURE__*/` annotations are untouched and bundles are byte-identical before/after. | A Zod release stops using the literal token in prose, then delete the patch. |
 | `eslint-plugin-react+7.37.5.patch` | `minimatch` named-export change (lint only). | eslint-plugin-react is upgraded past it. |
+| `@jest+reporters+29.7.0.patch`, `jest-runtime+29.7.0.patch` | Added after this table was written (present in `patches/` 2026-12-30). Reason read from the patch contents: they replace `_interopRequireDefault(require('glob'))` / `.default.sync(...)` with `require('glob').sync(...)` for the glob major version now in the lock. Dependency-security context: `docs/security/` (SECURITY_PHASE_D_DEPENDENCIES_2026-12-29.md). | Jest is upgraded to a version compatible with that glob. |
+| `node-gyp+12.4.0.patch` | Added likewise. Reason read from the patch: `tar >= 8` has no Node stream interface (`extract()` returns a Promise), so the download is checksummed while written to a temp file and then extracted with the `file` option. | node-gyp ships the fix. |
 
 When Zod is bumped, patch-package warns that the patch was made for 4.6.7. If upstream
 already fixed it the patch may fail to apply (harmless outside CI: the build just warns
@@ -535,6 +539,7 @@ same four one-word edits, run `npx patch-package zod`, and rename the file to th
 | `VPS_USER` | deploy-prod, release | Required for release; optional for deploy-prod | deploy-prod defaults to `blisswork` |
 | `VPS_SSH_KEY` | deploy-prod, release | **Yes** | — |
 | `VPS_PATH` | release | **Yes** | Normal release preflight fails |
+| `TB_GOOGLE_API_KEY` | release (desktop build) | No | Added 2026-12-30 from `release.yml`: baked into the desktop bundle at build time (geolocation); behaviour when absent not re-verified |
 | `VPS_REPO_DIR` | deploy-prod | No | Defaults to `/home/blisswork/projects/Bliss-Work/Bliss-Work` |
 | `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID`, `ES_TOTP_SECRET` | release | No | Windows installer ships **unsigned** (SmartScreen warnings) |
 | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | release | No | macOS build ships unsigned |
@@ -622,6 +627,7 @@ rewrite history under a live build context.
 
 Merged here from the former `DEPLOYMENT_ROLLBACK_99f39326_ANALYSIS.md` (`git show 8e2fe50a:Bliss-Work/docs/DEPLOYMENT_ROLLBACK_99f39326_ANALYSIS.md`). The investigation changed nothing in production; it reproduced the failure on scratch Postgres 17 containers.
 
+- **Historical note (2026-12-30):** billing-svc has since been decommissioned (see the top of this file); the lesson about DB-role preflight still applies to any new DB-owning service.
 - **What happened.** `make prod-deploy` rolled `99f39326` back to `6117c7b9` automatically because both `billing-svc` replicas never passed `/readyz` inside the (then) 420 s health gate (`billing-svc` is in `DEPLOY_CORE_HEALTH_SERVICES`, so its health is mandatory). The rollback logic behaved correctly. `99f39326` itself did not touch billing configuration.
 - **Root cause.** `billingdb` and the `billing_user` role **did not exist** on that host: the Postgres data volume predates `billing-svc`, and `infra/postgres/init/*` only runs on an empty volume. Postgres reports a missing role and a wrong password identically (`asyncpg InvalidPasswordError`), so the crash-loop looked like a credential mismatch. Rolling the image back cannot fix a missing database, so `billing-svc` kept crash-looping on the old tag. Fix: run `scripts/create-billing-db.sh` once (using the password already in `.env.prod`; no rotation) — see the pre-deploy rule at the top of this file.
 - **Unrelated drift found at the same time.** The compose file pins `postgres-exporter` to `v0.17.1` (v0.16.0 predates Postgres 17 and logs `column "checkpoints_timed" does not exist` on every scrape), but the running container was still on v0.16.0 because `postgres-exporter` is in none of the Makefile's `DEPLOY_*_SERVICES` lists, so no deploy or rollback ever recreates it. Effect: lost `pg_stat_bgwriter_checkpoints_*` metrics only; nothing alerts on them. Applying it means recreating that one container, a production change that was not made. ****Checked 2026-11-05: not recreated** — the running container is still `postgres-exporter:v0.16.0` (created 2026-09-08) while compose pins `v0.17.1`, so the checkpoint-metric errors persist. Still a one-container recreate (a production change needing authorization).**
@@ -631,7 +637,7 @@ Merged here from the former `DEPLOYMENT_ROLLBACK_99f39326_ANALYSIS.md` (`git sho
 ## Notes for the next deploy
 
 Specific to the change set that added expiring presence, org deletion and chat
-pagination. Delete this section once it has shipped.
+pagination. **Historical (2026-12-30): this change set shipped long ago — the migration files named below exist (`services/auth-svc/migrations/0009_org_deletion.sql`, `services/messaging-svc/migrations/0014_message_features.sql`) — and the section is kept only for its Redis presence-key rename procedure; the original instruction was to delete it once shipped.**
 
 **Two new migrations apply themselves on boot.** `auth-svc` runs
 `run_migrations()` and `messaging-svc` runs `store.Migrate()` at startup, so

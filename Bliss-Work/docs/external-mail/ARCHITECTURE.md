@@ -1,5 +1,7 @@
 # External mail — architecture, decisions, provider requirements and review findings
 
+> **Deferred to Version 2 (status 2026-12-08, re-checked 2026-12-30).** External mail is intentionally **disabled** in the tree: the client capability `feature.mail.external` ships `default=False` and server `EXTMAIL_ENABLED` is `false` in `.env.prod.example`, the compose default and `.env.prod`; the implementation is retained, not dead code. The running production `messaging-svc` replicas still had `EXTMAIL_ENABLED=true` on 2026-12-08 until recreated (owner action; **Unverified today**). Where this document says `EXTMAIL_ENABLED=true` is set in `.env.prod`, that is the pre-2026-12-08 state. Why, what is retained, the reactivation checklist and tests: [../architecture/DEFERRED_EXTERNAL_MAIL_V2.md](../architecture/DEFERRED_EXTERNAL_MAIL_V2.md).
+
 ## Purpose
 
 Design reference for engineers who run or change the external-mailbox feature (Gmail, Outlook/Exchange Online and generic IMAP/SMTP inside the existing BlissWork mail UI): components, data model, entitlement, sync, send, attachments, OAuth, the baseline assessment and decisions that shaped it, provider verification requirements, the security-review findings and the known limitations. Deployment, configuration, test evidence and rollback are in [DEPLOYMENT.md](DEPLOYMENT.md).
@@ -12,7 +14,7 @@ Implemented in the **Go** `services/messaging-svc` (plus an entitlement endpoint
 
 | Item | Status |
 |---|---|
-| Feature flag | `EXTMAIL_ENABLED`, default **false**: no routes, no workers |
+| Feature flag | `EXTMAIL_ENABLED`, default **false**: no routes, no workers. **Deferred to V2 (2026-12-08):** also `feature.mail.external` default off — see the banner above |
 | Implementation (web/desktop) | **Implemented / unverified against real providers**; locally tested (see [DEPLOYMENT.md](DEPLOYMENT.md) §Test evidence) |
 | Mobile UI (`apps/mobile`) | **Not implemented** |
 | Member-removal credential purge | **Not implemented** |

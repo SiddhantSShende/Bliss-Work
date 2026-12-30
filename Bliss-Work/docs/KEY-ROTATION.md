@@ -4,10 +4,12 @@ How to rotate every secret/key in the system. See [SECURITY.md](./SECURITY.md)
 for the crypto architecture and [OPERATIONS.md](./OPERATIONS.md) for env/secret
 injection.
 
+**Last verified:** 2026-12-30 against the tree: the internal-token variable-to-service mapping and file paths in §5 (each handler/config file exists and reads its named variable), `/internal/keys/rotate/{org_id}` in `services/auth-svc/app/routes/internal.py`, `JWT_KID_PREVIOUS`/`JWT_PUBLIC_KEY_PATH_PREVIOUS` in `services/auth-svc/app/security/keys.py`, `scripts/rewrap-crypto-keys.py`, the Vault Transit key name `taskboard-dek` (`.env.example`), and `WS_GATEWAY_PUSH_*` names in `.env.prod.example`. Procedures were not executed; nothing here has been rotated or tested against production.
+
 ## 1. Data Encryption Key (DEK) — per org, per service
 
-Each org has a DEK per service DB (authdb/taskdb/messagingdb), wrapped in
-`org_keys`. Rotation is **lazy**: a new generation (`key_version`) is created and
+Each org has a DEK per service DB, wrapped in
+`org_keys` (corrected 2026-12-30: was "authdb/taskdb/messagingdb"; `org_keys` is created by migrations in the auth, task, messaging, integrations and telemetry services — five databases). Rotation is **lazy**: a new generation (`key_version`) is created and
 the old one retired; existing ciphertext keeps decrypting via its embedded
 `key_version`, only new writes use the new DEK.
 
@@ -72,7 +74,7 @@ validates its own independent secret against its own env var (see
 | `WS_GATEWAY_INTERNAL_TOKEN` | ws-gateway (`internal/server/push.go` / config) |
 | `INTEGRATIONS_INTERNAL_TOKEN` | integrations-svc (`app/routes/internal.py`) |
 | `STICKY_INTERNAL_TOKEN` | sticky-relay (`internal/config/config.go`) |
-| `BILLING_INTERNAL_TOKEN` | **none (billing-svc decommissioned)** — no deployed service reads it; remove it from `.env.prod` once the decommission sequence in `BILLING_SVC_DECOMMISSIONING_REPORT.md` is complete |
+| `BILLING_INTERNAL_TOKEN` | **none (billing-svc decommissioned)** — no deployed service reads it; remove it from `.env.prod` once the decommission sequence in [`billing/BILLING_SVC_DECOMMISSIONING_REPORT.md`](billing/BILLING_SVC_DECOMMISSIONING_REPORT.md) is complete |
 
 `/internal/push` additionally needs a signed credential (not a shared secret):
 Ed25519 keypairs `WS_GATEWAY_PUSH_SIGNING_KEY` (private, only on the calling

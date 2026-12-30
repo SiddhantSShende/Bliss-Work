@@ -1,6 +1,6 @@
 # Mobile OTA — API contract (schema version 1)
 
-Extends `docs/desktop-ota/DESKTOP_OTA_API_CONTRACT.md`; everything there still holds for `platform=desktop`.
+Audience: backend, mobile-client and admin-UI engineers. Extends `../desktop-ota/DESKTOP_OTA_API_CONTRACT.md` (same endpoint, ETag/304 semantics, admin API, error codes); everything there still holds for `platform=desktop`.
 Fixtures: `contracts/mobile-ota/client-config.android.v1.golden.json`, `client-config.ios.v1.golden.json` (inputs → exact expected body + ETag).
 
 ## 1. Client endpoint
@@ -51,3 +51,12 @@ Unchanged paths. Changes: `GET /catalogue` → `platforms` includes `android`,`i
 
 ## 5. Which features need backend enforcement (not just a hidden screen)
 All remote controls are presentation-level. If "off" must also stop API use, the owning service has to check the same configuration server-side: `module.mail` (messaging-svc mail routes), `module.meetings`, `module.chats`, `module.tasks` (task-svc), `module.channels`, `module.members`. **Not implemented** — see `MOBILE_OTA_SECURITY.md` §3.
+
+## Related documentation
+
+* `MOBILE_OTA_IMPLEMENTATION.md` · `MOBILE_OTA_EAS_CONFIGURATION.md` (runtime/version concepts) · `MOBILE_OTA_SECURITY.md` ·
+  `MOBILE_OTA_OPERATIONS_RUNBOOK.md`; base contract `../desktop-ota/DESKTOP_OTA_API_CONTRACT.md`.
+* Fixtures: `../../contracts/mobile-ota/client-config.android.v1.golden.json`, `client-config.ios.v1.golden.json`.
+* **Former documents:** none merged into this file.
+
+Last verified 2026-12-30 (platform ids and `wired_in_mobile` against `catalogue.py`; wire details are the 2026-12-07 record).

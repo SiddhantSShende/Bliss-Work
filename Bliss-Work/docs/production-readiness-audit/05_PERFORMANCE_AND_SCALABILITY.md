@@ -1,6 +1,6 @@
 # 05 — Performance and Scalability
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** static performance and scalability risks (nothing was measured for this audit). **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 **All findings are static risk findings. No benchmark, load test or profile was run for this audit** (existing results under `loadtest/` and `docs/performance` were not re-verified; the `loadtest/ci-gate.sh` gate points at nonexistent files — TEST-13). Horizontal scaling: messaging, task, auth, billing, notification and telemetry run ×2 behind Caddy; **ws-gateway is a stateful singleton** (ARCH-13); Postgres, Redis, Kafka are single-node.
 

@@ -212,3 +212,7 @@ Evidence:
 - Keeping it has already cost two rollbacks (2026-11-02 missing DB, 2026-12-05 migration 0014) because its health is mandatory.
 
 Conditions on the verdict: it holds provided the owner confirms the credit-purchase product is dead (K-1). Its removal is a staged project with real coupling points (J), not a one-line deletion, and it must not touch the AEIV code that is also named "billing" inside auth-svc. Separately, the operational wiring of the AEIV subscription system on this host (section K-5) needs attention regardless of what happens to billing-svc.
+
+---
+
+> **Superseded 2026-12-30.** The content of this review is merged into [BILLING_SVC_DECOMMISSIONING_REPORT.md](BILLING_SVC_DECOMMISSIONING_REPORT.md) (sections 2, 3.F, 16.1, 17). This file is retained, unchanged above this line, only because `docs/security/ledger/` (SECURITY_MASTER_LEDGER_2026-12-29*.csv and dispositions/agent_s_secrets.jsonl) cites it by path and line (`:132`). Delete it once that ledger is regenerated or repointed; recovery: `git show 275ae9a5:Bliss-Work/docs/billing/BILLING_SVC_ARCHITECTURE_REVIEW.md`.

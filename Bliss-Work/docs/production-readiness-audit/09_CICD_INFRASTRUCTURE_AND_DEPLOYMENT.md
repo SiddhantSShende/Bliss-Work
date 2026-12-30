@@ -1,6 +1,6 @@
 # 09 — CI/CD, Infrastructure and Deployment
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** CI/CD, deployment, host, desktop/mobile release and operations findings, incl. the OBS-01 deploy incident. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 Scope: GitHub Actions (10 workflows at the git root, one level above the app root — paths verified to resolve), Jenkinsfile, Makefile, Dockerfiles, compose, systemd, observability, release/signing, rollback.
 
@@ -506,7 +506,7 @@ exit-code: "0"   # Trivy image scan```
 
 ### OBS-02 — Audit and remediation were therefore performed on an isolated export of 56f4525a
 - Severity: INFO | Status: Confirmed | Platform: process | Component: audit method
-- Location: `/home/blisswork/projects/Bliss-Work-remediation` (throwaway git repo, baseline commit of `git archive 56f4525a`)
+- Location: `/home/blisswork/projects/Bliss-Work-remediation` (throwaway git repo, baseline commit of `git archive 56f4525a`) *(Corrected 2026-12-30: `~/projects/Bliss-Work-remediation/` no longer exists; the patch is in `~/archive/projects/`.)*
 - Explanation: Findings carry line references to 56f4525a, the tree the investigators read before 07:21. The tenant-isolation tracer verified its cited paths are identical at 3d28c0ce except billing donation routes. All remediation edits are made in the export and delivered as a patch; the live checkout was not modified (a handful of stray edits made by early remediation agents after the reset were saved to the scratchpad and reverted).
 - Root cause: n/a
 - Impact: fixes are not live and not applied to the production checkout; applying them is an owner decision.

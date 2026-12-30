@@ -60,7 +60,7 @@ the client's own 30 s timeout. A lone timeout, or a 408 the **server** sent, rai
 ### 1.6 Instrumentation (`lib/navPerf.ts`, `lib/queryPerf.ts`)
 `window.__bwNavPerf.summary()` / `.entries()` (DevTools console; View → Toggle Developer Tools): per module `<m>` — `nav:<m>` (rail click → page committed), `nav:<m>:firstRequest`, `nav:<m>:firstData`,
 `nav:<m>:settled` (page committed and all non-background queries settled), `query:<m>:<key>` (duration + retry count), `chunk:<Name>`. Only the first query-key segment is recorded — never URLs, ids,
-parameters, tokens or payloads (unit-tested). In-memory only; slow (> 1 s) or failed samples are also logged.
+parameters, tokens or payloads (unit-tested). In-memory only; slow (> 1 s) or failed samples are also logged. The `auth:bootstrap` / `auth:refresh` / `auth:me` samples and the 3 s attribution window for `firstRequest`/`firstData` are described in §8.
 
 ### 1.7 Test coverage (where the behaviour above is pinned)
 
@@ -441,11 +441,88 @@ that 30 s edge, so it is a safety net for honest replays, not a contract to buil
 
 **Risks recorded by the audit:** badge/list count mismatch after the S3 swap (visible to every user; mitigated by parity testing); one extra round trip on first section open (accepted); Search feels slower on first keystroke if S2 ships; none of S1–S4 touches auth, WS lifecycle or delivery guarantees. Making every AppShell query lazy *without* count endpoints was explicitly rejected (it would trade a load reduction for loss of accurate unopened-section badges).
 
+## 8. Settings navigation metric: attribution window and auth samples (merged 2026-12-30 from `AUTH_REMEDIATION/SETTINGS_NAVIGATION_PERFORMANCE_REPORT.md`)
+
+Measurements dated **2026-12-08**. Status: **fixed in the working tree as of 2026-12-08; not re-verified against a deployed build on 2026-12-30.** **No baseline-vs-after measurement of the live app exists.** The Chromium numbers in §8.5 are from a local, non-production stack; staging/production numbers are still outstanding.
+
+### 8.1 What the "21 s" log lines actually said
+
+```
+[navPerf] nav:settings:firstRequest slow after 21262ms
+[navPerf] nav:settings:firstData    slow after 21360ms
+```
+
+- They are **98 ms apart**: whichever query was "first" took 98 ms end to end. The backend (and any pre-flight refresh, which runs *inside* a query's duration, after `navPerf` stamped its start) was not slow at that moment.
+- `firstRequest` is stamped when a non-background React-Query fetch *begins* while `activeModule === "settings"` (`lib/queryPerf.ts` → `navPerf.queryStarted`). The 21 s is therefore the time from the rail click until **some query began**, not the duration of a request.
+- **`routes/Settings.tsx` makes no request on mount** (re-checked 2026-12-30: the file has no `useQuery`/`api.` call; its child features `SettingsSupport` and `DeleteAccountSection`, the latter added after 2026-12-08, call `api.submitSupportRequest` / `api.accountDeletionPreflight` from handlers — whether `DeleteAccountSection` runs its preflight on mount was **not checked**). The shell and theme controls are not Settings' data; the built Settings chunk was 24 KB (2026-12-08).
+- Conclusion: the samples were the first *unrelated* query (a poll, a socket-driven refetch, a shell component) that started inside the previous 60 s attribution window. Same artefact class as the earlier "firstRequest 469187 ms" report (the 60 s cut-off was the previous patch; too wide). **The metric was mis-defined; it does not show that Settings took 21 s to load.**
+
+### 8.2 Other candidates examined
+
+| Candidate | Status |
+|---|---|
+| Authentication refresh waiting | Excluded as the cause of this sample (the refresh sits inside a query's duration; that query took 98 ms). A stale-token pre-flight adds one round trip to the first query of a burst (single-flight). |
+| Blocked `/auth/me` | Not on the Settings path (only theme sync once after sign-in, and MFA screens). |
+| Slow backend | Not supported by the 98 ms gap. |
+| Sequential requests / duplicates / retry loops | None on this route. Tests added: a burst of N requests makes ≤ 1 refresh and no replays. |
+| Route chunk stall | **Not excluded.** If `nav:settings` (shell visible) or `chunk:Settings` was also ~21 s, the chunk stalled (15 s `ROUTE_CHUNK_TIMEOUT_MS` in `lib/lazyRoute.ts` + retry fits a 21 s total). The pasted lines contained neither, though both are logged when slow (≥ 1 s). Open request: `__bwNavPerf.summary()` from that session. |
+| Frontend initialisation | Nothing blocking beyond `SessionBootstrap`'s single refresh (bounded 30 s). |
+
+### 8.3 Fix: attribute only what the navigation caused
+
+`lib/navPerf.ts`: a query that starts more than `ATTRIBUTION_WINDOW_MS` (**3 s**, verified in source 2026-12-30) after the module's page **committed** no longer counts as the navigation's `firstRequest`/`firstData` and does not hold `settled` open. Mount-time queries start in the commit's effect phase (milliseconds); a waterfall's second query starts within a round trip. The query's own `query:<module>:<key>` sample, the click→commit sample `nav:<m>` and `settled` are unchanged. Known limitation unchanged: `settled` fires the first time nothing is in flight, so a waterfall reports settled between its two queries.
+
+Reproduction with the report's own numbers (40 ms commit; unrelated query at +21 222 ms taking 98 ms; deterministic fake clock), a **model of the metric, not a measurement of the app**:
+
+| Rule | `nav:settings` | `firstRequest` | `firstData` | `settled` |
+|---|---|---|---|---|
+| Before (window disabled; verified by mutation) | 40 ms | **21 262 ms** | **21 360 ms** | 40 ms |
+| After | 40 ms | *not recorded* (no request was caused) | *not recorded* | 40 ms |
+
+The brief's targets (first request < 1 s, first data < 2 s) are **not applicable to Settings** (no request or data). The meaningful Settings numbers are `nav:settings` and `nav:settings:settled`.
+
+### 8.4 Auth instrumentation added (names only; never URLs, tokens, cookies or ids)
+
+| Sample | Definition |
+|---|---|
+| `auth:bootstrap` | `SessionBootstrap` mount → app allowed to render (includes peer-session wait, lock wait, refresh, and any 503 retries); FAILED if it ends unavailable |
+| `auth:refresh` | the `/auth/refresh` round trip; ok = the server answered *with any status* (a 401 for a signed-out visitor is healthy), FAILED = no answer / abort |
+| `auth:me` | `GET /auth/me` (theme sync) round trip |
+
+(Existing samples kept: `chunk:<Name>`, `nav:<m>`, `nav:<m>:firstRequest|firstData|settled`, `query:<m>:<key>` — §1.6.) Organisation context and permissions arrive **inside the session payload** (`SessionDTO.user.orgId/roles`) from login/refresh, so there is no separate org/permission request at startup and no separate sample (it is inside `auth:refresh`).
+
+Request waterfall on direct navigation / browser refresh of `/app/settings` (code review, not a DevTools capture): `SessionBootstrap` (one `POST /auth/refresh`) → `RequireAuth` → AppShell → lazy `Settings` chunk → render. The `getToken` pre-flight refresh is single-flight with that call; `refresh.apiclient.test.ts` asserts one refresh and zero doomed 401s for six concurrent requests with an expired token.
+
+### 8.5 Real-browser measurements (final-verification pass, 2026-12-08)
+
+**Method.** Chromium 156 loading the production web bundle through a small local edge in front of the fixed auth-svc on real Postgres. Other backend services (tasks, notifications, messaging, WS) were **absent** (404), so their queries fail and are not representative. `performance.getEntriesByType`, CDP network emulation and `__bwNavPerf.summary()` were read from the page. Cold = HTTP cache disabled, 5 runs per profile, direct load of `/app/settings` with a valid refresh cookie. The edge served **uncompressed** assets (1.53 MB of JS in 61 files); production compression was not observed, so the slow-network column overstates production transfer time.
+
+| Metric (ms), median [min–max] | Loopback, no throttle | Emulated 150 ms RTT / 1.6 Mbps |
+|---|---|---|
+| First contentful paint | 704 [696–736] | 7068 [7044–7084] |
+| DOMContentLoaded | 612 [586–626] | 7014 [6988–7021] |
+| First `/api/` request issued (after JS loaded and executed) | 708 [701–743] | 7055 [7033–7086] |
+| `auth:refresh` | 29 [25–64] | 165 [163–166] |
+| `auth:bootstrap` | 87 [82–103] | 193 [193–199] |
+| `auth:me` | 153 [100–192] | 354 [351–357] |
+| `chunk:AppShell` | 198 [196–272] | 2177 [2170–2184] |
+| `chunk:Settings` | 7 [7–125] | 311 [278–334] |
+| Longest single JS resource | 173 [101–190] | 6450 [6449–6453] |
+| Ended on `/app/settings`, no redirect | 5/5 | 5/5 |
+
+Interpretation (measured; no before/after comparison, **no improvement is claimed**):
+- **Authentication is not the slow part.** Refresh + bootstrap total 0.2 s at 150 ms RTT. On the throttled profile ~99 % of time-to-first-API-request is downloading and executing the bundle (the longest single resource is 6.4 s of the 7 s). The heavier chunk is **AppShell** (~2.2 s throttled), not Settings.
+- The `query:settings:*` samples seen in the browser (`tasks`, `subscription`, `stickyPinStates`) are not issued by `routes/Settings.tsx`; they are shell-level queries labelled by whichever route is current — the same mis-attribution mechanism as the original 21 s. The 3 s window limits it; the label is still the *current* module.
+- In-app navigation (pushState) between `/app/tasks`, `/app/settings`, `/app/analytics` never re-ran auth: `auth:refresh` stayed at count 1.
+- The reported 21 s was **not reproduced**: even the 7 s throttled cold load is a bundle-download delay with no auth wait. A 21 s stall is consistent with a stalled *chunk request* or a DNS/edge stall (`chunk:Settings` would show it; instrumentation now records `chunk:*` duration and failures), but that is a hypothesis; production timings were not available.
+
+**Still required (open):** the same `__bwNavPerf.summary()` capture on staging behind the real Caddy with real services and compression — see the staging plan in [`../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md`](../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md) §8 (row 12).
+
 ## Related documentation
 
-[`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](AUTHENTICATION_AND_SESSION_MANAGEMENT.md) · 
+[`AUTHENTICATION_AND_SESSION_MANAGEMENT.md`](AUTHENTICATION_AND_SESSION_MANAGEMENT.md) · [`../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md`](../AUTH_REMEDIATION/COOKIE_AND_SESSION_AUDIT.md) (staging browser plan, regression evidence) · 
 [`../PERFORMANCE_REMEDIATION_STATUS.md`](../PERFORMANCE_REMEDIATION_STATUS.md) · [macOS Apple Silicon release runbook](../macos/MACOS_LINUX_APP_PACKAGING.md#1011-apple-silicon-release-runbook-workflow-path). Harness scripts (outside the repo): `~/scratch-nav-perf/`
-(`e2e-nav.mjs`, `e2e-desktop.mjs`, `chunk-cold.mjs`, `mac-capture.js`). Three earlier reports were merged here; the previous `MODULE_NAVIGATION_PERFORMANCE.md` is the unabridged source (until this cleanup). §7 was merged on 2026-12-04 from `API-LAZY-LOADING-AUDIT.md`; code comments that cite that file with "D1/S3" now mean §7 (audit finding D1 / plan item S3).
+(`e2e-nav.mjs`, `e2e-desktop.mjs`, `chunk-cold.mjs`, `mac-capture.js`). Three earlier reports were merged here; the previous `MODULE_NAVIGATION_PERFORMANCE.md` is the unabridged source (until this cleanup). §7 was merged on 2026-12-04 from `API-LAZY-LOADING-AUDIT.md`; code comments that cite that file with "D1/S3" now mean §7 (audit finding D1 / plan item S3). §8 was merged on 2026-12-30 from `docs/AUTH_REMEDIATION/SETTINGS_NAVIGATION_PERFORMANCE_REPORT.md` (inner-repo path; recover with `git show 275ae9a5:Bliss-Work/docs/AUTH_REMEDIATION/SETTINGS_NAVIGATION_PERFORMANCE_REPORT.md` from the outer repo root).
 
 ## Appendix A — Mac capture script
 Paste into DevTools → Console on a signed-in window. It only clicks rail buttons, reads timings and `__bwNavPerf`, and

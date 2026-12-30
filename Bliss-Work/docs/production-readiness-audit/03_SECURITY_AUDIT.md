@@ -1,6 +1,6 @@
 # 03 — Security Audit
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** authentication, authorization, tenant isolation, application, infrastructure and supply-chain findings. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 Scope: authentication, authorization, tenant isolation, application security, infrastructure security, supply chain. Benchmarked against OWASP ASVS / Top 10 themes. No credentials are reproduced; locations and exposure classes only.
 

@@ -1,6 +1,6 @@
 # 06 — Database and Data Integrity
 
-_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._
+_Audit date: 2026-12-05 · Branch `Prod-Sid` · Baseline commit `56f4525a` · Method: static inspection plus read-only host inspection; no builds, no test suites, no production database access._ **Audience:** engineers, security auditors and operators. **Purpose:** database, migration, backup, retention and data-integrity findings. **Point-in-time record, 2026-12-05/07 — historical; do not read as current state (see docs/README.md and the owning documents).**
 
 Scope: all service schemas and migrations, RLS, roles, connection budget, retention, backup/restore. Connection budget was computed statically: ~200–220 worst case against `max_connections=1000` — exhaustion is not a risk. Migration numbering has no gaps and `check-migrations.mjs` passes. Live database contents were **not** examined (read denied); anything depending on row counts is marked unverified.
 
